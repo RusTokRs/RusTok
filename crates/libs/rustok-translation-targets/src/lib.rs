@@ -23,6 +23,14 @@ pub const MAX_TRANSLATION_RESOURCE_PAGE_SIZE: u16 = 200;
 
 pub mod provider_support;
 
+#[cfg(feature = "native-runtime")]
+mod native_registration;
+#[cfg(feature = "native-runtime")]
+pub use native_registration::{
+    materialize_native_translation_target_factories,
+    register_native_event_translation_target_factory, register_native_translation_target_factory,
+};
+
 macro_rules! string_identity {
     ($name:ident, $label:literal, $max:expr) => {
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -738,6 +746,27 @@ pub enum TranslationTargetRegistryError {
         owner_slug: OwnerSlug,
         resource_kind: ResourceKind,
     },
+    #[error("native Translation target declarations require a selected module registration hook")]
+    MissingRegistrationOwner,
+    #[error(
+        "native Translation target owner {declared} does not match registering module {registered}"
+    )]
+    RegistrationOwnerMismatch {
+        declared: OwnerSlug,
+        registered: String,
+    },
+    #[error(
+        "native Translation target factory returned a different descriptor for {owner_slug}/{resource_kind}"
+    )]
+    FactoryDescriptorMismatch {
+        owner_slug: OwnerSlug,
+        resource_kind: ResourceKind,
+    },
+    #[error("native Translation target factory is unavailable for {owner_slug}/{resource_kind}")]
+    FactoryUnavailable {
+        owner_slug: OwnerSlug,
+        resource_kind: ResourceKind,
+    },
 }
 
 #[derive(Clone, Default)]
@@ -890,6 +919,158 @@ mod tests {
         register_translation_target_provider(&mut extensions, DummyProvider).unwrap();
         let registry = translation_target_registry(&extensions).unwrap();
         assert_eq!(registry.descriptors(), vec![DummyProvider::descriptor()]);
+    }
+
+    #[cfg(feature = "native-runtime")]
+    #[test]
+    fn native_factory_registration_is_owner_bound_and_materialization_is_atomic() {
+        use rustok_core::{MigrationSource, ModuleRegistry, RusToKModule};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct DeclaringModule {
+            slug: &'static str,
+            descriptor: TranslationTargetProviderDescriptor,
+            calls: Arc<AtomicUsize>,
+            duplicate: bool,
+            requires_events: bool,
+        }
+        impl MigrationSource for DeclaringModule {
+            fn migrations(&self) -> Vec<Box<dyn rustok_core::module::MigrationTrait>> {
+                Vec::new()
+            }
+        }
+        #[async_trait]
+        impl RusToKModule for DeclaringModule {
+            fn slug(&self) -> &'static str {
+                self.slug
+            }
+            fn name(&self) -> &'static str {
+                "Test native owner"
+            }
+            fn description(&self) -> &'static str {
+                "Native factory fixture"
+            }
+            fn version(&self) -> &'static str {
+                "0.1.0"
+            }
+            fn register_runtime_extensions(
+                &self,
+                extensions: &mut ModuleRuntimeExtensions,
+            ) -> rustok_core::Result<()> {
+                let register = |extensions: &mut ModuleRuntimeExtensions| {
+                    let calls = self.calls.clone();
+                    let result = if self.requires_events {
+                        register_native_event_translation_target_factory(
+                            extensions,
+                            self.descriptor.clone(),
+                            move |_, _| {
+                                calls.fetch_add(1, Ordering::SeqCst);
+                                Arc::new(DummyProvider)
+                            },
+                        )
+                    } else {
+                        register_native_translation_target_factory(
+                            extensions,
+                            self.descriptor.clone(),
+                            move |_| {
+                                calls.fetch_add(1, Ordering::SeqCst);
+                                Ok(Arc::new(DummyProvider))
+                            },
+                        )
+                    };
+                    result.map_err(|error| rustok_core::Error::Validation(error.to_string()))
+                };
+                register(extensions)?;
+                if self.duplicate {
+                    register(extensions)?;
+                }
+                Ok(())
+            }
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut detached = ModuleRuntimeExtensions::default();
+        assert!(matches!(
+            register_native_translation_target_factory(
+                &mut detached,
+                DummyProvider::descriptor(),
+                |_| Ok(Arc::new(DummyProvider))
+            ),
+            Err(TranslationTargetRegistryError::MissingRegistrationOwner)
+        ));
+        let selected = |slug, descriptor, duplicate| {
+            ModuleRegistry::new()
+                .register(DeclaringModule {
+                    slug,
+                    descriptor,
+                    calls: calls.clone(),
+                    duplicate,
+                    requires_events: false,
+                })
+                .build_runtime_extensions()
+        };
+        assert!(selected("partner_reports", DummyProvider::descriptor(), false).is_err());
+        assert!(selected("content", DummyProvider::descriptor(), true).is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let host = rustok_api::HostRuntimeContext::new(Default::default());
+        let mut extensions = selected("content", DummyProvider::descriptor(), false).unwrap();
+        assert!(translation_target_registry(&extensions).is_none());
+        materialize_native_translation_target_factories(&mut extensions, &host).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            translation_target_registry(&extensions)
+                .unwrap()
+                .descriptors(),
+            vec![DummyProvider::descriptor()]
+        );
+
+        // An explicitly bound provider must not be silently replaced, nor
+        // should its competing factory be called.
+        let mut extensions = selected("content", DummyProvider::descriptor(), false).unwrap();
+        register_translation_target_provider(&mut extensions, DummyProvider).unwrap();
+        let original = translation_target_registry(&extensions).unwrap();
+        assert!(matches!(
+            materialize_native_translation_target_factories(&mut extensions, &host),
+            Err(TranslationTargetRegistryError::DuplicateProvider { .. })
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(Arc::ptr_eq(
+            &original,
+            &translation_target_registry(&extensions).unwrap()
+        ));
+
+        // Same owner and resource, but a different descriptor, is not a
+        // permissible factory result.
+        let mut different = DummyProvider::descriptor();
+        different.display_name = "Different declared name".into();
+        let mut extensions = selected("content", different, false).unwrap();
+        assert!(matches!(
+            materialize_native_translation_target_factories(&mut extensions, &host),
+            Err(TranslationTargetRegistryError::FactoryDescriptorMismatch { .. })
+        ));
+        assert!(translation_target_registry(&extensions).is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        let mut extensions = ModuleRegistry::new()
+            .register(DeclaringModule {
+                slug: "content",
+                descriptor: DummyProvider::descriptor(),
+                calls: calls.clone(),
+                duplicate: false,
+                requires_events: true,
+            })
+            .build_runtime_extensions()
+            .unwrap();
+        assert!(matches!(
+            materialize_native_translation_target_factories(&mut extensions, &host),
+            Err(TranslationTargetRegistryError::FactoryUnavailable { .. })
+        ));
+        assert!(translation_target_registry(&extensions).is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        let host = host.with_shared_value(rustok_core::events::TransactionalEventBus::read_only());
+        materialize_native_translation_target_factories(&mut extensions, &host).unwrap();
+        assert!(translation_target_registry(&extensions).is_some());
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 
     #[test]

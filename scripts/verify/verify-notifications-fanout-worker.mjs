@@ -57,7 +57,8 @@ if (contract.runtime?.default_enabled !== false || contract.runtime?.invalid_val
   failures.push("fanout worker must fail closed and remain disabled by default");
 }
 if (contract.runtime?.requires_materialized_nonempty_source_registry !== true
-  || contract.runtime?.requires_module_registry !== true) {
+  || contract.runtime?.requires_module_registry !== true
+  || contract.runtime?.explicit_enablement_with_missing_prerequisites_fails_startup !== true) {
   failures.push("fanout worker requires materialized source and module registries");
 }
 if (contract.tenant_capability_gate?.authority !== "EffectiveModulePolicyService::is_enabled"
@@ -105,7 +106,7 @@ for (const marker of [
   "NotificationSourceInboxStatus::RetryableError",
   "NotificationJobStatus::RetryableError",
   "AttemptCount.eq(current.attempt_count)",
-  "next_attempt_at: Set((!exhausted).then_some(",
+  "next_attempt_at: Set(\n                    (!exhausted).then_some(",
   "UpdatedAt.eq(current.updated_at)",
   "lease_owner: Set(None)",
   "lease_expires_at: Set(None)",
@@ -141,7 +142,7 @@ for (const marker of [
   "runs_background_workers()",
   "notification_source_registry_from_extensions",
   "source_registry.is_empty()",
-  "shared_get::<ModuleRegistry>()",
+  "require_worker_owner(",
   "EffectiveModulePolicyService::is_enabled",
   "TenantNotificationPolicy",
   "source_work_is_enabled",
@@ -163,9 +164,11 @@ for (const marker of [
 requireOrder(
   server,
   [
-    "fanout_worker_enabled_from_environment()",
+    "if !enabled()",
+    "require_worker_owner(",
     "notification_source_registry_from_extensions",
-    "shared_get::<ModuleRegistry>()",
+    "source_registry.is_empty()",
+    "Notification fanout worker is enabled but no selected source providers were materialized",
     "NotificationFanoutWorker::new",
     "tokio::spawn",
   ],

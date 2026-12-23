@@ -185,6 +185,7 @@ impl SeaOrmModuleGovernanceService {
                          CAST(build_request_id AS TEXT) AS build_request_id, \
                          source_reference, source_digest, \
                          parent_release_slug, parent_release_version, parent_release_digest, component_digest, \
+                         artifact_manifest_digest, signature_manifest_digest, \
                          CAST(staged_by_principal AS TEXT) AS staged_by_principal, \
                          CAST(actor_id AS TEXT) AS actor_id, trace_id, \
                          CAST(correlation_id AS TEXT) AS correlation_id, actor_can_manage_modules \
@@ -239,32 +240,19 @@ impl SeaOrmModuleGovernanceService {
                 || existing_source_digest != completed.request.source.digest
                 || existing_parent_release != completed.request.parent_release
                 || existing_component_digest != component_digest
+                || required_column::<String>(&existing, "artifact_manifest_digest")?
+                    != receipt.artifact.digest
+                || required_column::<String>(&existing, "signature_manifest_digest")?
+                    != receipt.signature_manifest.digest
                 || existing_actor != command.actor_principal
                 || existing_actor_id != command.context.actor_id.to_string()
                 || existing_actor_can_manage_modules != command.actor_can_manage_modules
             {
                 return Err(ModuleGovernanceError::PlatformBuildStageIdempotencyConflict);
             }
-            for stage in PLATFORM_BUILT_FOLLOW_UP_STAGES {
-                pass_owner_evidence_validation_stage(
-                    &self.infrastructure,
-                    &tx,
-                    backend,
-                    OwnerEvidenceStage {
-                        request_id: &command.request_id,
-                        slug: &slug,
-                        version: &version,
-                        stage_key: stage.key,
-                        actor_principal: &command.actor_principal,
-                        detail: &format!(
-                            "Platform build evidence satisfied validation stage '{}'.",
-                            stage.key
-                        ),
-                        reason_code: "platform_build_evidence_passed",
-                    },
-                )
-                .await?;
-            }
+            // The original staging transaction already applied its stage
+            // effects. Reconciliation after later state changes belongs to
+            // new owner commands, not a duplicate receipt with no revision CAS.
             tx.commit().await.map_err(store_error)?;
             return Ok(ModulePublishPlatformBuildStageResult {
                 staging_id: existing_id,

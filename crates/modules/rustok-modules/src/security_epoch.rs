@@ -18,8 +18,12 @@ pub struct GlobalSecurityEpoch(pub u64);
 impl GlobalSecurityEpoch {
     pub const INITIAL: Self = Self(1);
 
-    pub fn next(self) -> Self {
-        Self(self.0 + 1)
+    /// The same positive signed-integer domain used by both durable backends.
+    pub fn checked_next(self) -> Option<Self> {
+        self.0
+            .checked_add(1)
+            .filter(|next| self.0 > 0 && *next <= i64::MAX as u64)
+            .map(Self)
     }
 
     pub fn value(self) -> u64 {
@@ -107,8 +111,10 @@ impl SecurityEpochRegistry {
     }
 
     /// Monotonically advances the security epoch upon quarantine, revocation, or critical breach.
-    pub fn advance_epoch(&mut self, reason: impl Into<String>) -> GlobalSecurityEpoch {
-        let next = self.current.next();
+    /// Test-support model only; durable owner advancement uses the store.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn advance_epoch(&mut self, reason: impl Into<String>) -> Option<GlobalSecurityEpoch> {
+        let next = self.current.checked_next()?;
         let record = SecurityEpochRecord {
             epoch: next,
             advanced_at: Utc::now(),
@@ -116,7 +122,7 @@ impl SecurityEpochRegistry {
         };
         self.current = next;
         self.history.push(record);
-        self.current
+        Some(self.current)
     }
 
     /// Validates that an in-flight operation's epoch matches the current active security epoch.
@@ -374,9 +380,7 @@ impl SeaOrmSecurityEpochStore {
         let previous = Self::load_record(db).await?;
         let expected = previous
             .epoch
-            .0
-            .checked_add(1)
-            .filter(|value| *value <= i64::MAX as u64)
+            .checked_next()
             .ok_or(SecurityEpochStoreError::AdvanceMatchedNoRow)?;
         let now = crate::backend::align_to_storage_precision(now);
         let updated_at: sea_orm::Value = backend.datetime_value(now);
@@ -406,8 +410,8 @@ impl SeaOrmSecurityEpochStore {
             .ok_or(SecurityEpochStoreError::AdvanceMatchedNoRow)?;
         let epoch: i64 = row.try_get("", "epoch")?;
         let persisted = Self::load_record(db).await?;
-        if u64::try_from(epoch).ok() != Some(expected)
-            || persisted.epoch != GlobalSecurityEpoch(expected)
+        if u64::try_from(epoch).ok() != Some(expected.value())
+            || persisted.epoch != expected
             || persisted.reason != reason
             || persisted.advanced_at != now
         {
@@ -852,6 +856,18 @@ mod tests {
     }
 
     #[test]
+    fn security_epoch_model_cannot_advance_invalid_or_exhausted_values() {
+        for value in [0, i64::MAX as u64, u64::MAX] {
+            let epoch = GlobalSecurityEpoch(value);
+            assert!(epoch.checked_next().is_none());
+            let mut snapshot = SecurityEpochRegistry::from_current(epoch, "original", Utc::now());
+            assert!(snapshot.advance_epoch("must not advance").is_none());
+            assert_eq!(snapshot.current_epoch(), epoch);
+            assert_eq!(snapshot.history().len(), 1);
+        }
+    }
+
+    #[test]
     fn test_security_epoch_lifecycle() {
         let mut registry = SecurityEpochRegistry::new();
         assert_eq!(registry.current_epoch(), GlobalSecurityEpoch(1));
@@ -861,8 +877,9 @@ mod tests {
         assert!(registry.validate_epoch(in_flight_epoch).is_ok());
 
         // Security quarantine event occurs
-        let new_epoch =
-            registry.advance_epoch("Artifact 'auth-jwt' quarantined due to CVE-2026-001");
+        let new_epoch = registry
+            .advance_epoch("Artifact 'auth-jwt' quarantined due to CVE-2026-001")
+            .unwrap();
         assert_eq!(new_epoch, GlobalSecurityEpoch(2));
         assert_eq!(registry.current_epoch(), GlobalSecurityEpoch(2));
 

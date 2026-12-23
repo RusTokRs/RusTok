@@ -47,7 +47,9 @@
     "candidate_worker_default_enabled": false,
     "requires_relation_ports_ready": true,
     "missing_ports_must_not_allow_delivery": true,
-    "readiness_separate_from_enablement": true
+    "readiness_separate_from_enablement": true,
+    "host_policy_requires_selected_notifications_and_profiles": true,
+    "source_factory_materialization_requires_selected_notifications": true
   },
   "verification": {
     "source_verifier": "scripts/verify/verify-notifications-recipient-policy-runtime.mjs",

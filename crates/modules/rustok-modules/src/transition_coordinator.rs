@@ -788,7 +788,9 @@ mod tests {
         coordinator.advance_to_prestaging(&registry).unwrap();
 
         // Global quarantine event advances security epoch!
-        registry.advance_epoch("Global security quarantine on supply-chain artifact");
+        registry
+            .advance_epoch("Global security quarantine on supply-chain artifact")
+            .unwrap();
 
         // Activation attempt must fail closed due to stale epoch!
         let activation_result =

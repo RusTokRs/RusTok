@@ -368,6 +368,23 @@ impl NavigationMenuTranslationTargetProvider {
     }
 }
 
+/// The owning module describes this capability; only the host-selected
+/// runtime context is used to construct its provider.
+pub(crate) fn declare_translation_target_factory(
+    extensions: &mut rustok_core::ModuleRuntimeExtensions,
+) -> rustok_core::Result<()> {
+    rustok_translation_targets::register_native_translation_target_factory(
+        extensions,
+        NavigationMenuTranslationTargetProvider::descriptor_value(),
+        |host| {
+            Ok(Arc::new(NavigationMenuTranslationTargetProvider::new(
+                Arc::new(MenuService::new(host.db_clone())),
+            )))
+        },
+    )
+    .map_err(|error| rustok_core::Error::Validation(error.to_string()))
+}
+
 #[async_trait]
 impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
     fn descriptor(&self) -> TranslationTargetProviderDescriptor {

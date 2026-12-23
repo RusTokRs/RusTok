@@ -84,6 +84,52 @@ async fn require_reporting_permission(
     Ok(())
 }
 
+/// Admit only requested, natively selected dashboard owners using the same
+/// live serving policy as module GraphQL contributions. An absent/disabled
+/// owner contributes the legacy zero values without touching its storage.
+async fn dashboard_owner_admission(
+    ctx: &Context<'_>,
+    wants_blog: bool,
+    wants_order: bool,
+) -> Result<(bool, bool)> {
+    use rustok_api::graphql::GraphqlRuntimeInputs;
+    use rustok_api::module_policy::SharedModuleEffectivePolicyReader;
+
+    if !wants_blog && !wants_order {
+        return Ok((false, false));
+    }
+    let unavailable = || {
+        <FieldError as GraphQLError>::internal_error("dashboard module authority is unavailable")
+    };
+    let inputs = ctx
+        .data_opt::<GraphqlRuntimeInputs>()
+        .ok_or_else(unavailable)?;
+    let registry = inputs
+        .shared_get::<ModuleRegistry>()
+        .ok_or_else(unavailable)?;
+    let blog = wants_blog && registry.contains("blog");
+    let order = wants_order && registry.contains("order");
+    if !blog && !order {
+        return Ok((false, false));
+    }
+    let reader = inputs
+        .shared_get::<SharedModuleEffectivePolicyReader>()
+        .ok_or_else(unavailable)?;
+    let tenant_id = ctx.data::<TenantContext>()?.id;
+    let policy = reader
+        .0
+        .resolve(tenant_id)
+        .await
+        .map_err(|_| unavailable())?;
+    let enabled = |slug: &str| {
+        policy
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == slug && decision.enabled)
+    };
+    Ok((blog && enabled("blog"), order && enabled("order")))
+}
+
 fn graphql_internal_error(message: &'static str, _error: impl Display) -> FieldError {
     tracing::error!(
         error_code = "graphql_root_query_failed",
@@ -1444,6 +1490,21 @@ impl RootQuery {
         let current_period_start = now - Duration::days(30);
         let previous_period_start = current_period_start - Duration::days(30);
 
+        let selection = ctx.look_ahead();
+        let wants_blog = cfg!(feature = "mod-blog")
+            && (selection.field("totalPosts").exists() || selection.field("postsChange").exists());
+        let wants_order = cfg!(feature = "mod-order")
+            && [
+                "totalOrders",
+                "totalRevenue",
+                "ordersChange",
+                "revenueChange",
+            ]
+            .iter()
+            .any(|name| selection.field(name).exists());
+        let (_blog_enabled, _order_enabled) =
+            dashboard_owner_admission(ctx, wants_blog, wants_order).await?;
+
         // The dashboard combines independently owned aggregates. Read them
         // through the same snapshot so one response cannot mix pre- and
         // post-commit values from different owner queries.
@@ -1454,7 +1515,6 @@ impl RootQuery {
         // A user-only dashboard must not depend on a healthy Blog or Order
         // owner (or pay for its aggregate queries). The selected aggregates
         // still share this one database snapshot.
-        let selection = ctx.look_ahead();
         let user_stats =
             if selection.field("totalUsers").exists() || selection.field("usersChange").exists() {
                 let user_stats_started_at = Instant::now();
@@ -1479,32 +1539,31 @@ impl RootQuery {
             };
 
         #[cfg(feature = "mod-blog")]
-        let (total_posts, current_posts, previous_posts) =
-            if selection.field("totalPosts").exists() || selection.field("postsChange").exists() {
-                let post_stats_started_at = Instant::now();
-                let post_stats = rustok_blog::load_blog_post_stats_snapshot(
-                    &snapshot,
-                    tenant.id,
-                    current_period_start,
-                    previous_period_start,
-                )
-                .await
-                .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
-                metrics::record_read_path_query(
-                    "graphql",
-                    "root.dashboard_stats",
-                    "posts_snapshot",
-                    post_stats_started_at.elapsed().as_secs_f64(),
-                    post_stats.total_count.max(0) as u64,
-                );
-                (
-                    post_stats.total_count,
-                    post_stats.current_count,
-                    post_stats.previous_count,
-                )
-            } else {
-                (0, 0, 0)
-            };
+        let (total_posts, current_posts, previous_posts) = if _blog_enabled {
+            let post_stats_started_at = Instant::now();
+            let post_stats = rustok_blog::load_blog_post_stats_snapshot(
+                &snapshot,
+                tenant.id,
+                current_period_start,
+                previous_period_start,
+            )
+            .await
+            .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
+            metrics::record_read_path_query(
+                "graphql",
+                "root.dashboard_stats",
+                "posts_snapshot",
+                post_stats_started_at.elapsed().as_secs_f64(),
+                post_stats.total_count.max(0) as u64,
+            );
+            (
+                post_stats.total_count,
+                post_stats.current_count,
+                post_stats.previous_count,
+            )
+        } else {
+            (0, 0, 0)
+        };
         #[cfg(not(feature = "mod-blog"))]
         let (total_posts, current_posts, previous_posts) = (0, 0, 0);
 
@@ -1516,15 +1575,7 @@ impl RootQuery {
             previous_orders,
             current_revenue,
             previous_revenue,
-        ) = if [
-            "totalOrders",
-            "totalRevenue",
-            "ordersChange",
-            "revenueChange",
-        ]
-        .iter()
-        .any(|name| selection.field(name).exists())
-        {
+        ) = if _order_enabled {
             let order_stats_started_at = Instant::now();
             let order_stats = rustok_order::load_order_stats_snapshot(
                 &snapshot,
@@ -1780,7 +1831,7 @@ mod tests {
             async_graphql::EmptyMutation,
             async_graphql::EmptySubscription,
         )
-        .data(db)
+        .data(db.clone())
         .finish();
 
         // Aliases and fragment spreads must not bypass the selected aggregate.
@@ -1795,24 +1846,161 @@ mod tests {
         assert_eq!(data["dashboardStats"]["count"], 1);
         assert_eq!(data["dashboardStats"]["usersChange"].as_f64(), Some(100.0));
 
-        // When compiled in, a requested but unavailable owner remains an
-        // error, not a fabricated zero. Missing unrelated tables above are OK.
-        #[cfg(any(feature = "mod-blog", feature = "mod-order"))]
-        {
-            #[cfg(feature = "mod-blog")]
-            let field = "totalPosts";
-            #[cfg(all(not(feature = "mod-blog"), feature = "mod-order"))]
-            let field = "totalOrders";
-            let result = with_rbac_request_scope(
-                Some(scope),
-                schema.execute(
-                    async_graphql::Request::new(format!("{{ dashboardStats {{ {field} }} }}"))
-                        .data(tenant)
-                        .data(auth),
-                ),
+        // Even with Blog/Order compiled, the full dashboard is valid for a
+        // bare selected registry. A selected, disabled owner is not read,
+        // while failed authority or admitted-but-missing storage is an error.
+        use rustok_api::graphql::GraphqlRuntimeInputs;
+        use rustok_api::module_policy::{
+            ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+            ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
+            ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct PolicyReader {
+            enabled: Option<bool>,
+            tenant_id: Uuid,
+            calls: Arc<AtomicUsize>,
+        }
+        #[async_trait::async_trait]
+        impl ModuleEffectivePolicyReader for PolicyReader {
+            async fn resolve(
+                &self,
+                tenant_id: Uuid,
+            ) -> std::result::Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError>
+            {
+                assert_eq!(tenant_id, self.tenant_id);
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                let enabled = self
+                    .enabled
+                    .ok_or(ModuleEffectivePolicyReaderError::Unavailable)?;
+                Ok(ModuleEffectivePolicyView {
+                    policy_revision: "fixture".into(),
+                    decisions: ["blog", "order"]
+                        .into_iter()
+                        .map(|slug| ModuleEffectivePolicyDecisionView {
+                            module_slug: slug.into(),
+                            enabled,
+                            selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
+                            policy_revision: "fixture".into(),
+                            denial_reasons: vec![],
+                        })
+                        .collect(),
+                })
+            }
+        }
+
+        let has_optional_owners = cfg!(any(feature = "mod-blog", feature = "mod-order"));
+        for (selected, policy, storage) in [
+            (false, None, false),
+            (true, Some(false), false),
+            (true, None, false),
+            (true, Some(true), false),
+            (true, Some(true), true),
+            (true, Some(false), true),
+        ] {
+            // Create real aggregate inputs only after proving the absent-table
+            // cases. The final disabled request must not expose retained rows.
+            if storage && policy == Some(true) {
+                db.execute_unprepared(
+                    "CREATE TABLE blog_posts (tenant_id BLOB NOT NULL, created_at TEXT NOT NULL);
+                     CREATE TABLE orders (tenant_id BLOB NOT NULL, created_at TEXT NOT NULL,
+                         currency_code TEXT NOT NULL, total_amount NUMERIC NOT NULL);",
+                )
+                .await
+                .unwrap();
+                db.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "INSERT INTO blog_posts VALUES (?1, ?2)",
+                    [tenant_id.into(), chrono::Utc::now().fixed_offset().into()],
+                ))
+                .await
+                .unwrap();
+                db.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "INSERT INTO orders VALUES (?1, ?2, 'USD', 12.34)",
+                    [tenant_id.into(), chrono::Utc::now().fixed_offset().into()],
+                ))
+                .await
+                .unwrap();
+            }
+            #[allow(unused_mut)]
+            let mut registry = rustok_core::ModuleRegistry::new();
+            if selected {
+                #[cfg(feature = "mod-blog")]
+                {
+                    registry = registry.register(rustok_blog::BlogModule);
+                }
+                #[cfg(feature = "mod-order")]
+                {
+                    registry = registry.register(rustok_order::OrderModule);
+                }
+            }
+            let calls = Arc::new(AtomicUsize::new(0));
+            let host = rustok_api::HostRuntimeContext::new(db.clone())
+                .with_shared_value(registry)
+                .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(PolicyReader {
+                    enabled: policy,
+                    tenant_id,
+                    calls: calls.clone(),
+                })));
+            let schema = async_graphql::Schema::build(
+                super::RootQuery,
+                async_graphql::EmptyMutation,
+                async_graphql::EmptySubscription,
             )
-            .await;
-            assert!(!result.errors.is_empty());
+            .data(db.clone())
+            .data(GraphqlRuntimeInputs::new(host))
+            .finish();
+            let result = with_rbac_request_scope(
+                Some(scope.clone()),
+                schema.execute(async_graphql::Request::new(
+                    "{ dashboardStats { totalUsers totalPosts totalOrders totalRevenue postsChange ordersChange revenueChange } }"
+                ).data(tenant.clone()).data(auth.clone())),
+            ).await;
+            let expects_error = selected
+                && has_optional_owners
+                && (policy.is_none() || (policy == Some(true) && !storage));
+            assert_eq!(
+                !result.errors.is_empty(),
+                expects_error,
+                "{selected} {policy:?}: {:?}",
+                result.errors
+            );
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                if selected && has_optional_owners {
+                    1
+                } else {
+                    0
+                }
+            );
+            if !expects_error {
+                let data = result.data.into_json().unwrap();
+                let stats = &data["dashboardStats"];
+                assert_eq!(stats["totalUsers"], 1);
+                let enabled_blog =
+                    selected && storage && policy == Some(true) && cfg!(feature = "mod-blog");
+                let enabled_order =
+                    selected && storage && policy == Some(true) && cfg!(feature = "mod-order");
+                assert_eq!(stats["totalPosts"], i64::from(enabled_blog));
+                assert_eq!(stats["totalOrders"], i64::from(enabled_order));
+                assert_eq!(stats["totalRevenue"], if enabled_order { 1234 } else { 0 });
+                assert_eq!(
+                    stats["postsChange"].as_f64(),
+                    Some(if enabled_blog { 100.0 } else { 0.0 })
+                );
+                for field in ["ordersChange", "revenueChange"] {
+                    assert_eq!(
+                        stats[field].as_f64(),
+                        Some(if enabled_order { 100.0 } else { 0.0 }),
+                        "{field}"
+                    );
+                }
+            }
         }
     }
 

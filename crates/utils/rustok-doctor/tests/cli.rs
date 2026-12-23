@@ -3106,6 +3106,149 @@ fn report_outputs_cannot_replace_a_cargo_manifest_through_a_symlink() {
 }
 
 #[test]
+fn report_outputs_cannot_replace_or_create_cargo_lockfiles() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("nested")).unwrap();
+    fs::write(root.join("source.rs"), "fn main() {}\n").unwrap();
+    let lock = b"version = 4\n";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+
+    for flag in ["--csv", "--markdown-report", "--patch"] {
+        let output = doctor(root, &["--path", "source.rs", flag, "Cargo.lock"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Cargo lockfile"));
+        assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
+    }
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            "source.rs",
+            "--csv",
+            "clean.csv",
+            "--markdown-report",
+            "nested/Cargo.lock",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(!root.join("nested/Cargo.lock").exists());
+    assert!(!root.join("clean.csv").exists());
+}
+
+#[test]
+fn report_outputs_cannot_replace_git_metadata() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn main() {}\n").unwrap();
+    git(root, &["add", "source.rs"]);
+    let index = fs::read(root.join(".git/index")).unwrap();
+    for flag in ["--csv", "--markdown-report", "--patch"] {
+        let output = doctor(root, &["--path", "source.rs", flag, ".git/index"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Git metadata"));
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    }
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            "source.rs",
+            "--csv",
+            "clean.csv",
+            "--patch",
+            ".git/refs/heads/report",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(!root.join(".git/refs/heads/report").exists());
+    assert!(!root.join("clean.csv").exists());
+    git(root, &["status", "--short"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn report_outputs_cannot_replace_separate_git_metadata_or_lockfile_aliases() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("repo");
+    let metadata = dir.path().join("metadata");
+    fs::create_dir(&root).unwrap();
+    // The actual metadata directory need not have a .git path component.
+    git(
+        &root,
+        &[
+            "init",
+            "-q",
+            "--separate-git-dir",
+            metadata.to_str().unwrap(),
+        ],
+    );
+    fs::write(root.join("source.rs"), "fn main() {}\n").unwrap();
+    git(&root, &["add", "source.rs"]);
+    let pointer = fs::read(root.join(".git")).unwrap();
+    let index = fs::read(metadata.join("index")).unwrap();
+    let lock = b"version = 4\n";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    symlink(metadata.join("index"), root.join("alias.csv")).unwrap();
+    symlink(root.join("Cargo.lock"), root.join("lock.csv")).unwrap();
+
+    for target in [
+        ".git",
+        "alias.csv",
+        metadata.join("index").to_str().unwrap(),
+    ] {
+        let output = doctor(&root, &["--path", "source.rs", "--csv", target]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Git metadata"));
+    }
+    let output = doctor(&root, &["--path", "source.rs", "--csv", "lock.csv"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Cargo lockfile"));
+    assert_eq!(fs::read(root.join(".git")).unwrap(), pointer);
+    assert_eq!(fs::read(metadata.join("index")).unwrap(), index);
+    assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
+    let output = doctor(&root, &["--path", "source.rs", "--csv", "normal.csv"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(root.join("normal.csv").is_file());
+
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.test",
+            "commit",
+            "-qm",
+            "source",
+        ],
+    );
+    let linked = dir.path().join("linked");
+    git(
+        &root,
+        &["worktree", "add", "--detach", linked.to_str().unwrap()],
+    );
+    let shared_config = fs::read(metadata.join("config")).unwrap();
+    let shared_path = metadata.join("config");
+    let output = doctor(
+        &linked,
+        &[
+            "--path",
+            "source.rs",
+            "--csv",
+            shared_path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Git metadata"));
+    assert_eq!(fs::read(shared_path).unwrap(), shared_config);
+    git(&linked, &["status", "--short"]);
+}
+
+#[test]
 fn annotations_escape_file_properties() {
     let dir = TempDir::new().unwrap();
     fs::write(

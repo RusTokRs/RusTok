@@ -65,7 +65,7 @@ async fn lifecycle_claim_heartbeat_tick(
 
 /// Dispatches one lifecycle hook while renewing the exact aggregate claim.
 /// An observed expired, replaced, or wrong-revision claim rejects dispatch or
-/// its successful result. This does not cancel already-issued external effects
+/// its result. This does not cancel already-issued external effects
 /// or fence the interval between the last check and a later state transaction.
 pub(crate) async fn dispatch_lifecycle_with_claim_heartbeat(
     db: &DatabaseConnection,
@@ -107,12 +107,11 @@ pub(crate) async fn dispatch_lifecycle_with_claim_heartbeat(
                 // The in-flight heartbeat can hold the only pooled connection.
                 // Cancel it before doing the final ownership check.
                 drop(heartbeat);
-                result.map_err(|error| ClaimHeartbeatDispatchError::Hook(error.to_string()))?;
                 // `biased` selects a completed hook even if a failed heartbeat
-                // is ready simultaneously. Never report success without a
-                // fresh, live claim check after the hook returns.
+                // is ready simultaneously. A stale holder must not classify
+                // either a success or a definitive hook failure.
                 renew_lifecycle_claim(db, tenant_id, module_slug, expected_revision, idempotency_key).await?;
-                return Ok(());
+                return result.map_err(|error| ClaimHeartbeatDispatchError::Hook(error.to_string()));
             }
             heartbeat_result = &mut heartbeat => {
                 heartbeat_result?;

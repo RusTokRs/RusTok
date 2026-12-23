@@ -55,7 +55,9 @@ impl RusToKModule for InventoryModule {
         extensions: &mut ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
         extensions.insert(InventoryRuntimeSelected);
-        Ok(())
+        crate::translation_target::declare_stock_location_translation_target_provider_factory(
+            extensions,
+        )
     }
 
     fn permissions(&self) -> Vec<Permission> {

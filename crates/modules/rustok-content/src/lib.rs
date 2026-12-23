@@ -32,9 +32,10 @@ pub mod migrations;
 pub mod module;
 #[cfg(feature = "server")]
 pub use rustok_content_richtext as richtext;
+// Compatibility path for native consumers of the former Content asset
+// router. UI delivery is independent of the Content runtime.
 #[cfg(feature = "richtext-assets")]
-#[cfg(feature = "server")]
-pub mod richtext_assets;
+pub use rustok_web::richtext_assets;
 #[cfg(feature = "server")]
 mod search_consistency;
 #[cfg(feature = "server")]

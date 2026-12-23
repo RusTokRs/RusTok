@@ -82,7 +82,7 @@ jobs:
           node scripts/verify/verify-forum-reply-anchor-consumer.mjs
           node scripts/verify/verify-forum-category-route-storefront-mount.mjs
       - name: Test forum tag selection forwarding
-        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,api/forum-unread,components/member-avatar,components/category-media,components/topic-feed-selection}.test.mjs
+        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,api/forum-unread,api/forum-cover-upload,components/member-avatar,components/category-media,components/topic-feed-selection}.test.mjs
 
       - name: Test forum admin category image selection
         run: node --test apps/next-admin/packages/forum/src/components/category-visual-editor.test.mjs
@@ -164,6 +164,7 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_tag_navigation 2>&1 | tee "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-forum-storefront --lib category_overview_labels_are_localized 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_search_navigation 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_topic_feed_return 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum --test category_route_storefront_mount_contract 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
@@ -176,7 +177,9 @@ jobs:
       - name: Test forum cover and attachment retention
         id: cover-retention
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked -p rustok-forum --test attachment_relation_sqlite 2>&1 | tee "$RUNNER_TEMP/forum-cover-retention.log"
+        run: |
+          cargo +1.100.1 test --locked -p rustok-forum --test attachment_relation_sqlite 2>&1 | tee "$RUNNER_TEMP/forum-cover-retention.log"
+          cargo +1.100.1 test --locked -p rustok-media --test public_image_proxy forum_image_upload_is_selectable_by_its_uploader_only 2>&1 | tee -a "$RUNNER_TEMP/forum-cover-retention.log"
       - name: Check forum embedded admin and storefront WASM
         id: forum-embedded
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -184,6 +187,7 @@ jobs:
           cargo +1.100.1 check --locked -p rustok-forum-admin --features ssr 2>&1 | tee "$RUNNER_TEMP/forum-forum-embedded.log"
           cargo +1.100.1 check --locked -p rustok-forum-admin --target wasm32-unknown-unknown --features hydrate 2>&1 | tee -a "$RUNNER_TEMP/forum-forum-embedded.log"
           cargo +1.100.1 check --locked -p rustok-forum-storefront --target wasm32-unknown-unknown --features hydrate 2>&1 | tee -a "$RUNNER_TEMP/forum-forum-embedded.log"
+          cargo +1.100.1 test --locked -p rustok-ui-leptos --lib test_icon_set_is_unique_and_non_empty 2>&1 | tee -a "$RUNNER_TEMP/forum-forum-embedded.log"
       - name: Test forum solution owner and read projections
         id: solution-owner
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}

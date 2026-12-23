@@ -1,0 +1,65 @@
+name: Notifications selected owner admission
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/modules/rustok-notifications/src/provider.rs"
+      - "apps/server/src/services/notification_candidate_worker.rs"
+      - "apps/server/src/services/notification_fanout_worker.rs"
+      - "apps/server/src/services/notification_recipient_policy.rs"
+      - "apps/server/src/services/module_event_dispatcher.rs"
+      - "apps/server/src/services/mod.rs"
+      - ".github/workflows/notifications-selected-owner.yml"
+  pull_request:
+    paths:
+      - "crates/modules/rustok-notifications/src/provider.rs"
+      - "apps/server/src/services/notification_candidate_worker.rs"
+      - "apps/server/src/services/notification_fanout_worker.rs"
+      - "apps/server/src/services/notification_recipient_policy.rs"
+      - "apps/server/src/services/module_event_dispatcher.rs"
+      - "apps/server/src/services/mod.rs"
+      - ".github/workflows/notifications-selected-owner.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  owner-admission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Verify module-bound source registration
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-notifications --lib provider::registration_tests | tee "$RUNNER_TEMP/notification-registration.log"
+          grep -F 'test provider::registration_tests::source_registration_is_bound_to_the_selected_module_identity ... ok' "$RUNNER_TEMP/notification-registration.log"
+          grep -F 'test provider::registration_tests::materialization_rejects_cross_kind_collisions_before_build_and_foreign_result_identity ... ok' "$RUNNER_TEMP/notification-registration.log"
+      - name: Verify optional source factories and explicit delivery admission
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-notifications,mod-profiles --lib services::module_event_dispatcher_base::tests::unselected_notifications_does_not_materialize_source_factories -- --exact | tee "$RUNNER_TEMP/notification-source-selection.log"
+          grep -F 'test services::module_event_dispatcher_base::tests::unselected_notifications_does_not_materialize_source_factories ... ok' "$RUNNER_TEMP/notification-source-selection.log"
+          cargo test --locked -p rustok-server --no-default-features --features mod-notifications,mod-profiles --lib services::notification_recipient_policy::tests | tee "$RUNNER_TEMP/notification-privacy-selection.log"
+          grep -F 'test services::notification_recipient_policy::tests::recipient_policy_requires_selected_notifications_and_profiles ... ok' "$RUNNER_TEMP/notification-privacy-selection.log"
+          cargo test --locked -p rustok-server --no-default-features --features mod-notifications,mod-profiles --lib services::notification_candidate_worker::tests::explicit_candidate_worker_requires_selected_owner_and_ready_privacy -- --exact | tee "$RUNNER_TEMP/notification-candidate-selection.log"
+          grep -F 'test services::notification_candidate_worker::tests::explicit_candidate_worker_requires_selected_owner_and_ready_privacy ... ok' "$RUNNER_TEMP/notification-candidate-selection.log"
+          cargo test --locked -p rustok-server --no-default-features --features mod-notifications,mod-profiles --lib services::notification_fanout_worker::tests::explicit_fanout_requires_selected_owner_and_nonempty_source_registry -- --exact | tee "$RUNNER_TEMP/notification-fanout-selection.log"
+          grep -F 'test services::notification_fanout_worker::tests::explicit_fanout_requires_selected_owner_and_nonempty_source_registry ... ok' "$RUNNER_TEMP/notification-fanout-selection.log"

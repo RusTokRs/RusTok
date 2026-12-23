@@ -310,7 +310,7 @@ export function TopicFeed({
                 }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="space-y-3">
+                  <div className="min-w-0 grow basis-48 space-y-3 [overflow-wrap:anywhere]">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                         <TopicStatusLabel status={topic.status} />
@@ -333,7 +333,8 @@ export function TopicFeed({
 
                       {/* Unread Badge */}
                       {topic.isUnread && (
-                        <span className="rounded-full bg-blue-500/15 px-2.5 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                          <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
                           {topic.unreadCount ? `${topic.unreadCount} ${forum('unread')}` : forum('fresh')}
                         </span>
                       )}
@@ -341,14 +342,14 @@ export function TopicFeed({
                       {/* Pinned Badge */}
                       {topic.isPinned && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                          <Pin className="h-3 w-3" /> {forum('pinned')}
+                          <Pin className="h-3 w-3 shrink-0" aria-hidden="true" /> {forum('pinned')}
                         </span>
                       )}
 
                       {/* Locked Badge */}
                       {topic.isLocked && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2.5 py-0.5 text-[11px] font-medium text-destructive">
-                          <Lock className="h-3 w-3" /> {forum('locked')}
+                          <Lock className="h-3 w-3 shrink-0" aria-hidden="true" /> {forum('locked')}
                         </span>
                       )}
 
@@ -402,9 +403,9 @@ export function TopicFeed({
                     <AuthorBadge authorId={topic.authorId} />
                   </div>
 
-                  <div className="flex shrink-0 items-start gap-3">
+                  <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-start justify-end gap-3">
                     {topic.coverUrl && <TopicCoverThumbnail key={topic.coverUrl} url={topic.coverUrl} />}
-                    <div className="text-right">
+                    <div className="min-w-0 text-end">
                     {topicHref && topic.replyCount > 0 ? (
                       <a
                         href={`${topicHref}#${THREAD_REPLIES}`}
@@ -437,5 +438,5 @@ export function TopicFeed({
 function TopicCoverThumbnail({ url }: { url: string }) {
   const [failed, setFailed] = React.useState(false);
   return failed ? null : <img src={url} alt="" loading="lazy" decoding="async"
-    className="h-16 w-24 rounded-lg object-cover sm:h-20 sm:w-28" onError={() => setFailed(true)} />;
+    className="h-16 w-24 shrink-0 rounded-lg object-cover sm:h-20 sm:w-28" onError={() => setFailed(true)} />;
 }

@@ -46,6 +46,13 @@ impl RusToKModule for PricingModule {
         &["product", "region"]
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        crate::integrations::translation_target::declare_price_list_translation_target_provider_factory(extensions)
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::PRODUCTS_READ,

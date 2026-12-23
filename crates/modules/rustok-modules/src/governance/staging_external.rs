@@ -231,14 +231,8 @@ impl SeaOrmModuleGovernanceService {
             {
                 return Err(ModuleGovernanceError::ExternalPrebuiltStageIdempotencyConflict);
             }
-            reconcile_external_prebuilt_security_stage(
-                &self.infrastructure,
-                &tx,
-                backend,
-                &command.request_id,
-                &command.actor_principal,
-            )
-            .await?;
+            // Exact replay is observational; it must not advance a later
+            // validation attempt without the current aggregate revision CAS.
             tx.commit().await.map_err(store_error)?;
             return Ok(ModuleExternalPrebuiltStageResult {
                 staging_id: existing_id,

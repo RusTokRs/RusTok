@@ -205,8 +205,8 @@ requireAll("retry-aware claim", retryClaim, [
   "pub async fn claim_next_retry_ready",
   "handoff_dead_lettered_at IS NULL",
   "handoff_attempt_count < $3",
-  "handoff_next_attempt_at IS NULL OR handoff_next_attempt_at <= NOW()",
-  "handoff_claim_token IS NULL OR handoff_claim_expires_at <= NOW()",
+  "handoff_next_attempt_at IS NULL OR handoff_next_attempt_at <= clock_timestamp()",
+  "handoff_claim_token IS NULL OR handoff_claim_expires_at <= clock_timestamp()",
   "ORDER BY created_at ASC, request_id ASC",
   "FOR UPDATE SKIP LOCKED",
   "LIMIT 1",
@@ -221,11 +221,17 @@ forbidAll("retry-aware claim ownership", retryClaim, [
   "dead_letter_next_expired_exhausted",
 ]);
 
-requireAll("active failure fence", activePolicy, [
+requireAll("active failure delegation", activePolicy, [
   "pub async fn record_active_failure",
+  "self.record_failure(claim, failure).await",
+]);
+requireAll("shared locked failure fence", legacyPolicy, [
+  "lock_failure_source_statement(claim.request_id())",
+  "WHERE request_id = $1 FOR UPDATE",
+  "WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS checked_at)",
   "handoff_claim_token = $2",
   "handoff_attempt_count = $3",
-  "handoff_claim_expires_at > NOW()",
+  "handoff_claim_expires_at > observed.checked_at",
   "handoff_next_attempt_at",
   "handoff_dead_lettered_at",
   "attempt_budget_exhausted",

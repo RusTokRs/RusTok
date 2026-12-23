@@ -94,21 +94,22 @@ fn brokered_descriptor(
     payload_digest: &str,
 ) -> ModuleArtifactDescriptor {
     let settings_schema = serde_json::json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
             "api_endpoint": { "type": "string" }
         }
     });
-    let settings_digest =
-        sha256_digest(serde_json::to_string(&settings_schema).unwrap().as_bytes());
+    let settings_digest = rustok_modules::canonical_schema_digest(&settings_schema);
 
     let data_schema = serde_json::json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
             "customer_id": { "type": "string" }
         }
     });
-    let data_digest = sha256_digest(serde_json::to_string(&data_schema).unwrap().as_bytes());
+    let data_digest = rustok_modules::canonical_schema_digest(&data_schema);
 
     ModuleArtifactDescriptor {
         schema_version: MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
@@ -551,6 +552,9 @@ async fn test_wave_4_exact_transition_evaluation_automatic_mode_policy() {
     let tenant_id = Uuid::new_v4();
     let scope = ModuleInstallationScope::Tenant { tenant_id };
 
+    // Scoped descriptor evidence, not platform-only metadata, proves
+    // the candidate's stateless compatibility.
+    insert_inactive_installation(&db, &release_digest, &scope).await;
     // Case A: Stateless dynamic transition without schema changes
     let dynamic_candidate = ModuleReleaseCoordinate::Dynamic {
         publisher_identity: Some("formatter-inc".to_string()),

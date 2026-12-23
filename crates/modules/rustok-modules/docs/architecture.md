@@ -100,9 +100,12 @@ supported surface is `ModuleControlPlane` and the services derived from it
 - **Policy denial is not a delivery failure.** Event/schedule deliveries
   denied by policy are parked and retried after re-enable; only genuine
   execution failures spend the dead-letter budget (`max_attempts`).
-- **Expired lease ≠ stopped work.** Journal and delivery claims remain
-  fences after expiry until explicitly reconciled; completions require the
-  exact claim token and a live lease by the database clock.
+- **Expired lease ≠ stopped work.** Journal claims remain fenced until
+  explicitly reconciled. Expired event/schedule claims retry only when their
+  exact claim recorded retry authority (Required or BestEffort); None or
+  unknown evidence is dead-lettered as uncertain. Dispatch checks a live
+  claim and completion requires its exact token and a live database lease.
+  Neither observation can prove that an already-issued external effect stopped.
 - **GC never deletes on suspicion.** Collection requires tombstone, grace
   period, a final recheck, and zero active holds in the retention ledger.
 - **SQLite tenant identity is canonicalized.** Tenant UUIDs exist in native

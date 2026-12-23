@@ -839,11 +839,10 @@ mod tests {
     pub(crate) async fn localized_release_fixture(slug: &str) -> DatabaseConnection {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         for sql in [
-            "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY, slug TEXT, version TEXT, status TEXT, publisher_principal TEXT, checksum_sha256 TEXT, default_locale TEXT, published_at TEXT)",
+            "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY, request_id TEXT, artifact_origin TEXT, slug TEXT, version TEXT, status TEXT, publisher_principal TEXT, checksum_sha256 TEXT, default_locale TEXT, published_at TEXT)",
             "CREATE TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, request_id TEXT, artifact TEXT, descriptor TEXT, lineage TEXT)",
-            "CREATE TABLE registry_publish_platform_admissions (request_id TEXT PRIMARY KEY, media_type TEXT)",
+            "CREATE TABLE registry_publish_platform_admissions (request_id TEXT PRIMARY KEY, media_type TEXT, registry_id TEXT, repository TEXT, manifest_digest TEXT, payload_digest TEXT, descriptor_digest TEXT, descriptor TEXT, runtime_kind TEXT)",
             "CREATE TABLE registry_module_release_translations (release_id TEXT, locale TEXT, name TEXT, description TEXT, PRIMARY KEY (release_id, locale))",
-            "INSERT INTO registry_publish_platform_admissions VALUES ('request-1', 'application/test')",
             "INSERT INTO registry_module_release_translations VALUES ('release-1', 'ru', 'Журнал редактора', 'Управление публикациями и черновиками'), ('release-1', 'en', 'Editorial console', 'Published fallback description')",
         ] {
             db.execute_raw(Statement::from_string(DbBackend::Sqlite, sql))
@@ -852,7 +851,7 @@ mod tests {
         }
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "INSERT INTO registry_module_releases VALUES ('release-1', ?, '1.0.0', 'active', '{\"subject\":\"publisher\"}', NULL, 'en', '2026-01-01 00:00:00')",
+            "INSERT INTO registry_module_releases VALUES ('release-1', 'request-1', 'alloy_authored', ?, '1.0.0', 'active', '{\"subject\":\"publisher\"}', NULL, 'en', '2026-01-01 00:00:00')",
             vec![slug.to_owned().into()],
         ))
         .await
@@ -886,10 +885,34 @@ mod tests {
         });
         let lineage =
             json!({"origin": "marketplace", "source_digest": digest, "parent_release": null});
+        // The owner requires the published release, immutable descriptor and
+        // platform admission to agree. Model valid owner evidence rather than
+        // bypassing publication validation to exercise localization.
+        descriptor.validate().unwrap();
+        let artifact_fact = |key: &str| artifact[key].as_str().unwrap().to_owned();
+        let descriptor_json = serde_json::to_string(&descriptor).unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO registry_publish_platform_admissions
+             (request_id, media_type, registry_id, repository, manifest_digest,
+              payload_digest, descriptor_digest, descriptor, runtime_kind)
+             VALUES ('request-1', ?, ?, ?, ?, ?, ?, ?, 'rhai')",
+            vec![
+                rustok_modules::MODULE_ARTIFACT_RHAI_SOURCE_MEDIA_TYPE.into(),
+                artifact_fact("registry_id").into(),
+                artifact_fact("repository").into(),
+                artifact_fact("oci_manifest_digest").into(),
+                artifact_fact("payload_digest").into(),
+                artifact_fact("descriptor_digest").into(),
+                descriptor_json.clone().into(),
+            ],
+        ))
+        .await
+        .unwrap();
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO registry_module_release_artifacts VALUES ('release-1', 'request-1', ?, ?, ?)",
-            vec![artifact.to_string().into(), serde_json::to_string(&descriptor).unwrap().into(), lineage.to_string().into()],
+            vec![artifact.to_string().into(), descriptor_json.into(), lineage.to_string().into()],
         )).await.unwrap();
         db
     }
@@ -943,6 +966,25 @@ mod tests {
                 includes_remote
             );
         }
+
+        db.execute_unprepared(
+            "UPDATE registry_publish_platform_admissions SET repository = 'wrong/repository'",
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            project_entries(
+                &db,
+                &catalog,
+                &manifest,
+                &registry,
+                &MarketplaceCatalogQuery::default(),
+                Some("ru"),
+                Some("en"),
+            )
+            .await,
+            Err(ModuleMarketplaceError::Unavailable)
+        ));
     }
 
     fn snapshot(

@@ -547,6 +547,7 @@ fn ForumShowcase(
     let composer_categories = categories.items.clone();
     let overview_categories = categories.items.clone();
     let overview_total = categories.total;
+    let overview_locale = StoredValue::new(showcase_locale.clone());
     let (view_mode, set_view_mode) = signal(ForumViewMode::Topics);
 
     // Cursor paging state. The owner returns `nextCursor` with every list page, so the widget can
@@ -865,6 +866,7 @@ fn ForumShowcase(
                         <CategoryOverview
                             items=overview_categories
                             total=overview_total
+                            locale=overview_locale.get_value()
                             tag_id
                             search
                             feed_tab
@@ -990,9 +992,9 @@ fn ForumCategoryContext(
                         <ForumCategoryImage url=category.image_url.clone()
                             fallback=category.icon.clone().unwrap_or_else(|| category.name.chars().take(2).collect::<String>().to_uppercase())
                             class="h-12 w-12 rounded-xl bg-primary/10 text-primary".to_string() />
-                        {category.name}
+                        <span class="min-w-0 [overflow-wrap:anywhere]">{category.name}</span>
                     </h1>
-                    <p class="mt-2 text-sm text-muted-foreground">{category.description}</p>
+                    <p class="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{category.description}</p>
                 </div>
             })}
             {(!children.is_empty()).then(|| view! {
@@ -1003,14 +1005,14 @@ fn ForumCategoryContext(
                             let href = category_href(&category.effective_locale, &category.slug)?;
                             let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref(), feed_tab));
                             Some(view! {
-                                <a href=href lang=category.effective_locale dir="auto" class="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
+                                <a href=href lang=category.effective_locale dir="auto" class="min-w-0 rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
                                     <span class="flex items-center gap-2 text-sm font-semibold">
                                         <ForumCategoryImage url=category.image_url.clone()
                                             fallback=category.icon.clone().unwrap_or_else(|| category.name.chars().take(2).collect::<String>().to_uppercase())
                                             class="h-8 w-8 rounded-lg bg-primary/10 text-xs text-primary".to_string() />
-                                        {category.name}
+                                        <span class="min-w-0 [overflow-wrap:anywhere]">{category.name}</span>
                                     </span>
-                                    <p class="mt-1 text-xs text-muted-foreground">{category.description}</p>
+                                    <p class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{category.description}</p>
                                 </a>
                             })
                         }).collect_view()}
@@ -1115,7 +1117,7 @@ fn ForumCategoryRail(
                             <span class=format!("absolute inset-y-0 left-0 w-1.5 {}", card.accent_class)></span>
                             <div class="pl-3">
                                 <div class="flex items-start justify-between gap-3">
-                                    <div>
+                                    <div class="min-w-0 flex-1">
                                         <h4
                                             data-forum-target-localized=""
                                             lang=content_lang
@@ -1126,15 +1128,15 @@ fn ForumCategoryRail(
                                             <ForumCategoryImage url=item.image_url.clone()
                                                 fallback=item.icon.clone().unwrap_or_else(|| item.name.chars().take(1).collect::<String>().to_uppercase())
                                                 class="h-6 w-6 rounded-md bg-primary/10 text-xs text-primary".to_string() />
-                                            <span>{card.name}</span>
+                                            <span class="min-w-0 [overflow-wrap:anywhere]">{card.name}</span>
                                         </h4>
                                         <p
                                             data-forum-route-identifier=""
                                             dir="ltr"
-                                            class="mt-1 text-xs text-muted-foreground"
+                                            class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
                                         >{card.slug_badge}</p>
                                     </div>
-                                    <span class="rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                                    <span class="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                                         {card.topic_count}
                                     </span>
                                 </div>
@@ -1142,7 +1144,7 @@ fn ForumCategoryRail(
                                     data-forum-target-localized=""
                                     lang=description_lang
                                     dir="auto"
-                                    class="mt-3 line-clamp-3 text-sm text-muted-foreground"
+                                    class="mt-3 line-clamp-3 text-sm text-muted-foreground [overflow-wrap:anywhere]"
                                 >
                                     {card.description}
                                 </p>

@@ -159,6 +159,10 @@ pub(super) async fn bootstrap_app_runtime_inner(
     ManifestManager::validate(&manifest)
         .and_then(|_| ManifestManager::validate_with_registry(&manifest, &registry))
         .map_err(|error| Error::BadRequest(format!("modules.toml validation failed: {error}")))?;
+    // Publish the validated selection before Events opens durable broker
+    // routes. Explicit worker configuration must be checked against these
+    // owners before any external subscription or retention registration.
+    runtime_ctx.shared_insert(registry.clone());
     runtime_ctx.shared_insert(
         crate::services::event_transport_factory::IggyConnectorInstalled(
             manifest.modules.contains_key("iggy_connector"),
@@ -273,7 +277,6 @@ pub(super) async fn bootstrap_app_runtime_inner(
     };
     product_search_pilot?;
     runtime_ctx.shared_insert(runtime_extensions.clone());
-    runtime_ctx.shared_insert(registry.clone());
     runtime_ctx.shared_insert(rustok_modules::SharedModuleMarketplaceCatalog(Arc::new(
         crate::services::marketplace_catalog_adapter::ServerMarketplaceCatalog::new(
             runtime_ctx.clone(),

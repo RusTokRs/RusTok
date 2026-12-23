@@ -153,7 +153,7 @@ permissive AI-export fallback while that evidence gate is open.
 ## Entry points
 
 - `flex::FlexModule`
-- `flex::FieldDefRegistry`
+- `flex::FieldDefRegistry` (fallible registration; one validated adapter per donor)
 - `flex::FieldDefinitionService`
 - `flex::{CreateFieldDefinitionCommand, UpdateFieldDefinitionCommand, FieldDefinitionView, FieldDefinitionViewSource}`
 - `flex::impl_field_definition_command_conversions!`

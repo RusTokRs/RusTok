@@ -84,14 +84,14 @@ pub fn start_forum_search_inbox_worker_if_ready(ctx: &ServerRuntimeContext) -> R
                     .to_string(),
             )
         })?;
-    let Some(forum_source) =
-        source_registry.build_with_extensions("forum", ctx.db_clone(), extensions.as_ref())
-    else {
-        tracing::warn!(
-            "Forum Search inbox worker not started: Forum projection source is unavailable"
-        );
-        return Ok(());
-    };
+    let forum_source = source_registry
+        .build_with_extensions("forum", ctx.db_clone(), extensions.as_ref())
+        .filter(|source| source.is_available())
+        .ok_or_else(|| {
+            Error::Message(
+                "Forum Search inbox worker requires an available Forum projection source".into(),
+            )
+        })?;
     let owner_source = extensions
         .get::<SharedForumProjectionOwnerRevisionSourcePort>()
         .cloned()
@@ -257,6 +257,27 @@ mod tests {
         );
         ctx.shared_insert(rustok_core::ModuleRegistry::new());
         start_forum_search_inbox_worker_if_ready(&ctx).unwrap();
+        assert!(!ctx.shared_contains::<ForumSearchInboxWorkerHandle>());
+    }
+
+    #[test]
+    fn selected_forum_without_projection_source_fails_bootstrap() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        ctx.shared_insert(rustok_core::ModuleRegistry::new().register(rustok_forum::ForumModule));
+        let mut extensions = ModuleRuntimeExtensions::default();
+        extensions.insert(Arc::new(
+            rustok_search::SearchProjectionSourceRegistry::default(),
+        ));
+        ctx.shared_insert(Arc::new(extensions));
+        let error = start_forum_search_inbox_worker_if_ready(&ctx).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("requires an available Forum projection source")
+        );
         assert!(!ctx.shared_contains::<ForumSearchInboxWorkerHandle>());
     }
 

@@ -103,6 +103,27 @@ shared digest for commands whose top-level context/reason fields follow this
 contract; owners with a narrower identity define an explicit fingerprint
 instead of hashing arbitrary nested payload conventions.
 
+Registry publication now persists the exact reviewed `expected_revision` with
+its operation receipt and verifies it, the actor, semantic evidence, and the
+same request–release–artifact identity on replay. Migration 000338 preserves
+older receipt audit records with an unknown revision instead of reconstructing
+it from current request state; those keys fail closed and require operator
+reconciliation. New receipt writes require a positive, incrementable signed
+revision, and that recorded revision is immutable. Drain old publication
+writers before applying this migration. No releases or historical receipts
+are deleted or rewritten.
+
+Platform-build, Alloy and external-prebuilt staging retries keep the current
+owner authorization and eligibility checks, but return the existing receipt
+and locked request revision without reapplying stage effects. A new owner
+command must satisfy the current revision CAS before advancing later stages.
+The platform-build receipt compares both the OCI manifest and signature
+manifest identities. Owner-evidence attempt numbering uses the checked
+successor and rejects exhausted attempts rather than overflowing. On
+2026-12-23 scoped governance/build/promotion/distribution and installation
+migration smoke tests passed, including the SQLite and PostgreSQL 17.12
+publication-receipt migration. This is not distributed rollout evidence.
+
 ### Private artifact object storage identity
 
 Direct object uploads and staged upload chunks use create-only storage
@@ -1220,9 +1241,10 @@ ordinary discovery/install state and does not silently disable an already
 admitted tenant intent. `ModuleControlPlane::artifact_security` owns explicit
 quarantine, quarantine-clear, and terminal emergency-revoke commands with
 revision CAS, platform authorization, exact idempotency replay, and outbox
-events. The owner calls the host authorizer inside the transition transaction,
-before replay and before taking the platform slug activation lock; the host
-must retain direct credential and current RBAC row fences through commit.
+events. The owner calls the host authorizer inside the transition transaction:
+identity first, then the platform slug activation fence, then current role
+authority before replay or state mutation. The host must retain direct
+credential and current RBAC row fences through commit.
 The owner then calls the host's final authority check immediately before both
 new-state and exact-replay commits, after lock waits and all writes, so a
 time-bounded direct credential cannot expire while the transaction is pending.
@@ -1230,7 +1252,19 @@ Therefore an exact idempotency replay still requires current authorization
 and a still-live credential at its commit boundary.
 The read-only security resolver feeds effective policy with redacted
 status/revision/release facts; quarantine and revoke block new execution, while
-a revoked state cannot be cleared.
+a revoked state cannot be cleared. The security and registry status are read
+together in a single statement. Complete global-table visibility is required:
+active PostgreSQL RLS on either security or registry release state, or on the
+registry execution witness, cannot be interpreted as clear/unlisted absence.
+Commit-time security and registry witness checks require READ COMMITTED.
+Migration 000339 preserves the release witness under ordinary DML: initial
+revision one must be quarantined or revoked, a changed state requires its
+exact successor, and revoked state, identity, removal, and replacement are
+terminal/forbidden. PostgreSQL late DML takes the existing nonwaiting slug
+advisory gate; SQLite rejects implicit replacement even with recursive triggers
+disabled. The migration validates surviving witnesses without fabricating lost
+history. These guards do not authorize direct SQL security commands or replace
+the owner epoch, command receipt and outbox transaction.
 Successful build results must carry the complete component, SBOM, provenance,
 interface, and validation evidence. Failed and cancelled results reject those
 success artifacts and require a structured diagnostic matching the terminal
@@ -1315,7 +1349,14 @@ approval path. A request is eligible only for an active platform-built release;
 the owner reloads its platform build staging row and completed tenant-scoped
 build request/result, then binds the exact source reference, source digest,
 dependency-lock digest, Cargo package, normalized crate-local native entry type,
-component digest, and OCI publication receipt. Source identity must be the exact
+component digest, and OCI publication receipt. The release's uploaded input
+checksum is not the compiled component digest: promotion and distribution use
+the canonical published descriptor/admission projection's payload and OCI
+manifest instead. The staging row must belong to the current submitted request
+and bind its exact source reference, lineage, component, manifest and signature
+identity. The tenant-scoped completed build is re-read through the build
+owner's request/result digest, project, attempt and idempotency validation,
+not only JSON structure. Source identity must be the exact
 `cas://sha256:<hex>` reference. Approval
 requires immutable ownership, dependency-audit, test, and static-review evidence
 plus revision CAS, exact-replay idempotency, and separate fail-closed host
@@ -1473,7 +1514,17 @@ operation ledger and fleet conflict fence, retain their exact predecessor, and
 prove owner/controller/reconciler/agent protocol compatibility. The host
 supervisor applies only exact desired assignments as a narrow executor; this
 crate records and revalidates lifecycle facts but does not install or
-self-update the tools.
+self-update the tools. Operations-tool publication acknowledges only an exact
+persisted signed release; conflicting release IDs or versions fail closed.
+Signed timestamps must be representable at microsecond precision before
+publication, and PostgreSQL uses typed timestamp binds. Ordinary operation/
+assignment times use the common storage precision. Supervisor reports echo
+both the current recovery attempt (0 for forward maintenance, 1 for the
+single predecessor recovery) and the desired component digest; a byte-identical
+component cannot let a late forward-generation report converge recovery.
+The assignment read supplies that attempt from the same owner record.
+These owner-side checks do not replace authenticated supervisor transport
+or provide a production maintenance dispatcher.
 
 Artifact permission descriptors carry immutable localized labels and
 descriptions. The current installation command sends them through the shared
@@ -2305,6 +2356,47 @@ resource identity; descriptor validity is an admission-time invariant
 and is no longer re-proven for every active installation inside the
 activation transaction.
 
+### Bounded schedule materialization and uncertain delivery recovery
+
+Skip advances the watermark only through examined misfire/slot pages. A
+page-limited grace window resumes at the last examined slot rather than
+losing the rest; large old-misfire scans resume at the last examined UTC
+instant. The owner inspects at most 10,000 UTC minutes per time page, even for
+a sparse cron, and advances empty pages. Matching the local cron against
+monotonic UTC instants preserves both repeated-hour occurrences, skips
+nonexistent local times and respects historical second offsets. A backwards
+clock never moves the watermark backwards. RunOnce selects the latest slot
+in a bounded time page (not the latest of an unbounded backlog). Forbid materializes at most one slot from a page with no
+active durable delivery and skips the remainder; with active work it skips
+the entire selected page. The transaction revalidates the selected exact
+admission and schedule digest before even initializing a cursor. An inactive,
+retired, or security-blocked winner is omitted without falling back to a
+lower scope; queue enqueue independently revalidates admission. A materializer
+failure is observable but does not prevent separately gated, previously durable
+slots from being claimed. This does not establish a shared projection/dispatch
+snapshot, distinguish Queue and Allow at claim time across replicas, or prove
+physical execution has stopped.
+
+The migration registration guard pins the three existing dated identities
+sharing ordinal `000001` (artifact installations, native build leases and
+native lease renewals) and rejects all new ordinal collisions. Their full
+migration names are durable applied keys; this change does not rename or
+reapply those migrations.
+
+Migration `000341` captures the exact claimed event/schedule binding's
+idempotency declaration inside its claim transaction. Stop old delivery workers
+before migration. An expired claim whose declaration was None or is unknown
+(including pre-migration claims) becomes dead-letter evidence with
+`lease_expired_execution_uncertain`; it does not auto-retry. Required and
+BestEffort may retry under the existing bounded attempt budget and backoff.
+The token is cleared on expiry; an expired or settled work item fails the
+tenant-scoped live-claim check before dispatch. The live check is not a lock
+over an external effect. An exact lifecycle-hook heartbeat must also remain
+live after either a success or an error; lost ownership or heartbeat
+persistence after the committed state leaves the post-hook outcome pending for
+reconciliation. These changes do not prove guest effects stopped or make
+uncertain execution safe to repeat.
+
 ### Schedule digest upgrade note (R3-41)
 
 Schedule binding digests are computed over the canonical six-field cron
@@ -2354,14 +2446,49 @@ restart returns to the start. Insertion behind the cursor is picked up on a
 later cycle. This maintenance does not delete the underlying artifact bytes
 or change which holds are active during an owner collection check.
 
+### Bounded predecessor-incompatible queue drain
+
+The internal queue-drain owner service requires an injected transaction-bound
+host authorizer before any receipt access or cancellation, and rechecks its
+authority before every commit, including replay. A request targets one exact
+tenant and an installation in that tenant or the shared platform scope;
+a batch limit outside 1–500 is rejected rather than clamped. Migration 000340
+persists one tenant/idempotency-key receipt with the original actor, trace,
+correlation, reason, installation and semantic request digest. Both pending
+queue mutations and the bounded result commit atomically. The exact retry
+returns its original counts without draining another batch; a different
+actor, target or limit conflicts. No already-running delivery is mutated,
+and the reported remaining count is the pending-work snapshot, not a
+quiescence or retirement witness. No synthetic work or external traffic is
+created. The transport and production authorization adapter remain unmounted.
+
 ### Operator retention projection
 
-The internal operator status and support bundle use the same retention basis:
-the serving installation, or the newest installation when nothing serves.
-The hold store selects only its exact manifest and admitted-payload keys.
-Unrelated rows are not decoded; an unreadable or mismatched selected row
-still fails the projection. These read models are not wired into a transport
-and do not authorize callers.
+The internal operator preview, status and support bundle read one scoped
+owner snapshot (transaction-local PostgreSQL RLS and repeatable-read).
+The unique active admission, or newest installation when none is active,
+is the status and retention basis; its installation ID, work generation and
+holds agree. A retired newest candidate does not masquerade as pending work;
+ambiguous, uninstalled or retired active admissions and inconsistent stored
+descriptor identities fail closed. The predecessor is the exact durable
+rollback pointer within the scope, never inferred from installation time.
+Tenant enablement and global release security/registry status are separate
+from lifecycle presentation; a disabled/quarantined/revoked admission is
+not labelled Active. Redacted diagnostics do not expose security reasons.
+The hold store selects only the basis's exact manifest and admitted-payload
+keys. Unrelated hold rows are not decoded; an unreadable or mismatched
+selected row fails the projection.
+
+Preview validates an admitted candidate's scope and slug/version/payload/
+publisher identity. Automatic preview eligibility requires exact candidate
+schema evidence, even for a previously stateless installation; a security
+blocked candidate denies every mode. The internal projection cannot
+enumerate tenants consuming shared platform installations, so platform
+affected-tenant count is unknown and automatic platform preview is denied
+rather than inferred from tenant-specific installation rows. Preview digest
+commits to the displayed scope, identities, reason, mode, impacts, eligibility
+and fences. The digest and these read models are not authorization, do not
+prove topology/effective policy convergence and are not mounted in a transport.
 
 The GraphQL retention lookup instead follows the caller's unresolved transition
 operations. Modules reads those checkpoint IDs and their active rollout holds in
@@ -2379,7 +2506,14 @@ share a nonblocking namespace fence at read-committed isolation, and SQLite
 serializes their trigger checks in its writer. The fenced hold-side check
 reads candidate existence across tenant policies without exposing records.
 The cutover refuses conflicting persisted holds and claims rather than
-guessing which external storage effects have happened.
+guessing which external storage effects have happened. After both owner locks
+are acquired, the collector re-reads queued-at and the live database clock
+before checking grace or reclaiming a stalled claim. Every initial or resumed
+delete requires the exact tenant/owner/namespace published physical-key
+allocation, including historical keys backfilled by migration 000230.
+Missing, mismatched or reserved identities remain retained; a name or suffix
+is not deletion authority. The claim retires the allocation before external
+I/O, so NotFound can safely be reconciled only on that retired key.
 
 ## Verification
 
@@ -2404,7 +2538,10 @@ The request scope capture shares its invalidation flag and never serializes
 bearer evidence to a worker. Initial preflight and each capability call check
 current direct-session/RBAC authority, tenant serving policy and readiness
 (non-lifecycle), and exact current installation/grant evidence (capability
-calls). Only declared binding capabilities are eligible. Owner lifecycle and
+calls). Only declared binding capabilities are eligible. Standalone dynamic
+owner grant resolution and transaction-bound grant checks also reject a
+currently quarantined/revoked or unavailable release; these checks alone are
+not live execution-continuity evidence. Owner lifecycle and
 durable work retain their own admission; audit actor attribution does not
 create a direct credential. Scope and lease expiry are checked before launch
 and before returning output. The guard removes the lease on completion,
@@ -2732,7 +2869,22 @@ source contention regressions are authored, not executed.
 
 ### Exact durable security epoch advancement
 
-Security epoch advancement now requires a transaction-capable connection: the owner reserves the exclusive singleton fence, observes the predecessor, and validates both UPDATE RETURNING and the persisted exact successor, reason and storage-normalized timestamp before committing its transaction/savepoint. A suppressed or rewritten effect rolls back the attempted advancement; enclosing quarantine/revocation transactions must still roll back on error. SQLite's shared and exclusive fence reserve the writer with a zero-row UPDATE, avoiding row-trigger effects during validation. PostgreSQL retains READ COMMITTED, complete visibility, NOWAIT relation admission and intentionally blocking canonical singleton row serialization. Source regressions cover SQLite and opt-in PostgreSQL; execution remains pending. This does not prove the registry/activation/RBAC/Outbox cross-owner lock hierarchy.
+A security epoch successor uses the positive signed-integer database domain;
+the in-memory advancement model is confined to test-support and fails without
+mutation on invalid or exhausted input. Security epoch advancement now
+requires a transaction-capable connection: the owner reserves the exclusive singleton fence, observes the predecessor, and validates both UPDATE RETURNING and the persisted exact successor, reason and storage-normalized timestamp before committing its transaction/savepoint. A suppressed or rewritten effect rolls back the attempted advancement; enclosing quarantine/revocation transactions must still roll back on error. SQLite's shared and exclusive fence reserve the writer with a zero-row UPDATE, avoiding row-trigger effects during validation. PostgreSQL retains READ COMMITTED, complete visibility, NOWAIT relation admission and intentionally blocking canonical singleton row serialization. Source regressions cover SQLite and opt-in PostgreSQL; execution remains pending. This does not prove the registry/activation/RBAC/Outbox cross-owner lock hierarchy.
+
+### Settings recovery collection scan
+
+The bounded settings recovery collector returns a continuation position after
+the last examined row, including held or policy-denied rows. Supply the
+returned `next` as `after` with the same tenant and policy snapshot until no
+continuation remains, then start a new round to reconsider retained points.
+Interrupted collections precede new work; each rank is ordered by recovery
+point UUID. The cursor is scheduling evidence only, does not authorize
+collection and cannot bypass policy, locked state, retention revision or holds.
+The caller owns continuation persistence; no automatic production worker is
+introduced.
 
 ### Collection completion evidence
 

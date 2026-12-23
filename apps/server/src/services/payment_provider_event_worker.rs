@@ -2,11 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rustok_tenant::entities::tenant;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Statement, Value,
-};
+use rustok_tenant::TenantService;
 use tokio::task::JoinHandle;
 use tokio::time::{MissedTickBehavior, interval};
 
@@ -17,9 +13,6 @@ static PAYMENT_PROVIDER_EVENT_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1)
 const PAYMENT_PROVIDER_EVENT_SWEEP_INTERVAL: Duration = Duration::from_secs(10);
 const PAYMENT_PROVIDER_EVENT_SWEEP_BATCH: u64 = 50;
 const PAYMENT_PROVIDER_EVENT_TENANT_PAGE: u64 = 100;
-// Match the Tenant owner's SQLite UUID witness and active-tenant cursor
-// normalization. Recovery must include disabled tenants as well.
-const SQLITE_TENANT_UUID_KEY: &str = "CASE typeof(id) WHEN 'blob' THEN lower(hex(id)) WHEN 'text' THEN lower(replace(id, '-', '')) END";
 
 pub struct PaymentProviderEventWorkerHandle {
     instance_id: u64,
@@ -61,7 +54,7 @@ pub fn spawn_payment_provider_event_worker(
             observers,
         )),
     );
-    let tenants = db;
+    let tenants = TenantService::new(db);
 
     tracing::info!(
         worker = "payment_provider_event_recovery",
@@ -76,7 +69,7 @@ pub fn spawn_payment_provider_event_worker(
 
 async fn worker_loop(
     instance_id: u64,
-    tenants: DatabaseConnection,
+    tenants: TenantService,
     recovery: rustok_payment::PaymentProviderEventRecoveryService,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -117,7 +110,7 @@ async fn worker_loop(
 /// verified provider event or leave captured/authorized state unresolved.
 async fn sweep_tenants(
     instance_id: u64,
-    tenants: &DatabaseConnection,
+    tenants: &TenantService,
     recovery: &rustok_payment::PaymentProviderEventRecoveryService,
     stop_rx: &tokio::sync::watch::Receiver<bool>,
 ) {
@@ -128,7 +121,10 @@ async fn sweep_tenants(
             // selecting more tenants or starting new provider work.
             return;
         }
-        let items = match next_recovery_tenant_batch(tenants, after_tenant_id).await {
+        let items = match tenants
+            .list_tenant_statuses_after(after_tenant_id, PAYMENT_PROVIDER_EVENT_TENANT_PAGE)
+            .await
+        {
             Ok(result) => result,
             Err(_error) => {
                 tracing::error!(
@@ -203,115 +199,52 @@ async fn sweep_tenants(
     }
 }
 
-struct RecoveryTenant {
-    id: uuid::Uuid,
-    is_active: bool,
-}
-
-fn recovery_tenant_query(after: Option<uuid::Uuid>) -> sea_orm::Select<tenant::Entity> {
-    let mut query = tenant::Entity::find()
-        .select_only()
-        .columns([tenant::Column::Id, tenant::Column::IsActive])
-        .order_by_asc(tenant::Column::Id);
-    if let Some(id) = after {
-        query = query.filter(tenant::Column::Id.gt(id));
-    }
-    query.limit(PAYMENT_PROVIDER_EVENT_TENANT_PAGE)
-}
-
-async fn next_recovery_tenant_batch(
-    db: &DatabaseConnection,
-    after: Option<uuid::Uuid>,
-) -> Result<Vec<RecoveryTenant>, DbErr> {
-    if db.get_database_backend() == DbBackend::Sqlite {
-        // Compare canonical UUID strings, never TEXT against a bound UUID
-        // BLOB. Otherwise legacy text IDs can be skipped, and decoding an
-        // entire page as tenant::Model can fail before any recovery starts.
-        let (suffix, values): (String, Vec<Value>) = match after {
-            Some(cursor) => (
-                format!("WHERE ({SQLITE_TENANT_UUID_KEY}) > ?1 ORDER BY cursor_key LIMIT ?2"),
-                vec![
-                    cursor.simple().to_string().into(),
-                    PAYMENT_PROVIDER_EVENT_TENANT_PAGE.into(),
-                ],
-            ),
-            None => (
-                "ORDER BY cursor_key LIMIT ?1".into(),
-                vec![PAYMENT_PROVIDER_EVENT_TENANT_PAGE.into()],
-            ),
-        };
-        let rows = db.query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            format!("SELECT ({SQLITE_TENANT_UUID_KEY}) AS cursor_key, is_active FROM tenants {suffix}"),
-            values,
-        )).await?;
-        return rows
-            .into_iter()
-            .map(|row| {
-                let key: String = row.try_get("", "cursor_key")?;
-                let id = uuid::Uuid::try_parse(&key)
-                    .map_err(|_| DbErr::Type("invalid payment recovery tenant UUID".into()))?;
-                Ok(RecoveryTenant {
-                    id,
-                    is_active: row.try_get("", "is_active")?,
-                })
-            })
-            .collect();
-    }
-
-    Ok(recovery_tenant_query(after)
-        .into_tuple::<(uuid::Uuid, bool)>()
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|(id, is_active)| RecoveryTenant { id, is_active })
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn recovery_tenant_scan_has_stable_keyset_cursor_and_bounded_batch() {
-        use sea_orm::{DbBackend, QueryTrait};
-        let cursor = uuid::Uuid::from_u128(42);
-        let sql = super::recovery_tenant_query(Some(cursor))
-            .build(DbBackend::Sqlite)
-            .to_string();
-        assert!(sql.contains("ORDER BY"), "{sql}");
-        assert!(sql.contains("id"), "{sql}");
-        assert!(sql.contains(" > "), "{sql}");
-        assert!(sql.contains("LIMIT"), "{sql}");
-    }
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
     #[tokio::test]
     async fn recovery_tenant_scan_does_not_skip_after_previous_tenant_is_deleted() {
-        use sea_orm::{ActiveModelTrait, EntityTrait, Set};
-
-        let db = rustok_test_utils::db::setup_test_db_with_migrations::<
-            rustok_migrations::SqliteTestMigrator,
-        >()
-        .await;
-
+        // This cursor contract needs only Tenant's identity/status
+        // projection. The full distribution migrator contains unrelated
+        // PostgreSQL-only Product migrations, so it is not a SQLite fixture.
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL, is_active BOOLEAN NOT NULL);",
+        )
+        .await
+        .unwrap();
         for i in 1..=3_u128 {
-            let mut tenant =
-                tenant::ActiveModel::new(&format!("Tenant {i}"), &format!("worker-tenant-{i}"));
-            tenant.id = Set(uuid::Uuid::from_u128(i));
-            tenant.insert(&db).await.expect("tenant inserted");
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO tenants VALUES (?1, 1)",
+                [uuid::Uuid::from_u128(i).into()],
+            ))
+            .await
+            .expect("tenant inserted");
         }
 
-        let first = super::next_recovery_tenant_batch(&db, None)
+        let owner = TenantService::new(db.clone());
+        let first = owner
+            .list_tenant_statuses_after(None, PAYMENT_PROVIDER_EVENT_TENANT_PAGE)
             .await
             .expect("load recovery page");
         assert_eq!(first.len(), 3);
         let last_seen = first[0].id;
-        tenant::Entity::delete_by_id(last_seen)
-            .exec(&db)
+        let deleted = db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "DELETE FROM tenants WHERE id = ?1",
+                [last_seen.into()],
+            ))
             .await
             .expect("delete preceding tenant");
+        assert_eq!(deleted.rows_affected(), 1);
 
-        let remaining = super::next_recovery_tenant_batch(&db, Some(last_seen))
+        let remaining = owner
+            .list_tenant_statuses_after(Some(last_seen), PAYMENT_PROVIDER_EVENT_TENANT_PAGE)
             .await
             .expect("resume after deleted cursor");
         assert_eq!(
@@ -332,7 +265,11 @@ mod tests {
         )
         .await
         .unwrap();
-        let first = next_recovery_tenant_batch(&db, None).await.unwrap();
+        let owner = TenantService::new(db);
+        let first = owner
+            .list_tenant_statuses_after(None, PAYMENT_PROVIDER_EVENT_TENANT_PAGE)
+            .await
+            .unwrap();
         assert_eq!(
             first
                 .iter()
@@ -345,7 +282,11 @@ mod tests {
             ]
         );
         for (cursor, expected) in [(1, vec![2, 3]), (2, vec![3]), (3, vec![])] {
-            let next = next_recovery_tenant_batch(&db, Some(uuid::Uuid::from_u128(cursor)))
+            let next = owner
+                .list_tenant_statuses_after(
+                    Some(uuid::Uuid::from_u128(cursor)),
+                    PAYMENT_PROVIDER_EVENT_TENANT_PAGE,
+                )
                 .await
                 .unwrap();
             assert_eq!(

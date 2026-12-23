@@ -1,6 +1,7 @@
 use leptos::prelude::*;
 use rustok_api::normalize_locale_tag;
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Icon, IconName};
 
 use super::composer::ComposerSignal;
 use super::member_card::ForumAuthorBadge;
@@ -217,7 +218,7 @@ pub fn ForumTopicFeed(
                                         card.container_class
                                     )>
                                         <div class="flex flex-wrap items-start justify-between gap-4">
-                                            <div class="space-y-3">
+                                            <div class="min-w-0 grow basis-48 space-y-3 [overflow-wrap:anywhere]">
                                                 <div class="flex flex-wrap items-center gap-2">
                                                     <span class=card.status_badge_class>
                                                         {crate::i18n::status_label(
@@ -233,7 +234,7 @@ pub fn ForumTopicFeed(
                                                     {card.is_solved.then(|| {
                                                         let class = "inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300";
                                                         let badge = view! {
-                                                            <span aria-hidden="true">"✓"</span>
+                                                            <Icon name=IconName::Check size=12 />
                                                             <span>{solved_label.clone()}</span>
                                                         };
                                                         match solution_href {
@@ -248,19 +249,24 @@ pub fn ForumTopicFeed(
 
                                                     // Unread Badge
                                                     {card.is_unread.then(|| view! {
-                                                        <span class=card.unread_badge_class>{unread_label}</span>
+                                                        <span class=card.unread_badge_class>
+                                                            <span aria-hidden="true" class="h-1.5 w-1.5 shrink-0 rounded-full bg-current"></span>
+                                                            {unread_label}
+                                                        </span>
                                                     })}
 
                                                     // Pinned Badge
                                                     {card.is_pinned.then(|| view! {
-                                                        <span class="rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                                        <span class="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                                            <Icon name=IconName::Pin size=12 />
                                                             {pinned_label.clone()}
                                                         </span>
                                                     })}
 
                                                     // Locked Badge
                                                     {card.is_locked.then(|| view! {
-                                                        <span class="rounded-full bg-destructive/10 px-2.5 py-1 text-[11px] font-medium text-destructive">
+                                                        <span class="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2.5 py-1 text-[11px] font-medium text-destructive">
+                                                            <Icon name=IconName::Lock size=12 />
                                                             {locked_label.clone()}
                                                         </span>
                                                     })}
@@ -313,13 +319,13 @@ pub fn ForumTopicFeed(
                                                 })}
                                                 <ForumAuthorBadge author_id />
                                             </div>
-                                            <div class="flex shrink-0 items-start gap-3">
+                                            <div class="ms-auto flex max-w-full shrink-0 flex-wrap items-start justify-end gap-3">
                                                 {move || cover_url.clone().filter(|_| !cover_failed.get()).map(|url| view! {
                                                     <img src=url alt="" loading="lazy" decoding="async"
-                                                        class="h-16 w-24 rounded-lg object-cover sm:h-20 sm:w-28"
+                                                        class="h-16 w-24 shrink-0 rounded-lg object-cover sm:h-20 sm:w-28"
                                                         on:error=move |_| cover_failed.set(true) />
                                                 })}
-                                                <div class="text-right">
+                                                <div class="min-w-0 text-end">
                                                 {let count = view! {
                                                     <span class="block text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
                                                         {replies_label.clone()}

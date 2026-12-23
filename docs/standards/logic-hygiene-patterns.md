@@ -161,6 +161,44 @@ automatic diagnostic or requires evidence from the owner.
   SQLite owner regressions passed locally on 2026-12-23 for contradictory
   release/admission identity, unrelated invalid release and incompatible media.
 
+### P-PUBLICATION-REPLAY-REVISION — Preserve the reviewed CAS and do not repeat stage effects
+
+- **Category / dimensions:** idempotency, ownership, transactional effects and state transitions.
+- **Failure:** the publication receipt omitted its expected request revision,
+  so another CAS value could replay the same key. Registry staging replay
+  also reconciled later validation stages without the current revision CAS;
+  the platform-build receipt did not compare stored OCI manifest identities.
+- **Correction:** persist the reviewed revision at first commit, compare it
+  on replay after matching owner authority, and fail closed for historical
+  receipts without revision evidence. The old key returns the existing
+  staging result without writing later stage effects. Recheck the immutable
+  manifest and signature receipt; only an advancing command under current
+  revision may change owner stage state.
+- **Detection:** `rg -n 'registry_publication_operations|created: false|artifact_manifest_digest|signature_manifest_digest' crates/modules/rustok-modules/src/governance`.
+- **Evidence:** [publication](../../crates/modules/rustok-modules/src/governance/publication.rs)
+  and [platform staging](../../crates/modules/rustok-modules/src/governance/staging.rs).
+  SQLite owner and migration regressions, and PostgreSQL 17.12 receipt
+  migration regression, passed locally on 2026-12-23.
+
+### P-PROMOTION-ADMITTED-BUILD-IDENTITY — Source checksum is not component identity
+
+- **Category / dimensions:** provenance, immutable selection, tenant scope and read parity.
+- **Failure:** static promotion treated the registry release's uploaded input
+  checksum as the compiled component digest. It queried stored build JSON
+  without the build owner's independent tenant/project/request/result hashes
+  and did not compare the signature receipt or source reference/parent lineage.
+- **Correction:** re-read the same validated published release/admission
+  projection consumed by marketplace, select its exact staged component and
+  manifest for the current submission, and validate the tenant-scoped build
+  request/result via the owner readers inside the existing transaction. Compare
+  source reference/digest, lineage and both OCI receipt identities before
+  promotion or distribution selection.
+- **Detection:** `rg -n 'load_platform_build_evidence|published_artifact_contracts_for|read_build_request|read_build_result' crates/modules/rustok-modules/src`.
+- **Evidence:** [promotion](../../crates/modules/rustok-modules/src/promotion.rs)
+  and [build staging regression](../../crates/modules/rustok-modules/src/governance/tests/staging_platform_tests.rs).
+  SQLite regression passed for distinct input/component/manifest identities
+  and invalid build-result hash on 2026-12-23.
+
 ### P-UI-RETIRED-JOURNAL-ACKNOWLEDGEMENT — Fence cleanup before storage mutation
 
 - **Category / dimensions:** UI command recovery, asynchronous ordering and ABA.
@@ -7015,3 +7053,73 @@ identity and selected/observed parity. Detection:
 `rg -n 'native-composition-opt-ins|composition_roots' xtask/src/scaffold crates/libs/rustok-manifest/src`.
 Owner: [native build](../../crates/libs/rustok-manifest/src/native_build.rs);
 adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
+
+
+### P-MODULE-SECURITY-ABSENT-WITNESS
+
+- **Category / dimensions:** authorization, continuity, persistence.
+  Global release-security and registry-witness readers could treat an RLS-hidden
+  row as an implicit clear or unlisted baseline. Observe absence only with
+  complete visibility of every global authority relation in the same statement;
+  commit checks require current isolation. Preserve exact successor revisions
+  and terminal revocation even under ordinary DML. An independent current-grant
+  gate must deny blocked releases without claiming execution-lease continuity.
+- **Owner:** [security state](../../crates/modules/rustok-modules/src/security_state.rs),
+  [capability router](../../crates/modules/rustok-modules/src/artifact_capability_router.rs);
+  [witness migration](../../crates/modules/rustok-modules/src/migrations/m20261223_000339_artifact_security_state_integrity.rs).
+
+### P-MODULE-OBJECT-GC-UNPROVEN-FIRST-DELETE
+
+- **Category / dimensions:** destructive effects, tenant identity, timing.
+  A queue locator with an old-looking suffix is not proof of owned bytes.
+  Require exact published allocation evidence before the first delete or
+  reclaim; retire it durably under the claim and recheck grace using the
+  database clock after acquiring owner locks. Missing or foreign identity
+  remains retained, even if the object exists and no local reference is visible.
+- **Owner:** [data-object GC](../../crates/modules/rustok-modules/src/data/gc.rs).
+
+### P-MODULE-SETTINGS-COLLECTION-HELD-PREFIX
+
+- **Category / dimensions:** liveness, bounded scanning.
+  A fixed first page of policy-denied or held settings recovery points could
+  prevent every later point from reaching its locked collection check. Return a
+  tenant/policy-bound continuation after the last examined point; resume after
+  held rows and wrap after end of round. This cursor is not deletion authority.
+- **Owner:** [settings recovery collection](../../crates/modules/rustok-modules/src/artifact_settings_recovery.rs).
+
+
+### P-MODULE-OPERATOR-PROJECTION-IDENTITY
+
+- **Category / dimensions:** read consistency, tenant scope, exact transition identity.
+  An operator read using separate unscoped pool queries could hide the active
+  installation under PostgreSQL RLS, combine different snapshots, infer a
+  predecessor from a chronological neighbor, or label blocked admissions
+  Active. Scope one consistent read transaction, require an unambiguous
+  validated admission and use the exact persisted predecessor pointer and
+  consistent status/hold basis. Unknown shared platform impact is not zero
+  and cannot prove automatic eligibility. Fingerprint displayed facts rather
+  than only manifest digests; the read projection is not operation authority.
+- **Owner:** [Modules operator](../../crates/modules/rustok-modules/src/operator.rs).
+
+### P-OPERATIONS-TOOL-RELEASE-AND-REPORT-IDENTITY
+
+- **Category / dimensions:** immutable signed identity, concurrency, recovery.
+  Conflict-ignored publication cannot acknowledge a different release with
+  the same ID or version. Read the actual persisted signed bytes in the
+  transaction, use representable signed timestamp precision and typed
+  backend binds. A desired component digest can be identical during forward
+  maintenance and predecessor recovery: include the owner recovery attempt
+  in the report, compare it under the operation lock and deny stale effects.
+- **Owner:** [operations-tool maintenance](../../crates/modules/rustok-modules/src/operations_tool.rs).
+
+
+### P-MODULE-QUEUE-DRAIN-REPLAY
+
+- **Category / dimensions:** destructive batch bounds, authorization, replay.
+  A zero limit must not silently become a destructive one-item batch, and a
+  lost response to a bounded drain must not cancel the next page on retry.
+  Validate the exact installation/tenant and command context, require
+  transaction-held authorization before replay/effect and at commit, and
+  persist the actor-bound receipt with both queue mutations. Treat recorded
+  remaining counts as a snapshot, not as proof that in-flight work stopped.
+- **Owner:** [queue-drain service](../../crates/modules/rustok-modules/src/queue_drain.rs).

@@ -1319,11 +1319,15 @@ server feature. The CLI rejects extras. Check missing roots independently.
 | Admin and Storefront | 1,792 | 256 |
 
 All 256 selections without Website, Blog or Community omit Content.
-Embedding Admin adds it through `richtext-assets`. Fix that edge and
-require 2,048 matches in each row. Preserve the four embedding modes as separate
-test dimensions. This experiment checked local feature selection only.
-The full Cargo graph, compiled registry, assets, database boot, tenant
-policy and live rollout remain separate acceptance gates.
+At that historical revision, embedding Admin added Content through
+`richtext-assets`. The shared frame router now belongs to `rustok-web`,
+and the server's asset feature no longer selects the Content module.
+Named Core, CRM and Blog selection/route controls are in
+`embedded-admin-richtext-owner-boundary.yml`; the complete 2,048-case
+matrix and full Cargo graph, database boot, tenant policy and live rollout
+remain separate acceptance gates. In particular, Admin SSR currently links
+SEO UI/owner packages which themselves depend on Content; removing the
+direct editor edge does not certify a physically Content-free executable.
 
 ## 8. Removing unnecessary connector modules
 

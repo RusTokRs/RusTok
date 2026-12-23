@@ -163,6 +163,10 @@ mod m20261214_000334_native_serving_activations;
 mod m20261214_000335_native_activation_continuity;
 mod m20261219_000336_rollout_hold_operation_index;
 mod m20261219_000337_fence_data_object_gc_retention;
+mod m20261223_000338_publication_receipt_revision;
+mod m20261223_000339_artifact_security_state_integrity;
+mod m20261223_000340_artifact_queue_drain_receipts;
+mod m20261223_000341_delivery_lease_retry_authority;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -333,6 +337,10 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261214_000335_native_activation_continuity::Migration),
         Box::new(m20261219_000336_rollout_hold_operation_index::Migration),
         Box::new(m20261219_000337_fence_data_object_gc_retention::Migration),
+        Box::new(m20261223_000338_publication_receipt_revision::Migration),
+        Box::new(m20261223_000339_artifact_security_state_integrity::Migration),
+        Box::new(m20261223_000340_artifact_queue_drain_receipts::Migration),
+        Box::new(m20261223_000341_delivery_lease_retry_authority::Migration),
     ]
 }
 
@@ -441,7 +449,7 @@ pub(crate) async fn drop_artifact_data_namespace_write_guard(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::BTreeMap;
 
     use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, Statement};
     use sea_orm_migration::prelude::*;
@@ -577,10 +585,12 @@ mod tests {
     /// `m<date>_<ordinal>_<name>` identity is what the platform records as
     /// applied. Keep both machine-checkable: names strictly lexically
     /// increasing in registration order (so the list reads in apply order)
-    /// and ordinals unique (duplicate ordinals previously shipped for
-    /// 2026-09-04 and hid ordering mistakes).
+    /// and reject new duplicate ordinals. Three already-registered identities
+    /// use ordinal 000001 on distinct dates. Renaming them would change the
+    /// applied migration keys, so pin exactly those identities, not a general
+    /// exception for duplicated ordinals or a date-only uniqueness rule.
     #[test]
-    fn migration_registration_is_lexically_ordered_with_unique_ordinals() {
+    fn migration_registration_is_lexically_ordered_with_no_new_ordinal_collisions() {
         let names = super::migrations()
             .iter()
             .map(|migration| migration.name().to_string())
@@ -589,20 +599,26 @@ mod tests {
             names.windows(2).all(|pair| pair[0] < pair[1]),
             "migration registration order must be lexically increasing: {names:?}"
         );
-        let ordinals = names
-            .iter()
-            .map(|name| {
-                name.split('_')
-                    .nth(1)
-                    .expect("migration names carry an ordinal segment")
-                    .to_string()
-            })
-            .collect::<Vec<_>>();
-        let unique = ordinals.iter().collect::<BTreeSet<_>>();
+        let mut by_ordinal = BTreeMap::<&str, Vec<&str>>::new();
+        for name in &names {
+            let ordinal = name
+                .split('_')
+                .nth(1)
+                .expect("migration names carry an ordinal segment");
+            by_ordinal.entry(ordinal).or_default().push(name);
+        }
+        by_ordinal.retain(|_, names| names.len() > 1);
         assert_eq!(
-            unique.len(),
-            ordinals.len(),
-            "migration ordinals must be unique: {ordinals:?}"
+            by_ordinal,
+            BTreeMap::from([(
+                "000001",
+                vec![
+                    "m20260711_000001_module_artifact_installations",
+                    "m20261209_000001_native_candidate_build_leases",
+                    "m20261210_000001_native_candidate_lease_renewals",
+                ]
+            )]),
+            "new ordinal collisions change the migration registration contract"
         );
     }
 }

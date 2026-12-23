@@ -118,7 +118,14 @@ below wherever they differ.
   binding with the cursor row locked, so cursor read, Forbid-overlap probe,
   slot creation (`enqueue_in_transaction`), and cursor advance commit
   atomically; per-poll occurrence scan cap lowered to 10k with progressive
-  backlog drain. R3-23 closed: UI collision checks read the admission-time
+  backlog drain. Follow-up hardening preserves Skip page cursors and counts,
+  prevents multiple Forbid slots in the same page, and isolates blocked
+  admission winners. Bounded UTC time pages (10,000 minutes) preserve
+  chronological repeated-hour slots and advance even when a cron is sparse. Migration 000341 records retry authority in each
+  event/schedule claim; unknown or non-idempotent expired executions are
+  dead-lettered instead of replayed, and adapters check claim liveness before
+  dispatch. This is not a physical quiescence or fleet-wide Queue/Allow
+  serialization guarantee. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in

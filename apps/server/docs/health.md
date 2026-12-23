@@ -239,6 +239,18 @@ Checks are published in `checks` with `kind = "worker"`:
   registered; optional before those module runtimes start them;
 - `worker:workflow_cron` — critical if `mod-workflow` is compiled in and cron is enabled.
 
+Comments audit handoff takes the exact source row lock before evaluating
+lease expiry using the PostgreSQL wall clock. Publication rechecks the lease
+after its canonical event write and rolls both back on expiry. The retry and
+dead-letter settlement entrypoints share the same locked failure transition;
+a worker blocked beyond its deadline cannot settle the expired claim.
+
+An explicitly enabled module-owned consumer requires its selected owner before
+opening broker subscriptions, registering Outbox obligations, or electing the
+worker as required. Unselected optional owners do not start their default
+workers. A selected Forum owner without its projection source is a startup
+error, not a silently disabled reconciler.
+
 If a worker is disabled by settings, check remains `ok` and `non_critical` with reason
 `worker disabled by runtime settings`. If a mandatory worker is not registered in `shared_store`
 or its task has already finished, check becomes `critical` + `unhealthy`. This prevents considering full

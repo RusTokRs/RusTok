@@ -2,12 +2,49 @@
 
 use rustok_core::MigrationSource;
 use rustok_modules::{
-    ArtifactEventDeliveryConfig, ArtifactQueueDrainRequest, ArtifactQueueDrainService,
-    ModuleCommandContext, ModulesModule, SeaOrmArtifactEventDeliveryQueue,
+    ArtifactEventDeliveryConfig, ArtifactQueueDrainAuthorizer, ArtifactQueueDrainError,
+    ArtifactQueueDrainRequest, ArtifactQueueDrainService, ModuleCommandContext, ModulesModule,
+    SeaOrmArtifactEventDeliveryQueue,
 };
 use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use uuid::Uuid;
+
+struct DrainAuthority {
+    tenant_id: Uuid,
+    installation_id: Uuid,
+    allow_admission: bool,
+    allow_commit: bool,
+}
+
+#[async_trait::async_trait]
+impl ArtifactQueueDrainAuthorizer for DrainAuthority {
+    async fn authorize_drain_on(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        request: &ArtifactQueueDrainRequest,
+    ) -> Result<(), ArtifactQueueDrainError> {
+        if self.allow_admission
+            && request.tenant_id == self.tenant_id
+            && request.installation_id == self.installation_id
+        {
+            Ok(())
+        } else {
+            Err(ArtifactQueueDrainError::AuthorizationDenied)
+        }
+    }
+    async fn ensure_authority_at_commit(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: &ArtifactQueueDrainRequest,
+    ) -> Result<(), ArtifactQueueDrainError> {
+        if self.allow_commit {
+            Ok(())
+        } else {
+            Err(ArtifactQueueDrainError::AuthorizationDenied)
+        }
+    }
+}
 
 fn command_context(tenant_id: Uuid) -> ModuleCommandContext {
     ModuleCommandContext {
@@ -256,7 +293,15 @@ async fn test_bounded_queue_drain_predecessor_incompatible() {
             .expect("mark worker-owned delivery");
     }
 
-    let drain_service = ArtifactQueueDrainService::new(database.clone());
+    let drain_service = ArtifactQueueDrainService::new(
+        database.clone(),
+        DrainAuthority {
+            tenant_id,
+            installation_id,
+            allow_admission: true,
+            allow_commit: true,
+        },
+    );
 
     // 3. Drain first batch (limit = 2)
     let batch1_req = ArtifactQueueDrainRequest {
@@ -266,13 +311,67 @@ async fn test_bounded_queue_drain_predecessor_incompatible() {
         context: command_context(tenant_id),
         reason: "predecessor-incompatible drain batch 1".to_string(),
     };
+    let mut invalid = batch1_req.clone();
+    invalid.limit = 0;
+    assert_eq!(
+        drain_service.drain_incompatible_work(invalid).await,
+        Err(ArtifactQueueDrainError::InvalidRequest)
+    );
+    let commit_denied = ArtifactQueueDrainService::new(
+        database.clone(),
+        DrainAuthority {
+            tenant_id,
+            installation_id,
+            allow_admission: true,
+            allow_commit: false,
+        },
+    );
+    assert_eq!(
+        commit_denied
+            .drain_incompatible_work(batch1_req.clone())
+            .await,
+        Err(ArtifactQueueDrainError::AuthorizationDenied)
+    );
+
     let batch1_res = drain_service
-        .drain_incompatible_work(batch1_req)
+        .drain_incompatible_work(batch1_req.clone())
         .await
         .expect("batch 1 drain succeeds");
     assert_eq!(batch1_res.drained_events, 2);
     assert_eq!(batch1_res.drained_schedules, 2);
     assert_eq!(batch1_res.remaining_pending, 2); // 1 event + 1 schedule left
+    assert_eq!(
+        drain_service
+            .drain_incompatible_work(batch1_req.clone())
+            .await
+            .unwrap(),
+        batch1_res
+    );
+    let mut conflicting = batch1_req.clone();
+    conflicting.limit = 3;
+    assert_eq!(
+        drain_service.drain_incompatible_work(conflicting).await,
+        Err(ArtifactQueueDrainError::IdempotencyConflict)
+    );
+    let mut another_actor = batch1_req.clone();
+    another_actor.context.actor_id = Uuid::new_v4();
+    assert_eq!(
+        drain_service.drain_incompatible_work(another_actor).await,
+        Err(ArtifactQueueDrainError::IdempotencyConflict)
+    );
+    let denied = ArtifactQueueDrainService::new(
+        database.clone(),
+        DrainAuthority {
+            tenant_id,
+            installation_id,
+            allow_admission: false,
+            allow_commit: true,
+        },
+    );
+    assert_eq!(
+        denied.drain_incompatible_work(batch1_req).await,
+        Err(ArtifactQueueDrainError::AuthorizationDenied)
+    );
 
     for (table, terminal_status) in [
         ("module_artifact_event_deliveries", "dead_letter"),
@@ -322,4 +421,76 @@ async fn test_bounded_queue_drain_predecessor_incompatible() {
     assert_eq!(batch2_res.drained_events, 1);
     assert_eq!(batch2_res.drained_schedules, 1);
     assert_eq!(batch2_res.remaining_pending, 0); // No pending work; running work remains.
+}
+
+#[tokio::test]
+#[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
+async fn postgres_queue_drain_receipt_and_bounded_replay() {
+    let mut options =
+        sea_orm::ConnectOptions::new(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap());
+    options.max_connections(1).min_connections(1);
+    let db = Database::connect(options).await.unwrap();
+    assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+    let schema = format!("queue_drain_{}", Uuid::new_v4().simple());
+    db.execute_unprepared(&format!(
+        "CREATE SCHEMA {schema}; SET search_path TO {schema};
+         CREATE TABLE module_artifact_installations(installation_id UUID PRIMARY KEY,scope_kind TEXT,tenant_id UUID);
+         CREATE TABLE module_artifact_event_deliveries(delivery_id UUID PRIMARY KEY,tenant_id UUID,installation_id UUID,status TEXT,available_at TIMESTAMPTZ, dead_lettered_at TIMESTAMPTZ, last_error_code TEXT, claimed_by TEXT, claimed_until TIMESTAMPTZ);
+         CREATE TABLE module_artifact_schedule_deliveries(delivery_id UUID PRIMARY KEY,tenant_id UUID,installation_id UUID,status TEXT,available_at TIMESTAMPTZ, cancelled_at TIMESTAMPTZ, last_error_code TEXT, claimed_by TEXT, claimed_until TIMESTAMPTZ)"
+    )).await.unwrap();
+    let migration = ModulesModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name().ends_with("artifact_queue_drain_receipts"))
+        .unwrap();
+    migration.up(&SchemaManager::new(&db)).await.unwrap();
+    let tenant_id = Uuid::new_v4();
+    let installation_id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO module_artifact_installations VALUES ($1,'tenant',$2)",
+        [installation_id.into(), tenant_id.into()],
+    ))
+    .await
+    .unwrap();
+    for table in [
+        "module_artifact_event_deliveries",
+        "module_artifact_schedule_deliveries",
+    ] {
+        for _ in 0..2 {
+            db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres, format!(
+                "INSERT INTO {table} (delivery_id,tenant_id,installation_id,status,available_at) VALUES ($1,$2,$3,'pending',now())"),
+                [Uuid::new_v4().into(),tenant_id.into(),installation_id.into()])).await.unwrap();
+        }
+    }
+    let service = ArtifactQueueDrainService::new(
+        db.clone(),
+        DrainAuthority {
+            tenant_id,
+            installation_id,
+            allow_admission: true,
+            allow_commit: true,
+        },
+    );
+    let request = ArtifactQueueDrainRequest {
+        tenant_id,
+        installation_id,
+        limit: 1,
+        context: command_context(tenant_id),
+        reason: "postgres bounded drain fixture".into(),
+    };
+    let receipt = service
+        .drain_incompatible_work(request.clone())
+        .await
+        .unwrap();
+    assert_eq!(receipt.drained_events, 1);
+    assert_eq!(receipt.drained_schedules, 1);
+    assert_eq!(receipt.remaining_pending, 2);
+    assert_eq!(
+        service.drain_incompatible_work(request).await.unwrap(),
+        receipt
+    );
+    db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
 }

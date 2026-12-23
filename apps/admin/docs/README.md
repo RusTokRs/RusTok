@@ -36,6 +36,12 @@ routes, navigation and registrations when not compiled. Developer defaults,
 Trunk and cargo-leptos still include both packages. This does not change
 Next.js surfaces or native lifecycle admission.
 
+SEO follows the same pattern through `ui-seo`, selected by the manifest
+planner and weakly forwarded by `mod-seo`. Admin-only SSR no longer
+activates the SEO server and its Content runtime dependency through the
+render mode. The historical migration contribution is separate and remains
+available; the standalone default profiles still include SEO.
+
 ## Purpose
 
 `apps/admin` is the host/composition root for the RusToK administrative interface. The preferred product runtime for Leptos admin is SSR/hydrate in monolith deployment, with standalone CSR preserved as a debug/compatibility profile. The application:

@@ -78,6 +78,26 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `OciArtifactReference` carry immutable artifact identity and release lineage.
 - `ModuleInstaller`, `ArtifactRuntime`, `ArtifactCommandBindingRequest`, and
   `ArtifactHttpBindingRequest` admit and dispatch exact installed artifacts.
+- `SeaOrmArtifactSettingsRecoveryService::collect` returns a bounded
+  `ArtifactSettingsRecoveryCollectionResult` with an optional `next` scan
+  cursor. Supply it as the next request's `after` for the same tenant and
+  policy snapshot, or start a new round with None after reaching the end.
+  A cursor grants no authority; the owner checks collection policy and locked
+  retention state for each candidate.
+- `ModuleControlPlane::queue_drain(authorizer)` owns a bounded,
+  transaction-authorized tenant/installation batch. The required
+  `ArtifactQueueDrainAuthorizer` also checks authority at commit; the
+  durable receipt returns the original counts on exact replay. Remaining
+  pending work is a snapshot, not quiescence evidence.
+- `ModuleOperatorService` supplies internal scoped snapshots, not
+  transition admission. A platform affected-tenant count is None until
+  shared consumers can be enumerated through the Tenant owner; automatic
+  platform preview is not authorized by this projection. Status exposes
+  separate release security, registry and tenant-enable facts.
+- `OperationsToolService` publishes an exact signed release; durable
+  timestamps must preserve microsecond-precision signed bytes. Supervisor
+  reports must echo the assignment's recovery attempt as well as desired
+  digest, even if component bytes are reused across generations.
 - `ModuleEffectivePolicy` and `SharedModuleEffectivePolicyReader` provide the
   owner-issued, redacted availability decision.
 - `ModuleControlPlane::artifact_data_purge` requires an

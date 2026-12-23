@@ -1,5 +1,7 @@
+//! Shared editor frame delivery for embedded UI shells, independent of Content runtime.
+
+use crate::embedded_asset_response;
 use axum::{Router, http::HeaderMap, response::Response, routing::get};
-use rustok_web::embedded_asset_response;
 
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/richtext_assets.rs"));

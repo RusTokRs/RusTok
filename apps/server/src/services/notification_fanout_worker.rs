@@ -63,6 +63,13 @@ impl NotificationFanoutWorkerHandle {
 }
 
 pub fn start_notification_fanout_worker_if_ready(ctx: &ServerRuntimeContext) -> Result<()> {
+    start_notification_fanout_worker(ctx, fanout_worker_enabled_from_environment)
+}
+
+fn start_notification_fanout_worker(
+    ctx: &ServerRuntimeContext,
+    enabled: impl FnOnce() -> bool,
+) -> Result<()> {
     if !ctx.settings().runtime.runs_background_workers() {
         return Ok(());
     }
@@ -73,7 +80,7 @@ pub fn start_notification_fanout_worker_if_ready(ctx: &ServerRuntimeContext) -> 
     )? {
         return Ok(());
     }
-    if !fanout_worker_enabled_from_environment() {
+    if !enabled() {
         tracing::info!(
             variable = NOTIFICATION_FANOUT_WORKER_ENABLED_ENV,
             "Notification fanout worker disabled by explicit runtime flag"
@@ -81,6 +88,8 @@ pub fn start_notification_fanout_worker_if_ready(ctx: &ServerRuntimeContext) -> 
         return Ok(());
     }
 
+    let module_registry =
+        ctx.require_worker_owner("notifications", "Notification fanout worker")?;
     ctx.require_runtime_worker::<NotificationFanoutWorkerHandle>();
 
     let extensions = ctx
@@ -93,15 +102,11 @@ pub fn start_notification_fanout_worker_if_ready(ctx: &ServerRuntimeContext) -> 
         Error::Message("notification source registry is unavailable for fanout worker".to_string())
     })?;
     if source_registry.is_empty() {
-        tracing::warn!(
-            "Notification fanout worker not started: materialized source registry is empty"
-        );
-        return Ok(());
+        return Err(Error::Message(
+            "Notification fanout worker is enabled but no selected source providers were materialized"
+                .to_string(),
+        ));
     }
-    let module_registry = ctx
-        .shared_get::<ModuleRegistry>()
-        .ok_or_else(|| Error::Message("module registry is unavailable".to_string()))?;
-
     let stop = StopHandle::ensure(ctx);
     if stop.is_stopping() {
         return Err(Error::Message(
@@ -527,6 +532,45 @@ fn fanout_worker_enabled_from_environment() -> bool {
 #[cfg(test)]
 mod tests {
     use super::notification_fanout_worker_id;
+
+    #[test]
+    fn explicit_fanout_requires_selected_owner_and_nonempty_source_registry() {
+        use super::{NotificationFanoutWorkerHandle, start_notification_fanout_worker};
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_core::{ModuleRegistry, ModuleRuntimeExtensions};
+        use std::sync::Arc;
+
+        for selected in [false, true] {
+            let ctx = ServerRuntimeContext::new(
+                sea_orm::DatabaseConnection::default(),
+                crate::common::settings::RustokSettings::default(),
+            );
+            let registry = if selected {
+                ModuleRegistry::new().register(rustok_notifications::NotificationsModule)
+            } else {
+                ModuleRegistry::new()
+            };
+            ctx.shared_insert(registry.clone());
+            ctx.shared_insert(Arc::new(ModuleRuntimeExtensions::default()));
+            assert!(start_notification_fanout_worker(&ctx, || false).is_ok());
+            assert!(!ctx.runtime_worker_required::<NotificationFanoutWorkerHandle>());
+            assert!(start_notification_fanout_worker(&ctx, || true).is_err());
+            assert!(!ctx.shared_contains::<NotificationFanoutWorkerHandle>());
+
+            let extensions = registry.build_runtime_extensions().unwrap();
+            ctx.shared_insert(Arc::new(extensions));
+            let error = start_notification_fanout_worker(&ctx, || true).unwrap_err();
+            if selected {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("no selected source providers were materialized")
+                );
+                assert!(ctx.runtime_worker_required::<NotificationFanoutWorkerHandle>());
+            }
+            assert!(!ctx.shared_contains::<NotificationFanoutWorkerHandle>());
+        }
+    }
 
     #[test]
     fn fanout_lease_owner_ids_are_unique_even_when_local_instance_ids_match() {

@@ -12732,7 +12732,6 @@ dependencies = [
  "rustok-region-admin",
  "rustok-search",
  "rustok-search-admin",
- "rustok-seo",
  "rustok-seo-admin",
  "rustok-storage",
  "rustok-tasks-admin",
@@ -14133,7 +14132,6 @@ version = "0.1.0"
 dependencies = [
  "async-graphql",
  "async-trait",
- "axum",
  "chrono",
  "proptest",
  "rustok-api",
@@ -14906,6 +14904,7 @@ name = "rustok-forum-storefront"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "js-sys",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
@@ -14926,6 +14925,8 @@ dependencies = [
  "tokio",
  "tower",
  "uuid",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

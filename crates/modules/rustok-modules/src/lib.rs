@@ -223,8 +223,8 @@ pub use operator::{
     ModuleVersionDiff, TransitionEligibility, TransitionPreviewProjection,
 };
 pub use queue_drain::{
-    ArtifactQueueDrainError, ArtifactQueueDrainReceipt, ArtifactQueueDrainRequest,
-    ArtifactQueueDrainService,
+    ArtifactQueueDrainAuthorizer, ArtifactQueueDrainError, ArtifactQueueDrainReceipt,
+    ArtifactQueueDrainRequest, ArtifactQueueDrainService,
 };
 pub use release_admission_journal::{
     MAX_STALE_UNFINISHED_INTENTS_PER_SCAN, ReleaseAdmissionIntentJournal,
@@ -311,14 +311,14 @@ pub use artifact_settings_recovery::{
     ArtifactSettingsRecoveryBindRequest, ArtifactSettingsRecoveryBindResult,
     ArtifactSettingsRecoveryCipher, ArtifactSettingsRecoveryCipherContext,
     ArtifactSettingsRecoveryCiphertext, ArtifactSettingsRecoveryCollectionCandidate,
-    ArtifactSettingsRecoveryCollectionPolicy, ArtifactSettingsRecoveryCollectionRequest,
-    ArtifactSettingsRecoveryCollectionResult, ArtifactSettingsRecoveryError,
-    ArtifactSettingsRecoveryPoint, ArtifactSettingsRecoveryPointCreateRequest,
-    ArtifactSettingsRecoveryRetention, ArtifactSettingsRecoveryRetentionUpdate,
-    ArtifactSettingsRecoveryRetentionUpdateRequest, ArtifactSettingsRecoveryRetentionUpdateResult,
-    ArtifactSettingsRecoveryRewrapRequest, ArtifactSettingsRecoveryRewrapResult,
-    ArtifactSettingsRestoreRequest, ArtifactSettingsRestoreResult,
-    SeaOrmArtifactSettingsRecoveryService,
+    ArtifactSettingsRecoveryCollectionCursor, ArtifactSettingsRecoveryCollectionPolicy,
+    ArtifactSettingsRecoveryCollectionRequest, ArtifactSettingsRecoveryCollectionResult,
+    ArtifactSettingsRecoveryError, ArtifactSettingsRecoveryPoint,
+    ArtifactSettingsRecoveryPointCreateRequest, ArtifactSettingsRecoveryRetention,
+    ArtifactSettingsRecoveryRetentionUpdate, ArtifactSettingsRecoveryRetentionUpdateRequest,
+    ArtifactSettingsRecoveryRetentionUpdateResult, ArtifactSettingsRecoveryRewrapRequest,
+    ArtifactSettingsRecoveryRewrapResult, ArtifactSettingsRestoreRequest,
+    ArtifactSettingsRestoreResult, SeaOrmArtifactSettingsRecoveryService,
 };
 pub use authoring::{
     MODULE_AUTHORING_BUILD_MAX_ARCHIVE_BYTES, MODULE_AUTHORING_BUILD_MAX_SOURCE_BYTES,

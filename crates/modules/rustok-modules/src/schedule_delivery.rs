@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, Statement, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, Statement};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -26,7 +26,7 @@ use crate::{
     ArtifactScheduleMaterializationConfig, ArtifactScheduleMaterializer,
     ControlPlaneInfrastructure, ModuleArtifactDescriptor, ModuleRuntimeBinding,
     ModuleRuntimeBindingKind, SharedArtifactBindingExecutor, SharedArtifactDeliveryTenantSource,
-    data::{configure_tenant_scope, retry_available_at_expression, uuid_from_row},
+    data::{configure_tenant_scope, uuid_from_row},
     schedule_binding_digest,
 };
 
@@ -174,7 +174,9 @@ impl SeaOrmArtifactScheduleDeliveryQueue {
         request: ArtifactScheduleDeliveryRequest,
     ) -> Result<ArtifactScheduleDeliveryReceipt, ArtifactScheduleDeliveryError> {
         validate_request(&request)?;
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id)
             .await
             .map_err(storage_error)?;
@@ -295,21 +297,25 @@ impl SeaOrmArtifactScheduleDeliveryQueue {
         worker_id: &str,
     ) -> Result<Option<ArtifactScheduleDeliveryWorkItem>, ArtifactScheduleDeliveryError> {
         validate_worker_id(worker_id)?;
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id)
             .await
             .map_err(storage_error)?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-        expire_claims(
+        crate::delivery_lease::expire_claims(
             &transaction,
             backend,
+            crate::delivery_lease::DeliveryQueue::Schedule,
             tenant_id,
             self.config.max_attempts,
             self.config.retry_base_seconds,
             self.config.retry_max_seconds,
         )
-        .await?;
+        .await
+        .map_err(storage_error)?;
         let lock = if backend == SupportedBackend::Postgres {
             " FOR UPDATE SKIP LOCKED"
         } else {
@@ -445,6 +451,20 @@ impl SeaOrmArtifactScheduleDeliveryQueue {
                     binding.id == binding_id && binding.kind == ModuleRuntimeBindingKind::Schedule
                 })
                 .ok_or(ArtifactScheduleDeliveryError::BindingUnavailable)?;
+            if !crate::delivery_lease::record_retry_authority(
+                &transaction,
+                backend,
+                crate::delivery_lease::DeliveryQueue::Schedule,
+                tenant_id,
+                delivery_id,
+                claim_token,
+                binding.idempotency,
+            )
+            .await
+            .map_err(storage_error)?
+            {
+                return Err(ArtifactScheduleDeliveryError::ClaimLost);
+            }
             transaction.commit().await.map_err(storage_error)?;
             return Ok(Some(ArtifactScheduleDeliveryWorkItem {
                 delivery_id,
@@ -508,7 +528,9 @@ impl SeaOrmArtifactScheduleDeliveryQueue {
                 ("pending", Some(error_code), None, false, true)
             }
         };
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id)
             .await
             .map_err(storage_error)?;
@@ -750,7 +772,8 @@ impl ModuleWorkSource for ArtifactScheduleDeliveryWorkAdapter {
                 if first_error.is_none() {
                     first_error = Some(error.to_string());
                 }
-                continue;
+                // A failed materializer has not invalidated already durable
+                // slots. Claim them through the independent admission gate.
             }
             let item = match self.queue.claim_next(tenant_id, &self.worker_id).await {
                 Ok(item) => item,
@@ -863,6 +886,22 @@ impl ModuleWorkHandler for ArtifactScheduleDeliveryWorkAdapter {
                 "artifact schedule execution identity does not match its payload".to_string(),
             ));
         }
+        if !crate::delivery_lease::is_live(
+            &self.queue.db,
+            crate::delivery_lease::DeliveryQueue::Schedule,
+            payload.tenant_id,
+            payload.delivery_id,
+            &self.worker_id,
+            payload.claim_token,
+            payload.attempt,
+        )
+        .await
+        .map_err(|error| ModuleWorkError::Handler(error.to_string()))?
+        {
+            return Err(ModuleWorkError::Handler(
+                "artifact schedule execution claim is no longer live".to_string(),
+            ));
+        }
         match self
             .executor
             .dispatch_binding(ArtifactBindingDispatch {
@@ -973,7 +1012,8 @@ async fn load_admitted_descriptor<C: ConnectionTrait>(
     )
     .await
     .map_err(|error| match error {
-        crate::delivery_descriptor::LoadAdmittedDescriptorError::Unavailable => {
+        crate::delivery_descriptor::LoadAdmittedDescriptorError::Unavailable
+        | crate::delivery_descriptor::LoadAdmittedDescriptorError::SecurityBlocked => {
             ArtifactScheduleDeliveryError::InstallationUnavailable
         }
         crate::delivery_descriptor::LoadAdmittedDescriptorError::InvalidIdentity => {
@@ -983,25 +1023,6 @@ async fn load_admitted_descriptor<C: ConnectionTrait>(
             ArtifactScheduleDeliveryError::Storage(message)
         }
     })
-}
-
-async fn expire_claims<C: ConnectionTrait>(
-    connection: &C,
-    backend: SupportedBackend,
-    tenant_id: Uuid,
-    max_attempts: u32,
-    retry_base_seconds: u32,
-    retry_max_seconds: u32,
-) -> Result<(), ArtifactScheduleDeliveryError> {
-    connection.execute_raw(Statement::from_sql_and_values(backend.db_backend(), format!(
-        "UPDATE module_artifact_schedule_deliveries \
-         SET status = CASE WHEN attempt >= {} THEN 'dead_letter' ELSE 'pending' END, \
-             available_at = {}, claimed_by = NULL, claimed_until = NULL, last_error_code = 'lease_expired', \
-             dead_lettered_at = CASE WHEN attempt >= {} THEN {} ELSE NULL END \
-         WHERE tenant_id = {} AND status = 'running' AND claimed_until <= {}",
-        backend.placeholder(1), retry_available_at_expression(backend, 4, 5), backend.placeholder(2), backend.now_sql(), backend.placeholder(3), backend.lease_now_sql()),
-        vec![i32::try_from(max_attempts).map_err(|_| ArtifactScheduleDeliveryError::InvalidConfiguration)?.into(), i32::try_from(max_attempts).map_err(|_| ArtifactScheduleDeliveryError::InvalidConfiguration)?.into(), backend.uuid_value(tenant_id), i64::from(retry_base_seconds).into(), i64::from(retry_max_seconds).into()])).await.map_err(storage_error)?;
-    Ok(())
 }
 
 async fn cancel_unavailable<C: ConnectionTrait>(
@@ -1186,7 +1207,7 @@ pub enum ArtifactScheduleDeliveryError {
 #[cfg(test)]
 mod lease_clock_tests {
     use super::*;
-    use sea_orm::{Database, DbBackend};
+    use sea_orm::{Database, DbBackend, TransactionTrait};
 
     #[test]
     fn postgres_schedule_lease_uses_wall_clock() {

@@ -141,6 +141,7 @@ pub async fn start_product_index_refresh_worker_if_enabled(
         );
     }
 
+    ctx.require_worker_owner("product", "Product Index refresh consumer")?;
     ctx.require_runtime_worker::<ProductIndexRefreshWorkerHandle>();
 
     let event_runtime = ctx

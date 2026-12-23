@@ -33,6 +33,14 @@ const LOCALE_POLICY_INSERT_BATCH_ROWS: usize = 64;
 
 pub type TenantResult<T> = Result<T, TenantError>;
 
+/// Minimal identity/state projection for trusted host recovery enumeration.
+/// It is a scheduling observation, never authority to serve a tenant request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TenantStatusProjection {
+    pub id: Uuid,
+    pub is_active: bool,
+}
+
 pub struct TenantService {
     db: DatabaseConnection,
     events: Option<TransactionalEventBus>,
@@ -499,6 +507,55 @@ impl TenantService {
             .into_tuple::<Uuid>()
             .all(&self.db)
             .await?)
+    }
+
+    /// Enumerate one bounded page of tenant identities, including inactive
+    /// tenants whose already-admitted durable effects still need reconciliation.
+    /// Like the active-only projection this is a live exclusive UUID keyset,
+    /// not a snapshot or an authorization decision for new tenant work.
+    #[instrument(skip(self))]
+    pub async fn list_tenant_statuses_after(
+        &self,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> TenantResult<Vec<TenantStatusProjection>> {
+        let limit = limit.clamp(1, 100);
+        if self.db.get_database_backend() == DbBackend::Sqlite {
+            let rows = self
+                .db
+                .query_all_raw(crate::sqlite_active_tenant_cursor::status_page_statement(
+                    after, limit,
+                ))
+                .await?;
+            return rows
+                .into_iter()
+                .map(|row| {
+                    let key: String = row.try_get("", "cursor_key")?;
+                    let id = Uuid::try_parse(&key).map_err(|_| {
+                        DbErr::Type("invalid persisted tenant UUID cursor key".into())
+                    })?;
+                    Ok(TenantStatusProjection {
+                        id,
+                        is_active: row.try_get("", "is_active")?,
+                    })
+                })
+                .collect();
+        }
+        let mut query = tenant::Entity::find()
+            .select_only()
+            .columns([tenant::Column::Id, tenant::Column::IsActive])
+            .order_by_asc(tenant::Column::Id);
+        if let Some(id) = after {
+            query = query.filter(tenant::Column::Id.gt(id));
+        }
+        Ok(query
+            .limit(limit)
+            .into_tuple::<(Uuid, bool)>()
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|(id, is_active)| TenantStatusProjection { id, is_active })
+            .collect())
     }
 
     /// Filter a bounded PostgreSQL deployment allowlist before queue selection.
@@ -1511,6 +1568,102 @@ mod tests {
             .expect("unique tie-breaker on the quoted id column");
         assert!(timestamp_position < id_position);
         assert_eq!(order_by.matches("ASC").count(), 2);
+    }
+
+    #[tokio::test]
+    async fn tenant_status_cursor_includes_inactive_and_survives_deleted_cursor() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL, is_active BOOLEAN NOT NULL);
+             INSERT INTO tenants VALUES
+               ('00000000-0000-0000-0000-000000000001', 0),
+               (x'00000000000000000000000000000002', 1),
+               ('0000000000000000000000000000000A', 0),
+               (x'0000000000000000000000000000000B', 1)",
+        )
+        .await
+        .unwrap();
+        let owner = TenantService::new(db.clone());
+        let first = owner.list_tenant_statuses_after(None, 2).await.unwrap();
+        assert_eq!(
+            first,
+            vec![
+                TenantStatusProjection {
+                    id: Uuid::from_u128(1),
+                    is_active: false
+                },
+                TenantStatusProjection {
+                    id: Uuid::from_u128(2),
+                    is_active: true
+                },
+            ]
+        );
+        db.execute_unprepared("DELETE FROM tenants WHERE id = x'00000000000000000000000000000002'")
+            .await
+            .unwrap();
+        let second = owner
+            .list_tenant_statuses_after(Some(first[1].id), 2)
+            .await
+            .unwrap();
+        assert_eq!(
+            second,
+            vec![
+                TenantStatusProjection {
+                    id: Uuid::from_u128(10),
+                    is_active: false
+                },
+                TenantStatusProjection {
+                    id: Uuid::from_u128(11),
+                    is_active: true
+                },
+            ]
+        );
+        assert!(
+            owner
+                .list_tenant_statuses_after(Some(second[1].id), 2)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            owner.list_active_tenant_ids_after(None, 100).await.unwrap(),
+            vec![Uuid::from_u128(11)]
+        );
+        assert_eq!(
+            owner
+                .list_tenant_statuses_after(None, 0)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        // Even an oversized request stays bounded, and the next cursor
+        // yields every remaining active/inactive identity exactly once.
+        db.execute_unprepared(
+            "WITH RECURSIVE seq(n) AS (
+                 SELECT 1000 UNION ALL SELECT n + 1 FROM seq WHERE n < 1102
+             ) INSERT INTO tenants SELECT printf('%032x', n), n % 2 FROM seq",
+        )
+        .await
+        .unwrap();
+        let bounded = owner
+            .list_tenant_statuses_after(None, u64::MAX)
+            .await
+            .unwrap();
+        assert_eq!(bounded.len(), 100);
+        let tail = owner
+            .list_tenant_statuses_after(Some(bounded.last().unwrap().id), 100)
+            .await
+            .unwrap();
+        assert_eq!(tail.len(), 6);
+        assert!(bounded.last().unwrap().id < tail.first().unwrap().id);
+        assert!(
+            owner
+                .list_tenant_statuses_after(Some(tail.last().unwrap().id), 100)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

@@ -21,9 +21,9 @@ the [central implementation plan](../../../docs/modules/rich-text-implementation
   `comment` profiles; strict tree/attribute/link validation; deterministic
   normalization; one escaped semantic HTML renderer; and one plain-text
   projection.
-- Under the opt-in `richtext-assets` server feature, expose the canonical
-  manifest-selected frame HTML, Leptos adapter, script, and stylesheet through
-  same-origin `/richtext/frame` routes with content-derived cache validators.
+- The compatibility `richtext-assets` feature re-exports the shared browser
+  editor router owned by `rustok-web`. Embedded UI hosts enable that delivery
+  feature directly, without selecting the Content domain runtime.
 - Own orchestration state, idempotency, audit records, and canonical URL/alias mappings for cross-domain flows.
 - Retain `ContentCountSnapshot` and `load_post_stats_snapshot` for historical
   Content-node counts. Live dashboard post counts are owned by Blog.

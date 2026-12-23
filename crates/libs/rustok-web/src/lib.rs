@@ -15,6 +15,9 @@
 #[cfg(test)]
 mod contract_tests;
 
+#[cfg(feature = "richtext-assets")]
+pub mod richtext_assets;
+
 use axum::{
     Json,
     body::Body,

@@ -1,5 +1,6 @@
 mod bulk_read_model;
 mod translation_target;
+pub(crate) use translation_target::declare_translation_target_factory;
 
 pub use translation_target::{
     SeoTranslationTargetProvider, register_seo_translation_target_provider,

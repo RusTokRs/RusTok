@@ -42,6 +42,15 @@ impl RusToKModule for FulfillmentModule {
         HealthStatus::Healthy
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        crate::translation_target::declare_shipping_option_translation_target_provider_factory(
+            extensions,
+        )
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::FULFILLMENTS_CREATE,

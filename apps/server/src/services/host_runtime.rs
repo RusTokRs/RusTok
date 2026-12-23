@@ -130,10 +130,18 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     let host = attach_cache_runtime(host, ctx);
 
     #[cfg(feature = "mod-media")]
-    let host = attach_media_admin_provider(host, policy_reader.clone());
+    let host = if registry.contains("media") {
+        attach_media_admin_provider(host, policy_reader.clone())
+    } else {
+        host
+    };
 
     #[cfg(all(feature = "mod-forum", feature = "mod-media"))]
-    let host = attach_forum_media_asset_read_provider(host, ctx);
+    let host = if registry.contains("forum") && registry.contains("media") {
+        attach_forum_media_asset_read_provider(host, ctx)
+    } else {
+        host
+    };
 
     #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
     let host = attach_category_media_retention(host)?;
@@ -173,9 +181,10 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     // no extension can substitute a competing availability authority.
     let host = host.with_shared_value(policy_reader);
     #[cfg(feature = "mod-blog")]
-    let host = if host
-        .shared_get::<rustok_blog::services::SharedScheduledPublishAdmission>()
-        .is_some()
+    let host = if !registry.contains("blog")
+        || host
+            .shared_get::<rustok_blog::services::SharedScheduledPublishAdmission>()
+            .is_some()
     {
         host
     } else {

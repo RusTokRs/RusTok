@@ -372,8 +372,8 @@ not Product, other owner code, workflow, or dependency changes.
 
 - Existing PR job evidence is independent: #4920 Doctor 566 passed / 0 failed /
   6 ignored, #4921 Doctor 565 passed / 0 failed / 6 ignored. Both strict PR
-  checks found zero new findings. Both PRs remain open: their separate
-  migration compatibility checks fail because Blog backfill contracts 15, 35
+  checks found zero new findings. At the time of the original candidate, both PRs were open and their separate
+  migration compatibility checks failed because Blog backfill contracts 15, 35
   and 36 refer to absent plan entries. The same three entries still appear in
   the current contract; do not change migration history or bypass approval in
   a Doctor patch.
@@ -389,12 +389,41 @@ not Product, other owner code, workflow, or dependency changes.
 diff/dependency guard passed. This is not the full Doctor suite or overall
 CI status.
 
-The first internal release remains pinned to `f2fb4367`; this candidate is
-not a new release or a merged PR. Reconcile and verify the base again before
-integration, especially dependency/toolchain/workflow inputs. Preserve both
-existing PRs until an explicit integration decision; do not create another
-full CI run merely to accumulate overlapping evidence. Existing no-signal
-and Clippy-overlap results remain parked.
+Integration result: [PR #4922](https://github.com/RusTokRs/RusTok/pull/4922)
+superseded #4920 and #4921 (closed without individual merges).
+The consolidated [Doctor CI job](https://github.com/RusTokRs/RusTok/actions/runs/51286322049/job/158426102602)
+on head `d12a3c45643f1211b632b008967b221a5b62f25e` passed 569 tests with
+0 failures and 6 ignored; the strict PR scan returned zero new findings.
+Independent repository checks failed, including the same three Blog migration
+contracts. The maintainer manually merged #4922 as
+`a36cedc1b21fc462e7583bcc58801cd597a61f25` and removed its head branch.
+The merge retains the tested Doctor source; concurrent Cargo.lock and catalog
+changes mean the job is evidence for its recorded SHA, not a fresh run on
+the merge. The first internal release remains pinned to `f2fb4367`.
+Existing no-signal and Clippy-overlap results remain parked.
+
+### Maintenance: preserve Git metadata and Cargo lockfiles during reports
+
+Input main: `a36cedc1b21fc462e7583bcc58801cd597a61f25`. A reproduction
+in an isolated Git repository showed a successful CSV report overwriting
+Cargo.lock and the Git index; subsequent Git status failed with a corrupt
+index. The three focused CLI regressions fail against the input Doctor
+binary (exit 0 instead of 2). Complete the existing report destination
+preflight rather than adding an application diagnostic: reject lockfile
+names, .git paths and destinations within the resolved per-worktree and
+common Git directories before any report is opened. Cover direct names,
+symlink aliases, separately located Git directories, a linked worktree's
+shared configuration, missing destinations and normal reports. Preserve the
+existing manifest, Rust-source, hard-link and output-alias checks. All
+eight targeted report-output regressions and four existing output/snapshot
+controls passed (12 total). Refreshed against main
+`5ed698766e40aa72b05d697fddc9e914e125b034`; Doctor, catalog, dependency,
+toolchain and workflow inputs were unchanged from the tested base. Local
+strict new-findings scan: two Rust files, five matching baseline findings
+omitted, zero new findings or parse failures, exit 0. Scoped strict Clippy,
+formatting, and staged remediation diff/dependency checks passed. No
+application code, new diagnostic, gate threshold, workflow or dependency
+change.
 
 ## Resume here
 

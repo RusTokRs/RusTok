@@ -667,6 +667,166 @@ fn install_category_media_retention_binding(
         .map_err(|error| Error::Message(error.to_string()))
 }
 
+/// The Forum adapters depend on public owner ports but must not be
+/// published for an optional module that is merely compiled into the binary.
+#[cfg(feature = "mod-forum")]
+fn install_selected_forum_facts(
+    runtime_ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
+    extensions: &mut ModuleRuntimeExtensions,
+) -> Result<()> {
+    if registry.contains("forum") {
+        let db = runtime_ctx.db_clone();
+        #[cfg(feature = "mod-groups")]
+        let groups =
+            crate::services::forum_audience_group_facts::ServerForumAudienceGroupFactsPort::shared(
+                db.clone(),
+                registry,
+            );
+        #[cfg(not(feature = "mod-groups"))]
+        let groups = None;
+
+        let audience_facts =
+            crate::services::forum_audience_facts::ServerForumAudienceFactsPort::shared(
+                db.clone(),
+                groups,
+            );
+        let posting_policy_facts = crate::services::forum_posting_policy_facts::ServerForumPostingPolicyFactsComposer::shared(
+            db,
+            audience_facts.clone(),
+        )
+        .map_err(|error| {
+            Error::Message(format!(
+                "Forum posting policy fact composition failed: {}",
+                error.code
+            ))
+        })?;
+        let recipient_context = crate::services::forum_notification_recipient_context::ServerForumNotificationRecipientContextPort::shared(
+            runtime_ctx,
+            registry,
+        )?;
+        // Publish the three related adapters only after construction succeeds.
+        extensions.insert(audience_facts);
+        extensions.insert(posting_policy_facts);
+        extensions.insert(recipient_context);
+    }
+    Ok(())
+}
+
+/// Source factories are declarations from other owners. They should be
+/// materialized only when this deployment actually owns Notifications.
+#[cfg(feature = "mod-notifications")]
+fn install_selected_notification_sources(
+    db: &DatabaseConnection,
+    registry: &ModuleRegistry,
+    extensions: &mut ModuleRuntimeExtensions,
+) -> Result<()> {
+    if registry.contains("notifications") {
+        let host =
+            extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+        rustok_notifications::api::materialize_notification_source_registry(extensions, &host)
+            .map_err(|error| {
+                Error::Message(format!(
+                    "notification source provider materialization failed: {error}"
+                ))
+            })?;
+    }
+    Ok(())
+}
+
+/// Translation is a read/write capability pair. A deployment-selected remote
+/// owner (including a mixed local/remote profile) must never gain a hidden local
+/// mutation or read path merely because the Product crate is linked.
+#[cfg(feature = "mod-product")]
+fn install_selected_product_translation_targets(
+    runtime_ctx: &ServerRuntimeContext,
+    extensions: &mut ModuleRuntimeExtensions,
+) -> Result<()> {
+    use rustok_product::{
+        ProductCatalogCommandRuntime, ProductCatalogReadProfile, ProductCatalogReadRuntime,
+    };
+
+    let read = extensions
+        .get::<ProductCatalogReadRuntime>()
+        .cloned()
+        .ok_or_else(|| Error::Message("selected Product read runtime is unavailable".into()))?;
+    if read.profile() != ProductCatalogReadProfile::EmbeddedNative {
+        return Ok(());
+    }
+    let declared_command = extensions.get::<ProductCatalogCommandRuntime>().cloned();
+    let configured_command = runtime_ctx.shared_get::<ProductCatalogCommandRuntime>();
+    if let (Some(declared), Some(configured)) = (&declared_command, &configured_command) {
+        if declared.profile() != configured.profile() {
+            return Err(Error::Message(
+                "Product command deployment conflicts with the declared runtime".into(),
+            ));
+        }
+    }
+    let command = declared_command.or(configured_command).unwrap_or_else(|| {
+        ProductCatalogCommandRuntime::in_process(
+            runtime_ctx.db_clone(),
+            crate::services::event_bus::transactional_event_bus_from_context(runtime_ctx),
+        )
+    });
+    command
+        .register_translation_target_providers(&read, extensions)
+        .map_err(|error| {
+            Error::Message(format!(
+                "selected Product Translation target provider registration failed: {error}"
+            ))
+        })
+}
+
+#[cfg(feature = "mod-media")]
+fn has_selected_media_asset_authority(
+    ctx: &ServerRuntimeContext,
+    extensions: &ModuleRuntimeExtensions,
+) -> bool {
+    use rustok_media::{
+        MediaAdminProvider, MediaAssetPorts, MediaAssetReadPort, MediaAssetWritePort,
+    };
+    extensions.contains::<MediaAssetPorts>()
+        || extensions.contains::<Arc<dyn MediaAssetReadPort>>()
+        || extensions.contains::<Arc<dyn MediaAssetWritePort>>()
+        || extensions.contains::<MediaAdminProvider>()
+        || ctx.shared_contains::<MediaAssetPorts>()
+        || ctx.shared_contains::<Arc<dyn MediaAssetReadPort>>()
+        || ctx.shared_contains::<Arc<dyn MediaAssetWritePort>>()
+        || ctx.shared_contains::<MediaAdminProvider>()
+}
+
+#[cfg(feature = "mod-media")]
+fn install_selected_media_translation_target(
+    ctx: &ServerRuntimeContext,
+    extensions: &mut ModuleRuntimeExtensions,
+) -> Result<()> {
+    // An explicit translation provider may be supplied by the selected owner.
+    // Asset/admin ports do not expose the exact-locale translation contract.
+    let existing = rustok_translation_targets::translation_target_registry(extensions).is_some_and(
+        |registry| {
+            registry.descriptors().iter().any(|descriptor| {
+                descriptor.owner_slug.as_str() == "media"
+                    && descriptor.resource_kind.as_str() == "asset"
+            })
+        },
+    );
+    if existing || has_selected_media_asset_authority(ctx, extensions) {
+        return Ok(());
+    }
+    if let Some(storage) = ctx.shared_get::<rustok_storage::StorageRuntime>() {
+        let provider = rustok_media::MediaTranslationTargetProvider::new(Arc::new(
+            rustok_media::MediaService::new(ctx.db_clone(), storage),
+        ));
+        rustok_translation_targets::register_translation_target_provider(extensions, provider)
+            .map_err(|error| {
+                Error::Message(format!(
+                    "Media translation target provider registration failed: {error}"
+                ))
+            })?;
+    }
+    Ok(())
+}
+
 pub fn build_shared_runtime_extensions_with_host_providers(
     registry: &ModuleRegistry,
     settings: &RustokSettings,
@@ -814,9 +974,15 @@ pub fn build_shared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-product")]
     if !settings.runtime.is_registry_only() && registry.contains("product") {
-        let product_catalog_read_runtime = runtime_ctx
+        let product_catalog_read_runtime = match runtime_ctx
             .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-            .unwrap_or_else(|| {
+            .or_else(|| {
+                extensions
+                    .get::<rustok_product::ProductCatalogReadRuntime>()
+                    .cloned()
+            }) {
+            Some(runtime) => runtime,
+            None => {
                 let event_bus =
                     crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
                 #[cfg(feature = "mod-pricing")]
@@ -842,9 +1008,10 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                     db.clone(),
                 ));
                 let field_definitions =
-                    crate::services::field_definition_registry_bootstrap::build_field_def_registry(
+                    crate::services::field_definition_registry_bootstrap::build_selected_field_def_registry(
                         &event_bus,
-                    );
+                        registry,
+                    )?;
                 let flex_schema: Option<Arc<dyn flex::FlexAttachedSchemaReadPort>> =
                     Some(Arc::new(flex::FlexAttachedFieldReadService::new(
                         db.clone(),
@@ -859,7 +1026,8 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                     product_taxonomy,
                     flex_schema,
                 )
-            });
+            }
+        };
         runtime_ctx.shared_insert(product_catalog_read_runtime.clone());
         extensions.insert(product_catalog_read_runtime);
     }
@@ -960,10 +1128,12 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
     // Finalize the selected Media presentation port before any capability factory,
     // event listener, scheduler, or API captures this extension generation.
-    crate::services::profile_media_public_image_runtime::register_profile_media_public_image_provider(
-        &runtime_ctx,
-        &mut extensions,
-    );
+    if registry.contains("media") {
+        crate::services::profile_media_public_image_runtime::register_profile_media_public_image_provider(
+            &runtime_ctx,
+            &mut extensions,
+        );
+    }
     #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
     install_category_media_retention_binding(&runtime_ctx, registry, &mut extensions)?;
     // Install before host capabilities snapshot extensions (including source factories).
@@ -1014,12 +1184,25 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     )));
 
     #[cfg(all(feature = "mod-seo", feature = "mod-media"))]
-    {
-        let selected = runtime_ctx
-            .shared_get::<rustok_media::MediaAssetPorts>()
+    if registry.contains("seo") && registry.contains("media") {
+        let selected = extensions
+            .get::<rustok_media::MediaAssetPorts>()
             .map(|ports| ports.read())
+            .or_else(|| {
+                extensions
+                    .get::<Arc<dyn rustok_media::MediaAssetReadPort>>()
+                    .cloned()
+            })
+            .or_else(|| {
+                runtime_ctx
+                    .shared_get::<rustok_media::MediaAssetPorts>()
+                    .map(|ports| ports.read())
+            })
             .or_else(|| runtime_ctx.shared_get::<Arc<dyn rustok_media::MediaAssetReadPort>>());
         let provider = selected.or_else(|| {
+            if has_selected_media_asset_authority(&runtime_ctx, &extensions) {
+                return None;
+            }
             runtime_ctx
                 .shared_get::<rustok_storage::StorageRuntime>()
                 .map(|storage| {
@@ -1034,20 +1217,12 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(feature = "mod-media")]
-    if let Some(storage) = runtime_ctx.shared_get::<rustok_storage::StorageRuntime>() {
-        let provider = rustok_media::MediaTranslationTargetProvider::new(Arc::new(
-            rustok_media::MediaService::new(db.clone(), storage),
-        ));
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Media translation target provider registration failed: {error}"
-                ))
-            })?;
+    if registry.contains("media") {
+        install_selected_media_translation_target(&runtime_ctx, &mut extensions)?;
     }
 
     #[cfg(feature = "mod-taxonomy")]
-    {
+    if registry.contains("taxonomy") {
         let owner_registry = extensions
             .get::<rustok_taxonomy::TaxonomyModuleTermTranslationOwnerRegistry>()
             .cloned()
@@ -1107,148 +1282,13 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(feature = "mod-blog")]
-    blog_public_comments_snapshot::register(&mut extensions, &runtime_ctx);
-
-    #[cfg(feature = "mod-navigation")]
-    {
-        let provider = rustok_navigation::NavigationMenuTranslationTargetProvider::new(Arc::new(
-            rustok_navigation::MenuService::new(db.clone()),
-        ));
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Navigation menu translation target provider registration failed: {error}"
-                ))
-            })?;
-    }
-
-    #[cfg(feature = "mod-pages")]
-    {
-        let event_bus =
-            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
-        let provider = rustok_pages::PagesMetadataTranslationTargetProvider::new(Arc::new(
-            rustok_pages::PageService::new(db.clone(), event_bus),
-        ));
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Pages metadata translation target provider registration failed: {error}"
-                ))
-            })?;
+    if registry.contains("blog") {
+        blog_public_comments_snapshot::register(&mut extensions, &runtime_ctx);
     }
 
     #[cfg(feature = "mod-product")]
-    {
-        let event_bus =
-            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
-        let service = Arc::new(rustok_product::CatalogService::new(
-            db.clone(),
-            event_bus.clone(),
-        ));
-        let schema_service = Arc::new(rustok_product::ProductCatalogSchemaService::new(
-            db.clone(),
-            event_bus,
-        ));
-        let provider = rustok_product::ProductTranslationTargetProvider::new(service.clone());
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductVariantTranslationTargetProvider::new(service.clone());
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Variant translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider = rustok_product::ProductImageTranslationTargetProvider::new(service);
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Image translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductCatalogSchemaService::attribute_translation_target_provider(
-                schema_service.clone(),
-            );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Attribute translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductCatalogSchemaService::attribute_schema_translation_target_provider(
-                schema_service.clone(),
-            );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Attribute Schema translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductCatalogSchemaService::category_form_translation_target_provider(
-                schema_service.clone(),
-            );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Category Form translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductCatalogSchemaService::attribute_value_translation_target_provider(
-                schema_service.clone(),
-            );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Attribute Value translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductCatalogSchemaService::category_seo_translation_target_provider(
-                schema_service.clone(),
-            );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Category SEO translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider = rustok_product::ProductCatalogSchemaService::variant_attribute_value_translation_target_provider(
-            schema_service,
-        );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Variant Attribute Value translation target provider registration failed: {error}"
-                ))
-            })?;
-    }
-
-    #[cfg(feature = "mod-commerce")]
-    {
-        let event_bus =
-            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
-        let service = Arc::new(
-            rustok_commerce::services::collection_translation::CollectionTranslationService::new(
-                db.clone(),
-                event_bus,
-            ),
-        );
-        let provider = rustok_commerce::CommerceCollectionTranslationTargetProvider::new(service);
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Commerce Collection translation target provider registration failed: {error}"
-                ))
-            })?;
+    if registry.contains("product") && !settings.runtime.is_registry_only() {
+        install_selected_product_translation_targets(&runtime_ctx, &mut extensions)?;
     }
 
     if registry.contains("channel") {
@@ -1263,35 +1303,8 @@ pub fn build_shared_runtime_extensions_with_host_providers(
         })?;
     }
 
-    #[cfg(feature = "mod-region")]
-    rustok_region::register_region_translation_target_provider(&mut extensions, db.clone())
-        .map_err(|error| {
-            Error::Message(format!(
-                "Region translation target provider registration failed: {error}"
-            ))
-        })?;
-
-    #[cfg(feature = "mod-inventory")]
-    rustok_inventory::register_stock_location_translation_target_provider(
-        &mut extensions,
-        db.clone(),
-    )
-    .map_err(|error| {
-        Error::Message(format!(
-            "Inventory Stock Location translation target provider registration failed: {error}"
-        ))
-    })?;
-
-    #[cfg(feature = "mod-pricing")]
-    rustok_pricing::register_price_list_translation_target_provider(&mut extensions, db.clone())
-        .map_err(|error| {
-            Error::Message(format!(
-                "Pricing translation target provider registration failed: {error}"
-            ))
-        })?;
-
     #[cfg(feature = "mod-translation")]
-    {
+    if registry.contains("modules") {
         let provider =
             crate::static_settings_translation_target::StaticSettingsTranslationTargetProvider::new(
                 db.clone(),
@@ -1305,17 +1318,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(feature = "mod-fulfillment")]
-    {
-        rustok_fulfillment::register_shipping_option_translation_target_provider(
-            &mut extensions,
-            db.clone(),
-        )
-        .map_err(|error| {
-            Error::Message(format!(
-                "Fulfillment Shipping Option translation target provider registration failed: {error}"
-            ))
-        })?;
-
+    if registry.contains("fulfillment") {
         let fulfillment_registry = runtime_ctx
             .shared_get::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
             .unwrap_or_else(|| {
@@ -1325,18 +1328,6 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             });
         extensions.insert(fulfillment_registry);
     }
-
-    #[cfg(feature = "mod-marketplace_seller")]
-    rustok_marketplace_seller::register_marketplace_seller_translation_target_provider(
-        &mut extensions,
-        db.clone(),
-        crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
-    )
-    .map_err(|error| {
-        Error::Message(format!(
-            "Marketplace Seller presentation translation target provider registration failed: {error}"
-        ))
-    })?;
 
     #[cfg(feature = "commerce-marketplace-financial")]
     {
@@ -1412,52 +1403,16 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(all(feature = "mod-notifications", feature = "mod-profiles"))]
-    {
-        let policy = crate::services::notification_recipient_policy::ServerNotificationRecipientPolicy::compose(
-            db.clone(),
-            &extensions,
-        );
+    if let Some(policy) = crate::services::notification_recipient_policy::ServerNotificationRecipientPolicy::compose_for_selected_owners(
+        db.clone(),
+        registry,
+        &extensions,
+    ) {
         extensions.insert(policy);
     }
 
     #[cfg(feature = "mod-forum")]
-    {
-        #[cfg(feature = "mod-groups")]
-        let groups = Some(
-            crate::services::forum_audience_group_facts::ServerForumAudienceGroupFactsPort::shared(
-                db.clone(),
-            ),
-        );
-        #[cfg(not(feature = "mod-groups"))]
-        let groups = None;
-
-        let audience_facts =
-            crate::services::forum_audience_facts::ServerForumAudienceFactsPort::shared(
-                db.clone(),
-                groups,
-            );
-        let posting_policy_facts = crate::services::forum_posting_policy_facts::ServerForumPostingPolicyFactsComposer::shared(
-            db.clone(),
-            audience_facts.clone(),
-        )
-        .map_err(|error| {
-            Error::Message(format!(
-                "Forum posting policy fact composition failed: {}",
-                error.code
-            ))
-        })?;
-        extensions.insert(audience_facts);
-        extensions.insert(posting_policy_facts);
-    }
-
-    #[cfg(feature = "mod-forum")]
-    {
-        let recipient_context = crate::services::forum_notification_recipient_context::ServerForumNotificationRecipientContextPort::shared(
-            &runtime_ctx,
-            registry,
-        )?;
-        extensions.insert(recipient_context);
-    }
+    install_selected_forum_facts(&runtime_ctx, registry, &mut extensions)?;
 
     #[cfg(feature = "mod-reactions")]
     {
@@ -1500,17 +1455,27 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             })?;
     }
 
-    #[cfg(feature = "mod-notifications")]
+    // Selected native modules declare their own Translation providers. No
+    // module-specific branches are needed to build this capability snapshot.
     {
-        let host =
-            extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
-        rustok_notifications::api::materialize_notification_source_registry(&mut extensions, &host)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "notification source provider materialization failed: {error}"
-                ))
-            })?;
+        let translation_host = extensions.apply_to_host_runtime(
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(
+                crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
+            ),
+        );
+        rustok_translation_targets::materialize_native_translation_target_factories(
+            &mut extensions,
+            &translation_host,
+        )
+        .map_err(|error| {
+            Error::Message(format!(
+                "Translation target materialization failed: {error}"
+            ))
+        })?;
     }
+
+    #[cfg(feature = "mod-notifications")]
+    install_selected_notification_sources(&db, registry, &mut extensions)?;
 
     Ok(Arc::new(extensions))
 }
@@ -2256,6 +2221,222 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "mod-notifications")]
+    #[test]
+    fn unselected_notifications_does_not_materialize_source_factories() {
+        use super::install_selected_notification_sources;
+        use rustok_core::{MigrationSource, ModuleRuntimeExtensions, RusToKModule};
+        use rustok_notifications::api::{
+            NotificationProviderError, NotificationProviderResult, NotificationSourceProvider,
+            NotificationSourceProviderFactory, NotificationSourceSlug,
+            notification_source_registry_from_extensions,
+            register_notification_source_provider_factory,
+        };
+        use sea_orm_migration::MigrationTrait;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct UnavailableFactory(Arc<AtomicUsize>);
+        impl NotificationSourceProviderFactory for UnavailableFactory {
+            fn slug(&self) -> NotificationSourceSlug {
+                NotificationSourceSlug::new("external-source").unwrap()
+            }
+            fn build(
+                &self,
+                _: &rustok_api::HostRuntimeContext,
+            ) -> NotificationProviderResult<Arc<dyn NotificationSourceProvider>> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Err(NotificationProviderError::CapabilityUnavailable { retryable: true })
+            }
+        }
+
+        struct ExternalSource(Arc<AtomicUsize>);
+        impl MigrationSource for ExternalSource {
+            fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+                Vec::new()
+            }
+        }
+        impl RusToKModule for ExternalSource {
+            fn slug(&self) -> &'static str {
+                "external-source"
+            }
+            fn name(&self) -> &'static str {
+                "External source"
+            }
+            fn description(&self) -> &'static str {
+                "Source registration fixture"
+            }
+            fn version(&self) -> &'static str {
+                "0.1.0"
+            }
+            fn register_runtime_extensions(
+                &self,
+                extensions: &mut ModuleRuntimeExtensions,
+            ) -> rustok_core::Result<()> {
+                register_notification_source_provider_factory(
+                    extensions,
+                    UnavailableFactory(self.0.clone()),
+                )
+                .map_err(|error| rustok_core::Error::Validation(error.to_string()))
+            }
+        }
+
+        let db = sea_orm::DatabaseConnection::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let bare = ModuleRegistry::new().register(ExternalSource(calls.clone()));
+        let selected = bare
+            .clone()
+            .register(rustok_notifications::NotificationsModule);
+        let mut extensions = bare.build_runtime_extensions().unwrap();
+        install_selected_notification_sources(&db, &bare, &mut extensions).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(notification_source_registry_from_extensions(&extensions).is_none());
+        assert!(install_selected_notification_sources(&db, &selected, &mut extensions).is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(notification_source_registry_from_extensions(&extensions).is_none());
+
+        let mut extensions = ModuleRuntimeExtensions::default();
+        install_selected_notification_sources(&db, &selected, &mut extensions).unwrap();
+        assert!(notification_source_registry_from_extensions(&extensions).is_some());
+    }
+
+    #[cfg(feature = "mod-forum")]
+    #[tokio::test]
+    async fn forum_fact_adapters_are_published_only_for_selected_forum() {
+        use super::install_selected_forum_facts;
+        use crate::services::forum_posting_policy_facts::SharedForumPostingPolicyFactsComposer;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_core::ModuleRuntimeExtensions;
+        use rustok_forum::{
+            ForumModule, SharedForumAudienceFactsPort, SharedForumNotificationRecipientContextPort,
+        };
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for selected in [false, true] {
+            let mut registry = ModuleRegistry::new();
+            if selected {
+                registry = registry.register(ForumModule);
+            }
+            let runtime = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+            let mut extensions = ModuleRuntimeExtensions::default();
+            install_selected_forum_facts(&runtime, &registry, &mut extensions).unwrap();
+            assert_eq!(
+                extensions.contains::<SharedForumAudienceFactsPort>(),
+                selected
+            );
+            assert_eq!(
+                extensions.contains::<SharedForumPostingPolicyFactsComposer>(),
+                selected
+            );
+            assert_eq!(
+                extensions.contains::<SharedForumNotificationRecipientContextPort>(),
+                selected
+            );
+            let host =
+                extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+            assert_eq!(
+                host.shared_get::<SharedForumAudienceFactsPort>().is_some(),
+                selected
+            );
+
+            if let Some(facts) = host.shared_get::<SharedForumAudienceFactsPort>() {
+                // No Groups owner is selected and no Groups tables exist.
+                // An exact group selector must report capability unavailable,
+                // not query a compiled-but-unselected owner's storage.
+                let tenant_id = uuid::Uuid::new_v4();
+                let user_id = uuid::Uuid::new_v4();
+                let context = rustok_api::PortContext::new(
+                    tenant_id.to_string(),
+                    rustok_api::PortActor::user(user_id.to_string()),
+                    "en",
+                    "selected-forum-facts",
+                )
+                .with_deadline(std::time::Duration::from_secs(2));
+                let error = facts
+                    .resolve_forum_audience_facts(
+                        context,
+                        rustok_forum::ForumAudienceFactsRequest {
+                            tenant_id,
+                            user_id,
+                            include_trust_level: false,
+                            channel_slugs: Vec::new(),
+                            group_ids: vec![uuid::Uuid::new_v4()],
+                        },
+                    )
+                    .await
+                    .expect_err("unselected Groups cannot grant membership");
+                assert_eq!(
+                    error.code,
+                    "forum.audience_facts.partial_provider_unavailable"
+                );
+                assert!(error.retryable);
+            }
+        }
+    }
+
+    #[cfg(all(
+        feature = "mod-region",
+        feature = "mod-inventory",
+        feature = "mod-pricing",
+        feature = "mod-fulfillment"
+    ))]
+    #[tokio::test]
+    async fn native_translation_factories_follow_selected_owner_registry() {
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use std::collections::BTreeSet;
+        let settings = RustokSettings::default();
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for selected in [false, true] {
+            let registry = ModuleRegistry::new();
+            let registry = if selected {
+                registry
+                    .register(rustok_region::RegionModule)
+                    .register(rustok_inventory::InventoryModule)
+                    .register(rustok_pricing::PricingModule)
+                    .register(rustok_fulfillment::FulfillmentModule)
+            } else {
+                registry
+            };
+            #[cfg(feature = "mod-reactions")]
+            let registry = registry.register(rustok_reactions::ReactionsModule);
+            #[cfg(feature = "mod-moderation")]
+            let registry = registry.register(rustok_moderation::ModerationModule);
+            let runtime_ctx = ServerRuntimeContext::new(db.clone(), settings.clone());
+            let extensions = build_shared_runtime_extensions_with_host_providers(
+                &registry,
+                &settings,
+                runtime_ctx,
+                crate::auth::test_auth_config("owner-translation-factory-selection".into()),
+            )
+            .expect("host composition should succeed");
+            let descriptors = rustok_translation_targets::translation_target_registry(&extensions)
+                .map(|registry| registry.descriptors())
+                .unwrap_or_default();
+            let relevant = descriptors
+                .iter()
+                .filter_map(|descriptor| {
+                    let owner = descriptor.owner_slug.as_str();
+                    matches!(owner, "region" | "inventory" | "pricing" | "fulfillment")
+                        .then_some((owner, descriptor.resource_kind.as_str()))
+                })
+                .collect::<BTreeSet<_>>();
+            if selected {
+                assert_eq!(
+                    relevant,
+                    BTreeSet::from([
+                        ("region", "region_copy"),
+                        ("inventory", "stock_location_copy"),
+                        ("pricing", "price_list_copy"),
+                        ("fulfillment", "shipping_option_copy"),
+                    ])
+                );
+            } else {
+                assert!(relevant.is_empty());
+            }
+        }
+    }
+
     #[tokio::test]
     async fn host_runtime_extensions_register_admin_mutation_providers() {
         let registry = ModuleRegistry::new();
@@ -2297,16 +2478,8 @@ mod tests {
 
         #[cfg(feature = "mod-media")]
         {
-            let from_extensions = extensions
-                .get::<rustok_media::MediaPublicImageProvider>()
-                .expect("Media public-image provider must be registered before any host snapshot");
-            let selected = runtime_ctx
-                .shared_get::<rustok_media::MediaPublicImageProvider>()
-                .expect("the same provider must be published for host consumers");
-            assert!(std::sync::Arc::ptr_eq(
-                &from_extensions.port(),
-                &selected.port()
-            ));
+            assert!(!extensions.contains::<rustok_media::MediaPublicImageProvider>());
+            assert!(!runtime_ctx.shared_contains::<rustok_media::MediaPublicImageProvider>());
         }
 
         let native_rbac = extensions
@@ -2324,7 +2497,7 @@ mod tests {
         assert!(extensions.contains::<rustok_mcp::McpManagementRuntime>());
         #[cfg(feature = "mod-media")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "media"
                         && descriptor.resource_kind.as_str() == "asset"
@@ -2332,7 +2505,7 @@ mod tests {
         );
         #[cfg(feature = "mod-taxonomy")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "taxonomy"
                         && descriptor.resource_kind.as_str() == "term"
@@ -2348,7 +2521,7 @@ mod tests {
         );
         #[cfg(feature = "mod-navigation")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "navigation"
                         && descriptor.resource_kind.as_str() == "menu"
@@ -2356,7 +2529,7 @@ mod tests {
         );
         #[cfg(feature = "mod-pages")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "pages"
                         && descriptor.resource_kind.as_str() == "page_metadata"
@@ -2364,7 +2537,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "product"
@@ -2372,7 +2545,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "variant"
@@ -2380,7 +2553,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "image"
@@ -2388,7 +2561,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "attribute"
@@ -2396,7 +2569,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "attribute_schema"
@@ -2404,7 +2577,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "category_form"
@@ -2412,7 +2585,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "attribute_value"
@@ -2420,7 +2593,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "variant_attribute_value"
@@ -2428,7 +2601,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "category_seo"
@@ -2436,7 +2609,7 @@ mod tests {
         );
         #[cfg(feature = "mod-commerce")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "commerce"
                         && descriptor.resource_kind.as_str() == "collection_copy"
@@ -2444,7 +2617,7 @@ mod tests {
         );
         #[cfg(feature = "mod-inventory")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "inventory"
                         && descriptor.resource_kind.as_str() == "stock_location_copy"
@@ -2452,7 +2625,7 @@ mod tests {
         );
         #[cfg(feature = "mod-pricing")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "pricing"
                         && descriptor.resource_kind.as_str() == "price_list_copy"
@@ -2460,7 +2633,7 @@ mod tests {
         );
         #[cfg(feature = "mod-translation")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "modules"
                         && descriptor.resource_kind.as_str() == "static_settings"
@@ -2468,18 +2641,20 @@ mod tests {
         );
         #[cfg(feature = "mod-marketplace_seller")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "marketplace_seller"
                         && descriptor.resource_kind.as_str() == "seller_presentation"
                 }))
         );
         #[cfg(feature = "mod-forum")]
-        assert!(extensions.contains::<rustok_forum::SharedForumNotificationRecipientContextPort>());
+        assert!(
+            !extensions.contains::<rustok_forum::SharedForumNotificationRecipientContextPort>()
+        );
         #[cfg(feature = "mod-forum")]
-        assert!(extensions.contains::<rustok_forum::SharedForumAudienceFactsPort>());
+        assert!(!extensions.contains::<rustok_forum::SharedForumAudienceFactsPort>());
         #[cfg(feature = "mod-forum")]
-        assert!(extensions.contains::<
+        assert!(!extensions.contains::<
             crate::services::forum_posting_policy_facts::SharedForumPostingPolicyFactsComposer,
         >());
         #[cfg(feature = "mod-reactions")]
@@ -2499,30 +2674,27 @@ mod tests {
             rustok_notifications::api::notification_source_registry_from_extensions(
                 extensions.as_ref()
             )
-            .is_some()
+            .is_none()
         );
         #[cfg(all(feature = "mod-notifications", feature = "mod-profiles"))]
-        assert!(
-            extensions
-                .get::<rustok_notifications::NotificationRecipientPolicyRuntime>()
-                .is_some_and(|runtime| !runtime.candidate_worker_ready())
-        );
+        assert!(!extensions.contains::<rustok_notifications::NotificationRecipientPolicyRuntime>());
         #[cfg(feature = "mod-fulfillment")]
         {
             assert!(
-                rustok_translation_targets::translation_target_registry(extensions.as_ref())
+                !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                     .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                         descriptor.owner_slug.as_str() == "fulfillment"
                             && descriptor.resource_kind.as_str() == "shipping_option_copy"
                     }))
             );
             assert!(
-                extensions.contains::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
+                !extensions
+                    .contains::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
             );
             assert!(
-                runtime_ctx
-                    .shared_get::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
-                    .is_some()
+                !runtime_ctx
+                    .shared_contains::<rustok_fulfillment::providers::FulfillmentProviderRegistry>(
+                    )
             );
         }
         #[cfg(feature = "commerce-marketplace-financial")]

@@ -170,8 +170,9 @@ for (const marker of [
 ]) {
   requireText(runtime, marker, `server runtime composition is missing ${marker}`);
 }
-const publicationIndex = runtime.indexOf("extensions.insert(recipient_context)");
-const materializationIndex = runtime.indexOf("materialize_notification_source_registry(&mut extensions, &host)");
+requireText(runtime, "materialize_notification_source_registry(extensions, &host)", "selected Notifications composition must materialize through the owner API");
+const publicationIndex = runtime.indexOf("install_selected_forum_facts(&runtime_ctx, registry, &mut extensions)?");
+const materializationIndex = runtime.indexOf("install_selected_notification_sources(&db, registry, &mut extensions)?");
 if (publicationIndex < 0 || materializationIndex < 0 || publicationIndex > materializationIndex) {
   failures.push("recipient context capability must be published before notification source materialization");
 }

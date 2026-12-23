@@ -262,67 +262,98 @@ impl_field_definition_service_adapter!(
 impl_field_definition_service_adapter!(TopicFieldDefinitionService, "topic", TopicFieldService);
 
 /// Detached registry for isolated persistence/read adapters.
-pub fn build_field_def_registry(events: &TransactionalEventBus) -> FieldDefRegistry {
-    build_registry_with_admission(events, Arc::new(DetachedFieldDefinitionWriteAdmission))
+pub fn build_field_def_registry(
+    events: &TransactionalEventBus,
+) -> rustok_core::Result<FieldDefRegistry> {
+    build_registry_with_admission(
+        events,
+        Arc::new(DetachedFieldDefinitionWriteAdmission),
+        None,
+    )
+}
+
+/// Read-only owner composition for module consumers such as Product catalog.
+/// A compiled crate alone is not a selected donor.
+#[cfg(any(feature = "mod-product", test))]
+pub(crate) fn build_selected_field_def_registry(
+    events: &TransactionalEventBus,
+    registry: &rustok_core::ModuleRegistry,
+) -> rustok_core::Result<FieldDefRegistry> {
+    build_registry_with_admission(
+        events,
+        Arc::new(DetachedFieldDefinitionWriteAdmission),
+        Some(registry),
+    )
 }
 
 pub(crate) fn build_governed_field_def_registry(
     events: &TransactionalEventBus,
     registry: Option<rustok_core::ModuleRegistry>,
-) -> FieldDefRegistry {
+) -> rustok_core::Result<FieldDefRegistry> {
+    let Some(registry) = registry else {
+        // Missing serving authority must not expose even read-only adapters.
+        return Ok(FieldDefRegistry::new());
+    };
     build_registry_with_admission(
         events,
-        Arc::new(ServerFieldDefinitionWriteAdmission(registry)),
+        Arc::new(ServerFieldDefinitionWriteAdmission(Some(registry.clone()))),
+        Some(&registry),
     )
 }
 
 fn build_registry_with_admission(
     events: &TransactionalEventBus,
     admission: Arc<dyn FieldDefinitionWriteAdmission>,
-) -> FieldDefRegistry {
+    selection: Option<&rustok_core::ModuleRegistry>,
+) -> rustok_core::Result<FieldDefRegistry> {
+    let selected = |slug: &str| selection.is_none_or(|registry| registry.contains(slug));
     let mut registry = FieldDefRegistry::new();
-    registry.register(Arc::new(UserFieldDefinitionService(
-        events.clone(),
-        admission.clone(),
-    )));
-    // Historical definition tables are not proof that their owners are
-    // selected in this deployment. Keep Auth as the required donor and
-    // expose optional donors only with their native owner feature.
-    if cfg!(feature = "mod-order") {
+    if selected("auth") {
+        registry.register(Arc::new(UserFieldDefinitionService(
+            events.clone(),
+            admission.clone(),
+        )))?;
+    }
+    // Historical definition tables are not proof that their owners are selected.
+    if cfg!(feature = "mod-order") && selected("order") {
         registry.register(Arc::new(OrderFieldDefinitionService(
             events.clone(),
             admission.clone(),
-        )));
+        )))?;
     }
-    if cfg!(feature = "mod-product") {
+    if cfg!(feature = "mod-product") && selected("product") {
         registry.register(Arc::new(ProductFieldDefinitionService(
             events.clone(),
             admission.clone(),
-        )));
+        )))?;
     }
-    if cfg!(feature = "mod-forum") {
+    if cfg!(feature = "mod-forum") && selected("forum") {
         registry.register(Arc::new(TopicFieldDefinitionService(
             events.clone(),
             admission.clone(),
-        )));
+        )))?;
     }
     #[cfg(feature = "mod-accounting")]
-    registry.register(Arc::new(
-        GenericAttachedFieldDefinitionService::new(
-            ACCOUNTING_DOCUMENT_ENTITY_TYPE,
-            Arc::new(events.clone()),
-        )
-        .with_write_admission(admission.clone()),
-    ));
+    if selected("accounting") {
+        registry.register(Arc::new(
+            GenericAttachedFieldDefinitionService::new(
+                ACCOUNTING_DOCUMENT_ENTITY_TYPE,
+                Arc::new(events.clone()),
+            )
+            .with_write_admission(admission.clone()),
+        ))?;
+    }
     #[cfg(feature = "mod-taxonomy")]
-    registry.register(Arc::new(
-        GenericAttachedFieldDefinitionService::new(
-            TAXONOMY_CATEGORY_ENTITY_TYPE,
-            Arc::new(events.clone()),
-        )
-        .with_write_admission(admission),
-    ));
-    registry
+    if selected("taxonomy") {
+        registry.register(Arc::new(
+            GenericAttachedFieldDefinitionService::new(
+                TAXONOMY_CATEGORY_ENTITY_TYPE,
+                Arc::new(events.clone()),
+            )
+            .with_write_admission(admission),
+        ))?;
+    }
+    Ok(registry)
 }
 
 #[cfg(test)]
@@ -336,7 +367,7 @@ mod tests {
 
     fn registry() -> flex::FieldDefRegistry {
         let events = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
-        build_field_def_registry(&events)
+        build_field_def_registry(&events).unwrap()
     }
 
     #[tokio::test]
@@ -345,7 +376,12 @@ mod tests {
         use rustok_core::field_schema::FieldType;
 
         let events = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
-        let registry = super::build_governed_field_def_registry(&events, None);
+        let registry = super::build_registry_with_admission(
+            &events,
+            Arc::new(super::ServerFieldDefinitionWriteAdmission(None)),
+            None,
+        )
+        .unwrap();
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let tenant_id = uuid::Uuid::new_v4();
         let id = uuid::Uuid::new_v4();
@@ -406,6 +442,36 @@ mod tests {
                     "{donor}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn governed_registry_exposes_only_selected_donors_or_none_without_authority() {
+        let events = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
+        let missing = super::build_governed_field_def_registry(&events, None).unwrap();
+        let selected = rustok_core::ModuleRegistry::new().register(rustok_auth::AuthModule);
+        let governed =
+            super::build_governed_field_def_registry(&events, Some(selected.clone())).unwrap();
+        let read = super::build_selected_field_def_registry(&events, &selected).unwrap();
+        for donor in [
+            "user",
+            "product",
+            "order",
+            "topic",
+            "taxonomy.category",
+            flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE,
+        ] {
+            assert!(missing.get(donor).is_err(), "{donor} without authority");
+            assert_eq!(governed.get(donor).is_ok(), donor == "user", "{donor}");
+            assert_eq!(read.get(donor).is_ok(), donor == "user", "{donor} read");
+        }
+        #[cfg(feature = "mod-taxonomy")]
+        {
+            let selected = selected.register(rustok_taxonomy::TaxonomyModule);
+            let governed =
+                super::build_governed_field_def_registry(&events, Some(selected)).unwrap();
+            assert!(governed.get(flex::TAXONOMY_CATEGORY_ENTITY_TYPE).is_ok());
+            assert!(governed.get("topic").is_err());
         }
     }
 

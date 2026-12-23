@@ -31,7 +31,7 @@ use crate::{
     ControlPlaneInfrastructure, ModuleArtifactDescriptor, ModuleRuntimeBinding,
     ModuleRuntimeBindingKind, SharedArtifactBindingExecutor, SharedArtifactDeliveryTenantSource,
     artifact::{event_topic_matches, valid_event_topic},
-    data::{configure_tenant_scope, retry_available_at_expression, uuid_from_row},
+    data::{configure_tenant_scope, uuid_from_row},
 };
 
 const MAX_EVENT_TYPE_BYTES: usize = 128;
@@ -712,6 +712,22 @@ impl ModuleWorkHandler for ArtifactEventDeliveryWorkAdapter {
                 "artifact event execution identity does not match its payload".to_string(),
             ));
         }
+        if !crate::delivery_lease::is_live(
+            &self.queue.db,
+            crate::delivery_lease::DeliveryQueue::Event,
+            payload.tenant_id,
+            payload.delivery_id,
+            &self.worker_id,
+            payload.claim_token,
+            payload.attempt,
+        )
+        .await
+        .map_err(|error| ModuleWorkError::Handler(error.to_string()))?
+        {
+            return Err(ModuleWorkError::Handler(
+                "artifact event execution claim is no longer live".to_string(),
+            ));
+        }
         match self
             .executor
             .dispatch_binding(ArtifactBindingDispatch {
@@ -797,7 +813,9 @@ impl SeaOrmArtifactEventDeliveryQueue {
     ) -> Result<ArtifactEventDeliveryReceipt, ArtifactEventDeliveryError> {
         validate_delivery_request(&request)?;
         let source_digest = source_digest(&request.source);
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id)
             .await
             .map_err(storage_error)?;
@@ -918,21 +936,25 @@ impl SeaOrmArtifactEventDeliveryQueue {
         worker_id: &str,
     ) -> Result<Option<ArtifactEventDeliveryWorkItem>, ArtifactEventDeliveryError> {
         validate_worker_id(worker_id)?;
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id)
             .await
             .map_err(storage_error)?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-        expire_claims(
+        crate::delivery_lease::expire_claims(
             &transaction,
             backend,
+            crate::delivery_lease::DeliveryQueue::Event,
             tenant_id,
             self.config.max_attempts,
             self.config.retry_base_seconds,
             self.config.retry_max_seconds,
         )
-        .await?;
+        .await
+        .map_err(storage_error)?;
         let lock = if backend == SupportedBackend::Postgres {
             " FOR UPDATE SKIP LOCKED"
         } else {
@@ -968,33 +990,22 @@ impl SeaOrmArtifactEventDeliveryQueue {
             let installation_id =
                 uuid_from_row(&candidate, "installation_id", backend).map_err(storage_error)?;
 
-            // Revalidate security, quarantine, revocation, and uninstallation state before claim
-            let validity = transaction
-                .query_one_raw(Statement::from_sql_and_values(
-                    backend.db_backend(),
-                    format!(
-                        "SELECT \
-                            i.slug, i.version, i.payload_digest, \
-                            admission.payload_digest AS admission_payload_digest, \
-                            CAST(i.descriptor AS TEXT) AS descriptor, \
-                            admission.status AS admission_status, \
-                            (EXISTS (SELECT 1 FROM module_artifact_uninstall_operations u WHERE u.installation_id = i.installation_id)) AS is_uninstalled, \
-                            (EXISTS (SELECT 1 FROM module_artifact_security_states s WHERE s.module_slug = i.slug AND s.module_version = i.version AND s.payload_digest = i.payload_digest AND s.status IN ('quarantined', 'revoked'))) AS is_revoked \
-                         FROM module_artifact_installations i \
-                         JOIN module_artifact_admissions admission ON admission.installation_id = i.installation_id \
-                         WHERE i.installation_id = {}",
-                        backend.placeholder(1),
-                    ),
-                    vec![backend.uuid_value(installation_id)],
-                ))
-                .await
-                .map_err(storage_error)?;
-
-            if let Some(row) = validity {
-                let descriptor = crate::installation_selection::descriptor_with_identity(&row)
-                    .map_err(storage_error)?;
-                if descriptor.is_none() {
-                    let error = ArtifactEventDeliveryError::InvalidInstallationIdentity;
+            // Use precisely the same admission gate as enqueue and schedule
+            // claims, including tenant scope, lifecycle and retired work.
+            use crate::delivery_descriptor::LoadAdmittedDescriptorError;
+            let unavailable_code = match crate::delivery_descriptor::load_admitted_descriptor(
+                &transaction,
+                backend,
+                tenant_id,
+                installation_id,
+            )
+            .await
+            {
+                Ok(_) => None,
+                Err(LoadAdmittedDescriptorError::SecurityBlocked) => Some("revoked_or_quarantined"),
+                Err(LoadAdmittedDescriptorError::Unavailable) => Some("installation_unavailable"),
+                Err(error) => {
+                    let error = delivery_descriptor_error(error);
                     transaction.rollback().await.map_err(|rollback_error| {
                         storage_error(format!(
                             "{error}; additionally, rolling back the event claim failed: {rollback_error}"
@@ -1002,56 +1013,25 @@ impl SeaOrmArtifactEventDeliveryQueue {
                     })?;
                     return Err(error);
                 }
-                let is_revoked: bool = row.try_get("", "is_revoked").map_err(storage_error)?;
-                let is_uninstalled: bool =
-                    row.try_get("", "is_uninstalled").map_err(storage_error)?;
-                let admission_status: String =
-                    row.try_get("", "admission_status").map_err(storage_error)?;
-
-                if is_revoked {
-                    transaction
-                        .execute_raw(Statement::from_sql_and_values(
-                            backend.db_backend(),
-                            format!(
-                                "UPDATE module_artifact_event_deliveries \
-                                 SET status = 'dead_letter', dead_lettered_at = {}, last_error_code = 'revoked_or_quarantined', \
-                                     claimed_by = NULL, claimed_until = NULL \
-                                 WHERE delivery_id = {} AND tenant_id = {}",
-                                backend.now_sql(),
-                                backend.placeholder(1),
-                                backend.placeholder(2),
-                            ),
-                            vec![backend.uuid_value(delivery_id), backend.uuid_value(tenant_id)],
-                        ))
-                        .await
-                        .map_err(storage_error)?;
-                    continue;
+            };
+            if let Some(code) = unavailable_code {
+                let changed = transaction
+                    .execute_raw(Statement::from_sql_and_values(
+                        backend.db_backend(),
+                        format!(
+                            "UPDATE module_artifact_event_deliveries \
+                             SET status = 'dead_letter', dead_lettered_at = {}, last_error_code = {}, \
+                                 claimed_by = NULL, claimed_until = NULL \
+                             WHERE delivery_id = {} AND tenant_id = {} AND status = 'pending'",
+                            backend.now_sql(), backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                        ),
+                        vec![code.into(), backend.uuid_value(delivery_id), backend.uuid_value(tenant_id)],
+                    ))
+                    .await.map_err(storage_error)?;
+                if changed.rows_affected() != 1 {
+                    return Err(ArtifactEventDeliveryError::ClaimLost);
                 }
-
-                if is_uninstalled || admission_status != "active" {
-                    transaction
-                        .execute_raw(Statement::from_sql_and_values(
-                            backend.db_backend(),
-                            format!(
-                                "UPDATE module_artifact_event_deliveries \
-                                 SET status = 'dead_letter', dead_lettered_at = {}, last_error_code = 'installation_unavailable', \
-                                     claimed_by = NULL, claimed_until = NULL \
-                                 WHERE delivery_id = {} AND tenant_id = {}",
-                                backend.now_sql(),
-                                backend.placeholder(1),
-                                backend.placeholder(2),
-                            ),
-                            vec![backend.uuid_value(delivery_id), backend.uuid_value(tenant_id)],
-                        ))
-                        .await
-                        .map_err(storage_error)?;
-                    continue;
-                }
-            } else {
-                // A missing installation or admission cannot establish the
-                // immutable identity needed for a terminal security decision.
-                transaction.rollback().await.map_err(storage_error)?;
-                return Err(ArtifactEventDeliveryError::InvalidInstallationIdentity);
+                continue;
             }
 
             // This fence is independent of both the attempt budget and any
@@ -1127,6 +1107,20 @@ impl SeaOrmArtifactEventDeliveryQueue {
                     return Err(error);
                 }
             };
+            if !crate::delivery_lease::record_retry_authority(
+                &transaction,
+                backend,
+                crate::delivery_lease::DeliveryQueue::Event,
+                tenant_id,
+                delivery_id,
+                claim_token,
+                item.binding.idempotency,
+            )
+            .await
+            .map_err(storage_error)?
+            {
+                return Err(ArtifactEventDeliveryError::ClaimLost);
+            }
             transaction.commit().await.map_err(storage_error)?;
             return Ok(Some(item));
         }
@@ -1156,7 +1150,9 @@ impl SeaOrmArtifactEventDeliveryQueue {
         {
             validate_error_code(error_code)?;
         }
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id)
             .await
             .map_err(storage_error)?;
@@ -1237,59 +1233,24 @@ async fn load_admitted_descriptor<C: ConnectionTrait>(
         installation_id,
     )
     .await
-    .map_err(|error| match error {
-        crate::delivery_descriptor::LoadAdmittedDescriptorError::Unavailable => {
-            ArtifactEventDeliveryError::InstallationUnavailable
-        }
-        crate::delivery_descriptor::LoadAdmittedDescriptorError::InvalidIdentity => {
-            ArtifactEventDeliveryError::InvalidInstallationIdentity
-        }
-        crate::delivery_descriptor::LoadAdmittedDescriptorError::Storage(message) => {
-            ArtifactEventDeliveryError::Storage(message)
-        }
-    })
+    .map_err(delivery_descriptor_error)
 }
 
-async fn expire_claims<C: ConnectionTrait>(
-    connection: &C,
-    backend: SupportedBackend,
-    tenant_id: Uuid,
-    max_attempts: u32,
-    retry_base_seconds: u32,
-    retry_max_seconds: u32,
-) -> Result<(), ArtifactEventDeliveryError> {
-    connection
-        .execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "UPDATE module_artifact_event_deliveries \
-                 SET status = CASE WHEN attempt >= {} THEN 'dead_letter' ELSE 'pending' END, \
-                     available_at = {}, claimed_by = NULL, claimed_until = NULL, \
-                     last_error_code = 'lease_expired', \
-                     dead_lettered_at = CASE WHEN attempt >= {} THEN {} ELSE NULL END \
-                 WHERE tenant_id = {} AND status = 'running' AND claimed_until <= {}",
-                backend.placeholder(1),
-                retry_available_at_expression(backend, 4, 5),
-                backend.placeholder(2),
-                backend.now_sql(),
-                backend.placeholder(3),
-                backend.lease_now_sql(),
-            ),
-            vec![
-                i32::try_from(max_attempts)
-                    .map_err(|_| ArtifactEventDeliveryError::InvalidConfiguration)?
-                    .into(),
-                i32::try_from(max_attempts)
-                    .map_err(|_| ArtifactEventDeliveryError::InvalidConfiguration)?
-                    .into(),
-                backend.uuid_value(tenant_id),
-                i64::from(retry_base_seconds).into(),
-                i64::from(retry_max_seconds).into(),
-            ],
-        ))
-        .await
-        .map_err(storage_error)?;
-    Ok(())
+fn delivery_descriptor_error(
+    error: crate::delivery_descriptor::LoadAdmittedDescriptorError,
+) -> ArtifactEventDeliveryError {
+    use crate::delivery_descriptor::LoadAdmittedDescriptorError;
+    match error {
+        LoadAdmittedDescriptorError::Unavailable | LoadAdmittedDescriptorError::SecurityBlocked => {
+            ArtifactEventDeliveryError::InstallationUnavailable
+        }
+        LoadAdmittedDescriptorError::InvalidIdentity => {
+            ArtifactEventDeliveryError::InvalidInstallationIdentity
+        }
+        LoadAdmittedDescriptorError::Storage(message) => {
+            ArtifactEventDeliveryError::Storage(message)
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1730,7 +1691,7 @@ mod contract_projection_tests {
     fn postgres_event_lease_and_retry_use_wall_clock() {
         assert!(lease_expression(SupportedBackend::Postgres, 1).contains("clock_timestamp()"));
         assert!(
-            retry_available_at_expression(SupportedBackend::Postgres, 1, 2)
+            crate::data::retry_available_at_expression(SupportedBackend::Postgres, 1, 2)
                 .contains("clock_timestamp()")
         );
     }
@@ -1760,7 +1721,7 @@ mod contract_projection_tests {
                 DbBackend::Postgres,
                 format!(
                     "SELECT {} > clock_timestamp() AS delayed FROM (SELECT 1 AS attempt) candidate",
-                    retry_available_at_expression(SupportedBackend::Postgres, 1, 2)
+                    crate::data::retry_available_at_expression(SupportedBackend::Postgres, 1, 2)
                 ),
                 vec![1_i64.into(), 1_i64.into()],
             ))
@@ -1787,8 +1748,8 @@ mod contract_projection_tests {
         for sql in [
             "CREATE TABLE module_artifact_work_generations (installation_id TEXT, retired INTEGER)",
             "CREATE TABLE module_artifact_security_states (module_slug TEXT, module_version TEXT, payload_digest TEXT, status TEXT)",
-            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
-            "CREATE TABLE module_artifact_schedule_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, schedule_digest TEXT NOT NULL, scheduled_for TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, last_error_code TEXT, completed_at TEXT, cancelled_at TEXT, dead_lettered_at TEXT, UNIQUE (tenant_id, installation_id, binding_id, scheduled_for))",
+            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, lease_retry_allowed BOOLEAN NOT NULL DEFAULT FALSE, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
+            "CREATE TABLE module_artifact_schedule_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, schedule_digest TEXT NOT NULL, scheduled_for TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, lease_retry_allowed BOOLEAN NOT NULL DEFAULT FALSE, last_error_code TEXT, completed_at TEXT, cancelled_at TEXT, dead_lettered_at TEXT, UNIQUE (tenant_id, installation_id, binding_id, scheduled_for))",
             "CREATE TABLE module_artifact_schedule_cursors (tenant_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, schedule_digest TEXT NOT NULL, materialized_through TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (tenant_id, installation_id, binding_id))",
         ] {
             fixture.db.execute_unprepared(sql).await.unwrap();
@@ -1872,6 +1833,7 @@ mod contract_projection_tests {
         async fn exercise(
             adapter: &dyn ModuleWorkSource,
             clone: &dyn ModuleWorkSource,
+            handler: &dyn ModuleWorkHandler,
             worker: &str,
             a: Uuid,
             b: Uuid,
@@ -1889,6 +1851,15 @@ mod contract_projection_tests {
                     .complete(&item, ModuleWorkOutcome::Completed)
                     .await
                     .unwrap();
+                // The test executor panics if a settled slot can be dispatched.
+                assert!(
+                    handler
+                        .execute(item)
+                        .await
+                        .unwrap_err()
+                        .to_string()
+                        .contains("claim is no longer live")
+                );
             }
             let error = adapter
                 .claim(worker)
@@ -1900,6 +1871,7 @@ mod contract_projection_tests {
         exercise(
             &event,
             &event_clone,
+            &event,
             ARTIFACT_EVENT_DELIVERY_WORKER,
             healthy_a,
             healthy_b,
@@ -1909,6 +1881,7 @@ mod contract_projection_tests {
         exercise(
             &schedule,
             &schedule_clone,
+            &schedule,
             ARTIFACT_SCHEDULE_DELIVERY_WORKER,
             healthy_a,
             healthy_b,
@@ -2271,6 +2244,82 @@ mod contract_projection_tests {
     }
 
     #[tokio::test]
+    async fn event_claim_rechecks_tenant_enablement_and_retired_work() {
+        use crate::installation_selection::test_support::ProjectionFixture;
+        let fixture = ProjectionFixture::new().await;
+        for sql in [
+            "CREATE TABLE module_artifact_work_generations (installation_id TEXT, retired INTEGER)",
+            "CREATE TABLE module_artifact_security_states (module_slug TEXT, module_version TEXT, payload_digest TEXT, status TEXT)",
+            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, lease_retry_allowed BOOLEAN NOT NULL DEFAULT FALSE, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
+        ] {
+            fixture.db.execute_unprepared(sql).await.unwrap();
+        }
+        let queue = SeaOrmArtifactEventDeliveryQueue::new(
+            fixture.db.clone(),
+            ArtifactEventDeliveryConfig::default(),
+        )
+        .unwrap();
+        for (installation, disabled) in [(fixture.platform, true), (fixture.other, false)] {
+            let receipt = queue
+                .enqueue(ArtifactEventDeliveryRequest {
+                    tenant_id: fixture.tenant,
+                    installation_id: installation,
+                    binding_id: "event_handler".into(),
+                    source: ArtifactEventDeliverySource {
+                        event_id: Uuid::new_v4(),
+                        event_type: "sample.event".into(),
+                        schema_version: 1,
+                        payload: serde_json::json!({}),
+                    },
+                })
+                .await
+                .unwrap();
+            if disabled {
+                fixture
+                    .db
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Sqlite,
+                        "INSERT INTO module_artifact_tenant_lifecycle VALUES (?1,?2,0)",
+                        vec![
+                            installation.to_string().into(),
+                            fixture.tenant.to_string().into(),
+                        ],
+                    ))
+                    .await
+                    .unwrap();
+            } else {
+                fixture
+                    .db
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Sqlite,
+                        "INSERT INTO module_artifact_work_generations VALUES (?1,1)",
+                        vec![installation.to_string().into()],
+                    ))
+                    .await
+                    .unwrap();
+            }
+            assert!(
+                queue
+                    .claim_next(fixture.tenant, "worker")
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            let row = fixture.db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT status,attempt,last_error_code FROM module_artifact_event_deliveries WHERE delivery_id=?1",
+                vec![receipt.delivery_id.to_string().into()],
+            )).await.unwrap().unwrap();
+            assert_eq!(row.try_get::<String>("", "status").unwrap(), "dead_letter");
+            assert_eq!(row.try_get::<i64>("", "attempt").unwrap(), 0);
+            assert_eq!(
+                row.try_get::<String>("", "last_error_code").unwrap(),
+                "installation_unavailable"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn delivery_queues_reject_inconsistent_release_identity_without_losing_work() {
         use crate::installation_selection::test_support::ProjectionFixture;
         use crate::{
@@ -2284,8 +2333,8 @@ mod contract_projection_tests {
         for sql in [
             "CREATE TABLE module_artifact_work_generations (installation_id TEXT, retired INTEGER)",
             "CREATE TABLE module_artifact_security_states (module_slug TEXT, module_version TEXT, payload_digest TEXT, status TEXT)",
-            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
-            "CREATE TABLE module_artifact_schedule_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, schedule_digest TEXT NOT NULL, scheduled_for TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, last_error_code TEXT, completed_at TEXT, cancelled_at TEXT, dead_lettered_at TEXT, UNIQUE (tenant_id, installation_id, binding_id, scheduled_for))",
+            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, lease_retry_allowed BOOLEAN NOT NULL DEFAULT FALSE, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
+            "CREATE TABLE module_artifact_schedule_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, schedule_digest TEXT NOT NULL, scheduled_for TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, lease_retry_allowed BOOLEAN NOT NULL DEFAULT FALSE, last_error_code TEXT, completed_at TEXT, cancelled_at TEXT, dead_lettered_at TEXT, UNIQUE (tenant_id, installation_id, binding_id, scheduled_for))",
         ] {
             fixture.db.execute_unprepared(sql).await.unwrap();
         }

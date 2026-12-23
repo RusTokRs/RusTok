@@ -480,6 +480,7 @@ fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
             "ui-ai",
             "ui-order",
             "ui-commerce",
+            "ui-seo",
             "ui-digital-key"
         ]
     );
@@ -493,6 +494,7 @@ fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
             "ui-ai",
             "ui-order",
             "ui-commerce",
+            "ui-seo",
             "ui-digital-key"
         ]
     );

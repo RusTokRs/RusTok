@@ -80,7 +80,7 @@ pub(crate) async fn pass_owner_evidence_validation_stage(
     let detail = detail.to_string();
     let (stage_id, attempt_number, queue_reason) = if status == "failed" {
         let stage_id = infrastructure.prefixed_id("rvs");
-        let attempt_number = prior_attempt + 1;
+        let attempt_number = next_attempt_number(i64::from(prior_attempt))?;
         let queue_reason = reason_code.to_string();
         tx.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
