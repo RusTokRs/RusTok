@@ -13,6 +13,7 @@ on:
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/comments_provider_runtime_keyring*.rs"
       - "apps/server/src/services/effective_module_policy.rs"
       - "apps/server/src/services/rbac_module_availability.rs"
       - "apps/server/src/services/mcp_host.rs"
@@ -37,6 +38,7 @@ on:
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/comments_provider_runtime_keyring*.rs"
       - "apps/server/src/services/effective_module_policy.rs"
       - "apps/server/src/services/rbac_module_availability.rs"
       - "apps/server/src/services/mcp_host.rs"
@@ -107,3 +109,5 @@ jobs:
         run: cargo test --locked -p rustok-server --no-default-features --lib 'controllers::installer::tests::installer_remote_completion_fences_late_jobs_and_survives_later_failure'
       - name: Test live module authorization against a stale local cache
         run: cargo test --locked -p rustok-server --no-default-features --lib 'services::effective_module_policy::tests::document_policy_observes_durable_continuity_even_when_enabled_set_returns'
+      - name: Test bounded keyring file admission
+        run: cargo test --locked -p rustok-server --no-default-features --lib 'services::comments_provider_runtime::keyring::tests::keyring_reader_rejects_fifo_without_waiting_for_a_writer'
