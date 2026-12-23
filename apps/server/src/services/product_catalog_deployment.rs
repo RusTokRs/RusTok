@@ -236,23 +236,42 @@ mod product_config {
 
     pub(super) fn deployment_from_environment()
     -> std::result::Result<ProductDeploymentConfig, String> {
+        deployment_from_reader(|name| {
+            crate::common::settings::read_optional_environment_value(name)
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    pub(super) fn deployment_from_reader(
+        read: impl Fn(&str) -> std::result::Result<Option<String>, String>,
+    ) -> std::result::Result<ProductDeploymentConfig, String> {
+        let optional_env = |name: &str| {
+            read(name).map(|value| {
+                value
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty())
+            })
+        };
+        let optional_secret_env =
+            |name: &str| read(name).map(|value| value.filter(|value| !value.is_empty()));
         parse_product_deployment_config(
-            optional_env(DEPLOYMENT_ENV).as_deref(),
-            optional_env(PROVIDER_ENV).as_deref(),
-            optional_env(COMMAND_PROVIDER_ENV).as_deref(),
+            optional_env(DEPLOYMENT_ENV)?.as_deref(),
+            optional_env(PROVIDER_ENV)?.as_deref(),
+            optional_env(COMMAND_PROVIDER_ENV)?.as_deref(),
             ProductGrpcEnvironment {
-                endpoint: optional_env(GRPC_ENDPOINT_ENV).as_deref(),
-                bearer_token: optional_secret_env(GRPC_BEARER_TOKEN_ENV).as_deref(),
-                attached_values_read_token: optional_secret_env(ATTACHED_VALUES_READ_TOKEN_ENV)
+                endpoint: optional_env(GRPC_ENDPOINT_ENV)?.as_deref(),
+                bearer_token: optional_secret_env(GRPC_BEARER_TOKEN_ENV)?.as_deref(),
+                attached_values_read_token: optional_secret_env(ATTACHED_VALUES_READ_TOKEN_ENV)?
                     .as_deref(),
-                attached_values_write_token: optional_secret_env(ATTACHED_VALUES_WRITE_TOKEN_ENV)
+                attached_values_write_token: optional_secret_env(ATTACHED_VALUES_WRITE_TOKEN_ENV)?
                     .as_deref(),
-                variant_replay_token: std::env::var(VARIANT_REPLAY_TOKEN_ENV).ok().as_deref(),
-                locale_replay_token: std::env::var(LOCALE_REPLAY_TOKEN_ENV).ok().as_deref(),
-                command_bearer_token: optional_secret_env(COMMAND_GRPC_BEARER_TOKEN_ENV).as_deref(),
-                tls_domain: optional_env(TLS_DOMAIN_ENV).as_deref(),
-                connect_timeout_ms: optional_env(CONNECT_TIMEOUT_MS_ENV).as_deref(),
-                allow_insecure_loopback: optional_env(ALLOW_INSECURE_LOOPBACK_ENV).as_deref(),
+                variant_replay_token: read(VARIANT_REPLAY_TOKEN_ENV)?.as_deref(),
+                locale_replay_token: read(LOCALE_REPLAY_TOKEN_ENV)?.as_deref(),
+                command_bearer_token: optional_secret_env(COMMAND_GRPC_BEARER_TOKEN_ENV)?
+                    .as_deref(),
+                tls_domain: optional_env(TLS_DOMAIN_ENV)?.as_deref(),
+                connect_timeout_ms: optional_env(CONNECT_TIMEOUT_MS_ENV)?.as_deref(),
+                allow_insecure_loopback: optional_env(ALLOW_INSECURE_LOOPBACK_ENV)?.as_deref(),
             },
         )
     }
@@ -401,6 +420,11 @@ mod product_config {
                 locale_replay_token: None,
             });
         }
+        if bearer_token.is_some() && !read_remote {
+            return Err(format!(
+                "{GRPC_BEARER_TOKEN_ENV} requires a grpc read provider"
+            ));
+        }
         let endpoint = endpoint.ok_or_else(|| {
             format!("{GRPC_ENDPOINT_ENV} is required for a grpc Product catalog provider")
         })?;
@@ -482,17 +506,6 @@ mod product_config {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string)
-    }
-
-    fn optional_env(name: &str) -> Option<String> {
-        std::env::var(name)
-            .ok()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-    }
-
-    fn optional_secret_env(name: &str) -> Option<String> {
-        std::env::var(name).ok().filter(|value| !value.is_empty())
     }
 }
 
@@ -684,6 +697,53 @@ mod tests {
             })
         );
         assert!(!format!("{config:?}").contains("command-secret"));
+    }
+
+    #[test]
+    fn unreadable_deployment_values_never_select_embedded_or_drop_credentials() {
+        for variable in [
+            super::DEPLOYMENT_ENV,
+            super::PROVIDER_ENV,
+            super::COMMAND_PROVIDER_ENV,
+            super::GRPC_ENDPOINT_ENV,
+            super::GRPC_BEARER_TOKEN_ENV,
+            super::COMMAND_GRPC_BEARER_TOKEN_ENV,
+            super::ATTACHED_VALUES_READ_TOKEN_ENV,
+            super::ATTACHED_VALUES_WRITE_TOKEN_ENV,
+            super::TLS_DOMAIN_ENV,
+            super::CONNECT_TIMEOUT_MS_ENV,
+            super::ALLOW_INSECURE_LOOPBACK_ENV,
+            super::VARIANT_REPLAY_TOKEN_ENV,
+            super::LOCALE_REPLAY_TOKEN_ENV,
+        ] {
+            let error = super::deployment_from_reader(|name| {
+                if name == variable {
+                    Err(format!("{name} must be valid UTF-8"))
+                } else {
+                    Ok(None)
+                }
+            })
+            .expect_err("unreadable deployment variable must not become absence");
+            assert_eq!(error, format!("{variable} must be valid UTF-8"));
+        }
+    }
+
+    #[test]
+    fn command_only_deployment_rejects_an_unused_read_token() {
+        let error = parse_product_deployment_config(
+            Some("embedded"),
+            None,
+            Some("grpc"),
+            ProductGrpcEnvironment {
+                endpoint: Some("https://product-catalog.internal:7443"),
+                bearer_token: Some("catalog-secret"),
+                command_bearer_token: Some("command-secret"),
+                ..Default::default()
+            },
+        )
+        .expect_err("read credentials require a remote read provider");
+        assert!(error.contains("RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN"));
+        assert!(!error.contains("catalog-secret"));
     }
 
     #[test]

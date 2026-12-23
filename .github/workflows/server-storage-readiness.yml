@@ -13,6 +13,8 @@ on:
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/product_catalog_deployment.rs"
+      - "apps/server/src/services/profile_media_public_image_deployment.rs"
       - "apps/server/src/services/comments_provider_runtime_keyring*.rs"
       - "apps/server/src/services/effective_module_policy.rs"
       - "apps/server/src/services/rbac_module_availability.rs"
@@ -38,6 +40,8 @@ on:
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/product_catalog_deployment.rs"
+      - "apps/server/src/services/profile_media_public_image_deployment.rs"
       - "apps/server/src/services/comments_provider_runtime_keyring*.rs"
       - "apps/server/src/services/effective_module_policy.rs"
       - "apps/server/src/services/rbac_module_availability.rs"
@@ -111,3 +115,7 @@ jobs:
         run: cargo test --locked -p rustok-server --no-default-features --lib 'services::effective_module_policy::tests::document_policy_observes_durable_continuity_even_when_enabled_set_returns'
       - name: Test bounded keyring file admission
         run: cargo test --locked -p rustok-server --no-default-features --lib 'services::comments_provider_runtime::keyring::tests::keyring_reader_rejects_fifo_without_waiting_for_a_writer'
+      - name: Test provider deployment admission
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::product_catalog_deployment::tests'
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::profile_media_public_image_deployment::tests'

@@ -79,13 +79,29 @@ pub async fn configure_profile_media_public_image_deployment(
 }
 
 fn deployment_from_environment() -> std::result::Result<ProfileMediaPublicImageDeployment, String> {
+    deployment_from_reader(|name| {
+        crate::common::settings::read_optional_environment_value(name)
+            .map_err(|error| error.to_string())
+    })
+}
+
+fn deployment_from_reader(
+    read: impl Fn(&str) -> std::result::Result<Option<String>, String>,
+) -> std::result::Result<ProfileMediaPublicImageDeployment, String> {
+    let optional_env = |name: &str| {
+        read(name).map(|value| {
+            value
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        })
+    };
     parse_deployment(
-        optional_env(PROVIDER_ENV).as_deref(),
-        optional_env(GRPC_ENDPOINT_ENV).as_deref(),
-        optional_env(PUBLIC_ORIGIN_ENV).as_deref(),
-        optional_env(TLS_DOMAIN_ENV).as_deref(),
-        optional_env(CONNECT_TIMEOUT_MS_ENV).as_deref(),
-        optional_env(ALLOW_INSECURE_LOOPBACK_ENV).as_deref(),
+        optional_env(PROVIDER_ENV)?.as_deref(),
+        optional_env(GRPC_ENDPOINT_ENV)?.as_deref(),
+        optional_env(PUBLIC_ORIGIN_ENV)?.as_deref(),
+        optional_env(TLS_DOMAIN_ENV)?.as_deref(),
+        optional_env(CONNECT_TIMEOUT_MS_ENV)?.as_deref(),
+        optional_env(ALLOW_INSECURE_LOOPBACK_ENV)?.as_deref(),
     )
 }
 
@@ -171,18 +187,33 @@ fn normalize_optional(value: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-fn optional_env(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         ProfileMediaPublicImageDeployment, ProfileMediaPublicImageGrpcDeployment, parse_deployment,
     };
+
+    #[test]
+    fn unreadable_deployment_values_do_not_fall_back_to_embedded() {
+        for variable in [
+            super::PROVIDER_ENV,
+            super::GRPC_ENDPOINT_ENV,
+            super::PUBLIC_ORIGIN_ENV,
+            super::TLS_DOMAIN_ENV,
+            super::CONNECT_TIMEOUT_MS_ENV,
+            super::ALLOW_INSECURE_LOOPBACK_ENV,
+        ] {
+            let error = super::deployment_from_reader(|name| {
+                if name == variable {
+                    Err(format!("{name} must be valid UTF-8"))
+                } else {
+                    Ok(None)
+                }
+            })
+            .expect_err("unreadable deployment variable must not become absence");
+            assert_eq!(error, format!("{variable} must be valid UTF-8"));
+        }
+    }
 
     #[test]
     fn embedded_is_the_default() {
