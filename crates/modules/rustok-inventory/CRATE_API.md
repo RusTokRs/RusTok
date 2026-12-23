@@ -7,7 +7,8 @@
 - `module`: Core `InventoryModule` definition and platform registration.
 - [`rustok-inventory-ports`](ports/README.md): Canonical availability, reservation, shipment-preparation and return-restock traits and DTOs; no dependency on the Inventory runtime. Embedded factories remain in `rustok-inventory`; persistence stays private.
 - `InventoryProductAvailabilityRuntime`: Selected portable Product inventory-reference read capability; verifies tenant, variant, parent and current policy before Inventory stock reads. The mounted host supplies the selected Product runtime, and absence fails closed.
-- `product_port`: Existing co-located Product catalog reference and lock helpers (`InventoryProductPort`, `InventoryProductVariantInfo`, `DatabaseFallbackProductAdapter`). Native quantity/reservation/deletion and reverse stock composition still depend on Product runtime.
+- `product_inventory_port`: Implements the ORM-free Product-owned native stock lifecycle contract; typed refusals reach Product unchanged and the caller retains commit/rollback.
+- `product_port`: Existing co-located Product catalog reference and lock helpers (`InventoryProductPort`, `InventoryProductVariantInfo`, `DatabaseFallbackProductAdapter`). Selected reservation/quantity transactions use the portable native capability. Batch identity, deletion and history still require Product runtime.
 - `reservation_cancellation::release_adopted_checkout_in_tx`: Embedded release of a live, exact
   checkout adoption batch. It verifies the saved Order and allocation identities, decrements only
   their original reserved counters, retains the audit rows and publishes one reservation fact per

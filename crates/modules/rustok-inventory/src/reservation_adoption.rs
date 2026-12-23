@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use crate::entities::{inventory_item, inventory_level, reservation_item, stock_location};
 use crate::ports_impl::{
-    load_inventory_item_for_update, load_tenant_variants, normalize_external_id,
-    parse_port_tenant_id, storage_unavailable_with_context, validate_non_nil_uuid,
+    load_inventory_item_for_update, normalize_external_id, parse_port_tenant_id,
+    storage_unavailable_with_context, validate_non_nil_uuid,
 };
 use rustok_inventory_ports::{
     InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
@@ -34,11 +34,15 @@ struct AdoptionMetadataSize {
 
 pub(super) async fn adopt_inventory_by_identity(
     db: &DatabaseConnection,
+    product: &crate::InventoryProductAvailabilityRuntime,
     context: PortContext,
     mut request: InventoryIdentityReservationAdoptionRequest,
 ) -> Result<InventoryIdentityReservationAdoptionSnapshot, PortError> {
     let tenant_id = parse_port_tenant_id(&context, ADOPT_OPERATION)?;
     validate_request(&mut request)?;
+    product
+        .require_native_reference()
+        .map_err(|error| storage_unavailable_with_context(&context, ADOPT_OPERATION, error))?;
 
     let txn = db
         .begin()
@@ -51,7 +55,9 @@ pub(super) async fn adopt_inventory_by_identity(
         .map(|binding| binding.variant_id)
         .collect::<BTreeSet<_>>();
     let variant_ids_vec = variant_ids.iter().copied().collect::<Vec<_>>();
-    load_tenant_variants(&context, ADOPT_OPERATION, &txn, tenant_id, &variant_ids_vec).await?;
+    product
+        .read_variant_references_in_tx(&txn, tenant_id, &variant_ids_vec)
+        .await?;
     let mut locked_items = BTreeMap::new();
     for variant_id in variant_ids {
         // INVARIANT: every requested variant was tenant-scoped above. Lock only its item,

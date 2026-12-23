@@ -693,17 +693,22 @@ async fn quantity_bootstrap_hook_never_commits_independently_of_caller_rollback(
     let f = fixture(&db, &catalog).await;
     let before = snapshot(&db).await;
     let txn = db.begin().await.unwrap();
-    BootstrapService::update_initial_quantity_in_tx(
-        &txn,
-        &super::support::outbox_event_bus(&db),
-        f.tenant,
-        f.actor,
-        f.variant,
-        3,
-        0,
-    )
-    .await
-    .unwrap();
+    let port = rustok_inventory::in_process_product_inventory_port(
+        db.clone(),
+        super::support::outbox_event_bus(&db),
+    );
+    port.update_initial_quantity_in_tx(&txn, f.tenant, f.actor, f.variant, 3, 0)
+        .await
+        .unwrap();
+    let stock = port
+        .load_available_quantities(
+            rustok_product_ports::InventoryConnection::Transaction(&txn),
+            f.tenant,
+            &[f.variant],
+        )
+        .await
+        .unwrap();
+    assert_eq!(stock.get(&f.variant), Some(&3));
     assert_eq!(
         inventory_level::Entity::find_by_id(f.level)
             .one(&txn)
@@ -897,7 +902,9 @@ async fn product_inventory_bootstrap_refuses_foreign_sku_before_creating_locatio
         )
         .await
         .unwrap_err();
-    assert!(matches!(error, CommerceError::VariantNotFound(id) if id == f.variant));
+    assert!(
+        matches!(error, rustok_product_ports::ProductInventoryFailure::VariantNotFound(id) if id == f.variant)
+    );
     // The rejection must precede all writes, even if the caller commits.
     txn.commit().await.unwrap();
     assert_eq!(snapshot(&db).await, before);

@@ -49,9 +49,10 @@
         "context.require_write_semantics()?",
         "parse_port_tenant_id",
         "normalize_external_id",
+        "require_native_reference()",
         "self.db.begin()",
         "require_tenant_variant(",
-        "crate::product_port::find_variant_info_for_reservation(",
+        ".find_variant_info_for_reservation(",
         "load_inventory_item_for_update("
       ]
     },
@@ -62,6 +63,8 @@
         "context.require_write_semantics()?",
         "parse_port_tenant_id",
         "normalize_external_id",
+        "require_native_reference()",
+        ".read_variant_reference_in_tx(",
         "reservation_item::Entity::find_by_id"
       ]
     },

@@ -374,6 +374,7 @@ impl InventoryService {
         change: super::quantity::Change,
         low_stock_threshold: Option<i32>,
     ) -> Result<super::quantity::WriteOutcome, super::QuantityWriteError> {
+        self.product_availability.require_native_reference()?;
         let txn = self.db.begin().await?;
         let update = match super::quantity::write_quantity(
             &txn,
@@ -383,6 +384,7 @@ impl InventoryService {
             variant_id,
             change,
             low_stock_threshold,
+            &self.product_availability,
         )
         .await
         {
@@ -553,6 +555,7 @@ impl InventoryService {
             "reserving inventory"
         );
 
+        self.product_availability.require_native_reference()?;
         let txn = self.db.begin().await?;
         if quantity == 0 {
             let variant = self.load_variant(&txn, tenant_id, variant_id).await?;
@@ -575,10 +578,11 @@ impl InventoryService {
 
         // Lock Product's current policy before any Inventory item lock. A policy-only
         // Product edit does not necessarily touch the Inventory item.
-        let variant =
-            crate::product_port::find_variant_info_for_reservation(&txn, tenant_id, variant_id)
-                .await?
-                .ok_or(CommerceError::VariantNotFound(variant_id))?;
+        let variant = self
+            .product_availability
+            .find_variant_info_for_reservation(&txn, tenant_id, variant_id)
+            .await?
+            .ok_or(CommerceError::VariantNotFound(variant_id))?;
 
         let state = self
             .ensure_inventory_state(&txn, tenant_id, &variant)
@@ -724,6 +728,7 @@ impl InventoryService {
             "releasing reservation quantity"
         );
 
+        self.product_availability.require_native_reference()?;
         let txn = self.db.begin().await?;
         let variant = self.load_variant(&txn, tenant_id, variant_id).await?;
 
@@ -806,21 +811,22 @@ impl InventoryService {
         ))
     }
 
-    async fn load_variant<C>(
+    async fn load_variant(
         &self,
-        conn: &C,
+        conn: &DatabaseTransaction,
         tenant_id: Uuid,
         variant_id: Uuid,
-    ) -> CommerceResult<crate::product_port::InventoryProductVariantInfo>
-    where
-        C: sea_orm::ConnectionTrait,
-    {
-        crate::product_port::get_variant_info_from_conn(conn, tenant_id, variant_id)
+    ) -> CommerceResult<crate::product_port::InventoryProductVariantInfo> {
+        self.product_availability
+            .read_variant_reference_in_tx(conn, tenant_id, variant_id)
             .await
-            .map_err(|err| match err.kind {
-                rustok_api::PortErrorKind::NotFound => CommerceError::VariantNotFound(variant_id),
-                _ => CommerceError::Database(sea_orm::DbErr::Custom(err.message)),
-            })
+            .map_err(|_| {
+                CommerceError::Database(sea_orm::DbErr::Custom(
+                    crate::ports_impl::storage_unavailable().message,
+                ))
+            })?
+            .map(Into::into)
+            .ok_or(CommerceError::VariantNotFound(variant_id))
     }
 
     async fn ensure_inventory_state(

@@ -8,7 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-//! Adapter implementing `rustok_product::ports::ProductInventoryPort` for the Product catalog.
+//! Adapter implementing `rustok_product_ports::ProductInventoryPort` for the Product catalog.
 //!
 //! Provides transactional stock bootstrap, quantity updates, variant deletion cleanup,
 //! and available stock projections without exposing private Inventory entities or table structures to Product.
@@ -18,13 +18,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_core::events::TransactionalEventBus;
-use rustok_product::CommerceError;
-use rustok_product::ports::{
+use rustok_product_ports::{
     InventoryConnection, ProductInitialInventory, ProductInventoryDeletionBlocker,
-    ProductInventoryPort, ProductInventoryQuantityBlocker,
+    ProductInventoryFailure, ProductInventoryPort, ProductInventoryQuantityBlocker,
 };
-use sea_orm::{DatabaseConnection, DatabaseTransaction};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
 use uuid::Uuid;
+
+type InventoryFailure = ProductInventoryFailure<DbErr>;
+type NativeInventoryConnection<'a> =
+    InventoryConnection<'a, DatabaseConnection, DatabaseTransaction>;
 
 use crate::services::bootstrap::{
     BootstrapService, CatalogDeletionBlocker, CatalogDeletionError, InitialInventory,
@@ -77,22 +80,22 @@ impl From<QuantityWriteBlocker> for ProductInventoryQuantityBlocker {
     }
 }
 
-fn map_catalog_deletion_error(err: CatalogDeletionError) -> CommerceError {
+fn map_catalog_deletion_error(err: CatalogDeletionError) -> InventoryFailure {
     match err {
-        CatalogDeletionError::Rejected(b) => CommerceError::InventoryDeletionBlocked(b.into()),
-        CatalogDeletionError::Database(err) => CommerceError::Database(err),
+        CatalogDeletionError::Rejected(b) => InventoryFailure::InventoryDeletionBlocked(b.into()),
+        CatalogDeletionError::Database(err) => InventoryFailure::Database(err),
     }
 }
 
-fn map_quantity_write_error(err: QuantityWriteError) -> CommerceError {
+fn map_quantity_write_error(err: QuantityWriteError) -> InventoryFailure {
     match err {
-        QuantityWriteError::Rejected(b) => CommerceError::InventoryQuantityBlocked(b.into()),
-        QuantityWriteError::VariantNotFound(id) => CommerceError::VariantNotFound(id),
-        QuantityWriteError::Database(err) => CommerceError::Database(err),
+        QuantityWriteError::Rejected(b) => InventoryFailure::InventoryQuantityBlocked(b.into()),
+        QuantityWriteError::VariantNotFound(id) => InventoryFailure::VariantNotFound(id),
+        QuantityWriteError::Database(err) => InventoryFailure::Database(err),
         QuantityWriteError::Publication(rustok_core::error::Error::Database(err)) => {
-            CommerceError::Database(err)
+            InventoryFailure::Database(err)
         }
-        QuantityWriteError::Publication(_) => CommerceError::InventoryQuantityBlocked(
+        QuantityWriteError::Publication(_) => InventoryFailure::InventoryQuantityBlocked(
             ProductInventoryQuantityBlocker::PublicationUnverified,
         ),
     }
@@ -100,43 +103,47 @@ fn map_quantity_write_error(err: QuantityWriteError) -> CommerceError {
 
 #[async_trait]
 impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
+    type Connection = DatabaseConnection;
+    type Transaction = DatabaseTransaction;
+    type DatabaseError = DbErr;
+
     async fn load_available_quantities(
         &self,
-        conn: InventoryConnection<'_>,
+        conn: NativeInventoryConnection<'_>,
         tenant_id: Uuid,
         variant_ids: &[Uuid],
-    ) -> Result<HashMap<Uuid, i32>, CommerceError> {
+    ) -> Result<HashMap<Uuid, i32>, InventoryFailure> {
         match conn {
             InventoryConnection::Connection(c) => {
                 BootstrapService::load_available_quantities(c, tenant_id, variant_ids)
                     .await
-                    .map_err(CommerceError::from)
+                    .map_err(InventoryFailure::from)
             }
             InventoryConnection::Transaction(tx) => {
                 BootstrapService::load_available_quantities(tx, tenant_id, variant_ids)
                     .await
-                    .map_err(CommerceError::from)
+                    .map_err(InventoryFailure::from)
             }
         }
     }
 
     async fn load_available_inventory_by_variant_for_public_channel(
         &self,
-        conn: InventoryConnection<'_>,
+        conn: NativeInventoryConnection<'_>,
         tenant_id: Uuid,
         public_channel_slug: Option<&str>,
         variant_ids: &[Uuid],
-    ) -> Result<HashMap<Uuid, i32>, CommerceError> {
+    ) -> Result<HashMap<Uuid, i32>, InventoryFailure> {
         match conn {
             InventoryConnection::Connection(c) => {
                 public_channel_load(c, tenant_id, variant_ids, public_channel_slug)
                     .await
-                    .map_err(CommerceError::from)
+                    .map_err(InventoryFailure::from)
             }
             InventoryConnection::Transaction(tx) => {
                 public_channel_load(tx, tenant_id, variant_ids, public_channel_slug)
                     .await
-                    .map_err(CommerceError::from)
+                    .map_err(InventoryFailure::from)
             }
         }
     }
@@ -147,25 +154,25 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
         tenant_id: Uuid,
         actor_id: Uuid,
         items: Vec<ProductInitialInventory>,
-    ) -> Result<(), CommerceError> {
+    ) -> Result<(), InventoryFailure> {
         if items.is_empty() {
             return Ok(());
         }
         // Admit every identity before creating a location or any inventory rows.
         if tenant_id.is_nil()
             || actor_id.is_nil()
-            || items.len() > rustok_product::dto::MAX_PRODUCT_VARIANTS
+            || items.len() > rustok_product_ports::MAX_PRODUCT_VARIANTS
             || items
                 .iter()
                 .any(|item| item.variant_id.is_nil() || item.available_quantity < 0)
         {
-            return Err(CommerceError::InventoryQuantityBlocked(
+            return Err(InventoryFailure::InventoryQuantityBlocked(
                 ProductInventoryQuantityBlocker::InvalidRequest,
             ));
         }
         let variant_ids: BTreeSet<_> = items.iter().map(|item| item.variant_id).collect();
         if variant_ids.len() != items.len() {
-            return Err(CommerceError::InventoryQuantityBlocked(
+            return Err(InventoryFailure::InventoryQuantityBlocked(
                 ProductInventoryQuantityBlocker::InvalidRequest,
             ));
         }
@@ -174,12 +181,12 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
         for variant_id in variant_ids {
             crate::product_port::find_variant_info_for_reservation(txn, tenant_id, variant_id)
                 .await
-                .map_err(CommerceError::Database)?
-                .ok_or(CommerceError::VariantNotFound(variant_id))?;
+                .map_err(InventoryFailure::Database)?
+                .ok_or(InventoryFailure::VariantNotFound(variant_id))?;
         }
         let location = BootstrapService::ensure_default_location_in_tx(txn, tenant_id)
             .await
-            .map_err(CommerceError::Database)?;
+            .map_err(InventoryFailure::Database)?;
 
         for item in items {
             BootstrapService::create_initial_records_in_tx(
@@ -194,7 +201,7 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
                 },
             )
             .await
-            .map_err(CommerceError::Database)?;
+            .map_err(InventoryFailure::Database)?;
         }
         Ok(())
     }
@@ -207,7 +214,7 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
         variant_id: Uuid,
         quantity: i32,
         expected_quantity: i32,
-    ) -> Result<(), CommerceError> {
+    ) -> Result<(), InventoryFailure> {
         BootstrapService::update_initial_quantity_in_tx(
             txn,
             &self.events,
@@ -228,7 +235,7 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
         actor_id: Uuid,
         variant_id: Uuid,
         sku: Option<String>,
-    ) -> Result<(), CommerceError> {
+    ) -> Result<(), InventoryFailure> {
         BootstrapService::sync_variant_sku_in_tx(txn, tenant_id, actor_id, variant_id, sku)
             .await
             .map_err(map_quantity_write_error)
@@ -240,7 +247,7 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
         tenant_id: Uuid,
         actor_id: Uuid,
         variant_ids: &[Uuid],
-    ) -> Result<(), CommerceError> {
+    ) -> Result<(), InventoryFailure> {
         BootstrapService::delete_records_for_variants_in_tx(
             txn,
             &self.events,
@@ -257,6 +264,127 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
 pub fn in_process_product_inventory_port(
     db: DatabaseConnection,
     events: TransactionalEventBus,
-) -> Arc<dyn ProductInventoryPort> {
+) -> Arc<
+    dyn ProductInventoryPort<
+            Connection = DatabaseConnection,
+            Transaction = DatabaseTransaction,
+            DatabaseError = DbErr,
+        >,
+> {
     Arc::new(InventoryProductInventoryPortAdapter::new(db, events))
+}
+
+#[cfg(test)]
+mod lifecycle_contract_tests {
+    use super::*;
+    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
+
+    #[tokio::test]
+    async fn portable_lifecycle_projection_reads_the_callers_transaction_and_refuses_foreign_scope()
+    {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        for sql in [
+            "CREATE TABLE products (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL)",
+            "CREATE TABLE product_variants (id TEXT PRIMARY KEY, product_id TEXT NOT NULL, tenant_id TEXT NOT NULL, sku TEXT, inventory_policy TEXT NOT NULL)",
+            "CREATE TABLE inventory_items (id TEXT PRIMARY KEY, variant_id TEXT NOT NULL, sku TEXT, requires_shipping BOOLEAN NOT NULL, metadata TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+            "CREATE TABLE inventory_levels (id TEXT PRIMARY KEY, inventory_item_id TEXT NOT NULL, location_id TEXT NOT NULL, stocked_quantity INTEGER NOT NULL, reserved_quantity INTEGER NOT NULL, incoming_quantity INTEGER NOT NULL, low_stock_threshold INTEGER, updated_at TEXT NOT NULL)",
+            "CREATE TABLE stock_locations (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, deleted_at TEXT, metadata TEXT NOT NULL)",
+        ] {
+            db.execute_unprepared(sql).await.unwrap();
+        }
+        let tenant = Uuid::new_v4();
+        let product = Uuid::new_v4();
+        let variant = Uuid::new_v4();
+        let item = Uuid::new_v4();
+        let location = Uuid::new_v4();
+        let port = in_process_product_inventory_port(
+            db.clone(),
+            TransactionalEventBus::new(Arc::new(rustok_outbox_storage::OutboxTransport::new(
+                db.clone(),
+            ))),
+        );
+        let txn = db.begin().await.unwrap();
+        for (sql, values) in [
+            (
+                "INSERT INTO products VALUES (?, ?)",
+                vec![product.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO product_variants VALUES (?, ?, ?, NULL, 'deny')",
+                vec![variant.into(), product.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO inventory_items VALUES (?, ?, NULL, TRUE, '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                vec![item.into(), variant.into()],
+            ),
+            (
+                "INSERT INTO inventory_levels VALUES (?, ?, ?, 7, 2, 0, NULL, '2026-01-01T00:00:00Z')",
+                vec![Uuid::new_v4().into(), item.into(), location.into()],
+            ),
+            (
+                "INSERT INTO stock_locations VALUES (?, ?, NULL, '{}')",
+                vec![location.into(), tenant.into()],
+            ),
+        ] {
+            txn.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                values,
+            ))
+            .await
+            .unwrap();
+        }
+        let stock = port
+            .load_available_quantities(InventoryConnection::Transaction(&txn), tenant, &[variant])
+            .await
+            .unwrap();
+        assert_eq!(stock.get(&variant), Some(&5));
+        assert!(matches!(
+            port.load_available_quantities(
+                InventoryConnection::Transaction(&txn),
+                Uuid::new_v4(),
+                &[variant]
+            )
+            .await,
+            Err(InventoryFailure::Database(_))
+        ));
+        txn.rollback().await.unwrap();
+        assert!(matches!(
+            port.load_available_quantities(
+                InventoryConnection::Connection(&db),
+                tenant,
+                &[variant]
+            )
+            .await,
+            Err(InventoryFailure::Database(_))
+        ));
+    }
+
+    #[test]
+    fn every_inventory_blocker_survives_the_product_error_boundary() {
+        use rustok_product::CommerceError;
+        for blocker in CatalogDeletionBlocker::ALL {
+            let expected: ProductInventoryDeletionBlocker = blocker.into();
+            assert!(matches!(
+                CommerceError::from(map_catalog_deletion_error(CatalogDeletionError::Rejected(blocker))),
+                CommerceError::InventoryDeletionBlocked(actual) if actual == expected
+            ));
+        }
+        for blocker in QuantityWriteBlocker::ALL {
+            let expected: ProductInventoryQuantityBlocker = blocker.into();
+            assert!(matches!(
+                CommerceError::from(map_quantity_write_error(QuantityWriteError::Rejected(blocker))),
+                CommerceError::InventoryQuantityBlocked(actual) if actual == expected
+            ));
+        }
+        let missing = Uuid::new_v4();
+        assert!(
+            matches!(CommerceError::from(InventoryFailure::VariantNotFound(missing)),
+            CommerceError::VariantNotFound(id) if id == missing)
+        );
+        assert!(
+            matches!(CommerceError::from(InventoryFailure::Database(DbErr::Custom("private".into()))),
+            CommerceError::Database(DbErr::Custom(ref message)) if message == "private")
+        );
+    }
 }

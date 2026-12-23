@@ -13,6 +13,8 @@ const repository = path.resolve(
 );
 export const files = {
   plan: "crates/modules/rustok-inventory/src/services/quantity.rs",
+  selectedReference: "crates/modules/rustok-inventory/src/product_availability.rs",
+  productReferenceAdapter: "crates/modules/rustok-product/src/variant_inventory_reference_read_port.rs",
   productReferences: "crates/modules/rustok-product/src/services/catalog_references.rs",
   currentEventDigests: "crates/libs/rustok-events/contracts/event-contract-digests.json",
   historicalEventDigests: "crates/modules/rustok-inventory/contracts/evidence/source-history-event-digests.json",
@@ -121,6 +123,9 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
     ],
     "prove the original tenant-owned parent before admitting the Variant",
   );
+  require(body(source.selectedReference, "lock_variant_reference_in_tx"), "require_native_reference()?", "selected transaction provider is required");
+  require(body(source.selectedReference, "lock_variant_reference_in_tx"), "verify_native_reference(tenant_id, variant_id, variant)?", "selected lock response scope proof");
+  require(body(source.productReferenceAdapter, "lock_variant_reference_in_tx"), "lock_variant_reference_with_parent_proof_in_tx( txn, tenant_id, variant_id, )", "selected native adapter delegates to Product owner lock");
   require(body(source.plan, "ensure_expected_quantity_matches"),
     "expected_quantity.is_some_and(|expected| expected != current_quantity)",
     "reject a stale quantity snapshot");
@@ -164,7 +169,7 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
   ordered(
     load,
     [
-      "lock_variant_reference_with_parent_proof_in_tx(txn, tenant_id, variant_id).await?",
+      "lock_variant_reference_in_tx(txn, tenant_id, variant_id)",
       "VariantLockLookup::ParentUnverified",
       "inventory_item_write_query",
       "level_query(item_id)",

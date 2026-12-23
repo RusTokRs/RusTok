@@ -20,6 +20,8 @@ export const sourceFiles = {
   publication: "crates/modules/rustok-inventory/src/reservation_events.rs",
   service: "crates/modules/rustok-inventory/src/services/inventory.rs",
   productPort: "crates/modules/rustok-inventory/src/product_port.rs",
+  selectedReference: "crates/modules/rustok-inventory/src/product_availability.rs",
+  productReferenceAdapter: "crates/modules/rustok-product/src/variant_inventory_reference_read_port.rs",
   productReferences: "crates/modules/rustok-product/src/services/catalog_references.rs",
   ports: "crates/modules/rustok-inventory/src/ports.rs",
   actor: "crates/modules/rustok-inventory/src/stock_events.rs",
@@ -157,13 +159,16 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
   const locked = body(refs, "lock_variant_reference_with_parent_proof_in_tx");
   require(locked, "product_in_tenant(tenant_id, variant.product_id)", "lock path proves the original parent");
   before(locked, "if parent_id != Some(variant.product_id)", "Ok(VariantLockLookup::Found(variant))", "do not admit a missing or foreign parent");
-  require(body(sources.productPort, "find_variant_info_for_reservation"), "lock_variant_reference_with_parent_proof_in_tx(txn, tenant_id, variant_id)", "Inventory locks through Product owner");
+  require(body(sources.productPort, "find_variant_info_for_reservation"), "embedded_transaction()", "legacy native lock selects its explicit Product binding");
+  require(body(sources.selectedReference, "find_variant_info_for_reservation"), "lock_variant_reference_in_tx(txn, tenant_id, variant_id)", "Inventory locks through the selected Product contract");
+  require(body(sources.selectedReference, "lock_variant_reference_in_tx"), "verify_native_reference(tenant_id, variant_id, variant)?", "selected Variant scope is verified");
+  require(body(sources.productReferenceAdapter, "lock_variant_reference_in_tx"), "lock_variant_reference_with_parent_proof_in_tx( txn, tenant_id, variant_id, )", "Inventory locks through Product owner");
   require(body(sources.productPort, "find_variant_info_from_conn"), "find_variant_reference_in_conn(conn, tenant_id, variant_id)", "Inventory reads through Product owner");
   require(body(sources.productPort, "get_variant_info_from_conn"), "find_variant_info_from_conn(conn, tenant_id, variant_id)", "native Inventory reads use the same proof");
 
   const service = runtime(sources.service);
-  require(body(service, "load_variant"), "get_variant_info_from_conn(conn, tenant_id, variant_id)", "native release reads Product proof in transaction");
-  require(body(sources.ports, "load_tenant_variant"), "find_variant_info_from_conn(conn, tenant_id, variant_id)", "identity release reads Product proof in transaction");
+  require(body(service, "load_variant"), "read_variant_reference_in_tx(conn, tenant_id, variant_id)", "native release reads selected Product proof in transaction");
+  require(body(sources.productReferenceAdapter, "read_variant_reference_in_tx"), "find_variant_reference_in_conn( txn, tenant_id, variant_id, )", "identity release reads the Product-owned nonlocking proof in transaction");
   for (const name of ["reserve", "release_reservation_quantity"]) {
     require(service, new RegExp(
       `pub async fn ${name}\\(\\s*&self,\\s*context: &PortContext,`,
@@ -222,8 +227,8 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     before(
       method,
       name === "reserve_inventory_by_identity"
-        ? "find_variant_info_for_reservation( &txn, tenant_id, request.variant_id,"
-        : "load_tenant_variant(&context, owner_operation, &txn, tenant_id, request.variant_id)",
+        ? "find_variant_info_for_reservation(&txn, tenant_id, request.variant_id)"
+        : "read_variant_reference_in_tx(&txn, tenant_id, request.variant_id)",
       "ReservationEventPlan::prepare",
       "identity movement requires Product ownership proof",
     );

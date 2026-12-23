@@ -113,6 +113,8 @@ pub struct ProductCatalogReadRuntime {
     variant_identity_read_port: Option<Arc<dyn ProductVariantIdentityReadPort>>,
     variant_inventory_reference_read_port:
         Option<Arc<dyn ProductVariantInventoryReferenceReadPort>>,
+    variant_inventory_transaction_port:
+        Option<Arc<crate::NativeProductVariantInventoryTransactionPort>>,
     schema_read_port: Option<Arc<dyn ProductCatalogSchemaReadPort>>,
     storefront_attribute_filter_read_port:
         Option<Arc<dyn ProductStorefrontAttributeFilterReadPort>>,
@@ -135,6 +137,7 @@ impl ProductCatalogReadRuntime {
             search_projection_catalog: None,
             variant_identity_read_port: None,
             variant_inventory_reference_read_port: None,
+            variant_inventory_transaction_port: None,
             schema_read_port: None,
             storefront_attribute_filter_read_port: None,
             storefront_http_read_port: None,
@@ -164,7 +167,7 @@ impl ProductCatalogReadRuntime {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         pricing_port: Option<Arc<dyn crate::ProductPricingPort>>,
-        inventory_port: Option<Arc<dyn crate::ports::ProductInventoryPort>>,
+        inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
         taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
     ) -> Self {
         Self::in_process_with_flex_schema(
@@ -181,7 +184,7 @@ impl ProductCatalogReadRuntime {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         pricing_port: Option<Arc<dyn crate::ProductPricingPort>>,
-        inventory_port: Option<Arc<dyn crate::ports::ProductInventoryPort>>,
+        inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
         taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
         flex_schema: Option<Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>,
     ) -> Self {
@@ -216,6 +219,9 @@ impl ProductCatalogReadRuntime {
                     catalog.database().clone(),
                 ),
             )
+            .with_variant_inventory_transaction_port(
+                crate::in_process_product_variant_inventory_transaction_port(),
+            )
             .with_attached_values_read_port(catalog)
     }
 
@@ -243,6 +249,9 @@ impl ProductCatalogReadRuntime {
         port: Arc<dyn ProductVariantInventoryReferenceReadPort>,
     ) -> Self {
         self.variant_inventory_reference_read_port = Some(port);
+        // Replacing the authority's read capability cannot silently retain a
+        // previous authority's transaction binding.
+        self.variant_inventory_transaction_port = None;
         self
     }
 
@@ -250,6 +259,21 @@ impl ProductCatalogReadRuntime {
         &self,
     ) -> Option<Arc<dyn ProductVariantInventoryReferenceReadPort>> {
         self.variant_inventory_reference_read_port.clone()
+    }
+
+    /// Only an explicitly selected transaction-capable native authority provides this.
+    pub fn with_variant_inventory_transaction_port(
+        mut self,
+        port: Arc<crate::NativeProductVariantInventoryTransactionPort>,
+    ) -> Self {
+        self.variant_inventory_transaction_port = Some(port);
+        self
+    }
+
+    pub fn variant_inventory_transaction_port(
+        &self,
+    ) -> Option<Arc<crate::NativeProductVariantInventoryTransactionPort>> {
+        self.variant_inventory_transaction_port.clone()
     }
 
     pub fn with_schema_read_port(
@@ -510,7 +534,7 @@ impl ProductCatalogCommandRuntime {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         pricing_port: Option<Arc<dyn crate::ProductPricingPort>>,
-        inventory_port: Option<Arc<dyn crate::ports::ProductInventoryPort>>,
+        inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
         taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
     ) -> Self {
         let mut catalog = CatalogService::new(db.clone(), event_bus.clone());
@@ -534,7 +558,7 @@ impl ProductCatalogCommandRuntime {
 
     pub fn with_inventory_port(
         mut self,
-        port: Arc<dyn crate::ports::ProductInventoryPort>,
+        port: Arc<crate::ports::NativeProductInventoryPort>,
     ) -> Result<Self, PortError> {
         let catalog = self
             .embedded_catalog

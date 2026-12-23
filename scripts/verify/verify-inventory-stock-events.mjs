@@ -272,7 +272,7 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
   require(productFacts, "quantities: product_quantities", "Product uses the loaded quantities in document facts");
   require(
     body(sources.productCatalog, "load_search_inventory_batch_in"),
-    /inventory\s*\.load_available_inventory_by_variant_for_public_channel\(\s*txn\.into\(\),\s*tenant_id,\s*channel,\s*batch\s*,?\s*\)\s*\.await\?/,
+    /inventory\s*\.load_available_inventory_by_variant_for_public_channel\(\s*crate::ports::InventoryConnection::Transaction\(txn\),\s*tenant_id,\s*channel,\s*batch\s*,?\s*\)\s*\.await\?/,
     "Product reads Inventory through its transactional owner contract",
   );
   require(

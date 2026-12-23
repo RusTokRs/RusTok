@@ -594,16 +594,22 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(feature = "mod-inventory")]
     let host = {
-        let provider = if host
+        let product_runtime = if host
             .shared_get::<rustok_core::ModuleRegistry>()
             .is_some_and(|registry| !registry.contains("product"))
         {
             None
         } else {
             host.shared_get::<rustok_product::ProductCatalogReadRuntime>()
-                .and_then(|runtime| runtime.variant_inventory_reference_read_port())
         };
-        let selected = rustok_inventory::InventoryProductAvailabilityRuntime::new(provider);
+        let provider = product_runtime
+            .as_ref()
+            .and_then(|runtime| runtime.variant_inventory_reference_read_port());
+        let transaction_provider = product_runtime
+            .as_ref()
+            .and_then(|runtime| runtime.variant_inventory_transaction_port());
+        let selected = rustok_inventory::InventoryProductAvailabilityRuntime::new(provider)
+            .with_native_reference(transaction_provider);
         server.shared_insert(selected.clone());
         host.with_shared_value(selected)
     };

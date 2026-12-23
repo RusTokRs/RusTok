@@ -154,6 +154,13 @@ impl PersistentInventoryReservationIdentityPort {
             ),
         }
     }
+    pub fn with_product_availability(
+        db: DatabaseConnection,
+        events: rustok_core::events::TransactionalEventBus,
+        product: crate::InventoryProductAvailabilityRuntime,
+    ) -> Self {
+        Self { inner: Arc::new(crate::ports_impl::PersistentInventoryReservationIdentityPort::with_product_availability(db, events, product)) }
+    }
 }
 
 pub fn in_process_inventory_reservation_identity_port(

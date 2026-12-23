@@ -7,9 +7,7 @@ use rustok_api::{PortError, PortErrorKind};
 use rustok_core::error::Error as CoreError;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::{DomainEvent, ValidateEvent};
-use rustok_product::services::catalog_references::{
-    VariantLockLookup, lock_variant_reference_with_parent_proof_in_tx,
-};
+use rustok_product_ports::VariantLockLookup;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr,
     EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement,
@@ -228,6 +226,7 @@ pub(super) async fn write_quantity(
     variant_id: Uuid,
     change: Change,
     low_stock_threshold: Option<i32>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> WriteResult<WriteOutcome> {
     write_quantity_with_expected(
         txn,
@@ -238,6 +237,7 @@ pub(super) async fn write_quantity(
         change,
         None,
         low_stock_threshold,
+        product,
     )
     .await
 }
@@ -251,6 +251,7 @@ pub(super) async fn write_quantity_with_expected(
     change: Change,
     expected_quantity: Option<i32>,
     low_stock_threshold: Option<i32>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> WriteResult<WriteOutcome> {
     validate_request(tenant_id, actor_id, variant_id)?;
     require_current_snapshot(txn).await?;
@@ -261,6 +262,7 @@ pub(super) async fn write_quantity_with_expected(
         variant_id,
         change,
         expected_quantity,
+        product,
     )
     .await?;
     plan.apply(txn, events, low_stock_threshold).await
@@ -279,7 +281,9 @@ pub(super) async fn sync_variant_sku(
     validate_request(tenant_id, actor_id, variant_id)?;
     require_current_snapshot(txn).await?;
 
-    let variant = match lock_variant_reference_with_parent_proof_in_tx(txn, tenant_id, variant_id)
+    let native = crate::InventoryProductAvailabilityRuntime::embedded_transaction();
+    let variant = match native
+        .lock_variant_reference_in_tx(txn, tenant_id, variant_id)
         .await?
     {
         VariantLockLookup::Found(variant) => variant,
@@ -400,18 +404,20 @@ impl QuantityPlan {
         variant_id: Uuid,
         change: Change,
         expected_quantity: Option<i32>,
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> WriteResult<Self> {
-        let variant =
-            match lock_variant_reference_with_parent_proof_in_tx(txn, tenant_id, variant_id).await?
-            {
-                VariantLockLookup::Found(variant) => variant,
-                VariantLockLookup::NotFound => {
-                    return Err(QuantityWriteError::VariantNotFound(variant_id));
-                }
-                VariantLockLookup::ParentUnverified => {
-                    return Err(QuantityWriteBlocker::IdentityUnavailable.into());
-                }
-            };
+        let variant = match product
+            .lock_variant_reference_in_tx(txn, tenant_id, variant_id)
+            .await?
+        {
+            VariantLockLookup::Found(variant) => variant,
+            VariantLockLookup::NotFound => {
+                return Err(QuantityWriteError::VariantNotFound(variant_id));
+            }
+            VariantLockLookup::ParentUnverified => {
+                return Err(QuantityWriteBlocker::IdentityUnavailable.into());
+            }
+        };
         // INVARIANT: Variant/parent tenant identity precedes every tenant-less item query.
         let items = inventory_item_write_query(txn, variant_id)
             .limit(2)

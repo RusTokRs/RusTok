@@ -22,7 +22,9 @@ mod ports_impl;
 #[cfg(feature = "server")]
 mod product_availability;
 #[cfg(feature = "server")]
-pub use product_availability::InventoryProductAvailabilityRuntime;
+pub use product_availability::{
+    InventoryProductAvailabilityRuntime, NativeProductVariantInventoryTransactionPort,
+};
 #[cfg(feature = "server")]
 pub mod product_inventory_port;
 #[cfg(feature = "server")]

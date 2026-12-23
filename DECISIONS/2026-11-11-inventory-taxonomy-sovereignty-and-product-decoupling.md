@@ -147,3 +147,28 @@ No other alternative is recorded for this decision.
 - `rustok-inventory` and `rustok-taxonomy` gain a Cargo dependency on `rustok-product`; `rustok-product` loses both.
 - `rustok-product-catalog-service` can run against a schema that holds only the Product tables.
 - The host wires Inventory and Taxonomy for profiles that need them. Without those providers the bounded profile can still show unmanaged stock. Deletion that affects SKU inventory, resolution of stored tag relations, and category synchronization require their respective providers.
+
+
+## 2026-12-23 continuation: portable native Inventory collaboration
+
+The original in-process semantics and owner placement are unchanged. The
+contract declaration, inputs, finite blockers and typed collaboration failure
+now live in `rustok-product-ports::inventory_lifecycle`, with no dependency on
+SeaORM, Product runtime or Inventory runtime. The concrete transaction,
+connection and storage-error associated types are bound only by the native
+owners; Product maps the collaboration error into its existing CommerceError
+and Inventory continues to own bootstrap, quantity, SKU sync and deletion
+persistence. A caller-owned transaction must never be replaced with a newly
+opened connection or separately committed. This is a native contract, not an
+RPC transaction or an assertion of remote atomicity.
+
+The corresponding Product-owned `ProductVariantInventoryTransactionPort`
+separately exposes the same nonlocking identity and locking parent proof in a
+borrowed native transaction. The host supplies it from the selected Product
+runtime alongside the portable availability observation. Inventory's selected
+reservation and quantity operations require it before starting a transaction;
+no independent Product runtime may be manufactured when that capability is
+absent. The lock sequence and finite deletion/quantity blockers remain intact.
+Native compatibility constructors explicitly compose the local Product adapter.
+Batch identity, Product deletion proof, source history and remaining legacy
+consumers still need migration, so this is not full Inventory strict FBA.

@@ -21,8 +21,20 @@ Product's owner-local reference query. External profiles have no implicit local
 fallback. Inventory consumer tests exercise the actual Product adapter's
 claim, foreign tenant/parent refusal and policy refresh, plus selected
 provider failure and stock reads without Product tables. No gRPC transport is
-claimed; transaction-aware Product reference and stock write boundaries remain
-separate work.
+claimed.
+
+### Native transaction capability and stock lifecycle contract
+
+The same owner now implements the generic native transaction reference port
+and publishes the reverse Inventory stock lifecycle declaration in
+`rustok-product-ports`. No ORM or owner runtime is imported by the contract
+crate; the native binding supplies the original borrowed DatabaseTransaction
+and DbErr. Product converts the typed stock collaboration error at the catalog
+boundary. Inventory acquires the reference/parent proof through the selected
+capability without changing the owner SQL or lock order. Stock writes still
+take place in the caller's transaction. This is not a gRPC/remote transaction
+contract; batch identity and remaining native Product runtime references are
+tracked in the Inventory owner plan.
 
 
 ## Current state

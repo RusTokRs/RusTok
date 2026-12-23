@@ -7,6 +7,12 @@ Publishes:
 - `ProductStorefrontHttpReadPort`: Published catalog list used by Commerce REST.
 - `ProductStorefrontAttributeFilterReadPort`: Storefront attribute terms for Index comparison.
 - `ProductVariantIdentityReadPort`: Tenant-scoped variant identity lookup and enumeration.
+- `ProductVariantInventoryReferenceReadPort`: Bounded nonlocking backorder policy observation.
+- `ProductVariantInventoryTransactionPort` and `ProductInventoryPort`: Native
+  transaction collaboration declarations. The caller selects concrete borrowed
+  transaction/connection and error types; this crate introduces no ORM dependency
+  or remote transaction promise. Product owns variant/parent proof; Inventory
+  owns stock lifecycle and returns typed refusals.
 - `ProductVariantReplayPort`: Versioned live variants and deletion identities for Index.
 - `ProductLocaleReplayPort`: Versioned localized Product cards and deletion identities for Index.
 - `ProductCatalogCommandPort`: Mutating lifecycle and catalog commands.

@@ -44,8 +44,15 @@ inventory policy, without SKU text or a reservation/visibility guarantee.
 `ProductCatalogReadRuntime::with_variant_inventory_reference_read_port` selects
 the same authority explicitly; embedded composition uses the Product owner
 adapter and external profiles do not invent a local capability. The operation
-requires a service grant, deadline and exact tenant/variant admission. Native
-transaction lock/stock mutation contracts remain separate.
+requires a service grant, deadline and exact tenant/variant admission.
+
+The separate `ProductVariantInventoryTransactionPort` and `ProductInventoryPort`
+are declared in the ORM-free public package with host-bound associated types.
+`NativeProductInventoryPort` and `NativeProductVariantInventoryTransactionPort`
+are native type bindings; Product retains the existing owner lock queries and
+maps collaboration failures into CommerceError. The selected runtime exposes
+its transaction capability separately; replacing its policy reader clears
+the previous transaction binding. Neither contract is a remote transaction.
 
 `ProductCatalogReadRuntime` retains optional `ProductVariantIdentityReadPort` alongside the
 selected catalog/schema capabilities. `with_variant_identity_read_port` binds the host's

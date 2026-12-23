@@ -703,7 +703,7 @@ impl super::CatalogService {
         for batch in variant_ids.chunks(MAX_STOREFRONT_PRODUCT_VARIANTS as usize) {
             let rows = inventory
                 .load_available_inventory_by_variant_for_public_channel(
-                    txn.into(),
+                    crate::ports::InventoryConnection::Transaction(txn),
                     tenant_id,
                     channel,
                     batch,
@@ -1633,6 +1633,7 @@ impl CatalogService {
                         &variant_ids,
                     )
                     .await
+                    .map_err(CommerceError::from)
                 } else {
                     Ok(HashMap::new())
                 }
@@ -1908,6 +1909,7 @@ impl CatalogService {
                         &variant_ids,
                     )
                     .await
+                    .map_err(CommerceError::from)
                 } else {
                     Ok(HashMap::new())
                 }

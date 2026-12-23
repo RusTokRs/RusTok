@@ -76,10 +76,14 @@ impl InventoryCheckoutRuntime {
                 InProcessInventoryReservationPort::with_product_availability(
                     db.clone(),
                     events.clone(),
-                    product,
+                    product.clone(),
                 ),
             ),
-            reservations: crate::in_process_inventory_reservation_identity_port(db, events),
+            reservations: Arc::new(
+                crate::PersistentInventoryReservationIdentityPort::with_product_availability(
+                    db, events, product,
+                ),
+            ),
         }
     }
 

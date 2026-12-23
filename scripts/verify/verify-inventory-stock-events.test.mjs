@@ -77,7 +77,7 @@ test("native source contract is guarded without claiming runtime readiness", asy
       replace(
         root,
         "productCatalog",
-        /(\.load_available_inventory_by_variant_for_public_channel\(\s*)txn\.into\(\)/,
+        /(\.load_available_inventory_by_variant_for_public_channel\(\s*)crate::ports::InventoryConnection::Transaction\(txn\)/,
         "$1self.db.clone().into()",
       );
       rejected(root, "Product reads Inventory through its transactional owner contract");

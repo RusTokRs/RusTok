@@ -1,5 +1,56 @@
 # Implementation plan for `rustok-inventory`
 
+## Selected native Product transaction capability and reverse lifecycle — 2026-12-23
+
+The Product-owned stock lifecycle trait, inputs and stable blockers now reside
+in `rustok-product-ports::inventory_lifecycle`. Its native connection,
+transaction and database-error types are associated types chosen by the host;
+Inventory implements it with no Product runtime import in the reverse adapter,
+and Product maps the lossless error into its existing catalog errors. No new
+transaction, independent commit or network transaction is introduced.
+
+The separate native Product reference port uses the same caller transaction
+for nonlocking tenant/parent reads and the existing Product-owned SKU lock.
+Inventory checks selected references for tenant, SKU and nonnil parent identity.
+The host binds both Product capabilities from the same selected runtime.
+Quantity set/adjust, anonymous reservation/release and durable reservation
+acquisition/release/retirement and adoption route through that capability. A
+read-only Product selection cannot fall back to a local transaction; adoption
+uses a bounded selected nonlocking batch proof. Product's embedded
+bootstrap and SKU sync use an explicit native compatibility binding.
+The previous parent/variant-before-child-lock order, zero/replay behavior,
+transactional outbox and caller rollback remain unchanged.
+
+Verified: 143 Inventory library and 26 Product ports library tests passed.
+The actual Product native owner sees uncommitted policy in the caller
+transaction, rejects a foreign parent and observes the original policy after
+rollback. Selected-provider tests use a database without Product tables and
+reject absent/foreign, duplicate/overbroad or incomplete reference scope.
+The reverse lifecycle projection sees uncommitted stock, refuses a foreign
+tenant, and does not independently commit. All finite Inventory blocker
+mappings and the original storage error/variant-not-found survive Product's
+error boundary. The base and gRPC-client Product ports normal/build graphs
+contain neither ORM/SQLx nor Product or Inventory runtime. The manifest/table
+and targeted availability, quantity, lifecycle and stock source guards passed;
+five table-check unit tests passed. The Commerce server and Inventory Admin SSR
+libraries compiled in the selected feature profile. The Commerce catalog
+integration source was updated to exercise the lifecycle port, but that
+separate integration binary was not built/run in this cold-target pass.
+The broad Search-related reservation-events
+guard and one stock-events negative fixture still have preexisting Search drift;
+the two legacy diagnostic owner-call patterns and Commerce invocation trace
+also remain baseline findings. No broad clean-guard claim is made.
+
+CodeGraph reported over one million unresolved references and pending
+modifications; GitNexus reported not indexed. Source call-site review was used
+for the affected owner/consumer/deployment roots rather than claiming a clean
+graph impact result.
+
+Still open: remaining batch identity helpers, Product deletion proof,
+source-history and legacy native compatibility composition import Product
+runtime. Do not mark Inventory strict FBA until the runtime edge is removed
+and the actual selected graph is checked. No external module or cluster claim.
+
 ## Selected Product availability policy — 2026-12-23
 
 The read slice consumes `ProductVariantInventoryReferenceReadPort` from

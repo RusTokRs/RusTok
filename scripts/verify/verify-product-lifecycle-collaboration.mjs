@@ -21,7 +21,7 @@ const productRuntime =
   read('crates/modules/rustok-product/src/module.rs');
 const catalog = read('crates/modules/rustok-product/src/services/catalog.rs');
 const commands = read('crates/modules/rustok-product/src/services/catalog/commands.rs');
-const inventoryPort = read('crates/modules/rustok-product/src/ports/inventory.rs');
+const inventoryPort = read('crates/modules/rustok-product/ports/src/inventory_lifecycle.rs');
 const inventoryAdapter = read('crates/modules/rustok-inventory/src/product_inventory_port.rs');
 const inventoryBootstrap = read('crates/modules/rustok-inventory/src/services/bootstrap.rs');
 const pricingPort = read('crates/modules/rustok-product/src/ports/pricing.rs');

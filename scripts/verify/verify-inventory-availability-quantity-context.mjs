@@ -255,6 +255,18 @@ requireText(inventoryPortImpl, '.check_variant_availability_for_channel_in_conte
 requireText(composition, 'runtime.variant_inventory_reference_read_port()', 'same selected Product authority');
 requireText(composition, 'InventoryCheckoutRuntime::with_product_availability(', 'mounted Inventory checkout binding');
 
+requireText(productContract, 'ProductVariantInventoryTransactionPort', 'portable native transaction interface');
+requireText(composition, 'runtime.variant_inventory_transaction_port()', 'same selected Product transaction authority');
+requireText(composition, '.with_native_reference(transaction_provider)', 'selected native transaction binding');
+requireText(functionBody(selectedPolicy, 'lock_variant_reference_in_tx'), 'verify_native_reference(tenant_id, variant_id, variant)?', 'selected native lock scope');
+for (const operation of ['reserve', 'release_reservation_quantity', 'execute_quantity_write']) {
+  requireOrder(functionBody(inventoryService, operation), ['require_native_reference()', 'self.db.begin()'], 'no local transaction fallback when Product native capability is absent');
+}
+requireOrder(functionBody(inventoryPortImpl, 'reserve_inventory_by_identity'), ['require_native_reference()', 'self.db.begin()', 'find_variant_info_for_reservation(', 'load_inventory_item_for_update('], 'selected native proof before stock lock');
+const adoption = read('crates/modules/rustok-inventory/src/reservation_adoption.rs');
+requireOrder(functionBody(adoption, 'adopt_inventory_by_identity'), ['validate_request(', 'require_native_reference()', '.begin()', 'read_variant_references_in_tx(', 'load_inventory_item_for_update('], 'selected native batch proof before adoption item locks');
+
+
 for (const forbidden of [
   'error = ?error',
   'parse_cause =',

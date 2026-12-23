@@ -14,9 +14,13 @@ backorder policy. Inventory bounds the read, verifies response scope, and reads
 only its own stock after that proof; mounted checkout/admin do not substitute
 local Product reads if the selected capability is missing. The existing
 storefront stock reader imports Product's portable identity port directly.
-This is not a reservation or permission to write. Native transactional identity
-and lock checks, quantity/deletion and the reverse Product stock adapter still
-require the Product owner runtime; strict Inventory FBA remains open.
+This is not a reservation or permission to write. Native reservation and
+quantity operations separately require the selected Product transaction
+capability; Inventory uses the caller transaction and checks response scope.
+The reverse Product stock lifecycle declaration is also in the ORM-free Product
+ports crate. Explicit native compatibility paths, batch identity, deletion and
+source history still require Product runtime, so strict Inventory FBA remains
+open.
 
 ## Known Limitations / Pending Implementation
 

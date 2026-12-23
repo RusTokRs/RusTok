@@ -34,11 +34,25 @@ const INVENTORY_PORT_BOUNDARY: &str = "inventory_reservation_port";
 pub struct PersistentInventoryReservationIdentityPort {
     db: DatabaseConnection,
     events: TransactionalEventBus,
+    product: crate::InventoryProductAvailabilityRuntime,
 }
 
 impl PersistentInventoryReservationIdentityPort {
     pub fn new(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
-        Self { db, events }
+        let product = crate::InventoryProductAvailabilityRuntime::embedded_native(db.clone());
+        Self::with_product_availability(db, events, product)
+    }
+
+    pub fn with_product_availability(
+        db: DatabaseConnection,
+        events: TransactionalEventBus,
+        product: crate::InventoryProductAvailabilityRuntime,
+    ) -> Self {
+        Self {
+            db,
+            events,
+            product,
+        }
     }
 }
 
@@ -223,7 +237,13 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
     ) -> Result<InventoryIdentityReservationAdoptionSnapshot, PortError> {
         context.require_policy(PortCallPolicy::write())?;
         context.require_write_semantics()?;
-        crate::reservation_adoption::adopt_inventory_by_identity(&self.db, context, request).await
+        crate::reservation_adoption::adopt_inventory_by_identity(
+            &self.db,
+            &self.product,
+            context,
+            request,
+        )
+        .await
     }
 
     async fn reserve_inventory_by_identity(
@@ -263,6 +283,9 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             ));
         }
 
+        self.product
+            .require_native_reference()
+            .map_err(|error| storage_unavailable_with_context(&context, owner_operation, error))?;
         let txn =
             self.db.begin().await.map_err(|error| {
                 storage_unavailable_with_context(&context, owner_operation, error)
@@ -282,12 +305,9 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             &context,
             owner_operation,
             request.variant_id,
-            crate::product_port::find_variant_info_for_reservation(
-                &txn,
-                tenant_id,
-                request.variant_id,
-            )
-            .await,
+            self.product
+                .find_variant_info_for_reservation(&txn, tenant_id, request.variant_id)
+                .await,
         )?;
         if identity_retired(&identity, &txn, &context, owner_operation).await? {
             return Err(PortError::conflict(
@@ -567,6 +587,7 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         validate_non_nil_uuid(request.variant_id, "variant_id")?;
         request.external_id = normalize_external_id(request.external_id)?;
         let storage = |error| storage_unavailable_with_context(&context, owner_operation, error);
+        self.product.require_native_reference().map_err(storage)?;
         let txn = self.db.begin().await.map_err(storage)?;
         let identity = Identity {
             id: request.reservation_id,
@@ -575,14 +596,15 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             external_id: &request.external_id,
         };
         let new_identity = identity.lock(&txn).await.map_err(storage)?;
-        load_tenant_variant(
+        require_tenant_variant(
             &context,
             owner_operation,
-            &txn,
-            tenant_id,
             request.variant_id,
-        )
-        .await?;
+            self.product
+                .read_variant_reference_in_tx(&txn, tenant_id, request.variant_id)
+                .await
+                .map(|reference| reference.map(Into::into)),
+        )?;
         let retired = identity_retired(&identity, &txn, &context, owner_operation).await?;
 
         // Old allocations predate this identity registry. Attest absence against
@@ -667,6 +689,9 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
             validate_non_nil_uuid(line_item_id, "expected_line_item_id")?;
         }
 
+        self.product
+            .require_native_reference()
+            .map_err(|error| storage_unavailable_with_context(&context, owner_operation, error))?;
         let txn =
             self.db.begin().await.map_err(|error| {
                 storage_unavailable_with_context(&context, owner_operation, error)
@@ -674,14 +699,15 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         // Resolve the caller's scope before looking at the reservation. Lock the
         // same Inventory item reserve uses; an ID belonging to another item can
         // neither disclose its external identity nor mutate its stock.
-        let variant = load_tenant_variant(
+        let variant = require_tenant_variant(
             &context,
             owner_operation,
-            &txn,
-            tenant_id,
             request.variant_id,
-        )
-        .await?;
+            self.product
+                .read_variant_reference_in_tx(&txn, tenant_id, request.variant_id)
+                .await
+                .map(|reference| reference.map(Into::into)),
+        )?;
         let not_found = || {
             PortError::not_found(
                 "inventory.reservation_not_found",
@@ -918,24 +944,6 @@ fn inventory_request_channel(
         ));
     }
     Ok(selected_normalized.or(trusted))
-}
-
-pub(super) async fn load_tenant_variant<C>(
-    context: &PortContext,
-    owner_operation: &'static str,
-    conn: &C,
-    tenant_id: Uuid,
-    variant_id: Uuid,
-) -> Result<crate::product_port::InventoryProductVariantInfo, PortError>
-where
-    C: ConnectionTrait,
-{
-    require_tenant_variant(
-        context,
-        owner_operation,
-        variant_id,
-        crate::product_port::find_variant_info_from_conn(conn, tenant_id, variant_id).await,
-    )
 }
 
 fn require_tenant_variant(
@@ -1543,9 +1551,20 @@ mod tests {
             "en",
             "test",
         );
-        let error = load_tenant_variant(&context, "test", &db, tenant_id, Uuid::new_v4())
-            .await
-            .unwrap_err();
+        let variant = Uuid::new_v4();
+        let txn = db.begin().await.unwrap();
+        let owner = crate::InventoryProductAvailabilityRuntime::embedded_native(db);
+        let error = require_tenant_variant(
+            &context,
+            "test",
+            variant,
+            owner
+                .read_variant_reference_in_tx(&txn, tenant_id, variant)
+                .await
+                .map(|row| row.map(Into::into)),
+        )
+        .unwrap_err();
+        txn.rollback().await.unwrap();
         assert_eq!(error.kind, PortErrorKind::Unavailable);
         assert_eq!(error.code, "inventory.database_unavailable");
         assert_eq!(

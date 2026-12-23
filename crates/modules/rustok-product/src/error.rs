@@ -51,6 +51,22 @@ pub enum CommerceError {
     Core(#[from] CoreError),
 }
 
+impl From<rustok_product_ports::ProductInventoryFailure<sea_orm::DbErr>> for CommerceError {
+    fn from(error: rustok_product_ports::ProductInventoryFailure<sea_orm::DbErr>) -> Self {
+        use rustok_product_ports::ProductInventoryFailure;
+        match error {
+            ProductInventoryFailure::Database(error) => Self::Database(error),
+            ProductInventoryFailure::VariantNotFound(id) => Self::VariantNotFound(id),
+            ProductInventoryFailure::InventoryDeletionBlocked(blocker) => {
+                Self::InventoryDeletionBlocked(blocker)
+            }
+            ProductInventoryFailure::InventoryQuantityBlocked(blocker) => {
+                Self::InventoryQuantityBlocked(blocker)
+            }
+        }
+    }
+}
+
 pub type CommerceResult<T> = Result<T, CommerceError>;
 
 fn inventory_deletion_error_policy(

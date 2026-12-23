@@ -106,7 +106,29 @@
     "profiles": ["embedded_native", "explicit_selected_provider"],
     "semantics": "bounded_nonlocking_policy_observation",
     "external_transport": "not_implemented",
-    "transactional_reservation_admission": "separate_native_boundary"
+    "transactional_reservation_admission": "separate_selected_native_capability"
+  },
+  "inventory_native_collaboration": {
+    "transaction_reference_port": "ProductVariantInventoryTransactionPort",
+    "reference_source": "crates/modules/rustok-product/ports/src/inventory_reference.rs",
+    "reference_owner_adapter": "crates/modules/rustok-product/src/variant_inventory_reference_read_port.rs",
+    "lifecycle_port": "ProductInventoryPort",
+    "lifecycle_contract_source": "crates/modules/rustok-product/ports/src/inventory_lifecycle.rs",
+    "lifecycle_owner_adapter": "crates/modules/rustok-inventory/src/product_inventory_port.rs",
+    "semantics": "caller_owned_native_transaction_only",
+    "selected_consumers": [
+      "inventory_reservation_acquisition",
+      "inventory_quantity_write",
+      "inventory_identity_release_and_retirement",
+      "inventory_reservation_adoption"
+    ],
+    "remaining_native_references": [
+      "batch_identity",
+      "catalog_deletion",
+      "source_history",
+      "legacy_bootstrap"
+    ],
+    "external_transport": "not_applicable_native_transaction"
   },
   "external_transport": {
     "crate": "rustok-product-ports",

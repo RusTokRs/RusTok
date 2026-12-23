@@ -97,3 +97,78 @@ impl ProductVariantInventoryReferenceReadPort for ProductVariantInventoryReferen
         })
     }
 }
+
+pub type NativeProductVariantInventoryTransactionPort =
+    dyn rustok_product_ports::ProductVariantInventoryTransactionPort<
+            Transaction = sea_orm::DatabaseTransaction,
+            StorageError = DbErr,
+        >;
+
+struct ProductVariantInventoryTransactionAdapter;
+
+/// Owner-selected native capability. It uses exactly the caller's transaction
+/// and never opens a new connection or independently commits.
+pub fn in_process_product_variant_inventory_transaction_port()
+-> Arc<NativeProductVariantInventoryTransactionPort> {
+    Arc::new(ProductVariantInventoryTransactionAdapter)
+}
+
+#[async_trait]
+impl rustok_product_ports::ProductVariantInventoryTransactionPort
+    for ProductVariantInventoryTransactionAdapter
+{
+    type Transaction = sea_orm::DatabaseTransaction;
+    type StorageError = DbErr;
+
+    async fn read_variant_reference_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<Option<rustok_product_ports::VariantReference>, DbErr> {
+        crate::services::catalog_references::find_variant_reference_in_conn(
+            txn, tenant_id, variant_id,
+        )
+        .await
+    }
+
+    async fn read_variant_references_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        tenant_id: Uuid,
+        variant_ids: &[Uuid],
+    ) -> Result<Vec<rustok_product_ports::VariantReference>, DbErr> {
+        if tenant_id.is_nil()
+            || variant_ids.iter().any(Uuid::is_nil)
+            || variant_ids.len() > rustok_product_ports::MAX_VARIANT_IDENTITY_BATCH
+            || variant_ids
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != variant_ids.len()
+        {
+            return Err(DbErr::Custom(
+                "Product inventory transaction reference batch is invalid".into(),
+            ));
+        }
+        crate::services::catalog_references::find_variant_references_in_conn(
+            txn,
+            tenant_id,
+            variant_ids,
+        )
+        .await
+    }
+
+    async fn lock_variant_reference_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<rustok_product_ports::VariantLockLookup, DbErr> {
+        crate::services::catalog_references::lock_variant_reference_with_parent_proof_in_tx(
+            txn, tenant_id, variant_id,
+        )
+        .await
+    }
+}

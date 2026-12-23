@@ -13,8 +13,8 @@ mod types;
 pub use catalog_read::ProductCatalogReadPort;
 pub use inventory::{
     AsInventoryConnection, InventoryConnection, MAX_CATALOG_DELETE_VARIANTS,
-    NoopProductInventoryPort, ProductInitialInventory, ProductInventoryDeletionBlocker,
-    ProductInventoryPort, ProductInventoryQuantityBlocker,
+    NativeProductInventoryPort, NoopProductInventoryPort, ProductInitialInventory,
+    ProductInventoryDeletionBlocker, ProductInventoryPort, ProductInventoryQuantityBlocker,
 };
 pub use pricing::{
     AsPricingConnection, CatalogBasePriceSnapshot, InitialPrice, PricingConnection,

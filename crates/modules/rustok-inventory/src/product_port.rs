@@ -21,10 +21,10 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
 use rustok_product::services::catalog_references::{
-    VariantLockLookup, VariantReference, find_variant_reference_in_conn,
-    find_variant_references_in_conn, list_tenant_variant_ids_in_conn,
-    lock_variant_reference_with_parent_proof_in_tx,
+    find_variant_reference_in_conn, find_variant_references_in_conn,
+    list_tenant_variant_ids_in_conn,
 };
+use rustok_product_ports::VariantReference;
 
 /// Validated product variant metadata required by Inventory business operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,10 +193,9 @@ pub(crate) async fn find_variant_info_for_reservation(
     tenant_id: Uuid,
     variant_id: Uuid,
 ) -> Result<Option<InventoryProductVariantInfo>, DbErr> {
-    match lock_variant_reference_with_parent_proof_in_tx(txn, tenant_id, variant_id).await? {
-        VariantLockLookup::Found(variant) => Ok(Some(variant.into())),
-        VariantLockLookup::NotFound | VariantLockLookup::ParentUnverified => Ok(None),
-    }
+    crate::InventoryProductAvailabilityRuntime::embedded_transaction()
+        .find_variant_info_for_reservation(txn, tenant_id, variant_id)
+        .await
 }
 
 /// Helper function to load batch variant metadata from an active database connection or transaction.
@@ -257,14 +256,17 @@ pub(crate) async fn find_variants_info_from_conn<C: ConnectionTrait>(
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
-fn validate_variant_identity_batch(tenant_id: Uuid, variant_ids: &[Uuid]) -> Result<(), PortError> {
+pub(crate) fn validate_variant_identity_batch(
+    tenant_id: Uuid,
+    variant_ids: &[Uuid],
+) -> Result<(), PortError> {
     if tenant_id.is_nil() || variant_ids.iter().any(Uuid::is_nil) {
         return Err(PortError::validation(
             "inventory.variant_identity_invalid",
             "tenant and SKU identities must be non-nil UUIDs",
         ));
     }
-    if variant_ids.len() > rustok_product::MAX_VARIANT_IDENTITY_BATCH {
+    if variant_ids.len() > rustok_product_ports::MAX_VARIANT_IDENTITY_BATCH {
         return Err(PortError::validation(
             "inventory.variant_identity_batch_invalid",
             "request no more than 256 SKU identities",
@@ -290,7 +292,7 @@ pub async fn list_tenant_variant_ids_from_conn<C: ConnectionTrait>(
     if tenant_id.is_nil()
         || after_variant_id.is_some_and(|id| id.is_nil())
         || limit == 0
-        || limit > rustok_product::MAX_VARIANT_IDENTITY_BATCH
+        || limit > rustok_product_ports::MAX_VARIANT_IDENTITY_BATCH
     {
         return Err(PortError::validation(
             "inventory.variant_identity_page_invalid",
@@ -376,7 +378,7 @@ mod reservation_variant_tests {
         assert!(
             validate_variant_identity_batch(
                 tenant_id,
-                &vec![variant_id; rustok_product::MAX_VARIANT_IDENTITY_BATCH + 1],
+                &vec![variant_id; rustok_product_ports::MAX_VARIANT_IDENTITY_BATCH + 1],
             )
             .is_err()
         );

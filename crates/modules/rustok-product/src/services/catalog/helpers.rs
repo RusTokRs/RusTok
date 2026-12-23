@@ -388,8 +388,12 @@ pub(super) async fn load_remote_category_filter_subtree(
         return Ok(Vec::new());
     }
     let parents = read_remote_category_parent_map(
-        port, context, rows.iter().map(|row| row.id).collect(), deadline,
-    ).await?;
+        port,
+        context,
+        rows.iter().map(|row| row.id).collect(),
+        deadline,
+    )
+    .await?;
     category_filter_subtree_from_taxonomy(category_id, rows, &parents.into_iter().collect())
 }
 
@@ -1063,7 +1067,7 @@ pub(super) fn validate_inventory_snapshot_scope(
 }
 
 pub async fn apply_public_channel_inventory_to_product(
-    inventory_port: Option<&std::sync::Arc<dyn crate::ports::ProductInventoryPort>>,
+    inventory_port: Option<&std::sync::Arc<crate::ports::NativeProductInventoryPort>>,
     db: &DatabaseConnection,
     tenant_id: Uuid,
     product: &mut ProductResponse,
@@ -1076,7 +1080,7 @@ pub async fn apply_public_channel_inventory_to_product(
         .collect::<Vec<_>>();
     let available_by_variant = if let Some(port) = inventory_port {
         port.load_available_inventory_by_variant_for_public_channel(
-            db.into(),
+            crate::ports::InventoryConnection::Connection(db),
             tenant_id,
             public_channel_slug,
             &variant_ids,

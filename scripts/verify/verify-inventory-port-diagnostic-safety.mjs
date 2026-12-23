@@ -144,7 +144,7 @@ requireText(
   '_error: sea_orm::DbErr',
   'bounded storage mapper signature',
 );
-const variantLookup = functionBody(ports, 'load_tenant_variant');
+const variantLookup = functionBody(ports, 'require_tenant_variant');
 const mapper = functionBody(ports, 'inventory_error_to_port_error');
 const diagnosticScope = [
   contextFacts,

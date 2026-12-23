@@ -286,6 +286,7 @@ impl BootstrapService {
             super::quantity::Change::Set(quantity),
             Some(expected_quantity),
             None,
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
         )
         .await?;
         Ok(())

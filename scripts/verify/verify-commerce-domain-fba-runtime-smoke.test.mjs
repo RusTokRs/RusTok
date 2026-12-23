@@ -73,10 +73,10 @@ expectFailure(missingPolicy, /product\.read_product_projection source marker mis
 const missingReservationProof = fixture();
 const inventoryPorts = path.join(missingReservationProof, 'crates/modules/rustok-inventory/src/ports.rs');
 fs.writeFileSync(inventoryPorts, fs.readFileSync(inventoryPorts, 'utf8').replace(
-  'crate::product_port::find_variant_info_for_reservation(',
-  'crate::product_port::find_variant_info_from_conn(',
+  '.find_variant_info_for_reservation(',
+  '.read_variant_reference_in_tx(',
 ));
-expectFailure(missingReservationProof, /inventory\.reserve_inventory_by_identity source marker missing: crate::product_port::find_variant_info_for_reservation/);
+expectFailure(missingReservationProof, /inventory\.reserve_inventory_by_identity source marker missing: \.find_variant_info_for_reservation/);
 
 const missingMode = fixture();
 const taxSmokePath = path.join(missingMode, 'crates/modules/rustok-tax/contracts/evidence/tax-runtime-contract-smoke.json');

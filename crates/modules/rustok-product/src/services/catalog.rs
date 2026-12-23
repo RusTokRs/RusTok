@@ -178,7 +178,7 @@ pub struct CatalogService {
     pub(crate) pricing_port: Option<std::sync::Arc<dyn ProductPricingPort>>,
     pub(crate) storefront_card_price_port:
         Option<std::sync::Arc<dyn rustok_pricing_ports::StorefrontCardPriceReadPort>>,
-    pub(crate) inventory_port: Option<std::sync::Arc<dyn crate::ports::ProductInventoryPort>>,
+    pub(crate) inventory_port: Option<std::sync::Arc<crate::ports::NativeProductInventoryPort>>,
     pub(crate) taxonomy_port: Option<std::sync::Arc<dyn crate::ports::ProductTaxonomyPort>>,
     pub(crate) category_parents_port:
         Option<std::sync::Arc<dyn rustok_taxonomy_ports::ProductCategoryParentsReadPort>>,
@@ -255,7 +255,7 @@ impl CatalogService {
 
     pub fn with_inventory_port(
         mut self,
-        port: std::sync::Arc<dyn crate::ports::ProductInventoryPort>,
+        port: std::sync::Arc<crate::ports::NativeProductInventoryPort>,
     ) -> Self {
         self.inventory_port = Some(port);
         self
@@ -286,7 +286,7 @@ impl CatalogService {
         self
     }
 
-    pub(crate) fn inventory(&self) -> std::sync::Arc<dyn crate::ports::ProductInventoryPort> {
+    pub(crate) fn inventory(&self) -> std::sync::Arc<crate::ports::NativeProductInventoryPort> {
         self.inventory_port
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(crate::ports::NoopProductInventoryPort))

@@ -1,22 +1,33 @@
 //! Selected Product read capability for Inventory availability observations.
-//! Native reservation writes retain their separate co-located identity locks.
+//! Native reservation acquisition and quantity writes select the separate transaction capability.
 use rustok_api::{PortActor, PortCallPolicy, PortContext, PortError, PortErrorKind};
 use rustok_product_ports::{
     ProductVariantInventoryReference, ProductVariantInventoryReferenceReadPort,
-    ProductVariantInventoryReferenceRequest, VARIANT_INVENTORY_REFERENCE_READ_CLAIM,
+    ProductVariantInventoryReferenceRequest, ProductVariantInventoryTransactionPort,
+    VARIANT_INVENTORY_REFERENCE_READ_CLAIM, VariantLockLookup, VariantReference,
 };
-use sea_orm::DatabaseConnection;
-use std::{sync::Arc, time::Duration};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 use uuid::Uuid;
+
+pub type NativeProductVariantInventoryTransactionPort = dyn ProductVariantInventoryTransactionPort<Transaction = DatabaseTransaction, StorageError = DbErr>;
 
 #[derive(Clone, Default)]
 pub struct InventoryProductAvailabilityRuntime {
     product: Option<Arc<dyn ProductVariantInventoryReferenceReadPort>>,
+    native_reference: Option<Arc<NativeProductVariantInventoryTransactionPort>>,
 }
 
 impl InventoryProductAvailabilityRuntime {
     pub fn new(product: Option<Arc<dyn ProductVariantInventoryReferenceReadPort>>) -> Self {
-        Self { product }
+        Self {
+            product,
+            native_reference: None,
+        }
     }
 
     /// Explicit embedded compatibility composition. Mounted hosts supply the
@@ -25,6 +36,129 @@ impl InventoryProductAvailabilityRuntime {
         Self::new(Some(
             rustok_product::in_process_product_variant_inventory_reference_read_port(db),
         ))
+        .with_native_reference(Some(
+            rustok_product::in_process_product_variant_inventory_transaction_port(),
+        ))
+    }
+
+    pub fn with_native_reference(
+        mut self,
+        port: Option<Arc<NativeProductVariantInventoryTransactionPort>>,
+    ) -> Self {
+        self.native_reference = port;
+        self
+    }
+
+    /// Compatibility for the preexisting co-located Product bootstrap methods.
+    pub(crate) fn embedded_transaction() -> Self {
+        Self::new(None).with_native_reference(Some(
+            rustok_product::in_process_product_variant_inventory_transaction_port(),
+        ))
+    }
+
+    pub(crate) fn require_native_reference(
+        &self,
+    ) -> Result<&NativeProductVariantInventoryTransactionPort, DbErr> {
+        self.native_reference.as_deref().ok_or_else(|| {
+            DbErr::Custom("Inventory Product transaction provider is unavailable".into())
+        })
+    }
+
+    pub(crate) async fn lock_variant_reference_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<VariantLockLookup, DbErr> {
+        let reference = self
+            .require_native_reference()?
+            .lock_variant_reference_in_tx(txn, tenant_id, variant_id)
+            .await?;
+        if let VariantLockLookup::Found(ref variant) = reference {
+            verify_native_reference(tenant_id, variant_id, variant)?;
+        }
+        Ok(reference)
+    }
+
+    pub(crate) async fn find_variant_info_for_reservation(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<Option<crate::product_port::InventoryProductVariantInfo>, DbErr> {
+        match self
+            .lock_variant_reference_in_tx(txn, tenant_id, variant_id)
+            .await?
+        {
+            VariantLockLookup::Found(variant) => Ok(Some(variant.into())),
+            VariantLockLookup::NotFound | VariantLockLookup::ParentUnverified => Ok(None),
+        }
+    }
+
+    pub(crate) async fn read_variant_reference_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<Option<VariantReference>, DbErr> {
+        let reference = self
+            .require_native_reference()?
+            .read_variant_reference_in_tx(txn, tenant_id, variant_id)
+            .await?;
+        if let Some(ref variant) = reference {
+            verify_native_reference(tenant_id, variant_id, variant)?;
+        }
+        Ok(reference)
+    }
+
+    pub(crate) async fn read_variant_references_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        variant_ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, crate::product_port::InventoryProductVariantInfo>, PortError> {
+        if variant_ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        crate::product_port::validate_variant_identity_batch(tenant_id, variant_ids)?;
+        let requested: BTreeSet<_> = variant_ids.iter().copied().collect();
+        let references = self
+            .require_native_reference()
+            .map_err(|_| crate::ports_impl::storage_unavailable())?
+            .read_variant_references_in_tx(txn, tenant_id, variant_ids)
+            .await
+            .map_err(|error| match error {
+                DbErr::Custom(_) => PortError::invariant_violation(
+                    "inventory.variant_identity_invalid",
+                    "stored Product variant identity is invalid",
+                ),
+                _ => crate::ports_impl::storage_unavailable(),
+            })?;
+        if references.len() > requested.len() {
+            return Err(PortError::invariant_violation(
+                "inventory.variant_identity_invalid",
+                "stored Product variant identity is invalid",
+            ));
+        }
+        let mut map = BTreeMap::new();
+        for reference in references {
+            if !requested.contains(&reference.variant_id)
+                || verify_native_reference(tenant_id, reference.variant_id, &reference).is_err()
+                || map.insert(reference.variant_id, reference.into()).is_some()
+            {
+                return Err(PortError::invariant_violation(
+                    "inventory.variant_identity_invalid",
+                    "stored Product variant identity is invalid",
+                ));
+            }
+        }
+        if map.len() != requested.len() {
+            return Err(PortError::not_found(
+                "inventory.variant_not_found",
+                "inventory variant was not found",
+            ));
+        }
+        Ok(map)
     }
 
     pub async fn read(
@@ -97,6 +231,24 @@ impl InventoryProductAvailabilityRuntime {
     }
 }
 
+fn verify_native_reference(
+    tenant_id: Uuid,
+    variant_id: Uuid,
+    variant: &VariantReference,
+) -> Result<(), DbErr> {
+    if tenant_id.is_nil()
+        || variant_id.is_nil()
+        || variant.tenant_id != tenant_id
+        || variant.variant_id != variant_id
+        || variant.product_id.is_nil()
+    {
+        return Err(DbErr::Custom(
+            "Inventory Product transaction reference scope is invalid".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn map_product_reference_error(error: PortError) -> PortError {
     match error.kind {
         PortErrorKind::NotFound => PortError::not_found(
@@ -127,7 +279,7 @@ mod tests {
     use async_trait::async_trait;
     use rustok_core::events::TransactionalEventBus;
     use rustok_inventory_ports::InventoryAvailabilityRequest;
-    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct SelectedProduct {
@@ -309,6 +461,159 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn selected_read_without_native_transaction_cannot_write_locally() {
+        use rustok_inventory_ports::InventoryIdentityReservationRequest;
+        let db = DatabaseConnection::default();
+        let tenant = Uuid::new_v4();
+        let variant = Uuid::new_v4();
+        let selected = InventoryProductAvailabilityRuntime::new(Some(Arc::new(SelectedProduct {
+            tenant,
+            policy: "continue",
+            calls: Arc::new(AtomicUsize::new(0)),
+            foreign: false,
+            stall: false,
+        })));
+        let service = crate::InventoryService::with_product_availability(
+            db.clone(),
+            events(&db),
+            selected.clone(),
+        );
+        let error = service
+            .set_inventory(tenant, Uuid::new_v4(), variant, 1)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, crate::QuantityWriteError::Database(DbErr::Custom(ref message))
+            if message == "Inventory Product transaction provider is unavailable")
+        );
+        let runtime = crate::InventoryCheckoutRuntime::with_product_availability(
+            db.clone(),
+            events(&db),
+            selected,
+        );
+        let error = runtime
+            .reservation_port()
+            .reserve_inventory_by_identity(
+                scope(tenant).with_idempotency_key("selected-native-absent"),
+                InventoryIdentityReservationRequest {
+                    reservation_id: Uuid::new_v4(),
+                    external_id: "selected-native-absent".into(),
+                    variant_id: variant,
+                    quantity: 1,
+                    line_item_id: None,
+                    metadata: serde_json::json!({}),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "inventory.database_unavailable");
+    }
+
+    struct TestNativeProduct {
+        reference: VariantReference,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl ProductVariantInventoryTransactionPort for TestNativeProduct {
+        type Transaction = DatabaseTransaction;
+        type StorageError = DbErr;
+        async fn read_variant_reference_in_tx(
+            &self,
+            _txn: &DatabaseTransaction,
+            _tenant: Uuid,
+            _variant: Uuid,
+        ) -> Result<Option<VariantReference>, DbErr> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(self.reference.clone()))
+        }
+        async fn read_variant_references_in_tx(
+            &self,
+            _txn: &DatabaseTransaction,
+            _tenant: Uuid,
+            _variants: &[Uuid],
+        ) -> Result<Vec<VariantReference>, DbErr> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![self.reference.clone()])
+        }
+        async fn lock_variant_reference_in_tx(
+            &self,
+            _txn: &DatabaseTransaction,
+            _tenant: Uuid,
+            _variant: Uuid,
+        ) -> Result<VariantLockLookup, DbErr> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(VariantLockLookup::Found(self.reference.clone()))
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_native_reference_uses_supplied_provider_and_refuses_foreign_scope() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let variant = Uuid::new_v4();
+        let reference = VariantReference {
+            tenant_id: tenant,
+            variant_id: variant,
+            product_id: Uuid::new_v4(),
+            sku: None,
+            inventory_policy: "continue".into(),
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let selected = InventoryProductAvailabilityRuntime::new(None).with_native_reference(Some(
+            Arc::new(TestNativeProduct {
+                reference,
+                calls: calls.clone(),
+            }),
+        ));
+        let txn = db.begin().await.unwrap();
+        let found = selected
+            .find_variant_info_for_reservation(&txn, tenant, variant)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(found.allows_backorder());
+        assert!(
+            selected
+                .read_variant_reference_in_tx(&txn, Uuid::new_v4(), variant)
+                .await
+                .is_err()
+        );
+        assert!(
+            selected
+                .find_variant_info_for_reservation(&txn, tenant, Uuid::new_v4())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            selected
+                .read_variant_references_in_tx(&txn, tenant, &[variant])
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            selected
+                .read_variant_references_in_tx(&txn, tenant, &[Uuid::new_v4()])
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::InvariantViolation
+        );
+        assert_eq!(
+            selected
+                .read_variant_references_in_tx(&txn, tenant, &[variant, Uuid::new_v4()])
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::NotFound
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 6);
+        txn.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn owner_reference_checks_service_admission_and_parent_tenant() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         for sql in [
@@ -406,5 +711,49 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(refreshed.inventory_policy, "deny");
+        let runtime =
+            rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events(&db));
+        let external = rustok_product::ProductCatalogReadRuntime::external(runtime.read_port());
+        assert!(external.variant_inventory_transaction_port().is_none());
+        let replaced = runtime
+            .clone()
+            .with_variant_inventory_reference_read_port(port.clone());
+        assert!(replaced.variant_inventory_transaction_port().is_none());
+        let selected = InventoryProductAvailabilityRuntime::new(
+            runtime.variant_inventory_reference_read_port(),
+        )
+        .with_native_reference(runtime.variant_inventory_transaction_port());
+        let txn = db.begin().await.unwrap();
+        txn.execute_unprepared("UPDATE product_variants SET inventory_policy = 'continue'")
+            .await
+            .unwrap();
+        assert_eq!(
+            selected
+                .find_variant_info_for_reservation(&txn, tenant, variant)
+                .await
+                .unwrap()
+                .unwrap()
+                .inventory_policy,
+            "continue"
+        );
+        assert!(
+            selected
+                .find_variant_info_for_reservation(&txn, tenant, corrupt_variant)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        txn.rollback().await.unwrap();
+        let txn = db.begin().await.unwrap();
+        assert_eq!(
+            selected
+                .read_variant_reference_in_tx(&txn, tenant, variant)
+                .await
+                .unwrap()
+                .unwrap()
+                .inventory_policy,
+            "deny"
+        );
+        txn.rollback().await.unwrap();
     }
 }

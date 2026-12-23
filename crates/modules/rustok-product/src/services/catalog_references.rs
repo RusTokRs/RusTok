@@ -9,22 +9,7 @@ use uuid::Uuid;
 
 use crate::entities::{product, product_variant};
 
-/// Minimal validated variant metadata exposed to co-located modules without leaking SeaORM entities.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VariantReference {
-    pub variant_id: Uuid,
-    pub product_id: Uuid,
-    pub tenant_id: Uuid,
-    pub sku: Option<String>,
-    pub inventory_policy: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum VariantLockLookup {
-    Found(VariantReference),
-    NotFound,
-    ParentUnverified,
-}
+pub use rustok_product_ports::{VariantLockLookup, VariantReference};
 
 fn product_in_tenant(tenant_id: Uuid, product_id: Uuid) -> Select<product::Entity> {
     product::Entity::find_by_id(product_id).filter(product::Column::TenantId.eq(tenant_id))
