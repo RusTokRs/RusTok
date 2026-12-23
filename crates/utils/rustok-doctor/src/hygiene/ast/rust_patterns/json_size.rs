@@ -156,6 +156,7 @@ pub(super) fn guarded_length(block: &Block, index: usize) -> Option<(usize, Enco
         length: false,
         unknown: false,
         count_conversion: false,
+        cast_guard: false,
     };
     for statement in suffix {
         uses.visit_stmt(statement);
@@ -231,6 +232,73 @@ pub(super) fn checked_count_candidate(block: &Block, index: usize) -> Option<(&E
         length: false,
         unknown: false,
         count_conversion: true,
+        cast_guard: false,
+    };
+    for statement in suffix {
+        uses.visit_stmt(statement);
+        if uses.unknown {
+            return None;
+        }
+    }
+    uses.length.then_some((strip_parens(&init.expr), sink))
+}
+
+/// A casted length compared with an explicit field limit, as used by
+/// Modules HTTP dispatch. Adjacent returning guard, one modeled len use,
+/// and bounded lexical review of all remaining statements are required.
+pub(super) fn cast_guard_candidate(block: &Block, index: usize) -> Option<(&Expr, &Expr)> {
+    let Stmt::Local(local) = block.stmts.get(index)? else {
+        return None;
+    };
+    if !local.attrs.is_empty() {
+        return None;
+    }
+    let binding = plain_binding(&local.pat)?;
+    if binding.to_string().starts_with("r#") {
+        return None;
+    }
+    let init = local.init.as_ref()?;
+    if init.diverge.is_some() || propagated_encoding(&init.expr).is_none() {
+        return None;
+    }
+    let suffix = block.stmts.get(index + 1..)?;
+    let [Stmt::Expr(Expr::If(guard), _), ..] = suffix else {
+        return None;
+    };
+    if suffix.len() > 32
+        || guard.else_branch.is_some()
+        || !matches!(
+            guard.then_branch.stmts.as_slice(),
+            [Stmt::Expr(Expr::Return(_), _)]
+        )
+    {
+        return None;
+    }
+    let Expr::Binary(comparison) = strip_parens(&guard.cond) else {
+        return None;
+    };
+    let Expr::Cast(cast) = strip_parens(&comparison.left) else {
+        return None;
+    };
+    let sink = strip_parens(&cast.expr);
+    if !matches!(comparison.op, BinOp::Gt(_))
+        || !cast.attrs.is_empty()
+        || !matches!(&*cast.ty, syn::Type::Path(path) if path.qself.is_none() && path.path.is_ident("u64"))
+        || !matches!(sink, Expr::MethodCall(call) if is_length(call, binding))
+        || !matches!(strip_parens(&comparison.right), Expr::Field(field)
+            if field.attrs.is_empty() && matches!(field.member, syn::Member::Named(_))
+                && local_path_name(&field.base).is_some())
+    {
+        return None;
+    }
+    let mut uses = LengthUses {
+        binding,
+        name: binding.to_string(),
+        remaining: 512,
+        length: false,
+        unknown: false,
+        count_conversion: true,
+        cast_guard: true,
     };
     for statement in suffix {
         uses.visit_stmt(statement);
@@ -248,6 +316,7 @@ struct LengthUses<'a> {
     length: bool,
     unknown: bool,
     count_conversion: bool,
+    cast_guard: bool,
 }
 
 impl LengthUses<'_> {
@@ -262,14 +331,14 @@ impl LengthUses<'_> {
     // A conventional vec! has explicit tokens, not implicit formatting.
     // Do not parse or expand arbitrary macros; reject nested invocations,
     // possible captures, and budget exhaustion before walking the suffix.
-    fn explicit_vec_tokens(&mut self, tokens: proc_macro2::TokenStream) -> bool {
+    fn explicit_tokens(&mut self, tokens: proc_macro2::TokenStream) -> bool {
         for token in tokens {
             if !self.spend() {
                 return false;
             }
             match token {
                 proc_macro2::TokenTree::Group(group) => {
-                    if !self.explicit_vec_tokens(group.stream()) {
+                    if !self.explicit_tokens(group.stream()) {
                         return false;
                     }
                 }
@@ -332,6 +401,9 @@ impl<'ast> Visit<'ast> for LengthUses<'_> {
             | Expr::Index(_)
             | Expr::Macro(_) => true,
             Expr::Let(_) | Expr::Closure(_) if self.count_conversion => true,
+            Expr::Cast(cast) if self.cast_guard => {
+                matches!(&*cast.ty, syn::Type::Path(path) if path.qself.is_none() && path.path.is_ident("u64"))
+            }
             _ => false,
         };
         if !supported {
@@ -476,8 +548,10 @@ impl<'ast> Visit<'ast> for LengthUses<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        if self.count_conversion && path_matches(&mac.path, &["vec", "std::vec", "alloc::vec"]) {
-            if !self.spend() || !self.explicit_vec_tokens(mac.tokens.clone()) {
+        if (self.count_conversion && path_matches(&mac.path, &["vec", "std::vec", "alloc::vec"]))
+            || (self.cast_guard && path_matches(&mac.path, &["serde_json::json"]))
+        {
+            if !self.spend() || !self.explicit_tokens(mac.tokens.clone()) {
                 self.unknown = true;
             }
             return;

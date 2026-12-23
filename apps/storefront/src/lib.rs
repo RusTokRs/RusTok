@@ -696,10 +696,8 @@ fn section_home_for_document(
                 .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
             {
                 StorefrontSection::ForumTopic
-            } else if query.keys().all(|key| key == "lang") {
-                StorefrontSection::Forum
             } else {
-                return None;
+                StorefrontSection::Forum
             }
         }
         _ => return None,

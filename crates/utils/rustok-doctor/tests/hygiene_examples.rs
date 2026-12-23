@@ -2792,6 +2792,11 @@ fn size(value: &Value) -> Result<u64, Error> {
     let encoded = serde_json::to_vec(value)?;
     u64::try_from(encoded.len()).map_err(storage_error)
 }
+fn guard(value: &Value, limit: &Limit) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() as u64 > limit.max_bytes { return Err(Error::TooLarge); }
+    Ok(())
+}
 "#
     );
     let findings = rustok_doctor::scan_source(Path::new("src/mixed_digest.rs"), &mixed);
@@ -2807,7 +2812,7 @@ fn size(value: &Value) -> Result<u64, Error> {
             .iter()
             .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
             .count(),
-        2
+        3
     );
 }
 
@@ -2882,6 +2887,55 @@ fn copy(records: &[Record]) -> Result<(), Error> {
     }
     let reused = source.replace("Error::Overflow)", "Error::with_payload(encoded))");
     assert_eq!(scan(&reused), [8]);
+}
+
+#[test]
+fn cast_json_size_guard_requires_single_visible_use() {
+    let source = r#"
+async fn dispatch(body: Value, http: &Limit) -> Result<Value, Error> {
+    let body_bytes = serde_json::to_vec(&body).map_err(convert)?;
+    if body_bytes.len() as u64 > http.max_body_bytes {
+        return Err(Error::TooLarge);
+    }
+    let output = executor.dispatch(serde_json::json!({"body": body})).await?;
+    let output_bytes = serde_json::to_vec(&output).map_err(convert)?;
+    if output_bytes.len() as u64 > http.max_output_bytes {
+        return Err(Error::TooLarge);
+    }
+    Ok(output)
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/dispatch_guard.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.rule_name == "JSON Buffer Retained Only for a Size Guard")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [3, 8]);
+    assert_eq!(scan(&source.replace("as u64", "as\n        u64")), [3, 9]);
+    for (before, after) in [
+        (r#"{"body": body}"#, r#"{"body": body_bytes}"#),
+        (r#"{"body": body}"#, r#"{"body": r#body_bytes}"#),
+        (r#"{"body": body}"#, r#"{"body": other!()}"#),
+        ("let output =", "audit(&body_bytes); let output ="),
+        ("let output =", "opaque!(body_bytes); let output ="),
+        ("body_bytes.len() as u64", "body_bytes.len() as u32"),
+        ("http.max_body_bytes", "other_limit()"),
+    ] {
+        assert_eq!(
+            scan(&source.replace(before, after)),
+            [8],
+            "{before} -> {after}"
+        );
+    }
+    let retained = source.replace("Ok(output)", "Ok(output_bytes)");
+    assert_eq!(scan(&retained), [3]);
+    let conditional = source.replace(
+        "async fn dispatch",
+        "#[cfg(feature = \"optional\")]\nasync fn dispatch",
+    );
+    assert!(scan(&conditional).is_empty());
 }
 
 #[test]

@@ -26,37 +26,32 @@ export async function renderForumIndex(locale: string, resolvedSearchParams: Sec
   const tagId = typeof resolvedSearchParams.tag === 'string' ? resolvedSearchParams.tag : null;
   const search = normalizeForumSearch(typeof resolvedSearchParams.search === 'string' ? resolvedSearchParams.search : undefined);
   const tab = normalizeForumFeedTab(typeof resolvedSearchParams.tab === 'string' ? resolvedSearchParams.tab : undefined);
-  const isBaseView = !['category', 'topic', 'reply', 'tag', 'view', 'search', 'tab', 'page']
-    .some((key) => Object.hasOwn(resolvedSearchParams, key));
+  const section = normalizeForumQueryUuid(category ?? undefined) ? "FORUM_CATEGORY" : "FORUM";
+  const workspace = (
+    <ForumSection
+      key={JSON.stringify([locale, category, topic, reply, tagId, search, tab, view])}
+      tenantId={tenantId}
+      tenantSlug={tenantSlug}
+      locale={locale}
+      indexHref={await getSectionIndexHref("forum", locale)}
+      initialCategoryId={category}
+      initialTopicId={topic}
+      initialReplyId={reply}
+      initialTagId={tagId}
+      initialSearch={search}
+      initialTab={tab}
+      initialView={view}
+    />
+  );
 
   return (
     <main className="min-h-screen bg-background py-8">
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
         {languageLinks}
-        {normalizeForumQueryUuid(category ?? undefined) && (
-          <Suspense fallback={null}>
-            <PublishedSectionHome section="FORUM_CATEGORY" locale={locale} tenantSlug={tenantSlug} />
-          </Suspense>
-        )}
-        <ForumSection
-          key={JSON.stringify([locale, category, topic, reply, tagId, search, tab, view])}
-          tenantId={tenantId}
-          tenantSlug={tenantSlug}
-          locale={locale}
-          indexHref={await getSectionIndexHref("forum", locale)}
-          initialCategoryId={category}
-          initialTopicId={topic}
-          initialReplyId={reply}
-          initialTagId={tagId}
-          initialSearch={search}
-          initialTab={tab}
-          initialView={view}
-          sectionHome={isBaseView ? (
-            <Suspense fallback={null}>
-              <PublishedSectionHome section="FORUM" locale={locale} tenantSlug={tenantSlug} />
-            </Suspense>
-          ) : undefined}
-        />
+        <Suspense fallback={null}>
+          <PublishedSectionHome section={section} locale={locale} tenantSlug={tenantSlug}
+            forumWorkspace={workspace} />
+        </Suspense>
       </div>
     </main>
   );

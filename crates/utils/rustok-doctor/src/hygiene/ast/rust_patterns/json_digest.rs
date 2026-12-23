@@ -198,6 +198,7 @@ enum JsonUse<'a> {
     },
     DefaultedFingerprint,
     CheckedCount,
+    CastGuard,
 }
 
 struct JsonCandidate<'a> {
@@ -482,6 +483,7 @@ pub(super) struct FlowFindings {
     pub(super) stateful: Vec<usize>,
     pub(super) fingerprints: Vec<usize>,
     pub(super) counts: Vec<(usize, Encoding)>,
+    pub(super) cast_guards: Vec<(usize, Encoding)>,
 }
 
 // All rule-owned shapes share one selected-root discovery and bounded
@@ -510,7 +512,9 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> FlowFind
                 constructor,
                 prefix,
             } => [Some(constructor), prefix],
-            JsonUse::DefaultedFingerprint | JsonUse::CheckedCount => [None, None],
+            JsonUse::DefaultedFingerprint | JsonUse::CheckedCount | JsonUse::CastGuard => {
+                [None, None]
+            }
         })
         .flatten()
         .collect();
@@ -528,7 +532,7 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> FlowFind
                     call.args.first()
                 }
                 JsonUse::DefaultedFingerprint => call_argument(expr, &["ProjectHash::from_bytes"]),
-                JsonUse::CheckedCount => {
+                JsonUse::CheckedCount | JsonUse::CastGuard => {
                     let Expr::MethodCall(call) = expr else {
                         return None;
                     };
@@ -558,11 +562,14 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> FlowFind
                         findings.fingerprints.push(serializer.span().start().line);
                     }
                 }
-                JsonUse::CheckedCount => {
+                JsonUse::CheckedCount | JsonUse::CastGuard => {
                     if let Some((serializer, encoding)) = json_size::propagated_encoding(origin) {
-                        findings
-                            .counts
-                            .push((serializer.span().start().line, encoding));
+                        let target = if matches!(candidate.kind, JsonUse::CheckedCount) {
+                            &mut findings.counts
+                        } else {
+                            &mut findings.cast_guards
+                        };
+                        target.push((serializer.span().start().line, encoding));
                     }
                 }
             }
@@ -574,7 +581,12 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> FlowFind
 // The checked-size witnesses occur in a direct function body and a direct
 // for-loop body. Do not cross nested execution roots. Candidate admission
 // and the common query retain a fixed file and lexical-suffix budget.
-fn count_candidates<'a>(root: &'a Block, candidates: &mut Vec<JsonCandidate<'a>>) {
+fn count_candidates<'a>(
+    root: &'a Block,
+    candidates: &mut Vec<JsonCandidate<'a>>,
+    checked: bool,
+    cast_guard: bool,
+) {
     if root.stmts.len() > 256 || root.stmts.iter().any(|stmt| matches!(stmt, Stmt::Item(_))) {
         return;
     }
@@ -591,12 +603,22 @@ fn count_candidates<'a>(root: &'a Block, candidates: &mut Vec<JsonCandidate<'a>>
             if candidates.len() > 64 {
                 return;
             }
-            if let Some((origin, sink)) = json_size::checked_count_candidate(block, index) {
+            let candidate = checked
+                .then(|| json_size::checked_count_candidate(block, index))
+                .flatten()
+                .map(|(origin, sink)| (origin, sink, JsonUse::CheckedCount))
+                .or_else(|| {
+                    cast_guard
+                        .then(|| json_size::cast_guard_candidate(block, index))
+                        .flatten()
+                        .map(|(origin, sink)| (origin, sink, JsonUse::CastGuard))
+                });
+            if let Some((origin, sink, kind)) = candidate {
                 candidates.push(JsonCandidate {
                     root,
                     sink,
                     origin,
-                    kind: JsonUse::CheckedCount,
+                    kind,
                 });
             }
         }
@@ -633,7 +655,18 @@ pub(super) fn scan<'ast>(
             .iter()
             .any(|line| line.syntax.contains("u64::try_from"))
         && lines.iter().any(|line| line.syntax.contains("len"));
-    if !sha_enabled && !fingerprint_enabled && !count_enabled {
+    let cast_guard_enabled = (has_string
+        || lines
+            .iter()
+            .any(|line| line.syntax.contains("serde_json::to_vec")))
+        && lines.iter().any(|line| line.syntax.contains("u64"))
+        && lines.iter().any(|line| line.syntax.contains("as"))
+        && lines.iter().any(|line| line.syntax.contains("len"))
+        && !file
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Mod(module) if module.ident == "serde_json"));
+    if !sha_enabled && !fingerprint_enabled && !count_enabled && !cast_guard_enabled {
         return (Vec::new(), FlowFindings::default());
     }
     let imported = file.items.iter().any(|item| matches!(item, Item::Use(item) if item.attrs.is_empty() && sha256_import(&item.tree)));
@@ -656,8 +689,8 @@ pub(super) fn scan<'ast>(
         {
             candidates.push(candidate);
         }
-        if count_enabled && unshadowed(&["u64", "serde_json"]) {
-            count_candidates(block, &mut candidates);
+        if (count_enabled || cast_guard_enabled) && unshadowed(&["u64", "serde_json"]) {
+            count_candidates(block, &mut candidates, count_enabled, cast_guard_enabled);
         }
     };
     let supported =

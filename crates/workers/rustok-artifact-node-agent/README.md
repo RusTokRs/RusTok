@@ -25,11 +25,14 @@ On heartbeat failure or timeout the agent waits for the in-flight materializer
 future and does not start a new report; if a report is already in flight, it
 awaits its outcome. Waiting does not cancel materialization or prove that local
 or external effects have stopped; shutdown or process termination can interrupt
-the wait. The agent handles pending and prepared assignments but not active
-assignments that the owner can offer for drift observation. These gaps require
-reconciliation and an execution fence before using node leases as a lifecycle
-safety boundary. The new heartbeat supervision has not been compiled or tested
-in the current environment.
+the wait. The agent handles pending and prepared assignments and checks
+the exact payload and runtime of Healthy/Active assignments. A successful
+monitor reports Healthy evidence without authoring Active; after one
+retryable monitor failure it retries, then reports unavailable health if
+still unsuccessful. It checks the exact owner receipt and waits at least five
+seconds between monitoring iterations rather than busy-looping. Lease loss
+still requires reconciliation and a physical execution fence before treating
+a node lease as a lifecycle safety boundary.
 
 See the [deployment contract](./docs/README.md) and the
 [module control-plane plan](../../../docs/modules/module-control-plane-consolidation-plan.md).

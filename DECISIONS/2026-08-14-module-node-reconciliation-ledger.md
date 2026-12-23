@@ -41,6 +41,17 @@ aggregate activation and observed-head convergence after every required
 assignment is healthy or active; stale, divergent, and expired-lease reports
 fail closed.
 
+Owner-authorized monitoring is also an observation of that exact assignment.
+A leased `healthy` report on an already healthy or active assignment refreshes
+the evidence and observation revision without changing its phase, granting
+Active authority or changing an aggregate head. A failed monitor observation
+uses the existing failure/degradation transition. The stock agent checks
+forward work first, then rotates observations by oldest report with bounded
+polling. An unavailable monitor check is retried once; if health still cannot
+be established it records an unavailable observation, not an invented healthy
+receipt. This is a readiness decision, not evidence that an external process
+has physically stopped. Exact captured observation fences remain in force.
+
 Native distribution rollout remains a distinct aggregate because its immutable
 role bundle, direct predecessor, and release-head transition are different
 authoritative objects. It shares the reconciliation vocabulary but neither

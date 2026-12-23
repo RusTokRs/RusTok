@@ -16,6 +16,8 @@ use uuid::Uuid;
 const HEALTH_EVIDENCE_CONTRACT: &str = "rustok.artifact-node-agent.health";
 const MAX_FAILURE_CODE_BYTES: usize = 128;
 const MAX_FAILURE_DETAIL_BYTES: usize = 2_000;
+const MIN_MONITOR_POLL: Duration = Duration::from_secs(5);
+const MONITOR_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// Narrow client contract used by the independently deployed node agent. The
 /// concrete mTLS transport derives node and agent identity from the client
@@ -68,9 +70,10 @@ pub struct NodeArtifactPreparation {
 }
 
 /// Distinguishes a retryable infrastructure condition from a terminal exact
-/// artifact or local-boundary failure. Retryable conditions are never reported
-/// as `healthy` or terminal `failed`; the owner lease is allowed to expire or
-/// be reclaimed for another attempt.
+/// artifact or local-boundary failure. During forward preparation a retryable
+/// condition is not a terminal report; a subsequent attempt can reuse the
+/// live claim. Monitoring retries once, then reports unavailable health rather
+/// than leaving historical readiness as if a current check had succeeded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtifactNodeMaterializationError {
     Retryable { detail: String },
@@ -158,30 +161,48 @@ where
     /// means the authenticated controller currently has no assignment for this
     /// node; it does not imply the node is globally healthy.
     pub async fn run_once(&self) -> Result<bool, ArtifactNodeAgentError> {
+        Ok(self.run_iteration().await? != IterationOutcome::NoWork)
+    }
+
+    async fn run_iteration(&self) -> Result<IterationOutcome, ArtifactNodeAgentError> {
         let Some(work) = self
             .controller
             .claim_assignment()
             .await
             .map_err(ArtifactNodeAgentError::Controller)?
         else {
-            return Ok(false);
+            return Ok(IterationOutcome::NoWork);
         };
         if work.assignment.node_id != self.identity.node_id {
             return Err(ArtifactNodeAgentError::AssignmentIdentityMismatch);
         }
+        let monitoring = matches!(
+            work.assignment.phase,
+            ModuleReconciliationPhase::Healthy | ModuleReconciliationPhase::Active
+        );
         self.run_claimed_assignment(work).await?;
-        Ok(true)
+        Ok(if monitoring {
+            IterationOutcome::Monitoring
+        } else {
+            IterationOutcome::Progress
+        })
     }
 
     pub async fn run_until_shutdown(&self, poll_interval: Duration) {
+        let poll_interval = poll_interval.max(Duration::from_millis(100));
         let shutdown = rustok_worker_transport::shutdown_signal();
         tokio::pin!(shutdown);
         loop {
             tokio::select! {
                 _ = &mut shutdown => return,
-                result = self.run_once() => match result {
-                    Ok(true) => {}
-                    Ok(false) => {
+                result = self.run_iteration() => match result {
+                    Ok(IterationOutcome::Progress) => {}
+                    Ok(IterationOutcome::Monitoring) => {
+                        if wait_for_poll_or_shutdown(&mut shutdown, poll_interval.max(MIN_MONITOR_POLL)).await {
+                            return;
+                        }
+                    }
+                    Ok(IterationOutcome::NoWork) => {
                         if wait_for_poll_or_shutdown(&mut shutdown, poll_interval).await {
                             return;
                         }
@@ -279,7 +300,39 @@ where
                     Err(error) => materialization_failure(error),
                 }
             }
-            _ => Err(ArtifactNodeAgentError::UnexpectedAssignmentPhase),
+            ModuleReconciliationPhase::Healthy | ModuleReconciliationPhase::Active => {
+                let initial = self.materializer.verify_ready(work).await;
+                let result = if matches!(
+                    initial,
+                    Err(ArtifactNodeMaterializationError::Retryable { .. })
+                ) {
+                    tokio::time::sleep(MONITOR_RETRY_DELAY).await;
+                    self.materializer.verify_ready(work).await
+                } else {
+                    initial
+                };
+                match result {
+                    Ok(preparation) => Ok(AssignmentObservation {
+                        phase: ModuleReconciliationPhase::Healthy,
+                        health_evidence: Some(health_evidence(work, &preparation)?),
+                        failure: None,
+                    }),
+                    Err(ArtifactNodeMaterializationError::Retryable { detail }) => {
+                        Ok(AssignmentObservation {
+                            phase: ModuleReconciliationPhase::Failed,
+                            health_evidence: None,
+                            failure: Some(ModuleReconciliationFailure {
+                                code: "health_observation_unavailable".into(),
+                                detail,
+                            }),
+                        })
+                    }
+                    Err(error) => materialization_failure(error),
+                }
+            }
+            ModuleReconciliationPhase::Failed => {
+                Err(ArtifactNodeAgentError::UnexpectedAssignmentPhase)
+            }
         }
     }
 
@@ -314,12 +367,41 @@ where
             agent_id: self.identity.agent_id.clone(),
             idempotency_key: Uuid::new_v4(),
         };
-        self.controller
+        let expected_revision = report
+            .expected_observation_revision
+            .checked_add(1)
+            .filter(|revision| *revision <= i64::MAX as u64)
+            .ok_or_else(|| {
+                ArtifactNodeAgentError::Controller(
+                    "artifact node observation revision overflow".into(),
+                )
+            })?;
+        let receipt = self
+            .controller
             .report_assignment(&report)
             .await
             .map_err(ArtifactNodeAgentError::Controller)?;
+        if receipt.reconciliation_id != report.reconciliation_id
+            || receipt.reconciliation_revision != work.reconciliation.reconciliation_revision
+            || receipt.reconciliation_state_revision == 0
+            || receipt.node_id != report.node_id
+            || receipt.installation_id != report.installation_id
+            || receipt.observation_revision != expected_revision
+            || receipt.phase != report.phase
+        {
+            return Err(ArtifactNodeAgentError::Controller(
+                "artifact node report receipt does not match the sent observation".into(),
+            ));
+        }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IterationOutcome {
+    NoWork,
+    Progress,
+    Monitoring,
 }
 
 async fn wait_for_poll_or_shutdown<F>(
@@ -570,6 +652,30 @@ mod tests {
         }
     }
 
+    struct MismatchingReceiptController(RecordingController);
+    #[async_trait]
+    impl ArtifactNodeAssignmentController for MismatchingReceiptController {
+        async fn claim_assignment(
+            &self,
+        ) -> Result<Option<ModuleArtifactNodeAssignmentWorkItem>, String> {
+            self.0.claim_assignment().await
+        }
+        async fn heartbeat_assignment(
+            &self,
+            claim_id: uuid::Uuid,
+        ) -> Result<ModuleArtifactNodeAssignmentHeartbeatReceipt, String> {
+            self.0.heartbeat_assignment(claim_id).await
+        }
+        async fn report_assignment(
+            &self,
+            report: &ModuleArtifactNodeAssignmentReport,
+        ) -> Result<ModuleArtifactNodeAssignmentReportReceipt, String> {
+            let mut receipt = self.0.report_assignment(report).await?;
+            receipt.installation_id = uuid::Uuid::new_v4();
+            Ok(receipt)
+        }
+    }
+
     struct RecordingMaterializer {
         prepare: Result<NodeArtifactPreparation, ArtifactNodeMaterializationError>,
         ready: Result<NodeArtifactPreparation, ArtifactNodeMaterializationError>,
@@ -684,6 +790,116 @@ mod tests {
         assert!(reports[0].health_evidence.is_none());
         assert_eq!(reports[1].phase, ModuleReconciliationPhase::Healthy);
         assert!(reports[1].health_evidence.is_some());
+    }
+
+    #[tokio::test]
+    async fn monitored_healthy_and_active_assignments_report_fresh_health_and_yield() {
+        let identity = identity();
+        let first = work(identity.node_id, ModuleReconciliationPhase::Healthy, 2);
+        let second = work(identity.node_id, ModuleReconciliationPhase::Active, 4);
+        let controller = std::sync::Arc::new(RecordingController {
+            claims: Mutex::new(VecDeque::from([first.clone(), second.clone()])),
+            reports: Mutex::new(Vec::new()),
+            heartbeats: Mutex::new(Vec::new()),
+        });
+        let agent = ArtifactNodeAgent::new(
+            controller.clone(),
+            std::sync::Arc::new(successful_materializer()),
+            identity,
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!(
+            agent.run_iteration().await.unwrap(),
+            super::IterationOutcome::Monitoring
+        );
+        assert_eq!(
+            agent.run_iteration().await.unwrap(),
+            super::IterationOutcome::Monitoring
+        );
+        assert_eq!(
+            agent.run_iteration().await.unwrap(),
+            super::IterationOutcome::NoWork
+        );
+        let reports = controller.reports.lock().unwrap();
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0].claim_id, first.claim_id);
+        assert_eq!(reports[1].claim_id, second.claim_id);
+        assert!(
+            reports
+                .iter()
+                .all(|report| report.phase == ModuleReconciliationPhase::Healthy
+                    && report.health_evidence.is_some()
+                    && report.failure.is_none())
+        );
+        assert_ne!(reports[0].health_evidence, reports[1].health_evidence);
+    }
+
+    #[tokio::test]
+    async fn unavailable_monitoring_retries_then_reports_failed_not_healthy() {
+        let identity = identity();
+        let controller = std::sync::Arc::new(RecordingController {
+            claims: Mutex::new(VecDeque::from([work(
+                identity.node_id,
+                ModuleReconciliationPhase::Active,
+                3,
+            )])),
+            reports: Mutex::new(Vec::new()),
+            heartbeats: Mutex::new(Vec::new()),
+        });
+        let materializer = RecordingMaterializer {
+            prepare: Ok(NodeArtifactPreparation {
+                runtime_fingerprint: format!("sha256:{}", "a".repeat(64)),
+            }),
+            ready: Err(ArtifactNodeMaterializationError::retryable(
+                "runtime readiness is unavailable",
+            )),
+            delay: None,
+        };
+        let agent = ArtifactNodeAgent::new(
+            controller.clone(),
+            std::sync::Arc::new(materializer),
+            identity,
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!(
+            agent.run_iteration().await.unwrap(),
+            super::IterationOutcome::Monitoring
+        );
+        let reports = controller.reports.lock().unwrap();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].phase, ModuleReconciliationPhase::Failed);
+        assert!(reports[0].health_evidence.is_none());
+        assert_eq!(
+            reports[0].failure.as_ref().unwrap().code,
+            "health_observation_unavailable"
+        );
+    }
+
+    #[tokio::test]
+    async fn mismatched_monitoring_receipt_does_not_confirm_health() {
+        let identity = identity();
+        let controller = std::sync::Arc::new(MismatchingReceiptController(RecordingController {
+            claims: Mutex::new(VecDeque::from([work(
+                identity.node_id,
+                ModuleReconciliationPhase::Active,
+                3,
+            )])),
+            reports: Mutex::new(Vec::new()),
+            heartbeats: Mutex::new(Vec::new()),
+        }));
+        let agent = ArtifactNodeAgent::new(
+            controller.clone(),
+            std::sync::Arc::new(successful_materializer()),
+            identity,
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert!(
+            matches!(agent.run_once().await, Err(super::ArtifactNodeAgentError::Controller(message)) if message.contains("receipt does not match"))
+        );
+        assert_eq!(controller.0.reports.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

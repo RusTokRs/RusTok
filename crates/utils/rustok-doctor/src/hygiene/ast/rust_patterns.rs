@@ -120,6 +120,19 @@ pub(super) fn scan_observed(
             "Review counting serialization through a writer. Preserve exact byte count, serialization failures and checked integer conversion errors.",
         );
     }
+    for (line, encoding) in json_flow.cast_guards {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Retained Only for a Size Guard",
+            Severity::Medium,
+            match encoding {
+                json_size::Encoding::Vec => "A named serde_json::to_vec buffer has one modeled len() use, cast to u64 for an adjacent returning field-limit guard. The encoded bytes are not otherwise consumed in the bounded visible scope.",
+                json_size::Encoding::String => "A named serde_json::to_string buffer has one modeled len() use, cast to u64 for an adjacent returning field-limit guard. The encoded text is not otherwise consumed in the bounded visible scope.",
+            },
+            "Review counting or limit-aware serialization through a writer instead of materializing the full document. Preserve serialization errors, integer conversion behavior, the exact byte rule and other validation behavior.",
+        );
+    }
     for line in stream_limits::imported_file_preflights(file, lines) {
         visitor.report_metadata_full_read(line);
     }

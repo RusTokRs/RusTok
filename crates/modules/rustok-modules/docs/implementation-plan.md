@@ -1558,7 +1558,10 @@ the observed predecessor and historical claims. Filtered absence or corrupt
 identity does not justify replacement. Sequences advance from retained history;
 a failed/diverged desired head may explicitly reselect the same observed
 topology for reconvergence. Terminal owner settlement is not worker drain;
-stock active/healthy monitoring and physical node convergence remain open. `SeaOrmArtifactNodeReadiness` now gates the
+stock healthy/active observation now rotates by oldest report and uses an
+owner-fenced Healthy refresh that preserves the phase and head, with bounded
+monitor retry and failure reporting. Physical node convergence and loss-of-
+lease local/external execution fencing remain open. `SeaOrmArtifactNodeReadiness` now gates the
 server's non-lifecycle artifact executor against the observed head, comparing
 the selected installation, current admission, current canonical policy
 revision, and both desired/observed identities exactly, including payload kind

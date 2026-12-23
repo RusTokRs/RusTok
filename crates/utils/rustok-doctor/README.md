@@ -80,8 +80,9 @@ risks, and unsafe memory/pinning operations. These are heuristic candidates, not
 native checks do not invoke Clippy. The existing explicit Cargo-diagnostics
 input remains a separate optional adapter.
 
-Three narrow JSON reviews (stateful SHA-256 update, defaulted
-serialization used as an ordinary fingerprint, and a checked byte count)
+Four narrow JSON reviews (stateful SHA-256 update, defaulted
+serialization used as an ordinary fingerprint, checked byte count,
+and casted byte count compared with a field limit)
 share selected-function binding, CFG and fixpoint analysis. The query
 indexes local occurrences once per root and charges bounded source/operand
 walks only for selected sinks. This remains a bounded single-use check:

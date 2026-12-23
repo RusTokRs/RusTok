@@ -378,8 +378,17 @@ treated as owner convergence evidence by themselves.
 Static-promotion and sidecar assignments are reported as terminal failures:
 the former belongs to the distinct static distribution aggregate and the latter
 has no implemented dynamic runtime. CAS, filesystem, and sandbox transport
-outages remain retryable and never produce false `healthy` or terminal
-`failed` reports.
+outages during forward preparation stay retryable without inventing a
+terminal or healthy report. Healthy/Active monitoring repeats the exact
+runtime check; one retryable error is retried after one second under the
+live claim, and a second unavailable observation reports `failed` with
+`health_observation_unavailable`. This reports inability to establish
+readiness, not a physically terminated runtime. The owner alone maintains
+the existing Healthy/Active phase on successful Healthy refresh. The agent
+checks report receipts against the sent observation. Monitoring iterations
+yield for at least five seconds (or the configured poll interval if larger);
+forward preparation continues immediately. A process/worker that stops
+reporting still requires an explicit freshness/execution-fence policy.
 
 The agent does not provide a plaintext transport, in-process controller
 fallback, tag resolution, OCI fallback, topology input, policy lookup,

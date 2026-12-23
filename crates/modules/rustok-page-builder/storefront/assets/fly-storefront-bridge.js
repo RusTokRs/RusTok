@@ -125,6 +125,25 @@
     });
   }
 
+  function placeForumWorkspace(script) {
+    if (!script || !script.nonce || !script.matches("script[data-fly-storefront-bridge='true']")) return;
+    var host = script.parentElement;
+    if (!host?.matches("[data-rustok-page-builder-storefront='true'][data-page-builder-body='artifact'][data-rustok-published-forum='true']")) return;
+    var modules = enabledModules();
+    if (!modules.has("pages") || !modules.has("forum")) return;
+    var bodies = host.querySelectorAll(":scope > [data-fly-page-body='true']");
+    var sources = host.querySelectorAll(":scope > div[data-rustok-forum-workspace-source='true']");
+    if (bodies.length !== 1 || sources.length !== 1) return;
+    var body = bodies[0];
+    for (var slot of body.querySelectorAll("div[data-rustok-forum-workspace='v1']")) {
+      if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host ||
+          slot.namespaceURI !== "http://www.w3.org/1999/xhtml" || slot.children.length || slot.textContent.trim()) continue;
+      // Move only the one already-authorized host source, never clone or read a topic id from markup.
+      slot.appendChild(sources[0]);
+      break;
+    }
+  }
+
   function cartAvailable(modules) {
     // The Leptos host's Cart UI is composed only when both owners are enabled.
     return modules.has("cart") && modules.has("commerce");
@@ -176,6 +195,7 @@
   }
   placeShopCatalog(document.currentScript);
   placeBlogEditorial(document.currentScript);
+  placeForumWorkspace(document.currentScript);
   syncCounters();
   syncCommerceActions();
   if (state.installed) return;

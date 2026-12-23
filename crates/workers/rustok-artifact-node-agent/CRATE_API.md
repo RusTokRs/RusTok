@@ -23,7 +23,7 @@ The agent operates under strict architectural isolation boundaries:
 
 ### Primary public types and traits
 
-- `ArtifactNodeAgent<C, M>`: Main daemon loop claiming assignments, maintaining active leases via background heartbeats, and reporting reconciliation phases.
+- `ArtifactNodeAgent<C, M>`: Main daemon loop claiming assignments, maintaining live leases via background heartbeats, reporting forward preparation, and periodically refreshing Healthy/Active evidence without authoring Active. It verifies exact report receipts, retries an unavailable monitor once, and yields between monitor iterations.
 - `ArtifactNodeAgentConfig`: Environment-derived configuration for controller and sandbox endpoints, node identity, storage runtime, and polling intervals.
 - `ArtifactNodeAssignmentController`: Async trait abstracting assignment claiming, heartbeat lease renewals, and report submissions.
 - `ArtifactNodeMaterializer`: Async trait abstracting payload download, local materialization, and runtime readiness verification.

@@ -181,27 +181,30 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
   }
 
   const indexHref = await getSectionIndexHref("forum", locale);
+  const workspace = (
+    <TopicDetailView
+      tenantId={tenantId}
+      tenantSlug={tenantSlug}
+      locale={locale}
+      indexHref={indexHref}
+      returnHref={forumFeedReturnHref(indexHref, feedContext)}
+      categoryFilters={categoryFilters}
+      feedCategory={feedContext.category}
+      topicId={topic.id}
+      initialTopic={topic}
+      initialReplies={repliesData.items}
+      initialRepliesTotal={topic.replyCount}
+      initialRepliesCursor={repliesData.nextCursor}
+      focusReplyId={replyParam}
+    />
+  );
   return (
     <main className="min-h-screen bg-background py-8">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <Suspense fallback={null}>
-          <PublishedSectionHome section="FORUM_TOPIC" locale={locale} tenantSlug={tenantSlug} />
+          <PublishedSectionHome section="FORUM_TOPIC" locale={locale} tenantSlug={tenantSlug}
+            forumWorkspace={workspace} />
         </Suspense>
-        <TopicDetailView
-          tenantId={tenantId}
-          tenantSlug={tenantSlug}
-          locale={locale}
-          indexHref={indexHref}
-          returnHref={forumFeedReturnHref(indexHref, feedContext)}
-          categoryFilters={categoryFilters}
-          feedCategory={feedContext.category}
-          topicId={topic.id}
-          initialTopic={topic}
-          initialReplies={repliesData.items}
-          initialRepliesTotal={topic.replyCount}
-          initialRepliesCursor={repliesData.nextCursor}
-          focusReplyId={replyParam}
-        />
       </div>
     </main>
   );

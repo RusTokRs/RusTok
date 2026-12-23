@@ -485,8 +485,10 @@ settlement verify exact persisted state, authority and original deadlines.
 Authorized replacement of a provably stale in-flight desired set now
 fences old/new slugs, atomically settles the old failure and records fresh
 desired work, preserves the observed predecessor and old claim history, and
-allocates monotonically from retained reconciliation history. Stock
-healthy/active supervision and physical worker drain remain implementation gaps. The initial lock-order remediation is source-only;
+allocates monotonically from retained reconciliation history. Stock healthy/
+active monitoring now refreshes exact readiness without promoting a phase,
+rotates claims and records unavailable checks after a bounded retry. Physical
+worker drain and local/external lease-loss fencing remain implementation gaps. The initial lock-order remediation is source-only;
 registry platform trigger entry is fenced by migration 000098. Migration 000099
 also rejects contended late release/request and publication/yank/unyank receipt
 FK parent acquisition (PostgreSQL 55P03). Retry from a new transaction; broader

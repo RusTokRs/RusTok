@@ -1,7 +1,8 @@
 'use client';
 import { useTranslations } from '@rustok/next-fluent/client';
 
-import { useCallback, useState, useTransition } from 'react';
+import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { useRouter } from 'next/navigation';
@@ -73,6 +74,7 @@ export default function WorkflowFormPage({
           <WorkflowStepEditor
             workflowId={result.data.workflow.id}
             steps={result.data.workflow.steps}
+            cron={result.data.workflow.triggerConfig.type === 'cron'}
             opts={opts}
             reload={reload}
           />
@@ -99,6 +101,13 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
   const router = useRouter();
   const [payload, setPayload] = useState('{}');
   const [running, start] = useTransition();
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   const isEdit = !!workflow;
 
   const defaultTriggerType = workflow
@@ -146,6 +155,7 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
           },
           opts
         );
+        if (!live.current) return;
         toast.success('Workflow updated');
         reload();
       } else {
@@ -158,10 +168,12 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
           },
           opts
         );
+        if (!live.current) return;
         toast.success('Workflow created');
         router.push(`/dashboard/automation/${id}`);
       }
     } catch {
+      if (!live.current) return;
       toast.error(
         isEdit ? 'Failed to update workflow' : 'Failed to create workflow'
       );
@@ -204,10 +216,10 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
             {...register('triggerType')}
             className='w-full rounded border px-3 py-2 text-sm'
           >
-            <option value='manual'>Manual</option>
-            <option value='event'>Domain Event</option>
-            <option value='cron'>Cron Schedule</option>
-            <option value='webhook'>Webhook</option>
+            <option value='manual'>{t('manual')}</option>
+            <option value='event'>{t('event')}</option>
+            <option value='cron'>{t('cron')}</option>
+            <option value='webhook'>{t('webhook')}</option>
           </select>
         </div>
 
@@ -222,7 +234,10 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
               <Input
                 type='password'
                 autoComplete='new-password'
-                required={!workflow?.webhookSlug || watch('webhookSlug')?.trim() !== workflow.webhookSlug}
+                required={
+                  !workflow?.webhookSlug ||
+                  watch('webhookSlug')?.trim() !== workflow.webhookSlug
+                }
                 {...register('webhookSecret')}
               />
             </label>
@@ -234,7 +249,9 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
         )}
         {triggerType === 'event' && (
           <div>
-            <label className='mb-1 block text-sm font-medium'>Event type</label>
+            <label className='mb-1 block text-sm font-medium'>
+              {t('eventType')}
+            </label>
             <Input
               {...register('triggerEventType')}
               className='w-full rounded border px-3 py-2 font-mono text-sm'
@@ -246,7 +263,7 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
         {triggerType === 'cron' && (
           <div>
             <label className='mb-1 block text-sm font-medium'>
-              Cron expression (6-field)
+              {t('cronExpression')}
             </label>
             <Input
               {...register('triggerCron')}
@@ -274,20 +291,28 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
         </div>
       </form>
       {workflow && (
-        <div className='flex gap-3'>
+        <div className='flex flex-wrap gap-3'>
+          <Button variant='outline' asChild>
+            <Link href={`/dashboard/workflows/${workflow.id}`}>
+              {t('journal')}
+            </Link>
+          </Button>
           <Button
-            onClick={async () => {
-              try {
-                await (
-                  workflow.status === 'ACTIVE'
-                    ? pauseWorkflow
-                    : activateWorkflow
-                )(workflow.id, opts);
-                reload();
-              } catch {
-                toast.error('Status change failed');
-              }
-            }}
+            disabled={running || isSubmitting}
+            onClick={() =>
+              start(async () => {
+                try {
+                  await (
+                    workflow.status === 'ACTIVE'
+                      ? pauseWorkflow
+                      : activateWorkflow
+                  )(workflow.id, opts);
+                  if (live.current) reload();
+                } catch {
+                  if (live.current) toast.error('Status change failed');
+                }
+              })
+            }
           >
             {workflow.status === 'ACTIVE' ? t('pause') : t('activate')}
           </Button>
@@ -302,7 +327,7 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
                   />
                 </label>
                 <Button
-                  disabled={running}
+                  disabled={running || isSubmitting}
                   onClick={() =>
                     start(async () => {
                       try {
@@ -313,10 +338,17 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
                           typeof data !== 'object'
                         )
                           throw new Error('Expected JSON object');
-                        await triggerWorkflow(workflow.id, data, false, opts);
+                        const execution = await triggerWorkflow(
+                          workflow.id,
+                          data,
+                          false,
+                          opts
+                        );
+                        if (!live.current) return;
+                        toast.success(`${t('execution')}: ${execution}`);
                         reload();
                       } catch {
-                        toast.error('Run failed');
+                        if (live.current) toast.error('Run failed');
                       }
                     })
                   }

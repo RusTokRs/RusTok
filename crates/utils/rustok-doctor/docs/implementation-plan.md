@@ -398,6 +398,59 @@ two-Rust-file delta: zero new findings or AST failures, exit 0, identical
 one/four-worker JSON. The 48-function report is likewise byte-identical
 at one and four workers. No Product scan or manually dispatched full CI.
 
+### D02/D03: relational operand evaluation and casted JSON size guards — 2026-12-23
+
+The previously unassessed Modules dispatcher witness is now assessed:
+`crates/modules/rustok-modules/src/dispatcher.rs:605,631` serializes
+request/response values to complete temporary buffers solely to compare
+their byte lengths against field limits. The previous graph treated
+ordering operators and casts as wholly opaque, hiding the inner len()
+call. Lower the operands of <, <=, >, >= in Rust evaluation order and
+lower a cast's operand before retaining an opaque conversion node.
+Overloaded operator/conversion effects and unknown exits remain opaque;
+both branch possibilities, early returns, question-mark residuals and
+resource ceilings remain intact. No ordering/type inference added.
+
+Existing P-RUST-INTERMEDIATE-COLLECT now admits a narrow fourth
+selected-root consumer: propagated JSON local, adjacent returning
+`buffer.len() as u64 > local.field` guard, exact single-use provenance
+and bounded suffix review. The existing shared 64/128 and 32/512
+candidate/lexical bounds apply. Only the new suffix accepts explicit
+qualified `serde_json::json!` tokens without possible binding capture
+or nested macros, including the dispatcher's request envelope after the
+first guard. Unknown calls before the selected use, writes, additional
+reads, retained bytes, custom/nested macros, conditional roots and
+unsupported casts withhold the advisory. Existing plain length guards
+and checked conversions are not broadened. Keep operator and macro
+semantics conservative, no application edits or auto-repair.
+
+Exact b43b4f5 versus candidate on 402 Modules src files: 79→81, exactly
+the two dispatcher locations; no lost or modified finding objects or
+AST failures. Blog src (156 files, 16 findings) remained identical.
+A separate pinned typed Rust 1.100.1 / serde_json 1.0.157 reduced
+replay serializes 18,000,011 bytes, compares limit below/equal/above
+and zero, and tests a non-string-key map's serialization error. Counting
+writer retains the same cast and guard result/error. Three isolated
+debug processes per variant median peak RSS 38,664→24,632 KiB
+(~13.7 MiB avoided); Clippy all/pedantic/nursery reported only two
+unrelated needless_bool suggestions in the reduced bool-return control.
+These are allocation observations, not production latency/contract proof.
+Do not switch to early rejection if that changes serialization errors.
+
+51 scoped tests passed: 43 graph/solver/shared-flow/root and
+8 hygiene fixtures, including all four consumers in one file, both
+guard witnesses, multiline cast spelling and retained/hidden-use controls.
+Strict Doctor Clippy, fmt, architecture/remediation passed. Strict
+five-Rust-file delta: one baseline match, zero new findings/AST failures,
+exit 0, one/four-worker JSON equal. Dispatcher also has worker parity;
+Installer receipt, Sandbox harness, Pages build script and the refreshed
+main Modules reconciliation file remain byte-identical between binaries.
+
+The Fly symbol loop/match suffix and direct inline migration digest
+updates are still unassessed by this shape. No reason to repeat the
+previous exploration without a separate supported witness. No new IDs,
+Product scan, owner-code edit or manual full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

@@ -1,7 +1,8 @@
 use crate::browser_intent::{self, PagesBrowserIntentError, PagesBrowserIntentResponse};
 use crate::builder::PagesBuilderSaveSnapshot;
 use crate::contributions::{
-    PAGES_BLOG_EDITORIAL_BLOCK_IDS, PAGES_SHOP_CATALOG_BLOCK_IDS, PagesSectionBlockAdmission,
+    PAGES_BLOG_EDITORIAL_BLOCK_IDS, PAGES_FORUM_WORKSPACE_BLOCK_IDS, PAGES_SHOP_CATALOG_BLOCK_IDS,
+    PagesSectionBlockAdmission,
     build_pages_admin_contribution_registry_with_sections, pages_admin_contribution_policy,
 };
 use fly_browser::BrowserIntentEnvelope;
@@ -47,6 +48,10 @@ pub fn pages_intent_uses_shop_catalog(envelope: &BrowserIntentEnvelope) -> bool 
 
 pub fn pages_intent_uses_blog_editorial(envelope: &BrowserIntentEnvelope) -> bool {
     matches!(browser_palette_block_id(envelope), Ok(Some(id)) if PAGES_BLOG_EDITORIAL_BLOCK_IDS.contains(&id))
+}
+
+pub fn pages_intent_uses_forum_workspace(envelope: &BrowserIntentEnvelope) -> bool {
+    matches!(browser_palette_block_id(envelope), Ok(Some(id)) if PAGES_FORUM_WORKSPACE_BLOCK_IDS.contains(&id))
 }
 
 pub async fn dispatch_pages_browser_intent(
@@ -176,6 +181,24 @@ mod tests {
             preflight_pages_intent(
                 envelope("insert_block", json!({ "block_id": "fly.hero" })),
                 CapabilityState::full(),
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn forum_workspace_requires_forum_admission() {
+        let intent = envelope(
+            "insert_block",
+            json!({ "block_id": PAGES_FORUM_WORKSPACE_BLOCK_IDS[0] }),
+        );
+        assert!(pages_intent_uses_forum_workspace(&intent));
+        assert!(preflight_pages_intent(intent.clone(), CapabilityState::full()).is_err());
+        assert!(
+            preflight_pages_intent_with_sections(
+                intent,
+                CapabilityState::full(),
+                PagesSectionBlockAdmission::from_enabled_modules(["pages", "forum"]),
             )
             .is_ok()
         );

@@ -3966,8 +3966,10 @@ workers, transports, and UI.
   desired request have distinct revisions and transactional events while
   preserving observed predecessor and historical claim evidence. Filtered
   absence or malformed identity cannot authorize replacement. Sequence
-  allocation uses history; stock node monitoring and physical process/traffic
-  proof remain separate open boundaries.
+  allocation uses history. Stock node monitoring rotates older observations
+  and refreshes exact Healthy/Active evidence without granting activation;
+  an unavailable monitor is retried then reported as failure. Physical
+  process/traffic proof and lease-loss external fencing remain open.
   The server's non-lifecycle artifact executor now consumes the read-only
   `SeaOrmArtifactNodeReadiness` gate before CAS/sandbox execution. It requires
   a configured stable node UUID and compares the selected installation, live
