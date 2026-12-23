@@ -3,7 +3,8 @@ use leptos::task::spawn_local;
 use rustok_ui_core::UiRouteContext;
 
 use crate::core::{
-    ComposerMode, ComposerState, ComposerSubmission, forum_query_uuid, forum_storefront_content_locale,
+    ComposerMode, ComposerState, ComposerSubmission, forum_query_uuid,
+    forum_storefront_content_locale,
 };
 use crate::i18n::t;
 use crate::model::ForumCategoryListItem;
@@ -62,14 +63,19 @@ pub fn ForumComposer(
     let inline_root = NodeRef::<leptos::html::Div>::new();
     let expanded = Memo::new(move |_| {
         composer.with(|state| {
-            state.is_open && !state.is_minimized && match &state.mode {
-                ComposerMode::Reply => inline_reply_target.is_some(),
-                ComposerMode::Topic => inline_topic_target.is_some(),
-            }
+            state.is_open
+                && !state.is_minimized
+                && match &state.mode {
+                    ComposerMode::Reply => inline_reply_target.is_some(),
+                    ComposerMode::Topic => inline_topic_target.is_some(),
+                }
         })
     });
     Effect::new(move |_| {
-        if inline && expanded.get() && let Some(root) = inline_root.get_untracked() {
+        if inline
+            && expanded.get()
+            && let Some(root) = inline_root.get_untracked()
+        {
             root.scroll_into_view();
             let _ = root.focus();
         }
@@ -81,8 +87,11 @@ pub fn ForumComposer(
             .unwrap_or_else(|| categories.clone())
     });
     let selected_category = Memo::new(move |_| {
-        composer.with(|state| state.category_id.clone())
-            .filter(|id| live_categories.with(|items| items.iter().any(|category| category.id == *id)))
+        composer
+            .with(|state| state.category_id.clone())
+            .filter(|id| {
+                live_categories.with(|items| items.iter().any(|category| category.id == *id))
+            })
             .unwrap_or_default()
     });
     let (active_tab, set_active_tab) = signal("write");

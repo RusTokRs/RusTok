@@ -145,7 +145,10 @@ pub fn validate_forum_layout(
 
 fn inspect_forum_workspace_slots(markup: &str) -> Inspection {
     let mut inspection = Inspection::default();
-    if !markup.to_ascii_lowercase().contains(FORUM_WORKSPACE_ATTRIBUTE) {
+    if !markup
+        .to_ascii_lowercase()
+        .contains(FORUM_WORKSPACE_ATTRIBUTE)
+    {
         return inspection;
     }
     let dom = parse_fragment(
@@ -359,9 +362,8 @@ mod tests {
 
     #[test]
     fn thread_slots_are_independent() {
-        let tags_only = discover_forum_workspace_slots(
-            r#"<div data-rustok-forum-workspace="tags-v1"></div>"#,
-        );
+        let tags_only =
+            discover_forum_workspace_slots(r#"<div data-rustok-forum-workspace="tags-v1"></div>"#);
         assert!(tags_only.tags && !tags_only.workspace && tags_only.any());
         let actions_only = discover_forum_workspace_slots(
             r#"<div data-rustok-forum-workspace="actions-v1"></div>"#,

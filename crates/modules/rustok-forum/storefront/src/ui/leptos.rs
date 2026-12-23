@@ -26,12 +26,11 @@ pub enum ForumViewMode {
     Categories,
 }
 use crate::core::{
-    FORUM_STOREFRONT_REPORT_REASON_CODES, FORUM_THREAD_REPLIES_ANCHOR,
-    ForumRelatedTopicRow, ForumStorefrontCategoryRailLabels, category_context, category_href,
-    forum_query_uuid, forum_related_topic_rows,
-    forum_storefront_category_card_class, forum_storefront_category_card_view_model,
-    forum_storefront_discussion_return_href, forum_storefront_feed_href,
-    forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
+    FORUM_STOREFRONT_REPORT_REASON_CODES, FORUM_THREAD_REPLIES_ANCHOR, ForumRelatedTopicRow,
+    ForumStorefrontCategoryRailLabels, category_context, category_href, forum_query_uuid,
+    forum_related_topic_rows, forum_storefront_category_card_class,
+    forum_storefront_category_card_view_model, forum_storefront_discussion_return_href,
+    forum_storefront_feed_href, forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
     forum_storefront_linked_reply_href, forum_storefront_quote_revision,
     forum_storefront_search_href, forum_storefront_search_query,
     forum_storefront_status_badge_class, forum_storefront_tag_href,
@@ -638,12 +637,7 @@ fn ForumShowcase(
         breadcrumb_items.extend(links.ancestors.iter().filter_map(|category| {
             let href = category_href(&category.effective_locale, &category.slug)?;
             let href = breadcrumb_search.with_value(|query| {
-                forum_storefront_feed_href(
-                    &href,
-                    breadcrumb_tag,
-                    query.as_deref(),
-                    breadcrumb_tab,
-                )
+                forum_storefront_feed_href(&href, breadcrumb_tag, query.as_deref(), breadcrumb_tab)
             });
             Some(ForumBreadcrumbItem {
                 label: category.name.clone(),
@@ -2615,7 +2609,11 @@ fn ForumTopicShare(href: String) -> impl IntoView {
         "forum.thread.shareFailed",
         "Could not copy the link",
     );
-    let permalink = t(locale.as_deref(), "forum.thread.permalink", "Open topic link");
+    let permalink = t(
+        locale.as_deref(),
+        "forum.thread.permalink",
+        "Open topic link",
+    );
     let (result, set_result) = signal(None::<bool>);
     let copy_href = href.clone();
     view! {
