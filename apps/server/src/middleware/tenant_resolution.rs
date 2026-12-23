@@ -873,7 +873,10 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let error = resolve_request(&request, &settings).unwrap_err();
-        assert!(matches!(error, TenantResolutionError::InvalidIdentifier { .. }));
+        assert!(matches!(
+            error,
+            TenantResolutionError::InvalidIdentifier { .. }
+        ));
         assert_eq!(error.status_code(), StatusCode::BAD_REQUEST);
     }
 

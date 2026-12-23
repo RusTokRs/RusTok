@@ -1101,9 +1101,7 @@ mod tests {
         let app = Router::new()
             .route(
                 registry_catalog_path(),
-                get(|| async {
-                    (StatusCode::FOUND, Json(catalog_paging_payload(&["alpha"])))
-                }),
+                get(|| async { (StatusCode::FOUND, Json(catalog_paging_payload(&["alpha"]))) }),
             )
             .route(
                 registry_catalog_module_path(),

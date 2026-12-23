@@ -94,7 +94,9 @@ pub async fn configure_product_catalog_deployment(ctx: &ServerRuntimeContext) ->
             #[cfg(feature = "mod-inventory")]
             let runtime = {
                 let identities = runtime.variant_identity_read_port().ok_or_else(|| {
-                    Error::Message("remote Product storefront stock needs selected SKU identities".to_owned())
+                    Error::Message(
+                        "remote Product storefront stock needs selected SKU identities".to_owned(),
+                    )
                 })?;
                 runtime.with_storefront_stock_hydrator(Arc::new(
                     storefront_stock::InventoryStorefrontHydrator::new(ctx.db_clone(), identities),
