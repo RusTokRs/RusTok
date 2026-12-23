@@ -13,9 +13,10 @@ const markers = {
   "composer-v1": "composer",
   "breadcrumbs-v1": "breadcrumbs",
   "actions-v1": "actions",
+  "new-topic-v1": "newTopic",
 } as const satisfies Record<string, keyof ForumWorkspaceTargets>;
 
-const listing = new Set<keyof ForumWorkspaceTargets>(["categories", "topics", "breadcrumbs"]);
+const listing = new Set<keyof ForumWorkspaceTargets>(["categories", "topics", "breadcrumbs", "newTopic"]);
 const thread = new Set<keyof ForumWorkspaceTargets>(["opening", "replies", "outline", "tags", "composer", "actions", "breadcrumbs"]);
 
 function ownedByBody(body: HTMLDivElement, slot: HTMLDivElement): boolean {

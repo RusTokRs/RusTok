@@ -13,6 +13,7 @@ export type ForumLayoutTargets = {
   composer?: HTMLDivElement;
   breadcrumbs?: HTMLDivElement;
   actions?: HTMLDivElement;
+  newTopic?: HTMLDivElement;
 };
 
 export const ForumLayoutSlots = createContext<ForumLayoutTargets>({});

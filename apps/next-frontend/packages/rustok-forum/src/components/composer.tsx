@@ -31,6 +31,7 @@ interface ComposerProps {
   onSubmitted?: (targetTopicId: string) => void;
   // undefined = existing floating drawer; null = placed slot with no writable topic.
   inlineReplyTopic?: { id: string; title: string } | null;
+  inlineNewTopic?: { categoryId: string | null } | null;
 }
 
 export function Composer({
@@ -40,10 +41,12 @@ export function Composer({
   categories = [],
   onSubmitted,
   inlineReplyTopic,
+  inlineNewTopic,
 }: ComposerProps) {
   const {
     state,
     openReply,
+    openNewTopic,
     close,
     minimize,
     expand,
@@ -62,7 +65,8 @@ export function Composer({
   const [activeTab, setActiveTab] = useState<'write' | 'preview'>('write');
   const [draftRestored, setDraftRestored] = useState(false);
   const submittingRef = useRef(false);
-  const inline = inlineReplyTopic !== undefined;
+  const inline = inlineReplyTopic !== undefined || inlineNewTopic !== undefined;
+  const embedded = state.mode === 'topic' ? inlineNewTopic !== undefined : inlineReplyTopic !== undefined;
   const inlineEditor = useRef<HTMLDivElement>(null);
   // An unassigned draft must show an unassigned category until the user makes
   // a choice; never post it to the first category just because it arrived first.
@@ -75,11 +79,11 @@ export function Composer({
 
   useEffect(() => { setDraftRestored(false); }, [state.isOpen, state.mode]);
   useEffect(() => {
-    if (inline && state.isOpen && !state.isMinimized) {
+    if (embedded && state.isOpen && !state.isMinimized) {
       inlineEditor.current?.scrollIntoView({ block: 'nearest' });
       inlineEditor.current?.focus({ preventScroll: true });
     }
-  }, [inline, state.isOpen, state.isMinimized, state.editorSession]);
+  }, [embedded, state.isOpen, state.isMinimized, state.editorSession]);
 
   const isEditingSession = captureEditorSession();
   function handleDocumentChange(document: RichTextDocument) {
@@ -130,6 +134,12 @@ export function Composer({
         )}
       </p>
     )}
+    {inlineNewTopic && (
+      <button type="button" onClick={() => openNewTopic({ categoryId: inlineNewTopic.categoryId })}
+        className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+        <FileEdit className="h-4 w-4" /> {forum('newTopic')}
+      </button>
+    )}
     {inlineReplyTopic && (
       <button type="button" onClick={() => openReply({ topicId: inlineReplyTopic.id, topicTitle: inlineReplyTopic.title })}
         className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
@@ -141,7 +151,7 @@ export function Composer({
   // Minimized drawer (Floating pill)
   if (state.isMinimized) {
     return (
-      <div className={`${inline ? "relative w-fit" : "fixed bottom-4 right-4 z-50"} flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2.5 shadow-xl transition-all hover:bg-muted/80`}>
+      <div className={`${embedded ? "relative w-fit" : "fixed bottom-4 right-4 z-50"} flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2.5 shadow-xl transition-all hover:bg-muted/80`}>
         <MessageSquare className="h-4 w-4 text-primary" />
         <button
           type="button"
@@ -268,8 +278,8 @@ export function Composer({
   }
 
   return (
-    <div ref={inlineEditor} tabIndex={inline ? -1 : undefined} className={inline ? "min-w-0 scroll-mt-24" : "fixed inset-x-0 bottom-0 z-50 flex justify-center p-2 sm:p-4 pointer-events-none"}>
-      <div className={`pointer-events-auto flex w-full flex-col overflow-hidden border border-border bg-card transition-all ${inline ? "rounded-2xl" : "max-h-[85vh] max-w-4xl rounded-t-2xl sm:rounded-2xl shadow-2xl"}`}>
+    <div ref={inlineEditor} tabIndex={embedded ? -1 : undefined} className={embedded ? "min-w-0 scroll-mt-24" : "fixed inset-x-0 bottom-0 z-50 flex justify-center p-2 sm:p-4 pointer-events-none"}>
+      <div className={`pointer-events-auto flex w-full flex-col overflow-hidden border border-border bg-card transition-all ${embedded ? "rounded-2xl" : "max-h-[85vh] max-w-4xl rounded-t-2xl sm:rounded-2xl shadow-2xl"}`}>
         {/* Header bar */}
         <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-3">
           <div className="flex items-center gap-2">

@@ -103,6 +103,10 @@ blocks. They retain the one route-owned thread, reply cursor, numbering and draf
 the reply composer is inline at its slot, otherwise it remains the floating drawer.
 Unplaced parts remain in the workspace. The breadcrumbs block works on all three
 Forum page types and carries the same authorized category hierarchy and feed filters.
+The new topic composer block places the single listing editor on the Forum home
+or category layout, with the admitted category preselected when available. A reply
+from a preview still uses the floating drawer, and layouts without a new topic
+marker retain the existing feed action.
 The topic actions block places the existing share/reply controls (and available native
 read-state/report controls) without changing their permission checks or duplicating the handler. In the native
 storefront, the admitted workspace tracks moved parts by their resource/viewer owner:

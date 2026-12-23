@@ -421,6 +421,7 @@ export function ForumSection({
       onSearchChange={setSearchQuery}
       onTabChange={setActiveTab}
       isAuthenticated={Boolean(token)}
+      hideNewTopic={Boolean(slots.newTopic)}
       hasMore={Boolean(topicsCursor)}
       onLoadMore={() => { if (topicsCursor) void loadTopics(topicsCursor); }}
       selectedTopicId={selectedTopicId}
@@ -435,6 +436,16 @@ export function ForumSection({
   const breadcrumbTrail = (
     <ForumBreadcrumbs label={forum('categories')} items={forumBreadcrumbTrail(indexHref, forum('forumIndex'),
       categories, selectedCategoryId, { tag: tagId, search: normalizedSearchQuery, tab: activeTab })} />
+  );
+  const listingComposer = (
+    <Composer
+      tenantId={tenantId ?? undefined}
+      tenantSlug={tenantSlug ?? undefined}
+      locale={locale}
+      categories={categories}
+      onSubmitted={handleSubmitted}
+      inlineNewTopic={slots.newTopic ? (token ? { categoryId: category?.id ?? null } : null) : undefined}
+    />
   );
   const feedGrid = slots.categories
     ? slots.topics ? 'grid gap-6' : 'grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]'
@@ -577,14 +588,8 @@ export function ForumSection({
             </div>
           )}
 
-          {/* Global Composer and Floating Tooltip */}
-          <Composer
-            tenantId={tenantId ?? undefined}
-            tenantSlug={tenantSlug ?? undefined}
-            locale={locale}
-            categories={categories}
-            onSubmitted={handleSubmitted}
-          />
+          {/* The same route-owned editor can place a new-topic form or float a preview reply. */}
+          {slots.newTopic ? createPortal(<div lang={locale}>{listingComposer}</div>, slots.newTopic) : listingComposer}
           <QuoteTooltip key={JSON.stringify([detailKey, locale])} tenantId={tenantId ?? undefined} tenantSlug={tenantSlug ?? undefined}
             replyTopic={selectedTopic && canReplyToTopic(selectedTopic)
               ? { id: selectedTopic.id, title: selectedTopic.title } : null} />

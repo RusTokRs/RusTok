@@ -325,6 +325,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                                 composer: plan.composer,
                                 breadcrumbs: plan.breadcrumbs,
                                 actions: plan.actions,
+                                new_topic: plan.new_topic,
                             });
                             page_render()
                         });
