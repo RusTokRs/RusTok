@@ -77,6 +77,7 @@ members = [
     "crates/modules/rustok-profiles/cli",
     "crates/modules/rustok-profiles/ports",
     "crates/modules/rustok-auth/cli",
+    "crates/modules/rustok-auth/ports",
     "crates/modules/rustok-rbac/cli",
     "crates/modules/rustok-rbac/ports",
     "crates/modules/rustok-social-graph/cli",
@@ -472,6 +473,7 @@ rustok-translation = { path = "crates/modules/rustok-translation" }
 rustok-seo-storefront = { path = "crates/modules/rustok-seo/storefront" }
 rustok-seo-panel = { path = "crates/modules/rustok-seo/panel" }
 rustok-auth = { path = "crates/modules/rustok-auth" }
+rustok-auth-ports = { path = "crates/modules/rustok-auth/ports" }
 rustok-api = { path = "crates/libs/rustok-api", default-features = false }
 rustok-manifest = { path = "crates/libs/rustok-manifest", default-features = false }
 rustok-runtime = { path = "crates/libs/rustok-runtime" }

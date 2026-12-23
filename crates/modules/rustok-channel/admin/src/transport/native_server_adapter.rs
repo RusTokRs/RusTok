@@ -2,18 +2,17 @@ use leptos::prelude::*;
 
 #[cfg(feature = "ssr")]
 use crate::model::{
-    AvailableModuleItem, AvailableOauthAppItem, ChannelAdminOption, ChannelAdminPage,
-    ChannelDetail, ChannelResolutionActionRecord, ChannelResolutionPolicySetDetail,
+    AvailableOauthAppItem, ChannelAdminOption, ChannelAdminPage, ChannelDetail,
+    ChannelModuleBindingRecord, ChannelResolutionActionRecord, ChannelResolutionPolicySetDetail,
     ChannelResolutionPredicateRecord, ChannelResolutionRuleDefinitionRecord,
     ResolvedChannelContext,
 };
 use crate::model::{
-    BindChannelModulePayload, BindChannelOauthAppPayload, ChannelAdminBootstrap,
-    ChannelAdminBootstrapRequest, ChannelModuleBindingRecord, ChannelOauthAppRecord, ChannelRecord,
-    ChannelResolutionPolicySetRecord, ChannelResolutionRuleRecord, ChannelTargetRecord,
-    CreateChannelPayload, CreateChannelTargetPayload, CreateResolutionPolicySetPayload,
-    CreateResolutionRulePayload, ReorderResolutionRulesPayload, UpdateChannelPayload,
-    UpdateResolutionRulePayload,
+    BindChannelOauthAppPayload, ChannelAdminBootstrap, ChannelAdminBootstrapRequest,
+    ChannelOauthAppRecord, ChannelRecord, ChannelResolutionPolicySetRecord,
+    ChannelResolutionRuleRecord, ChannelTargetRecord, CreateChannelPayload,
+    CreateChannelTargetPayload, CreateResolutionPolicySetPayload, CreateResolutionRulePayload,
+    ReorderResolutionRulesPayload, UpdateChannelPayload, UpdateResolutionRulePayload,
 };
 
 #[cfg(feature = "ssr")]
@@ -35,16 +34,6 @@ fn map_target_edit_state(row: crate::model::TargetEditState) -> rustok_channel::
         is_primary: row.is_primary,
         settings: row.settings,
     }
-}
-
-#[cfg(feature = "ssr")]
-fn map_module_binding_expectation(
-    expected: crate::model::BindingExpectation<crate::model::ModuleBindingState>,
-) -> rustok_channel::BindingExpectation<rustok_channel::ModuleBindingState> {
-    map_binding_expectation(expected, |value| rustok_channel::ModuleBindingState {
-        is_enabled: value.is_enabled,
-        settings: value.settings,
-    })
 }
 
 #[cfg(feature = "ssr")]
@@ -165,104 +154,6 @@ async fn ensure_policy_set_belongs_to_tenant(
         .await
         .map_err(map_owner_error)?;
     Ok(map_policy_set_record(policy_set))
-}
-
-#[cfg(feature = "ssr")]
-async fn ensure_oauth_app_belongs_to_tenant(
-    db: &sea_orm::DatabaseConnection,
-    tenant_id: uuid::Uuid,
-    oauth_app_id: uuid::Uuid,
-) -> Result<(), ServerFnError> {
-    use sea_orm::{ConnectionTrait, DbBackend, Statement};
-
-    let backend = db.get_database_backend();
-    let stmt = match backend {
-        DbBackend::Postgres => Statement::from_sql_and_values(
-            backend,
-            r#"
-            SELECT id
-            FROM oauth_apps
-            WHERE tenant_id = $1
-              AND id = $2
-              AND is_active = TRUE
-              AND revoked_at IS NULL
-            LIMIT 1
-            "#,
-            vec![tenant_id.into(), oauth_app_id.into()],
-        ),
-        DbBackend::MySql => Statement::from_sql_and_values(
-            backend,
-            r#"
-            SELECT id
-            FROM oauth_apps
-            WHERE tenant_id = ?
-              AND id = ?
-              AND is_active = TRUE
-              AND revoked_at IS NULL
-            LIMIT 1
-            "#,
-            vec![tenant_id.into(), oauth_app_id.into()],
-        ),
-        DbBackend::Sqlite => Statement::from_sql_and_values(
-            backend,
-            r#"
-            SELECT id
-            FROM oauth_apps
-            WHERE tenant_id = ?1
-              AND id = ?2
-              AND is_active = 1
-              AND revoked_at IS NULL
-            LIMIT 1
-            "#,
-            vec![tenant_id.into(), oauth_app_id.into()],
-        ),
-        _ => return Err(ServerFnError::new("unsupported database backend")),
-    };
-    let exists = db
-        .query_one_raw(stmt)
-        .await
-        .map_err(map_storage_error)?
-        .is_some();
-    if !exists {
-        return Err(ServerFnError::new(
-            "OAuth app does not belong to the current tenant",
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(feature = "ssr")]
-fn select_oauth_app_display_name(
-    translations: &[(String, String)],
-    requested_locale: Option<&str>,
-    tenant_default_locale: Option<&str>,
-    fallback_slug: &str,
-) -> String {
-    use rustok_api::locale::{
-        PLATFORM_FALLBACK_LOCALE, UNKNOWN_PROVENANCE_LOCALE, resolve_by_locale_with_fallback,
-    };
-    use rustok_api::normalize_locale_tag;
-
-    let non_und = translations
-        .iter()
-        .filter(|(locale, _)| {
-            normalize_locale_tag(locale).as_deref() != Some(UNKNOWN_PROVENANCE_LOCALE)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    if non_und.is_empty() {
-        return fallback_slug.to_string();
-    }
-
-    let primary = requested_locale
-        .or(tenant_default_locale)
-        .unwrap_or(PLATFORM_FALLBACK_LOCALE);
-    resolve_by_locale_with_fallback(&non_und, primary, tenant_default_locale, |(locale, _)| {
-        locale.as_str()
-    })
-    .item
-    .map(|(_, name)| name.clone())
-    .unwrap_or_else(|| fallback_slug.to_string())
 }
 
 #[cfg(feature = "ssr")]
@@ -523,16 +414,11 @@ pub(super) async fn channel_bootstrap_native(
     {
         use leptos::prelude::expect_context;
         use rustok_api::HostRuntimeContext;
-        use rustok_api::{
-            AuthContext, OptionalChannel, RequestContext, TenantContext, normalize_locale_tag,
-        };
+        use rustok_api::{AuthContext, OptionalChannel, RequestContext, TenantContext};
         use rustok_channel::ChannelService;
-        use rustok_core::ModuleRegistry;
-        use sea_orm::{ConnectionTrait, DbBackend, QueryResult, Statement};
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let db = runtime_ctx.db_clone();
-        let registry = expect_context::<ModuleRegistry>();
         let auth = leptos_axum::extract::<AuthContext>()
             .await
             .map_err(ServerFnError::new)?;
@@ -574,181 +460,29 @@ pub(super) async fn channel_bootstrap_native(
             .await
             .map_err(map_owner_error)?;
 
-        let mut available_modules = registry
-            .list()
-            .into_iter()
-            .map(|module| AvailableModuleItem {
-                slug: module.slug().to_string(),
-                name: module.name().to_string(),
-                kind: if registry.is_core(module.slug()) {
-                    "core".to_string()
-                } else {
-                    "optional".to_string()
-                },
-            })
-            .collect::<Vec<_>>();
-        available_modules.sort_by(|left, right| left.slug.cmp(&right.slug));
-
-        let requested_locale = normalize_locale_tag(&request_context.locale)
-            .filter(|locale| locale != rustok_api::UNKNOWN_PROVENANCE_LOCALE);
-        let tenant_default_locale = normalize_locale_tag(
-            site_locales
-                .as_ref()
-                .map_or(tenant.default_locale.as_str(), |policy| {
-                    policy.default_locale()
-                }),
+        let oauth_apps = rustok_auth_ports::embedded::read_active_oauth_application_options(
+            &db,
+            tenant.id,
+            Some(request_context.locale.as_str()),
+            Some(
+                site_locales
+                    .as_ref()
+                    .map_or(tenant.default_locale.as_str(), |policy| {
+                        policy.default_locale()
+                    }),
+            ),
         )
-        .filter(|locale| locale != rustok_api::UNKNOWN_PROVENANCE_LOCALE);
-        let backend = db.get_database_backend();
-        let apps_stmt = match backend {
-            DbBackend::Postgres => Statement::from_sql_and_values(
-                backend,
-                r#"
-                SELECT oa.id, oa.slug, oa.app_type, oa.is_active
-                FROM oauth_apps oa
-                WHERE oa.tenant_id = $1
-                  AND oa.is_active = TRUE
-                  AND oa.revoked_at IS NULL
-                ORDER BY oa.slug ASC
-                "#,
-                vec![tenant.id.into()],
-            ),
-            DbBackend::MySql => Statement::from_sql_and_values(
-                backend,
-                r#"
-                SELECT oa.id, oa.slug, oa.app_type, oa.is_active
-                FROM oauth_apps oa
-                WHERE oa.tenant_id = ?
-                  AND oa.is_active = TRUE
-                  AND oa.revoked_at IS NULL
-                ORDER BY oa.slug ASC
-                "#,
-                vec![tenant.id.into()],
-            ),
-            DbBackend::Sqlite => Statement::from_sql_and_values(
-                backend,
-                r#"
-                SELECT oa.id, oa.slug, oa.app_type, oa.is_active
-                FROM oauth_apps oa
-                WHERE oa.tenant_id = ?1
-                  AND oa.is_active = 1
-                  AND oa.revoked_at IS NULL
-                ORDER BY oa.slug ASC
-                "#,
-                vec![tenant.id.into()],
-            ),
-            _ => return Err(ServerFnError::new("unsupported database backend")),
-        };
-        let oauth_rows = db
-            .query_all_raw(apps_stmt)
-            .await
-            .map_err(map_storage_error)?;
-        let mut translations_by_app: std::collections::HashMap<uuid::Uuid, Vec<(String, String)>> =
-            std::collections::HashMap::new();
-        if !oauth_rows.is_empty() {
-            let translations_stmt = match backend {
-                DbBackend::Postgres => Statement::from_sql_and_values(
-                    backend,
-                    r#"
-                    SELECT oat.app_id, oat.locale, oat.name
-                    FROM oauth_app_translations oat
-                    INNER JOIN oauth_apps oa
-                      ON oa.id = oat.app_id
-                     AND oa.tenant_id = oat.tenant_id
-                    WHERE oa.tenant_id = $1
-                      AND oa.is_active = TRUE
-                      AND oa.revoked_at IS NULL
-                    ORDER BY oat.locale ASC
-                    "#,
-                    vec![tenant.id.into()],
-                ),
-                DbBackend::MySql => Statement::from_sql_and_values(
-                    backend,
-                    r#"
-                    SELECT oat.app_id, oat.locale, oat.name
-                    FROM oauth_app_translations oat
-                    INNER JOIN oauth_apps oa
-                      ON oa.id = oat.app_id
-                     AND oa.tenant_id = oat.tenant_id
-                    WHERE oa.tenant_id = ?
-                      AND oa.is_active = TRUE
-                      AND oa.revoked_at IS NULL
-                    ORDER BY oat.locale ASC
-                    "#,
-                    vec![tenant.id.into()],
-                ),
-                DbBackend::Sqlite => Statement::from_sql_and_values(
-                    backend,
-                    r#"
-                    SELECT oat.app_id, oat.locale, oat.name
-                    FROM oauth_app_translations oat
-                    INNER JOIN oauth_apps oa
-                      ON oa.id = oat.app_id
-                     AND oa.tenant_id = oat.tenant_id
-                    WHERE oa.tenant_id = ?1
-                      AND oa.is_active = 1
-                      AND oa.revoked_at IS NULL
-                    ORDER BY oat.locale ASC
-                    "#,
-                    vec![tenant.id.into()],
-                ),
-                _ => return Err(ServerFnError::new("unsupported database backend")),
-            };
-            let translation_rows = db
-                .query_all_raw(translations_stmt)
-                .await
-                .map_err(map_storage_error)?;
-            for row in translation_rows {
-                let app_id = row
-                    .try_get::<uuid::Uuid>("", "app_id")
-                    .map_err(map_storage_error)?;
-                let locale = row
-                    .try_get::<String>("", "locale")
-                    .map_err(map_storage_error)?;
-                let name = row
-                    .try_get::<String>("", "name")
-                    .map_err(map_storage_error)?;
-                translations_by_app
-                    .entry(app_id)
-                    .or_default()
-                    .push((locale, name));
-            }
-        }
-
-        let oauth_apps = oauth_rows
-            .into_iter()
-            .map(
-                |row: QueryResult| -> Result<AvailableOauthAppItem, ServerFnError> {
-                    let app_id = row
-                        .try_get::<uuid::Uuid>("", "id")
-                        .map_err(map_storage_error)?;
-                    let slug = row
-                        .try_get::<String>("", "slug")
-                        .map_err(map_storage_error)?;
-                    let translations = translations_by_app
-                        .get(&app_id)
-                        .map(Vec::as_slice)
-                        .unwrap_or(&[]);
-                    let name = select_oauth_app_display_name(
-                        translations,
-                        requested_locale.as_deref(),
-                        tenant_default_locale.as_deref(),
-                        &slug,
-                    );
-                    Ok(AvailableOauthAppItem {
-                        id: app_id.to_string(),
-                        name,
-                        slug,
-                        app_type: row
-                            .try_get::<String>("", "app_type")
-                            .map_err(map_storage_error)?,
-                        is_active: row
-                            .try_get::<bool>("", "is_active")
-                            .map_err(map_storage_error)?,
-                    })
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?;
+        .await
+        .map_err(map_storage_error)?
+        .into_iter()
+        .map(|app| AvailableOauthAppItem {
+            id: app.id.to_string(),
+            name: app.name,
+            slug: app.slug,
+            app_type: app.app_type,
+            is_active: app.is_active,
+        })
+        .collect();
 
         Ok(ChannelAdminBootstrap {
             current_channel: current_channel.map(map_current_channel),
@@ -784,7 +518,7 @@ pub(super) async fn channel_bootstrap_native(
                 channels: catalog.legacy_names.channels,
                 policy_sets: catalog.legacy_names.policy_sets,
             },
-            available_modules,
+            available_modules: Vec::new(),
             oauth_apps,
         })
     }
@@ -1135,57 +869,6 @@ pub(super) async fn channel_update_target_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "channel/bind-module")]
-pub(super) async fn channel_bind_module_native(
-    channel_id: String,
-    payload: BindChannelModulePayload,
-) -> Result<ChannelModuleBindingRecord, ServerFnError> {
-    #[cfg(feature = "ssr")]
-    {
-        use leptos::prelude::expect_context;
-        use rustok_api::HostRuntimeContext;
-        use rustok_api::{AuthContext, TenantContext};
-        use rustok_channel::{BindChannelModuleInput, ChannelService};
-
-        let runtime_ctx = expect_context::<HostRuntimeContext>();
-        let db = runtime_ctx.db_clone();
-        let auth = leptos_axum::extract::<AuthContext>()
-            .await
-            .map_err(ServerFnError::new)?;
-        let tenant = leptos_axum::extract::<TenantContext>()
-            .await
-            .map_err(ServerFnError::new)?;
-
-        ensure_manage_permission(&auth, tenant.id)?;
-
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
-        let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
-        ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
-        let binding = service
-            .bind_module_for_tenant_checked(
-                tenant.id,
-                channel_uuid,
-                BindChannelModuleInput {
-                    module_slug: payload.module_slug,
-                    is_enabled: payload.is_enabled,
-                    settings: payload.settings,
-                },
-                payload.expected.map(map_module_binding_expectation),
-            )
-            .await
-            .map_err(map_owner_error)?;
-
-        Ok(map_module_binding_record(binding))
-    }
-    #[cfg(not(feature = "ssr"))]
-    {
-        let _ = (channel_id, payload);
-        Err(ServerFnError::new(
-            "channel/bind-module requires the `ssr` feature",
-        ))
-    }
-}
-
 #[server(prefix = "/api/fn", endpoint = "channel/bind-oauth-app")]
 pub(super) async fn channel_bind_oauth_app_native(
     channel_id: String,
@@ -1283,55 +966,6 @@ pub(super) async fn channel_delete_target_native(
         let _ = (channel_id, target_id, expected);
         Err(ServerFnError::new(
             "channel/delete-target requires the `ssr` feature",
-        ))
-    }
-}
-
-#[server(prefix = "/api/fn", endpoint = "channel/delete-module-binding")]
-pub(super) async fn channel_delete_module_binding_native(
-    channel_id: String,
-    binding_id: String,
-    expected: crate::model::BindingExpectation<crate::model::ModuleBindingState>,
-) -> Result<ChannelModuleBindingRecord, ServerFnError> {
-    #[cfg(feature = "ssr")]
-    {
-        use leptos::prelude::expect_context;
-        use rustok_api::HostRuntimeContext;
-        use rustok_api::{AuthContext, TenantContext};
-        use rustok_channel::ChannelService;
-
-        let runtime_ctx = expect_context::<HostRuntimeContext>();
-        let db = runtime_ctx.db_clone();
-        let auth = leptos_axum::extract::<AuthContext>()
-            .await
-            .map_err(ServerFnError::new)?;
-        let tenant = leptos_axum::extract::<TenantContext>()
-            .await
-            .map_err(ServerFnError::new)?;
-
-        ensure_manage_permission(&auth, tenant.id)?;
-
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
-        let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
-        let binding_uuid = parse_uuid(&binding_id, "binding_id")?;
-        ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
-        let binding = service
-            .remove_module_binding_for_tenant_checked(
-                tenant.id,
-                channel_uuid,
-                binding_uuid,
-                Some(map_module_binding_expectation(expected)),
-            )
-            .await
-            .map_err(map_owner_error)?;
-
-        Ok(map_module_binding_record(binding))
-    }
-    #[cfg(not(feature = "ssr"))]
-    {
-        let _ = (channel_id, binding_id, expected);
-        Err(ServerFnError::new(
-            "channel/delete-module-binding requires the `ssr` feature",
         ))
     }
 }
@@ -1583,12 +1217,6 @@ pub(super) async fn channel_create_resolution_rule_native(
 
         let (priority, is_active, definition) =
             build_native_rule_definition_payload(payload, action_channel_id)?;
-        for predicate in &definition.predicates {
-            if let rustok_channel::ResolutionPredicate::OAuthAppEquals(oauth_app_id) = predicate {
-                ensure_oauth_app_belongs_to_tenant(&db, tenant.id, *oauth_app_id).await?;
-            }
-        }
-
         let rule = service
             .create_resolution_rule_for_tenant(
                 tenant.id,
@@ -1663,14 +1291,6 @@ pub(super) async fn channel_update_resolution_rule_native(
         if let Some(edit) = &action_channel_id {
             ensure_channel_belongs_to_tenant(&service, tenant.id, edit.value).await?;
         }
-        if let Some(edit) = &payload.oauth_app_id {
-            let trimmed = edit.value.trim();
-            if !trimmed.is_empty() {
-                let oauth_app_uuid = parse_uuid(trimmed, "oauth_app_id")?;
-                ensure_oauth_app_belongs_to_tenant(&db, tenant.id, oauth_app_uuid).await?;
-            }
-        }
-
         let rule = service
             .update_resolution_rule_for_tenant(
                 tenant.id,
@@ -1879,7 +1499,7 @@ fn build_native_rule_definition_payload(
 
 #[cfg(all(test, feature = "ssr"))]
 mod tests {
-    use super::{build_native_rule_definition_payload, select_oauth_app_display_name};
+    use super::build_native_rule_definition_payload;
     use crate::model::CreateResolutionRulePayload;
     use rustok_channel::{ResolutionPredicate, TargetSurface};
     use uuid::Uuid;
@@ -1914,37 +1534,6 @@ mod tests {
             error
                 .to_string()
                 .contains("The name or its editing language changed")
-        );
-    }
-
-    #[test]
-    fn select_oauth_app_display_name_prefers_requested_default_and_slug_without_und() {
-        let translations = vec![
-            ("en".to_string(), "Storefront App".to_string()),
-            ("ru".to_string(), "Витрина".to_string()),
-            ("und".to_string(), "Legacy".to_string()),
-        ];
-
-        assert_eq!(
-            select_oauth_app_display_name(&translations, Some("ru"), Some("en"), "storefront"),
-            "Витрина"
-        );
-        assert_eq!(
-            select_oauth_app_display_name(&translations, Some("de"), Some("en"), "storefront"),
-            "Storefront App"
-        );
-        assert_eq!(
-            select_oauth_app_display_name(
-                &[("und".to_string(), "Legacy".to_string())],
-                None,
-                None,
-                "storefront"
-            ),
-            "storefront"
-        );
-        assert_eq!(
-            select_oauth_app_display_name(&[], Some("en"), Some("en"), "storefront"),
-            "storefront"
         );
     }
 

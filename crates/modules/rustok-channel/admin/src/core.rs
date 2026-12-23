@@ -307,31 +307,6 @@ pub(crate) fn binding_form_options(
         .collect()
 }
 
-pub(crate) fn module_binding_expectation(
-    editing: Option<&str>,
-    bindings: &[crate::model::ChannelModuleBindingRecord],
-) -> Option<crate::model::BindingExpectation<crate::model::ModuleBindingState>> {
-    use crate::model::BindingExpectation;
-    let Some(key) = editing else {
-        return Some(BindingExpectation::Missing);
-    };
-    let row = bindings.iter().find(|row| row.module_slug == key)?;
-    module_binding_edit_state(row)
-}
-
-pub(crate) fn module_binding_edit_state(
-    row: &crate::model::ChannelModuleBindingRecord,
-) -> Option<crate::model::BindingExpectation<crate::model::ModuleBindingState>> {
-    use crate::model::{BindingExpectation, ModuleBindingState};
-    Some(BindingExpectation::Existing {
-        id: uuid::Uuid::parse_str(&row.id).ok()?,
-        value: ModuleBindingState {
-            is_enabled: row.is_enabled,
-            settings: row.settings.clone(),
-        },
-    })
-}
-
 pub(crate) fn oauth_binding_expectation(
     editing: Option<&str>,
     bindings: &[crate::model::ChannelOauthAppRecord],
@@ -649,10 +624,6 @@ impl ChannelAdminSection {
         matches!(self, Self::Channels | Self::Targets)
     }
 
-    pub(crate) fn shows_modules(self) -> bool {
-        matches!(self, Self::Channels)
-    }
-
     pub(crate) fn shows_oauth_apps(self) -> bool {
         matches!(self, Self::Channels | Self::Apps)
     }
@@ -792,16 +763,13 @@ mod tests {
     fn each_workspace_renders_exactly_its_own_card_sections() {
         // Landing renders everything; a focused workspace hides what it does not own.
         assert!(ChannelAdminSection::Channels.shows_targets());
-        assert!(ChannelAdminSection::Channels.shows_modules());
         assert!(ChannelAdminSection::Channels.shows_oauth_apps());
 
         assert!(ChannelAdminSection::Targets.shows_targets());
-        assert!(!ChannelAdminSection::Targets.shows_modules());
         assert!(!ChannelAdminSection::Targets.shows_oauth_apps());
 
         assert!(ChannelAdminSection::Apps.shows_oauth_apps());
         assert!(!ChannelAdminSection::Apps.shows_targets());
-        assert!(!ChannelAdminSection::Apps.shows_modules());
     }
 
     fn bootstrap_with_channel(id: &str) -> ChannelAdminBootstrap {

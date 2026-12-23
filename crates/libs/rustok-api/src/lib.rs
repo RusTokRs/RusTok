@@ -64,6 +64,8 @@ pub mod richtext;
 pub mod runtime;
 #[cfg(feature = "runtime")]
 pub mod search_publication;
+#[cfg(feature = "runtime")]
+pub mod storage_namespace;
 pub mod tenant_rbac;
 pub mod write_path_feedback;
 

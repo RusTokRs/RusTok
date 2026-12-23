@@ -228,13 +228,14 @@ function assertChannelServerBoundary() {
     );
   }
 
+  assertNotContains(controller, "ModuleRegistry", "Channel bootstrap must not enumerate installed modules");
   for (const marker of [
     "ChannelBootstrapResponse::<",
     "crate::context::ChannelContext",
     "create_resolution_policy_set_input(tenant.id, input)",
     "create_resolution_rule_input(input)",
     "update_resolution_rule_input(input)",
-    "AvailableChannelModuleItem",
+    "available_modules: Vec::new()",
     "AvailableChannelOauthAppItem",
   ]) {
     assertContains(controller, marker, `${controllerPath}: controller must consume owner channel contract ${marker}`);

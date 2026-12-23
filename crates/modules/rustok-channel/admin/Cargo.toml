@@ -24,6 +24,7 @@ ssr = [
   "rustok-auth-ui/ssr",
   "dep:leptos_axum",
   "dep:rustok-channel",
+  "dep:rustok-auth-ports",
   "dep:rustok-core",
   "dep:sea-orm",
   "rustok-api/server",
@@ -35,6 +36,7 @@ rustok-ui-leptos.workspace = true
 leptos.workspace = true
 leptos_axum = { workspace = true, optional = true }
 rustok-auth-ui.workspace = true
+rustok-auth-ports = { workspace = true, optional = true, features = ["embedded-reference"] }
 leptos_router.workspace = true
 rustok-api = { workspace = true, default-features = false }
 

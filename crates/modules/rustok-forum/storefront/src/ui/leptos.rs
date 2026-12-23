@@ -11,7 +11,7 @@ use rustok_ui_leptos::{Button, ButtonVariant, Size, TableOfContents, TocItem};
 
 use super::category_media::{ForumCategoryCover, ForumCategoryImage, ForumTopicCoverBanner};
 use super::category_overview::CategoryOverview;
-use super::composer::{ComposerSignal, ForumComposer};
+use super::composer::{ComposerSignal, ForumComposer, ForumNewTopicTarget};
 use super::member_card::{ForumAuthorBadge, member_card_context};
 use super::timeline::{TimelineScroller, thread_reading_position};
 use super::topic_cover::TopicCoverEditor;
@@ -102,6 +102,7 @@ pub struct ForumBlockLayout {
     pub composer: bool,
     pub breadcrumbs: bool,
     pub actions: bool,
+    pub new_topic: bool,
 }
 
 #[component]
@@ -147,6 +148,7 @@ fn ScopedForumView(
     if full_topic {
         block_layout.categories = false;
         block_layout.topics = false;
+        block_layout.new_topic = false;
     } else {
         block_layout.opening = false;
         block_layout.replies = false;
@@ -184,6 +186,8 @@ fn ScopedForumView(
     let composer_signal: ComposerSignal = RwSignal::new(ComposerState::default());
     provide_context(composer_signal);
     let (inline_reply_target, set_inline_reply_target) = signal(None::<(String, String)>);
+    let (inline_topic_page, set_inline_topic_page) =
+        signal(None::<(ForumResourceKey, ForumNewTopicTarget)>);
     let (breadcrumb_trail, set_breadcrumb_trail) = signal(None::<ForumBreadcrumbTrail>);
     let (topic_actions, set_topic_actions) = signal(None::<ForumTopicActionTarget>);
     let topic_actions = Memo::new(move |_| topic_actions.get());
@@ -225,6 +229,16 @@ fn ScopedForumView(
         selection,
     );
     let resource_key = Memo::new(move |_| source());
+    // Stable editor roots may outlive a requested page; do not use an old
+    // category list for a new draft while the current page is loading.
+    let inline_topic_target = Memo::new(move |_| {
+        let current = resource_key.get();
+        inline_topic_page.with(|page| {
+            page.as_ref()
+                .filter(|(key, _)| key == &current)
+                .map(|(_, target)| target.clone())
+        })
+    });
     let reset_index_href = route_context.module_route_base("forum");
     let route_has_search_filters = read_route_query_value(&route_context, "search").is_some()
         || read_route_query_value(&route_context, "tab").is_some();
@@ -348,6 +362,14 @@ fn ScopedForumView(
                                         return ().into_any();
                                     }
                                     set_read_state_available.set(scope.can_write() && data.read_state_available);
+                                    if block_layout.new_topic {
+                                        set_inline_topic_page.set(
+                                            ForumNewTopicTarget::from_listing(
+                                                page_key.0.as_deref(),
+                                                &data.categories.items,
+                                            ).map(|target| (page_key.clone(), target))
+                                        );
+                                    }
                                     if block_layout.actions {
                                         set_topic_actions.set(data.selected_topic.as_ref().map(|topic| {
                                             ForumTopicActionTarget::new(topic, scope.can_write() && data.read_state_available, true)
@@ -376,6 +398,9 @@ fn ScopedForumView(
                                     }.into_any()
                                 },
                                 Err(err) => {
+                                    if block_layout.new_topic {
+                                        set_inline_topic_page.set(None);
+                                    }
                                     if block_layout.actions {
                                         set_topic_actions.set(None);
                                     }
@@ -408,6 +433,11 @@ fn ScopedForumView(
                         {move || topic_actions.get().map(|target| view! {
                             <ForumTopicActions target mutation_busy on_mark_topic_read />
                         })}
+                    </div>
+                })}
+                {block_layout.new_topic.then(|| view! {
+                    <div data-rustok-forum-part-source="new-topic-v1" class="min-w-0" lang=route_context.locale.clone() dir="auto">
+                        <ForumComposer inline_topic_target on_submitted=on_post_submitted />
                     </div>
                 })}
                 {block_layout.composer.then(|| view! {
@@ -1054,6 +1084,7 @@ fn ForumShowcase(
                             {(!full_topic).then(|| view! {
                             <div class="min-w-0" lang=overview_locale.get_value() dir="auto" data-rustok-forum-part-source=block_layout.topics.then_some("topics-v1")>
                             <ForumTopicFeed
+                                hide_new_topic=block_layout.new_topic
                                 topics=topics_page
                                 selection
                                 applied_selection=topic_selection.clone()
@@ -1099,7 +1130,7 @@ fn ForumShowcase(
             }}
         </div>
 
-        {(!block_layout.composer).then(|| view! {
+        {(!block_layout.composer && !block_layout.new_topic).then(|| view! {
             <ForumComposer
                 categories=composer_categories
                 on_submitted=on_post_submitted

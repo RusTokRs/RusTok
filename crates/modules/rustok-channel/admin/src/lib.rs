@@ -1,7 +1,7 @@
 //! # RusToK Channel Admin
 //!
 //! Leptos admin UI package for the `rustok-channel` module.
-//! Provides channel administration, routing target management, and module bindings.
+//! Provides channel administration, routing targets and OAuth application connections.
 
 pub mod core;
 mod i18n;

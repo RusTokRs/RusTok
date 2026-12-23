@@ -17,6 +17,7 @@ pub struct ForumWorkspacePlan {
     pub composer: bool,
     pub breadcrumbs: bool,
     pub actions: bool,
+    pub new_topic: bool,
 }
 
 impl ForumWorkspacePlan {
@@ -31,6 +32,7 @@ impl ForumWorkspacePlan {
             || self.composer
             || self.breadcrumbs
             || self.actions
+            || self.new_topic
     }
 }
 
@@ -47,6 +49,7 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Composer => self.composer,
             ForumWorkspaceSlot::Breadcrumbs => self.breadcrumbs,
             ForumWorkspaceSlot::Actions => self.actions,
+            ForumWorkspaceSlot::NewTopic => self.new_topic,
         }
     }
 
@@ -62,6 +65,7 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Composer => self.composer = true,
             ForumWorkspaceSlot::Breadcrumbs => self.breadcrumbs = true,
             ForumWorkspaceSlot::Actions => self.actions = true,
+            ForumWorkspaceSlot::NewTopic => self.new_topic = true,
         }
     }
 }
@@ -207,6 +211,7 @@ mod tests {
             (Slot::Composer, false, true),
             (Slot::Breadcrumbs, true, true),
             (Slot::Actions, false, true),
+            (Slot::NewTopic, true, false),
         ];
         // Explicit matrix, not derived from placement(), so a changed rule
         // must be deliberately reflected in the independent contract.
@@ -230,6 +235,7 @@ mod tests {
                 plan.composer,
                 plan.breadcrumbs,
                 plan.actions,
+                plan.new_topic,
             ];
             assert_eq!(bits.iter().filter(|&&set| set).count(), 1, "{name}");
             assert!(bits[index], "{name}");

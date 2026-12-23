@@ -67,3 +67,14 @@ Leptos admin UI package for the `rustok-channel` module.
 
 - See [CRATE_API.md](CRATE_API.md) for full contract specification.
 - See [platform docs](../../../../docs/index.md).
+
+### Module availability retirement
+
+Channel administration connects frontend targets and OAuth applications.
+Module activation belongs to Module Manager; tenant-local admission belongs
+to Tenant. This admin no longer creates, edits or removes module bindings.
+The old REST mutation routes answer 410; old native mutation routes are
+unregistered. The legacy bootstrap field for available modules is an empty
+list for wire compatibility. Existing persisted bindings remain read-only and
+their denials continue to be enforced until the coordinated storage and
+consumer migration; no existing denial is implicitly lifted by this UI change.

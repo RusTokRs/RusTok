@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { revealScrollportItem, tocScrollDelta } from '../../../../src/shared/ui/table-of-contents-scroll.ts';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
-import { forumBreadcrumbTrail, forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { forumBreadcrumbTrail, forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumNewTopicTarget, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadActiveAnchor, forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
 
@@ -27,6 +27,18 @@ test('category context uses only visible ancestors and direct children', () => {
   assert.deepEqual(forumCategoryContext(tree, 'leaf').ancestors, [root, branch]);
   assert.deepEqual(forumCategoryContext(tree, 'unlisted').children, []);
   assert.deepEqual(forumCategoryContext([{ id: 'self', parentId: 'self' }], 'self').children, []);
+});
+
+test('new-topic placement requires a visible category and never selects the first category', () => {
+  const first = '10101010-1010-1010-1010-101010101010';
+  const selected = 'abcdefab-abcd-abcd-abcd-abcdefabcdef';
+  const items = [{ id: first }, { id: selected }];
+  assert.equal(forumNewTopicTarget([], null), null);
+  assert.equal(forumNewTopicTarget([], selected), null);
+  assert.deepEqual(forumNewTopicTarget(items, null), { categoryId: null });
+  assert.deepEqual(forumNewTopicTarget(items, selected.toUpperCase()), { categoryId: selected });
+  assert.equal(forumNewTopicTarget(items, 'missing'), null);
+  assert.equal(forumNewTopicTarget([{ id: first }], selected), null);
 });
 
 test('active outline entries reveal themselves inside the list, never by scrolling the page', () => {

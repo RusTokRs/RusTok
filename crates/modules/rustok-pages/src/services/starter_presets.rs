@@ -386,6 +386,7 @@ fn build_forum_home_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
         title,
         vec![
             forum_slot_node(Slot::Breadcrumbs),
+            forum_slot_node(Slot::NewTopic),
             forum_slot_node(Slot::Categories),
             json!({
                 "id": "forum-discussions", "type": "container",
@@ -416,6 +417,7 @@ fn build_forum_category_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
         title,
         vec![
             forum_slot_node(Slot::Breadcrumbs),
+            forum_slot_node(Slot::NewTopic),
             forum_slot_node(Slot::Workspace),
             forum_slot_node(Slot::Topics),
         ],
@@ -928,6 +930,7 @@ mod tests {
                 "forum_home",
                 &[
                     Slot::Breadcrumbs,
+                    Slot::NewTopic,
                     Slot::Categories,
                     Slot::Topics,
                     Slot::Workspace,
@@ -935,7 +938,12 @@ mod tests {
             ),
             (
                 "forum_category",
-                &[Slot::Breadcrumbs, Slot::Workspace, Slot::Topics][..],
+                &[
+                    Slot::Breadcrumbs,
+                    Slot::NewTopic,
+                    Slot::Workspace,
+                    Slot::Topics,
+                ][..],
             ),
             (
                 "forum_topic",

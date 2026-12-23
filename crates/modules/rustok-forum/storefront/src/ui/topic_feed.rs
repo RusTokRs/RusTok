@@ -32,6 +32,7 @@ pub fn ForumTopicFeed(
     feed_href: String,
     clear_tag_href: Option<String>,
     reset_filters_href: Memo<Option<String>>,
+    #[prop(default = false)] hide_new_topic: bool,
 ) -> impl IntoView {
     let scope = use_context::<ForumAuth>();
     let composer = use_context::<ComposerSignal>();
@@ -111,6 +112,7 @@ pub fn ForumTopicFeed(
                             total,
                         )}
                     </span>
+                    {(!hide_new_topic).then(|| view! {
                     <button
                         type="button"
                         class="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1 text-xs font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
@@ -126,6 +128,7 @@ pub fn ForumTopicFeed(
                     >
                         {new_topic_label}
                     </button>
+                    })}
                 </div>
             </div>
 

@@ -126,6 +126,18 @@ export function forumReplyHref(topic: { id: string; effectiveLocale: string; slu
   return `/${effectiveLocale}/forum/t/${shortId}/${slug}?reply=${encodeURIComponent(replyId)}`;
 }
 
+/** Open a placed new-topic form only from the current viewer's admitted category list.
+ * A previewed topic must never supply the category of a new discussion on the index.
+ */
+export function forumNewTopicTarget(
+  items: ForumCategoryListItem[], requestedCategoryId: string | null,
+): { categoryId: string | null } | null {
+  if (!items.length) return null;
+  if (requestedCategoryId === null) return { categoryId: null };
+  const id = normalizeForumQueryUuid(requestedCategoryId);
+  return id && items.some(item => item.id === id) ? { categoryId: id } : null;
+}
+
 /** Ancestors are drawn exclusively from the current viewer's category list. */
 export function forumCategoryContext(items: ForumCategoryListItem[], id: string | null) {
   const byId = new Map(items.map(item => [item.id, item]));

@@ -293,7 +293,7 @@ test('a placed reply composer uses the existing editor, session and submission o
   assert.match(composer, /const inline = inlineReplyTopic !== undefined/);
   assert.match(composer, /inlineReplyTopic && \(/);
   assert.match(composer, /inlineEditor\.current\?\.scrollIntoView/);
-  assert.match(composer, /inline \? "min-w-0 scroll-mt-24" : "fixed inset-x-0 bottom-0/);
+  assert.match(composer, /embedded \? "min-w-0 scroll-mt-24" : "fixed inset-x-0 bottom-0/);
   assert.equal(composer.match(/<RichTextEditor\s/g)?.length, 1);
 });
 
@@ -302,7 +302,7 @@ test('native builder moves only an admitted single forum part source', async () 
   const bridge = readFileSync('crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', 'utf8');
   const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
   assert.match(native, /<\/Suspense>[\s\S]*?data-rustok-forum-part-source="composer-v1"[\s\S]*?<ForumComposer inline_reply_target/);
-  assert.match(native, /\(!block_layout\.composer\)\.then\(\|\| view!/);
+  assert.match(native, /\(!block_layout\.composer && !block_layout\.new_topic\)\.then\(\|\| view!/);
   const start = bridge.indexOf('  function placeForumWorkspace(script, previous) {');
   const end = bridge.indexOf('\n  function cartAvailable', start);
   assert.ok(start >= 0 && end > start);
@@ -345,7 +345,7 @@ test('native builder moves only an admitted single forum part source', async () 
     if (kind === 'workspace') return slot.children.includes(source);
     return slot.children.includes(sourceRoot) && (kind !== 'topics' || slot.children.includes(controls));
   }
-  for (const kind of ['categories', 'topics', 'opening', 'replies', 'outline', 'tags', 'composer', 'breadcrumbs', 'actions']) {
+  for (const kind of ['categories', 'topics', 'opening', 'replies', 'outline', 'tags', 'composer', 'breadcrumbs', 'actions', 'new-topic']) {
     assert.equal(scenario(kind, true, false, false), true, kind);
     assert.equal(scenario(kind, false, false, false), false, kind);
     assert.equal(scenario(kind, true, true, false), false, kind);
@@ -542,4 +542,24 @@ test('native placement refreshes only the authoritative resources and retains st
 
   assert.match(bridge, /changedForumHosts\.add\(forumHost\)/);
   assert.match(bridge, /placeForumWorkspace\(placement\.script, placement\)/);
+});
+
+test('listing composer is placed once and uses the visible category without a second draft owner', () => {
+  const listing = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
+  const nativeComposer = readFileSync('crates/modules/rustok-forum/storefront/src/ui/composer.rs', 'utf8');
+  assert.equal(listing.match(/<Composer\s/g)?.length, 1);
+  assert.match(listing, /inlineNewTopic=\{slots.newTopic \? \(token \? forumNewTopicTarget\(categories, selectedCategoryId\)/);
+  assert.match(listing, /slots\.newTopic \? createPortal\(<div lang=\{locale\}>\{listingComposer\}<\/div>, slots\.newTopic\) : listingComposer/);
+  assert.match(listing, /hideNewTopic=\{Boolean\(slots.newTopic\)\}/);
+  assert.equal(feed.match(/!hideNewTopic &&/g)?.length, 2);
+  assert.match(composer, /openNewTopic\(\{ categoryId: inlineNewTopic.categoryId \}\)/);
+  assert.match(composer, /embedded = state.mode === 'topic' \? inlineNewTopic !== undefined : inlineReplyTopic !== undefined/);
+  assert.match(native, /<\/Suspense>[\s\S]*?data-rustok-forum-part-source="new-topic-v1"[\s\S]*?<ForumComposer inline_topic_target/);
+  assert.match(native, /hide_new_topic=block_layout.new_topic/);
+  assert.match(native, /inline_topic_page.with\(\|page\|[\s\S]*?filter\(\|\(key, _\)\| key == &current\)/);
+  assert.match(native, /ForumNewTopicTarget::from_listing\(\s*page_key.0.as_deref\(\),\s*&data.categories.items/);
+  assert.match(nativeComposer, /current.is_some_and\(\|target\| target.category_id == category_id\)[\s\S]*?state.open_topic\(category_id.clone\(\)\)/);
+  assert.match(nativeComposer, /is_topic && selected_category.get_untracked\(\).is_empty\(\)/);
 });

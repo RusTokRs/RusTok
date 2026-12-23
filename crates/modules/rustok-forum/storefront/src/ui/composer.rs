@@ -3,7 +3,7 @@ use leptos::task::spawn_local;
 use rustok_ui_core::UiRouteContext;
 
 use crate::core::{
-    ComposerMode, ComposerState, ComposerSubmission, forum_storefront_content_locale,
+    ComposerMode, ComposerState, ComposerSubmission, forum_query_uuid, forum_storefront_content_locale,
 };
 use crate::i18n::t;
 use crate::model::ForumCategoryListItem;
@@ -11,11 +11,43 @@ use crate::transport::{self, ForumAuth};
 
 pub type ComposerSignal = RwSignal<ComposerState>;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForumNewTopicTarget {
+    pub category_id: Option<String>,
+    pub categories: Vec<ForumCategoryListItem>,
+}
+
+impl ForumNewTopicTarget {
+    /// Only a requested, visible listing category can prefill a new topic.
+    /// On the forum index a selected preview does not choose the draft category.
+    pub fn from_listing(
+        requested_category_id: Option<&str>,
+        categories: &[ForumCategoryListItem],
+    ) -> Option<Self> {
+        if categories.is_empty() {
+            return None;
+        }
+        let category_id = match requested_category_id {
+            Some(requested) => {
+                let id = forum_query_uuid(requested)?.to_string();
+                let visible = categories.iter().find(|category| category.id == id)?;
+                Some(visible.id.clone())
+            }
+            None => None,
+        };
+        Some(Self {
+            category_id,
+            categories: categories.to_vec(),
+        })
+    }
+}
+
 #[component]
 pub fn ForumComposer(
     #[prop(default = Vec::new())] categories: Vec<ForumCategoryListItem>,
     #[prop(optional)] on_submitted: Option<Callback<String>>,
     #[prop(optional)] inline_reply_target: Option<ReadSignal<Option<(String, String)>>>,
+    #[prop(optional)] inline_topic_target: Option<Memo<Option<ForumNewTopicTarget>>>,
 ) -> AnyView {
     let composer = use_context::<ComposerSignal>();
     let Some(scope) = use_context::<ForumAuth>().filter(|scope| scope.can_write()) else {
@@ -26,14 +58,32 @@ pub fn ForumComposer(
         return view! { <div class="hidden"></div> }.into_any();
     };
 
-    let inline = inline_reply_target.is_some();
+    let inline = inline_reply_target.is_some() || inline_topic_target.is_some();
     let inline_root = NodeRef::<leptos::html::Div>::new();
-    let expanded = Memo::new(move |_| composer.with(|state| state.is_open && !state.is_minimized));
+    let expanded = Memo::new(move |_| {
+        composer.with(|state| {
+            state.is_open && !state.is_minimized && match &state.mode {
+                ComposerMode::Reply => inline_reply_target.is_some(),
+                ComposerMode::Topic => inline_topic_target.is_some(),
+            }
+        })
+    });
     Effect::new(move |_| {
         if inline && expanded.get() && let Some(root) = inline_root.get_untracked() {
             root.scroll_into_view();
             let _ = root.focus();
         }
+    });
+    let live_categories = Memo::new(move |_| {
+        inline_topic_target
+            .and_then(|target| target.get())
+            .map(|target| target.categories)
+            .unwrap_or_else(|| categories.clone())
+    });
+    let selected_category = Memo::new(move |_| {
+        composer.with(|state| state.category_id.clone())
+            .filter(|id| live_categories.with(|items| items.iter().any(|category| category.id == *id)))
+            .unwrap_or_default()
     });
     let (active_tab, set_active_tab) = signal("write");
     let route_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
@@ -151,6 +201,26 @@ pub fn ForumComposer(
             let (is_open, is_minimized, mode, topic_title, draft_title, quotes, error, is_submitting) =
                 drawer.get();
             if !is_open {
+                if let Some(target) = inline_topic_target.and_then(|target| target.get()) {
+                    let category_id = target.category_id;
+                    let label = new_topic_label.clone();
+                    return view! {
+                        <button type="button"
+                            class="inline-flex items-center rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+                            on:click=move |_| {
+                                // A retained button from the previous listing must not
+                                // start a draft after the current category changes.
+                                let current = inline_topic_target
+                                    .and_then(|target| target.try_get_untracked().flatten());
+                                if scope.can_write()
+                                    && current.is_some_and(|target| target.category_id == category_id)
+                                {
+                                    composer.update(|state| state.open_topic(category_id.clone()));
+                                }
+                            }
+                        >{label}</button>
+                    }.into_any();
+                }
                 return inline_reply_target
                     .and_then(|target| target.get())
                     .map(|(topic_id, title)| {
@@ -169,6 +239,10 @@ pub fn ForumComposer(
                     .unwrap_or_else(|| ().into_any());
             }
 
+            let inline = match mode {
+                ComposerMode::Reply => inline_reply_target.is_some(),
+                ComposerMode::Topic => inline_topic_target.is_some(),
+            };
             if is_minimized {
                 let draft_title = match mode {
                     ComposerMode::Reply => topic_title
@@ -222,7 +296,6 @@ pub fn ForumComposer(
             };
 
             let is_topic = mode == ComposerMode::Topic;
-            let categories_clone = categories.clone();
 
             view! {
                 <div class=if inline { "min-w-0" } else { "fixed inset-x-0 bottom-0 z-50 flex justify-center p-2 sm:p-4 pointer-events-none" }>
@@ -263,7 +336,6 @@ pub fn ForumComposer(
                         // Form body
                         <div class="flex flex-1 flex-col overflow-hidden">
                             {is_topic.then(|| {
-                                let cats = categories_clone.clone();
                                 view! {
                                     <div class="grid gap-3 border-b border-border p-4 sm:grid-cols-[1fr_200px]">
                                         <input
@@ -279,13 +351,7 @@ pub fn ForumComposer(
                                         />
                                         <select
                                             disabled=move || composer.get().is_submitting
-                                            prop:value=move || {
-                                                composer
-                                                    .get()
-                                                    .category_id
-                                                    .clone()
-                                                    .unwrap_or_default()
-                                            }
+                                            prop:value=move || selected_category.get()
                                             on:change=move |ev| {
                                                 let val = event_target_value(&ev);
                                                 composer.update(|c| c.select_category(if val.is_empty() { None } else { Some(val) }));
@@ -295,7 +361,7 @@ pub fn ForumComposer(
                                             <option value="">
                                                 {category_placeholder.clone()}
                                             </option>
-                                            {cats.into_iter().map(|cat| view! {
+                                            {move || live_categories.get().into_iter().map(|cat| view! {
                                                 <option value=cat.id.clone()>{cat.name}</option>
                                             }).collect_view()}
                                         </select>
@@ -447,12 +513,12 @@ pub fn ForumComposer(
                                     </button>
                                     <button
                                         type="button"
-                                        disabled=move || !composer.get().can_submit()
+                                        disabled=move || !composer.get().can_submit() || (is_topic && selected_category.get().is_empty())
                                         class="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground shadow transition hover:bg-primary/90 disabled:opacity-60"
                                         on:click={
                                             let route_locale = route_locale.clone();
                                             move |_| {
-                                                if !scope.can_write() {
+                                                if !scope.can_write() || (is_topic && selected_category.get_untracked().is_empty()) {
                                                     return;
                                                 }
                                                 let locale = forum_storefront_content_locale(route_locale.as_deref());
@@ -503,4 +569,41 @@ pub fn ForumComposer(
         </div>
     }
     .into_any()
+}
+
+#[cfg(test)]
+mod new_topic_target_tests {
+    use super::*;
+
+    fn category(id: &str) -> ForumCategoryListItem {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "effectiveLocale": "en", "name": id, "slug": "test",
+            "topicCount": 0, "replyCount": 0
+        }))
+        .expect("category fixture")
+    }
+
+    #[test]
+    fn placed_topic_form_uses_only_the_requested_visible_category() {
+        let first = "10101010-1010-1010-1010-101010101010";
+        let selected = "abcdefab-abcd-abcd-abcd-abcdefabcdef";
+        let items = vec![category(first), category(selected)];
+        assert!(ForumNewTopicTarget::from_listing(None, &[]).is_none());
+        assert!(ForumNewTopicTarget::from_listing(Some(selected), &[]).is_none());
+        assert_eq!(
+            ForumNewTopicTarget::from_listing(None, &items)
+                .unwrap()
+                .category_id,
+            None
+        );
+        assert_eq!(
+            ForumNewTopicTarget::from_listing(Some(&selected.to_uppercase()), &items)
+                .unwrap()
+                .category_id
+                .as_deref(),
+            Some(selected)
+        );
+        assert!(ForumNewTopicTarget::from_listing(Some("missing"), &items).is_none());
+        assert!(ForumNewTopicTarget::from_listing(Some(selected), &items[..1]).is_none());
+    }
 }

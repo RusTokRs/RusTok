@@ -43,6 +43,7 @@ interface TopicFeedProps {
   onSearchChange: (query: string) => void;
   onTabChange: (tab: TopicFilterTab) => void;
   isAuthenticated: boolean;
+  hideNewTopic?: boolean;
   hasMore: boolean;
   onLoadMore: () => void;
   selectedTopicId: string | null;
@@ -67,6 +68,7 @@ export function TopicFeed({
   onSearchChange,
   onTabChange,
   isAuthenticated,
+  hideNewTopic = false,
   hasMore,
   onLoadMore,
   selectedTopicId,
@@ -111,14 +113,16 @@ export function TopicFeed({
           <span className="rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground">
             {forum('loadedThreads', { count: total })}
           </span>
-          <button
-            type="button"
-            onClick={() => openNewTopic({ categoryId: selectedCategoryId })}
-            className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1 text-xs font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {forum('newTopic')}
-          </button>
+          {!hideNewTopic && (
+            <button
+              type="button"
+              onClick={() => openNewTopic({ categoryId: selectedCategoryId })}
+              className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1 text-xs font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {forum('newTopic')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -285,14 +289,16 @@ export function TopicFeed({
           <p className="mt-2 text-sm text-muted-foreground">
             {forum('noTopicsYetHint')}
           </p>
-          <button
-            type="button"
-            onClick={() => openNewTopic({ categoryId: selectedCategoryId })}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-primary/30 bg-primary/5 px-4 py-2 text-sm font-semibold text-primary transition hover:bg-primary/10"
-          >
-            <Plus className="h-4 w-4" />
-            {forum('startDiscussion')}
-          </button>
+          {!hideNewTopic && (
+            <button
+              type="button"
+              onClick={() => openNewTopic({ categoryId: selectedCategoryId })}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-primary/30 bg-primary/5 px-4 py-2 text-sm font-semibold text-primary transition hover:bg-primary/10"
+            >
+              <Plus className="h-4 w-4" />
+              {forum('startDiscussion')}
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-3">

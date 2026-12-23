@@ -40,6 +40,21 @@ if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "cont
 for (const marker of ['trait ChannelReadPort', 'impl ChannelReadPort for crate::ChannelService', 'context.require_policy(PortCallPolicy::read())?', 'ChannelReadRequest', 'ChannelListRequest', 'ChannelReadProjection', 'channel.slug_empty', 'channel.host_target_empty', 'channel.tenant_id_invalid', 'ensure_tenant_scope', 'PortErrorKind::Validation', 'PortContext', 'PortError']) {
   if (!ports.includes(marker)) fail(`ports source missing ${marker}`);
 }
+for (const marker of [
+  'projection_deadline_budget(&context)?',
+  'for detail in &items {',
+  'ensure_tenant_scope(tenant_id, detail)?',
+  'target.channel_id != channel_id',
+  'binding.channel_id != channel_id',
+  'resource != &expected',
+]) {
+  if (!ports.includes(marker)) fail(`Channel projection scope/deadline guard missing ${marker}`);
+}
+const publicModule = read('crates/modules/rustok-channel/src/services/channel_service/public_module.rs');
+if (!publicModule.includes('normalize_module_slug(slug)?') ||
+    !publicModule.includes('!disabled.contains(&slug.trim().to_ascii_lowercase())')) {
+  fail('batch availability must match canonical module denials');
+}
 if (ports.includes('require_write_semantics()?')) fail('channel read port must not require write idempotency');
 if (!ports.includes('Serialize, Deserialize')) fail('channel FBA DTOs must be serializable');
 if (!plan.includes('- FBA status: `boundary_ready`') || !plan.includes(registryPath) || !plan.includes('ChannelReadPort') || !plan.includes('channel-contract-test-static-matrix.json') || !plan.includes('channel-runtime-fallback-smoke.json')) fail('local plan FBA evidence drift');

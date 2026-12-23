@@ -1087,6 +1087,75 @@ stale diagnostic. Main `d4eb30fc` refreshed with no relevant Doctor,
 owner Rust, dependency, toolchain or workflow changes from the
 previous base. No Product or owner code edits, no manual full CI.
 
+### D09: pinned release workload and CLI acceptance — 2026-12-24
+
+Compare the first PR #4927 source revision `c01ad6e` and the complete
+candidate `1612d75`, independently compiled with the pinned Rust
+1.100.1 toolchain and locked Cargo release profile. Both binaries scan
+exactly the same checked-out owner inputs at `1612d75`; this is an
+incremental D09 comparison, not the original D00 benchmark. Seven
+separate owner scans (Modules, Page Builder, Pages, Blog, Sandbox,
+Installer, Docs) total 1,172 files, 274 findings, zero AST failures.
+Two paired observations per worker count, alternating old/new order,
+no concurrent builds or other scanner workload. Wall and CPU seconds
+are medians across the two summed seven-process runs; RSS is the
+largest individual process peak across both repetitions. Outputs
+are byte-identical in all twelve runs.
+
+| Requested workers | Old wall s | New wall s | Old CPU s | New CPU s | Old peak KiB | New peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 16.649 | 16.088 | 16.078 | 15.969 | 41,652 | 42,008 |
+| 2 | 16.134 | 15.790 | 26.919 | 30.139 | 58,740 | 57,468 |
+| 4 | 15.607 | 13.117 | 42.362 | 47.446 | 75,740 | 83,104 |
+
+The observed four-worker ordinary workload is about 16% shorter
+in elapsed time (about 1.19x throughput) at the cost of about 10%
+higher peak RSS and 12% more CPU. One/two-worker time differences
+are small; two measurements do not justify a universal budget.
+The same 48-file deliberately skewed fixture (12 heavy real file
+copies, 36 tiny files) retains all 12 findings and byte-identical
+reports. Release results expose a tradeoff not visible from the
+earlier Debug speedup:
+
+| Requested workers | Old wall s | New wall s | Old CPU s | New CPU s | Old peak KiB | New peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.950 | 3.615 | 3.895 | 3.585 | 40,232 | 40,476 |
+| 2 | 3.397 | 3.149 | 3.526 | 6.112 | 41,400 | 60,948 |
+| 4 | 3.532 | 3.609 | 3.654 | 13.328 | 42,632 | 97,776 |
+
+The four-worker skew case has no elapsed improvement in release
+and substantially higher simultaneous memory/CPU cost. Do not
+interpret the earlier Debug replay as a release guarantee; prefer
+lower worker counts for memory-constrained or heavy-file-heavy
+workloads until a resource-weighted admission improvement is
+measured on both real and skewed inputs. No new detector or
+performance threshold is introduced.
+
+Independent current-source Debug standalone/xtask replay used 30
+tracked changed Rust files and one untracked file (so true parallel
+scanning is exercised). All five Git selectors (staged, diff,
+changed, diff-only-new, changed-only-new) preserve exact JSON,
+CSV, Markdown and patch bytes at 1/2/4 workers across both entry
+points; findings counts 31/31/32/30/31 respectively. Index and
+source bytes remain unchanged. Inclusive contract advisory JSON,
+CSV and Markdown also match at workers 1/4. The independently
+compiled release binary retains the deep recursive syntax failure,
+lexical evidence and strict exit 2 byte-identical to Debug. Coverage
+output is identical from Release, Debug and xtask: 832 catalog
+entries, 219 native source IDs (70 contract-review), 11 compiler
+imports and 602 owner-review entries. No owner or Product code
+changes and no manual full CI.
+
+Refreshed main `20573bcf`: Doctor sources, workflows, toolchain,
+xtask and the 61-package locked Doctor closure are unchanged; eight
+changed Page Builder/Pages Rust files replayed with both release
+binaries yield three identical findings and no parse failures.
+D09.2/D09.4 now have additional pinned evidence, but remain open
+for the original D00-equivalent benchmark, wider stress corpus,
+resource-weighted scheduling measurements, agreed resource budget,
+and exact-head automatic package acceptance. The scope is frozen
+for maintainer integration rather than adding speculative rules.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
