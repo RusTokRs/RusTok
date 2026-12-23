@@ -360,6 +360,7 @@ pages-homepages-no-channels = Нет активных каналов с дост
 pages-homepages-reload = Обновить
 pages-homepages-saved = Назначение сохранено.
 pages-homepages-save-error = Сохранение не подтверждено. Обновите назначения перед повторной попыткой.
+pages-homepages-forum-layout-invalid = В опубликованном макете форума есть неподходящий, повторный или непустой блок. Исправьте и опубликуйте страницу заново или выберите другую.
 pages-homepages-no-slots = Для этого выбора нет доступных языков или разделов.
 pages-homepages-site = Главная сайта
 pages-homepages-shop = Главная магазина

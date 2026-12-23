@@ -5,6 +5,7 @@ import { Label, NativeSelect } from '@rustok/ui-controls';
 import { useRouter } from 'next/navigation';
 import { useCallback, useId, useRef, useState } from 'react';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { GraphqlError } from '@/lib/graphql';
 import { Button } from '@/shared/ui/shadcn/button';
 import {
   getHomepageChannels,
@@ -420,7 +421,9 @@ function AssignmentEditor({
   const t = useTranslations('pages.homepages');
   const [pageId, setPageId] = useState(explicitPageId);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<
+    { kind: 'layout'; detail: string } | { kind: 'unknown' } | null
+  >(null);
   const locked = useRef(false);
 
   return (
@@ -437,11 +440,19 @@ function AssignmentEditor({
           return;
         locked.current = true;
         setPending(true);
-        setError(false);
+        setError(null);
         try {
           await onSave(pageId);
-        } catch {
-          setError(true);
+        } catch (cause) {
+          if (
+            cause instanceof GraphqlError &&
+            cause.code === 'PAGES_FORUM_LAYOUT_INVALID' &&
+            cause.outcome === 'rejected'
+          ) {
+            setError({ kind: 'layout', detail: cause.message });
+          } else {
+            setError({ kind: 'unknown' });
+          }
         } finally {
           locked.current = false;
           setPending(false);
@@ -459,7 +470,10 @@ function AssignmentEditor({
         scope={scope}
         initialId={explicitPageId}
         selectedId={pageId}
-        onChange={setPageId}
+        onChange={(value) => {
+          setPageId(value);
+          if (error?.kind === 'layout') setError(null);
+        }}
         target={target}
         disabled={pending || writePending}
       />
@@ -467,7 +481,10 @@ function AssignmentEditor({
         <Button
           type='submit'
           disabled={
-            pending || writePending || error || pageId === explicitPageId
+            pending ||
+            writePending ||
+            Boolean(error) ||
+            pageId === explicitPageId
           }
         >
           {t('save')}
@@ -481,7 +498,12 @@ function AssignmentEditor({
           {t('reload')}
         </Button>
       </div>
-      {error ? <p role='alert'>{t('saveError')}</p> : null}
+      {error?.kind === 'layout' ? (
+        <div role='alert' className='space-y-1'>
+          <p>{t('forumLayoutInvalid')}</p>
+          <p className='text-sm'>{error.detail}</p>
+        </div>
+      ) : error ? <p role='alert'>{t('saveError')}</p> : null}
     </form>
   );
 }

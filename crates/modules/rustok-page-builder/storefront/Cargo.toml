@@ -25,6 +25,7 @@ hydrate = [
 ssr = [
   "dep:html5ever",
   "dep:markup5ever_rcdom",
+  "rustok-page-builder/forum-layout-analysis",
   "leptos/ssr",
   "fly-leptos?/ssr",
 ]

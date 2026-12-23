@@ -16371,6 +16371,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fly",
+ "html5ever",
+ "markup5ever_rcdom",
  "rustok-api",
  "rustok-core",
  "rustok-telemetry",

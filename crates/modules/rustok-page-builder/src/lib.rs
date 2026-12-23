@@ -7,13 +7,15 @@
 
 pub mod adapters;
 pub mod blog_editorial_slot;
-pub mod forum_workspace_slot;
 pub mod browser_host;
 #[cfg(feature = "server")]
 pub mod composition;
 pub mod document;
 pub mod domain;
 pub mod dto;
+#[cfg(feature = "forum-layout-analysis")]
+pub mod forum_workspace_analysis;
+pub mod forum_workspace_slot;
 pub mod health;
 pub mod interaction_providers;
 pub mod landing;
@@ -26,6 +28,8 @@ pub mod module;
 pub mod preview_port;
 pub mod publish_runtime;
 pub mod publish_sanitization;
+#[cfg(feature = "forum-layout-analysis")]
+pub mod published_slot;
 pub mod render;
 pub mod rollout;
 pub mod runtime_context;

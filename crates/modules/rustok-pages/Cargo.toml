@@ -32,6 +32,7 @@ server = [
     "dep:rustok-content",
     "dep:rustok-outbox-storage",
     "dep:rustok-page-builder",
+    "rustok-page-builder/forum-layout-analysis",
     "dep:rustok-seo-targets",
     "dep:rustok-translation-targets",
     "rustok-translation-targets/native-runtime",
