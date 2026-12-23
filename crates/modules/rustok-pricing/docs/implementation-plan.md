@@ -41,8 +41,10 @@
   the same owner, with raw error-text expectations replaced by stable public
   codes and existing no-mutation assertions preserved.
 - Seven affected source guards, 33 source mutation tests, docs governance and
-  architecture table/staged gate passed. Final server/native SSR compilation
-  pending. No PostgreSQL, remote service or browser execution claim.
+  architecture table/staged gate passed. Final locked offline default server
+  library/native SSR compilation passed (3m 48s), including Pricing Admin,
+  Commerce and affected storefront profiles. No PostgreSQL, remote service or
+  browser execution claim.
 
 ## Portable Pricing read/write declarations and selected native readers (2026-12-23)
 
