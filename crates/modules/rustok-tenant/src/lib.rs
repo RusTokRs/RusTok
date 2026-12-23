@@ -22,8 +22,9 @@ pub use module::TenantModule;
 pub use ports::{
     PortActor, PortCallPolicy, PortContext, PortError, PortErrorKind,
     ReplaceTenantLocalePolicyRequest, TenantLocale, TenantLocalePolicyEntry,
-    TenantLocalePolicyPort, TenantLocalePolicyProjection, TenantReadPort, TenantReadProjection,
-    TenantReadRequest, TenantReadSelector, in_process_tenant_storefront_ports,
+    TenantLocalePolicyPort, TenantLocalePolicyProjection, TenantReadFactory, TenantReadPort,
+    TenantReadProjection, TenantReadRequest, TenantReadSelector,
+    in_process_tenant_storefront_ports,
 };
 pub use services::{TenantService, TenantStatusProjection};
 

@@ -22,3 +22,5 @@ automation-payload = Run payload (JSON)
 automation-run = Run
 automation-versions = Versions
 automation-restore = Restore
+automation-secret_hint = 32–128 bytes; leave blank only to keep the existing binding.
+automation-revoke_hint = Saving removes the previous webhook binding.

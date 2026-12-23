@@ -34,6 +34,20 @@ pub struct TenantReadProjection {
     pub settings: serde_json::Value,
 }
 
+/// Installed Tenant owner factory. Consumers resolve this published runtime
+/// binding instead of constructing a local TenantService or silently falling
+/// back to the embedded owner when the selected binding is missing.
+#[derive(Clone, Copy)]
+pub struct TenantReadFactory(
+    pub fn(sea_orm::DatabaseConnection) -> std::sync::Arc<dyn TenantReadPort>,
+);
+
+pub(crate) fn tenant_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn TenantReadPort> {
+    std::sync::Arc::new(crate::TenantService::new(db))
+}
+
 /// Build the owner-controlled tenant read capabilities used by directly embedded hosts.
 pub fn in_process_tenant_storefront_ports(
     db: sea_orm::DatabaseConnection,

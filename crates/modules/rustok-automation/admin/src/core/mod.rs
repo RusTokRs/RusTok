@@ -57,6 +57,7 @@ pub fn save(
     trigger: String,
     slug: String,
     secret: String,
+    previous_slug: Option<&str>,
 ) -> Result<Request, String> {
     let name = name.trim();
     let trigger = object(&trigger)?;
@@ -72,16 +73,34 @@ pub fn save(
         {
             ()
         }
-        Some("manual" | "cron") => (),
+        Some("manual") => (),
+        Some("cron")
+            if trigger["expression"]
+                .as_str()
+                .is_some_and(|v| !v.trim().is_empty()) =>
+        {
+            ()
+        }
         Some("webhook") if !slug.trim().is_empty() => {
-            input["webhookSlug"] = json!(slug.trim());
-            if !secret.is_empty() {
-                input["webhookSecret"] = json!(secret)
-            } else if id.is_none() {
-                return Err("Webhook secret required".into());
+            let slug = slug.trim();
+            if secret.is_empty() {
+                if previous_slug != Some(slug) {
+                    return Err("A new webhook binding requires a secret".into());
+                }
+            } else if !(32..=128).contains(&secret.len()) {
+                return Err("Webhook secret must contain 32–128 bytes".into());
+            } else {
+                input["webhookSecret"] = json!(secret);
             }
+            input["webhookSlug"] = json!(slug);
         }
         _ => return Err("Unsupported or incomplete trigger".into()),
+    }
+    // A single-trigger editor must not leave the old signed ingress active
+    // when the administrator chooses another trigger.
+    if input["triggerConfig"]["type"] != "webhook" && previous_slug.is_some() {
+        input["webhookSlug"] = json!("");
+        input["webhookSecret"] = json!("");
     }
     Ok(match id {
         Some(id) => Request::Update(id, input),
@@ -92,6 +111,34 @@ pub fn save(
 mod tests {
     use super::*;
     #[test]
+    fn webhook_edits_preserve_rotate_and_revoke_explicitly() {
+        let save_binding = |trigger: &str, slug: &str, secret: &str, previous| {
+            save(
+                Some("id".into()),
+                "Name".into(),
+                String::new(),
+                trigger.into(),
+                slug.into(),
+                secret.into(),
+                previous,
+            )
+        };
+        let webhook = r#"{"type":"webhook"}"#;
+        assert!(save_binding(webhook, "new", "", Some("old")).is_err());
+        assert!(save_binding(webhook, "old", "short", Some("old")).is_err());
+        assert!(
+            matches!(save_binding(webhook, "old", "", Some("old")), Ok(Request::Update(_, input)) if input.get("webhookSecret").is_none())
+        );
+        assert!(
+            matches!(save_binding(webhook, "new", &"x".repeat(32), Some("old")), Ok(Request::Update(_, input)) if input["webhookSlug"] == "new" && input["webhookSecret"] == "x".repeat(32))
+        );
+        assert!(
+            matches!(save_binding(r#"{"type":"manual"}"#, "old", "", Some("old")), Ok(Request::Update(_, input)) if input["webhookSlug"] == "" && input["webhookSecret"] == "")
+        );
+        assert!(save_binding(r#"{"type":"cron"}"#, "", "", None).is_err());
+    }
+
+    #[test]
     fn rejects_processes_and_reserved_steps() {
         assert!(
             save(
@@ -100,7 +147,8 @@ mod tests {
                 "".into(),
                 r#"{"type":"process"}"#.into(),
                 "".into(),
-                "".into()
+                "".into(),
+                None,
             )
             .is_err()
         );
@@ -116,7 +164,7 @@ mod tests {
         );
         assert!(object("[]").is_err());
         assert!(
-            matches!(save(None," x ".into(),"".into(),r#"{"type":"manual"}"#.into(),"".into(),"".into()),Ok(Request::Create(input)) if input["name"]=="x")
+            matches!(save(None," x ".into(),"".into(),r#"{"type":"manual"}"#.into(),"".into(),"".into(),None),Ok(Request::Create(input)) if input["name"]=="x")
         );
     }
 }

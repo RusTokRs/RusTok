@@ -359,6 +359,45 @@ Complete Modules src scoped source scan (workers=4): 402 files,
 77→79 findings, exactly those two additions, no lost finding or AST
 failure. No Product scan, no owner edits, no manually dispatched full CI.
 
+### D03: shared-query batch completeness — 2026-12-23
+
+The three selected-root JSON consumers reuse a single-use provenance
+query. Its previous batch projection charged 129 work units for every
+CFG node, even when no sink was selected, and repeatedly scanned all
+local uses for each candidate. A reproducible scanner stress fixture
+(48 separate checked JSON length functions, 100 unrelated literal
+statements per function) returned only the first 30 of 48 valid
+advisories on exact PR head `d6f5331`; no AST parse failure was reported.
+This is a Doctor batch-coverage defect, not 18 new defects in owner code.
+
+The common projection now indexes paths and saturated (0/1/multiple)
+occurrence counts by root-local binding identity in one pass. Writes,
+detached reads, shared borrows and separate shadowed bindings retain
+their previous meanings. It charges a node visit once and charges
+bounded operand/origin walks only for selected, reachable sinks.
+A shared reference has an additional bounded walk charge. All dominance,
+reaching, hidden-effect, conditional-root, candidate and accounted-call
+bounds remain unchanged; no budget ceiling is raised. Exhausted projection
+still returns incomplete. The query does not claim full Rust liveness.
+
+A focused shared-query stress case with 5,184 CFG nodes would previously
+consume at least 668,736 units from node visits alone (500,000 ceiling);
+the revised projection completed 48 outputs at 100,704 charged work
+units. A one-unit budget still returns incomplete without findings.
+A standalone CLI replay of the 48-function fixture returns all 48
+advisories (previous 30 preserved, no parse failure). This work-unit
+comparison is not a measured production latency improvement. Exact
+before/after ordinary JSON reports on all 402 Modules source files
+(79 findings), Installer receipt and Sandbox harness are byte-identical;
+no new rule IDs, owner findings or owner modifications.
+
+Thirteen focused tests (six shared-flow/root and seven hygiene) passed,
+including the public scanner's late-candidate regression. Strict
+Doctor Clippy, fmt, architecture/remediation gates passed. Strict
+two-Rust-file delta: zero new findings or AST failures, exit 0, identical
+one/four-worker JSON. The 48-function report is likewise byte-identical
+at one and four workers. No Product scan or manually dispatched full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

@@ -130,6 +130,8 @@ export type AppMessageKey =
   | 'app.nav.attributes'
   | 'app-nav-automation'
   | 'app.nav.automation'
+  | 'app-nav-automationTemplates'
+  | 'app.nav.automationTemplates'
   | 'app-nav-blog'
   | 'app.nav.blog'
   | 'app-nav-brands'
@@ -306,12 +308,16 @@ export type AppMessageKey =
   | 'automation.choose'
   | 'automation-config'
   | 'automation.config'
+  | 'automation-cronRequired'
+  | 'automation.cronRequired'
   | 'automation-description'
   | 'automation.description'
   | 'automation-edit'
   | 'automation.edit'
   | 'automation-empty'
   | 'automation.empty'
+  | 'automation-eventRequired'
+  | 'automation.eventRequired'
   | 'automation-list'
   | 'automation.list'
   | 'automation-name'
@@ -330,14 +336,24 @@ export type AppMessageKey =
   | 'automation.remove'
   | 'automation-restore'
   | 'automation.restore'
+  | 'automation-revokeHint'
+  | 'automation.revokeHint'
   | 'automation-run'
   | 'automation.run'
   | 'automation-save'
   | 'automation.save'
   | 'automation-secret'
   | 'automation.secret'
+  | 'automation-secretHint'
+  | 'automation.secretHint'
+  | 'automation-secretLength'
+  | 'automation.secretLength'
+  | 'automation-secretRequired'
+  | 'automation.secretRequired'
   | 'automation-slug'
   | 'automation.slug'
+  | 'automation-slugRequired'
+  | 'automation.slugRequired'
   | 'automation-steps'
   | 'automation.steps'
   | 'automation-templates'
@@ -1656,6 +1672,10 @@ export type AppMessageKey =
   | 'pages.homepages.description'
   | 'pages-homepages-forum'
   | 'pages.homepages.forum'
+  | 'pages-homepages-forumCategory'
+  | 'pages.homepages.forumCategory'
+  | 'pages-homepages-forumTopic'
+  | 'pages.homepages.forumTopic'
   | 'pages-homepages-inheriting'
   | 'pages.homepages.inheriting'
   | 'pages-homepages-language'
@@ -4040,6 +4060,8 @@ export interface AppMessageArgs {
   'app.nav.attributes'?: Record<string, never>;
   'app-nav-automation'?: Record<string, never>;
   'app.nav.automation'?: Record<string, never>;
+  'app-nav-automationTemplates'?: Record<string, never>;
+  'app.nav.automationTemplates'?: Record<string, never>;
   'app-nav-blog'?: Record<string, never>;
   'app.nav.blog'?: Record<string, never>;
   'app-nav-brands'?: Record<string, never>;
@@ -4216,12 +4238,16 @@ export interface AppMessageArgs {
   'automation.choose'?: Record<string, never>;
   'automation-config'?: Record<string, never>;
   'automation.config'?: Record<string, never>;
+  'automation-cronRequired'?: Record<string, never>;
+  'automation.cronRequired'?: Record<string, never>;
   'automation-description'?: Record<string, never>;
   'automation.description'?: Record<string, never>;
   'automation-edit'?: Record<string, never>;
   'automation.edit'?: Record<string, never>;
   'automation-empty'?: Record<string, never>;
   'automation.empty'?: Record<string, never>;
+  'automation-eventRequired'?: Record<string, never>;
+  'automation.eventRequired'?: Record<string, never>;
   'automation-list'?: Record<string, never>;
   'automation.list'?: Record<string, never>;
   'automation-name'?: Record<string, never>;
@@ -4240,14 +4266,24 @@ export interface AppMessageArgs {
   'automation.remove'?: Record<string, never>;
   'automation-restore'?: Record<string, never>;
   'automation.restore'?: Record<string, never>;
+  'automation-revokeHint'?: Record<string, never>;
+  'automation.revokeHint'?: Record<string, never>;
   'automation-run'?: Record<string, never>;
   'automation.run'?: Record<string, never>;
   'automation-save'?: Record<string, never>;
   'automation.save'?: Record<string, never>;
   'automation-secret'?: Record<string, never>;
   'automation.secret'?: Record<string, never>;
+  'automation-secretHint'?: Record<string, never>;
+  'automation.secretHint'?: Record<string, never>;
+  'automation-secretLength'?: Record<string, never>;
+  'automation.secretLength'?: Record<string, never>;
+  'automation-secretRequired'?: Record<string, never>;
+  'automation.secretRequired'?: Record<string, never>;
   'automation-slug'?: Record<string, never>;
   'automation.slug'?: Record<string, never>;
+  'automation-slugRequired'?: Record<string, never>;
+  'automation.slugRequired'?: Record<string, never>;
   'automation-steps'?: Record<string, never>;
   'automation.steps'?: Record<string, never>;
   'automation-templates'?: Record<string, never>;
@@ -5566,6 +5602,10 @@ export interface AppMessageArgs {
   'pages.homepages.description'?: Record<string, never>;
   'pages-homepages-forum'?: Record<string, never>;
   'pages.homepages.forum'?: Record<string, never>;
+  'pages-homepages-forumCategory'?: Record<string, never>;
+  'pages.homepages.forumCategory'?: Record<string, never>;
+  'pages-homepages-forumTopic'?: Record<string, never>;
+  'pages.homepages.forumTopic'?: Record<string, never>;
   'pages-homepages-inheriting'?: Record<string, never>;
   'pages.homepages.inheriting'?: Record<string, never>;
   'pages-homepages-language'?: Record<string, never>;
@@ -7951,6 +7991,8 @@ export interface AppMessages {
   'app.nav.attributes': Record<string, never>;
   'app-nav-automation': Record<string, never>;
   'app.nav.automation': Record<string, never>;
+  'app-nav-automationTemplates': Record<string, never>;
+  'app.nav.automationTemplates': Record<string, never>;
   'app-nav-blog': Record<string, never>;
   'app.nav.blog': Record<string, never>;
   'app-nav-brands': Record<string, never>;
@@ -8127,12 +8169,16 @@ export interface AppMessages {
   'automation.choose': Record<string, never>;
   'automation-config': Record<string, never>;
   'automation.config': Record<string, never>;
+  'automation-cronRequired': Record<string, never>;
+  'automation.cronRequired': Record<string, never>;
   'automation-description': Record<string, never>;
   'automation.description': Record<string, never>;
   'automation-edit': Record<string, never>;
   'automation.edit': Record<string, never>;
   'automation-empty': Record<string, never>;
   'automation.empty': Record<string, never>;
+  'automation-eventRequired': Record<string, never>;
+  'automation.eventRequired': Record<string, never>;
   'automation-list': Record<string, never>;
   'automation.list': Record<string, never>;
   'automation-name': Record<string, never>;
@@ -8151,14 +8197,24 @@ export interface AppMessages {
   'automation.remove': Record<string, never>;
   'automation-restore': Record<string, never>;
   'automation.restore': Record<string, never>;
+  'automation-revokeHint': Record<string, never>;
+  'automation.revokeHint': Record<string, never>;
   'automation-run': Record<string, never>;
   'automation.run': Record<string, never>;
   'automation-save': Record<string, never>;
   'automation.save': Record<string, never>;
   'automation-secret': Record<string, never>;
   'automation.secret': Record<string, never>;
+  'automation-secretHint': Record<string, never>;
+  'automation.secretHint': Record<string, never>;
+  'automation-secretLength': Record<string, never>;
+  'automation.secretLength': Record<string, never>;
+  'automation-secretRequired': Record<string, never>;
+  'automation.secretRequired': Record<string, never>;
   'automation-slug': Record<string, never>;
   'automation.slug': Record<string, never>;
+  'automation-slugRequired': Record<string, never>;
+  'automation.slugRequired': Record<string, never>;
   'automation-steps': Record<string, never>;
   'automation.steps': Record<string, never>;
   'automation-templates': Record<string, never>;
@@ -9477,6 +9533,10 @@ export interface AppMessages {
   'pages.homepages.description': Record<string, never>;
   'pages-homepages-forum': Record<string, never>;
   'pages.homepages.forum': Record<string, never>;
+  'pages-homepages-forumCategory': Record<string, never>;
+  'pages.homepages.forumCategory': Record<string, never>;
+  'pages-homepages-forumTopic': Record<string, never>;
+  'pages.homepages.forumTopic': Record<string, never>;
   'pages-homepages-inheriting': Record<string, never>;
   'pages.homepages.inheriting': Record<string, never>;
   'pages-homepages-language': Record<string, never>;

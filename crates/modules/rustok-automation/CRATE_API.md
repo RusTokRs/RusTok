@@ -22,8 +22,14 @@ The runtime uses Workflow ScenarioFactory and StepProviders from
 
 ## Domain Collaborations
 
-The tenant reader resolves active webhook destinations. Workflow verifies
-the signature against its persisted secret and dispatches the selected plan.
+The registered TenantReadFactory resolves active webhook destinations with
+a five-second deadline and no default-tenant fallback. Workflow verifies
+the signature over the original bytes against its persisted secret and dispatches the selected plan.
+A missing Tenant or Workflow binding returns unavailable; repeated signature
+headers are refused. Condition comparisons require a value for eq/ne and
+do not approve a missing context field. HTTP validates typed options before
+network access, pins public DNS, refuses redirects and avoids URL-bearing
+errors in the execution journal.
 
 ## Minimum Contract Set
 

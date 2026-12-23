@@ -75,6 +75,7 @@ taxonomy = { crate = "rustok-taxonomy", source = "path", path = "crates/modules/
 media = { crate = "rustok-media", source = "path", path = "crates/modules/rustok-media" }
 seo = { crate = "rustok-seo", source = "path", path = "crates/modules/rustok-seo", depends_on = ["content"] }
 workflow = { crate = "rustok-workflow", source = "path", path = "crates/modules/rustok-workflow" }
+automation = { crate = "rustok-automation", source = "path", path = "crates/modules/rustok-automation", depends_on = ["workflow"] }
 alloy = { crate = "alloy", source = "path", path = "crates/modules/alloy" }
 flex = { crate = "flex", source = "path", path = "crates/modules/flex" }
 docs = { crate = "rustok-docs", source = "path", path = "crates/modules/rustok-docs", depends_on = ["flex"] }

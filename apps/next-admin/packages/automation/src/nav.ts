@@ -20,6 +20,11 @@ export const automationNavItems: NavItem[] = [
         url: '/dashboard/automation/new',
         i18nKey: 'newWorkflow',
         shortcut: ['w', 'n']
+      },
+      {
+        title: 'Templates',
+        url: '/dashboard/automation/templates',
+        i18nKey: 'automationTemplates'
       }
     ]
   }

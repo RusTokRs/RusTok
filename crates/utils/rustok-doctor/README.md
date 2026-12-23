@@ -80,6 +80,16 @@ risks, and unsafe memory/pinning operations. These are heuristic candidates, not
 native checks do not invoke Clippy. The existing explicit Cargo-diagnostics
 input remains a separate optional adapter.
 
+Three narrow JSON reviews (stateful SHA-256 update, defaulted
+serialization used as an ordinary fingerprint, and a checked byte count)
+share selected-function binding, CFG and fixpoint analysis. The query
+indexes local occurrences once per root and charges bounded source/operand
+walks only for selected sinks. This remains a bounded single-use check:
+unknown effects, conditional or unsupported shapes and exhausted work
+can withhold the corresponding advisory. It does not establish general
+type, alias or interprocedural semantics, and the wider D03 migration
+is not complete.
+
 Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
 
 

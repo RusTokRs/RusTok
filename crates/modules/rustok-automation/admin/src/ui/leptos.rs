@@ -148,15 +148,25 @@ fn Editor(
     );
     let (secret, set_secret) = signal(String::new());
     let id = scenario.as_ref().map(|s| s.id.clone());
+    let previous_slug = scenario.as_ref().and_then(|s| s.webhook_slug.clone());
+    let had_webhook = previous_slug.is_some();
+    let webhook =
+        Signal::derive(move || core::object(&trigger.get()).is_ok_and(|v| v["type"] == "webhook"));
     view! {
      <section class="space-y-4">
       <label>{label("automation.name","Name")}<Input required=true value=name set_value=set_name render_value=true/></label>
       <label>{label("automation.description","Description")}<Textarea value=description set_value=set_description render_value=true/></label>
       <label>{label("automation.trigger","Trigger (JSON)")}<Textarea value=trigger set_value=set_trigger render_value=true/></label>
       <p class="text-sm text-muted-foreground">{r#"{"type":"event","event_type":"blog.post.published"} · {"type":"cron","expression":"0 0 9 * * *"} · {"type":"webhook"}"#}</p>
-      <label>{label("automation.slug","Webhook slug")}<Input value=slug set_value=set_slug render_value=true/></label>
-      <label>{label("automation.secret","Webhook secret")}<Input r#type="password" value=secret set_value=set_secret/></label>
-      <Button disabled=busy on_click=Box::new(move||submit.run(core::save(id.clone(),name.get_untracked(),description.get_untracked(),trigger.get_untracked(),slug.get_untracked(),secret.get_untracked())))>{label("automation.save","Save")}</Button>
+      <Show when=move||webhook.get()>
+       <label>{label("automation.slug","Webhook slug")}<Input value=slug set_value=set_slug render_value=true/></label>
+       <label>{label("automation.secret","Webhook secret")}<Input r#type="password" value=secret set_value=set_secret/></label>
+       <p class="text-sm text-muted-foreground">{label("automation.secret_hint","32–128 bytes; leave blank only to keep the existing binding.")}</p>
+      </Show>
+      <Show when=move||had_webhook && !webhook.get()>
+       <p class="text-sm text-muted-foreground">{label("automation.revoke_hint","Saving removes the previous webhook binding.")}</p>
+      </Show>
+      <Button disabled=busy on_click=Box::new(move||submit.run(core::save(id.clone(),name.get_untracked(),description.get_untracked(),trigger.get_untracked(),slug.get_untracked(),secret.get_untracked(),previous_slug.as_deref())))>{label("automation.save","Save")}</Button>
       {scenario.map(|current|view!{<Steps current versions submit busy/>})}
      </section>
     }

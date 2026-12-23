@@ -89,9 +89,9 @@ test('automationNavItems specifies correct dashboard routes and keyboard shortcu
   assert.equal(root.title, 'Automation');
   assert.equal(root.group, 'modulePlugins');
   assert.equal(root.icon, 'workflow');
-  assert.equal(root.items.length, 2);
+  assert.equal(root.items.length, 3);
 
-  const [allWorkflows, newWorkflow] = root.items;
+  const [allWorkflows, newWorkflow, templates] = root.items;
   assert.equal(allWorkflows.title, 'Scenarios');
   assert.equal(allWorkflows.url, '/dashboard/automation');
   assert.deepEqual(allWorkflows.shortcut, ['a', 'l']);
@@ -99,6 +99,7 @@ test('automationNavItems specifies correct dashboard routes and keyboard shortcu
   assert.equal(newWorkflow.title, 'New scenario');
   assert.equal(newWorkflow.url, '/dashboard/automation/new');
   assert.deepEqual(newWorkflow.shortcut, ['w', 'n']);
+  assert.equal(templates.url, '/dashboard/automation/templates');
 });
 
 test('GraphQL operations expose required workflow queries and mutations', () => {
@@ -302,4 +303,26 @@ test('unconfirmed mutations are not success', async () => {
     /not confirmed/
   );
   await assert.rejects(api.restoreWorkflowVersion('draft', 1), /not confirmed/);
+});
+
+test('scenario trigger payload preserves, rotates and revokes webhook bindings', async () => {
+  const { scenarioTriggerInput } = await import('./core/scenario-trigger.ts');
+  const existing = { triggerConfig: { type: 'webhook' }, webhookSlug: 'old' };
+  assert.deepEqual(scenarioTriggerInput({ triggerType: 'webhook', webhookSlug: 'old' }, existing), {
+    ok: true, input: { triggerConfig: { type: 'webhook' }, webhookSlug: 'old' }
+  });
+  assert.deepEqual(scenarioTriggerInput({ triggerType: 'webhook', webhookSlug: 'new' }, existing), { ok: false, error: 'secretRequired' });
+  assert.deepEqual(scenarioTriggerInput({ triggerType: 'webhook', webhookSlug: 'new', webhookSecret: 'x'.repeat(31) }, existing), { ok: false, error: 'secretLength' });
+  const secret = 'я'.repeat(16);
+  assert.deepEqual(scenarioTriggerInput({ triggerType: 'webhook', webhookSlug: 'new', webhookSecret: secret }, existing), {
+    ok: true, input: { triggerConfig: { type: 'webhook' }, webhookSlug: 'new', webhookSecret: secret }
+  });
+  assert.deepEqual(scenarioTriggerInput({ triggerType: 'manual' }, existing), {
+    ok: true, input: { triggerConfig: { type: 'manual' }, webhookSlug: '', webhookSecret: '' }
+  });
+  assert.deepEqual(scenarioTriggerInput({ triggerType: 'event' }), { ok: false, error: 'eventRequired' });
+  assert.deepEqual(scenarioTriggerInput({ triggerType: 'cron' }), { ok: false, error: 'cronRequired' });
+  assert.deepEqual(scenarioTriggerInput({ triggerType: 'event', triggerEventType: ' event ' }, {
+    triggerConfig: { type: 'event', filter: { key: true } }, webhookSlug: null
+  }), { ok: true, input: { triggerConfig: { type: 'event', event_type: 'event', filter: { key: true } } } });
 });

@@ -2885,6 +2885,35 @@ fn copy(records: &[Record]) -> Result<(), Error> {
 }
 
 #[test]
+fn checked_json_byte_count_keeps_late_candidates_in_bounded_batch() {
+    let mut source = String::new();
+    for index in 0..48 {
+        use std::fmt::Write as _;
+        writeln!(
+            source,
+            "fn count_{index}(value: &Value) -> Result<u64, Error> {{"
+        )
+        .unwrap();
+        source.push_str(&"    1;\n".repeat(100));
+        source.push_str(
+            "    let bytes = serde_json::to_vec(value)?; // report\n    u64::try_from(bytes.len()).map_err(size_error)\n}\n",
+        );
+    }
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/count_batch.rs"), &source)
+        .into_iter()
+        .filter(|finding| finding.rule_name == "JSON Buffer Retained Only for a Checked Byte Count")
+        .map(|finding| finding.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(expected.len(), 48);
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn json_string_size_review_preserves_retained_bytes() {
     let source = r#"
 fn direct(value: &Value) -> Result<usize, Error> {
