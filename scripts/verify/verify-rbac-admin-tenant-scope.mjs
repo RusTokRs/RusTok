@@ -43,6 +43,9 @@ for (const marker of [
   'RBAC principal context is temporarily unavailable',
   'RBAC tenant context is temporarily unavailable',
   'fn rbac_admin_context_error<E: std::fmt::Debug>(',
+  'auth.user_id.is_nil() || auth.session_id.is_nil()',
+  'leptos_axum::extract::<rustok_api::request::NativeReadScope>()',
+  '.read_authenticated(async move {',
   '.shared_get::<RbacModuleAvailabilityHandle>()',
   '.permission_availability(&tenant.id)',
 ]) {
@@ -52,7 +55,8 @@ for (const marker of [
 const principalIndex = bootstrap.indexOf('require_direct_control_plane_user(principal, tenant.id)');
 const permissionIndex = bootstrap.indexOf('has_control_plane_read_permission(&auth.permissions)');
 const policyIndex = bootstrap.indexOf('.permission_availability(&tenant.id)');
-if (principalIndex < 0 || permissionIndex <= principalIndex || policyIndex <= permissionIndex) {
+const scopeIndex = bootstrap.indexOf('.read_authenticated(async move {');
+if (principalIndex < 0 || permissionIndex <= principalIndex || scopeIndex <= permissionIndex || policyIndex <= scopeIndex) {
   fail('RBAC Admin must admit the direct principal and permissions before loading tenant policy');
 }
 

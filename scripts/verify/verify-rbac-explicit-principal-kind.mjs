@@ -161,7 +161,7 @@ for (const [name, source] of [
   // Native admin carries the admitted session ID in its mutation-scope
   // receipt; exclude only that exact identity fence from the inference guard.
   const checked = name === "native"
-    ? source.replace(/mutation_scope:\s*\(!auth\.session_id\.is_nil\(\)\)\.then_some\(RbacMutationScope::Native\s*\{\s*tenant_id:\s*tenant\.id,\s*session_id:\s*auth\.session_id,\s*\}\)/, "")
+    ? source.replace(/mutation_scope:\s*Some\(RbacMutationScope::Native\s*\{\s*tenant_id:\s*tenant\.id,\s*session_id:\s*auth\.session_id,\s*\}\)/, "")
     : source;
   for (const forbidden of [
     "session_id: auth.session_id",

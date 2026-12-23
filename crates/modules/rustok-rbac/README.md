@@ -202,7 +202,12 @@ deletes or hides roles or their grants — the module's grants become
   resolve ownership or effective tenant policy rejects the reads rather than
   presenting every grant as dormant, missing, or core. A deliberately
   uncomposed GraphQL host may omit the provider and use its core catalog.
-  Authentication and write-time policy checks are unchanged.
+  Native bootstrap also uses the host's protected read scope: the original
+  middleware admission is checked before and after catalog loading, including
+  detached SSR document resources. Revoked or missing authority cannot release
+  materialized role data. GraphQL direct control-plane reads require non-nil
+  user and session IDs; HTTP query delivery already revalidates completed
+  reads. Mutations retain their existing commit-time fences and receipts.
 
 ## Known Limitations / Pending Implementation
 
