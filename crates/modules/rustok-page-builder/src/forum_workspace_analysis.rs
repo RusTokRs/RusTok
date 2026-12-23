@@ -87,8 +87,8 @@ pub fn discover_forum_workspace_slots(markup: &str) -> ForumWorkspacePlan {
     inspect_forum_workspace_slots(markup).plan
 }
 
-/// New assignments are checked against the exact released HTML. Existing
-/// assignments still render their first valid marker and safe fallback.
+/// Validate the exact released HTML at assignment and public layout read.
+/// Runtime discovery remains tolerant for standalone artifact consumers.
 pub fn validate_forum_layout(
     markup: &str,
     surface: ForumLayoutSurface,
