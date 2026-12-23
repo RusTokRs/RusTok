@@ -44,6 +44,7 @@ impl ArtifactCapabilityExecution {
             .tenant_id
             .ok_or_else(|| SandboxError::CapabilityDenied(call.capability.clone()))?;
         if installation_id.is_nil()
+            || tenant_id.is_nil()
             || slug.trim().is_empty()
             || version.trim().is_empty()
             || digest.trim().is_empty()
@@ -162,7 +163,14 @@ pub async fn resolve_granted_artifact_capability(
         .resolve(&installation, execution.tenant_id)
         .await
         .map_err(|_| SandboxError::CapabilityDenied(capability.clone()))?;
-    if policy.grant(capability).is_none() {
+    if policy.grant(capability).is_none()
+        || crate::SeaOrmModuleArtifactSecurityResolver::new(db.clone())
+            .resolve(&installation.release)
+            .await
+            .map_err(|_| SandboxError::CapabilityDenied(capability.clone()))?
+            .execution_revision()
+            .is_none()
+    {
         return Err(SandboxError::CapabilityDenied(capability.clone()));
     }
     Ok(installation)
@@ -220,6 +228,9 @@ pub async fn lock_granted_artifact_capability_on(
     if policy.grant(capability).is_none() {
         return Err(denied());
     }
+    crate::SeaOrmModuleArtifactSecurityResolver::require_clear_on(tx, &current.release)
+        .await
+        .map_err(|_| denied())?;
     Ok(policy)
 }
 

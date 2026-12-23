@@ -73,7 +73,8 @@ fn test_security_epoch_preemption_and_fail_closed_containment() {
 
     // Critical security incident occurs (compromised dependency detected)
     let epoch_after_quarantine = registry
-        .advance_epoch("Quarantined 'payment-gateway' due to suspicious outbound connection");
+        .advance_epoch("Quarantined 'payment-gateway' due to suspicious outbound connection")
+        .unwrap();
     assert_eq!(epoch_after_quarantine, GlobalSecurityEpoch(2));
 
     // Job 1 tries to commit with stale Epoch 1 -> MUST FAIL CLOSED!

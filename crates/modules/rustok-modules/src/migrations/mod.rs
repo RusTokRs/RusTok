@@ -164,6 +164,7 @@ mod m20261214_000335_native_activation_continuity;
 mod m20261219_000336_rollout_hold_operation_index;
 mod m20261219_000337_fence_data_object_gc_retention;
 mod m20261223_000338_publication_receipt_revision;
+mod m20261223_000339_artifact_security_state_integrity;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -335,6 +336,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261219_000336_rollout_hold_operation_index::Migration),
         Box::new(m20261219_000337_fence_data_object_gc_retention::Migration),
         Box::new(m20261223_000338_publication_receipt_revision::Migration),
+        Box::new(m20261223_000339_artifact_security_state_integrity::Migration),
     ]
 }
 

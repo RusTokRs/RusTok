@@ -968,33 +968,22 @@ impl SeaOrmArtifactEventDeliveryQueue {
             let installation_id =
                 uuid_from_row(&candidate, "installation_id", backend).map_err(storage_error)?;
 
-            // Revalidate security, quarantine, revocation, and uninstallation state before claim
-            let validity = transaction
-                .query_one_raw(Statement::from_sql_and_values(
-                    backend.db_backend(),
-                    format!(
-                        "SELECT \
-                            i.slug, i.version, i.payload_digest, \
-                            admission.payload_digest AS admission_payload_digest, \
-                            CAST(i.descriptor AS TEXT) AS descriptor, \
-                            admission.status AS admission_status, \
-                            (EXISTS (SELECT 1 FROM module_artifact_uninstall_operations u WHERE u.installation_id = i.installation_id)) AS is_uninstalled, \
-                            (EXISTS (SELECT 1 FROM module_artifact_security_states s WHERE s.module_slug = i.slug AND s.module_version = i.version AND s.payload_digest = i.payload_digest AND s.status IN ('quarantined', 'revoked'))) AS is_revoked \
-                         FROM module_artifact_installations i \
-                         JOIN module_artifact_admissions admission ON admission.installation_id = i.installation_id \
-                         WHERE i.installation_id = {}",
-                        backend.placeholder(1),
-                    ),
-                    vec![backend.uuid_value(installation_id)],
-                ))
-                .await
-                .map_err(storage_error)?;
-
-            if let Some(row) = validity {
-                let descriptor = crate::installation_selection::descriptor_with_identity(&row)
-                    .map_err(storage_error)?;
-                if descriptor.is_none() {
-                    let error = ArtifactEventDeliveryError::InvalidInstallationIdentity;
+            // Use precisely the same admission gate as enqueue and schedule
+            // claims, including tenant scope, lifecycle and retired work.
+            use crate::delivery_descriptor::LoadAdmittedDescriptorError;
+            let unavailable_code = match crate::delivery_descriptor::load_admitted_descriptor(
+                &transaction,
+                backend,
+                tenant_id,
+                installation_id,
+            )
+            .await
+            {
+                Ok(_) => None,
+                Err(LoadAdmittedDescriptorError::SecurityBlocked) => Some("revoked_or_quarantined"),
+                Err(LoadAdmittedDescriptorError::Unavailable) => Some("installation_unavailable"),
+                Err(error) => {
+                    let error = delivery_descriptor_error(error);
                     transaction.rollback().await.map_err(|rollback_error| {
                         storage_error(format!(
                             "{error}; additionally, rolling back the event claim failed: {rollback_error}"
@@ -1002,56 +991,25 @@ impl SeaOrmArtifactEventDeliveryQueue {
                     })?;
                     return Err(error);
                 }
-                let is_revoked: bool = row.try_get("", "is_revoked").map_err(storage_error)?;
-                let is_uninstalled: bool =
-                    row.try_get("", "is_uninstalled").map_err(storage_error)?;
-                let admission_status: String =
-                    row.try_get("", "admission_status").map_err(storage_error)?;
-
-                if is_revoked {
-                    transaction
-                        .execute_raw(Statement::from_sql_and_values(
-                            backend.db_backend(),
-                            format!(
-                                "UPDATE module_artifact_event_deliveries \
-                                 SET status = 'dead_letter', dead_lettered_at = {}, last_error_code = 'revoked_or_quarantined', \
-                                     claimed_by = NULL, claimed_until = NULL \
-                                 WHERE delivery_id = {} AND tenant_id = {}",
-                                backend.now_sql(),
-                                backend.placeholder(1),
-                                backend.placeholder(2),
-                            ),
-                            vec![backend.uuid_value(delivery_id), backend.uuid_value(tenant_id)],
-                        ))
-                        .await
-                        .map_err(storage_error)?;
-                    continue;
+            };
+            if let Some(code) = unavailable_code {
+                let changed = transaction
+                    .execute_raw(Statement::from_sql_and_values(
+                        backend.db_backend(),
+                        format!(
+                            "UPDATE module_artifact_event_deliveries \
+                             SET status = 'dead_letter', dead_lettered_at = {}, last_error_code = {}, \
+                                 claimed_by = NULL, claimed_until = NULL \
+                             WHERE delivery_id = {} AND tenant_id = {} AND status = 'pending'",
+                            backend.now_sql(), backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                        ),
+                        vec![code.into(), backend.uuid_value(delivery_id), backend.uuid_value(tenant_id)],
+                    ))
+                    .await.map_err(storage_error)?;
+                if changed.rows_affected() != 1 {
+                    return Err(ArtifactEventDeliveryError::ClaimLost);
                 }
-
-                if is_uninstalled || admission_status != "active" {
-                    transaction
-                        .execute_raw(Statement::from_sql_and_values(
-                            backend.db_backend(),
-                            format!(
-                                "UPDATE module_artifact_event_deliveries \
-                                 SET status = 'dead_letter', dead_lettered_at = {}, last_error_code = 'installation_unavailable', \
-                                     claimed_by = NULL, claimed_until = NULL \
-                                 WHERE delivery_id = {} AND tenant_id = {}",
-                                backend.now_sql(),
-                                backend.placeholder(1),
-                                backend.placeholder(2),
-                            ),
-                            vec![backend.uuid_value(delivery_id), backend.uuid_value(tenant_id)],
-                        ))
-                        .await
-                        .map_err(storage_error)?;
-                    continue;
-                }
-            } else {
-                // A missing installation or admission cannot establish the
-                // immutable identity needed for a terminal security decision.
-                transaction.rollback().await.map_err(storage_error)?;
-                return Err(ArtifactEventDeliveryError::InvalidInstallationIdentity);
+                continue;
             }
 
             // This fence is independent of both the attempt budget and any
@@ -1237,17 +1195,24 @@ async fn load_admitted_descriptor<C: ConnectionTrait>(
         installation_id,
     )
     .await
-    .map_err(|error| match error {
-        crate::delivery_descriptor::LoadAdmittedDescriptorError::Unavailable => {
+    .map_err(delivery_descriptor_error)
+}
+
+fn delivery_descriptor_error(
+    error: crate::delivery_descriptor::LoadAdmittedDescriptorError,
+) -> ArtifactEventDeliveryError {
+    use crate::delivery_descriptor::LoadAdmittedDescriptorError;
+    match error {
+        LoadAdmittedDescriptorError::Unavailable | LoadAdmittedDescriptorError::SecurityBlocked => {
             ArtifactEventDeliveryError::InstallationUnavailable
         }
-        crate::delivery_descriptor::LoadAdmittedDescriptorError::InvalidIdentity => {
+        LoadAdmittedDescriptorError::InvalidIdentity => {
             ArtifactEventDeliveryError::InvalidInstallationIdentity
         }
-        crate::delivery_descriptor::LoadAdmittedDescriptorError::Storage(message) => {
+        LoadAdmittedDescriptorError::Storage(message) => {
             ArtifactEventDeliveryError::Storage(message)
         }
-    })
+    }
 }
 
 async fn expire_claims<C: ConnectionTrait>(
@@ -2268,6 +2233,82 @@ mod contract_projection_tests {
             .try_get("", "count")
             .unwrap();
         assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn event_claim_rechecks_tenant_enablement_and_retired_work() {
+        use crate::installation_selection::test_support::ProjectionFixture;
+        let fixture = ProjectionFixture::new().await;
+        for sql in [
+            "CREATE TABLE module_artifact_work_generations (installation_id TEXT, retired INTEGER)",
+            "CREATE TABLE module_artifact_security_states (module_slug TEXT, module_version TEXT, payload_digest TEXT, status TEXT)",
+            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
+        ] {
+            fixture.db.execute_unprepared(sql).await.unwrap();
+        }
+        let queue = SeaOrmArtifactEventDeliveryQueue::new(
+            fixture.db.clone(),
+            ArtifactEventDeliveryConfig::default(),
+        )
+        .unwrap();
+        for (installation, disabled) in [(fixture.platform, true), (fixture.other, false)] {
+            let receipt = queue
+                .enqueue(ArtifactEventDeliveryRequest {
+                    tenant_id: fixture.tenant,
+                    installation_id: installation,
+                    binding_id: "event_handler".into(),
+                    source: ArtifactEventDeliverySource {
+                        event_id: Uuid::new_v4(),
+                        event_type: "sample.event".into(),
+                        schema_version: 1,
+                        payload: serde_json::json!({}),
+                    },
+                })
+                .await
+                .unwrap();
+            if disabled {
+                fixture
+                    .db
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Sqlite,
+                        "INSERT INTO module_artifact_tenant_lifecycle VALUES (?1,?2,0)",
+                        vec![
+                            installation.to_string().into(),
+                            fixture.tenant.to_string().into(),
+                        ],
+                    ))
+                    .await
+                    .unwrap();
+            } else {
+                fixture
+                    .db
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Sqlite,
+                        "INSERT INTO module_artifact_work_generations VALUES (?1,1)",
+                        vec![installation.to_string().into()],
+                    ))
+                    .await
+                    .unwrap();
+            }
+            assert!(
+                queue
+                    .claim_next(fixture.tenant, "worker")
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            let row = fixture.db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT status,attempt,last_error_code FROM module_artifact_event_deliveries WHERE delivery_id=?1",
+                vec![receipt.delivery_id.to_string().into()],
+            )).await.unwrap().unwrap();
+            assert_eq!(row.try_get::<String>("", "status").unwrap(), "dead_letter");
+            assert_eq!(row.try_get::<i64>("", "attempt").unwrap(), 0);
+            assert_eq!(
+                row.try_get::<String>("", "last_error_code").unwrap(),
+                "installation_unavailable"
+            );
+        }
     }
 
     #[tokio::test]

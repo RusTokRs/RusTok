@@ -7033,3 +7033,36 @@ identity and selected/observed parity. Detection:
 `rg -n 'native-composition-opt-ins|composition_roots' xtask/src/scaffold crates/libs/rustok-manifest/src`.
 Owner: [native build](../../crates/libs/rustok-manifest/src/native_build.rs);
 adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
+
+
+### P-MODULE-SECURITY-ABSENT-WITNESS
+
+- **Category / dimensions:** authorization, continuity, persistence.
+  Global release-security and registry-witness readers could treat an RLS-hidden
+  row as an implicit clear or unlisted baseline. Observe absence only with
+  complete visibility of every global authority relation in the same statement;
+  commit checks require current isolation. Preserve exact successor revisions
+  and terminal revocation even under ordinary DML. An independent current-grant
+  gate must deny blocked releases without claiming execution-lease continuity.
+- **Owner:** [security state](../../crates/modules/rustok-modules/src/security_state.rs),
+  [capability router](../../crates/modules/rustok-modules/src/artifact_capability_router.rs);
+  [witness migration](../../crates/modules/rustok-modules/src/migrations/m20261223_000339_artifact_security_state_integrity.rs).
+
+### P-MODULE-OBJECT-GC-UNPROVEN-FIRST-DELETE
+
+- **Category / dimensions:** destructive effects, tenant identity, timing.
+  A queue locator with an old-looking suffix is not proof of owned bytes.
+  Require exact published allocation evidence before the first delete or
+  reclaim; retire it durably under the claim and recheck grace using the
+  database clock after acquiring owner locks. Missing or foreign identity
+  remains retained, even if the object exists and no local reference is visible.
+- **Owner:** [data-object GC](../../crates/modules/rustok-modules/src/data/gc.rs).
+
+### P-MODULE-SETTINGS-COLLECTION-HELD-PREFIX
+
+- **Category / dimensions:** liveness, bounded scanning.
+  A fixed first page of policy-denied or held settings recovery points could
+  prevent every later point from reaching its locked collection check. Return a
+  tenant/policy-bound continuation after the last examined point; resume after
+  held rows and wrap after end of round. This cursor is not deletion authority.
+- **Owner:** [settings recovery collection](../../crates/modules/rustok-modules/src/artifact_settings_recovery.rs).

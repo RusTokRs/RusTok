@@ -65,12 +65,6 @@ impl SeaOrmArtifactInstallationStore {
                 version: field("version")?,
                 digest: field("payload_digest")?,
             };
-            if field("admission_payload_digest")? != release.digest {
-                return Err(ArtifactInstallationResolveError::Invariant(
-                    "selected artifact admission payload does not match the installation"
-                        .to_string(),
-                ));
-            }
             artifacts.push(decode_installed_artifact_row(&row, backend, &release)?);
         }
         tx.commit()
@@ -159,6 +153,7 @@ impl SeaOrmArtifactInstallationStore {
                      installation.registry, installation.repository, installation.manifest_digest, \
                      installation.slug, installation.version, installation.payload_digest, \
                      admission.media_type AS payload_media_type, \
+                     admission.payload_digest AS admission_payload_digest, \
                      CAST(installation.descriptor AS TEXT) AS descriptor, \
                      installation.dependency_graph_revision, installation.dependency_graph_digest, \
                      CAST(installation.dependency_lock AS TEXT) AS dependency_lock, \
@@ -415,19 +410,7 @@ pub(crate) async fn resolve_active_many_in_transaction(
                 Err(ArtifactInstallationResolveError::NotActiveSelection)
             }
             Some(Some((index, _, _))) => {
-                let admission_digest: String = rows[*index]
-                    .try_get("", "admission_payload_digest")
-                    .map_err(|error| {
-                        ArtifactInstallationResolveError::Invariant(error.to_string())
-                    })?;
-                if admission_digest != release.digest {
-                    Err(ArtifactInstallationResolveError::Invariant(
-                        "selected artifact admission payload does not match the installation"
-                            .to_string(),
-                    ))
-                } else {
-                    decode_installed_artifact_row(&rows[*index], backend, release)
-                }
+                decode_installed_artifact_row(&rows[*index], backend, release)
             }
         };
         results.push(result);
@@ -633,6 +616,9 @@ fn decode_installed_artifact_row(
     let persisted_payload_digest: String = row
         .try_get("", "payload_digest")
         .map_err(|error| ArtifactInstallationResolveError::Invariant(error.to_string()))?;
+    let admission_digest: String = row
+        .try_get("", "admission_payload_digest")
+        .map_err(|error| ArtifactInstallationResolveError::Invariant(error.to_string()))?;
     let persisted_graph_revision = u64::try_from(persisted_graph_revision).map_err(|_| {
         ArtifactInstallationResolveError::Invariant(
             "artifact installation dependency graph revision is invalid".to_string(),
@@ -641,6 +627,7 @@ fn decode_installed_artifact_row(
     if descriptor.slug != persisted_slug
         || descriptor.version != persisted_version
         || descriptor.artifact_digest != persisted_payload_digest
+        || admission_digest != persisted_payload_digest
         || descriptor.release_ref() != *release
         || dependency_lock.graph_revision != persisted_graph_revision
         || dependency_lock.graph_digest != persisted_graph_digest

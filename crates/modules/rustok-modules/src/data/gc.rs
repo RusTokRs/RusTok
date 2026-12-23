@@ -85,8 +85,9 @@ impl CandidateOrderKey {
 ///    transaction.
 ///
 /// A crash between those steps leaves a `deleting` candidate. Lease-based
-/// recovery requires permanent publication evidence for a never-reused
-/// physical key; old keys without that evidence require offline recovery.
+/// recovery and the initial claim both require permanent publication
+/// evidence for a never-reused physical key. Old keys with surviving
+/// metadata were backfilled; absence of evidence requires offline recovery.
 #[derive(Clone)]
 pub struct SeaOrmArtifactDataObjectGcService {
     db: DatabaseConnection,
@@ -118,11 +119,11 @@ impl SeaOrmArtifactDataObjectGcService {
         {
             return Err(ArtifactDataError::InvalidObject);
         }
-        let checked_at = Utc::now();
         let transaction = self.db.begin().await.map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id).await?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+        let checked_at = gc_database_clock(&transaction, backend).await?;
         let p = |index| backend.placeholder(index);
         let new_round = if cursor.round.is_none() {
             let tail = transaction
@@ -249,10 +250,7 @@ impl SeaOrmArtifactDataObjectGcService {
                 continue;
             }
 
-            let Some((claimed_revision, permanent_identity)) = self
-                .claim_candidate(tenant_id, &candidate, Utc::now())
-                .await?
-            else {
+            let Some(claimed_revision) = self.claim_candidate(tenant_id, &candidate).await? else {
                 result.retained = result
                     .retained
                     .checked_add(1)
@@ -267,7 +265,9 @@ impl SeaOrmArtifactDataObjectGcService {
             let path = Path::from(candidate.storage_key.as_str());
             match self.storage.objects.delete(&path).await {
                 Ok(()) => {}
-                Err(object_store::Error::NotFound { .. }) if permanent_identity => {}
+                // Every committed claim has retired exact, never-reused
+                // publication evidence, so NotFound is a safe retry outcome.
+                Err(object_store::Error::NotFound { .. }) => {}
                 Err(error) => return Err(storage_error(error)),
             }
             crate::collection_absence::confirm_absence(&self.storage, &path)
@@ -355,8 +355,7 @@ impl SeaOrmArtifactDataObjectGcService {
         &self,
         tenant_id: Uuid,
         candidate: &ArtifactDataObjectGcCandidate,
-        claimed_at: DateTime<Utc>,
-    ) -> Result<Option<(u64, bool)>, ArtifactDataError> {
+    ) -> Result<Option<u64>, ArtifactDataError> {
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(storage_error)?;
@@ -388,7 +387,7 @@ impl SeaOrmArtifactDataObjectGcService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT state, revision, delete_started_at
+                    "SELECT state, revision, queued_at, delete_started_at
                      FROM module_artifact_data_object_gc_candidates
                      WHERE tenant_id = {} AND candidate_id = {} AND storage_key = {}
                        AND data_owner_id = {} AND namespace_instance_id = {} AND policy_revision = {}{}",
@@ -416,6 +415,21 @@ impl SeaOrmArtifactDataObjectGcService {
             return Ok(None);
         };
 
+        // The inventory is not collection authority. Re-read grace and the
+        // live database clock after both owner locks have been acquired.
+        let claimed_at = gc_database_clock(&transaction, backend).await?;
+        let queued_at = backend
+            .datetime_from_row(&candidate_row, "queued_at")
+            .map_err(storage_error)?;
+        if queued_at
+            .checked_add_signed(Duration::seconds(
+                ARTIFACT_DATA_OBJECT_GC_RETENTION_WINDOW_SECONDS,
+            ))
+            .is_none_or(|deadline| deadline > claimed_at)
+        {
+            transaction.commit().await.map_err(storage_error)?;
+            return Ok(None);
+        }
         let state: String = candidate_row.try_get("", "state").map_err(storage_error)?;
         let revision: i64 = candidate_row
             .try_get("", "revision")
@@ -443,24 +457,20 @@ impl SeaOrmArtifactDataObjectGcService {
             &candidate.storage_key,
         )
         .await?;
-        let (permanent_identity, key_retired) = match key_state.as_ref() {
-            Some((state, retired)) if state == "published" => (true, *retired),
+        let key_retired = match key_state.as_ref() {
+            Some((state, retired)) if state == "published" => *retired,
             Some((state, _)) if state == "reserved" => {
                 transaction.commit().await.map_err(storage_error)?;
                 return Ok(None);
             }
             None => {
-                // New physical-key layouts fail closed without allocation evidence.
-                if candidate.storage_key.ends_with(".object")
-                    || candidate.storage_key.ends_with(".part")
-                    || candidate.storage_key.ends_with(".snapshot")
-                    || candidate.storage_key.ends_with(".restore")
-                    || candidate.storage_key.ends_with(".migration")
-                {
-                    transaction.commit().await.map_err(storage_error)?;
-                    return Ok(None);
-                }
-                (false, false)
+                // Migration 000230 reserved all surviving queue identities.
+                // An arbitrary path or suffix cannot replace exact tenant,
+                // owner and namespace evidence, even for the FIRST delete.
+                tracing::warn!(candidate_id = %candidate.candidate_id, %tenant_id,
+                    "artifact data GC retained a candidate without exact physical publication evidence");
+                transaction.commit().await.map_err(storage_error)?;
+                return Ok(None);
             }
             Some(_) => return Err(storage_error("unknown physical key state")),
         };
@@ -491,7 +501,7 @@ impl SeaOrmArtifactDataObjectGcService {
                                 .to_string(),
                         )
                     })?;
-                if !permanent_identity || claimed_at < stale_at {
+                if claimed_at < stale_at {
                     transaction.commit().await.map_err(storage_error)?;
                     return Ok(None);
                 }
@@ -628,7 +638,7 @@ impl SeaOrmArtifactDataObjectGcService {
             ));
         }
 
-        if permanent_identity && !key_retired {
+        if !key_retired {
             retire_private_object_key(
                 &transaction,
                 tenant_id,
@@ -640,7 +650,7 @@ impl SeaOrmArtifactDataObjectGcService {
         }
 
         transaction.commit().await.map_err(storage_error)?;
-        Ok(Some((claimed_revision, permanent_identity)))
+        Ok(Some(claimed_revision))
     }
 
     async fn complete_candidate(
@@ -683,6 +693,23 @@ impl SeaOrmArtifactDataObjectGcService {
         transaction.commit().await.map_err(storage_error)?;
         Ok(())
     }
+}
+
+async fn gc_database_clock(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+) -> Result<DateTime<Utc>, ArtifactDataError> {
+    let row = transaction
+        .query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            format!("SELECT {} AS checked_at", backend.lease_now_sql()),
+        ))
+        .await
+        .map_err(storage_error)?
+        .ok_or_else(|| storage_error("artifact data GC database clock unavailable"))?;
+    backend
+        .datetime_from_row(&row, "checked_at")
+        .map_err(storage_error)
 }
 
 struct ArtifactDataObjectGcCandidate {
