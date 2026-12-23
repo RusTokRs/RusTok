@@ -184,6 +184,7 @@ jobs:
           cargo +1.100.1 check --locked -p rustok-forum-admin --features ssr 2>&1 | tee "$RUNNER_TEMP/forum-forum-embedded.log"
           cargo +1.100.1 check --locked -p rustok-forum-admin --target wasm32-unknown-unknown --features hydrate 2>&1 | tee -a "$RUNNER_TEMP/forum-forum-embedded.log"
           cargo +1.100.1 check --locked -p rustok-forum-storefront --target wasm32-unknown-unknown --features hydrate 2>&1 | tee -a "$RUNNER_TEMP/forum-forum-embedded.log"
+          cargo +1.100.1 test --locked -p rustok-ui-leptos --lib test_icon_set_is_unique_and_non_empty 2>&1 | tee -a "$RUNNER_TEMP/forum-forum-embedded.log"
       - name: Test forum solution owner and read projections
         id: solution-owner
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}

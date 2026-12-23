@@ -496,6 +496,7 @@ fn test_icon_set_is_unique_and_non_empty() {
         IconName::Lock,
         IconName::Moon,
         IconName::PanelLeft,
+        IconName::Pin,
         IconName::Plus,
         IconName::Search,
         IconName::ShieldCheck,

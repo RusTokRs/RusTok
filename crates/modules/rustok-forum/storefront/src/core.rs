@@ -102,7 +102,7 @@ pub fn forum_storefront_status_badge_class(status_class: &'static str) -> &'stat
 }
 
 pub fn forum_storefront_unread_badge_class() -> &'static str {
-    "rounded-full bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300"
+    "inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300"
 }
 
 pub fn forum_storefront_category_card_view_model(

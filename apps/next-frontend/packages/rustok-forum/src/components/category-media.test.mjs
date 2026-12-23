@@ -52,3 +52,17 @@ test('full discussion and preview show the admitted cover and update it only aft
   assert.match(preview, /<ForumTopicCoverBanner url=\{topic\.coverUrl\}/);
   assert.match(editor, /onCoverChange\(cover\.coverUrl \?\? null\)/);
 });
+
+test('topic card images and status badges remain distinct on both storefronts', () => {
+  const next = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/topic_feed.rs', import.meta.url), 'utf8');
+  for (const source of [next, leptos]) {
+    assert.match(source, /min-w-0 grow basis-48/);
+    assert.match(source, /ms-auto flex max-w-full shrink-0 flex-wrap/);
+    assert.match(source, /aria-hidden="true" class(?:Name)?="h-1.5 w-1.5 shrink-0 rounded-full bg-current"/);
+  }
+  assert.match(next, /<Pin [^>]*aria-hidden="true"/);
+  assert.match(next, /<Lock [^>]*aria-hidden="true"/);
+  assert.match(leptos, /<Icon name=IconName::Pin size=12/);
+  assert.match(leptos, /<Icon name=IconName::Lock size=12/);
+});
