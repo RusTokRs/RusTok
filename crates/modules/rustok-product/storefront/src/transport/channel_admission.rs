@@ -2,36 +2,33 @@ use std::sync::Arc;
 
 use rustok_api::{HostRuntimeContext, PortActor, PortContext, PortError, RequestContext};
 use rustok_channel_ports::{
-    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ReadChannelPublicModule,
+    ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
+    resolve_verified_active_selection,
 };
 use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 /// Check the exact live channel selected by the host; never substitute local SQL.
-pub(super) async fn modules_available(
+pub(super) async fn identity_available(
     host: &HostRuntimeContext,
     tenant_id: Uuid,
     request: &RequestContext,
-    modules: &[&str],
     deadline: Instant,
 ) -> Result<bool, PortError> {
-    check_modules(
-        host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>()
+    check_identity(
+        host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>()
             .as_deref(),
         tenant_id,
         request,
-        modules,
         deadline,
     )
     .await
 }
 
-async fn check_modules(
-    port: Option<&dyn ChannelPublicModuleReadPort>,
+async fn check_identity(
+    port: Option<&dyn ActiveChannelSelectionPort>,
     tenant_id: Uuid,
     request: &RequestContext,
-    modules: &[&str],
     deadline: Instant,
 ) -> Result<bool, PortError> {
     if tenant_id.is_nil() || request.tenant_id != tenant_id {
@@ -40,7 +37,7 @@ async fn check_modules(
     let channel = match (request.channel_id, request.channel_slug.as_deref()) {
         (None, None) => return Ok(true),
         (Some(id), Some(slug)) if !id.is_nil() && !slug.trim().is_empty() => {
-            ChannelPublicModuleSelector::IdAndSlug {
+            ChannelSelection::IdAndSlug {
                 id,
                 slug: slug.to_owned(),
             }
@@ -59,57 +56,58 @@ async fn check_modules(
             "Storefront channel availability check ran out of time",
         )
     };
-    for &module in modules {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.as_millis() == 0 {
-            return Err(expired());
-        }
-        let context = PortContext::new(
-            tenant_id.to_string(),
-            PortActor::service("product-storefront"),
-            request.locale.as_str(),
-            request.correlation_id.as_str(),
-        )
-        .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
-        .with_deadline(remaining);
-        let enabled = timeout_at(
-            deadline,
-            port.is_public_module_available(
-                context,
-                ReadChannelPublicModule {
-                    channel: channel.clone(),
-                    module_slug: module.into(),
-                },
-            ),
-        )
-        .await
-        .map_err(|_| expired())??;
-        if !enabled {
-            return Ok(false);
-        }
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.as_millis() == 0 {
+        return Err(expired());
     }
-    Ok(true)
+    let context = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::service("product-storefront"),
+        request.locale.as_str(),
+        request.correlation_id.as_str(),
+    )
+    .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
+    .with_deadline(remaining);
+    match timeout_at(
+        deadline,
+        resolve_verified_active_selection(port, context, tenant_id, channel),
+    )
+    .await
+    .map_err(|_| expired())?
+    {
+        Ok(_) => Ok(true),
+        Err(error)
+            if matches!(
+                error.kind,
+                rustok_api::PortErrorKind::NotFound | rustok_api::PortErrorKind::Validation
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use rustok_api::PortErrorKind;
+    use rustok_channel_ports::ActiveChannelSelection;
     use std::{sync::Mutex, time::Duration};
 
     struct Provider {
         tenant: Uuid,
         channel: Uuid,
-        calls: Mutex<Vec<String>>,
+        calls: Mutex<Vec<ChannelSelection>>,
     }
 
     #[async_trait::async_trait]
-    impl ChannelPublicModuleReadPort for Provider {
-        async fn is_public_module_available(
+    impl ActiveChannelSelectionPort for Provider {
+        async fn resolve_active_selection(
             &self,
             context: PortContext,
-            request: ReadChannelPublicModule,
-        ) -> Result<bool, PortError> {
+            selector: ChannelSelection,
+        ) -> Result<ActiveChannelSelection, PortError> {
             assert_eq!(context.tenant_id, self.tenant.to_string());
             assert_eq!(context.actor, PortActor::service("product-storefront"));
             assert_eq!(context.locale, "en");
@@ -118,16 +116,26 @@ mod tests {
                 context
                     .claims
                     .iter()
-                    .any(|claim| claim == CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+                    .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
             );
             assert!(matches!(context.deadline_ms, Some(1..=2_000)));
-            self.calls.lock().unwrap().push(request.module_slug.clone());
-            Ok(request.channel
-                == ChannelPublicModuleSelector::IdAndSlug {
+            self.calls.lock().unwrap().push(selector.clone());
+            if selector
+                != (ChannelSelection::IdAndSlug {
                     id: self.channel,
                     slug: "web".into(),
-                }
-                && request.module_slug != "media")
+                })
+            {
+                return Err(PortError::not_found(
+                    "channel.inactive",
+                    "Channel not found",
+                ));
+            }
+            Ok(ActiveChannelSelection {
+                tenant_id: self.tenant,
+                id: self.channel,
+                slug: "web".into(),
+            })
         }
     }
 
@@ -144,7 +152,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn native_catalog_preserves_exact_scope_and_stops_on_module_denial() {
+    async fn native_catalog_preserves_exact_scope_and_stops_on_identity_denial() {
         let tenant = Uuid::new_v4();
         let channel = Uuid::new_v4();
         let request = request(tenant, channel);
@@ -155,7 +163,7 @@ mod tests {
         };
         let deadline = || Instant::now() + Duration::from_secs(2);
         assert_eq!(
-            check_modules(None, tenant, &request, &["commerce"], deadline())
+            check_identity(None, tenant, &request, deadline())
                 .await
                 .unwrap_err()
                 .kind,
@@ -166,12 +174,12 @@ mod tests {
             ..request.clone()
         };
         assert!(
-            !check_modules(None, tenant, &partial, &["commerce"], deadline())
+            !check_identity(None, tenant, &partial, deadline())
                 .await
                 .unwrap()
         );
         assert!(
-            !check_modules(None, Uuid::new_v4(), &request, &["commerce"], deadline())
+            !check_identity(None, Uuid::new_v4(), &request, deadline())
                 .await
                 .unwrap()
         );
@@ -180,50 +188,48 @@ mod tests {
             ..partial
         };
         assert!(
-            check_modules(None, tenant, &unscoped, &["commerce"], deadline())
+            check_identity(None, tenant, &unscoped, deadline())
                 .await
                 .unwrap()
         );
 
         assert!(
-            check_modules(Some(&port), tenant, &request, &["commerce"], deadline())
+            check_identity(Some(&port), tenant, &request, deadline())
                 .await
                 .unwrap()
-        );
-        assert!(
-            !check_modules(
-                Some(&port),
-                tenant,
-                &request,
-                &["product", "media", "pricing"],
-                deadline()
-            )
-            .await
-            .unwrap()
         );
         let stale = RequestContext {
             channel_slug: Some("old-web".into()),
             ..request
         };
         assert!(
-            !check_modules(Some(&port), tenant, &stale, &["product"], deadline())
+            !check_identity(Some(&port), tenant, &stale, deadline())
                 .await
                 .unwrap()
         );
         assert_eq!(
             *port.calls.lock().unwrap(),
-            ["commerce", "product", "media", "product"]
+            [
+                ChannelSelection::IdAndSlug {
+                    id: channel,
+                    slug: "web".into()
+                },
+                ChannelSelection::IdAndSlug {
+                    id: channel,
+                    slug: "old-web".into()
+                }
+            ]
         );
     }
 
     struct UnresponsiveProvider;
     #[async_trait::async_trait]
-    impl ChannelPublicModuleReadPort for UnresponsiveProvider {
-        async fn is_public_module_available(
+    impl ActiveChannelSelectionPort for UnresponsiveProvider {
+        async fn resolve_active_selection(
             &self,
             _: PortContext,
-            _: ReadChannelPublicModule,
-        ) -> Result<bool, PortError> {
+            _: ChannelSelection,
+        ) -> Result<ActiveChannelSelection, PortError> {
             std::future::pending().await
         }
     }
@@ -232,11 +238,10 @@ mod tests {
     async fn native_catalog_times_out_a_provider_within_the_request_budget() {
         let tenant = Uuid::new_v4();
         let request = request(tenant, Uuid::new_v4());
-        let error = check_modules(
+        let error = check_identity(
             Some(&UnresponsiveProvider),
             tenant,
             &request,
-            &["commerce"],
             Instant::now() + Duration::from_millis(10),
         )
         .await

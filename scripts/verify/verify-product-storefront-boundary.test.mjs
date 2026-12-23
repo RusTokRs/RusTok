@@ -433,7 +433,7 @@ test("product storefront boundary verifier passes canonical fixture", () => {
   }
 });
 
-test("native catalog admission pins the Commerce capability, not call layout", () => {
+test("native catalog admission pins the active Channel identity, not call layout", () => {
   const root = withFixture();
   try {
     const adapter = path.join(
@@ -442,17 +442,17 @@ test("native catalog admission pins the Commerce capability, not call layout", (
     );
     const source = readFileSync(adapter, "utf8");
     const call =
-      /modules_available\(\s*host,\s*tenant_id,\s*request,\s*&\["commerce"\],\s*deadline,?\s*\)/;
+      /identity_available\(\s*host,\s*tenant_id,\s*request,\s*deadline,?\s*\)/;
     assert.match(source, call);
     const wrapped = source.replace(
       call,
-      'modules_available(\n    host,\n    tenant_id,\n    request,\n    &["commerce"],\n    deadline,\n)',
+      'identity_available(\n    host,\n    tenant_id,\n    request,\n    deadline,\n)',
     );
     writeFileSync(adapter, wrapped);
     const passes = runVerifier(root);
     assert.equal(passes.status, 0, passes.stderr || passes.stdout);
 
-    writeFileSync(adapter, source.replace(call, 'modules_available(host, tenant_id, request, &["product"], deadline)'));
+    writeFileSync(adapter, source.replace(call, 'identity_available(host, tenant_id, &other_request, deadline)'));
     const fails = runVerifier(root);
     assert.notEqual(fails.status, 0);
     assert.match(fails.stderr, /catalog entry uses Channel capability/);

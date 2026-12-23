@@ -4,7 +4,7 @@ use rustok_blog::{
     CategoryService, CreateCategoryInput, CreatePostInput, PostService, PublicFeaturedSelection,
     PublicLatestSelection,
 };
-use rustok_channel::{BindChannelModuleInput, ChannelService, CreateChannelInput};
+use rustok_channel::{ChannelService, CreateChannelInput};
 use rustok_core::{SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{ConnectionTrait, Statement};
@@ -34,24 +34,13 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
 
     let channels = ChannelService::new(db.clone());
     for slug in ["web", "mobile"] {
-        let channel = channels
+        channels
             .create_channel(CreateChannelInput {
                 tenant_id,
                 slug: slug.into(),
                 name: slug.into(),
                 settings: None,
             })
-            .await
-            .unwrap();
-        channels
-            .bind_module(
-                channel.id,
-                BindChannelModuleInput {
-                    module_slug: "blog".into(),
-                    is_enabled: true,
-                    settings: None,
-                },
-            )
             .await
             .unwrap();
     }

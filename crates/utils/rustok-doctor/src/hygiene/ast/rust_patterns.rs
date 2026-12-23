@@ -2,6 +2,7 @@ use super::{AstFinding, Severity, is_test_item};
 
 mod blocking_helpers;
 mod client_builds;
+mod json_copy;
 mod json_digest;
 mod json_size;
 mod linear_lookup;
@@ -642,6 +643,17 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+    fn report_selected_json_clone(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_ZERO_COPY_OPPORTUNITY,
+            "Selected JSON Cloned Before Deserialization",
+            Severity::Medium,
+            "A literal JSON field is selected from a local value and cloned, or the same whole value is cloned as the missing-field fallback, before qualified serde_json::from_value consumes the temporary.",
+            "Review decoding the selected borrowed field or the borrowed whole value when absent. Preserve present null/invalid values as errors rather than falling back, and compare the custom Deserialize visitor and error behavior.",
+        );
+    }
+
     fn check_zero_copy_deserialization(&mut self, signature: &Signature) {
         let owned_parameters = owned_deserialization_type_parameters(signature);
         if owned_parameters.is_empty() {
@@ -1088,6 +1100,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.check_logic_block(block);
         for (index, statement) in block.stmts.iter().enumerate() {
+            if let Some(line) = json_copy::adjacent_selected_decode(block, index) {
+                self.report_selected_json_clone(line);
+            }
             if let Some((line, encoding)) = json_size::guarded_length(block, index) {
                 self.add(
                     line,
@@ -1806,6 +1821,27 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 Severity::Medium,
                 "A local JSON value or field is cloned into serde_json::from_value before the Result is mapped to an error or Option. A deep clone can duplicate even fields that the returned type never reads.",
                 "Move the original value if it is no longer needed, or review deserialization from a borrowed Value when the input must remain available. Compare the accepted output and rejection behavior, including custom Serde visitors. Owned deserialization can reuse allocations, so measure rather than assuming a universal improvement.",
+            );
+        }
+        if item.attrs.is_empty()
+            && item.turbofish.is_none()
+            && ((method == "map_err" && item.args.len() == 1)
+                || (method == "ok" && item.args.is_empty()))
+            && let Some(line) = json_copy::selected_clone_decode(&item.receiver)
+        {
+            self.report_selected_json_clone(line);
+        }
+        if let Some((line, projection)) = json_copy::cloned_array_projection(item) {
+            self.add(
+                line,
+                RUST_INTERMEDIATE_COLLECT,
+                "Entire JSON Array Cloned Before Collected Projection",
+                Severity::Medium,
+                match projection {
+                    json_copy::ArrayProjection::Text => "An entire JSON array is cloned before filtering it into owned strings. Even discarded non-string values are recursively copied.",
+                    json_copy::ArrayProjection::Decode => "An entire borrowed JSON array is cloned before a collected per-item serde_json::from_value projection, duplicating even fields skipped by the decoded types.",
+                },
+                "Review iterating borrowed elements or consuming an already-owned JSON array directly. Preserve missing/non-array handling, order, rejected-entry handling and decoded output/error semantics; do not assume borrowed deserialization always wins.",
             );
         }
         if let Some(reason) = redundant_whitespace_adapter(item) {

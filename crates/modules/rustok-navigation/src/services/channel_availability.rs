@@ -5,26 +5,28 @@ use rustok_api::{
     module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_channel_ports::{
-    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ReadChannelPublicModule,
+    ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
+    resolve_verified_active_selection,
 };
 use uuid::Uuid;
 
 /// The caller must supply the tenant established by the host, not by the client.
 pub(crate) async fn public_menu_channel_available(
-    channels: Option<&dyn ChannelPublicModuleReadPort>,
+    channels: Option<&dyn ActiveChannelSelectionPort>,
     tenant_id: Uuid,
     request: &RequestContext,
 ) -> Result<bool, PortError> {
-    if request.tenant_id != tenant_id {
+    if tenant_id.is_nil() || request.tenant_id != tenant_id {
         return Ok(false);
     }
-    let Some(channel_id) = request.channel_id else {
-        return Ok(true);
+    let selector = match (request.channel_id, request.channel_slug.as_deref()) {
+        (None, None) => return Ok(true),
+        (Some(id), Some(slug)) => ChannelSelection::IdAndSlug {
+            id,
+            slug: slug.into(),
+        },
+        _ => return Ok(false),
     };
-    if tenant_id.is_nil() || channel_id.is_nil() {
-        return Ok(false);
-    }
     let channels = channels.ok_or_else(|| {
         PortError::unavailable(
             "navigation.channel_provider_unavailable",
@@ -37,21 +39,30 @@ pub(crate) async fn public_menu_channel_available(
         request.locale.as_str(),
         request.correlation_id.as_str(),
     )
-    .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+    .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
     .with_deadline(Duration::from_secs(2));
 
-    match channels
-        .is_public_module_available(
-            context,
-            ReadChannelPublicModule {
-                channel: ChannelPublicModuleSelector::Id(channel_id),
-                module_slug: "navigation".into(),
-            },
+    match tokio::time::timeout(
+        Duration::from_secs(2),
+        resolve_verified_active_selection(channels, context, tenant_id, selector),
+    )
+    .await
+    .map_err(|_| {
+        PortError::timeout(
+            "navigation.channel_timeout",
+            "Channel identity verification timed out",
         )
-        .await
-    {
-        Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
-        result => result,
+    })? {
+        Ok(_) => Ok(true),
+        Err(error)
+            if matches!(
+                error.kind,
+                PortErrorKind::NotFound | PortErrorKind::Validation
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -61,14 +72,14 @@ pub async fn public_menu_available_from_host(
     tenant_id: Uuid,
     request: &RequestContext,
 ) -> Result<bool, PortError> {
-    let channels = host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>();
+    let channels = host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>();
     let policy = host.shared_get::<SharedModuleEffectivePolicyReader>();
     public_menu_available(policy.as_ref(), channels.as_deref(), tenant_id, request).await
 }
 
 pub(crate) async fn public_menu_available(
     policy: Option<&SharedModuleEffectivePolicyReader>,
-    channels: Option<&dyn ChannelPublicModuleReadPort>,
+    channels: Option<&dyn ActiveChannelSelectionPort>,
     tenant_id: Uuid,
     request: &RequestContext,
 ) -> Result<bool, PortError> {

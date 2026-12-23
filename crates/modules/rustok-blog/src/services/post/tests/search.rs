@@ -40,7 +40,7 @@ async fn search_audience_rechecks_live_publication_and_channel_binding() {
     let requested = vec![global_id, mobile_id, draft_id, Uuid::new_v4()];
     let owner = crate::search_projection::filter_public_search_post_ids;
     let availability = crate::BlogChannelAvailability::from_port(
-        rustok_channel::in_process_public_module_read_port(db.clone()),
+        rustok_channel::ports::in_process_active_selection_port(db.clone()),
     );
     assert_eq!(
         owner(&db, &availability, tenant, Some(" WEB "), &requested)
@@ -62,16 +62,9 @@ async fn search_audience_rechecks_live_publication_and_channel_binding() {
         .expect("lookup mobile channel")
         .expect("mobile exists");
     channels
-        .bind_module(
-            mobile_channel.id,
-            rustok_channel::BindChannelModuleInput {
-                module_slug: "blog".to_string(),
-                is_enabled: false,
-                settings: None,
-            },
-        )
+        .set_channel_active(tenant, mobile_channel.id, false)
         .await
-        .expect("disable Blog on mobile");
+        .unwrap();
     assert!(
         owner(&db, &availability, tenant, Some("mobile"), &requested)
             .await
@@ -80,16 +73,9 @@ async fn search_audience_rechecks_live_publication_and_channel_binding() {
         "even indexed global Blog posts must not be exposed by a disabled channel"
     );
     channels
-        .bind_module(
-            mobile_channel.id,
-            rustok_channel::BindChannelModuleInput {
-                module_slug: "blog".to_string(),
-                is_enabled: true,
-                settings: None,
-            },
-        )
+        .set_channel_active(tenant, mobile_channel.id, true)
         .await
-        .expect("re-enable Blog on mobile");
+        .unwrap();
     assert_eq!(
         owner(&db, &availability, tenant, Some("mobile"), &requested)
             .await

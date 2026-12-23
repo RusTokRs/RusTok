@@ -1,3 +1,6 @@
+#[path = "fixtures/json_selected_copy.rs"]
+mod json_selected_copy;
+
 #[path = "fixtures/json_clone_ownership.rs"]
 mod json_clone_ownership;
 
@@ -4545,6 +4548,69 @@ fn shadowed(existing: Option<&serde_json::Value>) {
                 finding.line
             })
             .collect();
+        assert_eq!(actual, expected, "{rule}");
+    }
+}
+
+#[test]
+fn json_copy_projection_reviews_selected_decode_and_collected_arrays() {
+    let source = r#"
+fn run(payload: &serde_json::Value, other: &serde_json::Value, row: QueryResult, raw: &str) {
+    let patch = serde_json::from_value::<Patch>(
+        payload.get("patch").cloned().unwrap_or_else(|| payload.clone()), // selected
+    ).map_err(convert)?;
+    let stroke_value = payload.get("stroke").cloned().unwrap_or_else(|| payload.clone()); // selected
+    let stroke = serde_json::from_value::<KeyStroke>(stroke_value).map_err(convert)?;
+    let other_value = payload.get("stroke").cloned().unwrap_or_else(|| other.clone());
+    let stroke = serde_json::from_value::<KeyStroke>(other_value).map_err(convert)?;
+    let unbound = payload.get("stroke").cloned().unwrap_or_else(|| payload.clone());
+    inspect(&unbound);
+    let stroke = serde_json::from_value::<KeyStroke>(unbound).map_err(convert)?;
+    let wrong_key = serde_json::from_value::<Patch>(payload.get(key).cloned().unwrap_or_else(|| payload.clone())).map_err(convert)?;
+    let borrowed = Patch::deserialize(payload.get("patch").unwrap_or(payload)).map_err(convert)?;
+    let values: Vec<_> = row.try_get::<serde_json::Value>("", "synonyms").map_err(convert)?
+        .as_array().cloned().unwrap_or_default().into_iter() // array copy
+        .filter_map(|value| value.as_str().map(ToOwned::to_owned)).collect();
+    let warnings: Vec<_> = serde_json::from_str::<serde_json::Value>(raw).ok()
+        .and_then(|value| value.as_array().cloned()) // array copy
+        .unwrap_or_default().into_iter()
+        .filter_map(|value| value.as_str().map(ToString::to_string)).collect();
+    let translations: Vec<_> = payload.get("translations").and_then(Value::as_array)
+        .cloned().unwrap_or_default().into_iter() // array copy
+        .filter_map(|value| match serde_json::from_value::<Translation>(value) {
+            Ok(item) => Some(item), Err(err) => { warn(err); None }
+        }).collect();
+    let lazy = row.try_get::<serde_json::Value>("", "synonyms").map_err(convert)?
+        .as_array().cloned().unwrap_or_default().into_iter()
+        .filter_map(|value| value.as_str().map(ToOwned::to_owned));
+    let unknown: Vec<_> = other.as_array().cloned().unwrap_or_default().into_iter()
+        .filter_map(|value| value.as_str().map(ToOwned::to_owned)).collect();
+    let borrowed: Vec<_> = payload.get("translations").and_then(Value::as_array)
+        .into_iter().flatten().filter_map(|value| Translation::deserialize(value).ok()).collect();
+    let arbitrary: Vec<_> = payload.get("translations").and_then(Value::as_array)
+        .cloned().unwrap_or_default().into_iter().filter_map(|value| opaque(value)).collect();
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/json_projection.rs"), source);
+    for (rule, marker) in [
+        ("P-RUST-ZERO-COPY-OPPORTUNITY", "// selected"),
+        ("P-RUST-INTERMEDIATE-COLLECT", "// array copy"),
+    ] {
+        let expected: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter_map(|(index, line)| line.contains(marker).then_some(index + 1))
+            .collect();
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            })
+            .collect();
+        actual.sort_unstable();
         assert_eq!(actual, expected, "{rule}");
     }
 }

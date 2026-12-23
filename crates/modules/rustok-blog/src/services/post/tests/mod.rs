@@ -63,7 +63,7 @@ async fn seed_channel(db: &DatabaseConnection, tenant_id: Uuid, slug: &str) {
 fn native_channel_runtime(db: &DatabaseConnection) -> crate::BlogChannelRuntime {
     crate::BlogChannelRuntime::new(
         crate::BlogChannelAvailability::from_port(
-            rustok_channel::in_process_public_module_read_port(db.clone()),
+            rustok_channel::ports::in_process_active_selection_port(db.clone()),
         ),
         Some(rustok_channel::ports::in_process_channel_write_reference_port()),
     )

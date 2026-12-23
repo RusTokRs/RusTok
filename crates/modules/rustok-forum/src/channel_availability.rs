@@ -4,18 +4,18 @@ use rustok_api::{
     HostRuntimeContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
 };
 use rustok_channel_ports::{
-    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ReadChannelPublicModule,
+    ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
+    resolve_verified_active_selection,
 };
 use uuid::Uuid;
 
-/// Forum's client for the Channel owner's storefront module decision.
+/// Forum's client for the Channel owner's storefront identity.
 #[derive(Clone, Default)]
-pub struct ForumChannelAvailability(Option<Arc<dyn ChannelPublicModuleReadPort>>);
+pub struct ForumChannelAvailability(Option<Arc<dyn ActiveChannelSelectionPort>>);
 
 impl ForumChannelAvailability {
     pub fn from_host(host: &HostRuntimeContext) -> Self {
-        Self(host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>())
+        Self(host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())
     }
 
     /// A trusted request without a channel needs no Channel decision. A scoped
@@ -28,12 +28,14 @@ impl ForumChannelAvailability {
         if tenant_id.is_nil() || request.tenant_id != tenant_id {
             return Ok(false);
         }
-        let Some(channel_id) = request.channel_id else {
-            return Ok(true);
+        let selector = match (request.channel_id, request.channel_slug.as_deref()) {
+            (None, None) => return Ok(true),
+            (Some(id), Some(slug)) => ChannelSelection::IdAndSlug {
+                id,
+                slug: slug.into(),
+            },
+            _ => return Ok(false),
         };
-        if channel_id.is_nil() {
-            return Ok(false);
-        }
         let provider = self.0.as_deref().ok_or_else(|| {
             PortError::unavailable(
                 "forum.channel_provider_unavailable",
@@ -46,20 +48,29 @@ impl ForumChannelAvailability {
             request.locale.as_str(),
             request.correlation_id.as_str(),
         )
-        .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+        .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
         .with_deadline(Duration::from_secs(2));
-        match provider
-            .is_public_module_available(
-                context,
-                ReadChannelPublicModule {
-                    channel: ChannelPublicModuleSelector::Id(channel_id),
-                    module_slug: "forum".into(),
-                },
+        match tokio::time::timeout(
+            Duration::from_secs(2),
+            resolve_verified_active_selection(provider, context, tenant_id, selector),
+        )
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "forum.channel_timeout",
+                "Channel identity verification timed out",
             )
-            .await
-        {
-            Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
-            result => result,
+        })? {
+            Ok(_) => Ok(true),
+            Err(error)
+                if matches!(
+                    error.kind,
+                    PortErrorKind::NotFound | PortErrorKind::Validation
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
         }
     }
 }

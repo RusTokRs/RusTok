@@ -206,22 +206,15 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
         .expect("channel lookup should succeed")
         .expect("web channel should exist");
     channels
-        .bind_module(
-            web.id,
-            rustok_channel::BindChannelModuleInput {
-                module_slug: "blog".to_string(),
-                is_enabled: false,
-                settings: None,
-            },
-        )
+        .set_channel_active(tenant_id, web.id, false)
         .await
-        .expect("the channel owner should disable Blog");
+        .unwrap();
     let customer = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     assert!(
         post_service
             .get_post_by_slug_on_channel(tenant_id, customer, "en", "global", None, Some("web"))
             .await
-            .expect("disabled Blog binding should produce a normal absence result")
+            .expect("inactive channel should produce a normal absence result")
             .is_none()
     );
 }
@@ -848,7 +841,7 @@ async fn public_comment_target_uses_same_normalized_channel_as_post_listing() {
         .expect("channel restricted post should publish");
 
     let availability = crate::BlogChannelAvailability::from_port(
-        rustok_channel::in_process_public_module_read_port(db.clone()),
+        rustok_channel::ports::in_process_active_selection_port(db.clone()),
     );
     let comments = crate::CommentService::from_runtime_capabilities(db, None, None)
         .with_channel_availability(availability);

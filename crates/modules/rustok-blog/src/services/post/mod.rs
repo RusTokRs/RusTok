@@ -20,7 +20,7 @@ use rustok_api::locale::{
     available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback,
 };
 use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Patch, Resource};
-use rustok_channel_ports::{ChannelPublicModuleReadPort, ChannelWriteReferencePort};
+use rustok_channel_ports::{ActiveChannelSelectionPort, ChannelWriteReferencePort};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
@@ -135,9 +135,9 @@ impl PostService {
     }
 
     /// Composes the selected Channel provider for public post reads.
-    pub fn with_channel_public_module_port(
+    pub fn with_active_channel_selection_port(
         mut self,
-        port: Arc<dyn ChannelPublicModuleReadPort>,
+        port: Arc<dyn ActiveChannelSelectionPort>,
     ) -> Self {
         self.channel_availability = crate::BlogChannelAvailability::new(Some(port));
         self

@@ -142,6 +142,7 @@ async fn native_storefront_reuses_bound_artifacts_and_sees_republication_without
     )));
     let cache_port: Arc<dyn PagesCacheReadPort> = cache.clone();
     let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(support::pages_enabled_policy(tenant_id))
         .with_shared_value(event_bus)
         .with_shared_value(PagesCacheReadRuntime::new(cache_port));
     let app = native_server_fn_router(host);

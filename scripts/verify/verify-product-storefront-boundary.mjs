@@ -415,8 +415,8 @@ assertContains(
 );
 assertContains(
   nativeServerAdapter,
-  "shared_get::<rustok_core::events::TransactionalEventBus>()",
-  `${nativeServerAdapterPath}: native server adapter must receive event bus through host runtime context`,
+  "shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()",
+  `${nativeServerAdapterPath}: native server adapter must receive selected Product read owner through host runtime context`,
 );
 assertContains(
   nativeServerAdapter,

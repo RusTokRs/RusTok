@@ -134,3 +134,38 @@ pub async fn publish_landing(
     .await?;
     Ok(())
 }
+
+/// Explicit host policy for the selected Pages fixture; no override table required.
+pub fn pages_enabled_policy(
+    tenant: Uuid,
+) -> rustok_api::module_policy::SharedModuleEffectivePolicyReader {
+    use rustok_api::{
+        ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
+        ModuleEffectivePolicyView,
+        module_policy::{
+            ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError,
+            SharedModuleEffectivePolicyReader,
+        },
+    };
+    struct Policy(Uuid);
+    #[async_trait::async_trait]
+    impl ModuleEffectivePolicyReader for Policy {
+        async fn resolve(
+            &self,
+            tenant: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            assert_eq!(tenant, self.0);
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "fixture".into(),
+                decisions: vec![ModuleEffectivePolicyDecisionView {
+                    module_slug: "pages".into(),
+                    enabled: true,
+                    selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
+                    denial_reasons: vec![],
+                    policy_revision: "fixture".into(),
+                }],
+            })
+        }
+    }
+    SharedModuleEffectivePolicyReader(std::sync::Arc::new(Policy(tenant)))
+}

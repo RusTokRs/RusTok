@@ -575,7 +575,7 @@ async fn pages_module_enabled_for_channel(
 ) -> HttpResult<bool> {
     runtime
         .channel_availability
-        .for_request(tenant_id, Some(request_context), "pages")
+        .for_request(tenant_id, Some(request_context))
         .await
         .map_err(|error| {
             tracing::error!(

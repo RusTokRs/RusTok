@@ -1,32 +1,61 @@
 use std::{sync::Arc, time::Duration};
 
 use rustok_api::{
-    HostRuntimeContext, PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, RequestContext,
+    HostRuntimeContext, PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind,
+    RequestContext,
 };
 use rustok_channel_ports::{
-    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ChannelWriteReferencePort, ReadChannelPublicModule,
+    ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
+    ChannelWriteReferencePort, normalize_channel_selection_slug, resolve_verified_active_selection,
 };
 use uuid::Uuid;
 
-/// Blog's client for the Channel owner's public module binding decision.
+/// Module eligibility is independent of frontend identity and must come from
+/// the selected platform/tenant authority, not a Channel or a raw override.
+pub async fn blog_module_available_from_host(
+    host: &HostRuntimeContext,
+    tenant_id: Uuid,
+) -> Result<bool, PortError> {
+    if tenant_id.is_nil() {
+        return Ok(false);
+    }
+    let unavailable = || {
+        PortError::unavailable(
+            "blog.module_policy_unavailable",
+            "Blog module availability is temporarily unavailable",
+        )
+    };
+    let reader = host
+        .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
+        .ok_or_else(unavailable)?;
+    let policy = tokio::time::timeout(Duration::from_secs(2), reader.0.resolve(tenant_id))
+        .await
+        .map_err(|_| unavailable())?
+        .map_err(|_| unavailable())?;
+    Ok(policy
+        .decisions
+        .iter()
+        .any(|decision| decision.module_slug == "blog" && decision.enabled))
+}
+
+/// Blog's client for the Channel owner's public active frontend identity.
 #[derive(Clone, Default)]
-pub struct BlogChannelAvailability(Option<Arc<dyn ChannelPublicModuleReadPort>>);
+pub struct BlogChannelAvailability(Option<Arc<dyn ActiveChannelSelectionPort>>);
 
 impl BlogChannelAvailability {
-    pub(crate) fn new(port: Option<Arc<dyn ChannelPublicModuleReadPort>>) -> Self {
+    pub(crate) fn new(port: Option<Arc<dyn ActiveChannelSelectionPort>>) -> Self {
         Self(port)
     }
 
-    pub fn from_port(port: Arc<dyn ChannelPublicModuleReadPort>) -> Self {
+    pub fn from_port(port: Arc<dyn ActiveChannelSelectionPort>) -> Self {
         Self::new(Some(port))
     }
 
     pub fn from_runtime(runtime: &HostRuntimeContext) -> Self {
-        Self::new(runtime.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>())
+        Self::new(runtime.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())
     }
 
-    /// Check the host-resolved channel ID, if this request carries one.
+    /// Check the host-resolved Channel identity, if this request carries one.
     pub async fn for_request(
         &self,
         tenant_id: Uuid,
@@ -35,33 +64,48 @@ impl BlogChannelAvailability {
         let Some(request) = request else {
             return Ok(None);
         };
-        if request.tenant_id != tenant_id {
+        if tenant_id.is_nil() || request.tenant_id != tenant_id {
             return Err(PortError::forbidden(
                 "blog.channel_tenant_mismatch",
                 "Blog channel scope does not match the request",
             ));
         }
-        let Some(id) = request.channel_id else {
-            return Ok(None);
+        let channel = match (request.channel_id, request.channel_slug.as_deref()) {
+            (None, None) => return Ok(None),
+            (Some(id), Some(slug)) => ChannelSelection::IdAndSlug {
+                id,
+                slug: slug.into(),
+            },
+            _ => return Ok(Some(false)),
         };
-        self.read(
-            tenant_id,
-            ChannelPublicModuleSelector::Id(id),
-            Some(request),
-        )
-        .await
-        .map(Some)
+        match self.read(tenant_id, channel, Some(request)).await {
+            Err(error)
+                if matches!(
+                    error.kind,
+                    PortErrorKind::NotFound | PortErrorKind::Validation
+                ) =>
+            {
+                Ok(Some(false))
+            }
+            result => result.map(Some),
+        }
     }
 
     pub(crate) async fn by_slug(&self, tenant_id: Uuid, slug: String) -> Result<bool, PortError> {
-        self.read(tenant_id, ChannelPublicModuleSelector::Slug(slug), None)
+        let slug = normalize_channel_selection_slug(&slug)?;
+        match self
+            .read(tenant_id, ChannelSelection::Slug(slug), None)
             .await
+        {
+            Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
+            result => result,
+        }
     }
 
     async fn read(
         &self,
         tenant_id: Uuid,
-        channel: ChannelPublicModuleSelector,
+        channel: ChannelSelection,
         request: Option<&RequestContext>,
     ) -> Result<bool, PortError> {
         let port = self.0.as_ref().ok_or_else(|| {
@@ -76,19 +120,25 @@ impl BlogChannelAvailability {
         let context = PortContext::new(
             tenant_id.to_string(),
             PortActor::service("blog"),
-            PLATFORM_FALLBACK_LOCALE,
+            request
+                .map(|request| request.locale.as_str())
+                .unwrap_or(PLATFORM_FALLBACK_LOCALE),
             correlation_id,
         )
-        .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+        .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
         .with_deadline(Duration::from_secs(2));
-        port.is_public_module_available(
-            context,
-            ReadChannelPublicModule {
-                channel,
-                module_slug: "blog".into(),
-            },
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            resolve_verified_active_selection(port.as_ref(), context, tenant_id, channel),
         )
         .await
+        .map_err(|_| {
+            PortError::timeout(
+                "blog.channel_timeout",
+                "Blog channel verification timed out",
+            )
+        })?
+        .map(|_| true)
     }
 }
 

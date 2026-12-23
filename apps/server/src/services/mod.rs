@@ -212,6 +212,11 @@ pub mod module_event_dispatcher {
             extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_admin_options_read_port(db.clone())
             });
+            if let Some(selected) = runtime_ctx
+                .shared_get::<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>()
+            {
+                extensions.insert(selected);
+            }
             extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_active_selection_port(db.clone())
             });
@@ -927,7 +932,7 @@ pub mod module_event_dispatcher {
     #[cfg(all(test, feature = "mod-blog"))]
     mod blog_channel_tests {
         use super::*;
-        use rustok_channel_ports::{ChannelPublicModuleReadPort, ChannelWriteReferencePort};
+        use rustok_channel_ports::{ActiveChannelSelectionPort, ChannelWriteReferencePort};
 
         #[tokio::test]
         async fn blog_channel_provider_matches_selected_distribution() {
@@ -949,7 +954,8 @@ pub mod module_event_dispatcher {
                     registry = registry.register(rustok_channel::ChannelModule);
                 }
                 let runtime = ServerRuntimeContext::new(db.clone(), settings.clone());
-                let supplied_read = rustok_channel::in_process_public_module_read_port(db.clone());
+                let supplied_read =
+                    rustok_channel::ports::in_process_active_selection_port(db.clone());
                 let supplied_write =
                     rustok_channel::ports::in_process_channel_write_reference_port();
                 if explicit {
@@ -977,7 +983,7 @@ pub mod module_event_dispatcher {
                 let extensions = result.unwrap();
                 let host = extensions
                     .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
-                let reader = host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>();
+                let reader = host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>();
                 let writer = host.shared_get::<Arc<dyn ChannelWriteReferencePort>>();
                 assert_eq!(reader.is_some(), channel);
                 assert_eq!(writer.is_some(), blog && channel);

@@ -181,8 +181,11 @@ qualified deserialization of an explicit clone where the result is
 immediately reduced to `is_ok()` or `is_err()`. It does not assume that
 borrowing is always cheaper or that custom visitors behave identically.
 JSON clone review also covers qualified from_value(clone) followed by
-map_err/ok when a decoded result is consumed, and a leading typed
-Option<&serde_json::Value> clone before a pure JSON kind filter. The
+map_err/ok when a decoded result is consumed, direct or adjacent named
+cloning of a selected JSON field with a same-owner fallback, and a
+leading typed Option<&serde_json::Value> clone before a pure JSON kind
+filter. Cloned JSON arrays immediately collected into strings or
+per-element decode results are intermediate-buffer review candidates. The
 iterator-only eager-cloning shape remains with default Clippy; moving or
 borrowing a JSON value is a review decision, not an automatic fix.
 

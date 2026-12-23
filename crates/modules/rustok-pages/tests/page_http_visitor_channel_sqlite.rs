@@ -234,13 +234,13 @@ struct ChannelDecision {
 }
 
 #[async_trait::async_trait]
-impl rustok_channel_ports::ChannelPublicModuleReadPort for ChannelDecision {
-    async fn is_public_module_available(
+impl rustok_channel_ports::ActiveChannelSelectionPort for ChannelDecision {
+    async fn resolve_active_selection(
         &self,
         context: rustok_api::PortContext,
-        request: rustok_channel_ports::ReadChannelPublicModule,
-    ) -> Result<bool, rustok_api::PortError> {
-        use rustok_channel_ports::{CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector};
+        selector: rustok_channel_ports::ChannelSelection,
+    ) -> Result<rustok_channel_ports::ActiveChannelSelection, rustok_api::PortError> {
+        use rustok_channel_ports::{CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection};
         assert_eq!(context.tenant_id, self.tenant.to_string());
         assert_eq!(context.actor.id, "pages");
         assert_eq!(context.locale, "en");
@@ -249,14 +249,26 @@ impl rustok_channel_ports::ChannelPublicModuleReadPort for ChannelDecision {
             context
                 .claims
                 .iter()
-                .any(|claim| claim == CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+                .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
         );
-        assert_eq!(request.module_slug, "pages");
         assert_eq!(
-            request.channel,
-            ChannelPublicModuleSelector::Id(self.channel)
+            selector,
+            ChannelSelection::IdAndSlug {
+                id: self.channel,
+                slug: "web".into()
+            }
         );
-        Ok(self.enabled)
+        if !self.enabled {
+            return Err(rustok_api::PortError::not_found(
+                "channel.inactive",
+                "Channel not found",
+            ));
+        }
+        Ok(rustok_channel_ports::ActiveChannelSelection {
+            tenant_id: self.tenant,
+            id: self.channel,
+            slug: "web".into(),
+        })
     }
 }
 
@@ -294,7 +306,7 @@ async fn page_http_channel_admission_uses_the_host_provider_without_channel_tabl
     ] {
         let runtime = match decision {
             Some(enabled) => {
-                let port: Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort> =
+                let port: Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort> =
                     Arc::new(ChannelDecision {
                         tenant,
                         channel,

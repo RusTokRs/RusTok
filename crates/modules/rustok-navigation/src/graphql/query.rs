@@ -9,7 +9,7 @@ use rustok_api::{
     AuthContext, RequestContext, TenantContext,
     graphql::{GraphqlRuntimeInputs, require_module_enabled, resolve_graphql_locale},
 };
-use rustok_channel_ports::ChannelPublicModuleReadPort;
+use rustok_channel_ports::ActiveChannelSelectionPort;
 use rustok_core::SecurityContext;
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
@@ -116,16 +116,22 @@ fn request_security_context(ctx: &Context<'_>) -> SecurityContext {
 }
 
 async fn require_public_channel_enabled(ctx: &Context<'_>) -> Result<()> {
-    if ctx.data_opt::<AuthContext>().is_some() {
+    let tenant = ctx.data::<TenantContext>()?;
+    if ctx.data_opt::<AuthContext>().is_some_and(|auth| {
+        auth.tenant_id == tenant.id
+            && rustok_api::has_any_effective_permission(
+                &auth.permissions,
+                &[rustok_api::Permission::NAVIGATION_MANAGE],
+            )
+    }) {
         return Ok(());
     }
     let Some(request) = ctx.data_opt::<RequestContext>() else {
         return Ok(());
     };
-    let tenant = ctx.data::<TenantContext>()?;
     let channels = ctx
         .data_opt::<GraphqlRuntimeInputs>()
-        .and_then(|inputs| inputs.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>());
+        .and_then(|inputs| inputs.shared_get::<Arc<dyn ActiveChannelSelectionPort>>());
     let enabled = public_menu_channel_available(channels.as_deref(), tenant.id, request)
         .await
         .map_err(|error| {

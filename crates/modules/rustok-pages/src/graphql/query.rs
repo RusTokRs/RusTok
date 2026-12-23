@@ -608,9 +608,7 @@ async fn storefront_assignment_scope(
         )));
     }
     let channels = pages_channel_availability(ctx);
-    for module in modules {
-        ensure_public_channel_module_enabled(&channels, tenant_id, request, module).await?;
-    }
+    ensure_public_channel_identity(&channels, tenant_id, request).await?;
     let web_target = ctx
         .data_opt::<rustok_api::ChannelContext>()
         .filter(|channel| {
@@ -753,20 +751,19 @@ async fn ensure_public_pages_channel_enabled(
     if is_author {
         return Ok(());
     }
-    ensure_public_channel_module_enabled(channels, tenant_id, request_context, MODULE_SLUG).await
+    ensure_public_channel_identity(channels, tenant_id, request_context).await
 }
 
-async fn ensure_public_channel_module_enabled(
+async fn ensure_public_channel_identity(
     channels: &crate::PagesChannelAvailability,
     tenant_id: Uuid,
     request_context: Option<&RequestContext>,
-    module_slug: &str,
 ) -> Result<()> {
     let Some(request_context) = request_context else {
         return Ok(());
     };
     let enabled = channels
-        .for_request(tenant_id, Some(request_context), module_slug)
+        .for_request(tenant_id, Some(request_context))
         .await
         .map_err(|error| {
             tracing::warn!(code = %error.code, "Pages GraphQL channel admission failed");
@@ -781,7 +778,7 @@ async fn ensure_public_channel_module_enabled(
     let channel_label = request_channel_label(request_context);
     let resolution_source = request_channel_resolution_source(request_context);
     Err(async_graphql::Error::new(format!(
-        "Module '{module_slug}' is not enabled for channel '{channel_label}' (resolved via {resolution_source})"
+        "Pages channel '{channel_label}' is unavailable (resolved via {resolution_source})"
     ))
     .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")))
 }
@@ -791,7 +788,7 @@ mod tests {
     use super::{ensure_public_pages_channel_enabled, is_page_visible_for_request};
     use crate::services::page::is_page_visible_for_channel;
     use rustok_api::{RequestContext, context::ChannelResolutionSource};
-    use rustok_channel::{BindChannelModuleInput, ChannelService, CreateChannelInput, migrations};
+    use rustok_channel::{ChannelService, CreateChannelInput, migrations};
     use rustok_test_utils::setup_test_db;
     use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
     use sea_orm_migration::SchemaManager;
@@ -859,7 +856,7 @@ mod tests {
 
     fn channel_provider(db: &DatabaseConnection) -> crate::PagesChannelAvailability {
         let host = rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(
-            rustok_channel::in_process_public_module_read_port(db.clone()),
+            rustok_channel::ports::in_process_active_selection_port(db.clone()),
         );
         crate::PagesChannelAvailability::from_host(&host)
     }
@@ -877,7 +874,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn public_request_rejects_disabled_pages_channel_binding() {
+    async fn public_request_rejects_inactive_pages_channel() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-web").await;
@@ -892,16 +889,9 @@ mod tests {
             .await
             .expect("channel should be created");
         service
-            .bind_module(
-                channel.id,
-                BindChannelModuleInput {
-                    module_slug: "pages".to_string(),
-                    is_enabled: false,
-                    settings: None,
-                },
-            )
+            .set_channel_active(tenant_id, channel.id, false)
             .await
-            .expect("binding should be saved");
+            .unwrap();
 
         let result = ensure_public_pages_channel_enabled(
             &channel_provider(&db),
@@ -913,7 +903,7 @@ mod tests {
 
         assert!(
             result.is_err(),
-            "public read-path must be gated by channel binding"
+            "public read-path must require active channel"
         );
     }
 
@@ -933,16 +923,9 @@ mod tests {
             .await
             .expect("channel should be created");
         service
-            .bind_module(
-                channel.id,
-                BindChannelModuleInput {
-                    module_slug: "pages".to_string(),
-                    is_enabled: false,
-                    settings: None,
-                },
-            )
+            .set_channel_active(tenant_id, channel.id, false)
             .await
-            .expect("binding should be saved");
+            .unwrap();
 
         let result = ensure_public_pages_channel_enabled(
             &channel_provider(&db),
@@ -979,9 +962,31 @@ mod tests {
         )
         .await;
 
+        assert!(result.is_ok(), "active Channel needs no Pages binding");
+        let stale = request_context(tenant_id, channel.id, "retired-slug");
         assert!(
-            result.is_ok(),
-            "missing binding should keep module enabled by default in v0"
+            ensure_public_pages_channel_enabled(
+                &channel_provider(&db),
+                tenant_id,
+                Some(&stale),
+                false
+            )
+            .await
+            .is_err()
+        );
+        let partial = RequestContext {
+            channel_slug: None,
+            ..stale
+        };
+        assert!(
+            ensure_public_pages_channel_enabled(
+                &channel_provider(&db),
+                tenant_id,
+                Some(&partial),
+                false
+            )
+            .await
+            .is_err()
         );
     }
 
@@ -1015,7 +1020,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn disabled_binding_error_reports_resolution_source() {
+    async fn inactive_channel_error_reports_resolution_source() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-web").await;
@@ -1030,16 +1035,9 @@ mod tests {
             .await
             .expect("channel should be created");
         service
-            .bind_module(
-                channel.id,
-                BindChannelModuleInput {
-                    module_slug: "pages".to_string(),
-                    is_enabled: false,
-                    settings: None,
-                },
-            )
+            .set_channel_active(tenant_id, channel.id, false)
             .await
-            .expect("binding should be saved");
+            .unwrap();
 
         let request_context = RequestContext {
             tenant_id,
@@ -1058,7 +1056,7 @@ mod tests {
             false,
         )
         .await
-        .expect_err("disabled binding should be reported");
+        .expect_err("inactive channel should be reported");
 
         assert!(
             error.message.contains("resolved via host"),

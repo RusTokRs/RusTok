@@ -166,22 +166,15 @@ pub async fn read_admitted_section_routes(
             .iter()
             .any(|decision| decision.module_slug == slug && decision.enabled)
     };
-    let (mut pages_enabled, mut blog_enabled, mut forum_enabled) =
+    let (pages_enabled, blog_enabled, forum_enabled) =
         (enabled("pages"), enabled("blog"), enabled("forum"));
-    if selected.is_some() {
-        let channels = rustok_pages::PagesChannelAvailability::from_host(&host);
-        for (slug, enabled) in [
-            ("pages", &mut pages_enabled),
-            ("blog", &mut blog_enabled),
-            ("forum", &mut forum_enabled),
-        ] {
-            if *enabled {
-                *enabled = channels
-                    .for_request(tenant.id, Some(&request), slug)
-                    .await
-                    .map_err(|_| ())?;
-            }
-        }
+    if selected.is_some()
+        && !rustok_pages::PagesChannelAvailability::from_host(&host)
+            .for_request_or_selected(tenant.id, Some(&request), selected.as_ref())
+            .await
+            .map_err(|_| ())?
+    {
+        return Ok(None);
     }
     let routes = read_section_routes(
         Some(&host),
@@ -264,14 +257,12 @@ async fn admitted_storefront_pages_scope(
         (Some(id), Some(slug)) if !id.is_nil() => {
             let slug = normalize_channel_slug(Some(slug)).ok_or(())?;
             let channels = rustok_pages::PagesChannelAvailability::from_host(&host);
-            for module in required_modules {
-                if !channels
-                    .for_request(tenant.id, Some(&request), module)
-                    .await
-                    .map_err(|_| ())?
-                {
-                    return Ok(None);
-                }
+            if !channels
+                .for_request(tenant.id, Some(&request))
+                .await
+                .map_err(|_| ())?
+            {
+                return Ok(None);
             }
             Some(slug)
         }
@@ -377,13 +368,23 @@ async fn storefront_pages_native(
             )
         };
 
+        if !rustok_pages::pages_module_available_from_host(&runtime_ctx, tenant_id)
+            .await
+            .map_err(|_| {
+                ServerFnError::new("Pages module availability is temporarily unavailable")
+            })?
+        {
+            return Err(ServerFnError::new(
+                "Pages module is not enabled for this tenant",
+            ));
+        }
+
         let channels = rustok_pages::PagesChannelAvailability::from_host(&runtime_ctx);
         if !channels
             .for_request_or_selected(
                 tenant_id,
                 request_context.as_ref(),
                 channel_context.as_ref(),
-                MODULE_SLUG,
             )
             .await
             .map_err(|_| {
@@ -391,7 +392,7 @@ async fn storefront_pages_native(
             })?
         {
             return Err(ServerFnError::new(format!(
-                "Module '{MODULE_SLUG}' is not enabled for channel '{}'",
+                "Pages channel '{}' is unavailable",
                 request_context
                     .as_ref()
                     .and_then(|ctx| ctx.channel_slug.as_deref())
