@@ -60,20 +60,27 @@ fn bounded_tokens(tokens: TokenStream, remaining: &mut usize) -> bool {
     true
 }
 
+#[derive(Clone, Copy)]
+enum DigestEnd<'a> {
+    Inline,
+    Buffer(&'a Ident, usize),
+    Digest(&'a Ident, usize),
+}
+
 // Only known return wrappers and digest-output formatting are followed. The
 // old buffer, if named, must be moved directly into the digest, not borrowed.
-fn digest_tail(
-    expr: &Expr,
-    imported: bool,
-    named: Option<(&Ident, usize)>,
-    budget: usize,
-) -> Option<usize> {
+fn digest_tail(expr: &Expr, imported: bool, end: DigestEnd<'_>, budget: usize) -> Option<usize> {
     if budget == 0 || conditional_expression(expr) {
         return None;
     }
+    if let DigestEnd::Digest(binding, line) = end
+        && local_path_name(expr) == Some(binding)
+    {
+        return Some(line);
+    }
     let remaining = budget - 1;
     match strip_parens(expr) {
-        Expr::Return(ret) => digest_tail(ret.expr.as_deref()?, imported, named, remaining),
+        Expr::Return(ret) => digest_tail(ret.expr.as_deref()?, imported, end, remaining),
         Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 => {
             let Expr::Path(path) = strip_parens(&call.func) else {
                 return None;
@@ -91,10 +98,15 @@ fn digest_tail(
             if path_matches(&path.path, &["sha2::Sha256::digest"])
                 || (imported && path_matches(&path.path, &["Sha256::digest"]))
             {
-                if let Some((binding, line)) = named {
-                    return (local_path_name(argument) == Some(binding)).then_some(line);
-                }
-                return propagated_serializer(argument).map(|call| call.span().start().line);
+                return match end {
+                    DigestEnd::Buffer(binding, line) => {
+                        (local_path_name(argument) == Some(binding)).then_some(line)
+                    }
+                    DigestEnd::Inline => {
+                        propagated_serializer(argument).map(|call| call.span().start().line)
+                    }
+                    DigestEnd::Digest(..) => None,
+                };
             }
             if path_matches(
                 &path.path,
@@ -106,7 +118,7 @@ fn digest_tail(
                     "hex::encode",
                 ],
             ) {
-                return digest_tail(argument, imported, named, remaining);
+                return digest_tail(argument, imported, end, remaining);
             }
             None
         }
@@ -122,7 +134,7 @@ fn digest_tail(
                             Some(Expr::Closure(_))
                         ))) =>
         {
-            digest_tail(&call.receiver, imported, named, remaining)
+            digest_tail(&call.receiver, imported, end, remaining)
         }
         Expr::Macro(mac)
             if mac.attrs.is_empty()
@@ -143,10 +155,12 @@ fn digest_tail(
             let Lit::Str(format) = &literal.lit else {
                 return None;
             };
-            if named.is_some_and(|(binding, _)| format.value().contains(&binding.to_string())) {
+            if matches!(end, DigestEnd::Buffer(binding, _) | DigestEnd::Digest(binding, _)
+                if format.value().contains(&binding.to_string()))
+            {
                 return None;
             }
-            digest_tail(args.last()?, imported, named, remaining)
+            digest_tail(args.last()?, imported, end, remaining)
         }
         _ => None,
     }
@@ -159,7 +173,7 @@ fn root_body(block: &Block, imported: bool) -> Option<usize> {
     if semicolon.is_some() && !matches!(strip_parens(tail), Expr::Return(_)) {
         return None;
     }
-    let found = digest_tail(tail, imported, None, 8).or_else(|| {
+    let found = digest_tail(tail, imported, DigestEnd::Inline, 8).or_else(|| {
         let Stmt::Local(local) = block.stmts.get(block.stmts.len().checked_sub(2)?)? else {
             return None;
         };
@@ -178,7 +192,7 @@ fn root_body(block: &Block, imported: bool) -> Option<usize> {
         digest_tail(
             tail,
             imported,
-            Some((binding, serializer.span().start().line)),
+            DigestEnd::Buffer(binding, serializer.span().start().line),
             8,
         )
     })?;
@@ -196,6 +210,7 @@ enum JsonUse<'a> {
         constructor: &'a Expr,
         prefix: Option<&'a Expr>,
     },
+    NamedDigest,
     DefaultedFingerprint,
     CheckedCount,
     CastGuard,
@@ -326,14 +341,20 @@ fn byte_prefix(
         && matches!(&*constant.expr, Expr::Lit(lit) if lit.attrs.is_empty() && matches!(lit.lit, Lit::ByteStr(_)))))
 }
 
+enum StatefulUpdate<'a> {
+    Inline(usize),
+    Named(JsonCandidate<'a>),
+}
+
+// Share the constructor/prefix/finalization checks across immediate
+// serialization and a separately declared buffer. Only the named buffer
+// requires the selected-root local-origin proof.
 fn stateful_candidate<'a>(
     file: &'a syn::File,
     sig: &syn::Signature,
     block: &'a Block,
     outer: Option<&Generics>,
-) -> Option<JsonCandidate<'a>> {
-    // At most one constant domain-prefix update between construction and
-    // the selected byte update; no opaque statements after that update.
+) -> Option<StatefulUpdate<'a>> {
     let Stmt::Expr(tail, semicolon) = block.stmts.last()? else {
         return None;
     };
@@ -344,75 +365,150 @@ fn stateful_candidate<'a>(
         return None;
     }
     for prefix_count in [0, 1] {
-        let Some(start) = block.stmts.len().checked_sub(4 + prefix_count) else {
-            continue;
-        };
-        let [Stmt::Local(buffer), Stmt::Local(hasher), rest @ ..] = &block.stmts[start..] else {
-            continue;
-        };
-        if !buffer.attrs.is_empty() || !hasher.attrs.is_empty() {
-            continue;
-        }
-        let Some(bytes) = plain_binding(&buffer.pat) else {
-            continue;
-        };
-        let syn::Pat::Ident(binding) = &hasher.pat else {
-            continue;
-        };
-        if binding.mutability.is_none()
-            || binding.by_ref.is_some()
-            || binding.subpat.is_some()
-            || !binding.attrs.is_empty()
-            || &binding.ident == bytes
-        {
-            continue;
-        }
-        let (Some(init), Some(constructor)) = (&buffer.init, &hasher.init) else {
-            continue;
-        };
-        if init.diverge.is_some()
-            || constructor.diverge.is_some()
-            || propagated_serializer(&init.expr).is_none()
-            || !matches!(&*constructor.expr, Expr::Call(call)
-                if call.attrs.is_empty() && call.args.is_empty()
-                    && matches!(&*call.func, Expr::Path(path)
-                        if path.qself.is_none() && path_matches(&path.path, &["Sha256::new"])
-                        && path.path.segments.iter().all(|part| matches!(part.arguments, PathArguments::None))))
-            || !finalized_tail(tail, &binding.ident)
-        {
-            continue;
-        }
-        let Some((sink, arg)) = update_argument(&rest[prefix_count], &binding.ident) else {
-            continue;
-        };
-        if local_path_name(arg) != Some(bytes) {
-            continue;
-        }
-        let prefix = if prefix_count == 1 {
-            let Some((call, arg)) = update_argument(&rest[0], &binding.ident) else {
+        for named in [true, false] {
+            let Some(start) = block
+                .stmts
+                .len()
+                .checked_sub(3 + prefix_count + usize::from(named))
+            else {
                 continue;
             };
-            if local_path_name(arg) == Some(bytes)
-                || local_path_name(arg) == Some(&binding.ident)
-                || !byte_prefix(arg, file, sig, &block.stmts[..start], outer)
+            let (buffer, rest) = if named {
+                let [Stmt::Local(buffer), rest @ ..] = &block.stmts[start..] else {
+                    continue;
+                };
+                let Some(bytes) = plain_binding(&buffer.pat) else {
+                    continue;
+                };
+                let Some(init) = &buffer.init else {
+                    continue;
+                };
+                if !buffer.attrs.is_empty()
+                    || init.diverge.is_some()
+                    || propagated_serializer(&init.expr).is_none()
+                {
+                    continue;
+                }
+                (Some((bytes, &*init.expr)), rest)
+            } else {
+                (None, &block.stmts[start..])
+            };
+            let [Stmt::Local(hasher), rest @ ..] = rest else {
+                continue;
+            };
+            let syn::Pat::Ident(binding) = &hasher.pat else {
+                continue;
+            };
+            let Some(constructor) = &hasher.init else {
+                continue;
+            };
+            if !hasher.attrs.is_empty()
+                || binding.mutability.is_none()
+                || binding.by_ref.is_some()
+                || binding.subpat.is_some()
+                || !binding.attrs.is_empty()
+                || buffer.is_some_and(|(bytes, _)| &binding.ident == bytes)
+                || constructor.diverge.is_some()
+                || !matches!(&*constructor.expr, Expr::Call(call)
+                    if call.attrs.is_empty() && call.args.is_empty()
+                        && matches!(&*call.func, Expr::Path(path)
+                            if path.qself.is_none() && path_matches(&path.path, &["Sha256::new"])
+                            && path.path.segments.iter().all(|part| matches!(part.arguments, PathArguments::None))))
+                || !finalized_tail(tail, &binding.ident)
             {
                 continue;
             }
-            Some(call)
-        } else {
-            None
-        };
-        return Some(JsonCandidate {
-            root: block,
-            sink,
-            origin: strip_parens(&init.expr),
-            kind: JsonUse::Stateful {
-                constructor: &constructor.expr,
-                prefix,
-            },
-        });
+            let Some((sink, arg)) = update_argument(&rest[prefix_count], &binding.ident) else {
+                continue;
+            };
+            let prefix = if prefix_count == 1 {
+                let Some((call, arg)) = update_argument(&rest[0], &binding.ident) else {
+                    continue;
+                };
+                if buffer.is_some_and(|(bytes, _)| local_path_name(arg) == Some(bytes))
+                    || local_path_name(arg) == Some(&binding.ident)
+                    || !byte_prefix(arg, file, sig, &block.stmts[..start], outer)
+                {
+                    continue;
+                }
+                Some(call)
+            } else {
+                None
+            };
+            if let Some((bytes, origin)) = buffer {
+                if local_path_name(arg) != Some(bytes) {
+                    continue;
+                }
+                return Some(StatefulUpdate::Named(JsonCandidate {
+                    root: block,
+                    sink,
+                    origin: strip_parens(origin),
+                    kind: JsonUse::Stateful {
+                        constructor: &constructor.expr,
+                        prefix,
+                    },
+                }));
+            }
+            if let Some(serializer) = propagated_serializer(arg) {
+                return Some(StatefulUpdate::Inline(serializer.span().start().line));
+            }
+        }
     }
     None
+}
+
+// Pages browser intent fingerprints first bind the digest and format it
+// in the adjacent return. A direct move of a propagated JSON local is
+// checked by the same origin query; no arbitrary intermediate call/tail.
+fn named_digest_candidate(block: &Block, imported: bool) -> Option<JsonCandidate<'_>> {
+    let [
+        ..,
+        Stmt::Local(buffer),
+        Stmt::Local(digest),
+        Stmt::Expr(tail, semi),
+    ] = block.stmts.as_slice()
+    else {
+        return None;
+    };
+    if !buffer.attrs.is_empty()
+        || !digest.attrs.is_empty()
+        || (semi.is_some() && !matches!(strip_parens(tail), Expr::Return(_)))
+        || block.stmts.iter().any(|stmt| matches!(stmt, Stmt::Item(_)))
+    {
+        return None;
+    }
+    let bytes = plain_binding(&buffer.pat)?;
+    let hash = plain_binding(&digest.pat)?;
+    if bytes == hash || bytes.to_string().starts_with("r#") || hash.to_string().starts_with("r#") {
+        return None;
+    }
+    let origin = buffer.init.as_ref()?;
+    let init = digest.init.as_ref()?;
+    if origin.diverge.is_some() || init.diverge.is_some() {
+        return None;
+    }
+    let serializer = propagated_serializer(&origin.expr)?;
+    let sink = strip_parens(&init.expr);
+    let arg = call_argument(sink, &["sha2::Sha256::digest"]).or_else(|| {
+        imported
+            .then(|| call_argument(sink, &["Sha256::digest"]))
+            .flatten()
+    })?;
+    if local_path_name(arg) != Some(bytes) {
+        return None;
+    }
+    digest_tail(
+        tail,
+        imported,
+        DigestEnd::Digest(hash, serializer.span().start().line),
+        8,
+    )?;
+    Some(JsonCandidate {
+        root: block,
+        sink,
+        origin: strip_parens(&origin.expr),
+        kind: JsonUse::NamedDigest,
+    })
 }
 
 // Historical Fly baseline/snapshot code replaced serialization failure with
@@ -479,7 +575,10 @@ fn fingerprint_candidate(block: &Block) -> Option<JsonCandidate<'_>> {
 }
 
 #[derive(Default)]
-pub(super) struct FlowFindings {
+pub(super) struct JsonFindings {
+    pub(super) direct_digests: Vec<usize>,
+    pub(super) inline_stateful: Vec<usize>,
+    pub(super) named_digests: Vec<usize>,
     pub(super) stateful: Vec<usize>,
     pub(super) fingerprints: Vec<usize>,
     pub(super) counts: Vec<(usize, Encoding)>,
@@ -488,9 +587,9 @@ pub(super) struct FlowFindings {
 
 // All rule-owned shapes share one selected-root discovery and bounded
 // analysis pass, even when a file contains multiple families.
-fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> FlowFindings {
+fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> JsonFindings {
     if candidates.is_empty() || candidates.len() > 64 {
-        return FlowFindings::default();
+        return JsonFindings::default();
     }
     let mut root_ids = std::collections::BTreeSet::new();
     let roots: Vec<_> = candidates
@@ -512,13 +611,14 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> FlowFind
                 constructor,
                 prefix,
             } => [Some(constructor), prefix],
-            JsonUse::DefaultedFingerprint | JsonUse::CheckedCount | JsonUse::CastGuard => {
-                [None, None]
-            }
+            JsonUse::NamedDigest
+            | JsonUse::DefaultedFingerprint
+            | JsonUse::CheckedCount
+            | JsonUse::CastGuard => [None, None],
         })
         .flatten()
         .collect();
-    let mut findings = FlowFindings::default();
+    let mut findings = JsonFindings::default();
     crate::dataflow::visit_single_use_call_origins(
         file,
         Some(&roots),
@@ -530,6 +630,9 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> FlowFind
                         return None;
                     };
                     call.args.first()
+                }
+                JsonUse::NamedDigest => {
+                    call_argument(expr, &["Sha256::digest", "sha2::Sha256::digest"])
                 }
                 JsonUse::DefaultedFingerprint => call_argument(expr, &["ProjectHash::from_bytes"]),
                 JsonUse::CheckedCount | JsonUse::CastGuard => {
@@ -555,6 +658,11 @@ fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> FlowFind
                 JsonUse::Stateful { .. } => {
                     if let Some(serializer) = propagated_serializer(origin) {
                         findings.stateful.push(serializer.span().start().line);
+                    }
+                }
+                JsonUse::NamedDigest => {
+                    if let Some(serializer) = propagated_serializer(origin) {
+                        findings.named_digests.push(serializer.span().start().line);
                     }
                 }
                 JsonUse::DefaultedFingerprint => {
@@ -628,13 +736,13 @@ fn count_candidates<'a>(
 pub(super) fn scan<'ast>(
     file: &'ast syn::File,
     lines: &[crate::source::SourceLine<'_>],
-) -> (Vec<usize>, FlowFindings) {
+) -> JsonFindings {
     let has_vec = lines.iter().any(|line| line.syntax.contains("to_vec"));
     let has_string = lines
         .iter()
         .any(|line| line.syntax.contains("serde_json::to_string"));
     if is_test_item(&file.attrs) || (!has_vec && !has_string) {
-        return (Vec::new(), FlowFindings::default());
+        return JsonFindings::default();
     }
     let sha_enabled = has_vec
         && lines.iter().any(|line| line.syntax.contains("Sha256"))
@@ -667,10 +775,11 @@ pub(super) fn scan<'ast>(
             .iter()
             .any(|item| matches!(item, Item::Mod(module) if module.ident == "serde_json"));
     if !sha_enabled && !fingerprint_enabled && !count_enabled && !cast_guard_enabled {
-        return (Vec::new(), FlowFindings::default());
+        return JsonFindings::default();
     }
     let imported = file.items.iter().any(|item| matches!(item, Item::Use(item) if item.attrs.is_empty() && sha256_import(&item.tree)));
-    let mut output = Vec::new();
+    let mut direct_digests = Vec::new();
+    let mut inline_stateful = Vec::new();
     let mut candidates = Vec::new();
     let mut visit_root = |sig: &syn::Signature, block: &'ast Block, outer: Option<&Generics>| {
         let unshadowed = |names: &[&str]| {
@@ -678,8 +787,14 @@ pub(super) fn scan<'ast>(
                 && outer.is_none_or(|generics| !generic_shadow(generics, names))
         };
         if sha_enabled && unshadowed(&["Sha256", "sha2"]) {
-            output.extend(root_body(block, imported));
+            direct_digests.extend(root_body(block, imported));
             if imported && let Some(candidate) = stateful_candidate(file, sig, block, outer) {
+                match candidate {
+                    StatefulUpdate::Inline(line) => inline_stateful.push(line),
+                    StatefulUpdate::Named(candidate) => candidates.push(candidate),
+                }
+            }
+            if let Some(candidate) = named_digest_candidate(block, imported) {
                 candidates.push(candidate);
             }
         }
@@ -712,7 +827,10 @@ pub(super) fn scan<'ast>(
             _ => {}
         }
     }
-    (output, flow_findings(file, &candidates))
+    let mut findings = flow_findings(file, &candidates);
+    findings.direct_digests = direct_digests;
+    findings.inline_stateful = inline_stateful;
+    findings
 }
 
 #[cfg(test)]

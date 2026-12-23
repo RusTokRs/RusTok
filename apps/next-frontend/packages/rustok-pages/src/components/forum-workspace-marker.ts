@@ -2,9 +2,15 @@ import { defaultTreeAdapter, html, parseFragment, type DefaultTreeAdapterTypes }
 
 export const FORUM_WORKSPACE_ATTRIBUTE = "data-rustok-forum-workspace";
 export const FORUM_WORKSPACE_MARKER = "v1";
+export type ForumWorkspacePlan = { workspace: boolean; categories: boolean; topics: boolean };
 
 export function hasForumWorkspaceSlot(markup: string): boolean {
-  if (!markup.toLowerCase().includes(FORUM_WORKSPACE_ATTRIBUTE)) return false;
+  return readForumWorkspacePlan(markup).workspace;
+}
+
+export function readForumWorkspacePlan(markup: string): ForumWorkspacePlan {
+  const plan = { workspace: false, categories: false, topics: false };
+  if (!markup.toLowerCase().includes(FORUM_WORKSPACE_ATTRIBUTE)) return plan;
   const context = defaultTreeAdapter.createElement("div", html.NS.HTML, []);
   const fragment = parseFragment(context, markup, { scriptingEnabled: true });
   const pending: DefaultTreeAdapterTypes.ChildNode[] = [...fragment.childNodes].reverse();
@@ -15,10 +21,14 @@ export function hasForumWorkspaceSlot(markup: string): boolean {
     if (node.tagName === "template" || attr("data-fly-page-body") !== null ||
         attr("data-rustok-page-builder-storefront") !== null) continue;
     if (node.namespaceURI === html.NS.HTML && node.tagName === "div" &&
-        attr(FORUM_WORKSPACE_ATTRIBUTE) === FORUM_WORKSPACE_MARKER &&
         node.childNodes.every((child) => defaultTreeAdapter.isCommentNode(child) ||
-          (defaultTreeAdapter.isTextNode(child) && !child.value.trim()))) return true;
+          (defaultTreeAdapter.isTextNode(child) && !child.value.trim()))) {
+      const marker = attr(FORUM_WORKSPACE_ATTRIBUTE);
+      if (marker === FORUM_WORKSPACE_MARKER) plan.workspace = true;
+      if (marker === "categories-v1") plan.categories = true;
+      if (marker === "topics-v1") plan.topics = true;
+    }
     pending.push(...[...node.childNodes].reverse());
   }
-  return false;
+  return plan;
 }

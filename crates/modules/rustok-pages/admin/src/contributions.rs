@@ -227,28 +227,42 @@ pub(crate) fn install_pages_forum_workspace_block(
     controller: &mut AdminCanvasController,
     locale: Option<&str>,
 ) -> Result<(), AdminCanvasError> {
+    use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot;
+
     controller.install_contribution_registries(|registries| {
-        let component = rustok_page_builder::forum_workspace_slot::forum_workspace_component();
-        let id = PAGES_FORUM_WORKSPACE_BLOCK_IDS[0];
-        let block = fly::BlockDefinition {
-            id: id.to_owned(),
-            label: crate::i18n::t(
-                locale,
-                "pages-builder-forum-workspace",
-                "Live Forum workspace",
-            ),
-            category: "forum".to_owned(),
-            component,
-        };
-        if let Some(existing) = registries.blocks.get(id) {
-            if existing.component != block.component {
-                return Err("Pages Forum workspace conflicts with the active registry".to_owned());
+        for (slot, id) in ForumWorkspaceSlot::ALL
+            .into_iter()
+            .zip(PAGES_FORUM_WORKSPACE_BLOCK_IDS)
+        {
+            let (label, fallback) = match slot {
+                ForumWorkspaceSlot::Workspace => (
+                    "pages-builder-forum-workspace",
+                    "Live Forum workspace",
+                ),
+                ForumWorkspaceSlot::Categories => (
+                    "pages-builder-forum-categories",
+                    "Forum category directory",
+                ),
+                ForumWorkspaceSlot::Topics => ("pages-builder-forum-topics", "Forum topic feed"),
+            };
+            let block = fly::BlockDefinition {
+                id: (*id).to_owned(),
+                label: crate::i18n::t(locale, label, fallback),
+                category: "forum".to_owned(),
+                component: slot.component(),
+            };
+            if let Some(existing) = registries.blocks.get(id) {
+                if existing.component != block.component {
+                    return Err(
+                        "Pages Forum workspace conflicts with the active registry".to_owned(),
+                    );
+                }
+            } else {
+                registries
+                    .blocks
+                    .register(block)
+                    .map_err(|error| error.to_string())?;
             }
-        } else {
-            registries
-                .blocks
-                .register(block)
-                .map_err(|error| error.to_string())?;
         }
         Ok(())
     })

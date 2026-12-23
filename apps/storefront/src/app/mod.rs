@@ -171,6 +171,7 @@ pub(crate) struct StorefrontSectionDecoration(
                 Option<ChildrenFn>,
                 Option<rustok_pages_storefront::ShopCatalogSlotRenderer>,
                 Option<rustok_pages_storefront::BlogEditorialSlotRenderer>,
+                Option<rustok_pages_storefront::ForumWorkspaceRenderer>,
             ) -> AnyView
             + Send
             + Sync,
@@ -219,7 +220,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                                     Some((request, body))
                                 }).collect()
                             });
-                        (render.0)(Some(fallback), Some(shop_slot), None)
+                        (render.0)(Some(fallback), Some(shop_slot), None, None)
                     }
                     None => fallback(),
                 });
@@ -300,7 +301,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                 }
                 .into_any()
             });
-        let content = (render.0)(Some(fallback), None, Some(slot));
+        let content = (render.0)(Some(fallback), None, Some(slot), None);
         let body = view! { <main class="container-app px-4 py-10">{content}</main> }.into_any();
         return view! { <StorefrontLayout locale body /> }.into_any();
     }
@@ -308,12 +309,21 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
         StorefrontPageLookup::Found(page) => {
             #[cfg(feature = "ssr")]
             let (decoration, module_body) = match section_owner {
+                #[cfg(feature = "ui-forum")]
                 Some(render) if route_segment == "forum" => {
                     let page_render = page.render;
                     let fallback: ChildrenFn = std::sync::Arc::new(move || page_render());
-                    (None, (render.0)(Some(fallback), None, None))
+                    let forum_slot: rustok_pages_storefront::ForumWorkspaceRenderer =
+                        std::sync::Arc::new(move |plan| {
+                            provide_context(rustok_forum_storefront::ForumBlockLayout {
+                                categories: plan.categories,
+                                topics: plan.topics,
+                            });
+                            page_render()
+                        });
+                    (None, (render.0)(Some(fallback), None, None, Some(forum_slot)))
                 }
-                Some(render) => (Some((render.0)(None, None, None)), (page.render)()),
+                Some(render) => (Some((render.0)(None, None, None, None)), (page.render)()),
                 None => (None, (page.render)()),
             };
             #[cfg(not(feature = "ssr"))]

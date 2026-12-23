@@ -451,6 +451,57 @@ updates are still unassessed by this shape. No reason to repeat the
 previous exploration without a separate supported witness. No new IDs,
 Product scan, owner-code edit or manual full CI.
 
+### D03: stateful and named-result digest review — 2026-12-23
+
+Resolve the previously unassessed direct inline migration digest
+updates and a separate current Pages browser-intent fingerprint.
+`rustok-migrations/src/schema_diff.rs:296,307` materializes a JSON
+Vec immediately inside `hasher.update(serde_json::to_vec(...)?)`;
+`rustok-pages/admin/src/browser_intent.rs:936` binds a JSON Vec,
+moves it into `Sha256::digest`, then binds/formats that digest at the
+return boundary. Review both forms under existing
+P-RUST-INTERMEDIATE-COLLECT, no new IDs or owner edits.
+
+The stateful suffix recognizer now shares constructor, optional
+literal/root-constant domain prefix, exact update and return
+finalization checks between inline and named buffers. Inline
+serialization needs no flow work; the named stateful shape retains
+its exact shared single-use proof. The named digest-result adapter
+reuses the existing return wrapper traversal and the same bounded
+selected-root origin query (fifth production consumer family).
+The direct and flow findings remain separately attributed, no
+additional CFG pass, no higher bounds. Borrowed or reused buffers,
+arbitrary prefix calls, independent code after the update,
+conditional roots, local-item shadows and unsupported tails
+remain outside the admitted shape.
+
+Exact bf07664 vs candidate: Migrations src 99 files, 28→30;
+Pages admin src 44 files, 36→37; Modules src 402 files, 81→81.
+Exactly three additions at the locations above, no lost/changed
+finding objects or AST failures. Nine real-file replays also preserve
+Installer receipt, Sandbox harness, Auth's conditional Option digest,
+Modules publication smoke (fixed tiny scenario), transition receipt
+expect/borrow and authoring concatenation, and AI policy. The latter
+expect/borrow/concat/conditional variants are not evidence of safety;
+no broader case was activated. Do not re-search without new evidence.
+
+Pinned typed Rust 1.100.1 / serde_json 1.0.157 / sha2 0.11.3:
+15,000,019 serialized bytes, equal plain and domain-prefixed SHA-256
+formats, identical serialization error on invalid non-string-key map.
+Median debug peak RSS KiB (three isolated processes per mode):
+inline 33,828→20,708; plain named result 33,824→20,760 (~12.8 MiB).
+Clippy all/pedantic/nursery reports only opt-in format_collect for
+formatting the fixed-size digest; no warning on full JSON materialization.
+Do not duplicate that formatting lint or claim production latency.
+
+15 focused tests (6 shared-flow/root, 9 hygiene) passed, including
+all five shared consumers in one source, inline prefix/no-prefix,
+borrowed/reused/custom/conditional/tail controls. Strict Doctor
+Clippy, fmt, architecture/remediation passed; strict three-Rust-file
+delta one baseline match, zero new findings/AST failures, exit 0,
+1/4-worker report parity including both real owner files.
+No Product scan or manually dispatched full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

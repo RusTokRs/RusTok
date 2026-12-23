@@ -2,27 +2,36 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ForumLayoutSlots, type ForumLayoutTargets } from "@/shared/ui/forum-layout-slots";
 
-// Keep the marker selector independent of the server-only HTML parser.
-const selector = 'div[data-rustok-forum-workspace="v1"]';
+type Targets = ForumLayoutTargets & { workspace?: HTMLDivElement };
 
-export function PublishedForumWorkspacePortal({ children }: { children: ReactNode }) {
+export function PublishedForumWorkspacePortal({ children, allowParts = false }: {
+  children: ReactNode;
+  allowParts?: boolean;
+}) {
   const anchor = useRef<HTMLSpanElement>(null);
-  const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  const [targets, setTargets] = useState<Targets>({});
   useLayoutEffect(() => {
     const body = anchor.current?.previousElementSibling;
     if (!(body instanceof HTMLDivElement) || !body.matches('.fly-page-body[data-fly-page-body="true"]')) return;
-    for (const slot of body.querySelectorAll(selector)) {
+    const next: Targets = {};
+    for (const slot of body.querySelectorAll("div[data-rustok-forum-workspace]")) {
       if (!(slot instanceof HTMLDivElement) || slot.closest("[data-fly-page-body]") !== body ||
           body.contains(slot.closest("[data-rustok-page-builder-storefront]")) ||
           slot.children.length || slot.textContent?.trim()) continue;
-      setTarget(slot);
-      break;
+      const marker = slot.getAttribute("data-rustok-forum-workspace");
+      if (marker === "v1") next.workspace ??= slot;
+      if (allowParts && marker === "categories-v1") next.categories ??= slot;
+      if (allowParts && marker === "topics-v1") next.topics ??= slot;
     }
-  }, []);
-  // SSR and an invalid browser slot retain the same authorized workspace below the artifact.
+    setTargets(next);
+  }, [allowParts]);
+  // A single route-owned Forum instance supplies all slots via its existing providers.
   return <>
     <span ref={anchor} hidden aria-hidden="true" />
-    {target ? createPortal(children, target) : <div>{children}</div>}
+    <ForumLayoutSlots.Provider value={targets}>
+      {targets.workspace ? createPortal(children, targets.workspace) : <div>{children}</div>}
+    </ForumLayoutSlots.Provider>
   </>;
 }

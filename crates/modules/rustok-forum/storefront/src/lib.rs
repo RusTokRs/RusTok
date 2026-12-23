@@ -28,6 +28,7 @@ pub use transport::{
     resolve_storefront_category_route, resolve_storefront_topic_route,
 };
 pub use ui::ForumView;
+pub use ui::leptos::ForumBlockLayout;
 
 #[cfg(test)]
 mod contract_tests;

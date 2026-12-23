@@ -35,7 +35,9 @@ mod shop_catalog;
 #[cfg(feature = "ssr")]
 pub use blog_editorial::{BlogEditorialPlan, BlogEditorialSlot, discover_blog_editorial_slots};
 #[cfg(feature = "ssr")]
-pub use forum_workspace::has_forum_workspace_slot;
+pub use forum_workspace::{
+    ForumWorkspacePlan, discover_forum_workspace_slots, has_forum_workspace_slot,
+};
 #[cfg(feature = "ssr")]
 pub use shop_catalog::discover_shop_catalog_sources;
 
@@ -296,6 +298,8 @@ pub fn StaticLandingStorefront(
     #[prop(optional_no_strip)] shop_catalog: Option<ShopCatalogSources>,
     #[prop(optional_no_strip)] blog_editorial: Option<AnyView>,
     #[prop(optional_no_strip)] forum_workspace: Option<AnyView>,
+    #[prop(default = false)] forum_categories_enabled: bool,
+    #[prop(default = false)] forum_topics_enabled: bool,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| "rustok-page-builder-storefront".to_string());
     let page_id = page_id.unwrap_or_default();
@@ -334,7 +338,9 @@ pub fn StaticLandingStorefront(
                 <div data-rustok-blog-editorial-staging="true" hidden>{body}</div>
             })}
             {forum_workspace.map(|body| view! {
-                <div data-rustok-forum-workspace-source="true">{body}</div>
+                <div data-rustok-forum-workspace-source="true"
+                    data-rustok-forum-categories-enabled=forum_categories_enabled.then_some("true")
+                    data-rustok-forum-topics-enabled=forum_topics_enabled.then_some("true")>{body}</div>
             })}
             <LandingBridgeFeedback />
             {has_actions.then(|| view! {

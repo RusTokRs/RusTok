@@ -2690,6 +2690,77 @@ fn digest(value: &Value) -> Result<String, Error> {
 }
 
 #[test]
+fn stateful_json_digest_reviews_inline_and_named_digest_result() {
+    let source = r#"
+use sha2::{Digest, Sha256};
+fn inline(value: &Value) -> Result<String, Error> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"schema:v1:");
+    hasher.update(serde_json::to_vec(value)?); // report
+    Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
+}
+fn named(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value).map_err(convert)?; // report
+    let digest = Sha256::digest(bytes);
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/digest_consumers.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [6, 10]);
+    let no_prefix = source.replace("    hasher.update(b\"schema:v1:\");\n", "");
+    assert_eq!(scan(&no_prefix), [5, 9]);
+    for (before, after) in [
+        ("hasher.update(b\"schema:v1:\");", "hasher.update(other());"),
+        (
+            "hasher.update(serde_json::to_vec(value)?);",
+            "hasher.update(&serde_json::to_vec(value)?);",
+        ),
+        (
+            "hasher.update(serde_json::to_vec(value)?);",
+            "hasher.update(serde_json::to_vec(value)?); inspect(&hasher);",
+        ),
+        (
+            "hex::encode(hasher.finalize())",
+            "hex::encode(other.finalize())",
+        ),
+        (
+            "let mut hasher = Sha256::new();",
+            "use other::Sha256; let mut hasher = Sha256::new();",
+        ),
+        ("fn inline", "#[cfg(feature = \"optional\")] fn inline"),
+        ("sha256:{}", "sha256:{name}:{}"),
+    ] {
+        assert_eq!(
+            scan(&source.replace(before, after)),
+            [10],
+            "{before} -> {after}"
+        );
+    }
+    for (before, after) in [
+        ("Sha256::digest(bytes)", "Sha256::digest(&bytes)"),
+        ("Sha256::digest(bytes)", "custom::Sha256::digest(bytes)"),
+        ("let digest =", "audit(&bytes); let digest ="),
+        ("let digest =", "let mut digest ="),
+        ("let digest =", "use other::Sha256; let digest ="),
+        ("Ok(digest.iter()", "Ok(other.iter()"),
+        ("Ok(digest.iter()", "inspect(&digest); Ok(digest.iter()"),
+        ("fn named", "#[cfg(feature = \"optional\")] fn named"),
+    ] {
+        assert_eq!(
+            scan(&source.replace(before, after)),
+            [6],
+            "{before} -> {after}"
+        );
+    }
+}
+
+#[test]
 fn json_fingerprint_reviews_defaulted_serialization_only_at_return() {
     let source = r#"
 use crate::{ProjectHash, Other};
@@ -2788,6 +2859,11 @@ fn stateful(value: &Value) -> Result<String, Error> {
     hasher.update(bytes);
     Ok(hex::encode(hasher.finalize()))
 }
+fn formatted(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    let digest = Sha256::digest(bytes);
+    Ok(hex::encode(digest))
+}
 fn size(value: &Value) -> Result<u64, Error> {
     let encoded = serde_json::to_vec(value)?;
     u64::try_from(encoded.len()).map_err(storage_error)
@@ -2812,7 +2888,7 @@ fn guard(value: &Value, limit: &Limit) -> Result<(), Error> {
             .iter()
             .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
             .count(),
-        3
+        4
     );
 }
 

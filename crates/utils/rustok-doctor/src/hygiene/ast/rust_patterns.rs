@@ -76,8 +76,8 @@ pub(super) fn scan_observed(
             "Move blocking work to an appropriate blocking executor or an explicit asynchronous cleanup path; review caller and cancellation semantics before changing behavior.",
         );
     }
-    let (direct_digests, json_flow) = json_digest::scan(file, lines);
-    for line in direct_digests {
+    let json = json_digest::scan(file, lines);
+    for line in json.direct_digests {
         visitor.add(
             line,
             RUST_INTERMEDIATE_COLLECT,
@@ -87,7 +87,27 @@ pub(super) fn scan_observed(
             "Consider serializing the same value and JSON representation into a writer that updates SHA-256 incrementally, then finalize only after successful serialization. Verify byte-identical digests, error behavior and any canonical serialization/ordering contract. Keep a buffer if its bytes are independently required.",
         );
     }
-    for line in json_flow.stateful {
+    for line in json.inline_stateful {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Materialized Only for a SHA-256 Digest",
+            Severity::Medium,
+            "A qualified serde_json::to_vec result is passed directly to a fresh SHA-256 hasher's update, followed by finalization at the return boundary. The encoded bytes are materialized even though only the digest is retained.",
+            "Consider streaming the same serialization into the fresh hasher, preserving any domain prefix and finalizing only after successful serialization. Verify exact bytes, error behavior and the canonical digest contract.",
+        );
+    }
+    for line in json.named_digests {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Materialized Only for a SHA-256 Digest",
+            Severity::Medium,
+            "A qualified serde_json::to_vec result has one modeled local use in a SHA-256 digest whose output is bound and formatted at the adjacent return boundary. The encoded bytes are materialized even though only the digest is retained.",
+            "Consider serializing the same value and JSON representation into a writer that updates SHA-256 incrementally, then finalize only after successful serialization. Verify byte-identical digests, error behavior and any canonical serialization/ordering contract.",
+        );
+    }
+    for line in json.stateful {
         visitor.add(
             line,
             RUST_INTERMEDIATE_COLLECT,
@@ -97,7 +117,7 @@ pub(super) fn scan_observed(
             "Consider streaming the same serialization into the fresh hasher, preserving any domain prefix and finalizing only after successful serialization. Verify exact bytes, error behavior and the canonical digest contract.",
         );
     }
-    for line in json_flow.fingerprints {
+    for line in json.fingerprints {
         visitor.add(
             line,
             ANTI_SWALLOW,
@@ -107,7 +127,7 @@ pub(super) fn scan_observed(
             "Review whether the concrete serialization can fail. Preserve the error or return an explicitly rejected fingerprint state; verify callers do not accept failed encodings as valid identities.",
         );
     }
-    for (line, encoding) in json_flow.counts {
+    for (line, encoding) in json.counts {
         visitor.add(
             line,
             RUST_INTERMEDIATE_COLLECT,
@@ -120,7 +140,7 @@ pub(super) fn scan_observed(
             "Review counting serialization through a writer. Preserve exact byte count, serialization failures and checked integer conversion errors.",
         );
     }
-    for (line, encoding) in json_flow.cast_guards {
+    for (line, encoding) in json.cast_guards {
         visitor.add(
             line,
             RUST_INTERMEDIATE_COLLECT,

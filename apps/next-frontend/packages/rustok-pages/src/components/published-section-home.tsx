@@ -13,7 +13,7 @@ import { fetchEnabledModules } from "@/shared/api/modules";
 import { getRequestCspNonce } from "@/shared/security/nonce";
 import { fetchPublishedSectionHome, type StorefrontSection } from "../api/pages";
 import { PageBuilderContent } from "./page-builder-content";
-import { hasForumWorkspaceSlot } from "./forum-workspace-marker";
+import { readForumWorkspacePlan } from "./forum-workspace-marker";
 import { readBlogEditorialPlan } from "./blog-editorial-marker-plan";
 import type { BlogEditorialRenderer } from "./blog-editorial-slots";
 import { readShopCatalogPlan } from "./shop-catalog-marker-plan";
@@ -71,7 +71,10 @@ export async function PublishedSectionHome({
     const nonce = await getRequestCspNonce();
     const blogPlan = section === "BLOG" && blogEditorial ? readBlogEditorialPlan(landing.html) : null;
     const editorial = blogPlan?.slots.length ? blogEditorial?.(blogPlan) ?? null : null;
-    const placedForum = workspace && hasForumWorkspaceSlot(landing.html) ? workspace : null;
+    const plan = workspace ? readForumWorkspacePlan(landing.html) : null;
+    const allowForumParts = section === "FORUM" || section === "FORUM_CATEGORY";
+    const placedForum = plan && (plan.workspace || (allowForumParts && (plan.categories || plan.topics)))
+      ? workspace : null;
     const content = (
       <PageBuilderContent
         key={section === "SHOP" || editorial || placedForum ? landing.artifactHash : undefined}
@@ -81,6 +84,7 @@ export async function PublishedSectionHome({
         nonce={nonce}
         blogEditorial={editorial}
         forumWorkspace={placedForum ? <div lang={locale}>{placedForum}</div> : null}
+        allowForumParts={allowForumParts}
         className={editorial ? "mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8" : undefined}
         shopCatalog={section === "SHOP" && shopCatalog
           ? catalogSlots(landing.html, locale, shopCatalog)

@@ -24,7 +24,8 @@ mod ui;
 pub use builder::PublishedLandingBody;
 #[cfg(feature = "ssr")]
 pub use builder::{
-    BlogEditorialSlot, BlogEditorialSlotRenderer, PublishedStorefrontCategoryLayout,
+    BlogEditorialSlot, BlogEditorialSlotRenderer, ForumWorkspacePlan, ForumWorkspaceRenderer,
+    PublishedStorefrontCategoryLayout,
     PublishedStorefrontSectionHome, ShopCatalogRequest, ShopCatalogSlot, ShopCatalogSlotRenderer,
 };
 #[cfg(feature = "inline-edit")]
