@@ -10,9 +10,9 @@ use sea_orm::DatabaseConnection;
 use tokio::sync::watch;
 
 use crate::{
-    EventDeliveryProfile, EventRuntime, IggyConnectorSettingsContext, IggyConnectorSettingsService,
-    IggyConsumerRuntime, IggyJournalSettings, IggyTransportHandle, IggyTransportOpenError,
-    LocalEventDeliveryTransport, OutboxRetentionSettings,
+    EventDeliveryProfile, EventModuleSelection, EventRuntime, IggyConnectorSettingsContext,
+    IggyConnectorSettingsService, IggyConsumerRuntime, IggyJournalSettings, IggyTransportHandle,
+    IggyTransportOpenError, LocalEventDeliveryTransport, OutboxRetentionSettings,
     iggy_module_delivery_worker::IggyJournalPublisherConfig,
     outbox_relay_worker::{RelayConfig, RelayRuntimeConfig},
 };
@@ -42,7 +42,7 @@ pub struct PreparedEventGraph {
 impl PreparedEventGraph {
     /// The graph was never published; no worker owns the connection yet.
     pub async fn abort(&self) -> rustok_core::Result<()> {
-        self.runtime.shutdown_iggy().await
+        self.runtime.shutdown_transport().await
     }
 }
 
@@ -52,6 +52,7 @@ pub const MAX_EVENT_CHANNEL_CAPACITY: usize = 65_536;
 pub struct RuntimePreparation<'a> {
     pub db: &'a DatabaseConnection,
     pub profile: EventDeliveryProfile,
+    pub selection: &'a EventModuleSelection,
     pub channel_capacity: usize,
     pub background_workers: bool,
     pub relay_interval: Duration,
@@ -87,8 +88,14 @@ impl RuntimePreparationError {
         };
         match error {
             IggyTransportOpenError::Open(_) => None,
-            IggyTransportOpenError::CleanupFailed(_) => Some("event_startup_cleanup_failed"),
-            IggyTransportOpenError::CleanupTimedOut => Some("event_startup_cleanup_timeout"),
+            IggyTransportOpenError::CleanupFailed(_)
+            | IggyTransportOpenError::InitializationCleanupFailed { .. } => {
+                Some("event_startup_cleanup_failed")
+            }
+            IggyTransportOpenError::CleanupTimedOut
+            | IggyTransportOpenError::InitializationCleanupTimedOut { .. } => {
+                Some("event_startup_cleanup_timeout")
+            }
         }
     }
 }
@@ -170,6 +177,10 @@ pub async fn prepare_event_graph(
             "event channel capacity must be between 1 and {MAX_EVENT_CHANNEL_CAPACITY}"
         )));
     }
+    request
+        .selection
+        .require_profile(request.profile)
+        .map_err(configuration)?;
     let graph = match request.profile {
         EventDeliveryProfile::Iggy => {
             prepare_journal(&request, stop, prepare_effects, required_groups).await?
@@ -354,6 +365,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn uninstalled_broker_graph_never_opens_resources() {
+        let db = DatabaseConnection::default();
+        let deployment = crate::IggyConfig::default();
+        let retention = OutboxRetentionSettings::default();
+        let selection = EventModuleSelection::default();
+        let (_sender, stop) = watch::channel(false);
+        for profile in [EventDeliveryProfile::Iggy, EventDeliveryProfile::OutboxIggy] {
+            let result = prepare_event_graph(
+                RuntimePreparation {
+                    db: &db,
+                    profile,
+                    selection: &selection,
+                    channel_capacity: 8,
+                    background_workers: true,
+                    relay_interval: Duration::from_secs(1),
+                    relay_policy: RelayConfig::default(),
+                    retention: &retention,
+                    connector: IggyConnectorSettingsContext {
+                        db: &db,
+                        deployment: &deployment,
+                        selection: selection.clone(),
+                        active_runtime: None,
+                        secrets: None,
+                    },
+                    journal: None,
+                },
+                &stop,
+                |_| panic!("missing connector must not prepare effects"),
+                |_| panic!("missing connector must not admit subscription groups"),
+            )
+            .await;
+            assert!(
+                matches!(result, Err(RuntimePreparationError::Configuration(message)) if message.contains("not installed"))
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn invalid_channel_capacity_is_rejected_before_route_admission() {
         let db = DatabaseConnection::default();
         let deployment = crate::IggyConfig::default();
@@ -369,6 +418,7 @@ mod tests {
                     RuntimePreparation {
                         db: &db,
                         profile,
+                        selection: &EventModuleSelection::default(),
                         channel_capacity,
                         background_workers: true,
                         relay_interval: Duration::from_secs(1),
@@ -377,6 +427,7 @@ mod tests {
                         connector: IggyConnectorSettingsContext {
                             db: &db,
                             deployment: &deployment,
+                            selection: EventModuleSelection::default(),
                             active_runtime: None,
                             secrets: None,
                         },
@@ -412,6 +463,7 @@ mod tests {
             RuntimePreparation {
                 db: &db,
                 profile: EventDeliveryProfile::Outbox,
+                selection: &EventModuleSelection::default(),
                 channel_capacity: 8,
                 background_workers: false,
                 relay_interval: Duration::from_secs(1),
@@ -420,6 +472,7 @@ mod tests {
                 connector: IggyConnectorSettingsContext {
                     db: &db,
                     deployment: &deployment,
+                    selection: EventModuleSelection::default(),
                     active_runtime: None,
                     secrets: None,
                 },

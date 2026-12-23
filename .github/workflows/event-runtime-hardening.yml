@@ -10,11 +10,28 @@ on:
       - "apps/server/src/services/event_transport_factory/**"
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
       - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
+      - "crates/modules/rustok-events-module/src/worker_lifecycle.rs"
+      - "crates/modules/rustok-events-module/src/readiness.rs"
+      - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/services/product_index_refresh_worker.rs"
+      - "apps/server/src/services/forum_search_contract_consumer.rs"
+      - "apps/server/src/services/social_graph_index_worker.rs"
+      - "apps/server/src/services/app_lifecycle.rs"
+      - "apps/server/tests/rbac_startup_invalidation_architecture_guard.rs"
+      - "apps/server/tests/tenant_cache_architecture_guard.rs"
+      - "crates/modules/rustok-events-module/src/backend_admission.rs"
+      - "crates/modules/rustok-events-module/src/profile_control.rs"
+      - "crates/modules/rustok-events-module/src/publisher.rs"
+      - "apps/server/src/services/event_delivery_settings_service.rs"
+      - "apps/server/src/services/event_delivery_control_adapter.rs"
       - "apps/server/tests/tenant_generation_delivery_gate_guard.rs"
       - "crates/modules/rustok-events-module/src/lib.rs"
       - "crates/modules/rustok-events-module/src/connector_settings.rs"
       - "crates/modules/rustok-events-module/Cargo.toml"
       - "crates/modules/rustok-iggy-connector/src/settings_store.rs"
+      - "crates/modules/rustok-iggy-connector/src/lib.rs"
+      - "crates/modules/rustok-iggy/src/transport.rs"
+      - "crates/modules/rustok-iggy/src/lib.rs"
       - "crates/modules/rustok-iggy-connector/Cargo.toml"
       - "apps/server/src/services/iggy_connector_settings_service.rs"
       - "scripts/verify/verify-events-host-storage-boundary.mjs"
@@ -32,11 +49,28 @@ on:
       - "apps/server/src/services/event_transport_factory/**"
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
       - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
+      - "crates/modules/rustok-events-module/src/worker_lifecycle.rs"
+      - "crates/modules/rustok-events-module/src/readiness.rs"
+      - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/services/product_index_refresh_worker.rs"
+      - "apps/server/src/services/forum_search_contract_consumer.rs"
+      - "apps/server/src/services/social_graph_index_worker.rs"
+      - "apps/server/src/services/app_lifecycle.rs"
+      - "apps/server/tests/rbac_startup_invalidation_architecture_guard.rs"
+      - "apps/server/tests/tenant_cache_architecture_guard.rs"
+      - "crates/modules/rustok-events-module/src/backend_admission.rs"
+      - "crates/modules/rustok-events-module/src/profile_control.rs"
+      - "crates/modules/rustok-events-module/src/publisher.rs"
+      - "apps/server/src/services/event_delivery_settings_service.rs"
+      - "apps/server/src/services/event_delivery_control_adapter.rs"
       - "apps/server/tests/tenant_generation_delivery_gate_guard.rs"
       - "crates/modules/rustok-events-module/src/lib.rs"
       - "crates/modules/rustok-events-module/src/connector_settings.rs"
       - "crates/modules/rustok-events-module/Cargo.toml"
       - "crates/modules/rustok-iggy-connector/src/settings_store.rs"
+      - "crates/modules/rustok-iggy-connector/src/lib.rs"
+      - "crates/modules/rustok-iggy/src/transport.rs"
+      - "crates/modules/rustok-iggy/src/lib.rs"
       - "crates/modules/rustok-iggy-connector/Cargo.toml"
       - "apps/server/src/services/iggy_connector_settings_service.rs"
       - "scripts/verify/verify-events-host-storage-boundary.mjs"
@@ -104,12 +138,35 @@ jobs:
           grep -F 'test connector_settings::tests::enabling_local_broker_preserves_external_secret_owner_and_settings ... ok' "$RUNNER_TEMP/events-config.log"
           grep -F 'test connector_settings::tests::deployment_validation_rejects_connector_incompatible_settings ... ok' "$RUNNER_TEMP/events-config.log"
           grep -F 'test connector_settings::tests::invalid_address_diagnostics_do_not_echo_credentials ... ok' "$RUNNER_TEMP/events-config.log"
+          grep -F 'test connector_settings::tests::uninstalled_connector_is_inactive_and_rejects_probe_and_secret_access ... ok' "$RUNNER_TEMP/events-config.log"
+      - name: Verify selected module admission at every Events route entrypoint
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib backend_admission::tests | tee "$RUNNER_TEMP/events-selection.log"
+          grep -F 'test backend_admission::tests::only_selected_connector_admits_broker_profiles ... ok' "$RUNNER_TEMP/events-selection.log"
+          grep -F 'test backend_admission::tests::stale_local_desire_cannot_admit_uninstalled_resolved_streaming_writer ... ok' "$RUNNER_TEMP/events-selection.log"
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib registry_refuses_uninstalled_connector_before_database_access | tee "$RUNNER_TEMP/events-registry-selection.log"
+          grep -F 'test publisher::tests::registry_refuses_uninstalled_connector_before_database_access ... ok' "$RUNNER_TEMP/events-registry-selection.log"
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib uninstalled_profile_change_is_rejected_before_journal_or_database | tee "$RUNNER_TEMP/events-profile-selection.log"
+          grep -F 'test profile_control::tests::uninstalled_profile_change_is_rejected_before_journal_or_database ... ok' "$RUNNER_TEMP/events-profile-selection.log"
+      - name: Verify native connector failed-start compensation
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-iggy-connector --features iggy --lib failed_connect_preserves_primary_and_compensation_error | tee "$RUNNER_TEMP/connector-cleanup.log"
+          grep -F 'test tests::failed_connect_preserves_primary_and_compensation_error ... ok' "$RUNNER_TEMP/connector-cleanup.log"
+          cargo test --locked -p rustok-iggy-connector --features iggy --lib bundled_readiness_failure_reaps_the_managed_child | tee "$RUNNER_TEMP/connector-reap.log"
+          grep -F 'test tests::bundled_readiness_failure_reaps_the_managed_child ... ok' "$RUNNER_TEMP/connector-reap.log"
+          cargo test --locked -p rustok-iggy --lib transport::tests:: | tee "$RUNNER_TEMP/transport-cleanup.log"
+          grep -F 'test transport::tests::transport_initialization_retains_primary_and_close_evidence ... ok' "$RUNNER_TEMP/transport-cleanup.log"
+          grep -F 'test transport::tests::transport_initialization_does_not_close_admitted_connector ... ok' "$RUNNER_TEMP/transport-cleanup.log"
+          grep -F 'test transport::tests::bundled_connector_cleanup_error_stays_typed_at_transport_boundary ... ok' "$RUNNER_TEMP/transport-cleanup.log"
       - name: Verify Events connector admission under concurrent stop
         shell: bash
         run: |
           cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib event_runtime::tests::iggy_transport_ | tee "$RUNNER_TEMP/events-open.log"
           grep -F 'test event_runtime::tests::iggy_transport_stop_after_open_preserves_cleanup_evidence ... ok' "$RUNNER_TEMP/events-open.log"
           grep -F 'test event_runtime::tests::iggy_transport_open_failure_is_not_masked_by_concurrent_stop ... ok' "$RUNNER_TEMP/events-open.log"
+          grep -F 'test event_runtime::tests::iggy_transport_initialization_cleanup_failure_survives_concurrent_stop ... ok' "$RUNNER_TEMP/events-open.log"
           cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib iggy_bootstrap | tee "$RUNNER_TEMP/events-bootstrap.log"
           grep -F 'test event_runtime::tests::stopped_iggy_bootstrap_does_not_attempt_connector_setup ... ok' "$RUNNER_TEMP/events-bootstrap.log"
           grep -F 'test event_runtime::tests::active_iggy_bootstrap_propagates_configuration_failure ... ok' "$RUNNER_TEMP/events-bootstrap.log"
@@ -121,6 +178,22 @@ jobs:
           grep -F 'test runtime_preparation::tests::compensation_retains_primary_error_and_failed_close ... ok' "$RUNNER_TEMP/events-graph.log"
           grep -F 'test runtime_preparation::tests::local_graph_never_reads_connector_configuration_or_journal_obligations ... ok' "$RUNNER_TEMP/events-graph.log"
           grep -F 'test runtime_preparation::tests::invalid_channel_capacity_is_rejected_before_route_admission ... ok' "$RUNNER_TEMP/events-graph.log"
+          grep -F 'test runtime_preparation::tests::uninstalled_broker_graph_never_opens_resources ... ok' "$RUNNER_TEMP/events-graph.log"
+      - name: Verify owner schema diagnostics and persistent consumer capability
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib readiness::tests | tee "$RUNNER_TEMP/events-readiness.log"
+          grep -F 'test readiness::tests::schema_contract_checks_only_the_selected_backend ... ok' "$RUNNER_TEMP/events-readiness.log"
+          grep -F 'test readiness::tests::registry_contract_rejects_missing_and_memory_writers ... ok' "$RUNNER_TEMP/events-readiness.log"
+          grep -F 'test readiness::tests::module_readiness_requires_live_evidence_until_route_is_inactive ... ok' "$RUNNER_TEMP/events-readiness.log"
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib contract_consumer_source_ | tee "$RUNNER_TEMP/events-consumer-source.log"
+          grep -F 'test event_runtime::tests::contract_consumer_source_requires_matching_writer_and_durable_route ... ok' "$RUNNER_TEMP/events-consumer-source.log"
+          grep -F 'test event_runtime::tests::contract_consumer_source_rejects_local_missing_and_degraded_routes ... ok' "$RUNNER_TEMP/events-consumer-source.log"
+      - name: Verify Events worker requirements are profile-owned
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib worker_lifecycle::tests | tee "$RUNNER_TEMP/events-worker-requirements.log"
+          grep -F 'test worker_lifecycle::tests::worker_requirements_follow_profile_even_without_configurations ... ok' "$RUNNER_TEMP/events-worker-requirements.log"
       - name: Verify host preserves Events cleanup outcomes
         shell: bash
         run: |
@@ -134,8 +207,36 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --no-default-features --lib services::event_transport_factory::tests::prepared_owner_resources_are_registered_before_graph_publication -- --exact | tee "$RUNNER_TEMP/events-registration.log"
           grep -F 'test services::event_transport_factory::tests::prepared_owner_resources_are_registered_before_graph_publication ... ok' "$RUNNER_TEMP/events-registration.log"
+      - name: Verify Core-only Events operator configuration without connector schema
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib services::event_delivery_control_adapter::tests::core_only_events_configuration_does_not_require_connector_schema -- --exact | tee "$RUNNER_TEMP/events-core-config.log"
+          grep -F 'test services::event_delivery_control_adapter::tests::core_only_events_configuration_does_not_require_connector_schema ... ok' "$RUNNER_TEMP/events-core-config.log"
+          cargo test --locked -p rustok-server --no-default-features --lib services::app_runtime::tests::registry_events_refuse_outbox_when_iggy_is_selected -- --exact | tee "$RUNNER_TEMP/events-registry-host.log"
+          grep -F 'test services::app_runtime::tests::registry_events_refuse_outbox_when_iggy_is_selected ... ok' "$RUNNER_TEMP/events-registry-host.log"
+          cargo test --locked -p rustok-server --no-default-features --lib services::event_transport_factory::tests::persisted_iggy_route_without_installed_connector_is_refused_before_startup -- --exact | tee "$RUNNER_TEMP/events-bootstrap-selection.log"
+          grep -F 'test services::event_transport_factory::tests::persisted_iggy_route_without_installed_connector_is_refused_before_startup ... ok' "$RUNNER_TEMP/events-bootstrap-selection.log"
       - name: Verify every selected route applies the host effect chain
         shell: bash
         run: |
           cargo test --locked -p rustok-server --no-default-features --test tenant_generation_delivery_gate_guard every_runtime_transport_uses_the_canonical_listener_gate -- --exact | tee "$RUNNER_TEMP/events-effects.log"
           grep -F 'test every_runtime_transport_uses_the_canonical_listener_gate ... ok' "$RUNNER_TEMP/events-effects.log"
+      - name: Verify fenced Events worker registration and ordered shutdown
+        shell: bash
+        run: |
+          for test in started_event_worker_remains_owned_when_later_startup_is_cancelled stopped_event_worker_creation_never_spawns_a_task stopped_event_worker_registration_returns_handle_for_cleanup iggy_consumer_admission_is_independent_of_outbox_relay event_worker_start_rejects_relay_configuration_that_conflicts_with_profile connect_runtime_workers_is_idempotent_for_outbox_relay_handle shutdown_drains_outbox_relay_before_stopping_module_dispatcher; do
+            cargo test --locked -p rustok-server --no-default-features --lib "services::app_lifecycle::tests::$test" -- --exact | tee "$RUNNER_TEMP/events-worker-$test.log"
+            grep -F "test services::app_lifecycle::tests::$test ... ok" "$RUNNER_TEMP/events-worker-$test.log"
+          done
+      - name: Verify bootstrap and cache delivery route ordering
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --test tenant_cache_architecture_guard outbox_keeps_transactional_transport_separate_from_delivery_effects -- --exact | tee "$RUNNER_TEMP/events-cache-order.log"
+          grep -F 'test outbox_keeps_transactional_transport_separate_from_delivery_effects ... ok' "$RUNNER_TEMP/events-cache-order.log"
+      - name: Verify host readiness consumes the selected Events diagnostics
+        shell: bash
+        run: |
+          for test in serving_schema_probe_delegates_selected_events_backend registry_schema_readiness_ignores_search_but_requires_the_admitted_writer_table delegated_outbox_requires_its_own_live_queue_evidence delegated_outbox_is_inactive_only_on_live_standalone_iggy sqlite_outbox_lag_accepts_large_unsigned_thresholds; do
+            cargo test --locked -p rustok-server --no-default-features --lib "controllers::health::tests::$test" -- --exact | tee "$RUNNER_TEMP/events-health-$test.log"
+            grep -F "test controllers::health::tests::$test ... ok" "$RUNNER_TEMP/events-health-$test.log"
+          done

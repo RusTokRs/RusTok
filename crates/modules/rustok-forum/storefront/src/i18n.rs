@@ -227,6 +227,14 @@ mod tests {
             t(Some("ar"), "forum.categories.overviewBrowse", "?"),
             "تصفح"
         );
+        for (locale, expected) in [
+            ("en", "All topics"),
+            ("ru", "Все темы"),
+            ("ar", "جميع المواضيع"),
+        ] {
+            assert_eq!(t(Some(locale), "forum.categories.allTopics", "?"), expected);
+            assert_ne!(t(Some(locale), "forum.categories.allTopicsHint", "?"), "?");
+        }
     }
 
     #[test]

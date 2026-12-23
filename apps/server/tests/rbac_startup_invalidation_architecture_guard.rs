@@ -38,7 +38,7 @@ fn durable_generation_watchdog_and_rbac_listener_start_before_superadmin_reconci
         .find("build_event_runtime(&runtime_ctx).await?;")
         .expect("application bootstrap must select the Events runtime");
     let journal = runtime
-        .find("admit_iggy_journal_for_bootstrap(&runtime_ctx, &events, &stop)")
+        .find("admit_event_writer_for_bootstrap(&runtime_ctx, &events, &stop)")
         .expect("application bootstrap must admit the WAL journal before writing");
     let superadmin = runtime
         .find("ensure_default_superadmin(&runtime_ctx, &auth_config)")

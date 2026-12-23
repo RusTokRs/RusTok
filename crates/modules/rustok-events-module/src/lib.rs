@@ -7,9 +7,15 @@
 //! consumes those contracts; keeping the runtime implementation in a separate
 //! crate preserves the dependency direction and avoids a cycle.
 
+mod backend_admission;
 #[cfg(feature = "connector-settings")]
 mod connector_settings;
 pub mod module;
+#[cfg(feature = "profile-control")]
+pub mod readiness;
+#[cfg(feature = "profile-control")]
+pub mod worker_lifecycle;
+pub use backend_admission::{BackendNotInstalled, EventModuleSelection};
 #[cfg(feature = "profile-control")]
 mod runtime_preparation;
 #[cfg(feature = "connector-settings")]
@@ -47,7 +53,10 @@ pub use profile_read::{EventDeliverySettingsError, desired_profile};
 #[cfg(feature = "profile-control")]
 mod profile_control;
 #[cfg(feature = "profile-control")]
-pub use profile_control::{ProfileChange, compact_retired_journal_completions, save_profile};
+pub use profile_control::{
+    EventDeliveryConfiguration, ProfileChange, compact_retired_journal_completions,
+    delivery_configuration, save_profile,
+};
 
 pub use module::EventsModule;
 
@@ -96,10 +105,10 @@ mod event_runtime;
 pub mod outbox_retention_worker;
 #[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
 pub use event_runtime::EventRuntime;
-#[cfg(feature = "iggy-worker")]
-pub use event_runtime::IggyConsumerRuntime;
 #[cfg(feature = "profile-control")]
 pub use event_runtime::legacy_iggy_relay;
+#[cfg(feature = "iggy-worker")]
+pub use event_runtime::{ContractConsumerSource, IggyConsumerRuntime};
 /// Verified owner retirement evidence consumed by the profile-control API.
 #[cfg(feature = "profile-control")]
 pub type IggyRetirementPlan = (

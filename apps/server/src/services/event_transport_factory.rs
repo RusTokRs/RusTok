@@ -25,8 +25,8 @@ pub use rustok_events_module::outbox_relay_worker::{
     outbox_relay_supervisor_metrics_snapshot, spawn_outbox_relay_worker,
 };
 use rustok_events_module::{
-    DeliveryEffectContext, DeliveryEffects, PreparedEventGraph, RuntimePreparation,
-    RuntimePreparationError,
+    DeliveryEffectContext, DeliveryEffects, EventModuleSelection, PreparedEventGraph,
+    RuntimePreparation, RuntimePreparationError,
 };
 pub use rustok_events_module::{
     EventLocalDeliveryMetricsSnapshot, event_local_delivery_metrics_snapshot,
@@ -51,27 +51,10 @@ use crate::services::tenant_cache_generation::{
 };
 use crate::services::tenant_generation_delivery_gate::TenantGenerationDeliveryGate;
 
-/// Marker supplied by the host from the validated serving manifest, never
-/// inferred from broker settings, a checkpoint, or an executable on PATH.
-#[derive(Clone, Copy)]
-pub struct IggyConnectorInstalled(pub bool);
-
-pub(crate) const IGGY_CONNECTOR_NOT_INSTALLED: &str =
-    "Iggy Connector is not installed in the serving composition";
-
-pub(crate) fn iggy_connector_installed(ctx: &ServerRuntimeContext) -> bool {
-    ctx.shared_get::<IggyConnectorInstalled>()
-        .is_some_and(|installed| installed.0)
-}
-
-fn require_installed_transport(
-    ctx: &ServerRuntimeContext,
-    profile: EventDeliveryProfile,
-) -> Result<()> {
-    if profile.requires_iggy() && !iggy_connector_installed(ctx) {
-        return Err(Error::BadRequest(IGGY_CONNECTOR_NOT_INSTALLED.into()));
-    }
-    Ok(())
+/// Return the manifest selection captured during validated composition, never
+/// infer module installation from a compiled crate, config file or database.
+pub(crate) fn event_module_selection(ctx: &ServerRuntimeContext) -> EventModuleSelection {
+    ctx.shared_get::<EventModuleSelection>().unwrap_or_default()
 }
 
 /// Resources installed only after the shared host startup fence, or rolled
@@ -219,14 +202,12 @@ pub(crate) async fn registry_event_transport(
     let desired = EventDeliverySettingsService::desired_profile(ctx)
         .await
         .map_err(|error| Error::BadRequest(error.to_string()))?;
-    require_installed_transport(ctx, desired)?;
-    let transport = rustok_events_module::registry_database_transport(ctx.db(), desired).await?;
-    // The database may still pin the writer to an installed journal even when
-    // the bootstrap default is Outbox. Refuse rather than replacing it.
-    if transport.reliability_level() == rustok_core::events::ReliabilityLevel::Streaming {
-        require_installed_transport(ctx, EventDeliveryProfile::Iggy)?;
-    }
-    Ok(transport)
+    Ok(rustok_events_module::registry_database_transport(
+        ctx.db(),
+        desired,
+        &event_module_selection(ctx),
+    )
+    .await?)
 }
 
 pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRuntime> {
@@ -283,7 +264,10 @@ async fn prepare_event_runtime(
             .await
             .ok_or_else(event_runtime_shutdown_error)?
             .map_err(|error| Error::BadRequest(error.to_string()))?;
-    require_installed_transport(ctx, delivery_profile)?;
+    let selection = event_module_selection(ctx);
+    selection
+        .require_profile(delivery_profile)
+        .map_err(|error| Error::BadRequest(error.to_string()))?;
     let cache = ctx.shared_get::<CacheService>().ok_or_else(|| {
         Error::BadRequest("CacheService must be initialized before the event runtime".to_string())
     })?;
@@ -295,6 +279,7 @@ async fn prepare_event_runtime(
         RuntimePreparation {
             db: ctx.db(),
             profile: delivery_profile,
+            selection: &selection,
             channel_capacity: settings.events.channel_capacity,
             background_workers: settings.runtime.runs_background_workers(),
             relay_interval: Duration::from_millis(settings.events.relay_interval_ms),
@@ -889,7 +874,11 @@ mod tests {
             .await
             .err()
             .expect("must refuse the uninstalled connector");
-        assert!(error.to_string().contains(IGGY_CONNECTOR_NOT_INSTALLED));
+        assert!(
+            error
+                .to_string()
+                .contains("Iggy Connector is not installed in the serving composition")
+        );
         assert!(!ctx.shared_contains::<Arc<EventRuntime>>());
     }
 

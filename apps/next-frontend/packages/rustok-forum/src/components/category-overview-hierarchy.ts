@@ -1,8 +1,10 @@
 import type { ForumCategoryListItem } from '../api/forum';
 
+type CategoryPathSegment = Pick<ForumCategoryListItem, 'name' | 'effectiveLocale'>;
+
 export interface CategoryWithChildren {
   category: ForumCategoryListItem;
-  subcategories: Array<ForumCategoryListItem & { displayName: string }>;
+  subcategories: Array<ForumCategoryListItem & { displayName: string; displayPath: CategoryPathSegment[] }>;
   totalTopicCount: number;
   totalReplyCount: number;
 }
@@ -25,16 +27,17 @@ export function buildCategoryOverviewHierarchy(
   const group = (root: ForumCategoryListItem): CategoryWithChildren => {
     const subcategories: CategoryWithChildren['subcategories'] = [];
     visited.add(root.id);
-    const collect = (parent: ForumCategoryListItem, path: string) => {
+    const collect = (parent: ForumCategoryListItem, path: CategoryPathSegment[]) => {
       for (const child of children.get(parent.id) ?? []) {
         if (visited.has(child.id)) continue;
         visited.add(child.id);
-        const displayName = `${path} / ${child.name}`;
-        subcategories.push({ ...child, displayName });
-        collect(child, displayName);
+        const displayPath = [...path, { name: child.name, effectiveLocale: child.effectiveLocale }];
+        const displayName = displayPath.map((segment) => segment.name).join(' / ');
+        subcategories.push({ ...child, displayName, displayPath });
+        collect(child, displayPath);
       }
     };
-    collect(root, root.name);
+    collect(root, [{ name: root.name, effectiveLocale: root.effectiveLocale }]);
     return {
       category: root,
       subcategories,

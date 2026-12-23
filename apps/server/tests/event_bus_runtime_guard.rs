@@ -437,9 +437,9 @@ async fn iggy_profile_refuses_sqlite_without_starting_outbox_or_iggy() {
         required_consumer_groups: Default::default(),
     });
     let ctx = ServerRuntimeContext::new(db, settings);
-    ctx.shared_insert(
-        rustok_server::services::event_transport_factory::IggyConnectorInstalled(true),
-    );
+    ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs([
+        "iggy_connector",
+    ]));
     ctx.shared_insert(rustok_cache::CacheService::from_url(None));
     let outbound = event_bus_from_context(&ctx);
     let tenant_id = Uuid::new_v4();
@@ -566,9 +566,9 @@ async fn check_configured_iggy_profile(
     settings.runtime.background_workers.seo_index_repair_enabled = false;
     settings.runtime.background_workers.auth_retention_enabled = false;
     let ctx = ServerRuntimeContext::new(db.clone(), settings);
-    ctx.shared_insert(
-        rustok_server::services::event_transport_factory::IggyConnectorInstalled(true),
-    );
+    ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs([
+        "iggy_connector",
+    ]));
     ctx.shared_insert(rustok_cache::CacheService::from_url(None));
     ctx.shared_insert(rustok_storage::StorageRuntime::in_memory());
     let outbound = event_bus_from_context(&ctx);
@@ -1368,7 +1368,7 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
     assert!(gate < stop && stop < connector && connector < graph);
 
     let shutdown = include_str!("../src/services/app_lifecycle.rs");
-    assert!(shutdown.contains("event_runtime.shutdown_iggy()"));
+    assert!(shutdown.contains("event_runtime.shutdown_transport()"));
     assert!(build.contains("rustok_events_module::prepare_event_graph("));
     assert!(!build.contains("match delivery_profile"));
     assert!(!build.contains("IggyTransport"));
@@ -1393,9 +1393,7 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
         .expect("Events owns connector admission and unpublished cleanup")
         .0;
     let precheck = admit.find("may_admit_next_worker_operation(stop)").unwrap();
-    let connect = admit
-        .find("open().await.map_err(IggyTransportOpenError::Open)")
-        .unwrap();
+    let connect = admit.find("open().await?").unwrap();
     let postcheck = admit
         .rfind("may_admit_next_worker_operation(stop)")
         .unwrap();
@@ -1410,7 +1408,7 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
         .unwrap()
         .0;
     assert!(open.contains("open_admitted_iggy_transport("));
-    assert!(open.contains("IggyTransport::new(config)"));
+    assert!(open.contains("IggyTransport::new_with_cleanup_evidence(config)"));
     assert!(open.contains("close_iggy_transport(&broker).await"));
     let close = events
         .split_once("async fn settle_unpublished_iggy_close(")

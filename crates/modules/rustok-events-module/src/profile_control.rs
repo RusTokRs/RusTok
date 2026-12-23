@@ -1,5 +1,5 @@
 //! Host-global Events profile persistence and commit-time cutover authority.
-use std::future::Future;
+use std::collections::BTreeMap;
 
 use rustok_iggy::{
     IggyTransport,
@@ -13,7 +13,10 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::event_delivery_settings::{self, Entity};
-use crate::{EventDeliveryProfile, IggyJournalSettings};
+use crate::{
+    EventDeliveryProfile, IggyConnectorSettingsContext, IggyConnectorSettingsError,
+    IggyConnectorSettingsService, IggyJournalSettings,
+};
 
 use crate::profile_read::{EventDeliverySettingsError, SINGLETON_ID, desired_profile};
 use crate::verify_outbox_drain_for_iggy;
@@ -26,25 +29,83 @@ pub struct ProfileChange {
     pub actor_id: Uuid,
 }
 
-/// Own the transition from preflight to commit. Host-specific readiness and
-/// retirement-proof preparation are lazy futures, evaluated only for the
-/// selected route. The host cannot call the commit step directly.
+/// Operator-facing profile projection. Connector-specific reads are owned by
+/// Events and never touch an uninstalled module's storage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventDeliveryConfiguration {
+    pub active_profile: EventDeliveryProfile,
+    pub desired_profile: EventDeliveryProfile,
+    pub iggy_mode: String,
+    pub iggy_configured: bool,
+    pub iggy_journal_ready: bool,
+}
+
+pub async fn delivery_configuration(
+    ctx: &IggyConnectorSettingsContext<'_>,
+    default_profile: EventDeliveryProfile,
+    journal: Option<&IggyJournalSettings>,
+) -> Result<EventDeliveryConfiguration, EventDeliverySettingsError> {
+    let active_profile = ctx
+        .active_runtime
+        .as_ref()
+        .map(|runtime| runtime.delivery_profile)
+        .unwrap_or(default_profile);
+    let desired_profile = desired_profile(ctx.db, default_profile).await?;
+    let connector = IggyConnectorSettingsService::configuration(ctx)
+        .await
+        .map_err(|error| match error {
+            IggyConnectorSettingsError::Database(error) => {
+                EventDeliverySettingsError::Database(error)
+            }
+            other => EventDeliverySettingsError::IggyNotConfigured(other.to_string()),
+        })?;
+    let iggy_journal_ready = if ctx.selection.supports_profile(EventDeliveryProfile::Iggy) {
+        match journal {
+            Some(settings) => crate::verify_iggy_journal(ctx.db, settings).await.is_ok(),
+            None => false,
+        }
+    } else {
+        false
+    };
+    Ok(EventDeliveryConfiguration {
+        active_profile,
+        desired_profile,
+        iggy_mode: connector.desired_mode,
+        iggy_configured: connector.configured,
+        iggy_journal_ready,
+    })
+}
+
+/// Own the transition from preflight to commit. The host supplies only
+/// deployment context and a lazy inventory of historical consumer groups.
 pub async fn save_profile(
-    db: &DatabaseConnection,
+    ctx: &IggyConnectorSettingsContext<'_>,
     change: ProfileChange,
     relay_config: &RelayConfig,
-    iggy_preflight: impl Future<Output = Result<(), EventDeliverySettingsError>>,
-    prepare_retirement: impl Future<
-        Output = Result<(PostgresJournalTransport, JournalRetirement), EventDeliverySettingsError>,
-    >,
+    journal: Option<&IggyJournalSettings>,
+    required_groups: impl FnOnce(
+        &IggyJournalSettings,
+    )
+        -> Result<BTreeMap<String, Vec<String>>, EventDeliverySettingsError>,
 ) -> Result<(), EventDeliverySettingsError> {
     if change.profile == EventDeliveryProfile::OutboxIggy {
         return Err(EventDeliverySettingsError::InvalidProfile(
             change.profile.as_str().to_owned(),
         ));
     }
+    ctx.selection
+        .require_profile(change.profile)
+        .map_err(|error| EventDeliverySettingsError::IggyNotConfigured(error.to_string()))?;
+    let db = ctx.db;
     if change.profile == EventDeliveryProfile::Iggy {
-        iggy_preflight.await?;
+        let settings = journal.ok_or(EventDeliverySettingsError::JournalUnavailable)?;
+        crate::verify_iggy_journal(db, settings).await.map_err(|error| {
+            tracing::warn!(%error, "Iggy profile requires an initialized PostgreSQL checkpoint");
+            EventDeliverySettingsError::JournalUnavailable
+        })?;
+        if let Some(reason) = IggyConnectorSettingsService::readiness_error(ctx).await {
+            return Err(EventDeliverySettingsError::IggyNotConfigured(reason));
+        }
         if change.active_profile != EventDeliveryProfile::Iggy {
             verify_outbox_drain_for_iggy(db).await.map_err(|error| {
                 tracing::warn!(%error, "Outbox drain check refused Iggy activation");
@@ -59,7 +120,18 @@ pub async fn save_profile(
         IggyCutover::verify_standalone_drain(db)
             .await
             .map_err(reverse_error)?;
-        Some(prepare_retirement.await?)
+        let settings = journal.ok_or(EventDeliverySettingsError::ReverseCutoverRequired)?;
+        let runtime = ctx
+            .active_runtime
+            .as_ref()
+            .ok_or(EventDeliverySettingsError::ReverseCutoverRequired)?;
+        let groups = required_groups(settings)?;
+        Some(
+            runtime
+                .prepare_iggy_retirement(db, settings, groups)
+                .await
+                .map_err(reverse_error)?,
+        )
     } else {
         None
     };
@@ -384,6 +456,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn uninstalled_profile_change_is_rejected_before_journal_or_database() {
+        let db = DatabaseConnection::default();
+        let deployment = crate::IggyConfig::default();
+        let ctx = IggyConnectorSettingsContext {
+            db: &db,
+            deployment: &deployment,
+            selection: crate::EventModuleSelection::default(),
+            active_runtime: None,
+            secrets: None,
+        };
+        let change = ProfileChange {
+            default_profile: EventDeliveryProfile::Outbox,
+            active_profile: EventDeliveryProfile::Outbox,
+            profile: EventDeliveryProfile::Iggy,
+            actor_id: Uuid::nil(),
+        };
+        let error = save_profile(&ctx, change, &RelayConfig::default(), None, |_| {
+            panic!("missing connector cannot prepare retirement")
+        })
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(error, EventDeliverySettingsError::IggyNotConfigured(reason) if reason.contains("not installed"))
+        );
+    }
+
+    #[tokio::test]
     async fn commit_authority_rejects_legacy_profile_before_database_access() {
         let db = DatabaseConnection::default();
         let change = ProfileChange {
@@ -392,13 +491,17 @@ mod tests {
             profile: EventDeliveryProfile::OutboxIggy,
             actor_id: Uuid::nil(),
         };
-        let result = save_profile(
-            &db,
-            change,
-            &RelayConfig::default(),
-            async { Err(EventDeliverySettingsError::JournalUnavailable) },
-            async { Err(EventDeliverySettingsError::ReverseCutoverRequired) },
-        )
+        let deployment = crate::IggyConfig::default();
+        let ctx = IggyConnectorSettingsContext {
+            db: &db,
+            deployment: &deployment,
+            selection: crate::EventModuleSelection::default(),
+            active_runtime: None,
+            secrets: None,
+        };
+        let result = save_profile(&ctx, change, &RelayConfig::default(), None, |_| {
+            panic!("legacy profile must not prepare retirement")
+        })
         .await;
         assert!(matches!(
             result,

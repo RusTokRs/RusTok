@@ -30,3 +30,79 @@ const storage = read("crates/modules/rustok-iggy-connector/src/settings_store.rs
 assert(storage.includes('table_name = "iggy_connector_settings"'));
 assert(storage.includes(".update_columns(columns)"));
 console.log("Events host connector storage and operation-receipt boundary verified");
+
+const factory = read(root + "/services/event_transport_factory.rs").split("\n#[cfg(test)]\nfn transport_with_local_delivery(")[0];
+const bootstrap = read(root + "/services/app_runtime.rs");
+const control = read(root + "/services/event_delivery_settings_service.rs");
+assert(!factory.includes("IggyConnectorInstalled"));
+assert(!factory.includes("requires_iggy()"));
+assert(!factory.includes("ReliabilityLevel::Streaming"));
+assert(/EventModuleSelection::from_slugs\(\s*manifest.modules.keys\(\).cloned\(\),?\s*\)/.test(bootstrap));
+assert(control.includes("rustok_events_module::delivery_configuration("));
+assert(control.includes("rustok_events_module::save_profile("));
+assert(!control.includes("verify_iggy_journal("));
+const admission = read("crates/modules/rustok-events-module/src/backend_admission.rs");
+assert(admission.includes('self.installed.contains("iggy_connector")'));
+const publisher = read("crates/modules/rustok-events-module/src/publisher.rs");
+const registry = publisher.split("pub async fn registry_database_transport(")[1].split("pub async fn outbox_database_transport(")[0];
+const registryPrecheck = registry.indexOf("require_profile(desired)");
+const registryResolve = registry.indexOf("database_transport(db).await?");
+const registryPostcheck = registry.indexOf("require_resolved_writer(");
+assert(registryPrecheck >= 0 && registryPrecheck < registryResolve && registryResolve < registryPostcheck);
+const configPrecheck = events.indexOf("ctx.selection.require_profile(EventDeliveryProfile::Iggy)");
+const configRead = events.indexOf("read_connector_settings(ctx.db)");
+assert(configPrecheck >= 0 && configPrecheck < configRead);
+console.log("Events owns installed-module and resolved-writer admission");
+
+const lifecycle = read(root + "/services/app_lifecycle.rs");
+const lifecycleOwner = read("crates/modules/rustok-events-module/src/worker_lifecycle.rs");
+const startup = lifecycleOwner.split("pub async fn start_delivery_workers(")[1].split("pub fn requires_bootstrap_writer(")[0];
+const publisherAdmission = startup.indexOf("prepare_publisher(host, required.publisher).await?");
+const publisherRegistration = startup.indexOf("host.publish_started(worker)");
+const consumerStart = startup.indexOf("config.start(host.stop_receiver()).await");
+const consumerRegistration = startup.lastIndexOf("host.publish_started(worker)");
+const relayStart = startup.indexOf("host.create_and_publish(");
+assert(publisherAdmission >= 0 && publisherAdmission < publisherRegistration &&
+  publisherRegistration < consumerStart && consumerStart < consumerRegistration && consumerRegistration < relayStart);
+assert(lifecycle.includes("event_workers::worker_snapshots("));
+assert(lifecycle.includes("event_workers::start_delivery_workers("));
+assert(lifecycle.includes("event_workers::start_retention_workers("));
+assert(lifecycle.includes("event_workers::drain_workers("));
+const drain = lifecycle.indexOf("event_workers_drain,");
+const dispatch = lifecycle.indexOf("module_event_dispatcher_drain.await");
+const close = lifecycle.indexOf("event_runtime.shutdown_transport()");
+assert(drain >= 0 && drain < dispatch && dispatch < close);
+console.log("Events owns worker inventory, startup ordering and drain");
+
+const transport = read("crates/modules/rustok-iggy/src/transport.rs");
+const transportAdmission = transport.split("pub async fn new_with_cleanup_evidence(")[1].split("fn route_from_identity(")[0];
+const topology = transportAdmission.indexOf(".ensure_topology(");
+const identity = transportAdmission.indexOf(".verify_topology_identity()");
+const compensate = transportAdmission.indexOf("settle_transport_admission(");
+assert(topology >= 0 && topology < identity && identity < compensate);
+assert(transportAdmission.includes("connector.shutdown()"));
+const connector = read("crates/modules/rustok-iggy-connector/src/lib.rs");
+assert(connector.includes("compensate_failed_connect(error, self.shutdown()).await"));
+assert(connector.includes("ConnectorError::ConnectCleanup {"));
+const ownerRuntime = read("crates/modules/rustok-events-module/src/event_runtime.rs");
+assert(ownerRuntime.includes("IggyTransport::new_with_cleanup_evidence(config)"));
+assert(ownerRuntime.includes("Self::InitializationCleanupFailed { primary, cleanup }"));
+assert(ownerRuntime.includes("Self::InitializationCleanupTimedOut { primary }"));
+assert(read("crates/modules/rustok-events-module/src/runtime_preparation.rs").includes("IggyTransportOpenError::InitializationCleanupFailed"));
+console.log("Native startup compensation retains Events-visible close evidence");
+
+const serverHealth = read(root + "/controllers/health.rs").split("\n#[cfg(test)]\nmod tests")[0];
+const readiness = read("crates/modules/rustok-events-module/src/readiness.rs");
+for (const marker of ["EventStorageReadiness::for_registry_writer(", "events.check(ctx.db()).await?", "module_readiness_contract(", ".delivery_lag_probe("]) {
+  assert(serverHealth.includes(marker), marker);
+}
+for (const table of ["sys_events", "iggy_journal_checkpoint", "iggy_event_publications", "iggy_module_completions"]) {
+  assert(!serverHealth.includes('"' + table + '"'), "host must not know Events schema: " + table);
+  assert(readiness.includes('"' + table + '"'), "Events owner schema contract: " + table);
+}
+for (const worker of ["product_index_refresh_worker.rs", "forum_search_contract_consumer.rs", "social_graph_index_worker.rs"]) {
+  const source = read(root + "/services/" + worker);
+  assert(source.includes(".contract_consumer_source()"), worker + " must use Events capability admission");
+  assert(!source.includes(".requires_iggy()"), worker + " chooses a backend in the host");
+}
+console.log("Events owns schema, module/lag diagnostics and persistent consumer source admission");

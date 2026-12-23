@@ -18,6 +18,7 @@ pub(crate) fn context(ctx: &ServerRuntimeContext) -> IggyConnectorSettingsContex
     IggyConnectorSettingsContext {
         db: ctx.db(),
         deployment: &ctx.settings().events.iggy,
+        selection: crate::services::event_transport_factory::event_module_selection(ctx),
         active_runtime: ctx.shared_get::<Arc<EventRuntime>>(),
         secrets: ctx.shared_get::<SecretResolverRegistry>(),
     }

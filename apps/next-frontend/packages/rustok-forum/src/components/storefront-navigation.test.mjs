@@ -163,6 +163,21 @@ test('card tag links replace the tag and preserve the applied feed scope without
   assert.match(feed, /href=\{forumFeedHref\(feedHref, id, searchQuery, activeTab\)\}[\s\S]*?onClick=\{event => event\.stopPropagation\(\)\}/);
 });
 
+test('all topics clears only the category and retains applied filters in both storefronts', () => {
+  const tag = '11111111-2222-7333-8444-555555555555';
+  const index = '/ru/modules/forum';
+  const url = new URL(forumFeedHref(index, tag, ' R&D ', 'unread'), 'https://store.invalid');
+  assert.equal(url.pathname, index);
+  assert.deepEqual([...url.searchParams], [['tag', tag], ['search', 'R&D'], ['tab', 'unread']]);
+  const rail = readFileSync(new URL('./category-rail.tsx', import.meta.url), 'utf8');
+  assert.match(rail, /href=\{forumFeedHref\(indexHref, tagId, search, tab\)\}/);
+  assert.match(rail, /aria-current=\{!selectedCategoryId \? 'page' : undefined\}/);
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  assert.match(leptos, /let all_topics_href = search.with_value\(\|query\| \{\s*forum_storefront_feed_href\(&module_route_base, tag_id, query.as_deref\(\), feed_tab\)/);
+  assert.match(leptos, /href=all_topics_href\s+aria-current=all_topics_active.then_some\("page"\)/);
+  assert.match(leptos, /let all_topics_active = selected_category_id.is_none\(\)/);
+});
+
 test('tag links in preview and standalone topics keep the original feed when known', () => {
   const prior = '550e8400-e29b-41d4-a716-446655440000';
   const tag = '11111111-2222-7333-8444-555555555555';

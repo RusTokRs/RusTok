@@ -168,11 +168,9 @@ pub(super) async fn bootstrap_app_runtime_inner(
     // routes. Explicit worker configuration must be checked against these
     // owners before any external subscription or retention registration.
     runtime_ctx.shared_insert(registry.clone());
-    runtime_ctx.shared_insert(
-        crate::services::event_transport_factory::IggyConnectorInstalled(
-            manifest.modules.contains_key("iggy_connector"),
-        ),
-    );
+    runtime_ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs(
+        manifest.modules.keys().cloned(),
+    ));
     // Both public application entrypoints must honor the same deployment
     // selections before any provider-dependent host snapshot is constructed.
     let Some(product_catalog_result) =
@@ -231,7 +229,7 @@ pub(super) async fn bootstrap_app_runtime_inner(
         // the same writer as GraphQL, REST, and the background forwarder.
         let events = build_event_runtime(&runtime_ctx).await?;
         if provision_superadmin {
-            super::app_lifecycle::admit_iggy_journal_for_bootstrap(&runtime_ctx, &events, &stop)
+            super::app_lifecycle::admit_event_writer_for_bootstrap(&runtime_ctx, &events, &stop)
                 .await?;
         }
         events.transport
@@ -1843,7 +1841,9 @@ mod tests {
         settings.runtime.host_mode = RuntimeHostMode::RegistryOnly;
         settings.events.delivery_profile = EventDeliveryProfile::Iggy;
         let ctx = super::ServerRuntimeContext::new(db.clone(), settings.clone());
-        ctx.shared_insert(crate::services::event_transport_factory::IggyConnectorInstalled(true));
+        ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs([
+            "iggy_connector",
+        ]));
         assert!(
             super::registry_event_transport(&ctx)
                 .await
@@ -1855,7 +1855,9 @@ mod tests {
 
         settings.events.delivery_profile = EventDeliveryProfile::Outbox;
         let ctx = super::ServerRuntimeContext::new(db, settings);
-        ctx.shared_insert(crate::services::event_transport_factory::IggyConnectorInstalled(true));
+        ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs([
+            "iggy_connector",
+        ]));
         assert_eq!(
             super::registry_event_transport(&ctx)
                 .await

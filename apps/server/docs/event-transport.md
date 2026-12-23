@@ -31,6 +31,11 @@ The host supplies database/deployment context, registered secret authority,
 and the active runtime; it retains the registration fence and ordered shutdown
 of the active connector. A stop before connection prevents setup, and a stop during setup or journal admission
 prevents the host from starting delivery listeners on that unpublished graph.
+A connection/topology/identity admission failure is not proof that its
+unpublished resource was released. The connector reports a failed native
+process cleanup separately from readiness failure; Events preserves that
+evidence through the host's terminal shutdown fence. Failed or timed-out
+compensation is never treated as a clean startup rejection.
 The active profile is read from that graph; persisted desired state does
 not replace it during bootstrap retries.
 Independent database writer selection uses the Events resolver, which checks
@@ -51,10 +56,17 @@ contracts through Events rather than connector-storage imports.
 
 Events now owns profile-specific graph preparation, route verification and
 compensating close; the host supplies a backend-neutral acknowledged-effect
-decorator, admitted group declarations and publication fence. Remaining native
-composition work includes profile-specific worker startup, readiness/metrics
-orchestration, installed-module admission, and offline historical cutover/group
-inventories. These are not yet generic backend extensions. The host still links the two implementations;
+decorator, admitted group declarations and publication fence. Events also owns worker requirements, startup order, retention and drain
+inventory, with generic host publication/take and bounded join callbacks. The
+host preserves dispatcher/forwarder drain ordering. Remaining native
+composition work includes additional backend-specific observability and offline historical
+cutover/group inventories. Schema readiness, module evidence and lag probes now
+come from Events; module contract consumers admit a durable source capability
+(Journal or HistoricalRelay) rather than branch on a broker profile. Events derives
+route prerequisites from the immutable, validated manifest module selection;
+registry-only hosts must also validate the database-resolved writer. An absent
+connector reports inactive without querying its private table or secrets, and
+operator mutations cannot probe or activate it. These are not yet generic backend extensions. The host still links the two implementations;
 test fixtures intentionally exercise backend-specific migrations, replay and
 failure cases. A new backend should require changes to Events and its
 implementation, not to each host worker or domain service.

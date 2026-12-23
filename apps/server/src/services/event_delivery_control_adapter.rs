@@ -36,28 +36,24 @@ impl EventDeliveryControl for ServerEventDeliveryControl {
             .as_ref()
             .map(|runtime| runtime.delivery_profile)
             .unwrap_or(configuration.active_profile);
-        let publisher = self
-            .runtime
-            .shared_get::<rustok_events_module::iggy_module_delivery_worker::IggyJournalPublisherConfig>();
         let active_route_ready = match event_runtime {
             Some(runtime) => Some(
                 tokio::time::timeout(
                     Duration::from_secs(2),
-                    runtime.check_transport_readiness(publisher.as_ref()),
+                    crate::services::app_lifecycle::event_transport_readiness(
+                        &self.runtime,
+                        &runtime,
+                    ),
                 )
                 .await
                 .is_ok_and(|result| result.is_ok()),
             ),
             None => None,
         };
-        let iggy = crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::configuration(&self.runtime)
-            .await
-            .map_err(|error| EventDeliveryControlError::Configuration(error.to_string()))?;
-
         Ok(EventDeliveryConfigurationSnapshot {
             active_profile: active_profile.as_str().to_string(),
             desired_profile: configuration.desired_profile.as_str().to_string(),
-            iggy_mode: iggy.desired_mode,
+            iggy_mode: configuration.iggy_mode,
             iggy_configured: configuration.iggy_configured,
             iggy_journal_ready: configuration.iggy_journal_ready,
             active_route_ready,
@@ -121,6 +117,25 @@ mod tests {
     use super::*;
     use crate::common::settings::RustokSettings;
     use rustok_core::events::MemoryTransport;
+
+    #[tokio::test]
+    async fn core_only_events_configuration_does_not_require_connector_schema() {
+        let db =
+            crate::services::event_delivery_settings_service::event_delivery_settings_test_db()
+                .await;
+        let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
+        let configuration = ServerEventDeliveryControl::new(ctx.clone())
+            .configuration()
+            .await
+            .unwrap();
+        assert_eq!(configuration.active_profile, "outbox");
+        assert_eq!(configuration.iggy_mode, "inactive");
+        assert!(!configuration.iggy_configured && !configuration.iggy_journal_ready);
+        let result = ServerEventDeliveryControl::new(ctx)
+            .update_profile("iggy".into(), Uuid::nil())
+            .await;
+        assert!(result.unwrap_err().to_string().contains("not installed"));
+    }
 
     #[tokio::test]
     async fn route_status_uses_published_runtime_not_configured_profile() {

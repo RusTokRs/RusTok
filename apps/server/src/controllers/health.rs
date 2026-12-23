@@ -6,11 +6,15 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+#[cfg(test)]
 use chrono::Utc;
 use futures_util::{FutureExt, StreamExt, future::BoxFuture, stream};
 use rustok_api::{HostAuthority, HostAuthorityContext};
 use rustok_core::{HealthStatus, ModuleRegistry, RusToKModule};
-use rustok_events_module::OutboxQueueObserver;
+use rustok_events_module::readiness::{
+    self as events_readiness, DeliveryLagProbe, EventModuleReadiness, EventSchemaScope,
+    EventStorageReadiness,
+};
 use rustok_web::json_response;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde::Serialize;
@@ -419,16 +423,18 @@ async fn collect_readiness(
                 async move { check_runtime_guardrails(&ctx).await },
             ));
         }
-        if let Some(observer) = ctx
+        if let Some(probe) = ctx
             .shared_get::<Arc<crate::services::event_transport_factory::EventRuntime>>()
-            .and_then(|runtime| runtime.outbox_queue_observer(ctx.db()))
+            .and_then(|runtime| {
+                runtime
+                    .delivery_lag_probe(ctx.db(), settings.readiness.outbox_max_pending_lag_seconds)
+            })
         {
-            let threshold = settings.readiness.outbox_max_pending_lag_seconds;
             pending.push(PendingReadinessCheck::new(
-                "outbox_pending_lag",
+                probe.name(),
                 "lag",
                 DependencyCriticality::NonCritical,
-                async move { check_outbox_pending_lag(&observer, threshold).await },
+                async move { check_delivery_lag(&probe).await },
             ));
         }
         if settings.features.search_indexing {
@@ -468,7 +474,9 @@ async fn collect_readiness(
         for module in registry.modules() {
             // These built-in hooks intentionally cannot inspect their live
             // host dependencies. Project their real checks after those run.
-            if matches!(module.slug(), "email" | "events" | "outbox" | "search") {
+            if matches!(module.slug(), "email" | "search")
+                || events_readiness::module_readiness_contract(module.slug(), None).is_some()
+            {
                 host_backed_modules.push(module.slug());
                 continue;
             }
@@ -614,25 +622,24 @@ fn project_host_backed_module(
     active_delivery_profile: Option<EventDeliveryProfile>,
     checks: &[ReadinessCheck],
 ) -> ReadinessCheck {
-    if slug == "outbox" && active_delivery_profile == Some(EventDeliveryProfile::Iggy) {
-        // Only the live standalone Iggy runtime disables the SQL relay. A
-        // desired profile or a missing runtime is not evidence that it is inactive.
+    let contract = events_readiness::module_readiness_contract(slug, active_delivery_profile);
+    if let Some(EventModuleReadiness::Inactive(reason)) = contract {
         return ReadinessCheck {
-            name: "module:outbox".to_string(),
+            name: format!("module:{slug}"),
             kind: "module",
             criticality: DependencyCriticality::NonCritical,
             status: ReadinessStatus::Ok,
             latency_ms: 0,
-            reason: Some("outbox inactive on standalone Iggy delivery profile".to_string()),
+            reason: Some(reason.to_string()),
         };
     }
-
-    let mut required: Vec<&str> = match slug {
-        "email" => vec!["email_backend"],
-        "events" => vec!["event_transport"],
-        "outbox" => vec!["event_transport", "outbox_pending_lag"],
-        "search" => vec!["database", "database_schema"],
-        _ => vec![],
+    let mut required: Vec<&str> = match contract {
+        Some(EventModuleReadiness::Evidence(required)) => required.to_vec(),
+        _ => match slug {
+            "email" => vec!["email_backend"],
+            "search" => vec!["database", "database_schema"],
+            _ => vec![],
+        },
     };
     if slug == "search" {
         if settings.search.enabled
@@ -905,53 +912,48 @@ async fn check_required_database_schema(
     ctx: &ServerRuntimeContext,
     settings: &RustokSettings,
 ) -> std::result::Result<(), String> {
-    let backend = ctx.db().get_database_backend();
-    let profile = if settings.runtime.is_registry_only() {
-        use rustok_core::events::{EventTransport, ReliabilityLevel};
-
-        match ctx
-            .shared_get::<Arc<dyn EventTransport>>()
-            .map(|writer| writer.reliability_level())
-        {
-            Some(ReliabilityLevel::Outbox) => EventDeliveryProfile::Outbox,
-            Some(ReliabilityLevel::Streaming) => EventDeliveryProfile::Iggy,
-            _ => return Err("registry Events writer is not initialized".to_string()),
-        }
+    let events = if settings.runtime.is_registry_only() {
+        let writer = ctx.shared_get::<Arc<dyn rustok_core::events::EventTransport>>();
+        EventStorageReadiness::for_registry_writer(writer.as_deref())?
     } else {
-        EventDeliverySettingsService::active_profile(ctx)
+        EventStorageReadiness::for_profile(
+            EventDeliverySettingsService::active_profile(ctx),
+            EventSchemaScope::Serving,
+        )
     };
-    for table in required_database_schema_tables(settings, profile) {
+    let backend = ctx.db().get_database_backend();
+    for table in ["tenants", "users"] {
         let stmt = Statement::from_string(backend, format!("SELECT 1 FROM {table} LIMIT 1"));
         if ctx.db().execute_raw(stmt).await.is_err() {
             return Err(format!("required table `{table}` is unavailable"));
         }
     }
-
+    events.check(ctx.db()).await?;
+    if !settings.runtime.is_registry_only() && settings.features.search_indexing {
+        let stmt = Statement::from_string(backend, "SELECT 1 FROM search_documents LIMIT 1");
+        if ctx.db().execute_raw(stmt).await.is_err() {
+            return Err("required table `search_documents` is unavailable".into());
+        }
+    }
     Ok(())
 }
 
+#[cfg(test)]
 fn required_database_schema_tables(
     settings: &RustokSettings,
     profile: EventDeliveryProfile,
 ) -> Vec<&'static str> {
     let mut required_tables = vec!["tenants", "users"];
-
-    match profile {
-        EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {
-            required_tables.push("sys_events");
-        }
-        EventDeliveryProfile::Iggy => {
-            required_tables.extend(["iggy_journal_checkpoint", "iggy_event_publications"]);
-            if !settings.runtime.is_registry_only() {
-                required_tables.push("iggy_module_completions");
-            }
-        }
-    }
-
+    let scope = if settings.runtime.is_registry_only() {
+        EventSchemaScope::RegistryWriter
+    } else {
+        EventSchemaScope::Serving
+    };
+    required_tables
+        .extend_from_slice(EventStorageReadiness::for_profile(profile, scope).required_tables());
     if !settings.runtime.is_registry_only() && settings.features.search_indexing {
         required_tables.push("search_documents");
     }
-
     required_tables
 }
 
@@ -1029,8 +1031,7 @@ async fn check_event_transport(ctx: &ServerRuntimeContext) -> std::result::Resul
     let runtime = ctx
         .shared_get::<Arc<crate::services::event_transport_factory::EventRuntime>>()
         .ok_or_else(|| "Events runtime is not initialized".to_string())?;
-    let publisher = ctx.shared_get::<rustok_events_module::iggy_module_delivery_worker::IggyJournalPublisherConfig>();
-    runtime.check_transport_readiness(publisher.as_ref()).await
+    crate::services::app_lifecycle::event_transport_readiness(ctx, &runtime).await
 }
 
 // Lag is derived from signed database/time values, whereas configured
@@ -1039,39 +1040,18 @@ fn lag_exceeds_threshold(lag_seconds: i64, threshold_seconds: u64) -> bool {
     lag_seconds.max(0) as u64 > threshold_seconds
 }
 
-async fn check_outbox_pending_lag(
-    observer: &OutboxQueueObserver,
-    threshold: u64,
-) -> ReadinessCheck {
+async fn check_delivery_lag(probe: &DeliveryLagProbe) -> ReadinessCheck {
     let started_at = Instant::now();
-    let result = observer.oldest_pending_at().await;
-
-    let (status, reason) = match result {
-        Ok(Some(created_at)) => {
-            let lag_seconds = (Utc::now() - created_at).num_seconds().max(0);
-            if lag_exceeds_threshold(lag_seconds, threshold) {
-                (
-                    ReadinessStatus::Degraded,
-                    Some(format!(
-                        "oldest pending outbox event lag {lag_seconds}s exceeds threshold {threshold}s"
-                    )),
-                )
-            } else {
-                (ReadinessStatus::Ok, None)
-            }
-        }
-        Ok(None) => (ReadinessStatus::Ok, None),
-        Err(_) => (
-            ReadinessStatus::Degraded,
-            Some("outbox lag check failed".to_string()),
-        ),
-    };
-
+    let reason = probe.check().await.err();
     ReadinessCheck {
-        name: "outbox_pending_lag".to_string(),
+        name: probe.name().to_string(),
         kind: "lag",
         criticality: DependencyCriticality::NonCritical,
-        status,
+        status: if reason.is_some() {
+            ReadinessStatus::Degraded
+        } else {
+            ReadinessStatus::Ok
+        },
         latency_ms: started_at.elapsed().as_millis(),
         reason,
     }
@@ -2187,13 +2167,14 @@ mod tests {
         .await
         .unwrap();
         let transport = rustok_outbox::OutboxTransport::new(db.clone());
-        let observer = OutboxQueueObserver::for_transport(&db, &transport).unwrap();
+        let strict = DeliveryLagProbe::for_transport(&db, &transport, 1).unwrap();
+        let tolerant = DeliveryLagProbe::for_transport(&db, &transport, u64::MAX).unwrap();
         assert_eq!(
-            check_outbox_pending_lag(&observer, 1).await.status,
+            check_delivery_lag(&strict).await.status,
             ReadinessStatus::Degraded
         );
         assert_eq!(
-            check_outbox_pending_lag(&observer, u64::MAX).await.status,
+            check_delivery_lag(&tolerant).await.status,
             ReadinessStatus::Ok
         );
     }
@@ -2928,6 +2909,37 @@ mod tests {
 
         assert!(!profile.includes_runtime_dependencies());
         assert!(!profile.includes_module_health());
+    }
+
+    #[tokio::test]
+    async fn serving_schema_probe_delegates_selected_events_backend() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for table in [
+            "tenants",
+            "users",
+            "iggy_journal_checkpoint",
+            "iggy_event_publications",
+        ] {
+            db.execute_unprepared(&format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY)"))
+                .await
+                .unwrap();
+        }
+        let mut settings = RustokSettings::default();
+        settings.events.delivery_profile = EventDeliveryProfile::Iggy;
+        settings.features.search_indexing = false;
+        let ctx = ServerRuntimeContext::new(db.clone(), settings);
+        assert_eq!(
+            check_required_database_schema(&ctx, ctx.settings())
+                .await
+                .unwrap_err(),
+            "required table `iggy_module_completions` is unavailable"
+        );
+        db.execute_unprepared("CREATE TABLE iggy_module_completions (id INTEGER PRIMARY KEY)")
+            .await
+            .unwrap();
+        check_required_database_schema(&ctx, ctx.settings())
+            .await
+            .unwrap();
     }
 
     #[test]

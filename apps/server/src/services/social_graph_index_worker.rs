@@ -20,7 +20,6 @@ use rustok_telemetry::runtime_consumer_metrics;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::common::settings::EventDeliveryProfile;
 use crate::error::{Error, Result};
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
 use crate::services::event_transport_factory::EventRuntime;
@@ -31,6 +30,7 @@ use crate::services::server_runtime_context::{
 use crate::services::stop_handle::{
     StopHandle, may_admit_next_worker_operation, wait_for_worker_retry_or_stop,
 };
+use rustok_events_module::ContractConsumerSource;
 
 const ENABLE_ENV: &str = "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED";
 const IDLE_POLL_ENV: &str = "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_IDLE_POLL_MS";
@@ -139,12 +139,9 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
     let event_runtime = ctx
         .shared_get::<Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime is unavailable".to_string()))?;
-    let profile = event_runtime.delivery_profile;
-    if !profile.requires_iggy() {
-        return Err(Error::Message(format!(
-            "{ENABLE_ENV}=true requires an Iggy-backed Events profile"
-        )));
-    }
+    let source = event_runtime
+        .contract_consumer_source()
+        .map_err(|error| Error::Message(format!("{ENABLE_ENV}=true: {error}")))?;
     let stop = StopHandle::ensure(ctx);
     if stop.is_stopping() {
         return Err(Error::Message(
@@ -190,7 +187,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
             "Social Graph Index route admission interrupted by shutdown".into(),
         ));
     }
-    let preparation = if profile == EventDeliveryProfile::Iggy {
+    let preparation = if source == ContractConsumerSource::Journal {
         SocialGraphIndexConsumer::prepare_admitted_standalone(ctx.db_clone(), &route).await
     } else {
         // Historical Outbox retention owns the original logical group.

@@ -1,6 +1,8 @@
 //! Delivery runtime value and canonical route composition.
 use std::sync::Arc;
 
+#[cfg(feature = "iggy-worker")]
+use rustok_core::events::ReliabilityLevel;
 use rustok_core::events::{EventBus, EventTransport};
 #[cfg(feature = "iggy-worker")]
 use rustok_iggy::{IggyConfig, IggyTransport};
@@ -1666,6 +1668,60 @@ pub struct EventRuntime {
     pub relay_fallback_active: bool,
 }
 
+/// The durable source admission a domain consumer must use. The module
+/// chooses its own ingestion/retention policy by source semantics, not by a
+/// broker brand or host delivery profile.
+#[cfg(feature = "iggy-worker")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContractConsumerSource {
+    Journal,
+    HistoricalRelay,
+}
+
+#[cfg(feature = "iggy-worker")]
+fn select_contract_consumer_source(
+    profile: EventDeliveryProfile,
+    reliability: ReliabilityLevel,
+    journal: Option<bool>,
+    fallback: bool,
+) -> rustok_core::Result<ContractConsumerSource> {
+    if fallback {
+        return Err(rustok_core::Error::Validation(
+            "Persistent Events contract delivery is unavailable on a degraded route".into(),
+        ));
+    }
+    let source = match profile {
+        EventDeliveryProfile::Outbox => {
+            return Err(rustok_core::Error::Validation(
+                "Selected Events route does not provide persistent contract consumers".into(),
+            ));
+        }
+        EventDeliveryProfile::OutboxIggy => ContractConsumerSource::HistoricalRelay,
+        EventDeliveryProfile::Iggy => ContractConsumerSource::Journal,
+    };
+    if !profile.worker_is_compiled() {
+        return Err(rustok_core::Error::Validation(
+            "Persistent Events contract consumer is unavailable in this build".into(),
+        ));
+    }
+    let journal = journal.ok_or_else(|| {
+        rustok_core::Error::External(
+            "Persistent Events contract consumer runtime is unavailable".into(),
+        )
+    })?;
+    let expected = match source {
+        ContractConsumerSource::Journal => ReliabilityLevel::Streaming,
+        ContractConsumerSource::HistoricalRelay => ReliabilityLevel::Outbox,
+    };
+    if journal != (source == ContractConsumerSource::Journal) || reliability != expected {
+        return Err(rustok_core::Error::Validation(
+            "Persistent Events contract consumer source does not match the admitted delivery route"
+                .into(),
+        ));
+    }
+    Ok(source)
+}
+
 impl EventRuntime {
     #[cfg(feature = "iggy-worker")]
     pub fn external_iggy_settings_changed(&self, desired: &IggyConfig) -> bool {
@@ -1701,10 +1757,25 @@ impl EventRuntime {
             .await
     }
 
+    /// Refuse an unavailable, degraded or inconsistent persistent consumer
+    /// route before a domain worker performs retention/admission side effects.
+    #[cfg(feature = "iggy-worker")]
+    pub fn contract_consumer_source(&self) -> rustok_core::Result<ContractConsumerSource> {
+        select_contract_consumer_source(
+            self.delivery_profile,
+            self.transport.reliability_level(),
+            self.iggy_consumer_runtime
+                .as_ref()
+                .map(|runtime| runtime.journal_db.is_some()),
+            self.relay_fallback_active,
+        )
+    }
+
     /// Observe the route of the transport used to open contract cursors.
     /// This is not a broker-issued incarnation lease or replay floor.
     #[cfg(feature = "iggy-worker")]
     pub async fn verified_contract_consumer_route(&self) -> rustok_core::Result<String> {
+        self.contract_consumer_source()?;
         let runtime = self.iggy_consumer_runtime.as_ref().ok_or_else(|| {
             rustok_core::Error::External("Events Iggy consumer runtime is unavailable".into())
         })?;
@@ -1719,6 +1790,8 @@ impl EventRuntime {
         topic: &str,
         stop: &tokio::sync::watch::Receiver<bool>,
     ) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
+        self.contract_consumer_source()
+            .map_err(ConsumerOpenError::Open)?;
         let Some(runtime) = self.iggy_consumer_runtime.as_ref() else {
             return Err(ConsumerOpenError::Open(rustok_core::Error::External(
                 "Events Iggy consumer runtime is unavailable"
@@ -1767,11 +1840,17 @@ impl EventRuntime {
     }
 
     #[cfg(feature = "iggy-worker")]
-    pub async fn shutdown_iggy(&self) -> rustok_core::Result<()> {
+    pub async fn shutdown_transport(&self) -> rustok_core::Result<()> {
         match self.iggy_consumer_runtime.as_ref() {
             Some(runtime) => runtime.shutdown().await,
             None => Ok(()),
         }
+    }
+
+    /// Compatibility for callers of the historical broker-specific API.
+    #[cfg(feature = "iggy-worker")]
+    pub async fn shutdown_iggy(&self) -> rustok_core::Result<()> {
+        self.shutdown_transport().await
     }
 
     #[cfg(feature = "outbox-publisher")]
@@ -1951,8 +2030,32 @@ where
 #[derive(Debug)]
 pub enum IggyTransportOpenError {
     Open(rustok_core::Error),
+    /// Admission itself acquired a resource and its compensation failed.
+    InitializationCleanupFailed {
+        primary: rustok_core::Error,
+        cleanup: rustok_core::Error,
+    },
+    InitializationCleanupTimedOut {
+        primary: rustok_core::Error,
+    },
     CleanupFailed(rustok_core::Error),
     CleanupTimedOut,
+}
+
+#[cfg(feature = "iggy-worker")]
+impl From<rustok_iggy::TransportInitializationError> for IggyTransportOpenError {
+    fn from(error: rustok_iggy::TransportInitializationError) -> Self {
+        use rustok_iggy::TransportInitializationError;
+        match error {
+            TransportInitializationError::Open(error) => Self::Open(error),
+            TransportInitializationError::CleanupFailed { primary, cleanup } => {
+                Self::InitializationCleanupFailed { primary, cleanup }
+            }
+            TransportInitializationError::CleanupTimedOut { primary } => {
+                Self::InitializationCleanupTimedOut { primary }
+            }
+        }
+    }
 }
 
 #[cfg(feature = "iggy-worker")]
@@ -1960,6 +2063,14 @@ impl std::fmt::Display for IggyTransportOpenError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Open(error) => write!(formatter, "Iggy transport open failed: {error}"),
+            Self::InitializationCleanupFailed { primary, cleanup } => write!(
+                formatter,
+                "Iggy transport open failed: {primary}; unpublished transport close failed: {cleanup}"
+            ),
+            Self::InitializationCleanupTimedOut { primary } => write!(
+                formatter,
+                "Iggy transport open failed: {primary}; unpublished transport close exceeded startup cleanup grace"
+            ),
             Self::CleanupFailed(error) => {
                 write!(
                     formatter,
@@ -1977,6 +2088,8 @@ impl std::error::Error for IggyTransportOpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Open(error) | Self::CleanupFailed(error) => Some(error),
+            Self::InitializationCleanupFailed { primary, .. }
+            | Self::InitializationCleanupTimedOut { primary } => Some(primary),
             Self::CleanupTimedOut => None,
         }
     }
@@ -2016,14 +2129,14 @@ async fn open_admitted_iggy_transport<T, Open, Close, OpenFuture, CloseFuture>(
 ) -> std::result::Result<Option<T>, IggyTransportOpenError>
 where
     Open: FnOnce() -> OpenFuture,
-    OpenFuture: std::future::Future<Output = rustok_core::Result<T>>,
+    OpenFuture: std::future::Future<Output = std::result::Result<T, IggyTransportOpenError>>,
     Close: FnOnce(T) -> CloseFuture,
     CloseFuture: std::future::Future<Output = rustok_core::Result<()>>,
 {
     if !rustok_runtime::may_admit_next_worker_operation(stop) {
         return Ok(None);
     }
-    let broker = open().await.map_err(IggyTransportOpenError::Open)?;
+    let broker = open().await?;
     if !rustok_runtime::may_admit_next_worker_operation(stop) {
         settle_unpublished_iggy_close(close(broker), grace).await?;
         return Ok(None);
@@ -2042,7 +2155,12 @@ pub async fn open_iggy_transport_with_cleanup_evidence(
     open_admitted_iggy_transport(
         stop,
         IGGY_STARTUP_CLEANUP_GRACE,
-        || async { IggyTransport::new(config).await.map(Arc::new) },
+        || async {
+            IggyTransport::new_with_cleanup_evidence(config)
+                .await
+                .map(Arc::new)
+                .map_err(IggyTransportOpenError::from)
+        },
         |broker| async move { close_iggy_transport(&broker).await },
     )
     .await
@@ -2074,11 +2192,17 @@ pub async fn shutdown_unpublished_iggy(transport: Option<&Arc<IggyTransport>>) {
         .await
     {
         Ok(()) => {}
-        Err(IggyTransportOpenError::CleanupFailed(_)) => tracing::warn!(
+        Err(
+            IggyTransportOpenError::CleanupFailed(_)
+            | IggyTransportOpenError::InitializationCleanupFailed { .. },
+        ) => tracing::warn!(
             failure_code = "event_runtime_unpublished_iggy_shutdown_failed",
             "Failed to shut down unpublished Iggy transport"
         ),
-        Err(IggyTransportOpenError::CleanupTimedOut) => tracing::warn!(
+        Err(
+            IggyTransportOpenError::CleanupTimedOut
+            | IggyTransportOpenError::InitializationCleanupTimedOut { .. },
+        ) => tracing::warn!(
             failure_code = "event_runtime_unpublished_iggy_shutdown_timeout",
             "Unpublished Iggy transport shutdown exceeded startup cleanup grace"
         ),
@@ -2176,6 +2300,69 @@ mod tests {
         let received: Option<()> =
             receive_delivery_until_stop(&mut stop, async { panic!("receive after close") }).await;
         assert_eq!(received, None);
+    }
+
+    #[cfg(feature = "profile-control")]
+    #[test]
+    fn contract_consumer_source_requires_matching_writer_and_durable_route() {
+        for (profile, reliability, journal, expected) in [
+            (
+                EventDeliveryProfile::Iggy,
+                ReliabilityLevel::Streaming,
+                true,
+                ContractConsumerSource::Journal,
+            ),
+            (
+                EventDeliveryProfile::OutboxIggy,
+                ReliabilityLevel::Outbox,
+                false,
+                ContractConsumerSource::HistoricalRelay,
+            ),
+        ] {
+            assert_eq!(
+                select_contract_consumer_source(profile, reliability, Some(journal), false)
+                    .unwrap(),
+                expected
+            );
+            assert!(
+                select_contract_consumer_source(profile, reliability, Some(!journal), false)
+                    .is_err()
+            );
+            assert!(
+                select_contract_consumer_source(
+                    profile,
+                    ReliabilityLevel::InMemory,
+                    Some(journal),
+                    false
+                )
+                .is_err()
+            );
+            assert!(select_contract_consumer_source(profile, reliability, None, false).is_err());
+            assert!(
+                select_contract_consumer_source(profile, reliability, Some(journal), true).is_err()
+            );
+        }
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[test]
+    fn contract_consumer_source_rejects_local_missing_and_degraded_routes() {
+        for profile in [
+            EventDeliveryProfile::Outbox,
+            EventDeliveryProfile::Iggy,
+            EventDeliveryProfile::OutboxIggy,
+        ] {
+            let mut runtime = runtime(profile);
+            assert!(runtime.contract_consumer_source().is_err());
+            runtime.relay_fallback_active = true;
+            assert!(
+                runtime
+                    .contract_consumer_source()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("degraded")
+            );
+        }
     }
 
     #[cfg(feature = "iggy-worker")]
@@ -2433,6 +2620,46 @@ mod tests {
 
     #[cfg(feature = "iggy-worker")]
     #[tokio::test]
+    async fn iggy_transport_initialization_cleanup_failure_survives_concurrent_stop() {
+        use rustok_iggy::TransportInitializationError;
+        for timed_out in [false, true] {
+            let (signal, stop) = tokio::sync::watch::channel(false);
+            let primary = rustok_core::Error::External("topology refused".into());
+            let failure = if timed_out {
+                TransportInitializationError::CleanupTimedOut { primary }
+            } else {
+                TransportInitializationError::CleanupFailed {
+                    primary,
+                    cleanup: rustok_core::Error::External("close refused".into()),
+                }
+            };
+            let result = open_admitted_iggy_transport(
+                &stop,
+                std::time::Duration::from_secs(1),
+                || async {
+                    signal.send_replace(true);
+                    Err::<(), _>(IggyTransportOpenError::from(failure))
+                },
+                |_| async { panic!("failed initialization already attempted close") },
+            )
+            .await
+            .unwrap_err();
+            assert!(result.to_string().contains("topology refused"));
+            assert!(result.to_string().contains("close"));
+            match result {
+                IggyTransportOpenError::InitializationCleanupTimedOut { .. } if timed_out => {}
+                IggyTransportOpenError::InitializationCleanupFailed { cleanup, .. }
+                    if !timed_out =>
+                {
+                    assert!(cleanup.to_string().contains("close refused"));
+                }
+                other => panic!("initialization evidence lost: {other:?}"),
+            }
+        }
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
     async fn iggy_transport_open_failure_is_not_masked_by_concurrent_stop() {
         let (signal, stop) = tokio::sync::watch::channel(false);
         let result = open_admitted_iggy_transport(
@@ -2440,7 +2667,9 @@ mod tests {
             std::time::Duration::ZERO,
             || async {
                 signal.send_replace(true);
-                Err::<(), _>(rustok_core::Error::External("open refused".into()))
+                Err::<(), _>(IggyTransportOpenError::Open(rustok_core::Error::External(
+                    "open refused".into(),
+                )))
             },
             |_| async { panic!("an unsuccessful open has no registered connector to close") },
         )

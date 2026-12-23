@@ -1,24 +1,11 @@
-use std::sync::Arc;
-
-use rustok_events_module::IggyRetirementPlan;
 use rustok_events_module::{ProfileChange, desired_profile};
 use uuid::Uuid;
 
 use crate::common::settings::EventDeliveryProfile;
-use crate::services::event_transport_factory::{
-    EventRuntime, IGGY_CONNECTOR_NOT_INSTALLED, iggy_connector_installed, outbox_relay_config,
-};
+use crate::services::event_transport_factory::outbox_relay_config;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EventDeliveryConfiguration {
-    pub active_profile: EventDeliveryProfile,
-    pub desired_profile: EventDeliveryProfile,
-    pub iggy_configured: bool,
-    pub iggy_journal_ready: bool,
-}
-
-pub use rustok_events_module::EventDeliverySettingsError;
+pub use rustok_events_module::{EventDeliveryConfiguration, EventDeliverySettingsError};
 
 pub struct EventDeliverySettingsService;
 
@@ -26,18 +13,12 @@ impl EventDeliverySettingsService {
     pub async fn configuration(
         ctx: &ServerRuntimeContext,
     ) -> Result<EventDeliveryConfiguration, EventDeliverySettingsError> {
-        let active_profile = Self::active_profile(ctx);
-        let desired_profile = Self::desired_profile(ctx).await?;
-        let iggy_installed = iggy_connector_installed(ctx);
-        Ok(EventDeliveryConfiguration {
-            active_profile,
-            desired_profile,
-            iggy_journal_ready: iggy_installed && verify_iggy_journal(ctx).await.is_ok(),
-            iggy_configured: iggy_installed &&
-                crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::readiness_error(ctx)
-                    .await
-                    .is_none(),
-        })
+        rustok_events_module::delivery_configuration(
+            &crate::services::iggy_connector_settings_service::context(ctx),
+            ctx.settings().events.delivery_profile,
+            ctx.settings().events.iggy_journal.as_ref(),
+        )
+        .await
     }
 
     pub fn active_profile(ctx: &ServerRuntimeContext) -> EventDeliveryProfile {
@@ -57,13 +38,8 @@ impl EventDeliverySettingsService {
         profile: EventDeliveryProfile,
         actor_id: Uuid,
     ) -> Result<(), EventDeliverySettingsError> {
-        if profile.requires_iggy() && !iggy_connector_installed(ctx) {
-            return Err(EventDeliverySettingsError::IggyNotConfigured(
-                IGGY_CONNECTOR_NOT_INSTALLED.into(),
-            ));
-        }
         rustok_events_module::save_profile(
-            ctx.db(),
+            &crate::services::iggy_connector_settings_service::context(ctx),
             ProfileChange {
                 default_profile: ctx.settings().events.delivery_profile,
                 active_profile: Self::active_profile(ctx),
@@ -71,43 +47,16 @@ impl EventDeliverySettingsService {
                 actor_id,
             },
             &outbox_relay_config(ctx.settings()),
-            async {
-                verify_iggy_journal(ctx).await.map_err(|error| {
-                    tracing::warn!(%error, "Iggy profile requires an initialized PostgreSQL checkpoint");
-                    EventDeliverySettingsError::JournalUnavailable
-                })?;
-                if let Some(reason) =
-                    crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::readiness_error(ctx)
-                        .await
-                {
-                    return Err(EventDeliverySettingsError::IggyNotConfigured(reason));
-                }
-                Ok(())
+            ctx.settings().events.iggy_journal.as_ref(),
+            |journal| {
+                required_iggy_consumer_groups(journal, None).map_err(|error| {
+                    tracing::warn!(%error, "Historical event subscription inventory refused");
+                    EventDeliverySettingsError::ReverseCutoverRequired
+                })
             },
-            async { prepare_outbox_return(ctx).await.map_err(reverse_error) },
         )
         .await
     }
-}
-
-fn reverse_error(error: impl std::fmt::Display) -> EventDeliverySettingsError {
-    tracing::warn!(%error, "Iggy journal reverse cutover refused");
-    EventDeliverySettingsError::ReverseCutoverRequired
-}
-
-async fn prepare_outbox_return(
-    ctx: &ServerRuntimeContext,
-) -> crate::error::Result<IggyRetirementPlan> {
-    let settings = ctx.settings().events.iggy_journal.as_ref().ok_or_else(|| {
-        crate::error::Error::BadRequest("Iggy journal settings are missing".into())
-    })?;
-    let runtime = ctx.shared_get::<Arc<EventRuntime>>().ok_or_else(|| {
-        crate::error::Error::BadRequest("Run the reverse cutover on an active Iggy host".into())
-    })?;
-    let groups = required_iggy_consumer_groups(settings, None)?;
-    Ok(runtime
-        .prepare_iggy_retirement(ctx.db(), settings, groups)
-        .await?)
 }
 
 /// Use one host group inventory for initial admission and retirement. External
@@ -163,13 +112,6 @@ pub(crate) fn required_iggy_consumer_groups(
         groups.dedup();
     }
     Ok(groups)
-}
-
-async fn verify_iggy_journal(ctx: &ServerRuntimeContext) -> crate::error::Result<()> {
-    let journal = ctx.settings().events.iggy_journal.as_ref().ok_or_else(|| {
-        crate::error::Error::BadRequest("PostgreSQL event journal configuration is missing".into())
-    })?;
-    Ok(rustok_events_module::verify_iggy_journal(ctx.db(), journal).await?)
 }
 
 #[cfg(test)]

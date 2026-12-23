@@ -6,11 +6,20 @@ export type ThreadReplyPage<T> = { items: T[]; nextCursor: string | null };
 
 const MAX_THREAD_POST_NUMBER = 0xffffffff;
 
+/** Post identifiers accept decimal digits from common localized numeric keyboards.
+ * The u32 owner bound is unchanged; no grouping, signs, fractions or bidi controls. */
 export function parseThreadPostNumber(value: string): number | undefined {
-  const clean = value.trim();
-  if (!/^[0-9]+$/.test(clean)) return undefined;
-  const number = Number(clean);
-  return Number.isSafeInteger(number) && number >= 1 && number <= MAX_THREAD_POST_NUMBER ? number : undefined;
+  let number = 0;
+  for (const character of value.trim()) {
+    const code = character.charCodeAt(0);
+    const base = [0x30, 0x660, 0x6f0, 0xff10].find(
+      (start) => code >= start && code <= start + 9
+    );
+    if (base === undefined) return undefined;
+    number = number * 10 + (code - base);
+    if (number > MAX_THREAD_POST_NUMBER) return undefined;
+  }
+  return number > 0 ? number : undefined;
 }
 
 /** Keep the loaded prefix in owner order; the opaque cursor, not replyCount, proves the end. */

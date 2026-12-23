@@ -28,8 +28,9 @@ pub enum ForumViewMode {
 use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, FORUM_THREAD_REPLIES_ANCHOR,
     ForumStorefrontCategoryRailLabels, category_context, category_href, forum_query_uuid,
-    forum_storefront_category_card_view_model, forum_storefront_discussion_return_href,
-    forum_storefront_feed_href, forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
+    forum_storefront_category_card_class, forum_storefront_category_card_view_model,
+    forum_storefront_discussion_return_href, forum_storefront_feed_href,
+    forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
     forum_storefront_linked_reply_href, forum_storefront_quote_revision,
     forum_storefront_search_href, forum_storefront_search_query,
     forum_storefront_status_badge_class, forum_storefront_tag_href,
@@ -1055,6 +1056,16 @@ fn ForumCategoryRail(
         "No description yet.",
     );
     let ui_content_lang = forum_storefront_content_lang(locale.as_deref().unwrap_or_default());
+    let all_topics_active = selected_category_id.is_none();
+    let all_topics_href = search.with_value(|query| {
+        forum_storefront_feed_href(&module_route_base, tag_id, query.as_deref(), feed_tab)
+    });
+    let all_topics_label = t(locale.as_deref(), "forum.categories.allTopics", "All topics");
+    let all_topics_hint = t(
+        locale.as_deref(),
+        "forum.categories.allTopicsHint",
+        "View discussions across all categories",
+    );
 
     view! {
         <aside class="space-y-4 rounded-[1.75rem] border border-border bg-card p-5 shadow-sm xl:sticky xl:top-6 xl:self-start">
@@ -1079,9 +1090,20 @@ fn ForumCategoryRail(
             </div>
 
             <div class="space-y-2">
+                <a
+                    href=all_topics_href
+                    aria-current=all_topics_active.then_some("page")
+                    class=format!("relative block overflow-hidden rounded-[1.35rem] border p-4 transition {}", forum_storefront_category_card_class(all_topics_active))
+                >
+                    <span class=if all_topics_active { "absolute inset-y-0 start-0 w-1.5 bg-primary" } else { "absolute inset-y-0 start-0 w-1.5 bg-transparent" }></span>
+                    <div class="ps-3">
+                        <h4 class="text-sm font-semibold text-foreground">{all_topics_label}</h4>
+                        <p class="mt-1 text-xs text-muted-foreground">{all_topics_hint}</p>
+                    </div>
+                </a>
                 {items.into_iter().map(|item| {
                     let is_subcategory = item.parent_id.is_some();
-                    let subcategory_indent = if is_subcategory { "ml-3 w-[calc(100%-0.75rem)] border-dashed" } else { "" };
+                    let subcategory_indent = if is_subcategory { "ms-3 w-[calc(100%-0.75rem)] border-dashed" } else { "" };
                     let labels = ForumStorefrontCategoryRailLabels {
                         no_description: no_description_label.clone(),
                     };
@@ -1113,9 +1135,10 @@ fn ForumCategoryRail(
                                 subcategory_indent
                             )
                             href=card.href
+                            aria-current=card.is_active.then_some("page")
                         >
-                            <span class=format!("absolute inset-y-0 left-0 w-1.5 {}", card.accent_class)></span>
-                            <div class="pl-3">
+                            <span class=format!("absolute inset-y-0 start-0 w-1.5 {}", card.accent_class)></span>
+                            <div class="ps-3">
                                 <div class="flex items-start justify-between gap-3">
                                     <div class="min-w-0 flex-1">
                                         <h4

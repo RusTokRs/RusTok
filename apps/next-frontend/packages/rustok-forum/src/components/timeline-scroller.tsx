@@ -84,8 +84,9 @@ export function TimelineScroller({
         event.preventDefault();
         if (!disabled && target !== undefined) onJumpToPost?.(target);
       }}>
-        <input type="text" inputMode="numeric" pattern="[0-9]+" required
+        <input type="text" inputMode="numeric" required
           aria-label={forum('postNumber')} placeholder={forum('postNumber')}
+          aria-invalid={input.length > 0 && target === undefined}
           value={input} onChange={(event) => setInput(event.currentTarget.value)}
           disabled={disabled}
           className="w-full min-w-0 rounded-lg border border-border bg-background px-2 py-1 text-xs disabled:opacity-60" />

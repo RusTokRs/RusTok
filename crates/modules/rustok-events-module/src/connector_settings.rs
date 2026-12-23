@@ -18,11 +18,12 @@ use sea_orm::DatabaseConnection;
 use url::Url;
 use uuid::Uuid;
 
-use crate::EventRuntime;
+use crate::{EventDeliveryProfile, EventModuleSelection, EventRuntime};
 
 pub struct IggyConnectorSettingsContext<'a> {
     pub db: &'a DatabaseConnection,
     pub deployment: &'a IggyConfig,
+    pub selection: EventModuleSelection,
     pub active_runtime: Option<Arc<EventRuntime>>,
     pub secrets: Option<SecretResolverRegistry>,
 }
@@ -47,6 +48,27 @@ impl IggyConnectorSettingsService {
     pub async fn configuration(
         ctx: &IggyConnectorSettingsContext<'_>,
     ) -> Result<IggyConnectorConfigurationSnapshot, IggyConnectorSettingsError> {
+        if let Err(error) = ctx.selection.require_profile(EventDeliveryProfile::Iggy) {
+            // Events is available on a Core-only host. Do not read a table
+            // whose module is absent, resolve secrets or expose deployment
+            // connector details via the operator API.
+            return Ok(IggyConnectorConfigurationSnapshot {
+                active_mode: "inactive".into(),
+                desired_mode: "inactive".into(),
+                bundled_supported: false,
+                bundled_available: false,
+                external_addresses: Vec::new(),
+                external_username: String::new(),
+                password_resolver: String::new(),
+                password_key: String::new(),
+                password_configured: false,
+                tls_enabled: false,
+                tls_domain: None,
+                configured: false,
+                configuration_error: Some(error.to_string()),
+                restart_required: false,
+            });
+        }
         let stored = read_connector_settings(ctx.db).await?;
         let runtime = &ctx.active_runtime;
         let active_mode = runtime
@@ -100,6 +122,7 @@ impl IggyConnectorSettingsService {
         actor_id: Uuid,
         actor_tenant_id: Uuid,
     ) -> Result<(), IggyConnectorSettingsError> {
+        require_installed(ctx)?;
         let mode = parse_mode(&input.mode)?;
         let update = if mode == IggyMode::External {
             let addresses = normalize_addresses(input.external_addresses)?;
@@ -146,11 +169,15 @@ impl IggyConnectorSettingsService {
     pub async fn resolved_config(
         ctx: &IggyConnectorSettingsContext<'_>,
     ) -> Result<IggyConfig, IggyConnectorSettingsError> {
+        require_installed(ctx)?;
         let stored = read_connector_settings(ctx.db).await?;
         resolve_config(ctx, stored.as_ref()).await
     }
 
     pub async fn readiness_error(ctx: &IggyConnectorSettingsContext<'_>) -> Option<String> {
+        if let Err(error) = require_installed(ctx) {
+            return Some(error.to_string());
+        }
         let stored = match read_connector_settings(ctx.db).await {
             Ok(stored) => stored,
             Err(error) => return Some(format!("cannot read connector settings: {error}")),
@@ -160,6 +187,14 @@ impl IggyConnectorSettingsService {
             .err()
             .map(|error| error.to_string())
     }
+}
+
+fn require_installed(
+    ctx: &IggyConnectorSettingsContext<'_>,
+) -> Result<(), IggyConnectorSettingsError> {
+    ctx.selection
+        .require_profile(EventDeliveryProfile::Iggy)
+        .map_err(|error| IggyConnectorSettingsError::InvalidConfiguration(error.to_string()))
 }
 
 async fn resolve_config(
@@ -520,6 +555,56 @@ fn normalize_optional(value: Option<String>) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn uninstalled_connector_is_inactive_and_rejects_probe_and_secret_access() {
+        let db = DatabaseConnection::default();
+        let mut deployment = IggyConfig::default();
+        deployment.external.addresses = vec!["private.example:8090".into()];
+        deployment.external.username = "private-user".into();
+        deployment.external.password = "private-password".into();
+        let ctx = IggyConnectorSettingsContext {
+            db: &db,
+            deployment: &deployment,
+            selection: EventModuleSelection::default(),
+            active_runtime: None,
+            secrets: None,
+        };
+        let snapshot = IggyConnectorSettingsService::configuration(&ctx)
+            .await
+            .unwrap();
+        assert_eq!(snapshot.desired_mode, "inactive");
+        assert!(!snapshot.configured && !snapshot.password_configured);
+        assert!(snapshot.external_addresses.is_empty() && snapshot.external_username.is_empty());
+        assert!(
+            IggyConnectorSettingsService::readiness_error(&ctx)
+                .await
+                .unwrap()
+                .contains("not installed")
+        );
+        assert!(
+            IggyConnectorSettingsService::resolved_config(&ctx)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("not installed")
+        );
+        let input = IggyConnectorSettingsInput {
+            mode: "external".into(),
+            external_addresses: vec!["broker.example:8090".into()],
+            external_username: "operator".into(),
+            password_resolver: "env".into(),
+            password_key: "BROKER_PASSWORD".into(),
+            tls_enabled: false,
+            tls_domain: None,
+        };
+        let error = IggyConnectorSettingsService::save(&ctx, input, Uuid::nil(), Uuid::nil())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, IggyConnectorSettingsError::InvalidConfiguration(message) if message.contains("not installed"))
+        );
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn enabling_local_broker_preserves_external_secret_owner_and_settings() {
@@ -540,6 +625,7 @@ mod tests {
         let ctx = IggyConnectorSettingsContext {
             db: &db,
             deployment: &config,
+            selection: EventModuleSelection::from_slugs(["iggy_connector"]),
             active_runtime: None,
             secrets: None,
         };

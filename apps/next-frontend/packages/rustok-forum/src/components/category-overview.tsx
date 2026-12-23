@@ -131,18 +131,19 @@ export function CategoryOverview({
         <div className="grid gap-6 md:grid-cols-2">
           {filteredHierarchy.map(({ category, subcategories, totalTopicCount, totalReplyCount }) => {
             const accentColor = category.color || '#3b82f6';
+            const description = category.description?.trim() ? category.description : undefined;
 
             return (
               <div
                 key={category.id}
                 className="group relative flex min-w-0 flex-col justify-between overflow-hidden rounded-[1.75rem] border border-border bg-card p-4 shadow-sm transition hover:border-primary/40 hover:shadow-md sm:p-6"
               >
-                {/* Left Accent Bar */}
+                {/* Leading Accent Bar */}
                 <span
-                  className={`absolute inset-y-0 left-0 w-1.5 transition-all group-hover:w-2 ${colorToBgClass(accentColor)}`}
+                  className={`absolute inset-y-0 start-0 w-1.5 transition-all group-hover:w-2 ${colorToBgClass(accentColor)}`}
                 />
 
-                <div className="pl-3">
+                <div className="ps-3">
                   <ForumCategoryCover url={category.coverUrl} />
                   {/* Category Header */}
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -155,12 +156,12 @@ export function CategoryOverview({
                           href={forumCategoryLink(category, indexHref, tagId, search, tab)}
                           className="text-start text-lg font-semibold text-card-foreground transition hover:text-primary [overflow-wrap:anywhere]"
                         >
-                          {category.name}
+                          <bdi lang={category.effectiveLocale} dir="auto">{category.name}</bdi>
                         </Link>
                         <div className="mt-0.5 flex items-center gap-2">
-                          <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                          <bdi dir="ltr" className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
                             /{category.slug}
-                          </span>
+                          </bdi>
                         </div>
                       </div>
                     </div>
@@ -170,13 +171,13 @@ export function CategoryOverview({
                       href={forumCategoryLink(category, indexHref, tagId, search, tab)}
                       className="ms-auto max-w-full rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted [overflow-wrap:anywhere]"
                     >
-                      {forum('browse')} →
+                      {forum('browse')} <span aria-hidden="true" className="inline-block rtl:rotate-180">→</span>
                     </Link>
                   </div>
 
                   {/* Description */}
-                  <p className="mt-3 text-sm leading-6 text-muted-foreground line-clamp-2 [overflow-wrap:anywhere]">
-                    {category.description || forum('noSectionDescription')}
+                  <p lang={description ? category.effectiveLocale : undefined} dir={description ? "auto" : undefined} className="mt-3 text-sm leading-6 text-muted-foreground line-clamp-2 [overflow-wrap:anywhere]">
+                    {description ?? forum('noSectionDescription')}
                   </p>
 
                   {/* Subcategories (Discourse / NodeBB Style Pill Badges) */}
@@ -196,7 +197,14 @@ export function CategoryOverview({
                             >
                               <ForumCategoryImage url={sub.imageUrl} fallback={sub.icon || sub.name.slice(0, 1).toUpperCase()}
                                 className={`h-5 w-5 rounded-full text-[10px] text-primary-foreground ${colorToBgClass(subColor)}`} />
-                              <span className="min-w-0 [overflow-wrap:anywhere]">{sub.displayName}</span>
+                              <span className="min-w-0 [overflow-wrap:anywhere]">
+                                {sub.displayPath.map((segment, index) => (
+                                  <React.Fragment key={index}>
+                                    {index > 0 && " / "}
+                                    <bdi lang={segment.effectiveLocale} dir="auto">{segment.name}</bdi>
+                                  </React.Fragment>
+                                ))}
+                              </span>
                               <span className="shrink-0 text-[10px] text-muted-foreground" title={forum('categoryTopicsTotal')} aria-label={`${sub.topicCount} ${forum('categoryTopicsTotal')}`}>
                                 {sub.topicCount}
                               </span>
@@ -209,7 +217,7 @@ export function CategoryOverview({
                 </div>
 
                 {/* Footer Metrics */}
-                <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pl-3 pt-4 text-xs font-medium text-muted-foreground">
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 ps-3 pt-4 text-xs font-medium text-muted-foreground">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <span className="flex items-center gap-1">
                       <span className="font-semibold text-foreground" title={forum('categoryTopicsTotal')}>{forum('categoryTopicCount', { count: totalTopicCount })}</span>
