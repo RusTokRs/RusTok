@@ -581,6 +581,30 @@ impl ProductCatalogCommandRuntime {
             let schema_service = Arc::new(schema_service.clone());
             register_translation_target_provider(
                 extensions,
+                ProductCatalogSchemaService::attribute_translation_target_provider(
+                    schema_service.clone(),
+                ),
+            )?;
+            register_translation_target_provider(
+                extensions,
+                ProductCatalogSchemaService::attribute_schema_translation_target_provider(
+                    schema_service.clone(),
+                ),
+            )?;
+            register_translation_target_provider(
+                extensions,
+                ProductCatalogSchemaService::category_form_translation_target_provider(
+                    schema_service.clone(),
+                ),
+            )?;
+            register_translation_target_provider(
+                extensions,
+                ProductCatalogSchemaService::category_seo_translation_target_provider(
+                    schema_service.clone(),
+                ),
+            )?;
+            register_translation_target_provider(
+                extensions,
                 ProductCatalogSchemaService::attribute_value_translation_target_provider(
                     schema_service.clone(),
                 ),
@@ -720,7 +744,7 @@ mod tests {
     use sea_orm::Database;
 
     #[tokio::test]
-    async fn embedded_runtime_registers_product_variant_image_and_eav_translation_targets() {
+    async fn embedded_runtime_registers_all_product_translation_targets() {
         let database = Database::connect("sqlite::memory:")
             .await
             .expect("database should connect");
@@ -736,7 +760,25 @@ mod tests {
 
         let registry = rustok_translation_targets::translation_target_registry(&extensions)
             .expect("Product Translation target registry should be created");
-        assert_eq!(registry.descriptors().len(), 5);
+        let descriptors = registry.descriptors();
+        let actual = descriptors
+            .iter()
+            .map(|descriptor| descriptor.resource_kind.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            actual,
+            std::collections::BTreeSet::from([
+                "attribute",
+                "attribute_schema",
+                "attribute_value",
+                "category_form",
+                "category_seo",
+                "image",
+                "product",
+                "variant",
+                "variant_attribute_value",
+            ])
+        );
     }
 
     #[tokio::test]

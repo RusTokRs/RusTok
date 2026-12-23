@@ -535,20 +535,6 @@ pub mod module_event_dispatcher {
             ))
         })?;
 
-        #[cfg(all(feature = "mod-product", feature = "mod-translation"))]
-        if let (Some(read_runtime), Some(command_runtime)) = (
-            runtime_ctx.shared_get::<rustok_product::ProductCatalogReadRuntime>(),
-            runtime_ctx.shared_get::<rustok_product::ProductCatalogCommandRuntime>(),
-        ) {
-            command_runtime
-                .register_translation_target_providers(&read_runtime, &mut extensions)
-                .map_err(|error| {
-                    Error::Message(format!(
-                        "Product Translation target provider registration failed: {error}"
-                    ))
-                })?;
-        }
-
         #[cfg(feature = "mod-seo")]
         {
             let event_bus =
@@ -623,6 +609,93 @@ pub mod module_event_dispatcher {
         }
 
         Ok(Arc::new(extensions))
+    }
+
+    #[cfg(all(test, feature = "mod-product"))]
+    mod product_translation_selection_tests {
+        use super::*;
+        use rustok_product::{ProductCatalogCommandRuntime, ProductCatalogReadRuntime};
+        use std::collections::BTreeSet;
+
+        #[tokio::test]
+        async fn product_translation_requires_selected_embedded_read_and_command_owners() {
+            let settings = RustokSettings::default();
+            let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+            let event_bus = rustok_core::events::TransactionalEventBus::new(Arc::new(
+                rustok_outbox::OutboxTransport::new(db.clone()),
+            ));
+            let read = ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
+            let command = ProductCatalogCommandRuntime::in_process(db.clone(), event_bus.clone());
+            let expected = BTreeSet::from([
+                "attribute",
+                "attribute_schema",
+                "attribute_value",
+                "category_form",
+                "category_seo",
+                "image",
+                "product",
+                "variant",
+                "variant_attribute_value",
+            ]);
+            // No explicit command, explicit embedded, external read only,
+            // external command only, both external, or unselected Product.
+            for (selected, remote_read, remote_command, explicit_command) in [
+                (true, false, false, false),
+                (true, false, false, true),
+                (true, true, false, false),
+                (true, false, true, true),
+                (true, true, true, true),
+                (false, false, false, true),
+                (false, true, true, true),
+            ] {
+                let registry = ModuleRegistry::new();
+                let registry = if selected {
+                    registry.register(rustok_product::ProductModule)
+                } else {
+                    registry
+                };
+                #[cfg(feature = "mod-reactions")]
+                let registry = registry.register(rustok_reactions::ReactionsModule);
+                #[cfg(feature = "mod-moderation")]
+                let registry = registry.register(rustok_moderation::ModerationModule);
+                let ctx = ServerRuntimeContext::new(db.clone(), settings.clone());
+                ctx.shared_insert(event_bus.clone());
+                if remote_read {
+                    ctx.shared_insert(ProductCatalogReadRuntime::external(read.read_port()));
+                }
+                if explicit_command {
+                    ctx.shared_insert(if remote_command {
+                        ProductCatalogCommandRuntime::external(command.command_port())
+                    } else {
+                        command.clone()
+                    });
+                }
+                let extensions = build_shared_runtime_extensions_with_host_providers(
+                    &registry,
+                    &settings,
+                    ctx,
+                    crate::auth::test_auth_config("product-translation-selection-test".into()),
+                )
+                .expect("host provider composition must succeed without duplicate targets");
+                let descriptors =
+                    rustok_translation_targets::translation_target_registry(&extensions)
+                        .map(|targets| targets.descriptors())
+                        .unwrap_or_default();
+                let actual = descriptors
+                    .iter()
+                    .filter(|descriptor| descriptor.owner_slug.as_str() == "product")
+                    .map(|descriptor| descriptor.resource_kind.as_str())
+                    .collect::<BTreeSet<_>>();
+                if selected && !remote_read && !remote_command {
+                    assert_eq!(actual, expected);
+                } else {
+                    assert!(
+                        actual.is_empty(),
+                        "local Product translation targets leaked: {actual:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[cfg(all(test, feature = "mod-blog", feature = "mod-comments"))]

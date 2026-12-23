@@ -734,6 +734,49 @@ fn install_selected_notification_sources(
     Ok(())
 }
 
+/// Translation is a read/write capability pair. A deployment-selected remote
+/// owner (including a mixed local/remote profile) must never gain a hidden local
+/// mutation or read path merely because the Product crate is linked.
+#[cfg(feature = "mod-product")]
+fn install_selected_product_translation_targets(
+    runtime_ctx: &ServerRuntimeContext,
+    extensions: &mut ModuleRuntimeExtensions,
+) -> Result<()> {
+    use rustok_product::{
+        ProductCatalogCommandRuntime, ProductCatalogReadProfile, ProductCatalogReadRuntime,
+    };
+
+    let read = extensions
+        .get::<ProductCatalogReadRuntime>()
+        .cloned()
+        .ok_or_else(|| Error::Message("selected Product read runtime is unavailable".into()))?;
+    if read.profile() != ProductCatalogReadProfile::EmbeddedNative {
+        return Ok(());
+    }
+    let declared_command = extensions.get::<ProductCatalogCommandRuntime>().cloned();
+    let configured_command = runtime_ctx.shared_get::<ProductCatalogCommandRuntime>();
+    if let (Some(declared), Some(configured)) = (&declared_command, &configured_command) {
+        if declared.profile() != configured.profile() {
+            return Err(Error::Message(
+                "Product command deployment conflicts with the declared runtime".into(),
+            ));
+        }
+    }
+    let command = declared_command.or(configured_command).unwrap_or_else(|| {
+        ProductCatalogCommandRuntime::in_process(
+            runtime_ctx.db_clone(),
+            crate::services::event_bus::transactional_event_bus_from_context(runtime_ctx),
+        )
+    });
+    command
+        .register_translation_target_providers(&read, extensions)
+        .map_err(|error| {
+            Error::Message(format!(
+                "selected Product Translation target provider registration failed: {error}"
+            ))
+        })
+}
+
 pub fn build_shared_runtime_extensions_with_host_providers(
     registry: &ModuleRegistry,
     settings: &RustokSettings,
@@ -843,8 +886,12 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     #[cfg(feature = "mod-product")]
     if !settings.runtime.is_registry_only() && registry.contains("product") {
         let product_catalog_read_runtime = match runtime_ctx
-            .shared_get::<rustok_product::ProductCatalogReadRuntime>(
-        ) {
+            .shared_get::<rustok_product::ProductCatalogReadRuntime>()
+            .or_else(|| {
+                extensions
+                    .get::<rustok_product::ProductCatalogReadRuntime>()
+                    .cloned()
+            }) {
             Some(runtime) => runtime,
             None => {
                 let event_bus =
@@ -1170,98 +1217,8 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(feature = "mod-product")]
-    {
-        let event_bus =
-            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
-        let service = Arc::new(rustok_product::CatalogService::new(
-            db.clone(),
-            event_bus.clone(),
-        ));
-        let schema_service = Arc::new(rustok_product::ProductCatalogSchemaService::new(
-            db.clone(),
-            event_bus,
-        ));
-        let provider = rustok_product::ProductTranslationTargetProvider::new(service.clone());
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductVariantTranslationTargetProvider::new(service.clone());
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Variant translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider = rustok_product::ProductImageTranslationTargetProvider::new(service);
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Image translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductCatalogSchemaService::attribute_translation_target_provider(
-                schema_service.clone(),
-            );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Attribute translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductCatalogSchemaService::attribute_schema_translation_target_provider(
-                schema_service.clone(),
-            );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Attribute Schema translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductCatalogSchemaService::category_form_translation_target_provider(
-                schema_service.clone(),
-            );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Category Form translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductCatalogSchemaService::attribute_value_translation_target_provider(
-                schema_service.clone(),
-            );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Attribute Value translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider =
-            rustok_product::ProductCatalogSchemaService::category_seo_translation_target_provider(
-                schema_service.clone(),
-            );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Category SEO translation target provider registration failed: {error}"
-                ))
-            })?;
-        let provider = rustok_product::ProductCatalogSchemaService::variant_attribute_value_translation_target_provider(
-            schema_service,
-        );
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Product Variant Attribute Value translation target provider registration failed: {error}"
-                ))
-            })?;
+    if registry.contains("product") && !settings.runtime.is_registry_only() {
+        install_selected_product_translation_targets(&runtime_ctx, &mut extensions)?;
     }
 
     #[cfg(feature = "mod-commerce")]
