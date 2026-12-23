@@ -92,7 +92,7 @@ drain old inventory readers before persisting versioned checkpoints.
   permission; any other principal is a visitor of the request channel, on
   GraphQL and on REST.
 - Public GraphQL, REST and native storefront admission use the host-selected
-  `ChannelPublicModuleReadPort` from `rustok-channel-ports`. A scoped request
+  `ActiveChannelSelectionPort` from `rustok-channel-ports`. A scoped request
   never falls back to Channel storage when its provider is absent. Authoring
   permissions and Channel-owned homepage assignment management are unchanged.
 - Pages checks current publication and channel visibility and resolves a

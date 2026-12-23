@@ -37,19 +37,19 @@ const pagesStorefront = assertAll('crates/modules/rustok-pages/storefront/src/tr
   '.list_public_visible_with_locale_fallback(',
   'ctx.channel_slug.as_deref()',
 ]);
-assertContains(pagesStorefront, "Module '{MODULE_SLUG}' is not enabled for channel", 'pages storefront must return channel-binding denial context');
+assertContains(pagesStorefront, "Pages channel '{}' is unavailable", 'pages storefront must return channel-binding denial context');
 
 assertAll('crates/modules/rustok-pages/src/graphql/query.rs', [
   'PagesChannelAvailability::from_host(inputs.host())',
-  '.for_request(tenant_id, Some(request_context), module_slug)',
+  '.for_request(tenant_id, Some(request_context))',
   'public_channel_slug(ctx)',
   'is_page_visible_for_channel',
-  'public_request_rejects_disabled_pages_channel_binding',
+  'public_request_rejects_inactive_pages_channel',
 ]);
 assertAll('crates/modules/rustok-pages/src/channel_availability.rs', [
-  'ChannelPublicModuleReadPort',
-  '.is_public_module_available(',
-  'CHANNEL_PUBLIC_MODULE_READ_CLAIM',
+  'ActiveChannelSelectionPort',
+  'resolve_verified_active_selection(',
+  'CHANNEL_ACTIVE_SELECTION_CLAIM',
 ]);
 assertAll('crates/modules/rustok-pages/src/services/page.rs', [
   'apply_public_page_channel_filter',
@@ -58,7 +58,7 @@ assertAll('crates/modules/rustok-pages/src/services/page.rs', [
   'is_page_visible_for_channel',
 ]);
 assertAll('crates/modules/rustok-pages/README.md', [
-  'channel module gating',
+  'active Channel identity',
   'page_channel_visibility',
   'rustok-channel',
 ]);

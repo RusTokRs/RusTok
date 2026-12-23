@@ -48,7 +48,7 @@ pub mod cache_invalidation;
 #[cfg(feature = "server")]
 mod channel_availability;
 #[cfg(feature = "server")]
-pub use channel_availability::PagesChannelAvailability;
+pub use channel_availability::{PagesChannelAvailability, pages_module_available_from_host};
 #[cfg(feature = "server")]
 pub mod controllers;
 #[cfg(feature = "server")]

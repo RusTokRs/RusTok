@@ -49,6 +49,9 @@ use serde_json::json;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[allow(dead_code)]
+mod support;
+
 const RESPONSE_BODY_LIMIT: usize = 1024 * 1024;
 const SERVER_FN_PATH: &str = "/api/fn/pages/storefront-data";
 
@@ -293,7 +296,8 @@ async fn reviewed_node_published_relay_preserves_the_immutable_artifact_cache() 
     assert_eq!(after_updated.receipts[0].artifact_generation, None);
 
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(rustok_channel::in_process_public_module_read_port(
+        .with_shared_value(support::pages_enabled_policy(tenant_id))
+        .with_shared_value(rustok_channel::ports::in_process_active_selection_port(
             db.clone(),
         ))
         .with_shared_value(event_bus)

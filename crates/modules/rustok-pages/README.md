@@ -194,7 +194,7 @@ compatibility or drop migration is retained.
   including layout-only slots inside typed or opaque children. The locale-independent
   check leaves shared sections linked; locale-aware operations resolve them separately.
   The fallible `clone_as_page` identity remap rejects ambiguous HTML and form IDs.
-- `rustok-channel` supplies channel module gating; Pages owns page-level channel
+- `rustok-channel` supplies active Channel identity; Pages owns page-level channel
   visibility.
 - `rustok-api` supplies tenant/auth/request contracts.
 - `rustok-translation-targets` supplies the neutral owner-provider contract;

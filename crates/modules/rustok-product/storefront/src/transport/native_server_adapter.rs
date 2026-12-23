@@ -316,7 +316,7 @@ async fn shop_category_images(
         }) {
             return None;
         }
-        if !scope.channel_modules_available(&required).await.ok()? {
+        if !scope.channel_identity_available().await.ok()? {
             return None;
         }
         let remaining = scope
@@ -427,22 +427,18 @@ async fn admit_product_buyer_request(
         .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
         .ok_or(())?;
     let policy = reader.0.resolve(tenant_id).await.map_err(|_| ())?;
-    if !policy
-        .decisions
-        .iter()
-        .any(|decision| decision.module_slug == "commerce" && decision.enabled)
-    {
+    if !["commerce", "product"].iter().all(|slug| {
+        policy
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == *slug && decision.enabled)
+    }) {
         return Err(());
     }
-    let channel_enabled = super::channel_admission::modules_available(
-        host,
-        tenant_id,
-        request,
-        &["commerce"],
-        deadline,
-    )
-    .await
-    .map_err(|_| ())?;
+    let channel_enabled =
+        super::channel_admission::identity_available(host, tenant_id, request, deadline)
+            .await
+            .map_err(|_| ())?;
     if !channel_enabled {
         return Err(());
     }
@@ -461,15 +457,11 @@ pub(super) struct ProductBuyerScope {
 
 #[cfg(feature = "ssr")]
 impl ProductBuyerScope {
-    async fn channel_modules_available(
-        &self,
-        modules: &[&str],
-    ) -> Result<bool, rustok_api::PortError> {
-        super::channel_admission::modules_available(
+    async fn channel_identity_available(&self) -> Result<bool, rustok_api::PortError> {
+        super::channel_admission::identity_available(
             &self.host,
             self.tenant.id,
             &self.request,
-            modules,
             self.deadline,
         )
         .await
@@ -688,11 +680,7 @@ async fn read_recommendations_for_detail(
         }) {
             return (ProductRecommendations::default(), false);
         }
-        if !scope
-            .channel_modules_available(&REQUIRED_MODULES)
-            .await
-            .unwrap_or(false)
-        {
+        if !scope.channel_identity_available().await.unwrap_or(false) {
             return (ProductRecommendations::default(), false);
         }
         let pricing_enabled = policy
@@ -742,7 +730,7 @@ async fn read_recommendations_for_detail(
         ) else {
             return None;
         };
-        if !scope.channel_modules_available(&["pricing"]).await.ok()? {
+        if !scope.channel_identity_available().await.ok()? {
             return None;
         }
         let pricing = selected_pricing_read_port(scope)?;
@@ -838,7 +826,7 @@ async fn storefront_catalog_module_enabled(
     }
 
     scope
-        .channel_modules_available(&required)
+        .channel_identity_available()
         .await
         .map_err(|_| map_product_internal_error())
 }

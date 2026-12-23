@@ -14,9 +14,7 @@ use rustok_api::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
     TenantContext, TenantContextExtension,
 };
-use rustok_channel::{
-    BindChannelModuleInput, ChannelModule, ChannelResponse, ChannelService, CreateChannelInput,
-};
+use rustok_channel::{ChannelModule, ChannelResponse, ChannelService, CreateChannelInput};
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
 use rustok_pages::dto::{CreatePageInput, PageTranslationInput, PatchPageMetadataInput};
@@ -55,7 +53,7 @@ async fn registered_host_route_decision_respects_admission_aliases_and_terminal_
             settings: None,
         })
         .await?;
-    set_pages_enabled(&channel_service, channel.id, true).await?;
+    set_channel_active(&channel_service, tenant_id, channel.id, true).await?;
 
     let service = PageService::new(db.clone(), event_bus.clone());
     let restricted = service
@@ -83,10 +81,12 @@ async fn registered_host_route_decision_respects_admission_aliases_and_terminal_
         )
         .await?;
 
-    let host = HostRuntimeContext::new(db.clone()).with_shared_value(event_bus);
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(support::pages_enabled_policy(tenant_id))
+        .with_shared_value(event_bus);
     let without_provider = native_server_fn_router(host.clone());
     let app = native_server_fn_router(host.with_shared_value(
-        rustok_channel::in_process_public_module_read_port(db.clone()),
+        rustok_channel::ports::in_process_active_selection_port(db.clone()),
     ));
     let tenant = tenant_context(tenant_id);
     let channel_context = channel_context(&channel);
@@ -161,7 +161,7 @@ async fn registered_host_route_decision_respects_admission_aliases_and_terminal_
     assert_eq!(conflict.status, StatusCode::OK);
     assert!(conflict.body.contains("conflict"));
 
-    set_pages_enabled(&channel_service, channel.id, false).await?;
+    set_channel_active(&channel_service, tenant_id, channel.id, false).await?;
     let denied_alias = call_route(&app, &tenant, &channel_context, "about", "en").await?;
     assert_eq!(denied_alias.status, StatusCode::OK);
     assert!(denied_alias.body.contains("not_found"));
@@ -363,20 +363,14 @@ async fn insert_route_alias(
     Ok(())
 }
 
-async fn set_pages_enabled(
+async fn set_channel_active(
     service: &ChannelService,
+    tenant_id: Uuid,
     channel_id: Uuid,
     is_enabled: bool,
 ) -> TestResult<()> {
     service
-        .bind_module(
-            channel_id,
-            BindChannelModuleInput {
-                module_slug: "pages".to_string(),
-                is_enabled,
-                settings: None,
-            },
-        )
+        .set_channel_active(tenant_id, channel_id, is_enabled)
         .await?;
     Ok(())
 }

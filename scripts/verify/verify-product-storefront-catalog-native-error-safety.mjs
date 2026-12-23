@@ -103,11 +103,12 @@ for (const [source, name, operation, port] of [
 }
 
 for (const marker of [
-  "shared_get::<Arc<dyn ChannelPublicModuleReadPort>>()",
-  "ChannelPublicModuleSelector::IdAndSlug",
-  "CHANNEL_PUBLIC_MODULE_READ_CLAIM",
+  "shared_get::<Arc<dyn ActiveChannelSelectionPort>>()",
+  "ChannelSelection::IdAndSlug",
+  "CHANNEL_ACTIVE_SELECTION_CLAIM",
   "deadline.saturating_duration_since(Instant::now())",
   "timeout_at(",
+  "resolve_verified_active_selection(",
 ])
   requireText(channel, marker, "host-selected Channel capability");
 requireText(cargo, '"dep:rustok-channel-ports"', "SSR Channel port dependency");
@@ -115,10 +116,11 @@ forbidText(native, "rustok_channel::ChannelService", "native Product may not con
 forbidText(cargo, '"dep:rustok-channel"', "native Product may not link Channel directly");
 requireText(
   compact(body(native, "admit_product_buyer_request")),
-  compact('modules_available(host, tenant_id, request, &["commerce"], deadline)'),
+  compact('identity_available(host, tenant_id, request, deadline)'),
   "catalog entry uses Channel capability",
 );
 
+requireText(body(native, "admit_product_buyer_request"), '["commerce", "product"]', "independent effective Commerce and Product policy");
 const scope = body(native, "product_buyer_scope");
 for (const marker of [
   "use_context::<rustok_api::HostRuntimeContext>()",
@@ -146,7 +148,7 @@ requireText(
 requireText(native, "Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>>", "selected schema capability");
 forbidText(native, "ProductCatalogReadRuntime::in_process", "no implicit local Product owner");
 requireText(native, "scope.host", "host-selected catalog runtime");
-requireText(native, "ProductCatalogReadRuntime", "selected runtime contract");
+requireText(body(native, "product_read_port"), ".shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>", "selected runtime contract");
 
 const required = body(native, "require_request_context");
 for (const marker of [
