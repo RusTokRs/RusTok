@@ -9,7 +9,7 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::RichTextHtml;
 use rustok_ui_leptos::{Button, ButtonVariant, Size, TableOfContents, TocItem};
 
-use super::category_media::{ForumCategoryCover, ForumCategoryImage};
+use super::category_media::{ForumCategoryCover, ForumCategoryImage, ForumTopicCoverBanner};
 use super::category_overview::CategoryOverview;
 use super::composer::{ComposerSignal, ForumComposer};
 use super::member_card::{ForumAuthorBadge, member_card_context};
@@ -1212,6 +1212,10 @@ fn ForumThreadPanel(
         "Replies are closed for this topic.",
     );
     let can_manage_solution = full_topic && topic.can_manage_solution && scope.can_write();
+    let cover_url = RwSignal::new(topic.cover_url.clone());
+    let on_cover_change = Callback::new(move |url: Option<String>| {
+        let _ = cover_url.try_set(url);
+    });
     // An override exists only after the owner confirms the operation. Keep the
     // loaded reply pages and use it for the badge, outline and shortcut together.
     let solution_override = RwSignal::new(None::<Option<String>>);
@@ -1411,9 +1415,13 @@ fn ForumThreadPanel(
                         class="mt-2 text-sm text-muted-foreground"
                     >{slug_label}</p>
                 </div>
+                {move || cover_url.get().map(|url| view! {
+                    <ForumTopicCoverBanner url />
+                })}
                 {(full_topic && topic.can_manage_cover && scope.can_write()).then(|| view! {
                     <TopicCoverEditor topic_id=topic_id.clone()
-                        topic_locale=topic.effective_locale.clone() locale=locale.clone() />
+                        topic_locale=topic.effective_locale.clone() locale=locale.clone()
+                        on_cover_change />
                 })}
                 <ForumAuthorBadge author_id />
                 <RichTextHtml

@@ -14,7 +14,7 @@ use rustok_media::{
     migrations as media_migrations,
 };
 use rustok_outbox::SysEventsMigration;
-use rustok_storage::StorageRuntime;
+use rustok_storage::{ObjectKey, ObjectScope, ObjectZone, StorageRuntime};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, EntityTrait,
     PaginatorTrait, QueryFilter,
@@ -298,6 +298,8 @@ async fn sqlite_attachment_relation_service_coordinates_media_retention_and_cas(
 
     let storage = StorageRuntime::in_memory();
     let media = Arc::new(MediaService::new(db.clone(), storage));
+    let ready_image = media.get(tenant_id, media_id).await?;
+    assert_eq!(ready_image.mime_type, "image/png");
 
     let forum = ForumAttachmentRelationService::new(db.clone(), media.clone())
         .with_cover_images(media.clone());
@@ -646,7 +648,20 @@ async fn seed_ready_media(
         id: sea_orm::ActiveValue::Set(blob_id),
         tenant_id: sea_orm::ActiveValue::Set(tenant_id),
         asset_id: sea_orm::ActiveValue::Set(media_id),
-        object_key: sea_orm::ActiveValue::Set(format!("media/test/{media_id}")),
+        object_key: sea_orm::ActiveValue::Set(
+            ObjectKey::chronological(
+                "media",
+                ObjectZone::Objects,
+                ObjectScope::TenantModule {
+                    tenant_id,
+                    module: "test".to_string(),
+                },
+                now.with_timezone(&chrono::Utc),
+                blob_id,
+                "png",
+            )?
+            .to_string(),
+        ),
         mime_type: sea_orm::ActiveValue::Set("image/png".to_string()),
         size: sea_orm::ActiveValue::Set(1),
         checksum_sha256: sea_orm::ActiveValue::Set("0".repeat(64)),

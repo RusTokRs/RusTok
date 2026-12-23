@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use rustok_api::{
-    PortError, PortErrorKind, SharedStaticModuleSettingsReader, is_tenant_module_enabled,
+    PortError, PortErrorKind, SharedStaticModuleSettingsReader,
+    module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_core::SecurityContext;
 use rustok_forum::FORUM_MODULE_SLUG;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 
 pub(crate) struct ServerForumSearchCategoryScopePort {
     db: DatabaseConnection,
+    module_policy: SharedModuleEffectivePolicyReader,
     audience_facts: Option<SharedForumAudienceFactsPort>,
     settings_reader: Option<SharedStaticModuleSettingsReader>,
     taxonomy_port: Option<Arc<dyn ForumTaxonomyPort>>,
@@ -27,12 +29,14 @@ pub(crate) struct ServerForumSearchCategoryScopePort {
 impl ServerForumSearchCategoryScopePort {
     pub(crate) fn shared(
         db: DatabaseConnection,
+        module_policy: SharedModuleEffectivePolicyReader,
         audience_facts: Option<SharedForumAudienceFactsPort>,
         settings_reader: Option<SharedStaticModuleSettingsReader>,
         taxonomy_port: Option<Arc<dyn ForumTaxonomyPort>>,
     ) -> SharedStorefrontSearchCategoryScopePort {
         std::sync::Arc::new(Self {
             db,
+            module_policy,
             audience_facts,
             settings_reader,
             taxonomy_port,
@@ -95,20 +99,23 @@ impl StorefrontSearchCategoryScopePort for ServerForumSearchCategoryScopePort {
             ));
         }
 
-        let forum_enabled =
-            is_tenant_module_enabled(&self.db, request.tenant_id, FORUM_MODULE_SLUG)
-                .await
-                .map_err(|error| {
-                    tracing::error!(
-                        tenant_id = %request.tenant_id,
-                        error = ?error,
-                        "Failed to resolve tenant Forum module state for storefront Search"
-                    );
-                    PortError::unavailable(
-                        "forum.search_category_scope.module_state_unavailable",
-                        "Forum Search category scope is temporarily unavailable",
-                    )
-                })?;
+        let forum_enabled = super::effective_module_policy::search_module_is_enabled(
+            &self.module_policy,
+            request.tenant_id,
+            FORUM_MODULE_SLUG,
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(
+                tenant_id = %request.tenant_id,
+                error = ?error,
+                "Failed to resolve tenant Forum module state for storefront Search"
+            );
+            PortError::unavailable(
+                "forum.search_category_scope.module_state_unavailable",
+                "Forum Search category scope is temporarily unavailable",
+            )
+        })?;
         if !forum_enabled {
             return Err(PortError::not_found(
                 "forum.search_category_scope.unavailable",
@@ -164,7 +171,6 @@ impl StorefrontSearchCategoryScopePort for ServerForumSearchCategoryScopePort {
 fn map_forum_error(error: ForumError) -> PortError {
     let stable_code = error.stable_code().to_ascii_lowercase();
     let retryable = error.is_retryable();
-    let public_message = error.to_string();
 
     match error {
         ForumError::Validation(message) => PortError::validation(stable_code, message),
@@ -180,12 +186,27 @@ fn map_forum_error(error: ForumError) -> PortError {
         | ForumError::Internal(_) => PortError::new(
             PortErrorKind::Unavailable,
             stable_code,
-            public_message,
+            "Forum Search category scope is temporarily unavailable",
             retryable,
         ),
         _ => PortError::invariant_violation(
             stable_code,
             "Forum category scope could not be resolved safely",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forum_category_scope_storage_errors_are_redacted() {
+        let error = map_forum_error(ForumError::Database(sea_orm::DbErr::Custom(
+            "database password=fixture-secret".into(),
+        )));
+        assert_eq!(error.kind, PortErrorKind::Unavailable);
+        assert!(error.retryable);
+        assert!(!error.message.contains("fixture-secret"));
     }
 }

@@ -179,8 +179,9 @@ forbid(paths.native, ["unwrap_or(&default_registry)", "let default_registry"]);
 // 6. Host composition declares the corpus (including Content-owned CMS kinds) and
 //    propagates registration errors.
 const serverServices = requireAll(paths.serverServices, [
-  "pub fn search_public_source_modules() -> Vec<&'static str>",
-  "declare_public_modules(search_public_source_modules())",
+  "register_public_source_declarations(&extensions)",
+  'if registry.contains("blog")',
+  'if registry.contains("forum")',
   "audience_registry\n                .register(forum_eligibility)",
 ]);
 if (serverServices.includes("let _ = audience_registry.register(")) {
@@ -222,10 +223,20 @@ forbid(contentValidation, [
 requireAll("crates/modules/rustok-search/src/projector_core.rs", [
   "COALESCE(NULLIF(n.kind::text, ''), 'content') AS source_module",
 ]);
-requireAll(paths.serverServices, [
-  "rustok_content::CONTENT_NODE_KINDS",
-  '"content", "docs", "pages"',
+requireAll("crates/modules/rustok-content/src/module.rs", [
+  "register_public_search_sources(",
+  'std::iter::once("content").chain(crate::CONTENT_NODE_KINDS.iter().copied())',
 ]);
+requireAll("crates/modules/rustok-product/src/module.rs", [
+  "register_public_search_sources(",
+  "crate::search_projection::COMMERCE_SEARCH_SOURCE_MODULE",
+]);
+for (const owner of ["docs", "pages"]) {
+  requireAll(`crates/modules/rustok-${owner}/src/module.rs`, [
+    "register_public_search_sources(extensions, [self.slug()])",
+  ]);
+}
+forbid(paths.serverServices, ["fn search_public_source_modules("]);
 
 // 9. The legacy Forum storefront pipeline is retired, not wrapped. It had its own
 //    executor, its own eligibility port and its own GraphQL field; the generic

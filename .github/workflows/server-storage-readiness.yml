@@ -13,6 +13,13 @@ on:
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/index_source_continuation_runtime.rs"
+      - "apps/server/src/services/mod.rs"
+      - "crates/modules/rustok-search/ports/src/embedded.rs"
+      - "crates/modules/rustok-search/src/audience_security.rs"
+      - "crates/utils/rustok-secrets/src/lib.rs"
+      - "crates/utils/rustok-secrets/src/contract_tests.rs"
+      - "crates/utils/rustok-secrets/Cargo.toml"
       - "apps/server/src/services/product_catalog_deployment.rs"
       - "apps/server/src/services/profile_media_public_image_deployment.rs"
       - "apps/server/src/services/effective_module_policy.rs"
@@ -39,6 +46,13 @@ on:
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/index_source_continuation_runtime.rs"
+      - "apps/server/src/services/mod.rs"
+      - "crates/modules/rustok-search/ports/src/embedded.rs"
+      - "crates/modules/rustok-search/src/audience_security.rs"
+      - "crates/utils/rustok-secrets/src/lib.rs"
+      - "crates/utils/rustok-secrets/src/contract_tests.rs"
+      - "crates/utils/rustok-secrets/Cargo.toml"
       - "apps/server/src/services/product_catalog_deployment.rs"
       - "apps/server/src/services/profile_media_public_image_deployment.rs"
       - "apps/server/src/services/effective_module_policy.rs"
@@ -115,3 +129,22 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --no-default-features --lib 'services::product_catalog_deployment::tests'
           cargo test --locked -p rustok-server --no-default-features --lib 'services::profile_media_public_image_deployment::tests'
+      - name: Test Index continuation key rotation admission
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::index_replay_runtime_composition::source_continuation_runtime::tests' | tee "$RUNNER_TEMP/index-continuation-test.log"
+          grep -F 'test services::index_replay_runtime_composition::source_continuation_runtime::tests::keyring_config_rejects_duplicate_json_ids_and_unknown_fields ... ok' "$RUNNER_TEMP/index-continuation-test.log"
+          grep -F 'test services::index_replay_runtime_composition::source_continuation_runtime::tests::different_key_references_must_not_resolve_to_the_same_material ... ok' "$RUNNER_TEMP/index-continuation-test.log"
+          grep -F 'test services::index_replay_runtime_composition::source_continuation_runtime::tests::continuation_key_material_is_not_cached_across_resolutions ... ok' "$RUNNER_TEMP/index-continuation-test.log"
+      - name: Test mounted-secret filesystem admission
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-secrets --lib 'contract_tests::mounted_file_resolver_' | tee "$RUNNER_TEMP/mounted-secret-test.log"
+          grep -F 'test contract_tests::mounted_file_resolver_rejects_fifo_and_symlink_replacement_without_deadlock ... ok' "$RUNNER_TEMP/mounted-secret-test.log"
+          grep -F 'test contract_tests::mounted_file_resolver_rejects_oversized_and_non_utf8_files ... ok' "$RUNNER_TEMP/mounted-secret-test.log"
+
+      - name: Test bare Search host corpus
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::module_event_dispatcher::search_corpus_tests::unselected_owners_do_not_declare_search_corpus' -- --exact | tee "$RUNNER_TEMP/bare-search-corpus.log"
+          grep -F 'test services::module_event_dispatcher::search_corpus_tests::unselected_owners_do_not_declare_search_corpus ... ok' "$RUNNER_TEMP/bare-search-corpus.log"

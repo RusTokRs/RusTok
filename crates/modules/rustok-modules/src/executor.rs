@@ -1691,6 +1691,12 @@ mod tests {
                 .await
                 .expect("changed observability context still replays the semantic command");
         assert_eq!(changed_trace_replay.operation_id, first.operation_id);
+        let mut changed_actor_request = request.clone();
+        changed_actor_request.context.actor_id = uuid::Uuid::new_v4();
+        assert!(matches!(
+            execute_module_toggle(&database, &dispatcher, None, changed_actor_request).await,
+            Err(ModuleLifecycleExecutionError::IdempotencyConflict)
+        ));
 
         assert_eq!(first.operation_id, replay.operation_id);
         // Replay returns the stored operation-time result verbatim, not a

@@ -75,6 +75,16 @@ jobs:
             crates/modules/flex/src/schema_translation_target.rs \
             crates/modules/flex/src/migrations/m20260909_000002_add_schema_translation_change_journal.rs \
             crates/modules/flex/src/migrations/m20261219_000002_order_flex_schema_translation_change_commits.rs
+      - name: Test coherent Flex schema-copy read snapshots
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-flex --lib 'services::flex_schema_translation_owner::tests::schema_copy_snapshot_keeps_parent_and_translation_on_one_commit' -- --exact | tee "$RUNNER_TEMP/flex-schema-copy-test.log"
+          grep -F 'test services::flex_schema_translation_owner::tests::schema_copy_snapshot_keeps_parent_and_translation_on_one_commit ... ok' "$RUNNER_TEMP/flex-schema-copy-test.log"
+      - name: Test stable standalone Flex reads
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-flex --lib 'services::flex_standalone_service::tests::standalone_reads_have_stable_fallbacks_and_entry_order' -- --exact | tee "$RUNNER_TEMP/flex-standalone-read-test.log"
+          grep -F 'test services::flex_standalone_service::tests::standalone_reads_have_stable_fallbacks_and_entry_order ... ok' "$RUNNER_TEMP/flex-standalone-read-test.log"
       - name: Compile Flex schema-copy registered provider PostgreSQL evidence
         run: >-
           cargo test --locked -p rustok-server --no-default-features
@@ -87,8 +97,3 @@ jobs:
           --features mod-flex
           --test flex_schema_translation_target_postgres
           -- --ignored --nocapture
-      - name: Test coherent Flex schema-copy read snapshots
-        run: >-
-          cargo test --locked -p rustok-server --no-default-features
-          --features mod-flex --lib
-          'services::flex_schema_translation_owner::tests::schema_copy_snapshot_keeps_parent_and_translation_on_one_commit'

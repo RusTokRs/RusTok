@@ -579,6 +579,39 @@ impl TopicService {
         model.ok_or(ForumError::TopicNotFound(topic_id))
     }
 
+    /// Embedded owner read for attached values on the caller's snapshot.
+    pub(crate) async fn read_flex_attached_values_on(
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        topic_id: Uuid,
+        preferred_locale: &str,
+        tenant_default_locale: &str,
+    ) -> Result<Option<Value>, rustok_core::field_schema::FlexError> {
+        use rustok_core::field_schema::FlexError;
+        let topic = forum_topic::Entity::find_by_id(topic_id)
+            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+            .one(db)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?
+            .ok_or(FlexError::NotFound(topic_id))?;
+        let schema = load_topic_custom_fields_schema(db, tenant_id)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        resolve_attached_payload(
+            db,
+            flex::AttachedEntityRef {
+                tenant_id,
+                entity_type: flex::TOPIC_ENTITY_TYPE,
+                entity_id: topic_id,
+            },
+            schema,
+            &topic.metadata,
+            preferred_locale,
+            tenant_default_locale,
+        )
+        .await
+    }
+
     /// Embedded transaction participant for Flex administration. The host
     /// owns lifecycle admission and commit; this owner controls its row lock
     /// and the mutation of its aggregate and locale-specific attached values.

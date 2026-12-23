@@ -470,6 +470,7 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
 
     async fn referenced_blob_digests(&self) -> Result<BTreeSet<String>, ModuleInstallationError> {
         let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
+        super::require_complete_admission_visibility(&transaction, backend).await?;
         let rows = transaction
             .query_all_raw(Statement::from_string(
                 backend.db_backend(),

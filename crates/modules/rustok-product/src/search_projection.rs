@@ -40,7 +40,7 @@ use crate::{
     product_attribute_integer_term, product_attribute_option_term, product_attribute_text_term,
 };
 
-const COMMERCE_SEARCH_SOURCE_MODULE: &str = "commerce";
+pub(crate) const COMMERCE_SEARCH_SOURCE_MODULE: &str = "commerce";
 const PRODUCT_SEARCH_PROJECTION_PAGE_SIZE: usize = 16;
 
 pub(crate) const SEARCH_PROJECTION_PROFILE_TARGET: &str =

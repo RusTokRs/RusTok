@@ -65,6 +65,7 @@ impl From<crate::dto::TopicTag> for GqlForumTopicTag {
 #[derive(Clone, Debug, SimpleObject)]
 pub struct GqlForumTopic {
     pub id: Uuid,
+    pub cover_url: Option<String>,
     pub quote_revision_id: Option<String>,
     pub saved_quotes: Vec<GqlForumSavedQuoteReference>,
     pub requested_locale: String,

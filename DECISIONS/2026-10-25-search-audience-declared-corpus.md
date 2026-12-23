@@ -53,8 +53,9 @@ untrue even when registration was correct:
 2. **Undeclared modules are denied.** `resolve_audience_eligible_candidates` denies
    candidates of a module with no declared class (with a `tracing::warn!` for the
    operator) and `public_discovery_allowed` returns `false` for it. The host, not
-   `rustok-search`, owns the corpus inventory; `apps/server` declares
-   `search_public_source_modules()` and registers gated policies.
+   `rustok-search`, owns composition. Selected native modules contribute the
+   public corpus through `register_public_search_sources`; the host consumes
+   those declarations and registers gated policies.
 3. **Every storefront boundary fails closed without a registry.** GraphQL
    `storefrontSearch` / `storefrontSearchSuggestions` and the native SSR adapter return
    an explicit error when the `SearchAudienceRegistry` is missing instead of degrading
@@ -90,9 +91,9 @@ untrue even when registration was correct:
 - `rustok-search` owns the registry, the declared-class vocabulary, the bounded scan,
   the SQL audience predicate, the SPI error taxonomy, and the storefront suggestion
   parity.
-- The host (`apps/server`) owns the corpus inventory: it declares
-  `search_public_source_modules()` and registers each gated module policy, and it must
-  fail startup composition when a declaration or registration is rejected.
+- Selected native owners declare the public corpus through the Search ports
+  contract. The host consumes declarations and registers gated module policies;
+  it must fail startup composition when a declaration or registration is rejected.
 - Domain modules own the real-time answer (`public_discovery_allowed`,
   `filter_eligible_candidates`) and never depend on Search internals.
 - `DECISIONS/2026-10-16-generic-search-audience-security-spi.md` remains the historical

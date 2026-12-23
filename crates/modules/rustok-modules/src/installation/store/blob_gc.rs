@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement};
 use uuid::Uuid;
 
 use crate::backend::SupportedBackend;
@@ -707,11 +707,12 @@ async fn retained_blob_exists<C: ConnectionTrait>(
     Ok(row.is_some())
 }
 
-async fn referenced_blob_exists<C: ConnectionTrait>(
-    connection: &C,
+async fn referenced_blob_exists(
+    connection: &DatabaseTransaction,
     backend: SupportedBackend,
     digest: &str,
 ) -> Result<bool, ModuleInstallationError> {
+    super::require_complete_admission_visibility(connection, backend).await?;
     let row = connection
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),

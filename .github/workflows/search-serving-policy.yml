@@ -1,0 +1,81 @@
+name: Search serving policy regressions
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/server/src/services/blog_search_result_eligibility.rs"
+      - "apps/server/src/services/forum_search_result_eligibility.rs"
+      - "apps/server/src/services/forum_search_category_scope.rs"
+      - "apps/server/src/services/effective_module_policy.rs"
+      - "apps/server/src/services/mod.rs"
+      - "apps/server/src/services/forum_search_inbox_worker.rs"
+      - "crates/modules/rustok-search/ports/src/embedded.rs"
+      - "crates/modules/rustok-search/src/audience_security.rs"
+      - "crates/modules/rustok-content/src/module.rs"
+      - "crates/modules/rustok-product/src/module.rs"
+      - "crates/modules/rustok-pages/src/module.rs"
+      - "crates/modules/rustok-docs/src/module.rs"
+      - "apps/server/Cargo.toml"
+      - ".github/workflows/search-serving-policy.yml"
+  pull_request:
+    paths:
+      - "apps/server/src/services/blog_search_result_eligibility.rs"
+      - "apps/server/src/services/forum_search_result_eligibility.rs"
+      - "apps/server/src/services/forum_search_category_scope.rs"
+      - "apps/server/src/services/effective_module_policy.rs"
+      - "apps/server/src/services/mod.rs"
+      - "apps/server/src/services/forum_search_inbox_worker.rs"
+      - "crates/modules/rustok-search/ports/src/embedded.rs"
+      - "crates/modules/rustok-search/src/audience_security.rs"
+      - "crates/modules/rustok-content/src/module.rs"
+      - "crates/modules/rustok-product/src/module.rs"
+      - "crates/modules/rustok-pages/src/module.rs"
+      - "crates/modules/rustok-docs/src/module.rs"
+      - "apps/server/Cargo.toml"
+      - ".github/workflows/search-serving-policy.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Test Blog and Forum live policy adapters
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-blog,mod-forum --lib 'services::blog_search_result_eligibility::tests' | tee "$RUNNER_TEMP/blog-search-policy.log"
+          grep -F 'test services::blog_search_result_eligibility::tests::blog_discovery_uses_serving_policy_without_raw_override ... ok' "$RUNNER_TEMP/blog-search-policy.log"
+          cargo test --locked -p rustok-server --no-default-features --features mod-blog,mod-forum --lib 'services::forum_search_result_eligibility::tests::forum_search_storage_errors_are_redacted' -- --exact | tee "$RUNNER_TEMP/forum-search-policy.log"
+          cargo test --locked -p rustok-server --no-default-features --features mod-blog,mod-forum --lib 'services::forum_search_category_scope::tests::forum_category_scope_storage_errors_are_redacted' -- --exact | tee -a "$RUNNER_TEMP/forum-search-policy.log"
+          grep -F 'test services::forum_search_result_eligibility::tests::forum_search_storage_errors_are_redacted ... ok' "$RUNNER_TEMP/forum-search-policy.log"
+          grep -F 'test services::forum_search_category_scope::tests::forum_category_scope_storage_errors_are_redacted ... ok' "$RUNNER_TEMP/forum-search-policy.log"
+
+      - name: Test owner-declared Search corpus and optional worker admission
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-blog,mod-forum --lib 'services::module_event_dispatcher::search_corpus_tests' | tee "$RUNNER_TEMP/search-corpus.log"
+          grep -F 'test services::module_event_dispatcher::search_corpus_tests::unselected_owners_do_not_declare_search_corpus ... ok' "$RUNNER_TEMP/search-corpus.log"
+          grep -F 'test services::module_event_dispatcher::search_corpus_tests::selected_content_contributes_its_own_search_corpus ... ok' "$RUNNER_TEMP/search-corpus.log"
+          cargo test --locked -p rustok-server --no-default-features --features mod-blog,mod-forum --lib 'services::forum_search_inbox_worker::tests::unselected_forum_needs_no_projection_runtime' -- --exact | tee "$RUNNER_TEMP/forum-optional-worker.log"
+          grep -F 'test services::forum_search_inbox_worker::tests::unselected_forum_needs_no_projection_runtime ... ok' "$RUNNER_TEMP/forum-optional-worker.log"
+          cargo test --locked -p rustok-search --lib 'audience_security::tests::public_source_declarations_are_explicit_and_atomic' -- --exact | tee "$RUNNER_TEMP/search-port-declarations.log"
+          grep -F 'test audience_security::tests::public_source_declarations_are_explicit_and_atomic ... ok' "$RUNNER_TEMP/search-port-declarations.log"

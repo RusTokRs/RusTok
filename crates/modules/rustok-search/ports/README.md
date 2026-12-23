@@ -12,6 +12,13 @@ registry or re-export in Core. The projection data does
 not grant public admission: the host still applies tenant, channel, and live
 publication policy at query time. This package is not a module installer.
 
+A selected trusted native owner whose indexed documents do not require a live
+audience policy can explicitly register source names through
+`embedded::register_public_search_sources`. Search consumes these declarations
+without a host-maintained module list. Gated owners must register publication
+policies instead; unknown sources remain denied. This embedded declaration is
+not a grant for untrusted portable or dynamic modules.
+
 ## Embedded public ranked queries
 
 Enable `public-query` to use `public_query::PublicRankedSearchPort`.

@@ -412,7 +412,8 @@ impl SeaOrmArtifactInstallationStore {
 
     /// Scans for stale admissions after an exclusive installation-ID cursor.
     ///
-    /// The scan is platform-scoped and keyset-paginates by installation ID.
+    /// The scan is platform-scoped, excludes terminal uninstall receipts, and
+    /// keyset-paginates by installation ID.
     /// It returns the last row examined even when that row's evidence is fresh,
     /// allowing the caller to continue beyond a fresh prefix and the bounded
     /// `MAX_ADMISSION_REVERIFICATION_SCAN_ROWS` budget. `has_more` is
@@ -437,6 +438,7 @@ impl SeaOrmArtifactInstallationStore {
             ));
         }
         let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
+        super::require_complete_admission_visibility(&transaction, backend).await?;
         let candidate_limit = usize::try_from(limit).unwrap_or(usize::MAX);
         let mut candidates = Vec::new();
         let mut scanned: u32 = 0;
@@ -458,6 +460,8 @@ impl SeaOrmArtifactInstallationStore {
                          JOIN module_artifact_installations installation \
                            ON installation.installation_id = admission.installation_id \
                          WHERE admission.status IN ('admitted', 'installed', 'inactive', 'failed') \
+                           AND NOT EXISTS (SELECT 1 FROM module_artifact_uninstall_operations uninstall \
+                                           WHERE uninstall.installation_id = installation.installation_id) \
                          ORDER BY admission.installation_id \
                          LIMIT {}",
                         backend.placeholder(1),
@@ -475,6 +479,8 @@ impl SeaOrmArtifactInstallationStore {
                          JOIN module_artifact_installations installation \
                            ON installation.installation_id = admission.installation_id \
                          WHERE admission.status IN ('admitted', 'installed', 'inactive', 'failed') \
+                           AND NOT EXISTS (SELECT 1 FROM module_artifact_uninstall_operations uninstall \
+                                           WHERE uninstall.installation_id = installation.installation_id) \
                            AND admission.installation_id > {} \
                          ORDER BY admission.installation_id \
                          LIMIT {}",

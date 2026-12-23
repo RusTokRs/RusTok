@@ -68,6 +68,12 @@ pub fn start_forum_search_inbox_worker_if_ready(ctx: &ServerRuntimeContext) -> R
         return Ok(());
     }
 
+    let module_registry = ctx
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .ok_or_else(|| Error::Message("module registry is unavailable".into()))?;
+    if !module_registry.contains("forum") {
+        return Ok(());
+    }
     let extensions = ctx
         .shared_get::<Arc<ModuleRuntimeExtensions>>()
         .ok_or_else(|| Error::Message("module runtime extensions are unavailable".to_string()))?;
@@ -242,6 +248,17 @@ async fn forum_search_inbox_worker_loop(
 mod tests {
     use super::*;
     use crate::common::settings::RustokSettings;
+
+    #[test]
+    fn unselected_forum_needs_no_projection_runtime() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        ctx.shared_insert(rustok_core::ModuleRegistry::new());
+        start_forum_search_inbox_worker_if_ready(&ctx).unwrap();
+        assert!(!ctx.shared_contains::<ForumSearchInboxWorkerHandle>());
+    }
 
     #[tokio::test]
     async fn previously_exited_worker_cannot_pass_bootstrap_as_running() {

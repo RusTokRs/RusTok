@@ -14,36 +14,40 @@ impl SeaOrmModuleGovernanceService {
         command: ModuleRemoteValidationHeartbeatCommand,
     ) -> Result<ModuleRemoteValidationStageTransition, ModuleGovernanceError> {
         command.validate()?;
-        let now = self.infrastructure.now();
-        let expires_at = now
-            + chrono::Duration::milliseconds(
-                command.lease_ttl_ms.max(1).min(i64::MAX as u64) as i64
-            );
         let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
+        let ttl = i64::try_from(command.lease_ttl_ms)
+            .map_err(|_| ModuleGovernanceError::InvalidRemoteValidationLeaseCommand)?;
+        let now = backend.lease_now_sql();
+        let sql = match backend {
+            // A heartbeat touches only the child row. Materialize the exact
+            // locked row before sampling the clock, even when an unchanged
+            // row was held by a competing transaction until expiry.
+            SupportedBackend::Postgres => "WITH locked AS MATERIALIZED (SELECT id, claim_expires_at \
+                 FROM registry_validation_stages WHERE claim_id = $1 AND claimed_by = $2 \
+                 AND runner_kind = 'remote' AND status = 'running' FOR UPDATE), \
+                 sampled AS MATERIALIZED (SELECT id, claim_expires_at, clock_timestamp() AS sampled_at FROM locked) \
+                 UPDATE registry_validation_stages AS target SET last_heartbeat_at = sampled.sampled_at, \
+                 claim_expires_at = sampled.sampled_at + ($3::bigint * INTERVAL '1 millisecond'), \
+                 updated_at = sampled.sampled_at FROM sampled \
+                 WHERE target.id = sampled.id AND sampled.claim_expires_at >= sampled.sampled_at".to_string(),
+            SupportedBackend::Sqlite => format!(
+                "UPDATE registry_validation_stages SET last_heartbeat_at = {now}, \
+                 claim_expires_at = {}, updated_at = {now} WHERE claim_id = ?1 \
+                 AND claimed_by = ?2 AND runner_kind = 'remote' AND status = 'running' \
+                 AND claim_expires_at >= {now}",
+                remote_lease_expiry_sql(backend, 3),
+            ),
+        };
         let updated = self
             .db
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
-                format!(
-                    "UPDATE registry_validation_stages SET last_heartbeat_at = {}, \
-                     claim_expires_at = {}, updated_at = {} WHERE claim_id = {} \
-                     AND claimed_by = {} AND runner_kind = 'remote' AND status = 'running' \
-                     AND claim_expires_at >= {}",
-                    mark(1),
-                    mark(2),
-                    mark(3),
-                    mark(4),
-                    mark(5),
-                    mark(6),
-                ),
+                sql,
                 vec![
-                    now.into(),
-                    expires_at.into(),
-                    now.into(),
                     command.claim_id.clone().into(),
                     command.runner_id.clone().into(),
-                    now.into(),
+                    ttl.into(),
                 ],
             ))
             .await
@@ -102,28 +106,30 @@ impl SeaOrmModuleGovernanceService {
         }
         let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
-        let now = self.infrastructure.now();
+        let now = backend.lease_now_sql();
+        let ttl = i64::try_from(command.lease_ttl_ms)
+            .map_err(|_| ModuleGovernanceError::InvalidRemoteValidationLeaseCommand)?;
         let stage_marks = (1..=supported_stages.len())
             .map(&mark)
             .collect::<Vec<_>>()
             .join(", ");
-        let mut candidate_values: Vec<Value> =
+        let candidate_values: Vec<Value> =
             supported_stages.iter().cloned().map(Value::from).collect();
-        candidate_values.push(now.into());
-        candidate_values.push(now.into());
         let candidates = self
             .db
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT id FROM registry_validation_stages WHERE stage_key IN ({stage_marks}) \
-                     AND runner_kind = 'remote' \
-                     AND ((status = 'queued' AND (claim_expires_at IS NULL OR claim_expires_at <= {})) \
-                     OR (status = 'running' AND runner_kind = 'remote' AND claim_expires_at < {})) \
-                     ORDER BY created_at ASC, id ASC LIMIT {}",
-                    mark(supported_stages.len() + 1),
-                    mark(supported_stages.len() + 2),
+                    "SELECT s.id FROM registry_validation_stages s \
+                     JOIN registry_publish_requests r ON r.id = s.request_id \
+                     WHERE s.stage_key IN ({stage_marks}) AND s.runner_kind = 'remote' \
+                     AND ((s.status = 'queued' AND (s.claim_expires_at IS NULL OR s.claim_expires_at <= {now})) \
+                     OR (s.status = 'running' AND s.claim_expires_at < {now})) \
+                     AND r.status IN ('approved', 'published') AND r.artifact_storage_key IS NOT NULL \
+                     AND r.artifact_checksum_sha256 IS NOT NULL AND r.revision > 0 AND r.revision < {max_revision} \
+                     ORDER BY s.created_at ASC, s.id ASC LIMIT {}",
                     MAX_REMOTE_VALIDATION_CLAIM_CANDIDATES,
+                    max_revision = i64::MAX,
                 ),
                 candidate_values,
             ))
@@ -250,10 +256,12 @@ impl SeaOrmModuleGovernanceService {
                     stage_key
                 )
             };
-            let claim_expires_at = self.infrastructure.now()
-                + chrono::Duration::milliseconds(
-                    command.lease_ttl_ms.max(1).min(i64::MAX as u64) as i64
-                );
+            // Recheck the revision under the request lock before any stage
+            // write. A revision at the signed maximum has no successor.
+            if !(1..i64::MAX).contains(&request_revision) {
+                tx.rollback().await.map_err(store_error)?;
+                continue;
+            }
             let updated = tx
                 .execute_raw(Statement::from_sql_and_values(
                     tx_backend.db_backend(),
@@ -271,14 +279,14 @@ impl SeaOrmModuleGovernanceService {
                         tx_mark(1),
                         tx_mark(2),
                         tx_mark(3),
-                        tx_mark(4),
+                        remote_lease_expiry_sql(tx_backend, 4),
                         tx_mark(5),
                     ),
                     vec![
                         detail.clone().into(),
                         claim_id.clone().into(),
                         command.runner_id.trim().to_string().into(),
-                        claim_expires_at.into(),
+                        ttl.into(),
                         stage_id.clone().into(),
                     ],
                 ))
@@ -388,21 +396,18 @@ impl SeaOrmModuleGovernanceService {
         &self,
     ) -> Result<ModuleRemoteValidationRunnerSnapshot, ModuleGovernanceError> {
         let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
-        let mark = |n| backend.placeholder(n);
-        let now = self.infrastructure.now();
+        let now = backend.lease_now_sql();
         let snapshot = self
             .db
-            .query_one_raw(Statement::from_sql_and_values(
+            .query_one_raw(Statement::from_string(
                 backend.db_backend(),
                 format!(
                     "SELECT COUNT(*) AS active_claims, \
-                     COALESCE(SUM(CASE WHEN claim_expires_at < {} THEN 1 ELSE 0 END), 0) \
+                     COALESCE(SUM(CASE WHEN claim_expires_at < {now} THEN 1 ELSE 0 END), 0) \
                      AS expired_claims \
                      FROM registry_validation_stages \
-                     WHERE runner_kind = 'remote' AND status = 'running'",
-                    mark(1),
+                     WHERE runner_kind = 'remote' AND status = 'running'"
                 ),
-                vec![now.into()],
             ))
             .await
             .map_err(|error| ModuleGovernanceError::Store(error.to_string()))?
@@ -439,12 +444,10 @@ impl SeaOrmModuleGovernanceService {
         &self,
     ) -> Result<usize, ModuleGovernanceError> {
         let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
-        let mark = |n| backend.placeholder(n);
-        let now = self.infrastructure.now();
-        let candidates = self.db.query_all_raw(Statement::from_sql_and_values(
+        let now = backend.lease_now_sql();
+        let candidates = self.db.query_all_raw(Statement::from_string(
             backend.db_backend(),
-            format!("SELECT id FROM registry_validation_stages WHERE status = 'running' AND runner_kind = 'remote' AND claim_expires_at < {} ORDER BY claim_expires_at ASC, id ASC", mark(1)),
-            vec![now.into()],
+            format!("SELECT id FROM registry_validation_stages WHERE status = 'running' AND runner_kind = 'remote' AND claim_expires_at < {now} ORDER BY claim_expires_at ASC, id ASC"),
         )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         let mut requeued = 0;
         for candidate in candidates {
@@ -506,6 +509,11 @@ impl SeaOrmModuleGovernanceService {
             let request_status: String = stage
                 .try_get("", "request_status")
                 .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+            if !(1..i64::MAX).contains(&request_revision) {
+                return Err(ModuleGovernanceError::Store(
+                    "remote validation request has no representable revision successor".to_string(),
+                ));
+            }
             let detail = format!(
                 "Remote validation lease expired for runner '{}' (claim '{}'); stage attempt will be requeued.",
                 claimed_by.as_deref().unwrap_or("unknown"),
@@ -583,5 +591,19 @@ impl SeaOrmModuleGovernanceService {
             requeued += 1;
         }
         Ok(requeued)
+    }
+}
+
+/// Expiry is issued by the same database wall clock used by the lease CAS.
+/// The TTL is a validated, bounded integer parameter, never SQL text.
+fn remote_lease_expiry_sql(backend: SupportedBackend, position: usize) -> String {
+    let parameter = backend.placeholder(position);
+    match backend {
+        SupportedBackend::Postgres => {
+            format!("clock_timestamp() + ({parameter}::bigint * INTERVAL '1 millisecond')")
+        }
+        SupportedBackend::Sqlite => format!(
+            "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', ({parameter} / 1000.0) || ' seconds')"
+        ),
     }
 }

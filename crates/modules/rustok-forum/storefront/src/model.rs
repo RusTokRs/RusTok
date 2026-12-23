@@ -272,6 +272,8 @@ pub struct ForumTopicTag {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ForumTopicDetail {
     pub id: String,
+    #[serde(default, rename = "coverUrl")]
+    pub cover_url: Option<String>,
     #[serde(rename = "quoteRevisionId")]
     pub quote_revision_id: Option<String>,
     #[serde(rename = "savedQuotes")]

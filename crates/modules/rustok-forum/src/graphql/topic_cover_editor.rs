@@ -22,6 +22,7 @@ struct GqlForumCoverChoice {
 #[derive(SimpleObject)]
 struct GqlForumTopicCover {
     media_id: Option<Uuid>,
+    cover_url: Option<String>,
     source_revision: String,
     relation_revision: String,
 }
@@ -30,6 +31,7 @@ impl From<ForumTopicCoverSnapshot> for GqlForumTopicCover {
     fn from(value: ForumTopicCoverSnapshot) -> Self {
         Self {
             media_id: value.media_id,
+            cover_url: None,
             source_revision: value.source_revision.to_string(),
             relation_revision: value.relation_revision.value().to_string(),
         }
@@ -112,7 +114,7 @@ impl ForumTopicCoverQuery {
             Vec::new()
         };
         Ok(GqlForumTopicCoverEditor {
-            cover: cover.into(),
+            cover: present_cover(ctx, &scope, cover).await,
             choices,
             can_choose: scope.own_images.is_some(),
         })
@@ -135,8 +137,27 @@ impl ForumTopicCoverMutation {
         let snapshot = service
             .set_topic_cover(&scope, topic_id, &locale, input.into_edit()?)
             .await?;
-        Ok(snapshot.into())
+        Ok(present_cover(ctx, &scope, snapshot).await)
     }
+}
+
+async fn present_cover(
+    ctx: &Context<'_>,
+    scope: &ForumTopicCoverScope,
+    snapshot: ForumTopicCoverSnapshot,
+) -> GqlForumTopicCover {
+    let mut result: GqlForumTopicCover = snapshot.into();
+    if let Ok(tenant_id) = Uuid::parse_str(&scope.context.tenant_id) {
+        result.cover_url = crate::topic_covers::resolve_topic_cover_image(
+            super::forum_graphql_runtime(ctx).public_image_provider(),
+            tenant_id,
+            &scope.context.locale,
+            scope.context.channel.as_deref(),
+            result.media_id,
+        )
+        .await;
+    }
+    result
 }
 
 async fn editor(

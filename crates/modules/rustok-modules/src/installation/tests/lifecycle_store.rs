@@ -837,6 +837,26 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
             .expect("tenant lifecycle operation count"),
         2
     );
+    // An inactive admission remains a valid maintenance candidate while
+    // installed, but the terminal uninstall receipt must exclude it from
+    // both the initial scan and the cursor continuation.
+    let next_policy = AdmissionReverificationPolicyRevision {
+        trust_policy_revision: 3,
+        capability_policy_revision: 3,
+    };
+    let before_cursor = Uuid::from_u128(installed.installation_id.as_u128() - 1);
+    for after in [None, Some(before_cursor)] {
+        let page = store
+            .list_stale_admission_reverification_candidates_after(&next_policy, after, 1)
+            .await
+            .expect("inactive admission maintenance scan");
+        assert_eq!(page.candidates.len(), 1);
+        assert_eq!(
+            page.candidates[0].installation_id,
+            installed.installation_id
+        );
+        assert_eq!(page.candidates[0].expected_revision, 4);
+    }
     let uninstall_request = ArtifactUninstallRequest {
         installation_id: installed.installation_id,
         scope: ModuleInstallationScope::Tenant { tenant_id },
@@ -849,6 +869,15 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
         .await
         .expect("uninstall inactive artifact");
     assert_eq!(uninstalled.revision, 5);
+    for after in [None, Some(before_cursor)] {
+        let page = store
+            .list_stale_admission_reverification_candidates_after(&next_policy, after, 1)
+            .await
+            .expect("terminal uninstall maintenance scan");
+        assert!(page.candidates.is_empty());
+        assert_eq!(page.next_cursor, after);
+        assert!(!page.has_more);
+    }
     assert!(matches!(
         store
             .uninstall_artifact(ArtifactUninstallRequest {

@@ -442,11 +442,11 @@ classes ([ADR 2026-10-25](../../../../DECISIONS/2026-10-25-search-audience-decla
       (`apps/server/src/graphql/schema.rs`). Search is a required module, so the manifest
       `runtime_data_factory` hook is not wired for it; without the explicit attachment the
       storefront fields resolved no registry at all and failed closed on every call.
-- [x] `apps/server` owns the corpus inventory in `search_public_source_modules()`
-      (`blog`, `commerce`, `docs`, `pages`, `content` plus
-      `rustok_content::CONTENT_NODE_KINDS`) and registers Forum as gated in the same
-      composition step. `content` is the projector's fallback bucket for an empty stored
-      kind.
+- [x] Selected owners contribute public Search sources through the embedded
+      Search ports contract. Product contributes `commerce`, Pages and Docs their
+      respective slugs, Content its `CONTENT_NODE_KINDS` and legacy fallback
+      `content`. Blog and Forum remain gated; an unselected owner contributes
+      no public corpus even if compiled.
 - [x] Content node kinds are a single closed list: `projector_core` writes
       `source_module = node.kind`, so `CONTENT_NODE_KINDS` is both the write allowlist and
       the public corpus declaration. Before this, the projector emitted `post`/`page`/

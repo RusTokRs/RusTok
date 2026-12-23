@@ -66,7 +66,9 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
         .expect("database");
     for statement in [
         "CREATE TABLE module_build_requests (\
-                request_id TEXT PRIMARY KEY, request JSON NOT NULL, result JSON NOT NULL, \
+                request_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, \
+                idempotency_key TEXT NOT NULL, request_hash TEXT NOT NULL, request JSON NOT NULL, \
+                result JSON NOT NULL, result_hash TEXT NOT NULL, attempt INTEGER NOT NULL, \
                 status TEXT NOT NULL, revision INTEGER NOT NULL\
              )",
         "CREATE TABLE registry_publish_requests (\
@@ -134,17 +136,23 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
     database
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "INSERT INTO module_build_requests (request_id, request, result, status, revision) \
-                 VALUES (?1, ?2, ?3, 'completed', 3)"
+            "INSERT INTO module_build_requests (request_id, tenant_id, project_id, idempotency_key, request_hash, request, result, result_hash, attempt, status, revision) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'completed', 3)"
                 .to_string(),
             vec![
                 build_request_id.to_string().into(),
+                tenant_id.to_string().into(),
+                build_request.project_id.clone().into(),
+                build_request.context.idempotency_key.to_string().into(),
+                crate::idempotency::semantic_request_digest(&build_request).expect("request hash").into(),
                 Value::Json(Some(Box::new(
                     serde_json::to_value(&build_request).expect("build request JSON"),
                 ))),
                 Value::Json(Some(Box::new(
                     serde_json::to_value(&build_result).expect("build result JSON"),
                 ))),
+                crate::trust::sha256_digest(&serde_json::to_vec(&build_result).expect("result bytes")).into(),
+                i64::from(build_request.attempt).into(),
             ],
         ))
         .await

@@ -54,7 +54,7 @@ The following adapters require the `cloud-providers` Cargo feature; the registry
   - `ForbiddenKey { resolver, key }`: Access rejected by `SecretAccessPolicy`.
   - `NotFound { resolver, key }`: Secret not found in backend provider.
   - `Resolver { resolver, message }`: Underlying provider execution error.
-- **Path Containment:** `MountedFileResolver` canonicalizes paths and rejects inputs escaping the configured mount root.
+- **Path Containment:** `MountedFileResolver` canonicalizes paths and rejects inputs escaping the configured mount root. On Unix it opens resolved path components relative to held directory descriptors without following substituted symlinks. Reads accept UTF-8 regular files up to 4 MiB, reject special files, and run on a blocking filesystem worker.
 - **Provider Injection Hardening:**
   - `VaultResolver`: Enforces HTTPS endpoints, disallows userinfo/query/fragment, validates KV mount and secret path segments.
   - `KubernetesSecretResolver`: Enforces DNS-1123 naming rules for namespaces and secret names.

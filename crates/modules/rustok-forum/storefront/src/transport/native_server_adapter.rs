@@ -508,6 +508,17 @@ async fn storefront_forum_native(
         } else {
             empty_replies()
         };
+        let mut selected_topic_covers = rustok_forum::topic_covers::resolve_topic_covers_from_host(
+            &runtime_ctx,
+            tenant.id,
+            &effective_locale,
+            channel_slug,
+            selected_topic
+                .iter()
+                .map(|topic| (topic.id, topic.effective_locale.clone()))
+                .collect(),
+        )
+        .await;
         let selected_topic = selected_topic.map(|topic| {
             let can_manage_solution =
                 rustok_forum::ModerationService::can_manage_solution_as_author(
@@ -521,7 +532,10 @@ async fn storefront_forum_native(
                     &topic,
                     auth.as_ref(),
                 );
-            map_topic_detail(topic, can_manage_solution, can_manage_cover)
+            let cover_url = selected_topic_covers.remove(&topic.id);
+            let mut detail = map_topic_detail(topic, can_manage_solution, can_manage_cover);
+            detail.cover_url = cover_url;
+            detail
         });
         let may_read_member_cards = auth.as_ref().is_some_and(|auth| {
             has_any_effective_permission(&auth.permissions, &[Permission::FORUM_TOPICS_READ])
@@ -1050,6 +1064,7 @@ fn map_topic_detail(
 ) -> ForumTopicDetail {
     ForumTopicDetail {
         id: value.id.to_string(),
+        cover_url: None,
         quote_revision_id: value.quote_revision_id,
         saved_quotes: value
             .saved_quotes

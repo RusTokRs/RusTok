@@ -150,6 +150,41 @@ fn propagated_errors_are_not_reported_as_discarded() {
 }
 
 #[test]
+fn reports_serialization_error_as_empty_collection_entry() {
+    // Historical Fly schema mirrors (032dc7e9) and the current diff shape.
+    let source = r#"fn build(contract: Contract, page: Page, component: Component) {
+    object.insert("x-fly-fields".to_string(),
+        serde_json::to_value(&contract.fields).unwrap_or(Value::Array(Vec::new())));
+    object.insert("x-fly-computed".to_string(),
+        serde_json::to_value(&contract.computed).unwrap_or(Value::Array(Vec::new())));
+    pages.entry(key).or_default()
+        .push((index, serde_json::to_value(page).unwrap_or(Value::Null)));
+    components.entry(key).or_default()
+        .push(serde_json::to_value(component).unwrap_or(serde_json::Value::Null));
+    object.insert(key, serde_json::to_value(item).unwrap_or_default());
+    object.insert(key, serde_json::to_value(kind).unwrap_or(Value::String("page".to_string())));
+    object.insert(key, serde_json::to_value(item)?);
+    object.insert(key, serde_json::to_value(item).unwrap_or_else(|error| { warn(error); Value::Null }));
+    let presentation = serde_json::to_string(value).unwrap_or_default();
+    object.insert(key, local::to_value(item).unwrap_or(Value::Null));
+    object.insert(key, option.unwrap_or(Value::Null));
+    object.insert(key, serde_json::to_value(item).unwrap_or(Value::Array(values)));
+}"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/report.rs"), source);
+    let mut lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-ANTI-SWALLOW")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [3, 5, 7, 9, 10]);
+}
+
+#[test]
 fn discard_review_distinguishes_propagated_tails_from_discarded_results() {
     let source = r#"fn read(input: &str) -> Result<u8, std::num::ParseIntError> {
     input.parse()
@@ -396,6 +431,53 @@ fn incomplete_markers_in_inline_tests_are_excluded() {
 }
 
 #[test]
+fn reports_metadata_preflight_without_stream_accumulation_bound() {
+    // Reduced from SourceObjectStore::get_source_blob before 962c5c70.
+    let before = r#"async fn read_blob(path: &Path) -> Result<Vec<u8>, Error> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let metadata = file.metadata().await.map_err(io_error)?;
+    if metadata.len() > MAX_BYTES {
+        return Err(Error::TooLarge);
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; STREAM_CHUNK_BYTES];
+    loop {
+        let read = file.read(&mut buffer).await.map_err(io_error)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        bytes.extend_from_slice(&buffer[..read]);
+    }
+    Ok(bytes)
+}"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/source_object.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(before), [16]);
+    let bounded = before.replace("    loop {", "    let mut total = 0u64;\n    loop {").replace("        hasher.update", "        total += read as u64;\n        if total > MAX_BYTES { return Err(Error::TooLarge); }\n        hasher.update");
+    assert!(scan(&bounded).is_empty());
+    let digest_only = before.replace("        bytes.extend_from_slice(&buffer[..read]);\n", "");
+    assert!(scan(&digest_only).is_empty());
+    let different_reader = before.replace("file.read(&mut buffer)", "other.read(&mut buffer)");
+    assert!(scan(&different_reader).is_empty());
+    let simple = before
+        .replace("    let mut hasher = Sha256::new();\n", "")
+        .replace("        hasher.update(&buffer[..read]);\n", "");
+    assert_eq!(scan(&simple).len(), 1);
+    let limited = simple.replace(
+        "    let mut buffer",
+        "    let mut file = file.take(MAX_BYTES);\n    let mut buffer",
+    );
+    assert!(scan(&limited).is_empty());
+}
+
+#[test]
 fn detects_queries_after_an_inner_loop() {
     let source = "async fn load() {\n for first in items {\n  for second in first.children {\n   inspect(second);\n  }\n  Entity::find().all(db).await;\n }\n}\n";
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
@@ -404,6 +486,60 @@ fn detects_queries_after_an_inner_loop() {
             .iter()
             .any(|finding| finding.pattern_id == "P-BATCH-QUERY" && finding.line == 6)
     );
+}
+
+#[test]
+fn detects_rustfmt_multiline_per_item_queries_without_flagging_batches() {
+    // Workflow before 32a05230 and bounded SEO batch control 0e476cc2.
+    let source = r#"async fn list(&self, executions: Vec<Execution>) {
+    for exec in executions {
+        let step_execs = WorkflowStepExecutionEntity::find()
+            .filter(workflow_step_execution::Column::ExecutionId.eq(exec.id))
+            .order_by(workflow_step_execution::Column::StartedAt, Order::Asc)
+            .all(&self.db)
+            .await?;
+        result.push(execution_to_response(exec, step_execs));
+    }
+    for target_ids in target_ids.chunks(BULK_META_BATCH_SIZE) {
+        let metas = seo_meta::Entity::find()
+            .filter(seo_meta::Column::TargetId.is_in(target_ids.iter().copied()))
+            .all(&self.db)
+            .await?;
+    }
+    let step_rows = WorkflowStepExecutionEntity::find()
+        .filter(workflow_step_execution::Column::ExecutionId.is_in(execution_ids))
+        .all(&self.db)
+        .await?;
+    for exec in executions {
+        let deferred = async move {
+            WorkflowStepExecutionEntity::find()
+                .filter(workflow_step_execution::Column::ExecutionId.eq(exec.id))
+                .all(&db)
+                .await
+        };
+        let other = unrelated().all(db)
+            .await;
+        Entity::find().all(db).await;
+    }
+    for translation in input.translations {
+        let existing_translation = meta_translation::Entity::find()
+            .filter(meta_translation::Column::MetaId.eq(meta.id))
+            .filter(meta_translation::Column::Locale.eq(translation.locale.clone()))
+            .one(txn)
+            .await?;
+        persist(existing_translation, translation, txn).await?;
+    }
+}"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let mut lines: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-BATCH-QUERY")
+        .map(|f| f.line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [6, 29]);
+    let migration = rustok_doctor::scan_source(Path::new("migration/src/m20260101.rs"), source);
+    assert!(!migration.iter().any(|f| f.pattern_id == "P-BATCH-QUERY"));
 }
 
 #[test]

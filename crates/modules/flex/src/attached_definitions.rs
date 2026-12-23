@@ -482,11 +482,14 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
 }
 
 /// Resolve the active definitions for a donor without constructing a writer.
-pub async fn load_generic_attached_schema(
-    db: &DatabaseConnection,
+pub async fn load_generic_attached_schema<C>(
+    db: &C,
     tenant_id: Uuid,
     entity_type: &str,
-) -> Result<CustomFieldsSchema, FlexError> {
+) -> Result<CustomFieldsSchema, FlexError>
+where
+    C: ConnectionTrait,
+{
     if !is_valid_flex_entity_type(entity_type) {
         return Err(FlexError::UnknownEntityType(entity_type.to_owned()));
     }

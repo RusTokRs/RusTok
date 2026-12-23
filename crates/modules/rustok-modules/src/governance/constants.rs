@@ -124,6 +124,8 @@ pub const ALLOY_PUBLICATION_SMOKE_TEST_PATH: &str = "tests/publication_smoke.rha
 pub(crate) const ALLOY_PUBLICATION_SMOKE_SCENARIO_DOMAIN: &[u8] =
     b"rustok.alloy.publication-smoke.scenario\0";
 pub(crate) const MAX_REMOTE_VALIDATION_CLAIM_CANDIDATES: u64 = 128;
+/// Match the host deployment contract; no owner caller can issue an unbounded lease.
+pub(crate) const MAX_REMOTE_VALIDATION_LEASE_TTL_MS: u64 = 86_400_000;
 pub(crate) const MAX_PUBLICATION_REQUEST_ID_BYTES: usize = 128;
 pub(crate) const MAX_PUBLICATION_EVIDENCE_REFERENCE_BYTES: usize = 512;
 pub(crate) const MAX_PUBLICATION_EVIDENCE_IDENTITY_BYTES: usize = 256;

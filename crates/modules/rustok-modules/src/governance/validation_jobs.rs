@@ -83,6 +83,25 @@ impl SeaOrmModuleGovernanceService {
         }
         let actor = validation_stage_actor_label(&command.actor_principal)?;
         let actor_json = command.actor_principal.clone();
+        if status != "validating" {
+            // A rejected/superseded request can still have queued legacy jobs.
+            // Only an authorized fresh enqueue retires the unstarted attempts
+            // and creates new work. Running attempts retain their existing
+            // recovery protocol; this is not permission for concurrent replay.
+            let obsolete = tx.query_all_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("UPDATE registry_validation_jobs SET status = 'failed', finished_at = {now}, last_error = 'validation_request_superseded', updated_at = {now} WHERE request_id = {} AND status = 'queued' RETURNING id", mark(1)),
+                vec![request_id.clone().into()],
+            )).await.map_err(store_error)?;
+            for row in obsolete {
+                let job_id: String = required_column(&row, "id")?;
+                tx.execute_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!("INSERT INTO registry_governance_events (id, slug, request_id, release_id, event_type, actor_principal, publisher_principal, details, created_at) VALUES ({}, {}, {}, NULL, 'validation_job_recovered', {}, NULL, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5)),
+                    vec![self.infrastructure.prefixed_id("rge").into(), slug.clone().into(), request_id.clone().into(), Value::Json(Some(Box::new(actor_json.clone()))), Value::Json(Some(Box::new(serde_json::json!({"job_id":job_id,"reason_code":"validation_request_superseded"}))))],
+                )).await.map_err(store_error)?;
+            }
+        }
         let stale_predicate = if backend == SupportedBackend::Postgres {
             format!(
                 "started_at <= NOW() - INTERVAL '{} seconds'",
@@ -318,6 +337,14 @@ impl SeaOrmModuleGovernanceService {
         let request_revision: i64 = job
             .try_get("", "request_revision")
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+        if request_status != "validating" || !(1..i64::MAX).contains(&request_revision) {
+            tx.commit().await.map_err(store_error)?;
+            return Ok(Some(ModuleValidationJobClaimResult {
+                request_id,
+                should_run: false,
+                work_item: None,
+            }));
+        }
         let attempt_number: i32 = job
             .try_get("", "attempt_number")
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
@@ -476,9 +503,9 @@ impl SeaOrmModuleGovernanceService {
                 .db
                 .query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
-                    "SELECT id FROM registry_validation_jobs WHERE status = 'queued' \
-                     ORDER BY created_at ASC, id ASC LIMIT 1"
-                        .to_string(),
+                    format!("SELECT j.id FROM registry_validation_jobs j JOIN registry_publish_requests r ON r.id = j.request_id \
+                     WHERE j.status = 'queued' AND r.status = 'validating' AND r.revision > 0 AND r.revision < {} \
+                     ORDER BY j.created_at ASC, j.id ASC LIMIT 1", i64::MAX),
                     Vec::new(),
                 ))
                 .await

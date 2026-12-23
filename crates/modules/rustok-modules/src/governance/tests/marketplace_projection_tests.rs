@@ -33,7 +33,7 @@ async fn marketplace_projection_reads_yanked_release_versions_in_the_owner() {
         .expect("database");
     for statement in [
         "CREATE TABLE registry_module_releases (\
-                id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL,\
+                id TEXT PRIMARY KEY, request_id TEXT NULL, artifact_origin TEXT NULL, slug TEXT NOT NULL, version TEXT NOT NULL,\
                 status TEXT NOT NULL, publisher_principal TEXT NOT NULL,\
                 checksum_sha256 TEXT NULL, default_locale TEXT NOT NULL,\
                 published_at TEXT NOT NULL\
@@ -43,7 +43,8 @@ async fn marketplace_projection_reads_yanked_release_versions_in_the_owner() {
                 artifact JSON NOT NULL, descriptor JSON NOT NULL, lineage JSON NOT NULL\
              )",
         "CREATE TABLE registry_publish_platform_admissions (\
-                request_id TEXT PRIMARY KEY, media_type TEXT NOT NULL\
+                request_id TEXT PRIMARY KEY, media_type TEXT NOT NULL, registry_id TEXT, repository TEXT, manifest_digest TEXT, \
+                payload_digest TEXT, descriptor_digest TEXT, descriptor JSON, runtime_kind TEXT\
              )",
         "INSERT INTO registry_module_releases (\
                 id, slug, version, status, publisher_principal, checksum_sha256, default_locale, published_at\
@@ -117,7 +118,7 @@ async fn published_rhai_workspace_requires_an_exact_active_contract_and_canonica
         .expect("database");
     for statement in [
         "CREATE TABLE registry_module_releases (\
-                id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL,\
+                id TEXT PRIMARY KEY, request_id TEXT NULL, artifact_origin TEXT NULL, slug TEXT NOT NULL, version TEXT NOT NULL,\
                 status TEXT NOT NULL, published_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_module_release_artifacts (\
@@ -125,7 +126,8 @@ async fn published_rhai_workspace_requires_an_exact_active_contract_and_canonica
                 artifact JSON NOT NULL, descriptor JSON NOT NULL, lineage JSON NOT NULL\
              )",
         "CREATE TABLE registry_publish_platform_admissions (\
-                request_id TEXT PRIMARY KEY, media_type TEXT NOT NULL\
+                request_id TEXT PRIMARY KEY, media_type TEXT NOT NULL, registry_id TEXT, repository TEXT, manifest_digest TEXT, \
+                payload_digest TEXT, descriptor_digest TEXT, descriptor JSON, runtime_kind TEXT\
              )",
     ] {
         database
@@ -207,8 +209,8 @@ async fn published_rhai_workspace_requires_an_exact_active_contract_and_canonica
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO registry_module_releases \
-                 (id, slug, version, status, published_at) \
-                 VALUES ('release-1', 'published_rhai', '1.0.0', 'active', datetime('now'))"
+                 (id, request_id, artifact_origin, slug, version, status, published_at) \
+                 VALUES ('release-1', 'request-1', 'alloy_authored', 'published_rhai', '1.0.0', 'active', datetime('now'))"
                 .to_string(),
             Vec::new(),
         ))
@@ -235,13 +237,11 @@ async fn published_rhai_workspace_requires_an_exact_active_contract_and_canonica
             .await
             .expect("artifact projection");
     database
-        .execute_raw(Statement::from_string(
+        .execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            format!(
-                "INSERT INTO registry_publish_platform_admissions (request_id, media_type) \
-                     VALUES ('request-1', '{}')",
-                rustok_sandbox::RHAI_WORKSPACE_MEDIA_TYPE
-            ),
+            "INSERT INTO registry_publish_platform_admissions (request_id, media_type, registry_id, repository, manifest_digest, payload_digest, descriptor_digest, descriptor, runtime_kind) \
+             VALUES ('request-1', ?, ?, ?, ?, ?, ?, ?, 'rhai')",
+            vec![rustok_sandbox::RHAI_WORKSPACE_MEDIA_TYPE.into(), artifact.registry_id.clone().into(), artifact.repository.clone().into(), artifact.oci_manifest_digest.clone().into(), artifact.payload_digest.clone().into(), artifact.descriptor_digest.clone().into(), Value::Json(Some(Box::new(serde_json::to_value(&descriptor).unwrap())))],
         ))
         .await
         .expect("admission projection");
@@ -264,6 +264,44 @@ async fn published_rhai_workspace_requires_an_exact_active_contract_and_canonica
     assert_eq!(source.release.descriptor.release_ref(), release);
     assert_eq!(source.release.lineage, lineage);
     assert_eq!(source.workspace, workspace);
+
+    // Release, descriptor and admission identities must all agree. An active
+    // malformed release elsewhere must not prevent importing the exact valid
+    // workspace; a catalog-wide projection must still fail closed.
+    database
+        .execute_unprepared(
+            "UPDATE registry_module_releases SET slug = 'other_module' WHERE id = 'release-1'",
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.published_artifact_contracts().await,
+        Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract)
+    ));
+    database
+        .execute_unprepared(
+            "UPDATE registry_module_releases SET slug = 'published_rhai' WHERE id = 'release-1'",
+        )
+        .await
+        .unwrap();
+    database.execute_unprepared("UPDATE registry_publish_platform_admissions SET repository = 'modules/other' WHERE request_id = 'request-1'").await.unwrap();
+    assert!(matches!(
+        service.published_rhai_workspace(&release, &blobs).await,
+        Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract)
+    ));
+    database.execute_unprepared("UPDATE registry_publish_platform_admissions SET repository = 'modules/published_rhai' WHERE request_id = 'request-1'; INSERT INTO registry_module_releases (id, request_id, artifact_origin, slug, version, status, published_at) VALUES ('unrelated', 'missing', 'alloy_authored', 'other_module', '1.0.0', 'active', datetime('now'))").await.unwrap();
+    assert!(matches!(
+        service.published_artifact_contracts().await,
+        Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract)
+    ));
+    assert_eq!(
+        service
+            .published_rhai_workspace(&release, &blobs)
+            .await
+            .unwrap()
+            .workspace,
+        workspace
+    );
 
     database
         .execute_raw(Statement::from_string(

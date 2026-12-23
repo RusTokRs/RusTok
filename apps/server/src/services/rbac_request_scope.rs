@@ -681,16 +681,20 @@ impl rustok_api::admin_delegation::AdminDelegationAuthority for HostAdminDelegat
         {
             return Err(denied());
         }
-        let enabled = rustok_api::is_tenant_module_enabled(&self.0, auth.tenant_id, module)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, module, "Failed to verify delegated admin module policy");
+        // The admitted scope carries the owner's exact effective decision.
+        // A tenant override alone can disagree with inherited enablement,
+        // dependency availability or a maintenance transition.
+        let policy = scope
+            .scope
+            .module_policy_authority
+            .as_ref()
+            .ok_or_else(|| {
                 rustok_api::PortError::unavailable(
                     "admin_delegation.policy_unavailable",
                     "Module policy unavailable",
                 )
             })?;
-        if !enabled {
+        if !policy.availability().is_module_enabled(module) {
             return Err(rustok_api::PortError::forbidden(
                 "admin_delegation.module_disabled",
                 "Module is disabled for this tenant",
