@@ -296,8 +296,10 @@ impl WorkflowEngine {
         let mut context = StepContext::new(initial_context);
         // A cron lease cannot be handed off to a non-cron continuation.
         // Refuse the entire plan before any side effects.
+        let cron_trigger = serde_json::json!({"type": "cron"});
         if steps.iter().any(|step| {
-            matches!(step.step_type, StepType::WaitForSignal | StepType::Activity)
+            super::workflow_service::validate_scenario_step(&cron_trigger, step).is_err()
+                || validate_step_timeout_ms(step.timeout_ms).is_err()
                 || !self.steps.contains_key(&step.step_type.to_string())
         }) {
             if let Some((firing_id, token)) = cron_fence {
@@ -323,7 +325,8 @@ impl WorkflowEngine {
             // Check the DB fence before every next step, not only when the
             // execution is first journaled.
             if let Some((firing_id, token)) = cron_fence {
-                self.assert_cron_attempt(firing_id, token).await?;
+                self.assert_cron_attempt(execution_id, firing_id, token)
+                    .await?;
             }
             context.tenant_id = Some(tenant_id);
             context.effect_key = Some(super::continuation::effect_key(
@@ -373,6 +376,24 @@ impl WorkflowEngine {
                     break 'steps;
                 }
             };
+
+            if let Some((firing_id, token)) = cron_fence
+                && !self
+                    .cron_dispatch_allowed(tenant_id, execution_id, firing_id, token)
+                    .await?
+            {
+                failed = true;
+                failure_msg = "Scenario author authority unavailable before dispatch".into();
+                self.finish_step_execution(
+                    step_execution_id,
+                    StepExecutionStatus::Failed,
+                    step_input,
+                    Value::Null,
+                    Some(failure_msg.clone()),
+                )
+                .await?;
+                break 'steps;
+            }
 
             let result = self
                 .execute_step(executor.as_ref(), step, context.clone(), &attempt)
@@ -481,19 +502,9 @@ impl WorkflowEngine {
                             continue 'steps;
                         }
                         OnError::Retry => {
-                            // Retry with exponential backoff
-                            // Configurable via step config: { "max_retries": 3, "retry_base_ms": 1000 }
-                            let max_retries = step
-                                .config
-                                .get("max_retries")
-                                .and_then(Value::as_u64)
-                                .unwrap_or(3)
-                                .min(10) as u32;
-                            let retry_base_ms = step
-                                .config
-                                .get("retry_base_ms")
-                                .and_then(Value::as_u64)
-                                .unwrap_or(1000);
+                            // Same declared bounds as durable continuations.
+                            let (max_retries, retry_base_ms) =
+                                super::continuation::retry_policy(step)?;
 
                             let mut last_err = err_msg.clone();
                             let mut last_timed_out = step_timed_out;
@@ -513,6 +524,24 @@ impl WorkflowEngine {
                                 );
                                 tokio::time::sleep(tokio::time::Duration::from_millis(backoff))
                                     .await;
+
+                                // The original attempt may have been fenced
+                                // or its author withdrawn during backoff.
+                                if let Some((firing_id, token)) = cron_fence
+                                    && !self
+                                        .cron_dispatch_allowed(
+                                            tenant_id,
+                                            execution_id,
+                                            firing_id,
+                                            token,
+                                        )
+                                        .await?
+                                {
+                                    last_err =
+                                        "Scenario author authority unavailable before retry".into();
+                                    last_timed_out = false;
+                                    break;
+                                }
 
                                 match self
                                     .execute_step(
@@ -587,7 +616,8 @@ impl WorkflowEngine {
         // Its earlier external effects need reconciliation; a stale worker
         // cannot certify completion after the operator has changed the fence.
         if let Some((firing_id, token)) = cron_fence {
-            self.assert_cron_attempt(firing_id, token).await?;
+            self.assert_cron_attempt(execution_id, firing_id, token)
+                .await?;
         }
 
         // Finalize execution
@@ -751,8 +781,37 @@ impl WorkflowEngine {
         Ok(output)
     }
 
-    async fn assert_cron_attempt(&self, firing_id: Uuid, token: Uuid) -> WorkflowResult<()> {
+    /// Check current policy before a new effect; retain the distinction from
+    /// the firing fence, which must also be checked at terminal settlement.
+    /// Policy failure before dispatch is a known refusal, not an ambiguous
+    /// external outcome. The already admitted journal can close safely.
+    async fn cron_dispatch_allowed(
+        &self,
+        tenant_id: Uuid,
+        execution_id: Uuid,
+        firing_id: Uuid,
+        token: Uuid,
+    ) -> WorkflowResult<bool> {
+        let allowed = match self.author_enabled(tenant_id).await {
+            Ok(enabled) => enabled,
+            Err(error) => {
+                warn!(%tenant_id, %error, "Cron author policy unavailable before dispatch");
+                false
+            }
+        };
+        self.assert_cron_attempt(execution_id, firing_id, token)
+            .await?;
+        Ok(allowed)
+    }
+
+    async fn assert_cron_attempt(
+        &self,
+        execution_id: Uuid,
+        firing_id: Uuid,
+        token: Uuid,
+    ) -> WorkflowResult<()> {
         let owned = workflow_cron_firing::Entity::find_by_id(firing_id)
+            .filter(workflow_cron_firing::Column::ExecutionId.eq(execution_id))
             .filter(workflow_cron_firing::Column::Status.eq(workflow_cron_firing::RUNNING))
             .filter(workflow_cron_firing::Column::AttemptToken.eq(token))
             .one(&self.db)

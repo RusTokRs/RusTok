@@ -132,7 +132,7 @@ pub(crate) fn validate_wait(step: &WorkflowStep) -> WorkflowResult<()> {
     Ok(())
 }
 
-fn retry_policy(step: &WorkflowStep) -> WorkflowResult<(u32, u64)> {
+pub(crate) fn retry_policy(step: &WorkflowStep) -> WorkflowResult<(u32, u64)> {
     if step.on_error != OnError::Retry {
         return Ok((0, 0));
     }

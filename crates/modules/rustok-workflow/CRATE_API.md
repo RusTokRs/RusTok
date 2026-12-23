@@ -146,3 +146,12 @@ Only trusted Rust modules can register activities. A user-defined scenario
 cannot name an activity to bypass the provider's authority. A new activity
 requires a real owner and a versioned contract. Keep the old provider
 available while an admitted run can still need it.
+
+Cron inline execution rechecks the exact firing/execution token and current
+scenario author authority before every dispatch, including after retry
+backoff. A known pre-dispatch policy refusal closes the execution as failed
+without invoking an owner. An unavailable tenant policy before reservation
+releases only the live worker's exact unstarted claim; bounded keyset scans
+advance past it so unrelated tenants continue. Crashed or journal-reserved
+claims remain subject to the existing reconciliation contract. Retry bounds
+are shared between scenario validation, continuations and inline cron.
