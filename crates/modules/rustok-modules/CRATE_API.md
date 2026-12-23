@@ -374,7 +374,15 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   dependencies remain effective-policy denials rather than catalog errors.
 - Dependency resolution is bounded and skips malformed provider-owned release
   candidates with stable diagnostics; malformed requests and provider failures
-  remain typed errors.
+  remain typed errors. Distinct constraint admission is bounded before queueing.
+  PubGrub receives exact admitted-version sets matched with the same SemVer
+  requirement parser as catalog eligibility; build metadata remains release
+  identity, not requirement precedence. Prerelease candidates and constraints
+  remain unsupported by this resolver.
+- Stamped effective-policy cache hits and fills hold the process-local
+  generation read fence through entry access, so an observed invalidation
+  cannot be followed by a pre-invalidation fill. This fence does not make the
+  TTL cache distributed or transactionally authoritative.
 - Runtime execution uses admitted, verified content and an isolated sandbox; it
   does not fetch mutable registry references at execution time.
 - Secret values and private authorization material do not cross artifact

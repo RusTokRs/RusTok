@@ -1008,9 +1008,13 @@ The server's `get_latest` cache hit does not check an independently obtained
 current owner revision. It exposes only policy; consumers requiring both policy
 and defaults use an uncached resolution that supplies the same manifest defaults
 to policy construction. Owner reads are not a single database transaction.
-Observed invalidations fence local in-flight cache fills, but delayed or missed
-events, concurrent database changes, and post-check changes remain freshness
-gaps; TTL is not a transactional authorization guarantee. Operator policy transports receive
+Observed invalidations fence local in-flight cache fills. The generation
+read guard remains held through hit validation and entry publication; all
+invalidation operations acquire that same generation exclusively before
+accessing entries, so stale fills cannot follow an observed invalidation.
+Delayed or missed events, concurrent database changes, and post-check changes
+remain freshness gaps; TTL is not a transactional authorization guarantee.
+The focused regression is authored; execution is pending. Operator policy transports receive
 `rustok_api::ModuleEffectivePolicyView`: its
 policy revision, per-module effective result, a redacted selection source
 derived from that same decision, and stable denial taxonomy. Tenant Admin

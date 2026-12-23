@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -108,12 +108,15 @@ impl ModuleEffectivePolicyCache {
         })
     }
 
-    fn check_stamp_generation(
+    // Keep the generation read guard alive until the entry operation finishes.
+    // Checking a copied generation and then taking the entries lock permits
+    // an invalidation to finish in between and a stale loader to repopulate it.
+    fn lock_current_generation(
         &self,
         stamp: &PolicyCacheReadStamp,
-    ) -> Result<bool, ModuleEffectivePolicyError> {
+    ) -> Result<Option<RwLockReadGuard<'_, u64>>, ModuleEffectivePolicyError> {
         if !Arc::ptr_eq(&stamp.generation, &self.generation) {
-            return Ok(false);
+            return Ok(None);
         }
         let generation = self
             .generation
@@ -122,7 +125,10 @@ impl ModuleEffectivePolicyCache {
         if *generation == u64::MAX {
             return Err(ModuleEffectivePolicyError::CacheGenerationExhausted);
         }
-        Ok(*generation == stamp.value)
+        if *generation != stamp.value {
+            return Ok(None);
+        }
+        Ok(Some(generation))
     }
 
     /// Returns `true` if no invalidation or clear has rotated the cache
@@ -131,7 +137,7 @@ impl ModuleEffectivePolicyCache {
         &self,
         stamp: &PolicyCacheReadStamp,
     ) -> Result<bool, ModuleEffectivePolicyError> {
-        self.check_stamp_generation(stamp)
+        Ok(self.lock_current_generation(stamp)?.is_some())
     }
 
     /// Revalidate an earlier hit after awaiting other owner reads. Check the
@@ -143,9 +149,9 @@ impl ModuleEffectivePolicyCache {
         tenant_id: Uuid,
         policy: &ModuleEffectivePolicy,
     ) -> Result<bool, ModuleEffectivePolicyError> {
-        if !self.check_stamp_generation(stamp)? {
+        let Some(_generation) = self.lock_current_generation(stamp)? else {
             return Ok(false);
-        }
+        };
         let entries = self
             .entries
             .read()
@@ -165,9 +171,9 @@ impl ModuleEffectivePolicyCache {
         policy: ModuleEffectivePolicy,
     ) -> Result<bool, ModuleEffectivePolicyError> {
         let identity = policy.cache_identity(tenant_id)?;
-        if !self.check_stamp_generation(stamp)? {
+        let Some(_generation) = self.lock_current_generation(stamp)? else {
             return Ok(false);
-        }
+        };
         if self.max_entries == 0 || self.max_age <= Duration::zero() {
             return Ok(true);
         }
@@ -418,6 +424,24 @@ mod tests {
                 .unwrap()
         );
         assert!(cache.get_latest(tenant_id).is_some());
+    }
+
+    #[test]
+    fn stamped_entry_operation_holds_the_invalidation_fence() {
+        let cache = ModuleEffectivePolicyCache::new();
+        let stamp = cache.begin_read().unwrap();
+        let generation = cache.lock_current_generation(&stamp).unwrap().unwrap();
+
+        // A stamped entry operation owns a shared generation guard, even
+        // while waiting for entries; invalidation must not advance it yet.
+        assert!(matches!(
+            cache.generation.try_write(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ));
+        drop(generation);
+
+        cache.clear();
+        assert!(cache.lock_current_generation(&stamp).unwrap().is_none());
     }
 
     #[test]

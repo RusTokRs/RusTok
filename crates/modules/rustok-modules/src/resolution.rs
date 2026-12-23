@@ -4,6 +4,7 @@ use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, VecDeque},
     convert::Infallible,
+    ops::Bound::Included,
 };
 
 use async_trait::async_trait;
@@ -11,7 +12,7 @@ use pubgrub::{
     Dependencies, DependencyConstraints, DependencyProvider, PackageResolutionStatistics, Ranges,
     resolve,
 };
-use semver::{Comparator, Op, Version};
+use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
 use crate::artifact::parse_module_version_requirement;
@@ -258,28 +259,18 @@ impl ResolutionSnapshot {
         let mut releases = BTreeMap::<String, BTreeMap<Version, ModuleResolutionCandidate>>::new();
         let mut diagnostics = Vec::new();
         let mut rejected_releases = BTreeSet::<(String, Version)>::new();
-        let mut queued = VecDeque::from(request.root_dependencies.clone());
+        let mut queued = VecDeque::new();
         let mut requested = BTreeSet::new();
+        // Reject malformed roots before calling the provider. Bound distinct
+        // constraints at enqueue time, not after accumulating a whole frontier.
+        for constraint in &request.root_dependencies {
+            validate_constraint(constraint)?;
+            enqueue_constraint(&mut queued, &mut requested, constraint)?;
+        }
         let mut candidates_examined = 0usize;
         let mut candidates_accepted = 0usize;
         while let Some(constraint) = queued.pop_front() {
-            // Root and already-validated transitive constraints are request
-            // facts: malformed declarations by callers remain hard errors.
-            // Malformed facts inside one provider candidate are handled
-            // below as a skipped candidate with a diagnostic.
-            validate_constraint(&constraint)?;
-            let request_key = (
-                constraint.slug.clone(),
-                constraint.version_requirement.clone(),
-            );
-            if !requested.insert(request_key) {
-                continue;
-            }
-            if requested.len() > MAX_RESOLUTION_CONSTRAINTS {
-                return Err(ModuleResolutionError::SnapshotTooLarge(format!(
-                    "requested constraint count exceeds {MAX_RESOLUTION_CONSTRAINTS}"
-                )));
-            }
+            let requirement = validate_constraint(&constraint)?;
             for candidate in provider.candidates(&constraint).await? {
                 candidates_examined = candidates_examined.saturating_add(1);
                 if candidates_examined > MAX_RESOLUTION_CANDIDATES_EXAMINED {
@@ -312,7 +303,7 @@ impl ResolutionSnapshot {
                 };
                 let eligible = match candidate_is_eligible(
                     &candidate,
-                    &constraint,
+                    &requirement,
                     request.scope,
                     &request.runtime_abi,
                     platform_version,
@@ -356,15 +347,18 @@ impl ResolutionSnapshot {
                             "accepted candidate count exceeds {MAX_RESOLUTION_SNAPSHOT_CANDIDATES}"
                         )));
                     }
-                    queued.extend(candidate.dependencies.clone());
+                    for dependency in &candidate.dependencies {
+                        enqueue_constraint(&mut queued, &mut requested, dependency)?;
+                    }
                     candidates.insert(version, candidate);
                     candidates_accepted = candidates_accepted.saturating_add(1);
                 }
             }
         }
+        let root_dependencies = constraints_for(&releases, &request.root_dependencies)?;
         Ok(Self {
             releases,
-            root_dependencies: constraints_for(&request.root_dependencies)?,
+            root_dependencies,
             diagnostics,
         })
     }
@@ -372,6 +366,26 @@ impl ResolutionSnapshot {
     fn candidate(&self, slug: &str, version: &Version) -> Option<&ModuleResolutionCandidate> {
         self.releases.get(slug)?.get(version)
     }
+}
+
+fn enqueue_constraint(
+    queued: &mut VecDeque<ModuleDependencyConstraint>,
+    requested: &mut BTreeSet<(String, String)>,
+    constraint: &ModuleDependencyConstraint,
+) -> Result<(), ModuleResolutionError> {
+    let key = (
+        constraint.slug.clone(),
+        constraint.version_requirement.clone(),
+    );
+    if requested.insert(key) {
+        if requested.len() > MAX_RESOLUTION_CONSTRAINTS {
+            return Err(ModuleResolutionError::SnapshotTooLarge(format!(
+                "requested constraint count exceeds {MAX_RESOLUTION_CONSTRAINTS}"
+            )));
+        }
+        queued.push_back(constraint.clone());
+    }
+    Ok(())
 }
 
 impl DependencyProvider for ResolutionSnapshot {
@@ -429,14 +443,12 @@ impl DependencyProvider for ResolutionSnapshot {
         if package == ROOT_PACKAGE && version == &ROOT_VERSION {
             return Ok(Dependencies::Available(self.root_dependencies.clone()));
         }
-        // Candidate declarations are proven convertible by
-        // `validate_candidate` before snapshot insertion, so the error
-        // arm is unreachable; it still degrades to `Unavailable` (a
-        // solver-visible conflict cause) rather than panicking on
-        // admitted-descriptor data.
+        // Candidate declarations are validated before snapshot insertion.
+        // Project the canonical requirements onto the complete, immutable
+        // candidate set rather than reconstructing SemVer comparator bounds.
         let dependencies = self
             .candidate(package, version)
-            .map(|candidate| constraints_for(&candidate.dependencies))
+            .map(|candidate| constraints_for(&self.releases, &candidate.dependencies))
             .transpose();
         Ok(match dependencies {
             Ok(Some(dependencies)) => Dependencies::Available(dependencies),
@@ -452,16 +464,12 @@ impl DependencyProvider for ResolutionSnapshot {
 
 fn candidate_is_eligible(
     candidate: &ModuleResolutionCandidate,
-    constraint: &ModuleDependencyConstraint,
+    requirement: &VersionReq,
     scope: ModuleResolutionScope,
     runtime_abi: &str,
     platform_version: &Version,
     version: &Version,
 ) -> Result<bool, ModuleResolutionError> {
-    let requirement =
-        parse_module_version_requirement(&constraint.version_requirement).map_err(|_| {
-            ModuleResolutionError::UnsupportedRequirement(constraint.version_requirement.clone())
-        })?;
     let platform_compatibility =
         parse_module_version_requirement(&candidate.platform_compatibility).map_err(|_| {
             ModuleResolutionError::InvalidPlatformCompatibility(
@@ -524,21 +532,20 @@ fn validate_candidate(candidate: &ModuleResolutionCandidate) -> Result<(), Modul
         )));
     }
     for dependency in &candidate.dependencies {
+        if dependency.slug == candidate.node.slug {
+            return Err(ModuleResolutionError::InvalidCandidate(format!(
+                "{} {} depends on itself",
+                candidate.node.slug, candidate.node.version
+            )));
+        }
         validate_constraint(dependency)?;
     }
-    // The solver consumes range conversions of these declarations through
-    // `get_dependencies`, whose trait contract is infallible. Prove here
-    // that every declaration converts (some parse-valid requirements, such
-    // as a caret over u64::MAX, have no representable upper bound) so the
-    // failure surfaces once as a typed resolution error instead of
-    // stranding the conversion inside the solver.
-    constraints_for(&candidate.dependencies)?;
     Ok(())
 }
 
 fn validate_constraint(
     constraint: &ModuleDependencyConstraint,
-) -> Result<(), ModuleResolutionError> {
+) -> Result<VersionReq, ModuleResolutionError> {
     if constraint.slug.trim().is_empty() || constraint.slug == ROOT_PACKAGE {
         return Err(ModuleResolutionError::InvalidCandidate(
             "reserved or empty dependency slug".into(),
@@ -557,132 +564,34 @@ fn validate_constraint(
             constraint.version_requirement.clone(),
         ));
     }
-    Ok(())
+    Ok(requirement)
 }
 
 fn constraints_for(
+    releases: &BTreeMap<String, BTreeMap<Version, ModuleResolutionCandidate>>,
     dependencies: &[ModuleDependencyConstraint],
 ) -> Result<DependencyConstraints<String, Ranges<Version>>, ModuleResolutionError> {
-    // PubGrub 0.4 keeps constraints in an ordered vector so duplicate package
-    // keys remain meaningful to the solver. Intersect duplicate declarations
-    // here because the module descriptor contract treats them as cumulative.
     let mut merged = BTreeMap::<String, Ranges<Version>>::new();
     for dependency in dependencies {
-        let range = version_requirement_range(&dependency.version_requirement)?;
+        let requirement = validate_constraint(dependency)?;
+        // PubGrub operates only on this finite release snapshot. SemVer
+        // matching ignores build metadata, whereas Version's total ordering
+        // distinguishes it. Project exact matching releases instead of
+        // approximating requirements with independently maintained bounds.
+        // This also handles valid requirements at the integer version limits.
+        let range: Ranges<Version> = releases
+            .get(&dependency.slug)
+            .into_iter()
+            .flat_map(|versions| versions.keys())
+            .filter(|version| requirement.matches(version))
+            .map(|version| (Included(version.clone()), Included(version.clone())))
+            .collect();
         merged
             .entry(dependency.slug.clone())
             .and_modify(|existing| *existing = existing.intersection(&range))
             .or_insert(range);
     }
     Ok(merged.into_iter().collect())
-}
-
-fn version_requirement_range(requirement: &str) -> Result<Ranges<Version>, ModuleResolutionError> {
-    let requirement = parse_module_version_requirement(requirement)
-        .map_err(|_| ModuleResolutionError::UnsupportedRequirement(requirement.to_string()))?;
-    requirement
-        .comparators
-        .iter()
-        .try_fold(Ranges::full(), |range, comparator| {
-            Ok(range.intersection(&comparator_range(comparator, requirement.to_string())?))
-        })
-}
-
-fn comparator_range(
-    comparator: &Comparator,
-    original: String,
-) -> Result<Ranges<Version>, ModuleResolutionError> {
-    if !comparator.pre.is_empty() {
-        return Err(ModuleResolutionError::UnsupportedPrerelease(original));
-    }
-    let base = Version::new(
-        comparator.major,
-        comparator.minor.unwrap_or(0),
-        comparator.patch.unwrap_or(0),
-    );
-    let upper_exact = || upper_for_exact(comparator, &original);
-    match comparator.op {
-        Op::Exact | Op::Wildcard if comparator.minor.is_none() || comparator.patch.is_none() => {
-            Ok(Ranges::between(base, upper_exact()?))
-        }
-        Op::Exact | Op::Wildcard => Ok(Ranges::singleton(base)),
-        Op::Greater if comparator.minor.is_none() || comparator.patch.is_none() => {
-            Ok(Ranges::higher_than(upper_exact()?))
-        }
-        Op::Greater => Ok(Ranges::strictly_higher_than(base)),
-        Op::GreaterEq => Ok(Ranges::higher_than(base)),
-        Op::Less => Ok(Ranges::strictly_lower_than(base)),
-        Op::LessEq if comparator.minor.is_none() || comparator.patch.is_none() => {
-            Ok(Ranges::strictly_lower_than(upper_exact()?))
-        }
-        Op::LessEq => Ok(Ranges::lower_than(base)),
-        Op::Tilde => Ok(Ranges::between(
-            base,
-            upper_for_tilde(comparator, &original)?,
-        )),
-        Op::Caret => Ok(Ranges::between(
-            base,
-            upper_for_caret(comparator, &original)?,
-        )),
-        _ => Err(ModuleResolutionError::UnsupportedRequirement(original)),
-    }
-}
-
-fn upper_for_exact(
-    comparator: &Comparator,
-    original: &str,
-) -> Result<Version, ModuleResolutionError> {
-    match (comparator.minor, comparator.patch) {
-        (None, _) => next_major(comparator.major, original),
-        (Some(minor), None) => next_minor(comparator.major, minor, original),
-        (Some(_), Some(_)) => Err(ModuleResolutionError::UnsupportedRequirement(
-            original.into(),
-        )),
-    }
-}
-
-fn upper_for_tilde(
-    comparator: &Comparator,
-    original: &str,
-) -> Result<Version, ModuleResolutionError> {
-    match comparator.minor {
-        Some(minor) => next_minor(comparator.major, minor, original),
-        None => next_major(comparator.major, original),
-    }
-}
-
-fn upper_for_caret(
-    comparator: &Comparator,
-    original: &str,
-) -> Result<Version, ModuleResolutionError> {
-    match (comparator.major, comparator.minor, comparator.patch) {
-        (major, _, _) if major > 0 => next_major(major, original),
-        (0, Some(minor), _) if minor > 0 => next_minor(0, minor, original),
-        (0, Some(0), Some(patch)) => Ok(Version::new(0, 0, next(patch, original)?)),
-        // `^0.0` admits only the 0.0.x line, but bare `^0` (and `0`)
-        // admits the whole 0.x line under semver caret rules; collapsing
-        // both at 0.1.0 would report false conflicts for every 0.x
-        // candidate admitted by the eligibility check.
-        (0, Some(0), None) => Ok(Version::new(0, 1, 0)),
-        (0, None, _) => next_major(0, original),
-        _ => Err(ModuleResolutionError::UnsupportedRequirement(
-            original.into(),
-        )),
-    }
-}
-
-fn next_major(major: u64, original: &str) -> Result<Version, ModuleResolutionError> {
-    Ok(Version::new(next(major, original)?, 0, 0))
-}
-
-fn next_minor(major: u64, minor: u64, original: &str) -> Result<Version, ModuleResolutionError> {
-    Ok(Version::new(major, next(minor, original)?, 0))
-}
-
-fn next(value: u64, original: &str) -> Result<u64, ModuleResolutionError> {
-    value
-        .checked_add(1)
-        .ok_or_else(|| ModuleResolutionError::UnsupportedRequirement(original.into()))
 }
 
 #[cfg(test)]
@@ -912,66 +821,209 @@ mod tests {
         }));
     }
 
-    #[test]
-    fn empty_version_requirement_is_not_an_implicit_wildcard() {
-        assert!(matches!(
-            version_requirement_range(""),
-            Err(ModuleResolutionError::UnsupportedRequirement(requirement)) if requirement.is_empty()
-        ));
+    fn request(constraints: &[(&str, &str)]) -> ModuleResolutionRequest {
+        ModuleResolutionRequest {
+            graph_revision: 1,
+            runtime_abi: "v1".into(),
+            platform_version: "1.2.3".into(),
+            scope: ModuleResolutionScope::Platform,
+            root_dependencies: constraints
+                .iter()
+                .map(|(slug, requirement)| ModuleDependencyConstraint {
+                    slug: (*slug).into(),
+                    version_requirement: (*requirement).into(),
+                })
+                .collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn exact_requirement_accepts_build_metadata_without_losing_release_identity() {
+        let mut catalog = Catalog::default();
+        catalog.0.insert(
+            "app".into(),
+            vec![candidate("app", "1.0.0+build.1", &[])],
+        );
+
+        let result = resolve_module_dependencies(&catalog, request(&[("app", "=1.0.0")]))
+            .await
+            .expect("SemVer exact requirement ignores build metadata");
+        assert_eq!(result.lock_graph.nodes[0].version, "1.0.0+build.1");
+    }
+
+    #[tokio::test]
+    async fn transitive_exact_requirement_uses_the_same_semver_matching() {
+        let mut catalog = Catalog::default();
+        catalog.0.insert(
+            "app".into(),
+            vec![candidate("app", "1.0.0", &[("base", "=2.0.0")])],
+        );
+        catalog.0.insert(
+            "base".into(),
+            vec![candidate("base", "2.0.0+release", &[])],
+        );
+
+        let result = resolve_module_dependencies(&catalog, request(&[("app", "*")]))
+            .await
+            .expect("transitive exact requirement ignores build metadata");
+        assert_eq!(result.lock_graph.nodes.len(), 2);
         assert!(
-            version_requirement_range("*")
-                .unwrap()
-                .contains(&Version::new(99, 0, 0))
+            result
+                .lock_graph
+                .nodes
+                .iter()
+                .any(|node| node.slug == "base" && node.version == "2.0.0+release")
         );
     }
 
+    #[tokio::test]
+    async fn another_constraint_cannot_admit_a_version_outside_a_strict_requirement() {
+        let mut catalog = Catalog::default();
+        catalog.0.insert(
+            "app".into(),
+            vec![candidate("app", "1.0.0+build.1", &[])],
+        );
+
+        let error = resolve_module_dependencies(
+            &catalog,
+            request(&[("app", ">=1.0.0"), ("app", ">1.0.0")]),
+        )
+        .await
+        .expect_err("build metadata does not increase semantic version precedence");
+        assert_eq!(
+            error.conflict().map(|conflict| conflict.code.as_str()),
+            Some("DEPENDENCY_CONFLICT")
+        );
+    }
+
+    #[tokio::test]
+    async fn valid_requirement_at_maximum_version_does_not_overflow() {
+        let mut catalog = Catalog::default();
+        catalog.0.insert(
+            "app".into(),
+            vec![candidate("app", "18446744073709551615.0.0", &[])],
+        );
+
+        let result = resolve_module_dependencies(
+            &catalog,
+            request(&[("app", "^18446744073709551615")]),
+        )
+        .await
+        .expect("valid SemVer constraint needs no synthetic successor number");
+        assert_eq!(result.lock_graph.nodes[0].version, "18446744073709551615.0.0");
+    }
+
+    #[tokio::test]
+    async fn self_dependent_candidate_does_not_poison_valid_release() {
+        let mut catalog = Catalog::default();
+        catalog.0.insert(
+            "app".into(),
+            vec![
+                candidate("app", "2.0.0", &[("app", "*")]),
+                candidate("app", "1.0.0", &[]),
+            ],
+        );
+
+        let result = resolve_module_dependencies(&catalog, request(&[("app", "*")]))
+            .await
+            .expect("malformed candidate must not poison the valid release");
+        assert_eq!(result.lock_graph.nodes[0].version, "1.0.0");
+        assert!(result.conflicts.iter().any(|diagnostic| {
+            diagnostic.code == "INVALID_CANDIDATE" && diagnostic.involved_slugs == vec!["app"]
+        }));
+    }
+
     #[test]
-    fn semver_ranges_cover_caret_tilde_and_partial_versions() {
-        assert!(
-            version_requirement_range("^0.2.3")
-                .unwrap()
-                .contains(&Version::new(0, 2, 9))
-        );
-        assert!(
-            !version_requirement_range("^0.2.3")
-                .unwrap()
-                .contains(&Version::new(0, 3, 0))
-        );
-        assert!(
-            version_requirement_range("~1.2")
-                .unwrap()
-                .contains(&Version::new(1, 2, 99))
-        );
-        assert!(
-            !version_requirement_range("1")
-                .unwrap()
-                .contains(&Version::new(2, 0, 0))
-        );
-        // Bare `^0` admits the whole 0.x line; `^0.0` only 0.0.x.
-        assert!(
-            version_requirement_range("^0")
-                .unwrap()
-                .contains(&Version::new(0, 5, 0))
-        );
-        assert!(
-            !version_requirement_range("^0")
-                .unwrap()
-                .contains(&Version::new(1, 0, 0))
-        );
-        assert!(
-            version_requirement_range("^0.0")
-                .unwrap()
-                .contains(&Version::new(0, 0, 7))
-        );
-        assert!(
-            !version_requirement_range("^0.0")
-                .unwrap()
-                .contains(&Version::new(0, 1, 0))
-        );
-        assert!(
-            !version_requirement_range("^0.0.3")
-                .unwrap()
-                .contains(&Version::new(0, 0, 4))
-        );
+    fn empty_version_requirement_is_not_an_implicit_wildcard() {
+        let constraint = ModuleDependencyConstraint {
+            slug: "app".into(),
+            version_requirement: String::new(),
+        };
+        assert!(matches!(
+            validate_constraint(&constraint),
+            Err(ModuleResolutionError::UnsupportedRequirement(requirement)) if requirement.is_empty()
+        ));
+    }
+
+    #[test]
+    fn solver_ranges_match_canonical_semver_across_admitted_versions() {
+        let versions = [
+            "0.0.0",
+            "0.0.3",
+            "0.0.4",
+            "0.2.3",
+            "0.2.9",
+            "0.3.0",
+            "0.5.0",
+            "1.0.0",
+            "1.0.0+build.1",
+            "1.2.0",
+            "1.2.99",
+            "1.3.0",
+            "2.0.0",
+        ];
+        let candidates: BTreeMap<_, _> = versions
+            .iter()
+            .map(|version| {
+                (
+                    Version::parse(version).unwrap(),
+                    candidate("app", version, &[]),
+                )
+            })
+            .collect();
+        let releases = BTreeMap::from([("app".to_owned(), candidates)]);
+        for raw in [
+            "*",
+            "^0",
+            "^0.0",
+            "^0.0.3",
+            "^0.2.3",
+            "~1.2",
+            "1",
+            "=1.0.0",
+            ">1.0.0",
+            "<=1.0.0",
+            ">=1.0, <2",
+        ] {
+            let constraint = ModuleDependencyConstraint {
+                slug: "app".into(),
+                version_requirement: raw.into(),
+            };
+            let requirement = validate_constraint(&constraint).unwrap();
+            let ranges = constraints_for(&releases, &[constraint]).unwrap();
+            let (_, range) = ranges.into_iter().next().unwrap();
+            for version in versions {
+                let version = Version::parse(version).unwrap();
+                assert_eq!(
+                    range.contains(&version),
+                    requirement.matches(&version),
+                    "{raw} against {version}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn constraint_queue_is_deduplicated_and_bounded_before_growth() {
+        let mut queue = VecDeque::new();
+        let mut requested = BTreeSet::new();
+        for index in 0..MAX_RESOLUTION_CONSTRAINTS {
+            let constraint = ModuleDependencyConstraint {
+                slug: format!("module_{index}"),
+                version_requirement: "*".into(),
+            };
+            enqueue_constraint(&mut queue, &mut requested, &constraint).unwrap();
+            enqueue_constraint(&mut queue, &mut requested, &constraint).unwrap();
+        }
+        assert_eq!(queue.len(), MAX_RESOLUTION_CONSTRAINTS);
+        let overflow = ModuleDependencyConstraint {
+            slug: "overflow".into(),
+            version_requirement: "*".into(),
+        };
+        assert!(matches!(
+            enqueue_constraint(&mut queue, &mut requested, &overflow),
+            Err(ModuleResolutionError::SnapshotTooLarge(_))
+        ));
+        assert_eq!(queue.len(), MAX_RESOLUTION_CONSTRAINTS);
     }
 }
