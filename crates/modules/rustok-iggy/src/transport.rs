@@ -18,7 +18,8 @@ use rustok_core::Result;
 use rustok_core::events::{EventTransport, ReliabilityLevel};
 use rustok_events::{ContractEventEnvelope, EventEnvelope};
 use rustok_iggy_connector::{
-    ConnectorConfig, ConsumerGroupBoundary, ExternalConnector, IggyConnector, connect_broker,
+    ConnectorConfig, ConnectorError, ConsumerGroupBoundary, ExternalConnector, IggyConnector,
+    connect_broker,
 };
 #[cfg(feature = "iggy")]
 use tokio::sync::Mutex;
@@ -123,19 +124,18 @@ impl IggyDrainObserver {
             Ok(route)
         }
         .await;
-        match result {
-            Ok(route) => Ok(Self {
-                config,
-                connector,
-                route,
-            }),
-            Err(error) => {
-                if let Err(close_error) = connector.shutdown().await {
-                    tracing::error!(%close_error, "Failed to close rejected Iggy drain observer");
-                }
-                Err(error)
-            }
-        }
+        let route = settle_transport_admission(
+            result,
+            connector.shutdown(),
+            TRANSPORT_STARTUP_CLEANUP_GRACE,
+        )
+        .await
+        .map_err(TransportInitializationError::into_core)?;
+        Ok(Self {
+            config,
+            connector,
+            route,
+        })
     }
 
     pub fn route_fingerprint(&self) -> &str {
@@ -378,35 +378,106 @@ async fn verify_route_identity(
     Ok(())
 }
 
+/// Startup can fail after acquiring a connector or managed process. Keep
+/// the primary failure and compensating-close evidence separate so Events
+/// can fence the server from admitting another graph after incomplete cleanup.
+#[derive(Debug, thiserror::Error)]
+pub enum TransportInitializationError {
+    #[error(transparent)]
+    Open(#[from] rustok_core::Error),
+    #[error("{primary}; unpublished Iggy transport cleanup failed: {cleanup}")]
+    CleanupFailed {
+        #[source]
+        primary: rustok_core::Error,
+        cleanup: rustok_core::Error,
+    },
+    #[error("{primary}; unpublished Iggy transport cleanup timed out")]
+    CleanupTimedOut {
+        #[source]
+        primary: rustok_core::Error,
+    },
+}
+
+impl TransportInitializationError {
+    fn into_core(self) -> rustok_core::Error {
+        match self {
+            Self::Open(error) => error,
+            other => rustok_core::Error::External(other.to_string()),
+        }
+    }
+}
+
+impl From<ConnectorError> for TransportInitializationError {
+    fn from(error: ConnectorError) -> Self {
+        match error {
+            ConnectorError::ConnectCleanup { primary, cleanup } => Self::CleanupFailed {
+                primary: rustok_core::Error::External(primary.to_string()),
+                cleanup: rustok_core::Error::External(cleanup.to_string()),
+            },
+            error => Self::Open(rustok_core::Error::External(error.to_string())),
+        }
+    }
+}
+
+const TRANSPORT_STARTUP_CLEANUP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn settle_transport_admission<T>(
+    result: Result<T>,
+    close: impl std::future::Future<Output = std::result::Result<(), ConnectorError>>,
+    grace: std::time::Duration,
+) -> std::result::Result<T, TransportInitializationError> {
+    let primary = match result {
+        Ok(value) => return Ok(value),
+        Err(error) => error,
+    };
+    match tokio::time::timeout(grace, close).await {
+        Ok(Ok(())) => Err(TransportInitializationError::Open(primary)),
+        Ok(Err(cleanup)) => Err(TransportInitializationError::CleanupFailed {
+            primary,
+            cleanup: rustok_core::Error::External(cleanup.to_string()),
+        }),
+        Err(_) => Err(TransportInitializationError::CleanupTimedOut { primary }),
+    }
+}
+
 impl IggyTransport {
+    /// Compatibility API for consumers that need the traditional core error.
+    /// The combined diagnostic still retains primary and cleanup failures.
     pub async fn new(config: IggyConfig) -> Result<Self> {
+        Self::new_with_cleanup_evidence(config)
+            .await
+            .map_err(TransportInitializationError::into_core)
+    }
+
+    pub async fn new_with_cleanup_evidence(
+        config: IggyConfig,
+    ) -> std::result::Result<Self, TransportInitializationError> {
         config.validate().map_err(rustok_core::Error::External)?;
         let connector = connect_broker(&ConnectorConfig::from(&config))
             .await
             .map_err(|error| {
                 error!(error = %error, mode = %config.mode, "Failed to connect to Iggy");
-                rustok_core::Error::External(error.to_string())
+                TransportInitializationError::from(error)
             })?;
 
         let topology = TopologyManager::new();
-        if let Err(error) = topology.ensure_topology(&config, connector.as_ref()).await {
-            // Do not leave a connected client or managed broker behind on
-            // failed topology admission.
-            if let Err(shutdown_error) = connector.shutdown().await {
-                tracing::error!(error = %shutdown_error, "Failed to shut down Iggy after topology failure");
-            }
-            return Err(error);
+        let admission = async {
+            topology
+                .ensure_topology(&config, connector.as_ref())
+                .await?;
+            let identity = connector
+                .verify_topology_identity()
+                .await
+                .map_err(|error| rustok_core::Error::External(error.to_string()))?;
+            Ok(Self::route_from_identity(&config, &identity))
         }
-
-        let admitted_route = match connector.verify_topology_identity().await {
-            Ok(identity) => Self::route_from_identity(&config, &identity),
-            Err(error) => {
-                if let Err(shutdown_error) = connector.shutdown().await {
-                    tracing::error!(%shutdown_error, "Failed to shut down Iggy after identity admission failure");
-                }
-                return Err(rustok_core::Error::External(error.to_string()));
-            }
-        };
+        .await;
+        let admitted_route = settle_transport_admission(
+            admission,
+            connector.shutdown(),
+            TRANSPORT_STARTUP_CLEANUP_GRACE,
+        )
+        .await?;
         let serializer: Arc<dyn EventSerializer> = match config.serialization {
             crate::config::SerializationFormat::Json => Arc::new(JsonSerializer),
             crate::config::SerializationFormat::MessagePack => Arc::new(MessagePackSerializer),
@@ -731,6 +802,63 @@ impl std::fmt::Debug for IggyTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn transport_initialization_retains_primary_and_close_evidence() {
+        for mode in 0..3 {
+            let primary = rustok_core::Error::External("topology identity refused".into());
+            let result = settle_transport_admission::<()>(
+                Err(primary),
+                async {
+                    match mode {
+                        0 => Ok(()),
+                        1 => Err(ConnectorError::Connection("close refused".into())),
+                        _ => std::future::pending().await,
+                    }
+                },
+                if mode == 2 {
+                    std::time::Duration::ZERO
+                } else {
+                    std::time::Duration::from_secs(1)
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(result.to_string().contains("topology identity refused"));
+            match (mode, result) {
+                (0, TransportInitializationError::Open(_)) => {}
+                (1, TransportInitializationError::CleanupFailed { cleanup, .. }) => {
+                    assert!(cleanup.to_string().contains("close refused"));
+                }
+                (2, TransportInitializationError::CleanupTimedOut { .. }) => {}
+                (_, other) => panic!("startup cleanup evidence lost: {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn transport_initialization_does_not_close_admitted_connector() {
+        let result = settle_transport_admission(
+            Ok(42),
+            async { panic!("admitted connector must never be closed") },
+            std::time::Duration::ZERO,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, 42);
+    }
+
+    #[test]
+    fn bundled_connector_cleanup_error_stays_typed_at_transport_boundary() {
+        let error = TransportInitializationError::from(ConnectorError::ConnectCleanup {
+            primary: Box::new(ConnectorError::Connection("readiness refused".into())),
+            cleanup: Box::new(ConnectorError::Timeout("process exit unconfirmed".into())),
+        });
+        assert!(
+            matches!(error, TransportInitializationError::CleanupFailed { primary, cleanup }
+            if primary.to_string().contains("readiness refused") && cleanup.to_string().contains("exit unconfirmed"))
+        );
+    }
 
     #[test]
     fn reliability_level_is_streaming() {

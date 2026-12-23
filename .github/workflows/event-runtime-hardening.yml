@@ -24,6 +24,9 @@ on:
       - "crates/modules/rustok-events-module/src/connector_settings.rs"
       - "crates/modules/rustok-events-module/Cargo.toml"
       - "crates/modules/rustok-iggy-connector/src/settings_store.rs"
+      - "crates/modules/rustok-iggy-connector/src/lib.rs"
+      - "crates/modules/rustok-iggy/src/transport.rs"
+      - "crates/modules/rustok-iggy/src/lib.rs"
       - "crates/modules/rustok-iggy-connector/Cargo.toml"
       - "apps/server/src/services/iggy_connector_settings_service.rs"
       - "scripts/verify/verify-events-host-storage-boundary.mjs"
@@ -55,6 +58,9 @@ on:
       - "crates/modules/rustok-events-module/src/connector_settings.rs"
       - "crates/modules/rustok-events-module/Cargo.toml"
       - "crates/modules/rustok-iggy-connector/src/settings_store.rs"
+      - "crates/modules/rustok-iggy-connector/src/lib.rs"
+      - "crates/modules/rustok-iggy/src/transport.rs"
+      - "crates/modules/rustok-iggy/src/lib.rs"
       - "crates/modules/rustok-iggy-connector/Cargo.toml"
       - "apps/server/src/services/iggy_connector_settings_service.rs"
       - "scripts/verify/verify-events-host-storage-boundary.mjs"
@@ -133,12 +139,24 @@ jobs:
           grep -F 'test publisher::tests::registry_refuses_uninstalled_connector_before_database_access ... ok' "$RUNNER_TEMP/events-registry-selection.log"
           cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib uninstalled_profile_change_is_rejected_before_journal_or_database | tee "$RUNNER_TEMP/events-profile-selection.log"
           grep -F 'test profile_control::tests::uninstalled_profile_change_is_rejected_before_journal_or_database ... ok' "$RUNNER_TEMP/events-profile-selection.log"
+      - name: Verify native connector failed-start compensation
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-iggy-connector --features iggy --lib failed_connect_preserves_primary_and_compensation_error | tee "$RUNNER_TEMP/connector-cleanup.log"
+          grep -F 'test tests::failed_connect_preserves_primary_and_compensation_error ... ok' "$RUNNER_TEMP/connector-cleanup.log"
+          cargo test --locked -p rustok-iggy-connector --features iggy --lib bundled_readiness_failure_reaps_the_managed_child | tee "$RUNNER_TEMP/connector-reap.log"
+          grep -F 'test tests::bundled_readiness_failure_reaps_the_managed_child ... ok' "$RUNNER_TEMP/connector-reap.log"
+          cargo test --locked -p rustok-iggy --lib transport::tests:: | tee "$RUNNER_TEMP/transport-cleanup.log"
+          grep -F 'test transport::tests::transport_initialization_retains_primary_and_close_evidence ... ok' "$RUNNER_TEMP/transport-cleanup.log"
+          grep -F 'test transport::tests::transport_initialization_does_not_close_admitted_connector ... ok' "$RUNNER_TEMP/transport-cleanup.log"
+          grep -F 'test transport::tests::bundled_connector_cleanup_error_stays_typed_at_transport_boundary ... ok' "$RUNNER_TEMP/transport-cleanup.log"
       - name: Verify Events connector admission under concurrent stop
         shell: bash
         run: |
           cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib event_runtime::tests::iggy_transport_ | tee "$RUNNER_TEMP/events-open.log"
           grep -F 'test event_runtime::tests::iggy_transport_stop_after_open_preserves_cleanup_evidence ... ok' "$RUNNER_TEMP/events-open.log"
           grep -F 'test event_runtime::tests::iggy_transport_open_failure_is_not_masked_by_concurrent_stop ... ok' "$RUNNER_TEMP/events-open.log"
+          grep -F 'test event_runtime::tests::iggy_transport_initialization_cleanup_failure_survives_concurrent_stop ... ok' "$RUNNER_TEMP/events-open.log"
           cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib iggy_bootstrap | tee "$RUNNER_TEMP/events-bootstrap.log"
           grep -F 'test event_runtime::tests::stopped_iggy_bootstrap_does_not_attempt_connector_setup ... ok' "$RUNNER_TEMP/events-bootstrap.log"
           grep -F 'test event_runtime::tests::active_iggy_bootstrap_propagates_configuration_failure ... ok' "$RUNNER_TEMP/events-bootstrap.log"

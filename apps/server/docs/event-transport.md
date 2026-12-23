@@ -31,6 +31,11 @@ The host supplies database/deployment context, registered secret authority,
 and the active runtime; it retains the registration fence and ordered shutdown
 of the active connector. A stop before connection prevents setup, and a stop during setup or journal admission
 prevents the host from starting delivery listeners on that unpublished graph.
+A connection/topology/identity admission failure is not proof that its
+unpublished resource was released. The connector reports a failed native
+process cleanup separately from readiness failure; Events preserves that
+evidence through the host's terminal shutdown fence. Failed or timed-out
+compensation is never treated as a clean startup rejection.
 The active profile is read from that graph; persisted desired state does
 not replace it during bootstrap retries.
 Independent database writer selection uses the Events resolver, which checks

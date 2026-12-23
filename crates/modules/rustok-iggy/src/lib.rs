@@ -150,7 +150,9 @@ pub use position::{
 pub use rustok_iggy_connector::consumer_poison_publication_id;
 pub use serialization::{EventSerializer, JsonSerializer, MessagePackSerializer};
 pub use topology::TopologyManager;
-pub use transport::{IggyCutoverBoundary, IggyDrainObserver, IggyTransport};
+pub use transport::{
+    IggyCutoverBoundary, IggyDrainObserver, IggyTransport, TransportInitializationError,
+};
 
 /// Dedicated Iggy topic for immutable `module.build.queued` deliveries.
 pub const MODULE_BUILD_TOPIC: &str = "module-build";

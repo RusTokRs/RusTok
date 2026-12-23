@@ -1957,8 +1957,32 @@ where
 #[derive(Debug)]
 pub enum IggyTransportOpenError {
     Open(rustok_core::Error),
+    /// Admission itself acquired a resource and its compensation failed.
+    InitializationCleanupFailed {
+        primary: rustok_core::Error,
+        cleanup: rustok_core::Error,
+    },
+    InitializationCleanupTimedOut {
+        primary: rustok_core::Error,
+    },
     CleanupFailed(rustok_core::Error),
     CleanupTimedOut,
+}
+
+#[cfg(feature = "iggy-worker")]
+impl From<rustok_iggy::TransportInitializationError> for IggyTransportOpenError {
+    fn from(error: rustok_iggy::TransportInitializationError) -> Self {
+        use rustok_iggy::TransportInitializationError;
+        match error {
+            TransportInitializationError::Open(error) => Self::Open(error),
+            TransportInitializationError::CleanupFailed { primary, cleanup } => {
+                Self::InitializationCleanupFailed { primary, cleanup }
+            }
+            TransportInitializationError::CleanupTimedOut { primary } => {
+                Self::InitializationCleanupTimedOut { primary }
+            }
+        }
+    }
 }
 
 #[cfg(feature = "iggy-worker")]
@@ -1966,6 +1990,14 @@ impl std::fmt::Display for IggyTransportOpenError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Open(error) => write!(formatter, "Iggy transport open failed: {error}"),
+            Self::InitializationCleanupFailed { primary, cleanup } => write!(
+                formatter,
+                "Iggy transport open failed: {primary}; unpublished transport close failed: {cleanup}"
+            ),
+            Self::InitializationCleanupTimedOut { primary } => write!(
+                formatter,
+                "Iggy transport open failed: {primary}; unpublished transport close exceeded startup cleanup grace"
+            ),
             Self::CleanupFailed(error) => {
                 write!(
                     formatter,
@@ -1983,6 +2015,8 @@ impl std::error::Error for IggyTransportOpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Open(error) | Self::CleanupFailed(error) => Some(error),
+            Self::InitializationCleanupFailed { primary, .. }
+            | Self::InitializationCleanupTimedOut { primary } => Some(primary),
             Self::CleanupTimedOut => None,
         }
     }
@@ -2022,14 +2056,14 @@ async fn open_admitted_iggy_transport<T, Open, Close, OpenFuture, CloseFuture>(
 ) -> std::result::Result<Option<T>, IggyTransportOpenError>
 where
     Open: FnOnce() -> OpenFuture,
-    OpenFuture: std::future::Future<Output = rustok_core::Result<T>>,
+    OpenFuture: std::future::Future<Output = std::result::Result<T, IggyTransportOpenError>>,
     Close: FnOnce(T) -> CloseFuture,
     CloseFuture: std::future::Future<Output = rustok_core::Result<()>>,
 {
     if !rustok_runtime::may_admit_next_worker_operation(stop) {
         return Ok(None);
     }
-    let broker = open().await.map_err(IggyTransportOpenError::Open)?;
+    let broker = open().await?;
     if !rustok_runtime::may_admit_next_worker_operation(stop) {
         settle_unpublished_iggy_close(close(broker), grace).await?;
         return Ok(None);
@@ -2048,7 +2082,12 @@ pub async fn open_iggy_transport_with_cleanup_evidence(
     open_admitted_iggy_transport(
         stop,
         IGGY_STARTUP_CLEANUP_GRACE,
-        || async { IggyTransport::new(config).await.map(Arc::new) },
+        || async {
+            IggyTransport::new_with_cleanup_evidence(config)
+                .await
+                .map(Arc::new)
+                .map_err(IggyTransportOpenError::from)
+        },
         |broker| async move { close_iggy_transport(&broker).await },
     )
     .await
@@ -2080,11 +2119,17 @@ pub async fn shutdown_unpublished_iggy(transport: Option<&Arc<IggyTransport>>) {
         .await
     {
         Ok(()) => {}
-        Err(IggyTransportOpenError::CleanupFailed(_)) => tracing::warn!(
+        Err(
+            IggyTransportOpenError::CleanupFailed(_)
+            | IggyTransportOpenError::InitializationCleanupFailed { .. },
+        ) => tracing::warn!(
             failure_code = "event_runtime_unpublished_iggy_shutdown_failed",
             "Failed to shut down unpublished Iggy transport"
         ),
-        Err(IggyTransportOpenError::CleanupTimedOut) => tracing::warn!(
+        Err(
+            IggyTransportOpenError::CleanupTimedOut
+            | IggyTransportOpenError::InitializationCleanupTimedOut { .. },
+        ) => tracing::warn!(
             failure_code = "event_runtime_unpublished_iggy_shutdown_timeout",
             "Unpublished Iggy transport shutdown exceeded startup cleanup grace"
         ),
@@ -2439,6 +2484,46 @@ mod tests {
 
     #[cfg(feature = "iggy-worker")]
     #[tokio::test]
+    async fn iggy_transport_initialization_cleanup_failure_survives_concurrent_stop() {
+        use rustok_iggy::TransportInitializationError;
+        for timed_out in [false, true] {
+            let (signal, stop) = tokio::sync::watch::channel(false);
+            let primary = rustok_core::Error::External("topology refused".into());
+            let failure = if timed_out {
+                TransportInitializationError::CleanupTimedOut { primary }
+            } else {
+                TransportInitializationError::CleanupFailed {
+                    primary,
+                    cleanup: rustok_core::Error::External("close refused".into()),
+                }
+            };
+            let result = open_admitted_iggy_transport(
+                &stop,
+                std::time::Duration::from_secs(1),
+                || async {
+                    signal.send_replace(true);
+                    Err::<(), _>(IggyTransportOpenError::from(failure))
+                },
+                |_| async { panic!("failed initialization already attempted close") },
+            )
+            .await
+            .unwrap_err();
+            assert!(result.to_string().contains("topology refused"));
+            assert!(result.to_string().contains("close"));
+            match result {
+                IggyTransportOpenError::InitializationCleanupTimedOut { .. } if timed_out => {}
+                IggyTransportOpenError::InitializationCleanupFailed { cleanup, .. }
+                    if !timed_out =>
+                {
+                    assert!(cleanup.to_string().contains("close refused"));
+                }
+                other => panic!("initialization evidence lost: {other:?}"),
+            }
+        }
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
     async fn iggy_transport_open_failure_is_not_masked_by_concurrent_stop() {
         let (signal, stop) = tokio::sync::watch::channel(false);
         let result = open_admitted_iggy_transport(
@@ -2446,7 +2531,9 @@ mod tests {
             std::time::Duration::ZERO,
             || async {
                 signal.send_replace(true);
-                Err::<(), _>(rustok_core::Error::External("open refused".into()))
+                Err::<(), _>(IggyTransportOpenError::Open(rustok_core::Error::External(
+                    "open refused".into(),
+                )))
             },
             |_| async { panic!("an unsuccessful open has no registered connector to close") },
         )

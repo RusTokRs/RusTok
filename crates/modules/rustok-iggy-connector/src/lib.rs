@@ -956,6 +956,15 @@ pub enum ConnectorError {
     #[error("connection error: {0}")]
     Connection(String),
 
+    /// Connector creation failed after acquiring a managed resource, and
+    /// compensating shutdown did not prove that resource was released.
+    #[error("connection admission failed: {primary}; connector cleanup incomplete: {cleanup}")]
+    ConnectCleanup {
+        #[source]
+        primary: Box<ConnectorError>,
+        cleanup: Box<ConnectorError>,
+    },
+
     #[error("not connected")]
     NotConnected,
 
@@ -987,6 +996,20 @@ pub enum ConnectorError {
     #[error("iggy SDK error: {0}")]
     #[cfg(not(feature = "iggy"))]
     Iggy(String),
+}
+
+#[cfg(any(test, all(feature = "iggy", not(target_os = "windows"))))]
+async fn compensate_failed_connect(
+    primary: ConnectorError,
+    close: impl std::future::Future<Output = Result<(), ConnectorError>>,
+) -> ConnectorError {
+    match close.await {
+        Ok(()) => primary,
+        Err(cleanup) => ConnectorError::ConnectCleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        },
+    }
 }
 
 impl From<std::io::Error> for ConnectorError {
@@ -2459,17 +2482,24 @@ impl BundledConnector {
                 "failed to wait for bundled Iggy process: {error}"
             ))),
             Err(_) => {
-                child.kill().await.map_err(|error| {
+                // Child::kill().await itself waits for exit and may not
+                // complete within the configured deadline. Make the fallback
+                // wait explicitly bounded; kill_on_drop remains the final
+                // best-effort safeguard if the process cannot be reaped.
+                child.start_kill().map_err(|error| {
                     ConnectorError::Timeout(format!(
                         "bundled Iggy process did not stop and could not be terminated: {error}"
                     ))
                 })?;
-                if let Err(error) = child.wait().await {
-                    tracing::warn!(?pid, %error, "Failed waiting for bundled Iggy child process after kill");
-                }
-                Err(ConnectorError::Timeout(
-                    "bundled Iggy process did not stop within the configured timeout".to_string(),
-                ))
+                let message = match timeout(Duration::from_secs(1), child.wait()).await {
+                    Ok(Ok(_)) => "bundled Iggy process did not stop within the configured timeout"
+                        .to_string(),
+                    Ok(Err(error)) => {
+                        format!("bundled Iggy process could not be reaped after kill: {error}")
+                    }
+                    Err(_) => "bundled Iggy process exit was not confirmed after kill".to_string(),
+                };
+                Err(ConnectorError::Timeout(message))
             }
         }
     }
@@ -2556,15 +2586,21 @@ impl IggyConnector for BundledConnector {
             *self.child.lock().await = Some(child);
             *self.config.write().await = Some(config.bundled.clone());
 
-            if let Err(error) = self.wait_until_ready(config, &address).await {
-                if let Err(stop_error) = self.stop_child(config.bundled.shutdown_timeout_ms).await {
-                    tracing::warn!(
-                        %stop_error,
-                        "Failed to stop bundled Iggy child process after readiness failure"
-                    );
-                }
-                *self.config.write().await = None;
-                return Err(error);
+            let readiness = timeout(
+                Duration::from_millis(config.bundled.startup_timeout_ms),
+                self.wait_until_ready(config, &address),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                Err(ConnectorError::Timeout(format!(
+                    "bundled Iggy readiness exceeded {} ms",
+                    config.bundled.startup_timeout_ms,
+                )))
+            });
+            if let Err(error) = readiness {
+                // Shutdown both the SDK client and tracked child. Return
+                // incomplete cleanup as typed evidence, not a log only.
+                return Err(compensate_failed_connect(error, self.shutdown()).await);
             }
 
             tracing::info!(
@@ -2765,6 +2801,74 @@ pub fn tenant_partition_index(key: &str, partitions: u32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn failed_connect_preserves_primary_and_compensation_error() {
+        for failed in [false, true] {
+            let error = compensate_failed_connect(
+                ConnectorError::Connection("readiness refused".into()),
+                async {
+                    if failed {
+                        Err(ConnectorError::Timeout("process exit unconfirmed".into()))
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
+            .await;
+            match error {
+                ConnectorError::ConnectCleanup { primary, cleanup } if failed => {
+                    assert!(primary.to_string().contains("readiness refused"));
+                    assert!(cleanup.to_string().contains("exit unconfirmed"));
+                }
+                ConnectorError::Connection(message) if !failed => {
+                    assert!(message.contains("readiness refused"))
+                }
+                other => panic!("unexpected connect failure: {other:?}"),
+            }
+        }
+    }
+
+    #[cfg(all(feature = "iggy", unix))]
+    #[tokio::test]
+    async fn bundled_readiness_failure_reaps_the_managed_child() {
+        // A deterministic native executable that exits immediately, without
+        // requiring a broker or credentials on the CI host.
+        let dir =
+            std::env::temp_dir().join(format!("rustok-iggy-startup-{}", uuid::Uuid::new_v4()));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Keep the port reserved so the probe cannot reach another process.
+        let mut config = ConnectorConfig::default();
+        config.mode = ConnectorMode::Bundled;
+        config.bundled.executable = "/bin/sh".into();
+        config.bundled.arguments = vec![
+            "-c".into(),
+            "printf started > process-started; exit 1".into(),
+        ];
+        config.bundled.data_dir = dir.to_string_lossy().into_owned();
+        config.bundled.tcp_port = port;
+        config.bundled.startup_timeout_ms = 1000;
+        config.bundled.shutdown_timeout_ms = 1000;
+        config.external.addresses = vec![format!("127.0.0.1:{port}")];
+        config.external.username = "test".into();
+        config.external.password = "test".into();
+        config.external.tls_enabled = false;
+        config.external.protocol = "tcp".into();
+        let connector = BundledConnector::new();
+        let error = connector.connect(&config).await.unwrap_err();
+        assert!(!matches!(error, ConnectorError::ConnectCleanup { .. }));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("process-started")).unwrap(),
+            "started"
+        );
+        assert!(connector.child.lock().await.is_none());
+        assert!(connector.config.read().await.is_none());
+        assert!(!connector.is_connected());
+        connector.shutdown().await.unwrap();
+        drop(listener);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn connector_config_debug_redacts_bundled_and_external_credentials() {
