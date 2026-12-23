@@ -1408,11 +1408,51 @@ fn ForumThreadPanel(
     });
 
     view! {
-        <div class=if full_topic { "grid gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "relative flex gap-3 xl:sticky xl:top-6 xl:self-start" }>
-            <aside node_ref=posts_root class=if full_topic {
-                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-6 lg:col-start-1 lg:row-start-1"
+        <div class=if full_topic { "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "grid min-w-0 content-start gap-3 xl:self-start" }>
+        {move || {
+            let page = replies.get();
+            let loaded = u64::try_from(page.items.len()).unwrap_or(u64::MAX).saturating_add(1);
+            let has_more = page.has_more();
+            let total = if has_more {
+                replies_total.saturating_add(1).max(loaded.saturating_add(1))
             } else {
-                "min-w-0 flex-1 space-y-4 rounded-[1.75rem] border border-border bg-card p-6 overflow-hidden"
+                loaded
+            };
+            let mut items = vec![TocItem::new("forum-thread-top", outline_title.clone(), 2)];
+            if !page.items.is_empty() {
+                items.push(TocItem::new(FORUM_THREAD_REPLIES_ANCHOR, outline_replies.clone(), 2));
+                items.extend(page.items.iter().enumerate().map(|(index, reply)| {
+                    let number = index + 2;
+                    let accepted = solution_override.with(|current| match current {
+                        Some(solution) => solution.as_deref() == Some(reply.id.as_str()),
+                        None => reply.is_solution,
+                    });
+                    let label = if accepted {
+                        format!("#{number} · {outline_accepted_answer}")
+                    } else {
+                        format!("#{number}")
+                    };
+                    TocItem::new(thread_reply_anchor(&reply.id), label, 3)
+                }));
+            }
+            view! {
+                <div class:hidden=move || !full_topic && total <= 1 && numbered_jump.get().is_none()
+                    class=if full_topic {
+                    "row-start-1 min-w-0 self-start space-y-3 lg:sticky lg:top-20 lg:col-start-2"
+                } else {
+                    "min-w-0 self-start"
+                }>
+                    {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
+                    <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump compact=true
+                        on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
+                        on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />
+                </div>
+            }
+        }}
+            <aside node_ref=posts_root class=if full_topic {
+                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6 lg:col-start-1 lg:row-start-1"
+            } else {
+                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 overflow-hidden"
             }>
                 <div class="scroll-mt-24 space-y-3" id="forum-thread-top" node_ref=thread_start data-thread-post-number="1" tabindex="-1">
                 <div class="flex flex-wrap items-center gap-2">
@@ -1440,18 +1480,18 @@ fn ForumThreadPanel(
                     {if full_topic {
                         view! {
                             <h1 data-forum-target-localized="" lang=content_lang.clone() dir="auto"
-                                class="text-2xl font-semibold text-card-foreground">{topic.title}</h1>
+                                class="text-2xl font-semibold text-card-foreground [overflow-wrap:anywhere]">{topic.title}</h1>
                         }.into_any()
                     } else {
                         view! {
                             <h3 data-forum-target-localized="" lang=content_lang.clone() dir="auto"
-                                class="text-2xl font-semibold text-card-foreground">{topic.title}</h3>
+                                class="text-2xl font-semibold text-card-foreground [overflow-wrap:anywhere]">{topic.title}</h3>
                         }.into_any()
                     }}
                     <p
                         data-forum-route-identifier=""
                         dir="ltr"
-                        class="mt-2 text-sm text-muted-foreground"
+                        class="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]"
                     >{slug_label}</p>
                 </div>
                 {move || cover_url.get().map(|url| view! {
@@ -1564,7 +1604,7 @@ fn ForumThreadPanel(
                     </div>
                 }
             })}
-            <div data-forum-thread-replies="" class="rounded-[1.35rem] border border-border bg-background p-4">
+            <div data-forum-thread-replies="" class="rounded-[1.35rem] border border-border bg-background p-3 sm:p-4">
                 <div class="flex items-center justify-between gap-3">
                     <h2 id=FORUM_THREAD_REPLIES_ANCHOR tabindex="-1" class="scroll-mt-24 text-sm font-semibold text-foreground">{replies_title}</h2>
                     <span class="text-xs text-muted-foreground">{replies_total_label}</span>
@@ -1695,53 +1735,17 @@ fn ForumThreadPanel(
                         </Button>
                     })
                 }}
-                {full_topic.then(|| view! {
-                    <a href="#forum-thread-top" class="inline-flex text-xs text-muted-foreground hover:underline lg:hidden">
+                {(full_topic || replies_total > 0).then(|| view! {
+                    <a href="#forum-thread-top" class=if full_topic {
+                        "inline-flex text-xs text-muted-foreground hover:underline lg:hidden"
+                    } else {
+                        "inline-flex text-xs text-muted-foreground hover:underline"
+                    }>
                         {to_top_label}
                     </a>
                 })}
             </div>
         </aside>
-
-        {move || {
-            let page = replies.get();
-            let loaded = u64::try_from(page.items.len()).unwrap_or(u64::MAX).saturating_add(1);
-            let has_more = page.has_more();
-            let total = if has_more {
-                replies_total.saturating_add(1).max(loaded.saturating_add(1))
-            } else {
-                loaded
-            };
-            let mut items = vec![TocItem::new("forum-thread-top", outline_title.clone(), 2)];
-            if !page.items.is_empty() {
-                items.push(TocItem::new(FORUM_THREAD_REPLIES_ANCHOR, outline_replies.clone(), 2));
-                items.extend(page.items.iter().enumerate().map(|(index, reply)| {
-                    let number = index + 2;
-                    let accepted = solution_override.with(|current| match current {
-                        Some(solution) => solution.as_deref() == Some(reply.id.as_str()),
-                        None => reply.is_solution,
-                    });
-                    let label = if accepted {
-                        format!("#{number} · {outline_accepted_answer}")
-                    } else {
-                        format!("#{number}")
-                    };
-                    TocItem::new(thread_reply_anchor(&reply.id), label, 3)
-                }));
-            }
-            view! {
-                <div class=if full_topic {
-                    "row-start-1 min-w-0 self-start space-y-3 lg:sticky lg:top-20 lg:col-start-2"
-                } else {
-                    "self-start space-y-3 lg:sticky lg:top-20"
-                }>
-                    {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
-                    <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump compact=full_topic
-                        on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
-                        on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />
-                </div>
-            }
-        }}
     </div>
     }.into_any()
 }

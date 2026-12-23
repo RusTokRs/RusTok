@@ -7,21 +7,35 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{BinOp, Block, Expr, ExprMethodCall, Ident, Stmt};
 
-// Direct encoded length consumers only: no inference through a named Vec,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Encoding {
+    Vec,
+    String,
+}
+
+fn encoding(expression: &Expr) -> Option<Encoding> {
+    if single_argument_call(expression, &["serde_json::to_vec"]) {
+        Some(Encoding::Vec)
+    } else if single_argument_call(expression, &["serde_json::to_string"]) {
+        Some(Encoding::String)
+    } else {
+        None
+    }
+}
+
+// Direct encoded length consumers only: no inference through a named buffer,
 // arbitrary adapters, side-effectful closures or serialization aliases.
-pub(super) fn direct_length(call: &ExprMethodCall) -> Option<usize> {
+pub(super) fn direct_length(call: &ExprMethodCall) -> Option<(usize, Encoding)> {
     if !call.attrs.is_empty() || call.turbofish.is_some() {
         return None;
     }
-    let serializer = if call.method == "len" && call.args.is_empty() {
-        propagated_serializer(&call.receiver)?
+    let (serializer, kind) = if call.method == "len" && call.args.is_empty() {
+        propagated_encoding(&call.receiver)?
     } else if (call.method == "map" && call.args.len() == 1)
         || (call.method == "map_or" && call.args.len() == 2)
     {
         let receiver = strip_parens(&call.receiver);
-        if !single_argument_call(receiver, &["serde_json::to_vec"]) {
-            return None;
-        }
+        let kind = encoding(receiver)?;
         let Expr::Closure(closure) = strip_parens(call.args.last()?) else {
             return None;
         };
@@ -40,15 +54,20 @@ pub(super) fn direct_length(call: &ExprMethodCall) -> Option<usize> {
         {
             return None;
         }
-        receiver
+        (receiver, kind)
     } else {
         return None;
     };
-    single_argument_call(serializer, &["serde_json::to_vec"])
-        .then_some(serializer.span().start().line)
+    Some((serializer.span().start().line, kind))
 }
 
+// Keep the digest matcher restricted to its previously verified to_vec input.
 pub(super) fn propagated_serializer(expression: &Expr) -> Option<&Expr> {
+    let (serializer, kind) = propagated_encoding(expression)?;
+    (kind == Encoding::Vec).then_some(serializer)
+}
+
+fn propagated_encoding(expression: &Expr) -> Option<(&Expr, Encoding)> {
     let Expr::Try(propagated) = strip_parens(expression) else {
         return None;
     };
@@ -66,7 +85,7 @@ pub(super) fn propagated_serializer(expression: &Expr) -> Option<&Expr> {
         }
         expression => expression,
     };
-    single_argument_call(serializer, &["serde_json::to_vec"]).then_some(serializer)
+    Some((serializer, encoding(serializer)?))
 }
 
 fn is_length(call: &ExprMethodCall, binding: &Ident) -> bool {
@@ -92,7 +111,7 @@ fn upper_size_check(expression: &Expr, binding: &Ident) -> bool {
 /// Require a known serializer, an adjacent rejecting length guard and a
 /// bounded, complete review of the remaining lexical block. An unknown use
 /// of the buffer must not become evidence that its bytes are unnecessary.
-pub(super) fn guarded_length(block: &Block, index: usize) -> Option<usize> {
+pub(super) fn guarded_length(block: &Block, index: usize) -> Option<(usize, Encoding)> {
     let Stmt::Local(local) = block.stmts.get(index)? else {
         return None;
     };
@@ -104,7 +123,7 @@ pub(super) fn guarded_length(block: &Block, index: usize) -> Option<usize> {
     if init.diverge.is_some() {
         return None;
     }
-    let serializer = propagated_serializer(&init.expr)?;
+    let (serializer, kind) = propagated_encoding(&init.expr)?;
     let suffix = block.stmts.get(index + 1..)?;
     let [Stmt::Expr(Expr::If(guard), _), ..] = suffix else {
         return None;
@@ -143,7 +162,8 @@ pub(super) fn guarded_length(block: &Block, index: usize) -> Option<usize> {
             return None;
         }
     }
-    uses.length.then_some(serializer.span().start().line)
+    uses.length
+        .then_some((serializer.span().start().line, kind))
 }
 
 struct LengthUses<'a> {

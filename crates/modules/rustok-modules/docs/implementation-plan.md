@@ -1401,7 +1401,13 @@ without a second activation; loss of the retained predecessor's health
 settles the staged candidate. Claim/report/heartbeat settlement rechecks
 lease expiry. Production
 release-authorizer composition, physical process quiescence, restart and
-sustained Recovery activation remain open.
+sustained Recovery activation remain open. The native drain/launch owner
+now revalidates independent authority and deadlines before decision commit,
+checks the exact trace and correlation on authorization/stop replay, and
+does not redeliver expired or deadline-less stop authority. Dispatch and
+boot settlement check live deadlines after storage. Late authenticated
+exit remains recordable; neither the owner record nor the boot PID proves
+physical process quiescence or application readiness.
 Platform composition now uses the same platform-scoped context. Its receipt is
 isolated in the shared ledger's explicit `platform` namespace, keeps the full
 context in the request fingerprint, and rejects a tenant-scoped command before

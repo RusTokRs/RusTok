@@ -542,6 +542,22 @@ function TopicDetailContent({
 
         {/* Main Thread Content & Timeline Scroller */}
         <div className={`relative grid gap-6 ${showTimeline ? "lg:grid-cols-[minmax(0,1fr)_15rem]" : ""}`}>
+          {showTimeline && (
+            <div className="row-start-1 min-w-0 lg:col-start-2">
+              <div className="space-y-3 lg:sticky lg:top-20">
+                <TableOfContents items={outline} activeItemId={forumThreadActiveAnchor(visibleReplies, navigation.currentPost)} sticky={false} title={forum('threadContents')} className="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]" />
+                <TimelineScroller
+                  currentPost={navigation.currentPost}
+                  totalPosts={threadPostTotal(replies.length, repliesTotal, Boolean(repliesCursor))}
+                  pendingPost={navigation.pendingPost}
+                  postUnavailable={navigation.postUnavailable}
+                  onJumpToPost={navigation.jumpToPost}
+                  isNavigating={navigation.isNavigating || loadingReplies}
+                  compact
+                />
+              </div>
+            </div>
+          )}
           <div className="min-w-0 space-y-6 lg:col-start-1 lg:row-start-1">
             {/* Topic Title and Status Pillbox */}
             <div id={THREAD_START} tabIndex={-1} className="scroll-mt-24 space-y-3">
@@ -783,23 +799,6 @@ function TopicDetailContent({
               </p>
             )}
           </div>
-
-          {showTimeline && (
-            <div className="row-start-1 min-w-0 lg:col-start-2">
-              <div className="space-y-3 lg:sticky lg:top-20">
-                <TableOfContents items={outline} activeItemId={forumThreadActiveAnchor(visibleReplies, navigation.currentPost)} sticky={false} title={forum('threadContents')} className="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]" />
-                <TimelineScroller
-                  currentPost={navigation.currentPost}
-                  totalPosts={threadPostTotal(replies.length, repliesTotal, Boolean(repliesCursor))}
-                  pendingPost={navigation.pendingPost}
-                  postUnavailable={navigation.postUnavailable}
-                  onJumpToPost={navigation.jumpToPost}
-                  isNavigating={navigation.isNavigating || loadingReplies}
-                  compact
-                />
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Global Floating Composer Drawer and Tooltip */}

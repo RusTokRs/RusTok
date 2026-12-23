@@ -368,6 +368,8 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
 
     /// Authenticate the operator and validate independently persisted
     /// maintenance evidence for the exact plan digest on this transaction.
+    /// Called before owner locks and again before commit; the recheck must
+    /// not acquire new authority locks or invoke unbounded external I/O.
     /// Byte preparation, a deployment principal, or a caller's assertion
     /// is not maintenance authorization. Acquire host authority locks here,
     /// before the owner takes the security epoch and rollout locks.
@@ -506,16 +508,6 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native activation requires separate operator approval".into(),
-        ))
-    }
-
-    /// Disabled until an explicitly trusted supervisor is composed.
-    async fn authorize_native_predecessor_drain(
-        &self,
-        _command: &ModuleStaticNativePredecessorDrainCommand,
-    ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
-            "native predecessor drain recording requires a trusted supervisor".into(),
         ))
     }
 
@@ -5457,6 +5449,23 @@ mod tests {
                     ));
                     intent.expires_at = Utc::now() + chrono::Duration::seconds(3);
                 }
+                if backend == super::SupportedBackend::Sqlite && scenario == "approved" {
+                    db.execute_unprepared("CREATE TRIGGER fixture_revoke_drain_authority AFTER INSERT ON module_static_native_drain_authorizations BEGIN DELETE FROM fixture_maintenance_approvals WHERE plan = NEW.plan_digest; END").await.unwrap();
+                    assert!(matches!(
+                        gate.authorize_native_drain(intent.clone()).await,
+                        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+                    ));
+                    assert!(
+                        service
+                            .claim_native_drain(dispatch.clone())
+                            .await
+                            .unwrap()
+                            .is_none()
+                    );
+                    db.execute_unprepared("DROP TRIGGER fixture_revoke_drain_authority")
+                        .await
+                        .unwrap();
+                }
                 gate.authorize_native_drain(intent.clone()).await.unwrap();
                 gate.authorize_native_drain(intent.clone()).await.unwrap();
                 assert!(
@@ -5588,6 +5597,20 @@ mod tests {
                 );
                 drain.context.actor_id = dispatch.actor_id;
                 drain.context.idempotency_key = dispatch.dispatch_key;
+                let mut wrong_context = drain.clone();
+                wrong_context.context.correlation_id = Uuid::new_v4();
+                assert!(matches!(
+                    service
+                        .record_attested_native_predecessor_drain(wrong_context.clone())
+                        .await,
+                    Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+                ));
+                let mut wrong_intent_context = intent.clone();
+                wrong_intent_context.context.trace_id = "different-drain-trace".into();
+                assert!(matches!(
+                    gate.authorize_native_drain(wrong_intent_context).await,
+                    Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+                ));
                 let mut changed = intent.clone();
                 changed.context.idempotency_key = Uuid::new_v4();
                 assert!(matches!(
@@ -5686,6 +5709,12 @@ mod tests {
                     .record_attested_native_predecessor_drain(drain.clone())
                     .await
                     .unwrap();
+                assert!(matches!(
+                    service
+                        .record_attested_native_predecessor_drain(wrong_context)
+                        .await,
+                    Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+                ));
                 assert_eq!(
                     service
                         .record_attested_native_predecessor_drain(drain)
@@ -5863,10 +5892,33 @@ mod tests {
             .await,
             Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
         ));
+        if backend == super::SupportedBackend::Sqlite && scenario == "approved" {
+            db.execute_unprepared("CREATE TRIGGER fixture_revoke_launch_authority AFTER INSERT ON module_static_native_launch_authorizations BEGIN DELETE FROM fixture_launch_approvals WHERE plan = NEW.launch_plan_digest; END").await.unwrap();
+            assert!(matches!(
+                gate.authorize_native_launch(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+            ));
+            assert!(
+                executor
+                    .claim_native_launch(dispatch.clone())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            db.execute_unprepared("DROP TRIGGER fixture_revoke_launch_authority")
+                .await
+                .unwrap();
+        }
         assert_eq!(
             gate.authorize_native_launch(command.clone()).await.unwrap(),
             launch
         );
+        let mut wrong_launch_context = command.clone();
+        wrong_launch_context.context.correlation_id = Uuid::new_v4();
+        assert!(matches!(
+            gate.authorize_native_launch(wrong_launch_context).await,
+            Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+        ));
         assert_eq!(
             gate.verify_native_launch_decision(
                 rollout_id,

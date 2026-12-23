@@ -920,13 +920,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.check_logic_block(block);
         for (index, statement) in block.stmts.iter().enumerate() {
-            if let Some(line) = json_size::guarded_length(block, index) {
+            if let Some((line, encoding)) = json_size::guarded_length(block, index) {
                 self.add(
                     line,
                     RUST_INTERMEDIATE_COLLECT,
                     "JSON Buffer Retained Only for a Size Guard",
                     Severity::Medium,
-                    "A named serde_json::to_vec buffer is checked by an adjacent returning size guard, and its bounded visible remaining scope uses it only through len(). The encoded bytes themselves are not consumed.",
+                    match encoding {
+                        json_size::Encoding::Vec => "A named serde_json::to_vec buffer is checked by an adjacent returning size guard, and its bounded visible remaining scope uses it only through len(). The encoded bytes themselves are not consumed.",
+                        json_size::Encoding::String => "A named serde_json::to_string buffer is checked by an adjacent returning size guard, and its bounded visible remaining scope uses it only through len(). The encoded text itself is not consumed.",
+                    },
                     "Review counting or limit-aware serialization through a writer instead of materializing the full document. Preserve serialization errors, the exact byte rule, and other validation behavior.",
                 );
             }
@@ -1387,13 +1390,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         self.check_logic_method(item);
         let method = item.method.to_string();
-        if let Some(line) = json_size::direct_length(item) {
+        if let Some((line, encoding)) = json_size::direct_length(item) {
             self.add(
                 line,
                 RUST_INTERMEDIATE_COLLECT,
                 "JSON Buffer Materialized Only to Count Encoded Bytes",
                 Severity::Medium,
-                "A qualified serde_json::to_vec result is consumed only to obtain its byte length. This allocates the entire encoded document even though the bytes themselves are not used.",
+                match encoding {
+                    json_size::Encoding::Vec => "A qualified serde_json::to_vec result is consumed only to obtain its byte length. This allocates the entire encoded document even though the bytes themselves are not used.",
+                    json_size::Encoding::String => "A qualified serde_json::to_string result is consumed only to obtain its byte length. This allocates the entire encoded text even though its contents are not used.",
+                },
                 "Review using serde_json::to_writer with a checked counting writer, or an explicitly bounded writer when only a size ceiling matters. Preserve encoding, serialization errors and the caller's size or fallback contract.",
             );
         }
@@ -1529,14 +1535,17 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if matches!(method.as_str(), "sort_by_key" | "sort_unstable_by_key")
             && item.args.len() == 1
             && item.turbofish.is_none()
-            && item.args.first().is_some_and(string_sort_key)
+            && let Some(conversion) = item.args.first().and_then(string_sort_key)
         {
             self.add(
                 item.span().start().line,
                 RUST_ALLOCATING_SORT_KEY,
                 "String Conversion Repeated by Sort Key",
                 Severity::Medium,
-                "A sorting key closure directly converts its item to a String. Ordinary sort_by_key may evaluate the key repeatedly during sorting.",
+                match conversion {
+                    SortKeyConversion::Item => "A sorting key closure directly converts its item to a String. Ordinary sort_by_key may evaluate the key repeatedly during sorting.",
+                    SortKeyConversion::FieldOrTuple => "A sorting key closure constructs an owned String from an item field or a flat tuple component. Ordinary sorting may evaluate that conversion many times per item.",
+                },
                 "Review whether an equivalent borrowed key or cached/precomputed key is suitable. Preserve ordering, side effects, stability and memory requirements; do not substitute a stable sort for an unstable sort blindly.",
             );
         }
@@ -4828,19 +4837,76 @@ fn cloned_into_iter(expression: &Expr) -> bool {
                     && clone.attrs.is_empty()))
 }
 
-fn string_sort_key(expression: &Expr) -> bool {
+#[derive(Clone, Copy)]
+enum SortKeyConversion {
+    Item,
+    FieldOrTuple,
+}
+
+fn string_sort_key(expression: &Expr) -> Option<SortKeyConversion> {
     let Expr::Closure(closure) = strip_parens(expression) else {
-        return false;
+        return None;
     };
     if closure.inputs.len() != 1 || closure.asyncness.is_some() || !closure.attrs.is_empty() {
-        return false;
+        return None;
     }
-    let Some(binding) = closure.inputs.first().and_then(plain_binding) else {
-        return false;
+    let binding = closure.inputs.first().and_then(plain_binding)?;
+    // A single expression block preserves the exact key expression.
+    let body = match strip_parens(&closure.body) {
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+            let [syn::Stmt::Expr(tail, None)] = block.block.stmts.as_slice() else {
+                return None;
+            };
+            strip_parens(tail)
+        }
+        body => body,
     };
-    matches!(strip_parens(&closure.body), Expr::MethodCall(call)
-        if call.method == "to_string" && call.args.is_empty() && call.turbofish.is_none()
-            && call.attrs.is_empty() && local_path_name(&call.receiver) == Some(binding))
+    if let Some(conversion) = string_key_component(body, binding) {
+        return Some(conversion);
+    }
+    let Expr::Tuple(tuple) = body else {
+        return None;
+    };
+    // Flat tuple keys only, with a fixed bound on inspection. No guesses
+    // about clone cost or arbitrary computed receivers or nested adapters.
+    (tuple.attrs.is_empty()
+        && tuple.elems.len() <= 8
+        && tuple
+            .elems
+            .iter()
+            .any(|part| string_key_component(part, binding).is_some()))
+    .then_some(SortKeyConversion::FieldOrTuple)
+}
+
+fn string_key_component(expression: &Expr, binding: &syn::Ident) -> Option<SortKeyConversion> {
+    let Expr::MethodCall(call) = strip_parens(expression) else {
+        return None;
+    };
+    if call.method != "to_string"
+        || !call.args.is_empty()
+        || call.turbofish.is_some()
+        || !call.attrs.is_empty()
+    {
+        return None;
+    }
+    if local_path_name(&call.receiver) == Some(binding) {
+        return Some(SortKeyConversion::Item);
+    }
+    let receiver = match strip_parens(&call.receiver) {
+        Expr::MethodCall(accessor)
+            if accessor.method == "as_str"
+                && accessor.args.is_empty()
+                && accessor.turbofish.is_none()
+                && accessor.attrs.is_empty() =>
+        {
+            strip_parens(&accessor.receiver)
+        }
+        receiver => receiver,
+    };
+    matches!(receiver, Expr::Field(field)
+        if field.attrs.is_empty() && matches!(&field.member, Member::Named(_))
+            && local_path_name(&field.base) == Some(binding))
+    .then_some(SortKeyConversion::FieldOrTuple)
 }
 
 fn linear_dedup_loop(loop_: &ExprForLoop) -> Option<usize> {

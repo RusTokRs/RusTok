@@ -2632,6 +2632,85 @@ mod tests {
 }
 
 #[test]
+fn json_string_size_review_preserves_retained_bytes() {
+    let source = r#"
+fn direct(value: &Value) -> Result<usize, Error> {
+    Ok(serde_json::to_string(value).map_err(convert)?.len()) // report
+}
+fn mapped(value: &Value) -> Result<usize, Error> {
+    serde_json::to_string(value).map(|text| text.len()).map_err(convert) // report
+}
+fn guarded(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_string(value)?; // report
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    Ok(())
+}
+fn retained(value: &Value) -> Result<String, Error> {
+    let encoded = serde_json::to_string(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    Ok(encoded)
+}
+fn transmitted(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_string(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    send(&encoded)?;
+    Ok(())
+}
+fn chars(value: &Value) -> Result<usize, Error> {
+    Ok(serde_json::to_string(value)?.chars().count())
+}
+fn other(value: &Value) -> Result<usize, Error> {
+    Ok(custom::to_string(value)?.len())
+}
+fn digest(value: &Value) -> Result<Digest, Error> {
+    Ok(sha2::Sha256::digest(serde_json::to_string(value)?))
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/string_size.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn allocating_sort_key_reviews_flat_tuple_string_components() {
+    let source = r#"
+fn sorted() {
+    entries.sort_by_key(|entry| (entry.id, entry.direction.as_str().to_string())); // report
+    entries.sort_by_key(|entry| { (entry.id, entry.account_code.as_str().to_string(), entry.sequence) }); // report
+    entries.sort_unstable_by_key(|entry| entry.name.to_string()); // report
+    entries.sort_by_key(|entry| (entry.id, entry.direction.as_str()));
+    entries.sort_by_cached_key(|entry| (entry.id, entry.direction.as_str().to_string()));
+    entries.sort_by_key(|entry| (entry.id, other.direction.as_str().to_string()));
+    entries.sort_by_key(|entry| { observe(entry); (entry.id, entry.direction.as_str().to_string()) });
+    entries.sort_by_key(|entry| (entry.id, entry.currency_code.clone()));
+    entries.sort_by_key(|entry| (entry.id, compute(entry.direction).to_string()));
+    entries.sort_by_key(|entry| (entry.id, (entry.direction.as_str().to_string(), entry.rank)));
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/sort_key.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-ALLOCATING-SORT-KEY")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn named_json_buffer_size_guard_requires_bounded_length_only_uses() {
     let source = r#"
 fn first(value: &Value, max: usize) -> Result<(), Error> {

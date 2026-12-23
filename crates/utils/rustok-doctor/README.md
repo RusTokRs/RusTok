@@ -73,7 +73,7 @@ Native Rust engineering checks are implemented in Doctor's own syn AST pass:
 borrowed clone/owned-conversion candidates (including immediate
 read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy
 opportunities, Box::leak lifetime escapes, temporary format! append,
-explicit temporary Vec collection, direct JSON serialization buffers, bounded named JSON size guards whose remaining visible scope uses only encoded length, and narrow JSON buffers consumed only by SHA-256 at a return boundary, front-removal and shrinking inside loops,
+explicit temporary Vec collection, direct JSON serialization buffers, bounded named JSON size guards for to_vec/to_string whose remaining visible scope uses only encoded byte length, and narrow JSON buffers consumed only by SHA-256 at a return boundary, front-removal and shrinking inside loops,
 a narrow contains_key/insert branch pattern,
 redundant collection boxing, LinkedList use, packed struct/union layout
 risks, and unsafe memory/pinning operations. These are heuristic candidates, not type-resolved proofs. The

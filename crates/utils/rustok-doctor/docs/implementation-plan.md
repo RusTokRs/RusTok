@@ -578,6 +578,61 @@ zero new findings/AST failures, exit 0; equal JSON at worker settings 1/4.
 No new rule IDs, dependency changes, owner edits, Product scans or manual
 full CI.
 
+### Allocation-only sort keys and JSON string size checks — 2026-12-23
+
+Continued PR #4925 at `967675358aa2909f29916df0a24a69286bb96f78`;
+refreshed main to `e3898e1f4a4822629690d30c1f9aa617144f4a3d` with unchanged
+Doctor sources, lockfile, toolchain and all selected witness files.
+Two existing rule IDs extended in one maintenance batch:
+
+- `P-RUST-ALLOCATING-SORT-KEY`: direct named item field to_string,
+  including field.as_str().to_string(), or its presence in a flat key
+  tuple of at most eight elements. A single-expression closure block is
+  supported. Cached keys, arbitrary computed receivers, nested tuples,
+  multi-statement closures and clone-only keys remain outside the matcher.
+  Old direct item.to_string findings keep their original diagnostic identity.
+- `P-RUST-INTERMEDIATE-COLLECT`: qualified serde_json::to_string
+  has the same encoded-byte counting forms (direct propagated len, map,
+  map_or and bounded named length-only guard) as the prior to_vec
+  review. This does not expand digest-only or character-count matching;
+  retained/transmitted text, unknown uses and errors remain distinguished.
+  Original to_vec findings retain their exact messages.
+
+Selected-rule comparison on 18 actual non-Product files: 1 → 5 findings,
+four additions in four files and zero AST failures/removals. Sort keys:
+Marketplace Balance service:398 and balance_transfer:715, whose enum
+accessors return static strings. The previous RBAC observation is unchanged;
+three nonallocating sort controls are clean. The clone-only currency key
+(balance.rs:229) remains unassessed because a field clone is not proof of
+an allocation at an unresolved type. JSON string size checks: Forms
+services/mod.rs:428 and Modules operational_maintenance.rs:184.
+Nine actual controls retaining the encoded text remain clean (Translation,
+Auth ledger/checkpoint, Comments, Pages symbol/inline edit, Modules
+principal history and Fly runtime/peer write). No owner-code defect count
+or runtime latency claim follows from these source observations.
+
+Pinned Rust/Clippy 1.100.1, typed 500-entry release sort replay with
+the witnessed direction accessor and four-part key, including tied
+values: identical stable sorted output, 10,346 calls to the allocating
+string conversion vs zero in the borrowed-static-key version. Counts
+are key conversions, not allocator instrumentation or application time.
+Typed serde_json 1.0.157 replay of the actual Forms scalar shape (50 fields,
+per-field byte limit 4096 and total limit 16 KiB): 50 strings of 32 NUL
+bytes encode to 10,241 bytes and pass; 50 strings of 4096 NUL bytes encode
+to 1,229,441 bytes and fail after the old String reaches capacity
+2,097,152 bytes. A checked counting writer serializing the borrowed map
+returns the exact same byte count and decision without materializing an
+output String or cloning the map. These are isolated output capacities,
+not RSS. Clippy all/pedantic/nursery on both typed probes emitted no warning.
+
+Both focused regressions failed on the old scanner (zero of three each)
+and pass after the extensions. Four adjacent JSON count, named guard,
+digest and sorting controls also passed; strict Doctor Clippy, fmt and
+staged remediation/architecture dependency guard passed. Strict delta
+against `9676753`: three Rust files, one matching baseline finding omitted,
+zero new findings/AST failures, exit 0, byte-identical JSON at 1/4 worker
+settings. No new IDs, owner fixes, Product scans or manual full CI.
+
 ### Plan status and release boundary
 
 | Phase | Current status |
