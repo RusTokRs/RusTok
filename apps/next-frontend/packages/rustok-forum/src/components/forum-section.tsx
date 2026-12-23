@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { ForumBreadcrumbs } from './forum-breadcrumbs';
 import { useForumLayoutSlots } from '@/shared/ui/forum-layout-slots';
 import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
-import { forumBreadcrumbTrail, forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
+import { forumBreadcrumbTrail, forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumNewTopicTarget, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
 import {
   fetchAllStorefrontCategories,
   fetchStorefrontTopics,
@@ -444,7 +444,7 @@ export function ForumSection({
       locale={locale}
       categories={categories}
       onSubmitted={handleSubmitted}
-      inlineNewTopic={slots.newTopic ? (token ? { categoryId: category?.id ?? null } : null) : undefined}
+      inlineNewTopic={slots.newTopic ? (token ? forumNewTopicTarget(categories, selectedCategoryId) : null) : undefined}
     />
   );
   const feedGrid = slots.categories

@@ -550,7 +550,7 @@ test('listing composer is placed once and uses the visible category without a se
   const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
   const nativeComposer = readFileSync('crates/modules/rustok-forum/storefront/src/ui/composer.rs', 'utf8');
   assert.equal(listing.match(/<Composer\s/g)?.length, 1);
-  assert.match(listing, /inlineNewTopic=\{slots.newTopic \? \(token \? \{ categoryId: category\?\.id \?\? null \}/);
+  assert.match(listing, /inlineNewTopic=\{slots.newTopic \? \(token \? forumNewTopicTarget\(categories, selectedCategoryId\)/);
   assert.match(listing, /slots\.newTopic \? createPortal\(<div lang=\{locale\}>\{listingComposer\}<\/div>, slots\.newTopic\) : listingComposer/);
   assert.match(listing, /hideNewTopic=\{Boolean\(slots.newTopic\)\}/);
   assert.equal(feed.match(/!hideNewTopic &&/g)?.length, 2);
@@ -558,6 +558,8 @@ test('listing composer is placed once and uses the visible category without a se
   assert.match(composer, /embedded = state.mode === 'topic' \? inlineNewTopic !== undefined : inlineReplyTopic !== undefined/);
   assert.match(native, /<\/Suspense>[\s\S]*?data-rustok-forum-part-source="new-topic-v1"[\s\S]*?<ForumComposer inline_topic_target/);
   assert.match(native, /hide_new_topic=block_layout.new_topic/);
-  assert.match(nativeComposer, /inline_topic_target[\s\S]*?state.open_topic\(category_id.clone\(\)\)/);
+  assert.match(native, /inline_topic_page.with\(\|page\|[\s\S]*?filter\(\|\(key, _\)\| key == &current\)/);
+  assert.match(native, /ForumNewTopicTarget::from_listing\(\s*page_key.0.as_deref\(\),\s*&data.categories.items/);
+  assert.match(nativeComposer, /current.is_some_and\(\|target\| target.category_id == category_id\)[\s\S]*?state.open_topic\(category_id.clone\(\)\)/);
   assert.match(nativeComposer, /is_topic && selected_category.get_untracked\(\).is_empty\(\)/);
 });
