@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from scripts.architecture_dependency_guard import (
-    ROOT, check_content_richtext_boundary, contract_inventory,
+    ROOT, check_content_richtext_boundary, check_contract_table, contract_inventory,
 )
 
 
@@ -70,6 +70,30 @@ class FbaContractInventoryTests(unittest.TestCase):
         self.assertEqual(rows["generated"]["scope"], "stock_optional")
         self.assertEqual(rows["provider"]["scope"], "stock_core")
         self.assertEqual(rows["unselected"]["scope"], "unselected")
+
+    def test_live_table_rejects_stale_dependencies_totals_and_missing_rows(self):
+        provider, ports = self.owner("provider", ports=True)
+        consumer, _ = self.owner("consumer")
+        self.owner("workflow", ports=True)  # deliberately separate review scope
+        self.profile("modules.toml", "provider", provider, required=True)
+        self.profile("modules.toml", "consumer", consumer)
+        self.dependency(consumer, ports)
+        inventory = contract_inventory(self.metadata, self.root)
+        table = """### Public contract migration by module
+| Stock Core | 1 | 1 | 0 | 0 | 0 |
+| Stock Optional | 1 | 0 | 0 | 1 | 0 |
+| Additional profile owners | 0 | 0 | 0 | 0 | 0 |
+| Outside reviewed profiles | 0 | 0 | 0 | 0 | 0 |
+| **Total** | **2** | **1** | **0** | **1** | **0** |
+| [`provider`](owner) [ports](../../crates/modules/provider/ports/Cargo.toml) | example | — | — | Pass | Review | check |
+| [`consumer`](owner) | example | — | **P** provider | No package | Review | check |
+| [`workflow`](owner) | historical | — | **R** tenant | Excluded (historical) | Review | separate |
+### Baseline matrix
+"""
+        self.assertEqual(check_contract_table(inventory, table), [])
+        self.assertTrue(any("Stale imports: consumer" in error for error in check_contract_table(inventory, table.replace("**P** provider", "**R** provider"))))
+        self.assertTrue(any("Stale scope totals" in error for error in check_contract_table(inventory, table.replace("**2**", "**3**", 1))))
+        self.assertTrue(any("Missing owner row: consumer" in error for error in check_contract_table(inventory, table.replace("[`consumer`]", "[`unknown`]"))))
 
     def test_content_richtext_support_package_is_pure(self):
         content, _ = self.owner("content")
