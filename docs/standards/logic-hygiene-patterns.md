@@ -2296,7 +2296,12 @@ let category = self.taxonomy()?
      a trailing `?` through parentheses and unlabeled block tails, or across
      an explicit `if/else` or `match` when every branch propagates. A `?`
      earlier in a block does not handle a separate result returned at the end. Verify the remaining value type and failure contract at the
-     owner boundary.
+     owner boundary. For structured output, a direct `serde_json::to_value`
+     replaced by null or an empty array and immediately inserted/pushed into a
+     collection is also a review candidate: the encoding error is unavailable
+     at the insertion. This narrow observation does not establish that a
+     concrete serializer can fail or that an empty entry is inadmissible;
+     explicit error handling and unrelated fallback expressions stay out.
   4. For batch or adapter outcomes, inspect both typed errors and successful
      return values containing failure counts or error details. In the installer
      seed workflow, a loader failure with an unknown item count was previously
@@ -2427,6 +2432,16 @@ let category = self.taxonomy()?
      before loading related evidence. Keep both reads in one snapshot and
      restrict the batch to the selected tenant-owned IDs. See
      [Modules lifecycle recovery](../../crates/modules/rustok-modules/src/recovery.rs).
+* **Detection:** The lexical check retains its existing scope. An additional
+  syntax-backed observation covers a rustfmt-split `.all(db).await` in a
+  repeated body when the visible chain starts with a qualified `Entity::find`
+  (including an `*Entity` alias) and contains only explicit equality filters
+  and ordering. Explicit `is_in` batches, unknown query shapes, deferred
+  bodies and migration files are not newly reported. No runtime I/O, query
+  cost, or safe batch replacement is inferred from the shape. Multiline
+  `.one()` observations were not promoted: two transaction-local Forum/SEO
+  examples require owner review of sequential writes, not a new finding.
+
 
 ---
 
@@ -2981,7 +2996,7 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-RELEASE-SECURITY-MODE-DRIFT` | Deployment security | Release binaries retain production security gates regardless of environment label | High: `cfg!(debug_assertions)` outside `common/settings.rs` |
 | `P-TENANT-AUTHORITY-TO-HOST-WRITE` | Authorization scope | Tenant grants cannot authorize host-global filesystem mutations | Manual: inspect host-wide side effects |
 | `P-ID-ENTROPY` | Calculation | Effective entropy, uniqueness scope, and collision handling | Heuristic: named widths, UUID compaction, short-ID schema |
-| `P-ANTI-SWALLOW` | Failure paths | Required failures propagate or are handled and observable | Heuristic: discarded call or `black_box` |
+| `P-ANTI-SWALLOW` | Failure paths | Required failures propagate or are handled and observable | Heuristic: discarded call, `black_box`, or a direct empty JSON entry replacing an encoding error |
 | `P-ZERO-INCLUDE` | Module structure | Handwritten Rust is wired with explicit modules | High: direct literal Rust inclusion outside recognized exemptions |
 | `P-CONFIG-BOUND` | Preconditions | All writers reject invalid combinations and limits | Manual |
 | `P-DEAD-TWIN` | Ownership | Active callers and exports show whether an implementation is redundant | Heuristic: broad inner lint suppression |
@@ -4946,6 +4961,7 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 
 - **Category:** Resource bounds. **Failure:** reading a file or socket until EOF can consume unbounded memory or wait indefinitely for a peer to close.
 - **Canonical review:** apply byte budgets, framing and suitable deadlines where the input can be large or untrusted. Retain full reads under proven external limits.
+- **Additional source evidence:** a checked metadata length used as a Vec's initial capacity is not a bound on later reads. The narrow manual-loop observation tracks the same reader, metadata and accumulator, an EOF break and slice append without a visible running-byte check. Extra statements, a distinct reader, bounded-reader setup and digest-only loops are not promoted. This reports a review lead, not proof that the external input is unbounded.
 
 ### P-RUST-HTTP-FULL-BODY-BUFFER — Bound full HTTP response materialization
 
@@ -5945,7 +5961,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-SEQUENTIAL-HTTP-GET: detects adjacent attribute-free immutable local bindings of reqwest::get(literal).await? for distinct literal URLs and distinct names. Remote effects, independence and actual overlap benefits remain unresolved.
 - P-RUST-REPEATED-FILE-READ: detects qualified std/Tokio read, read_to_string and File::open with a literal path in repeated loop regions. File freshness, cursor and replacement semantics remain unresolved.
 - P-RUST-FILE-SYNC-IN-LOOP: detects qualified std/Tokio File::sync_all and sync_data in repeated loop regions. Does not establish whether synchronization can be batched without weakening durability.
-- P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Stored readers, take adapters and other limits are not resolved.
+- P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Also reviews the exact metadata-preflight/Vec-capacity/EOF accumulation shape described above; other stored readers, take adapters and limits are not resolved.
 
 - P-RUST-SLICE-MEMBERSHIP-IN-LOOP: detects local as_slice().contains(...) calls in repeated loop regions. No input size, actual complexity or receiver type is established.
 - P-RUST-LINEAR-MEMBERSHIP-FILTER: detects iter().filter with a single-binding closure directly testing another local as_slice().contains(*binding). Indexed membership and unresolved predicates are excluded.
