@@ -722,8 +722,14 @@ impl CatalogService {
         public_channel_slug: Option<&str>,
     ) -> CommerceResult<Option<ProductResponse>> {
         self.get_published_product_by_id_with_locale_fallback_in_context(
-            tenant_id, product_id, locale, fallback_locale, public_channel_slug, None,
-        ).await
+            tenant_id,
+            product_id,
+            locale,
+            fallback_locale,
+            public_channel_slug,
+            None,
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -795,7 +801,10 @@ impl CatalogService {
             Some(port) => ProductFormHierarchy::Published {
                 port,
                 context,
-                deadline: catalog_sql_deadline(started, context.and_then(|scope| scope.deadline_ms)),
+                deadline: catalog_sql_deadline(
+                    started,
+                    context.and_then(|scope| scope.deadline_ms),
+                ),
             },
             None => ProductFormHierarchy::Embedded(taxonomy_port.as_ref()),
         };
@@ -827,8 +836,14 @@ impl CatalogService {
         public_channel_slug: Option<&str>,
     ) -> CommerceResult<Option<ProductResponse>> {
         self.get_published_product_by_handle_with_locale_fallback_in_context(
-            tenant_id, handle, locale, fallback_locale, public_channel_slug, None,
-        ).await
+            tenant_id,
+            handle,
+            locale,
+            fallback_locale,
+            public_channel_slug,
+            None,
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]

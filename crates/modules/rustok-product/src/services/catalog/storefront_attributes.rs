@@ -31,10 +31,10 @@ use uuid::Uuid;
 use crate::dto::{StorefrontProductAttributeResponse, StorefrontProductAttributeValueResponse};
 use crate::error::{CommerceError, CommerceResult};
 use crate::ports::{AsTaxonomyConnection, ProductTaxonomyPort};
-use crate::services::catalog_schema_service::effective_forms::ProductFormHierarchy;
 use crate::search_consistency::{ProductSearchAttributeValue, ProductSearchRootAttributeFacts};
 use crate::services::catalog_schema::AttributeValueType;
 use crate::services::catalog_schema_service::ProductCatalogSchemaService;
+use crate::services::catalog_schema_service::effective_forms::ProductFormHierarchy;
 
 use super::facets::locale_candidates;
 use super::helpers::sql_placeholder;
@@ -667,13 +667,11 @@ async fn load_form_overrides<C>(
 where
     C: ConnectionTrait + AsTaxonomyConnection,
 {
-    let Some(form) = ProductCatalogSchemaService::load_effective_form_for_product_in_with_hierarchy(
-        db,
-        hierarchy,
-        tenant_id,
-        product_id,
-    )
-    .await?
+    let Some(form) =
+        ProductCatalogSchemaService::load_effective_form_for_product_in_with_hierarchy(
+            db, hierarchy, tenant_id, product_id,
+        )
+        .await?
     else {
         return Ok(HashMap::new());
     };

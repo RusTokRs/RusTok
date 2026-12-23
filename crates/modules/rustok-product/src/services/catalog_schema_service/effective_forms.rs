@@ -219,7 +219,13 @@ impl ProductCatalogSchemaService {
     where
         C: ConnectionTrait + AsTaxonomyConnection,
     {
-        Self::load_effective_form_for_product_in_with_hierarchy(db, ProductFormHierarchy::Embedded(taxonomy_port), tenant_id, product_id).await
+        Self::load_effective_form_for_product_in_with_hierarchy(
+            db,
+            ProductFormHierarchy::Embedded(taxonomy_port),
+            tenant_id,
+            product_id,
+        )
+        .await
     }
 
     pub(crate) async fn load_effective_form_for_product_in_with_hierarchy<C>(
@@ -292,7 +298,14 @@ impl ProductCatalogSchemaService {
     where
         C: ConnectionTrait + AsTaxonomyConnection,
     {
-        Self::load_effective_form_for_category_in_with_hierarchy(db, ProductFormHierarchy::Embedded(taxonomy_port), tenant_id, category_id, existing_value_attribute_ids).await
+        Self::load_effective_form_for_category_in_with_hierarchy(
+            db,
+            ProductFormHierarchy::Embedded(taxonomy_port),
+            tenant_id,
+            category_id,
+            existing_value_attribute_ids,
+        )
+        .await
     }
 
     pub(crate) async fn load_effective_form_for_category_in_with_hierarchy<C>(
@@ -305,7 +318,8 @@ impl ProductCatalogSchemaService {
     where
         C: ConnectionTrait + AsTaxonomyConnection,
     {
-        let categories = Self::load_category_schema_map_with_hierarchy(db, hierarchy, tenant_id).await?;
+        let categories =
+            Self::load_category_schema_map_with_hierarchy(db, hierarchy, tenant_id).await?;
         let schemas = Self::load_attribute_schema_map(db, tenant_id).await?;
         let mut form = resolve_checked_category_form(
             category_id,
@@ -414,7 +428,12 @@ impl ProductCatalogSchemaService {
     where
         C: ConnectionTrait + AsTaxonomyConnection,
     {
-        Self::load_category_schema_map_with_hierarchy(db, ProductFormHierarchy::Embedded(taxonomy_port), tenant_id).await
+        Self::load_category_schema_map_with_hierarchy(
+            db,
+            ProductFormHierarchy::Embedded(taxonomy_port),
+            tenant_id,
+        )
+        .await
     }
 
     pub(crate) async fn load_category_schema_map_with_hierarchy<C>(
@@ -448,22 +467,29 @@ impl ProductCatalogSchemaService {
             .map(|row| row.category_id)
             .collect::<Vec<_>>();
         let taxonomy_parent_map = match hierarchy {
-            ProductFormHierarchy::Embedded(taxonomy_port) => load_taxonomy_category_parent_map(
-                db,
-                taxonomy_port,
-                tenant_id,
-                &category_ids,
-                rustok_api::PLATFORM_FALLBACK_LOCALE,
-                Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
-            )
-            .await?,
-            ProductFormHierarchy::Published { port, context, deadline } => {
+            ProductFormHierarchy::Embedded(taxonomy_port) => {
+                load_taxonomy_category_parent_map(
+                    db,
+                    taxonomy_port,
+                    tenant_id,
+                    &category_ids,
+                    rustok_api::PLATFORM_FALLBACK_LOCALE,
+                    Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
+                )
+                .await?
+            }
+            ProductFormHierarchy::Published {
+                port,
+                context,
+                deadline,
+            } => {
                 if category_ids.is_empty() {
                     HashMap::new()
                 } else {
                     let context = context.ok_or_else(|| {
                         CommerceError::Core(rustok_core::error::Error::External(
-                            "Product storefront form requires a trusted Taxonomy read context".into(),
+                            "Product storefront form requires a trusted Taxonomy read context"
+                                .into(),
                         ))
                     })?;
                     if context.tenant_id.parse::<Uuid>().ok() != Some(tenant_id) {
@@ -471,9 +497,14 @@ impl ProductCatalogSchemaService {
                             "Product storefront form tenant scope does not match".into(),
                         )));
                     }
-                    let parents = crate::services::catalog::helpers::read_remote_category_parent_map(
-                        port, context, category_ids.clone(), deadline,
-                    ).await?;
+                    let parents =
+                        crate::services::catalog::helpers::read_remote_category_parent_map(
+                            port,
+                            context,
+                            category_ids.clone(),
+                            deadline,
+                        )
+                        .await?;
                     let expected = category_ids.iter().copied().collect::<HashSet<_>>();
                     validate_category_parent_map(&expected, parents.into_iter().collect())?
                 }

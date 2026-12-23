@@ -1286,8 +1286,16 @@ async fn storefront_category_form_matches_embedded_and_published_hierarchy() {
             assert_eq!(scope.tenant_id, TENANT_A.to_string());
             assert_eq!(scope.claims, [TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM]);
             assert_eq!(ids, [CATEGORY_A]);
-            assert!(scope.deadline_ms.is_some_and(|budget| budget > 0 && budget <= 5_000));
-            Ok(if self.0 { BTreeMap::new() } else { BTreeMap::from([(CATEGORY_A, None)]) })
+            assert!(
+                scope
+                    .deadline_ms
+                    .is_some_and(|budget| budget > 0 && budget <= 5_000)
+            );
+            Ok(if self.0 {
+                BTreeMap::new()
+            } else {
+                BTreeMap::from([(CATEGORY_A, None)])
+            })
         }
     }
 

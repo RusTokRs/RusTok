@@ -43,8 +43,8 @@ fn map_storefront_detail_error(
     operation: &'static str,
     error: crate::error::CommerceError,
 ) -> PortError {
-    use crate::services::catalog::helpers::is_catalog_read_sql_timeout;
     use crate::error::CommerceError;
+    use crate::services::catalog::helpers::is_catalog_read_sql_timeout;
     match &error {
         CommerceError::Database(cause) if is_catalog_read_sql_timeout(cause) => PortError::timeout(
             "product.storefront_detail_deadline",

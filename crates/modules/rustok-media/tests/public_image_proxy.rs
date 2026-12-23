@@ -197,7 +197,10 @@ async fn forum_image_upload_is_selectable_by_its_uploader_only() {
         )
         .with_deadline(Duration::from_secs(2))
     };
-    let choices = port.list_own_ready_images(actor_context(owner)).await.unwrap();
+    let choices = port
+        .list_own_ready_images(actor_context(owner))
+        .await
+        .unwrap();
     assert_eq!(choices.len(), 1);
     assert_eq!(choices[0].id, item.id);
     assert_eq!(choices[0].original_name, "topic-cover.png");
@@ -231,11 +234,15 @@ async fn forum_image_upload_is_selectable_by_its_uploader_only() {
     )
     .await
     .unwrap();
-    let descriptor = public.descriptor.expect("ready Forum image has a public descriptor");
+    let descriptor = public
+        .descriptor
+        .expect("ready Forum image has a public descriptor");
     assert_eq!(public.asset.id, item.id);
     assert_eq!(descriptor.mime_type.as_deref(), Some("image/png"));
     assert!(
-        descriptor.url.starts_with(&format!("/api/media/public/images/{}/", item.id))
+        descriptor
+            .url
+            .starts_with(&format!("/api/media/public/images/{}/", item.id))
     );
     assert_ne!(descriptor.url, item.storage_path);
 }

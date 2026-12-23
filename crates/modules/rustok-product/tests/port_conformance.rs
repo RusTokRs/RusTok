@@ -165,7 +165,10 @@ impl ProductCatalogReadPort for MockProductCatalogReadPort {
         self.validate_context(&context)?;
         match request.subject {
             rustok_product::StorefrontProductProjectionSubject::ProductId { product_id }
-                if product_id != self.product_id => return Ok(None),
+                if product_id != self.product_id =>
+            {
+                return Ok(None);
+            }
             _ => {}
         }
         let mut product = self.product();
@@ -1142,7 +1145,11 @@ async fn external_storefront_detail_requires_inventory_without_changing_owner_re
         ) -> Result<(), PortError> {
             assert_eq!(scope.tenant_id, product.tenant_id.to_string());
             assert_eq!(scope.channel.as_deref(), Some("web"));
-            assert!(scope.deadline_ms.is_some_and(|deadline| deadline > 0 && deadline <= 5_000));
+            assert!(
+                scope
+                    .deadline_ms
+                    .is_some_and(|deadline| deadline > 0 && deadline <= 5_000)
+            );
             assert_eq!(product.variants.len(), 1);
             product.variants[0].inventory_quantity = 5;
             product.variants[0].in_stock = true;
@@ -1153,7 +1160,9 @@ async fn external_storefront_detail_requires_inventory_without_changing_owner_re
     let tenant_id = Uuid::new_v4();
     let product_id = Uuid::new_v4();
     let owner = Arc::new(MockProductCatalogReadPort {
-        tenant_id, product_id, variant_id: Uuid::new_v4(),
+        tenant_id,
+        product_id,
+        variant_id: Uuid::new_v4(),
     });
     let runtime = ProductCatalogReadRuntime::external(owner);
     let ctx = PortContext::new(
@@ -1161,25 +1170,49 @@ async fn external_storefront_detail_requires_inventory_without_changing_owner_re
         PortActor::service("trusted-product-catalog-conformance"),
         "en",
         "detail-stock",
-    ).with_channel("web").with_deadline(Duration::from_secs(5));
+    )
+    .with_channel("web")
+    .with_deadline(Duration::from_secs(5));
     let request = rustok_product::StorefrontProductProjectionRequest {
         subject: rustok_product::StorefrontProductProjectionSubject::ProductId { product_id },
-        locale: Some("en".into()), fallback_locale: None, public_channel_slug: Some("web".into()),
+        locale: Some("en".into()),
+        fallback_locale: None,
+        public_channel_slug: Some("web".into()),
     };
-    let raw = runtime.read_port()
-        .read_storefront_product_projection(ctx.clone(), request.clone()).await.unwrap().unwrap();
+    let raw = runtime
+        .read_port()
+        .read_storefront_product_projection(ctx.clone(), request.clone())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(raw.variants[0].inventory_quantity, 0);
     assert_eq!(
-        runtime.read_storefront_detail(ctx.clone(), request.clone()).await.unwrap_err().code,
+        runtime
+            .read_storefront_detail(ctx.clone(), request.clone())
+            .await
+            .unwrap_err()
+            .code,
         "product.storefront_stock_unavailable",
     );
     let bound = runtime.with_storefront_stock_hydrator(Arc::new(ConfirmedStock));
-    let buyer = bound.read_storefront_detail(ctx.clone(), request.clone()).await.unwrap().unwrap();
+    let buyer = bound
+        .read_storefront_detail(ctx.clone(), request.clone())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(buyer.variants[0].inventory_quantity, 5);
     assert!(buyer.variants[0].in_stock);
     let missing = rustok_product::StorefrontProductProjectionRequest {
-        subject: rustok_product::StorefrontProductProjectionSubject::ProductId { product_id: Uuid::new_v4() },
+        subject: rustok_product::StorefrontProductProjectionSubject::ProductId {
+            product_id: Uuid::new_v4(),
+        },
         ..request
     };
-    assert!(bound.read_storefront_detail(ctx, missing).await.unwrap().is_none());
+    assert!(
+        bound
+            .read_storefront_detail(ctx, missing)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

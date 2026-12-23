@@ -1063,7 +1063,11 @@ fn ForumCategoryRail(
     let all_topics_href = search.with_value(|query| {
         forum_storefront_feed_href(&module_route_base, tag_id, query.as_deref(), feed_tab)
     });
-    let all_topics_label = t(locale.as_deref(), "forum.categories.allTopics", "All topics");
+    let all_topics_label = t(
+        locale.as_deref(),
+        "forum.categories.allTopics",
+        "All topics",
+    );
     let all_topics_hint = t(
         locale.as_deref(),
         "forum.categories.allTopicsHint",

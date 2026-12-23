@@ -200,7 +200,11 @@ fn sitemap_exclusion_patterns_match_full_routes_with_wildcards() {
     for (pattern, route, expected) in [
         ("*/archive", "/en/archive/archive", true),
         ("/en/*/archive", "/en/archive/archive", true),
-        ("/en/*каталог**/archive", "/en/каталог/archive/archive", true),
+        (
+            "/en/*каталог**/archive",
+            "/en/каталог/archive/archive",
+            true,
+        ),
         ("*/archive", "/en/archive/tag", false),
         ("/en*archive*/tag", "/en/tag/archive", false),
         ("/en*/en", "/en", false),
