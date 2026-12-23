@@ -523,13 +523,7 @@ impl ModuleOperationJournal {
         else {
             return Ok(None);
         };
-        if existing.module_slug != request.module_slug
-            || existing.requested_enabled != request.requested_enabled
-            || existing.expected_revision != request.expected_revision
-            || existing.recovery_source_id != request.recovery_source_id
-        {
-            return Err(ModuleOperationStoreError::IdempotencyConflict);
-        }
+        validate_replay_command(request, &existing)?;
         Ok(Some(existing))
     }
 
@@ -2174,16 +2168,29 @@ fn replay_or_conflict(
     request: &ModuleOperationRequest,
     existing: ModuleOperationSnapshot,
 ) -> Result<ModuleOperationRecordOutcome, ModuleOperationStoreError> {
-    if existing.module_slug != request.module_slug
-        || existing.requested_enabled != request.requested_enabled
-        || existing.expected_revision != request.expected_revision
-        || existing.recovery_source_id != request.recovery_source_id
-    {
-        return Err(ModuleOperationStoreError::IdempotencyConflict);
-    }
+    validate_replay_command(request, &existing)?;
     Ok(ModuleOperationRecordOutcome::Replayed(
         ModuleOperationRecord { id: existing.id },
     ))
+}
+
+/// A replay belongs to the authenticated actor as well as the semantic
+/// command. Trace/correlation and the previously derived effective state may
+/// change; none of those is the authority for retrieving a prior receipt.
+fn validate_replay_command(
+    request: &ModuleOperationRequest,
+    existing: &ModuleOperationSnapshot,
+) -> Result<(), ModuleOperationStoreError> {
+    if existing.tenant_id != request.tenant_id
+        || existing.module_slug != request.module_slug
+        || existing.requested_enabled != request.requested_enabled
+        || existing.expected_revision != request.expected_revision
+        || existing.recovery_source_id != request.recovery_source_id
+        || existing.requested_by != request.requested_by
+    {
+        return Err(ModuleOperationStoreError::IdempotencyConflict);
+    }
+    Ok(())
 }
 
 fn operation_snapshot(
@@ -4833,6 +4840,49 @@ mod tests {
             }
         };
         assert_eq!(replayed.id, recorded.id);
+        // All journal replay paths must apply the same actor identity check,
+        // including the path following a concurrent uniqueness conflict.
+        for actor in [Some("other-operator".to_string()), None] {
+            let different_actor = ModuleOperationRequest {
+                requested_by: actor,
+                ..request.clone()
+            };
+            assert!(matches!(
+                ModuleOperationJournal::record_idempotent(&database, different_actor.clone()).await,
+                Err(ModuleOperationStoreError::IdempotencyConflict)
+            ));
+            assert!(matches!(
+                ModuleOperationJournal::replay_idempotent(&database, &different_actor).await,
+                Err(ModuleOperationStoreError::IdempotencyConflict)
+            ));
+            assert!(matches!(
+                ModuleOperationJournal::replay_idempotent_command(&database, &different_actor)
+                    .await,
+                Err(ModuleOperationStoreError::IdempotencyConflict)
+            ));
+        }
+        let changed_observability = ModuleOperationRequest {
+            trace_id: Some("different trace".to_string()),
+            correlation_id: Uuid::new_v4().to_string(),
+            previous_effective_enabled: true,
+            ..request.clone()
+        };
+        assert_eq!(
+            ModuleOperationJournal::replay_idempotent(&database, &changed_observability)
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            recorded.id
+        );
+        assert_eq!(
+            ModuleOperationJournal::replay_idempotent_command(&database, &changed_observability)
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            recorded.id
+        );
 
         ModuleOperationJournal::mark_failed(&database, recorded.id, "failed")
             .await

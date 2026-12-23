@@ -87,6 +87,41 @@ automatic diagnostic or requires evidence from the owner.
   and [lifecycle regression](../../crates/modules/rustok-modules/src/installation/tests/rollback_and_reverification.rs);
   all three focused SQLite regressions passed locally on 2026-12-23.
 
+### P-PLATFORM-MAINTENANCE-VISIBILITY — Absence requires complete owner visibility
+
+- **Category / dimensions:** retention, authorization, read authority and concurrency.
+- **Failure:** a platform artifact-maintenance transaction set the owner GUC,
+  but PostgreSQL admission and uninstall RLS policies still filtered tenant
+  rows. CAS reference checks treated hidden live references as absence;
+  reverification also included permanently uninstalled inactive admissions.
+- **Correction:** reject incomplete cross-tenant visibility on the same
+  transaction as reference inventory, collection admission or reverification.
+  Retain relation locks through commit. Exclude terminal uninstall receipts
+  from both initial and cursor scans before the scan budget. Do not broaden
+  tenant RLS permissions solely to make maintenance appear successful.
+- **Detection:** `rg -n 'referenced_blob_digests|referenced_blob_exists|list_stale_admission_reverification_candidates' crates/modules/rustok-modules/src/installation`.
+- **Evidence:** [owner visibility fence](../../crates/modules/rustok-modules/src/installation/store/mod.rs)
+  and [maintenance scan](../../crates/modules/rustok-modules/src/installation/store/reverification.rs).
+  PostgreSQL 17.12 reproduced hidden tenant references under the existing
+  policies and confirmed the visibility predicate; both SQLite cursor queries
+  excluded terminal uninstalls. The focused Rust lifecycle and PostgreSQL
+  visibility regressions passed locally on 2026-12-23.
+
+### P-LIFECYCLE-RECEIPT-ACTOR — Bind replay to the authenticated actor
+
+- **Category / dimensions:** command identity, authorization and branch parity.
+- **Failure:** the static lifecycle journal's fast replay and insert-conflict
+  replay checked the semantic command but omitted its recorded actor, even
+  though the transport's original-revision lookup checked actor identity.
+- **Correction:** use one journal predicate for all replay paths, comparing
+  authenticated actor and semantic command identity. Do not treat changed
+  trace, correlation or transient effective state as a different command.
+  Missing legacy actor evidence cannot authorize an authenticated replay.
+- **Detection:** `rg -n 'replay_idempotent_command|replay_or_conflict|validate_replay_command' crates/modules/rustok-modules/src/operation_store.rs`.
+- **Evidence:** [static lifecycle journal](../../crates/modules/rustok-modules/src/operation_store.rs)
+  and [executor regression](../../crates/modules/rustok-modules/src/executor.rs);
+  both focused SQLite owner regressions passed locally on 2026-12-23.
+
 ### P-UI-RETIRED-JOURNAL-ACKNOWLEDGEMENT — Fence cleanup before storage mutation
 
 - **Category / dimensions:** UI command recovery, asynchronous ordering and ABA.

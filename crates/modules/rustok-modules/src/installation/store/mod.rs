@@ -146,3 +146,91 @@ impl SeaOrmArtifactInstallationStore {
         .await
     }
 }
+
+/// Platform maintenance must be able to observe every tenant admission and its
+/// terminal uninstall receipt. The current PostgreSQL admission/uninstall RLS
+/// policies can filter tenant rows even after setting the platform owner GUC.
+/// Reject that incomplete view instead of interpreting hidden references as
+/// unreferenced CAS or reporting a deceptively complete maintenance scan.
+/// Referencing the tables retains relation locks across the caller's transaction.
+async fn require_complete_admission_visibility(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+) -> Result<(), ModuleInstallationError> {
+    if backend == SupportedBackend::Postgres {
+        let row = transaction
+            .query_one_raw(Statement::from_string(
+                backend.db_backend(),
+                "SELECT (row_security_active('module_artifact_installations'::regclass) OR \
+                 row_security_active('module_artifact_admissions'::regclass) OR \
+                 row_security_active('module_artifact_uninstall_operations'::regclass)) AS enforced \
+                 FROM (SELECT count(*) FROM module_artifact_installations WHERE FALSE) i \
+                 CROSS JOIN (SELECT count(*) FROM module_artifact_admissions WHERE FALSE) a \
+                 CROSS JOIN (SELECT count(*) FROM module_artifact_uninstall_operations WHERE FALSE) u"
+                    .to_string(),
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+            .ok_or_else(|| ModuleInstallationError::Store("could not verify admission row security".into()))?;
+        if row
+            .try_get::<bool>("", "enforced")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+        {
+            return Err(ModuleInstallationError::Store(
+                "platform maintenance cannot prove complete admission and uninstall visibility under active RLS".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod visibility_tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema/role privileges"]
+    async fn postgres_platform_maintenance_rejects_hidden_admissions_and_uninstalls() {
+        let db =
+            sea_orm::Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+                .await
+                .unwrap();
+        assert_eq!(db.get_database_backend(), sea_orm::DbBackend::Postgres);
+        let tx = db.begin().await.unwrap();
+        let schema = format!("admission_visibility_{}", Uuid::new_v4().simple());
+        tx.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}; \
+             CREATE TABLE module_artifact_installations (installation_id uuid PRIMARY KEY); \
+             CREATE TABLE module_artifact_admissions (installation_id uuid PRIMARY KEY); \
+             CREATE TABLE module_artifact_uninstall_operations (installation_id uuid PRIMARY KEY); \
+             INSERT INTO module_artifact_admissions VALUES ('11111111-1111-4111-8111-111111111111'); \
+             ALTER TABLE module_artifact_admissions ENABLE ROW LEVEL SECURITY; \
+             CREATE POLICY hide_admission ON module_artifact_admissions USING (false)"
+        )).await.unwrap();
+        crate::backend::set_platform_scope(&tx).await.unwrap();
+        require_complete_admission_visibility(&tx, SupportedBackend::Postgres)
+            .await
+            .unwrap();
+        tx.execute_unprepared("SET LOCAL ROLE pg_read_all_data")
+            .await
+            .unwrap();
+        let hidden = tx
+            .query_all_raw(Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                "SELECT * FROM module_artifact_admissions".to_string(),
+            ))
+            .await
+            .unwrap();
+        assert!(hidden.is_empty(), "fixture must hide a live reference");
+        assert!(
+            matches!(require_complete_admission_visibility(&tx, SupportedBackend::Postgres).await,
+            Err(ModuleInstallationError::Store(message)) if message.contains("active RLS"))
+        );
+        tx.execute_unprepared("RESET ROLE; ALTER TABLE module_artifact_admissions DISABLE ROW LEVEL SECURITY; ALTER TABLE module_artifact_uninstall_operations ENABLE ROW LEVEL SECURITY; SET LOCAL ROLE pg_read_all_data").await.unwrap();
+        assert!(
+            matches!(require_complete_admission_visibility(&tx, SupportedBackend::Postgres).await,
+            Err(ModuleInstallationError::Store(message)) if message.contains("active RLS"))
+        );
+        tx.rollback().await.unwrap();
+    }
+}

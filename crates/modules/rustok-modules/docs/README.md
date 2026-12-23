@@ -672,6 +672,11 @@ Activation discovers only the scoped installation slug before acquiring
 the serving fence, then checks the receipt again before loading mutable
 admission facts. Exact retries return the original result without another
 event. No schema or receipt backfill.
+The static lifecycle journal applies that actor binding to all operation
+replays, including direct executor and post-hook recovery/compensation paths
+and retries after a concurrent unique-key conflict. A historical row without
+recorded actor evidence cannot replay as a newly authenticated actor. Trace,
+correlation and previously derived effective state remain non-semantic.
 
 ### Transition-scoped rollback identity
 
@@ -1891,6 +1896,17 @@ must be expired and free of legal hold, rollback protection, and audit
 retention. Runtime never falls back to the OCI registry: it executes only a
 verified admitted CAS blob and returns `BlobNotFound` before sandbox execution
 when that blob is unavailable.
+Platform-wide admission reverification and CAS reference inventory/collection
+must observe tenant admissions and their terminal uninstall receipts. The
+PostgreSQL installation, admission and uninstall tables can still filter
+rows under active RLS even with the platform-owner setting. These reads now
+fail closed under active RLS rather than declaring a hidden live digest
+unreferenced or returning an incomplete maintenance page. Relation locks
+retain the visibility decision through the transaction. Use an authorized
+owner connection with complete visibility for these maintenance operations;
+a separately audited cross-tenant RLS policy remains outside this change.
+The local PostgreSQL 17.12 regression passed against a restricted role; the
+SQLite owner lifecycle regression passed for both maintenance cursor branches.
 `InMemoryArtifactBlobStore` is test/local-only. Host production configuration
 must wire `StorageArtifactBlobStore` to a durable object-storage driver, never
 a node-local cache.
@@ -2209,8 +2225,10 @@ inside its crate owner:
   host can continue beyond both a 32-candidate page and the 8,192-row scan
   budget. Failed candidates remain eligible but do not pin the first page:
   the host advances after a successful scan and retries them after wrap. A
-  scan error preserves the cursor. Invalid configuration disables the leg
-  loudly at startup; it never lets stale evidence pass for fresh.
+  scan error preserves the cursor. Terminally uninstalled admissions are
+  excluded before the scan limit, even though they retain inactive status
+  and immutable verification evidence for audit. Invalid configuration
+  disables the leg loudly at startup; it never lets stale evidence pass for fresh.
 
 Without initialized durable storage the worker is not spawned and
 startup logs an error: blob and data-object garbage collection are off.
