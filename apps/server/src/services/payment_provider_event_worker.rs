@@ -203,23 +203,27 @@ async fn sweep_tenants(
 mod tests {
     use super::*;
 
-    use rustok_tenant::entities::tenant;
-    use sea_orm::ConnectionTrait;
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
     #[tokio::test]
     async fn recovery_tenant_scan_does_not_skip_after_previous_tenant_is_deleted() {
-        use sea_orm::{ActiveModelTrait, EntityTrait, Set};
-
-        let db = rustok_test_utils::db::setup_test_db_with_migrations::<
-            rustok_migrations::SqliteTestMigrator,
-        >()
-        .await;
-
+        // This cursor contract needs only Tenant's identity/status
+        // projection. The full distribution migrator contains unrelated
+        // PostgreSQL-only Product migrations, so it is not a SQLite fixture.
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL, is_active BOOLEAN NOT NULL);",
+        )
+        .await
+        .unwrap();
         for i in 1..=3_u128 {
-            let mut tenant =
-                tenant::ActiveModel::new(&format!("Tenant {i}"), &format!("worker-tenant-{i}"));
-            tenant.id = Set(uuid::Uuid::from_u128(i));
-            tenant.insert(&db).await.expect("tenant inserted");
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO tenants VALUES (?1, 1)",
+                [uuid::Uuid::from_u128(i).into()],
+            ))
+            .await
+            .expect("tenant inserted");
         }
 
         let owner = TenantService::new(db.clone());
@@ -229,10 +233,15 @@ mod tests {
             .expect("load recovery page");
         assert_eq!(first.len(), 3);
         let last_seen = first[0].id;
-        tenant::Entity::delete_by_id(last_seen)
-            .exec(&db)
+        let deleted = db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "DELETE FROM tenants WHERE id = ?1",
+                [last_seen.into()],
+            ))
             .await
             .expect("delete preceding tenant");
+        assert_eq!(deleted.rows_affected(), 1);
 
         let remaining = owner
             .list_tenant_statuses_after(Some(last_seen), PAYMENT_PROVIDER_EVENT_TENANT_PAGE)
