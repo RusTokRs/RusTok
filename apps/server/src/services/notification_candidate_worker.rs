@@ -144,6 +144,8 @@ pub fn start_notification_candidate_worker_if_ready(ctx: &ServerRuntimeContext) 
         tracing::info!("Notification candidate worker disabled by explicit runtime flag");
         return Ok(());
     }
+    let module_registry =
+        ctx.require_worker_owner("notifications", "Notification candidate worker")?;
     ctx.require_runtime_worker::<NotificationCandidateWorkerHandle>();
     if !policy_runtime.relation_ports_ready() {
         tracing::warn!(
@@ -163,10 +165,6 @@ pub fn start_notification_candidate_worker_if_ready(ctx: &ServerRuntimeContext) 
             "notification source registry is unavailable for candidate worker".to_string(),
         )
     })?;
-    let module_registry = ctx
-        .shared_get::<ModuleRegistry>()
-        .ok_or_else(|| Error::Message("module registry is unavailable".to_string()))?;
-
     let stop = StopHandle::ensure(ctx);
     if stop.is_stopping() {
         return Err(Error::Message(

@@ -119,6 +119,7 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
         return Ok(());
     }
 
+    ctx.require_worker_owner("forum", "Forum Search contract consumer")?;
     ctx.require_runtime_worker::<ForumSearchContractConsumerWorkerHandle>();
 
     let event_runtime = ctx

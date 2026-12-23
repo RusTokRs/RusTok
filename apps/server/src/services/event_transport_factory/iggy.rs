@@ -83,9 +83,25 @@ pub(super) async fn prepare_journal(
     let settings = ctx.settings();
     let channel_capacity = settings.events.channel_capacity;
     let delivery_profile = EventDeliveryProfile::Iggy;
+    // The journal route is prepared before module workers are started. Do
+    // not register broker obligations or install a notification intake
+    // transport for an absent owner merely because its feature was compiled.
+    #[cfg(feature = "mod-notifications")]
+    let intake =
+        crate::services::notification_outbox_intake_worker::outbox_intake_enabled_from_environment(
+        );
+    #[cfg(feature = "mod-notifications")]
+    if intake {
+        ctx.require_worker_owner("notifications", "Notification event intake")?;
+    }
     let journal = settings.events.iggy_journal.as_ref().ok_or_else(|| {
         Error::BadRequest("iggy requires events.iggy_journal configuration".into())
     })?;
+    let required_groups =
+        crate::services::event_delivery_settings_service::required_iggy_consumer_groups(
+            journal,
+            Some(ctx),
+        )?;
     let transport =
         rustok_events_module::journal_transport(ctx.db(), journal).map_err(iggy_start_error)?;
     let owner_receipt_retention = rustok_events_module::resolve_owner_receipt_retention(
@@ -104,8 +120,6 @@ pub(super) async fn prepare_journal(
     let projector = ModuleControlPlane::with_infrastructure(ctx.db_clone(), infrastructure)
         .artifact_event_projector(ArtifactEventDeliveryConfig::default())
         .map_err(iggy_start_error)?;
-    let required_groups =
-        crate::services::event_delivery_settings_service::required_iggy_consumer_groups(journal)?;
     let broker = open_configured_iggy(ctx, stop).await?;
     let admission = rustok_events_module::admit_iggy_publisher_route(
         &transport,
@@ -128,10 +142,7 @@ pub(super) async fn prepare_journal(
     let delivery_cache = cache.clone();
     #[cfg(feature = "mod-notifications")]
     let delivery_db = ctx.db_clone();
-    #[cfg(feature = "mod-notifications")]
-    let intake =
-        crate::services::notification_outbox_intake_worker::outbox_intake_enabled_from_environment(
-        );
+
     let module_delivery = rustok_events_module::journal_module_delivery(
         ctx.db(),
         broker.clone(),

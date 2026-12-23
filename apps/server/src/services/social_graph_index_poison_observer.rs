@@ -68,6 +68,7 @@ pub async fn start_social_graph_index_poison_observer_if_enabled(
     if !social_graph_index_consumer_enabled()? {
         return Ok(());
     }
+    ctx.require_worker_owner("social_graph", "Social Graph Index poison observer")?;
 
     let stop = StopHandle::ensure(ctx);
     if stop.is_stopping() {

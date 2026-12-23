@@ -330,6 +330,34 @@ impl ServerRuntimeContext {
         Ok(snapshot.0)
     }
 
+    /// Explicitly enabled owner workers must not create broker subscriptions,
+    /// retention obligations, or process historical rows without that owner.
+    /// The module registry is the validated deployment selection, not a list of
+    /// crates that happen to be linked into the binary.
+    #[cfg(any(
+        test,
+        feature = "mod-forum",
+        feature = "mod-notifications",
+        feature = "mod-product",
+        feature = "mod-social_graph"
+    ))]
+    pub(crate) fn require_worker_owner(
+        &self,
+        module_slug: &str,
+        worker: &str,
+    ) -> crate::error::Result<rustok_core::ModuleRegistry> {
+        use crate::error::Error;
+        let registry = self
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .ok_or_else(|| Error::Message("module registry is unavailable".into()))?;
+        if !registry.contains(module_slug) {
+            return Err(Error::BadRequest(format!(
+                "{worker} requires the selected {module_slug} module"
+            )));
+        }
+        Ok(registry)
+    }
+
     pub(crate) fn require_runtime_worker<T: 'static>(&self) {
         self.shared_insert_if_absent(RequiredRuntimeWorker::<T>(PhantomData));
     }
@@ -527,6 +555,27 @@ mod tests {
             link.resolve().is_err(),
             "expired parent must not be reconstructed"
         );
+    }
+
+    #[test]
+    fn configured_worker_requires_its_selected_owner() {
+        let ctx =
+            ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
+        assert!(ctx.require_worker_owner("search", "test worker").is_err());
+        ctx.shared_insert(rustok_core::ModuleRegistry::new());
+        let error = ctx
+            .require_worker_owner("search", "test worker")
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("requires the selected search module")
+        );
+        assert!(!ctx.runtime_worker_required::<bool>());
+        ctx.shared_insert(rustok_core::ModuleRegistry::new().register(rustok_search::SearchModule));
+        assert!(ctx.require_worker_owner("search", "test worker").is_ok());
+        assert!(ctx.require_worker_owner("forum", "test worker").is_err());
     }
 
     #[test]

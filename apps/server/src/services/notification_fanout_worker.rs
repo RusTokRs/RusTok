@@ -81,6 +81,8 @@ pub fn start_notification_fanout_worker_if_ready(ctx: &ServerRuntimeContext) -> 
         return Ok(());
     }
 
+    let module_registry =
+        ctx.require_worker_owner("notifications", "Notification fanout worker")?;
     ctx.require_runtime_worker::<NotificationFanoutWorkerHandle>();
 
     let extensions = ctx
@@ -98,10 +100,6 @@ pub fn start_notification_fanout_worker_if_ready(ctx: &ServerRuntimeContext) -> 
         );
         return Ok(());
     }
-    let module_registry = ctx
-        .shared_get::<ModuleRegistry>()
-        .ok_or_else(|| Error::Message("module registry is unavailable".to_string()))?;
-
     let stop = StopHandle::ensure(ctx);
     if stop.is_stopping() {
         return Err(Error::Message(

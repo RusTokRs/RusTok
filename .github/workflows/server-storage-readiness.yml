@@ -15,6 +15,7 @@ on:
       - "apps/server/src/services/read_snapshot.rs"
       - "apps/server/src/services/index_source_continuation_runtime.rs"
       - "apps/server/src/services/mod.rs"
+      - "apps/server/src/services/server_runtime_context.rs"
       - "crates/modules/rustok-search/ports/src/embedded.rs"
       - "crates/modules/rustok-search/src/audience_security.rs"
       - "crates/utils/rustok-secrets/src/lib.rs"
@@ -48,6 +49,7 @@ on:
       - "apps/server/src/services/read_snapshot.rs"
       - "apps/server/src/services/index_source_continuation_runtime.rs"
       - "apps/server/src/services/mod.rs"
+      - "apps/server/src/services/server_runtime_context.rs"
       - "crates/modules/rustok-search/ports/src/embedded.rs"
       - "crates/modules/rustok-search/src/audience_security.rs"
       - "crates/utils/rustok-secrets/src/lib.rs"
@@ -148,3 +150,9 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --no-default-features --lib 'services::module_event_dispatcher::search_corpus_tests::unselected_owners_do_not_declare_search_corpus' -- --exact | tee "$RUNNER_TEMP/bare-search-corpus.log"
           grep -F 'test services::module_event_dispatcher::search_corpus_tests::unselected_owners_do_not_declare_search_corpus ... ok' "$RUNNER_TEMP/bare-search-corpus.log"
+
+      - name: Test explicit worker owner admission
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::server_runtime_context::tests::configured_worker_requires_its_selected_owner' -- --exact | tee "$RUNNER_TEMP/worker-owner.log"
+          grep -F 'test services::server_runtime_context::tests::configured_worker_requires_its_selected_owner ... ok' "$RUNNER_TEMP/worker-owner.log"

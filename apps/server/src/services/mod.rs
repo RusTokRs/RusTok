@@ -734,11 +734,16 @@ pub mod module_event_dispatcher {
         use rustok_search::SearchAudienceRegistry;
 
         async fn compose(registry: &ModuleRegistry) -> Arc<ModuleRuntimeExtensions> {
+            let registry = registry.clone();
+            #[cfg(feature = "mod-reactions")]
+            let registry = registry.register(rustok_reactions::ReactionsModule);
+            #[cfg(feature = "mod-moderation")]
+            let registry = registry.register(rustok_moderation::ModerationModule);
             let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
             let settings = RustokSettings::default();
             let runtime = ServerRuntimeContext::new(db, settings.clone());
             build_shared_runtime_extensions_with_host_providers(
-                registry,
+                &registry,
                 &settings,
                 runtime,
                 crate::auth::test_auth_config(

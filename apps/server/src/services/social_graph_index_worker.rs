@@ -133,6 +133,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         );
     }
 
+    ctx.require_worker_owner("social_graph", "Social Graph Index consumer")?;
     ctx.require_runtime_worker::<SocialGraphIndexWorkerHandle>();
 
     let event_runtime = ctx
