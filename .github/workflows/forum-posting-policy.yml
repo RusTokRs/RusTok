@@ -82,7 +82,7 @@ jobs:
           node scripts/verify/verify-forum-reply-anchor-consumer.mjs
           node scripts/verify/verify-forum-category-route-storefront-mount.mjs
       - name: Test forum tag selection forwarding
-        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,api/forum-unread,api/forum-cover-upload,components/member-avatar,components/category-media,components/topic-feed-selection}.test.mjs
+        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,api/forum-unread,api/forum-cover-upload,components/member-avatar,components/category-media,components/category-overview-hierarchy,components/topic-feed-selection}.test.mjs
 
       - name: Test forum admin category image selection
         run: node --test apps/next-admin/packages/forum/src/components/category-visual-editor.test.mjs
@@ -165,6 +165,7 @@ jobs:
         run: |
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_tag_navigation 2>&1 | tee "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib category_overview_labels_are_localized 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-forum-storefront --lib ui::category_overview::tests 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_search_navigation 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_topic_feed_return 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum --test category_route_storefront_mount_contract 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"

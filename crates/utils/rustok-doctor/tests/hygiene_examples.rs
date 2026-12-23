@@ -2364,6 +2364,54 @@ struct TestOnlyPacked {
 }
 
 #[test]
+fn json_byte_count_reviews_only_discarded_serialization_buffers() {
+    let source = r#"
+fn count(value: &serde_json::Value) -> Result<usize, Error> {
+    let first = serde_json::to_vec(value).map(|bytes| bytes.len())?;
+    let fallback = ::serde_json::to_vec(value).map_or(0, |encoded| encoded.len());
+    let direct = serde_json::to_vec(value)?.len();
+    let mapped_error = serde_json::to_vec(value).map_err(convert)?.len();
+    let retained = serde_json::to_vec(value)?;
+    send(&retained);
+    let used = retained.len();
+    let custom = custom::to_vec(value).map(|bytes| bytes.len());
+    let non_length = serde_json::to_vec(value).map(|bytes| checksum(&bytes));
+    let side_effect = serde_json::to_vec(value).map(|bytes| { write(&bytes); bytes.len() });
+    let unrelated = serde_json::to_vec(value).map(|bytes| other.len());
+    let other_map = serde_json::to_vec(value).map(|bytes| bytes.len() + extra());
+    let bounded = serde_json::to_writer(&mut counter, value).map(|_| counter.len());
+    Ok(first + fallback + direct + mapped_error + used)
+}
+#[cfg(test)]
+fn fixture(value: &serde_json::Value) -> usize {
+    serde_json::to_vec(value).map_or(0, |bytes| bytes.len())
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/json_count.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            [
+                "let first =",
+                "let fallback =",
+                "let direct =",
+                "let mapped_error =",
+            ]
+            .iter()
+            .any(|prefix| line.trim_start().starts_with(prefix))
+        })
+        .map(|(line, _)| line + 1)
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn ast_rust_engineering_reviews_explicit_temporary_vec_collects() {
     let source = r#"
 fn run(items: &[u32]) {

@@ -227,6 +227,49 @@ zero new findings and zero AST failures, returned exit 0 with identical
 JSON at worker settings 1/4. No Product edits, manual full CI or dependency
 changes.
 
+### JSON serialization purely to measure encoded length — 2026-12-23
+
+Continued PR #4925 at `f41481a137f7a6eab738d84898ca22485b750d04`, with
+main advanced independently from `846a2a19` to
+`bc19f401c9b0adb0345edcb3f1ab154ab64e79da`; relevant owner sources and
+Doctor inputs unchanged. Existing `P-RUST-INTERMEDIATE-COLLECT` now reviews
+qualified `serde_json::to_vec` immediately consumed by a one-argument
+`map(|bytes| bytes.len())`, two-argument `map_or(fallback, |bytes| bytes.len())`,
+or `?.len()` with optional preceding `map_err`. The closure must directly
+read its own argument length with no other work. This uses the existing
+advisory ID and one AST visit, not an additional scanner. No automatic change.
+
+Exact before/after standalone selected-rule review of 17 tracked non-Product
+Rust files: 0 → 14 observations across 13 positive files, no AST failures.
+Three server cache weights (channel middleware:190, field definition cache:273,
+marketplace catalog:259); AI ports:489; Index PostgreSQL query result:59;
+Fly rich text:133; Content richtext validation:50; Tenant settings schema:24;
+Accounting document fields:166; Page Builder draft session:402; Modules MCP:130
+and migration checkpoint:402; Translation interchange:231/309. Four controls
+remain clean: Fly command model counts via `serde_json::to_writer`; Pages cache
+invalidation, Comments TCP transport, and Translation exchange retain bytes
+for subsequent writes or returns. No named-buffer lifetime inference is
+claimed; the broader stored-buffer cases need separate def-use evidence,
+not a blanket warning on every `to_vec` before `len`.
+
+Typed replay (Rust/Clippy 1.100.1, serde_json 1.0.157) using a Value containing
+2 million repetitions of an escapable Unicode text sequence produced exactly
+14,000,035 encoded bytes with both methods. The full Vec had capacity
+16,777,216 bytes; a checked counting writer had 8 bytes of counter state and
+no encoded-output Vec. Both methods returned the same serialization error
+for a map with non-string tuple keys. Three alternating debug processes on
+one executor measured peak RSS (KiB) 32,620/32,752/32,752 for materialization
+and 20,548/20,572/20,604 for counting; median difference about 11.9 MiB.
+These are representative probe lengths and process RSS, not application
+throughput or memory guarantees. Clippy all/pedantic/nursery emitted no
+warnings on the typed reduced probe, distinct from the iterator
+`needless_collect` overlap recorded elsewhere. Three targeted hygiene
+fixtures passed, plus strict Doctor Clippy, formatting and staged remediation/
+dependency guard. Strict comparison against `f41481a` scanned two Rust files,
+omitted one baseline finding, found zero new findings and zero AST failures,
+exit 0 with identical JSON at worker settings 1/4. No Product scans/edits,
+owner rewrites, new IDs, dependencies or manual full CI dispatch.
+
 ### Plan status and release boundary
 
 | Phase | Current status |

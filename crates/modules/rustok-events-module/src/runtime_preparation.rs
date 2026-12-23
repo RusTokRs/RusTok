@@ -42,7 +42,7 @@ pub struct PreparedEventGraph {
 impl PreparedEventGraph {
     /// The graph was never published; no worker owns the connection yet.
     pub async fn abort(&self) -> rustok_core::Result<()> {
-        self.runtime.shutdown_iggy().await
+        self.runtime.shutdown_transport().await
     }
 }
 
@@ -88,8 +88,14 @@ impl RuntimePreparationError {
         };
         match error {
             IggyTransportOpenError::Open(_) => None,
-            IggyTransportOpenError::CleanupFailed(_) => Some("event_startup_cleanup_failed"),
-            IggyTransportOpenError::CleanupTimedOut => Some("event_startup_cleanup_timeout"),
+            IggyTransportOpenError::CleanupFailed(_)
+            | IggyTransportOpenError::InitializationCleanupFailed { .. } => {
+                Some("event_startup_cleanup_failed")
+            }
+            IggyTransportOpenError::CleanupTimedOut
+            | IggyTransportOpenError::InitializationCleanupTimedOut { .. } => {
+                Some("event_startup_cleanup_timeout")
+            }
         }
     }
 }

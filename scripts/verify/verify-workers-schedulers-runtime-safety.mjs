@@ -66,10 +66,16 @@ requirePattern(
   /pub async fn shutdown_runtime_workers\([\s\S]*?StopHandle::ensure\(runtime_ctx\);[\s\S]*?stop\.stop\(\)\.await;/,
   "CC-09.02: shutdown_runtime_workers must signal StopHandle before draining workers",
 );
+const eventsLifecycle = fs.readFileSync("crates/modules/rustok-events-module/src/worker_lifecycle.rs", "utf8");
+requirePattern(
+  eventsLifecycle,
+  /pub async fn drain_workers\([\s\S]*?host.take::<OutboxRelayWorkerHandle>\(\)[\s\S]*?host.take::<OutboxRetentionWorkerHandle>\(\)/,
+  "CC-09.02: Events must drain the published relay and retention handles",
+);
 requirePattern(
   appLifecycle,
-  /OutboxRelayWorkerHandle[\s\S]*?OutboxRetentionWorkerHandle[\s\S]*?AuthRetentionWorkerHandle[\s\S]*?ModuleWorkSchedulerHandle[\s\S]*?ModuleEventDispatcherHandle/,
-  "CC-09.02: shutdown_runtime_workers must drain outbox relay, retention, auth retention, scheduler, and dispatcher workers",
+  /event_workers::drain_workers\([\s\S]*?shared_take::<AuthRetentionWorkerHandle>\(\)[\s\S]*?ModuleWorkSchedulerHandle[\s\S]*?module_event_dispatcher_drain.await/,
+  "CC-09.02: host must drain Events, auth retention, scheduler, and dispatcher workers",
 );
 
 // 2. worker transport shutdown signal

@@ -29,6 +29,13 @@ mod tests {
             IggyTransportOpenError::CleanupFailed(rustok_core::Error::External(
                 "close refused".into(),
             )),
+            IggyTransportOpenError::InitializationCleanupFailed {
+                primary: rustok_core::Error::External("topology refused".into()),
+                cleanup: rustok_core::Error::External("close refused".into()),
+            },
+            IggyTransportOpenError::InitializationCleanupTimedOut {
+                primary: rustok_core::Error::External("identity refused".into()),
+            },
             IggyTransportOpenError::CleanupTimedOut,
         ] {
             let ctx = ServerRuntimeContext::new(

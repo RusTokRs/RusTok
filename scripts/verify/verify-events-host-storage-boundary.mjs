@@ -53,3 +53,40 @@ const configPrecheck = events.indexOf("ctx.selection.require_profile(EventDelive
 const configRead = events.indexOf("read_connector_settings(ctx.db)");
 assert(configPrecheck >= 0 && configPrecheck < configRead);
 console.log("Events owns installed-module and resolved-writer admission");
+
+const lifecycle = read(root + "/services/app_lifecycle.rs");
+const lifecycleOwner = read("crates/modules/rustok-events-module/src/worker_lifecycle.rs");
+const startup = lifecycleOwner.split("pub async fn start_delivery_workers(")[1].split("pub fn requires_bootstrap_writer(")[0];
+const publisherAdmission = startup.indexOf("prepare_publisher(host, required.publisher).await?");
+const publisherRegistration = startup.indexOf("host.publish_started(worker)");
+const consumerStart = startup.indexOf("config.start(host.stop_receiver()).await");
+const consumerRegistration = startup.lastIndexOf("host.publish_started(worker)");
+const relayStart = startup.indexOf("host.create_and_publish(");
+assert(publisherAdmission >= 0 && publisherAdmission < publisherRegistration &&
+  publisherRegistration < consumerStart && consumerStart < consumerRegistration && consumerRegistration < relayStart);
+assert(lifecycle.includes("event_workers::worker_snapshots("));
+assert(lifecycle.includes("event_workers::start_delivery_workers("));
+assert(lifecycle.includes("event_workers::start_retention_workers("));
+assert(lifecycle.includes("event_workers::drain_workers("));
+const drain = lifecycle.indexOf("event_workers_drain,");
+const dispatch = lifecycle.indexOf("module_event_dispatcher_drain.await");
+const close = lifecycle.indexOf("event_runtime.shutdown_transport()");
+assert(drain >= 0 && drain < dispatch && dispatch < close);
+console.log("Events owns worker inventory, startup ordering and drain");
+
+const transport = read("crates/modules/rustok-iggy/src/transport.rs");
+const transportAdmission = transport.split("pub async fn new_with_cleanup_evidence(")[1].split("fn route_from_identity(")[0];
+const topology = transportAdmission.indexOf(".ensure_topology(");
+const identity = transportAdmission.indexOf(".verify_topology_identity()");
+const compensate = transportAdmission.indexOf("settle_transport_admission(");
+assert(topology >= 0 && topology < identity && identity < compensate);
+assert(transportAdmission.includes("connector.shutdown()"));
+const connector = read("crates/modules/rustok-iggy-connector/src/lib.rs");
+assert(connector.includes("compensate_failed_connect(error, self.shutdown()).await"));
+assert(connector.includes("ConnectorError::ConnectCleanup {"));
+const ownerRuntime = read("crates/modules/rustok-events-module/src/event_runtime.rs");
+assert(ownerRuntime.includes("IggyTransport::new_with_cleanup_evidence(config)"));
+assert(ownerRuntime.includes("Self::InitializationCleanupFailed { primary, cleanup }"));
+assert(ownerRuntime.includes("Self::InitializationCleanupTimedOut { primary }"));
+assert(read("crates/modules/rustok-events-module/src/runtime_preparation.rs").includes("IggyTransportOpenError::InitializationCleanupFailed"));
+console.log("Native startup compensation retains Events-visible close evidence");

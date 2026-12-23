@@ -229,7 +229,7 @@ pub(super) async fn bootstrap_app_runtime_inner(
         // the same writer as GraphQL, REST, and the background forwarder.
         let events = build_event_runtime(&runtime_ctx).await?;
         if provision_superadmin {
-            super::app_lifecycle::admit_iggy_journal_for_bootstrap(&runtime_ctx, &events, &stop)
+            super::app_lifecycle::admit_event_writer_for_bootstrap(&runtime_ctx, &events, &stop)
                 .await?;
         }
         events.transport
