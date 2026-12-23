@@ -385,6 +385,21 @@ pub(crate) fn thread_post_number(value: &str) -> Option<NonZeroUsize> {
     NonZeroUsize::new(number as usize)
 }
 
+/// Keep a post aligned to its CSS scroll margin active, including fractional layout.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn thread_reading_line(
+    viewport_height: f64,
+    scroll_margin_top: Option<f64>,
+) -> Option<f64> {
+    if !viewport_height.is_finite() || viewport_height <= 0.0 {
+        return None;
+    }
+    let line = scroll_margin_top
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .map_or(viewport_height * 0.25, |margin| margin + 1.0);
+    Some(line.min((viewport_height - 1.0).max(0.0)))
+}
+
 /// One-based post whose top has crossed the reading line. A missing DOM
 /// measurement must not replace an otherwise valid current reading position.
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -897,6 +912,20 @@ mod tests {
         assert_eq!(forum_storefront_quote_revision(None), None);
         assert!(forum_storefront_composer_has_text(" a "));
         assert!(!forum_storefront_composer_has_text("   \n "));
+    }
+
+    #[test]
+    fn reply_cursor_walk_reading_line_matches_the_scroll_margin() {
+        assert_eq!(thread_reading_line(800.0, Some(96.0)), Some(97.0));
+        assert_eq!(thread_reading_line(800.0, None), Some(200.0));
+        assert_eq!(thread_reading_line(75.0, Some(96.0)), Some(74.0));
+        assert_eq!(thread_reading_line(0.0, Some(96.0)), None);
+        assert_eq!(thread_reading_line(800.0, Some(f64::NAN)), Some(200.0));
+        let tops = [96.0, 170.0, 250.0];
+        assert_eq!(
+            thread_post_at_offset(tops.len(), 97.0, |post| tops.get(post - 1).copied()),
+            Some(1)
+        );
     }
 
     #[test]

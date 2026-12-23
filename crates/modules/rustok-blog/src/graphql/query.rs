@@ -6,10 +6,8 @@ use rustok_api::{
 use rustok_blog_ports::{BlogPublishedPostReadPort, ReadBlogPublishedPost};
 use rustok_core::PermissionScope;
 use rustok_core::events::TransactionalEventBus;
-use rustok_profiles_ports::{GqlProfileSummary, ProfileSummaryAudience};
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
-use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -20,9 +18,11 @@ use super::runtime_data::BlogGraphqlRuntimeData;
 use super::types::*;
 
 const MODULE_SLUG: &str = "blog";
+mod author_profiles;
 mod visibility;
 mod widgets;
 
+use author_profiles::{load_author_profiles_map, map_post, map_post_list_item};
 pub(super) use visibility::public_channel_slug;
 use visibility::{
     is_post_readable_for_request, is_public_request, query_tenant_id, request_security_context,
@@ -758,92 +758,6 @@ impl BlogQuery {
             None => Ok(None),
         }
     }
-}
-
-fn map_post(post: crate::PostResponse, author_profile: Option<GqlProfileSummary>) -> GqlPost {
-    let mut gql: GqlPost = post.into();
-    gql.author_profile = author_profile;
-    gql
-}
-
-fn map_post_list_item(
-    item: crate::PostSummary,
-    author_profile: Option<GqlProfileSummary>,
-) -> GqlPostListItem {
-    let mut gql: GqlPostListItem = item.into();
-    gql.author_profile = author_profile;
-    gql
-}
-
-async fn load_author_profiles_map<I>(
-    ctx: &Context<'_>,
-    tenant_id: Uuid,
-    author_ids: I,
-    requested_locale: &str,
-    tenant_default_locale: &str,
-) -> Result<HashMap<Uuid, GqlProfileSummary>>
-where
-    I: IntoIterator<Item = Option<Uuid>>,
-{
-    let user_ids = author_ids
-        .into_iter()
-        .flatten()
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-
-    if user_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    let Some(runtime_data) = ctx.data_opt::<BlogGraphqlRuntimeData>() else {
-        tracing::warn!(
-            tenant_id = %tenant_id,
-            author_count = user_ids.len(),
-            "Blog author profile enrichment runtime data is unavailable; returning posts without profile presentation"
-        );
-        return Ok(HashMap::new());
-    };
-    let Some(reader) = runtime_data.profile_summary_reader() else {
-        tracing::warn!(
-            tenant_id = %tenant_id,
-            author_count = user_ids.len(),
-            "Blog author profile provider is unavailable; returning posts without profile presentation"
-        );
-        return Ok(HashMap::new());
-    };
-
-    let audience = ctx
-        .data_opt::<ProfileSummaryAudience>()
-        .copied()
-        .unwrap_or(ProfileSummaryAudience::Anonymous);
-
-    let profiles = match reader
-        .find_profile_summaries(
-            tenant_id,
-            &user_ids,
-            Some(requested_locale),
-            Some(tenant_default_locale),
-            audience,
-        )
-        .await
-    {
-        Ok(profiles) => profiles,
-        Err(error) => {
-            tracing::warn!(
-                tenant_id = %tenant_id,
-                author_count = user_ids.len(),
-                error_code = error.code(),
-                "Blog author profile provider is unavailable; returning posts without profile presentation"
-            );
-            return Ok(HashMap::new());
-        }
-    };
-
-    Ok(profiles
-        .into_iter()
-        .map(|(user_id, summary)| (user_id, summary.into()))
-        .collect())
 }
 
 async fn require_public_blog_channel_enabled(ctx: &Context<'_>) -> Result<()> {

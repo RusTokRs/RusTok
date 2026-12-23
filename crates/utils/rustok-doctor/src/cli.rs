@@ -299,17 +299,25 @@ fn root() -> Result<PathBuf, String> {
 
 fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, String), String> {
     if options.staged {
-        return Ok((discovery::staged(root)?, "git staged files".to_owned()));
+        return Ok((
+            discovery::staged(root, !options.hotspots)?,
+            "git staged files".to_owned(),
+        ));
     }
+    let changed = if options.hotspots {
+        discovery::changed
+    } else {
+        discovery::changed_hygiene
+    };
     if options.changed {
         return Ok((
-            discovery::changed(root, None)?,
+            changed(root, None)?,
             "working tree modified files".to_owned(),
         ));
     }
     if let Some(reference) = &options.diff {
         return Ok((
-            discovery::changed(root, Some(reference))?,
+            changed(root, Some(reference))?,
             format!("git diff against {reference}"),
         ));
     }

@@ -437,7 +437,7 @@ fn dashboard_post_snapshot_is_owned_by_blog_crate() {
     assert!(dashboard.contains("rustok_blog::load_blog_post_stats_snapshot"));
     assert!(dashboard.contains("#[cfg(not(feature = \"mod-blog\"))]\n        let (total_posts, current_posts, previous_posts) = (0, 0, 0);"));
 
-    let blog_analytics = source("crates/modules/rustok-blog/src/analytics.rs");
+    let blog_analytics = source("crates/modules/rustok-blog/src/services/analytics.rs");
     assert!(blog_analytics.contains("pub struct BlogPostStatsSnapshot"));
     assert!(blog_analytics.contains("FROM blog_posts"));
     assert!(!blog_analytics.contains("FROM nodes"));

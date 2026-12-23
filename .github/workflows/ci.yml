@@ -118,13 +118,17 @@ jobs:
       - name: Compare selected repository corpus
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cargo test --locked -p rustok-doctor compare_selected_repository_corpus -- --ignored --nocapture
+      - name: Verify Doctor PR base selection
+        run: python scripts/ci/test_doctor_pr_base.py
       - name: Check new hygiene findings
         if: github.event_name == 'pull_request'
+        shell: bash
         env:
-          DOCTOR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: >-
-          cargo run --quiet --locked -p rustok-doctor -- hygiene
-          --diff "$DOCTOR_BASE_SHA" --only-new --strict --suggest-fixes --github-annotations
+          DOCTOR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          DOCTOR_BASE_SHA="$(bash scripts/ci/doctor-pr-base.sh "$GITHUB_SHA" "$DOCTOR_HEAD_SHA")"
+          cargo run --quiet --locked -p rustok-doctor -- hygiene \
+            --diff "$DOCTOR_BASE_SHA" --only-new --strict --suggest-fixes --github-annotations
 
   audit:
     name: Security Audit

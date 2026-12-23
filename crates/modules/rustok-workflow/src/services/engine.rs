@@ -93,6 +93,23 @@ pub(super) struct WorkflowEventOrigin {
     pub workflow_chain: Vec<Uuid>,
 }
 
+/// A scenario trigger authorizes one observed definition revision. A manual
+/// force request may bypass status, never a changed definition or credentials.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ScenarioAdmission {
+    pub(super) revision: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub(super) force: bool,
+}
+
+impl ScenarioAdmission {
+    pub(super) fn selected(definition: &crate::entities::Workflow, force: bool) -> Self {
+        Self {
+            revision: Some(definition.updated_at),
+            force,
+        }
+    }
+}
+
 pub(super) struct StepAttempt<'a> {
     pub(super) execution_id: Uuid,
     pub(super) step_execution_id: Uuid,
@@ -206,10 +223,12 @@ impl WorkflowEngine {
             steps,
             initial_context,
             WorkflowEventOrigin::default(),
+            ScenarioAdmission::default(),
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn execute_with_origin(
         &self,
         workflow_id: Uuid,
@@ -218,6 +237,7 @@ impl WorkflowEngine {
         steps: Vec<crate::entities::WorkflowStep>,
         initial_context: Value,
         origin: WorkflowEventOrigin,
+        admission: ScenarioAdmission,
     ) -> WorkflowResult<Uuid> {
         self.admit(
             workflow_id,
@@ -227,6 +247,7 @@ impl WorkflowEngine {
             initial_context,
             origin,
             false,
+            admission,
         )
         .await
     }

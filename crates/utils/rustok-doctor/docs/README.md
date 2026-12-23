@@ -36,7 +36,12 @@ instead of silently choosing one. `--strict` and `--fail-on` are also exclusive.
 The Git selectors examine full files. `--changed` selects tracked changes
 relative to HEAD and untracked files. `--diff REF` selects tracked changes
 relative to a commit and `--staged` reads the staged blobs, even if the
-working-tree files have since changed. Git selectors require Git. All Git
+working-tree files have since changed. Staged hygiene also selects unchanged
+index Rust sources whose nearest manifest context may have changed through a
+staged Cargo.toml addition, removal or dev-only dependency change. An unchanged
+nested manifest shields its sources; version-only dependency edits do not
+expand the scan. Staged hotspots still ranks only changed Rust files. Git
+selectors require Git. All Git
 selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
@@ -101,8 +106,13 @@ cargo xtask doctor hygiene --changed --only-new --json
 Rust file. It finds Git-detected renames and uses the matching Cargo manifest
 from each version. The `--changed` selection compares against HEAD and includes
 untracked files. `--diff REF` compares directly with the specified commit and
-selects tracked changes. A change to the development-only dependency set
-also checks otherwise unchanged Rust files governed by the affected manifest.
+selects tracked changes. In both ordinary and `--only-new` hygiene reports,
+a change to the development-only dependency set also checks otherwise unchanged
+Rust files governed by the affected manifest. Ordinary reports read current
+source bodies only; they can review a repaired old malformed manifest, while
+a comparison of new findings needs a valid baseline. A malformed current
+manifest fails the scan. Version-only changes do not expand the selection.
+Hotspots keeps the changed-Rust-only selection.
 A nested crate with the same manifest dependency context in both snapshots
 is not pulled in by its parent's change. Changes to its own development-only
 dependency set or source files still trigger a scan in their own right.
@@ -134,8 +144,11 @@ omitted before severity and ignore filters. Ordinary diff mode lists the full
 findings for the selected files.
 
 Strict mode gates newly reported high-confidence findings. Heuristic findings
-remain visible for review. The CI job uses the pull request base SHA and the
-default merge checkout. Cargo diagnostic import is available on regular hygiene
+remain visible for review. The CI job verifies its default synthetic merge checkout
+and the event PR head, then compares against the actual first parent of that
+merge, not the potentially stale webhook base SHA. Both parents must be
+available; unexpected or insufficient checkouts fail closed. Cargo diagnostic
+import is available on regular hygiene
 scans. Comparing those diagnostics requires a capture of both builds.
 
 ## Hygiene findings
@@ -160,7 +173,7 @@ identity handling or a measured performance regression.
 
 The central hygiene catalog also includes a curated Rust engineering inventory covering ownership and borrowing, zero-copy boundaries, allocations and collections, cache locality and layout, async/concurrency, API design, and unsafe invariants. These catalog-only entries are reported as `owner_review`; they do not imply an automatic source detector. Upstream Clippy names are reference candidates, not automatically enabled Doctor diagnostics.
 
-The native Rust-engineering AST pass additionally checks borrowed clone and owned-conversion candidates (including immediate read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy opportunities, Box::leak lifetime escapes, temporary format! append, explicit temporary Vec collection, front removal and shrinking inside repeatedly evaluated loop regions, a narrow negated contains_key/insert pattern, redundant collection boxing, LinkedList usage, packed struct/union layout, transmute/MaybeUninit/zeroed calls, unchecked Pin operations, and unsafe blocks without nearby SAFETY rationale. The zero-copy check only inspects typed immutable inputs; it does not infer an impl receiver's concrete self type. These checks do not run Clippy and remain heuristic because Doctor does not resolve Rust types or interprocedural flow. See the Native Doctor AST detector scope in the central catalog for exact boundaries.
+The native Rust-engineering AST pass additionally checks borrowed clone and owned-conversion candidates (including immediate read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy opportunities, Box::leak lifetime escapes, explicit temporary Vec collection, direct JSON serialization buffers, bounded named JSON size guards for to_vec/to_string whose remaining visible scope uses only encoded byte length, and narrow JSON buffers consumed only by SHA-256 at a return boundary, front removal and shrinking inside repeatedly evaluated loop regions, a narrow negated contains_key/insert pattern, redundant collection boxing, LinkedList usage, packed struct/union layout, transmute/MaybeUninit/zeroed calls, unchecked Pin operations, and unsafe blocks without nearby SAFETY rationale. The zero-copy check only inspects typed immutable inputs; it does not infer an impl receiver's concrete self type. These checks do not run Clippy and remain heuristic because Doctor does not resolve Rust types or interprocedural flow. See the Native Doctor AST detector scope in the central catalog for exact boundaries.
 
 Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
 
@@ -172,7 +185,7 @@ Native type-system review also detects exact repeated simple generic bounds (inc
 
 Native concurrency review also detects qualified unbounded channel constructors, immediate PoisonError::into_inner recovery on qualified standard lock acquisitions, runtime and OS thread construction in repeated loop regions, empty or spin-only async loop bodies, and a narrow immediate Result retry loop. These candidates do not prove absent backpressure, invalid protected state, unbounded concurrency, or lack of an operation-internal retry budget.
 
-Qualified blocking sleep and filesystem calls in parsed production code use AST execution scopes, including nested async blocks; synchronous closures and nested synchronous functions are not treated as executing directly in the enclosing async body. Direct standard process builder chains are reviewed at status/output/spawn rather than construction. Lexical fallback remains for incomplete or excluded AST scans; this is not interprocedural execution analysis. The network allocation heuristic requires an exact length name in the allocation and recognizes only narrow direct upper-bound rejection or propagated ensure_frame_size shapes, not arbitrary validation or MAX_ mentions. Native lifecycle and failure review also recognizes qualified blocking calls and explicit panic/assertion sites in Drop bodies, direct abort or by-value timeout of a qualified spawn_blocking handle, direct ok() conversion of qualified standard filesystem results, and eager allocating unwrap_or fallbacks. These are local review candidates; deferred bodies, general cancellation ownership, external deadlines and error recovery require more context.
+Qualified blocking sleep and filesystem calls in parsed production code use AST execution scopes, including nested async blocks; synchronous closures and nested synchronous functions are not treated as executing directly in the enclosing async body. Direct standard process builder chains are reviewed at status/output/spawn rather than construction. Lexical fallback remains for incomplete or excluded AST scans; this is not interprocedural execution analysis. The network allocation heuristic requires an exact length name in the allocation and recognizes only narrow direct upper-bound rejection or propagated ensure_frame_size shapes, not arbitrary validation or MAX_ mentions. Native lifecycle and failure review also recognizes qualified blocking calls and explicit panic/assertion sites in Drop bodies, direct abort or by-value timeout of a qualified spawn_blocking handle, direct ok() conversion of qualified standard filesystem results, and direct std::fs read/read_to_string defaulting to empty data through unwrap_or_default (including explicit root imports and actual build.rs files). Other production AST rules remain excluded from build scripts. Eager allocating unwrap_or fallbacks are imported from Clippy. These are local review candidates; deferred bodies, general cancellation ownership, external deadlines and error recovery require more context.
 
 Native iterator and transformation review also recognizes cloning before filtering, count comparisons used only for existence, adjacent same-receiver sorts, local typed Vec sorting immediately before endpoint consumption, direct serde_json round trips, and formatted string-prefix rebuilding in loops. Intermediate Vec collection review includes direct chain/zip arguments. These are local candidates; iterator effects, tie ordering, conversion validation and actual costs must be preserved.
 
@@ -180,13 +193,13 @@ Native memory review also recognizes directly discarded Box/Rc/Arc into_raw resu
 
 Native numeric review also detects direct NaN comparisons, non-integral literal unsigned division cast to float, literal arithmetic that exercises wrapping or saturation, direct count-times-size_of allocation layout products, reversed literal forward ranges in for loops, and mismatched units in qualified Duration accessor/constructor pairs. For unsigned binary division and ranges either operand can supply the explicit fixed-width type, but overflowing method calls require an explicitly typed receiver. Out-of-range and conflicting literal types are not treated as valid numeric evidence. General overflow, inferred types, financial semantics, target widths and numeric precision remain owner or compiler review topics.
 
-Native I/O and timer review also detects repeated qualified literal regex compilation, qualified writer flush in loops, direct byte iteration over freshly opened standard files, repeated Tokio interval construction, and immediate full-body consumption of direct reqwest::get responses. The existing client lifecycle rule includes qualified reqwest builders in loops. Actual I/O cost, response limits, independent await ordering and connection ownership require additional context.
+Native I/O and timer review also detects repeated qualified literal regex compilation, qualified writer flush in loops, direct byte iteration over freshly opened standard files, repeated Tokio interval construction, and immediate full-body consumption of direct reqwest::get responses, and a returning Content-Length preflight immediately followed by a whole-body read of an explicitly typed reqwest response parameter. The preflight does not enforce the read budget for an unknown-length body. The existing client lifecycle rule includes qualified reqwest builders in loops. Actual I/O cost, response limits, independent await ordering and connection ownership require additional context.
 
 Native abstraction review also recognizes attribute-free private argument-free constant async functions, immediately awaited non-move constant async blocks, directly awaited boxed concrete async blocks, identical literal/unit conditional branches, and private unit-result functions with explicitly ignored inputs and unconditional Ok(()). These candidates do not establish that a future contract, recursive boxing, condition evaluation or intentional no-op is unnecessary.
 
-Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
+Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. File-size preflight review also recognizes explicit root imports of standard fs, adjacent returning metadata guards and whole-file reads or fresh-file reads into an empty Vec. Metadata is not a read budget. Whole-object store reads through explicitly imported, file-local typed StorageRuntime fields are also reviewed; ranged and streamed reads are excluded. Direct synchronous filesystem calls through explicit root std::fs aliases in async functions/methods are reviewed without guessing deferred closures or local shadows. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
 
-Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures, and a narrow contains-before-push deduplication loop. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
+Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures including flat tuple field conversions, and a narrow contains-before-push deduplication loop. Repeated key lookup review covers the leading mapping-closure search and up to three leading for-loop searches, optionally after a returning rejection guard. Field and zero-argument accessor equality in the loop is structural evidence, not proof the accessor is pure or the collection stable. The same rule reviews a leading per-item any() key membership test in a direct iterator filter; the outer element and captured collection must be distinct, and arbitrary predicates or Option filters remain unassessed. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
 
 Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, and private direct forwarding functions. Error-discarding map_err closures are imported from Clippy, not scanned natively. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
 
@@ -367,6 +380,12 @@ For a focused report, add e.g.
 The capture is produced separately with the intended Cargo command,
 crate, target, features and lint flags. An empty imported result is
 not proof that those files or lints were evaluated.
+
+For temporary formatting before appending to a String, enable
+`-W clippy::format_push_string` in the scoped capture. Doctor imports
+`P-RUST-STRING-FORMAT-ALLOCATION`; the source-only scan no longer
+duplicates either push_str(&format!(...)) or String += &format!(...).
+Review the actual formatting semantics before replacing either form.
 
 For error-discard review, enable `-W clippy::map_err_ignore` in the
 scoped capture. Doctor reports it as `P-RUST-ERROR-CAUSE-DISCARDED`.

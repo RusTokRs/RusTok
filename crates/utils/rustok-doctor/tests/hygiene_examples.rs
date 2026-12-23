@@ -478,6 +478,198 @@ fn reports_metadata_preflight_without_stream_accumulation_bound() {
 }
 
 #[test]
+fn reports_whole_object_store_reads_from_typed_storage_fields() {
+    let source = r#"
+use rustok_storage::{ObjectKey, StorageRuntime};
+use object_store::{ObjectStoreExt, path::Path};
+struct Owner<A> { storage: StorageRuntime, authorizer: A }
+impl<A> Owner<A> {
+    async fn copy(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get(key).await.map_err(convert)?.bytes().await.map_err(convert)?; // report
+        verify_bytes(&bytes)?;
+        Ok(())
+    }
+    async fn verify(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get(key).await?.bytes().await?; // report
+        verify_bytes(&bytes)
+    }
+    async fn bounded(&self, key: &Path) -> Result<(), Error> {
+        let result = self.storage.objects.get(key).await?;
+        let mut stream = result.into_stream();
+        while let Some(chunk) = stream.try_next().await? {
+            if chunk.len() > LIMIT { return Err(Error::Large); }
+        }
+        Ok(())
+    }
+    async fn unrelated(&self, key: &Path, other: Other) -> Result<(), Error> {
+        let bytes = other.storage.objects.get(key).await?.bytes().await?;
+        verify_bytes(&bytes)
+    }
+    async fn ranged(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get_opts(key, bounded_options()).await?.bytes().await?;
+        verify_bytes(&bytes)
+    }
+    async fn nested(&self, key: &Path) -> Result<(), Error> {
+        let bytes = async { self.storage.objects.get(key).await?.bytes().await? }.await?;
+        verify_bytes(&bytes)
+    }
+    #[cfg(test)]
+    async fn fixture(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get(key).await?.bytes().await?;
+        verify_bytes(&bytes)
+    }
+}
+struct Lookalike { storage: custom::StorageRuntime }
+impl Lookalike {
+    async fn copy(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get(key).await?.bytes().await?;
+        verify_bytes(&bytes)
+    }
+}
+struct Generic<StorageRuntime> { storage: StorageRuntime }
+impl<StorageRuntime> Generic<StorageRuntime> {
+    async fn copy(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get(key).await?.bytes().await?;
+        verify_bytes(&bytes)
+    }
+}
+"#;
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/storage.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), expected);
+    assert!(
+        scan(&source.replace(
+            "use rustok_storage::{ObjectKey, StorageRuntime};",
+            "use custom::{ObjectKey, StorageRuntime};"
+        ))
+        .is_empty()
+    );
+    assert!(
+        scan(&source.replace(
+            "use object_store::{ObjectStoreExt, path::Path};",
+            "use custom::ObjectStoreExt;"
+        ))
+        .is_empty()
+    );
+    assert!(
+        scan(&source.replace("struct Owner<A>", "mod rustok_storage {}\nstruct Owner<A>"))
+            .is_empty()
+    );
+}
+
+#[test]
+fn reports_imported_filesystem_preflight_without_enforced_read_budget() {
+    let source = r#"
+use std::{fs::{self, OpenOptions}, io::Read};
+fn tail(path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > limit { return Err(Error::Invalid); }
+    fs::read(path).map_err(error) // report here
+}
+fn stored(path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if !metadata.is_file() || metadata.len() > limit { return Err(Error::Invalid); }
+    let mut file = fs::File::open(path).map_err(error)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(error)?; // report here
+    Ok(bytes)
+}
+fn cast(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if !metadata.is_file() { return Err(Error::Invalid); }
+    if metadata.len() > MAX_BYTES as u64 { return Err(Error::Limit); }
+    let bytes = fs::read(path).map_err(error)?; // report here
+    Ok(bytes)
+}
+fn matched(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if missing(&error) => return Err(Error::Invalid),
+        Err(error) => { return Err(convert(error)); }
+    };
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    let bytes = fs::read(path).map_err(error)?; // report here
+    Ok(bytes)
+}
+fn local_limit(path: &Path) -> Result<Vec<u8>, Error> {
+    const LIMIT: u64 = 1024;
+    let metadata = fs::metadata(path).map_err(error)?;
+    if !metadata.is_file() { return Err(Error::Invalid); }
+    if metadata.len() == 0 { return Err(Error::Invalid); }
+    if metadata.len() > LIMIT { return Err(Error::Limit); }
+    fs::read(path).map_err(error) // report here
+}
+fn bounded(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    let file = fs::File::open(path).map_err(error)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(error)?;
+    Ok(bytes)
+}
+fn shadowed(path: &Path) -> Result<Vec<u8>, Error> {
+    use custom::fs;
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    fs::read(path).map_err(error)
+}
+fn different(path: &Path, other: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    fs::read(other).map_err(error)
+}
+fn no_limit(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if !metadata.is_file() { return Err(Error::Invalid); }
+    fs::read(path).map_err(error)
+}
+fn nonreturning_match(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = match fs::symlink_metadata(path) { Ok(m) => m, Err(_) => replacement() };
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    fs::read(path).map_err(error)
+}
+#[cfg(test)]
+fn fixture(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    fs::read(path).map_err(error)
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/fs_preflight.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains("// report here"))
+        .map(|(index, _)| index + 1)
+        .collect();
+    assert_eq!(actual, expected);
+    let unknown_import = source.replace(
+        "use std::{fs::{self, OpenOptions}, io::Read};",
+        "use custom::{fs::{self, OpenOptions}, io::Read};",
+    );
+    assert!(
+        !rustok_doctor::scan_source(Path::new("src/custom_fs.rs"), &unknown_import)
+            .iter()
+            .any(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+    );
+}
+
+#[test]
 fn reports_metadata_preflight_before_whole_file_read() {
     // Real module-build-worker isolation attestation, receipt and scenario.
     let source = r#"async fn receipt(path: PathBuf) -> Result<(), Error> {
@@ -2012,7 +2204,7 @@ fn format_error(error: impl std::fmt::Display) {
 }
 
 #[test]
-fn ast_rust_engineering_reports_temporary_format_append_only() {
+fn temporary_format_append_is_owned_by_clippy() {
     let source = r#"
 fn run(output: &mut String, id: u64) {
     output.push_str(&format!("id={id}"));
@@ -2027,7 +2219,7 @@ fn run(output: &mut String, id: u64) {
         .filter(|finding| finding.pattern_id == "P-RUST-STRING-FORMAT-ALLOCATION")
         .map(|finding| finding.line)
         .collect();
-    assert_eq!(lines, [3, 4]);
+    assert!(lines.is_empty());
 }
 
 #[test]
@@ -2361,6 +2553,312 @@ struct TestOnlyPacked {
                     && finding.evidence == rustok_doctor::Evidence::Ast
             )
     );
+}
+
+#[test]
+fn json_digest_reviews_only_buffers_consumed_by_sha256() {
+    let source = r#"
+use sha2::{Digest, Sha256};
+fn direct(value: &Value) -> Result<String, Error> {
+    Ok(hex::encode(Sha256::digest(serde_json::to_vec(value)?))) // report here
+}
+fn named(value: &Value) -> Result<String, Error> {
+    let encoded = serde_json::to_vec(value).map_err(convert)?; // report here
+    Ok(hex::encode(Sha256::digest(encoded)))
+}
+struct Owner;
+impl Owner {
+    fn chained(&self) -> Result<String, Error> {
+        let bytes = serde_json::to_vec(self).map_err(convert)?; // report here
+        Ok(Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+    fn formatted(&self) -> Result<String, Error> {
+        let bytes = serde_json::to_vec(self)?; // report here
+        Ok(format!("sha256:{}", hex::encode(Sha256::digest(bytes))))
+    }
+}
+fn explicit(value: &Value) -> Result<String, Error> {
+    Ok(hex::encode(sha2::Sha256::digest(serde_json::to_vec(value)?))) // report here
+}
+fn reused(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    store(&bytes)?;
+    Ok(hex::encode(Sha256::digest(bytes)))
+}
+fn borrowed(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    Ok(hex::encode(Sha256::digest(&bytes)))
+}
+fn custom(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    Ok(hex::encode(custom::Sha256::digest(bytes)))
+}
+fn shadowed(value: &Value) -> Result<String, Error> {
+    use custom::Sha256;
+    let bytes = serde_json::to_vec(value)?;
+    Ok(hex::encode(Sha256::digest(bytes)))
+}
+fn generic<Sha256>(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    Ok(hex::encode(Sha256::digest(bytes)))
+}
+#[cfg(test)]
+mod tests {
+    fn fixture(value: &Value) -> Result<String, Error> {
+        let bytes = serde_json::to_vec(value)?;
+        Ok(hex::encode(Sha256::digest(bytes)))
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/json_digest.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains("// report here"))
+        .map(|(index, _)| index + 1)
+        .collect();
+    assert_eq!(actual, expected);
+    let unimported = "fn digest(value: &Value) -> Result<String, Error> { Ok(hex::encode(Sha256::digest(serde_json::to_vec(value)?))) }";
+    assert!(
+        !rustok_doctor::scan_source(Path::new("src/no_import.rs"), unimported)
+            .iter()
+            .any(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+    );
+}
+
+#[test]
+fn json_string_size_review_preserves_retained_bytes() {
+    let source = r#"
+fn direct(value: &Value) -> Result<usize, Error> {
+    Ok(serde_json::to_string(value).map_err(convert)?.len()) // report
+}
+fn mapped(value: &Value) -> Result<usize, Error> {
+    serde_json::to_string(value).map(|text| text.len()).map_err(convert) // report
+}
+fn guarded(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_string(value)?; // report
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    Ok(())
+}
+fn retained(value: &Value) -> Result<String, Error> {
+    let encoded = serde_json::to_string(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    Ok(encoded)
+}
+fn transmitted(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_string(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    send(&encoded)?;
+    Ok(())
+}
+fn chars(value: &Value) -> Result<usize, Error> {
+    Ok(serde_json::to_string(value)?.chars().count())
+}
+fn other(value: &Value) -> Result<usize, Error> {
+    Ok(custom::to_string(value)?.len())
+}
+fn digest(value: &Value) -> Result<Digest, Error> {
+    Ok(sha2::Sha256::digest(serde_json::to_string(value)?))
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/string_size.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn allocating_sort_key_reviews_flat_tuple_string_components() {
+    let source = r#"
+fn sorted() {
+    entries.sort_by_key(|entry| (entry.id, entry.direction.as_str().to_string())); // report
+    entries.sort_by_key(|entry| { (entry.id, entry.account_code.as_str().to_string(), entry.sequence) }); // report
+    entries.sort_unstable_by_key(|entry| entry.name.to_string()); // report
+    entries.sort_by_key(|entry| (entry.id, entry.direction.as_str()));
+    entries.sort_by_cached_key(|entry| (entry.id, entry.direction.as_str().to_string()));
+    entries.sort_by_key(|entry| (entry.id, other.direction.as_str().to_string()));
+    entries.sort_by_key(|entry| { observe(entry); (entry.id, entry.direction.as_str().to_string()) });
+    entries.sort_by_key(|entry| (entry.id, entry.currency_code.clone()));
+    entries.sort_by_key(|entry| (entry.id, compute(entry.direction).to_string()));
+    entries.sort_by_key(|entry| (entry.id, (entry.direction.as_str().to_string(), entry.rank)));
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/sort_key.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-ALLOCATING-SORT-KEY")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn named_json_buffer_size_guard_requires_bounded_length_only_uses() {
+    let source = r#"
+fn first(value: &Value, max: usize) -> Result<(), Error> {
+    let length_only = serde_json::to_vec(value).map_err(convert)?;
+    if length_only.len() > max { return Err(Error::Limit(format!("maximum {max}"))); }
+    Ok(())
+}
+fn second(value: Value) -> Result<Value, Error> {
+    let measured = serde_json::to_vec(&value)?;
+    if measured.len() > MAX { return Err(Error::TooLarge); }
+    validate(&value)?;
+    Ok(value)
+}
+fn combined(value: &Value) -> Result<(), Error> {
+    let measured_with_depth = serde_json::to_vec(value)?;
+    if measured_with_depth.len() > MAX || depth(value) > MAX_DEPTH { return Err(Error::TooLarge); }
+    Ok(())
+}
+fn explicit_capture(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::Limit(format!("{:?}", encoded))); }
+    Ok(())
+}
+fn retained(value: &Value) -> Result<Vec<u8>, Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    Ok(encoded)
+}
+fn transmitted(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    send(&encoded)?;
+    Ok(())
+}
+fn captured(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::Limit(format!("{encoded:?}"))); }
+    Ok(())
+}
+fn opaque_macro(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    custom_macro!();
+    Ok(())
+}
+fn deferred(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    let later = || encoded.len();
+    Ok(())
+}
+fn shadowed(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    let encoded = other();
+    Ok(())
+}
+fn unknown(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { log(); }
+    Ok(())
+}
+fn other_serializer(value: &Value) -> Result<(), Error> {
+    let encoded = custom::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    Ok(())
+}
+"#;
+    let mut source = source.to_owned();
+    source.push_str("fn exhausted(value: &Value) -> Result<(), Error> {\nlet encoded = serde_json::to_vec(value)?;\nif encoded.len() > MAX { return Err(Error::TooLarge); }\n");
+    for _ in 0..40 {
+        source.push_str("observe();\n");
+    }
+    source.push_str("Ok(())\n}\n");
+    source.push_str("fn wide(value: &Value) -> Result<(), Error> {\nlet encoded = serde_json::to_vec(value)?;\nif encoded.len() > MAX { return Err(Error::TooLarge); }\nobserve((");
+    for _ in 0..600 {
+        source.push_str("0,");
+    }
+    source.push_str("));\nOk(())\n}\n");
+    let findings = rustok_doctor::scan_source(Path::new("src/named_json_count.rs"), &source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            [
+                "let length_only =",
+                "let measured =",
+                "let measured_with_depth =",
+            ]
+            .iter()
+            .any(|prefix| line.trim_start().starts_with(prefix))
+        })
+        .map(|(line, _)| line + 1)
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn json_byte_count_reviews_only_discarded_serialization_buffers() {
+    let source = r#"
+fn count(value: &serde_json::Value) -> Result<usize, Error> {
+    let first = serde_json::to_vec(value).map(|bytes| bytes.len())?;
+    let fallback = ::serde_json::to_vec(value).map_or(0, |encoded| encoded.len());
+    let direct = serde_json::to_vec(value)?.len();
+    let mapped_error = serde_json::to_vec(value).map_err(convert)?.len();
+    let retained = serde_json::to_vec(value)?;
+    send(&retained);
+    let used = retained.len();
+    let custom = custom::to_vec(value).map(|bytes| bytes.len());
+    let non_length = serde_json::to_vec(value).map(|bytes| checksum(&bytes));
+    let side_effect = serde_json::to_vec(value).map(|bytes| { write(&bytes); bytes.len() });
+    let unrelated = serde_json::to_vec(value).map(|bytes| other.len());
+    let other_map = serde_json::to_vec(value).map(|bytes| bytes.len() + extra());
+    let bounded = serde_json::to_writer(&mut counter, value).map(|_| counter.len());
+    Ok(first + fallback + direct + mapped_error + used)
+}
+#[cfg(test)]
+fn fixture(value: &serde_json::Value) -> usize {
+    serde_json::to_vec(value).map_or(0, |bytes| bytes.len())
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/json_count.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            [
+                "let first =",
+                "let fallback =",
+                "let direct =",
+                "let mapped_error =",
+            ]
+            .iter()
+            .any(|prefix| line.trim_start().starts_with(prefix))
+        })
+        .map(|(line, _)| line + 1)
+        .collect();
+    assert_eq!(actual, expected);
 }
 
 #[test]
@@ -3361,6 +3859,131 @@ fn inspect(entry: &serde_json::Value, job: &Job) {
 }
 
 #[test]
+fn repeated_linear_lookup_reviews_leading_for_loop_searches() {
+    let source = r#"
+fn review() {
+    for name in names {
+        let first = reference.tables.iter().find(|row| row.relation == name); // report here
+        let second = candidate.tables.iter().find(|row| row.relation == name); // report here
+        compare(first, second);
+    }
+    for field in &fields {
+        if !seen.insert(field.key.as_str()) { return Err(duplicate()); }
+        let source = snapshot.fields.iter().find(|source| source.descriptor.key == field.key).ok_or(missing())?; // report here
+        apply(source);
+    }
+    for owner in owners {
+        let first = old.iter().find(|row| row.topic() == owner.topic() && row.group_name() == owner.predecessor_group()).ok_or_else(missing)?; // report here
+        let second = released.iter().find(|row| { row.topic() == owner.topic() && row.group_name() == owner.successor_group() }).ok_or_else(missing)?; // report here
+        let third = current.iter().find(|row| row.topic() == owner.topic() && row.group_name() == owner.successor_group()).ok_or_else(missing)?; // report here
+        verify(first, second, third);
+    }
+    for route in routes.iter() {
+        let locale = target_routes.iter().find(|target| target.locale == route.locale).map(|r| r.locale.as_str()).or(fallback).unwrap_or(first); // report here
+        send(locale);
+    }
+    for item in items.iter().take(1) {
+        let selected = rows.iter().find(|row| row.id == item.id);
+        use_it(selected);
+    }
+    for item in items {
+        let selected = item.rows.iter().find(|row| row.id == item.id);
+        use_it(selected);
+    }
+    for item in items {
+        let selected = rows.iter().find(|row| row.id == fixed);
+        use_it(selected);
+    }
+    for item in items {
+        let selected = rows.iter().find(|row| row.id == item.id || row.other == item.other);
+        use_it(selected);
+    }
+    for item in items {
+        let selected = rows.iter().find(|row| row.key(extra) == item.key(extra));
+        use_it(selected);
+    }
+    for item in items {
+        let selected = rows.iter().find(|row| row.id == item.id); // report here
+        let nested = selected.iter().find(|row| row.id == item.id);
+        use_it(nested);
+    }
+    for item in items {
+        observe();
+        let selected = rows.iter().find(|row| row.id == item.id);
+        use_it(selected);
+    }
+    for item in items {
+        let selected = index.get(&item.id);
+        use_it(selected);
+    }
+}
+#[cfg(test)]
+fn fixture() {
+    for item in items { let selected = rows.iter().find(|row| row.id == item.id); }
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report here").then_some(index + 1))
+        .collect();
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/for_lookup.rs"), source)
+        .into_iter()
+        .filter(|f| f.pattern_id == "P-RUST-REPEATED-LINEAR-LOOKUP")
+        .map(|f| f.line)
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn repeated_linear_lookup_reviews_filter_membership_by_outer_key() {
+    let source = r#"
+fn inspect() {
+    let remaining = providers.iter().filter(|provider| {
+        !candidates.iter().any(|candidate| candidate.id == provider.id) // report here
+            && provider_allowed(provider)
+    });
+    let missing = request.permissions.iter().filter(|permission| {
+        !matched_permissions.iter().any(|matched| matched == *permission) // report here
+    });
+    let unknown = object.keys().filter(|candidate| !allowed_keys.iter().any(|allowed| allowed == *candidate)); // report here
+    let matches = rows.into_iter().filter(|row| reference.iter().any(|entry| row.id == entry.id)); // report here
+    let indexed = rows.iter().filter(|row| index.contains(&row.id));
+    let singleton = maybe_row.filter(|row| reference.iter().any(|entry| row.id == entry.id));
+    let own_collection = rows.iter().filter(|row| row.entries.iter().any(|entry| row.id == entry.id));
+    let same_collection = rows.iter().filter(|row| rows.iter().any(|entry| row.id == entry.id));
+    let fixed = rows.iter().filter(|row| reference.iter().any(|entry| entry.id == fixed));
+    let other_key = rows.iter().filter(|row| reference.iter().any(|entry| row.id == entry.other()));
+    let side_effect = rows.iter().filter(|row| { observe(); reference.iter().any(|entry| row.id == entry.id) });
+    let alternative = rows.iter().filter(|row| reference.iter().any(|entry| row.id == entry.id) || enabled(row));
+    let scalar_clippy = rows.iter().filter(|row| reference.iter().any(|entry| entry == row));
+    let captured_shadow = rows.iter().filter(|reference| reference.iter().any(|entry| entry.id == reference.id));
+}
+#[cfg(test)]
+fn fixture() {
+    let remaining = providers.iter().filter(|provider| candidates.iter().any(|candidate| candidate.id == provider.id));
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report here").then_some(index + 1))
+        .collect();
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/filter_lookup.rs"), source)
+        .into_iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-REPEATED-LINEAR-LOOKUP")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn repeated_linear_lookup_reports_inner_search_by_outer_key() {
     let source = r#"
 fn sample(rows: &[Row], keys: &[Item], owned: Vec<Item>, fixed: &str) {
@@ -3734,10 +4357,7 @@ fn fixture() {
             "P-RUST-DURATION-UNIT-MISMATCH",
             &["let seconds =", "let nanos ="][..],
         ),
-        (
-            "P-RUST-STRING-FORMAT-ALLOCATION",
-            &["text.push_str(&std::format!"][..],
-        ),
+        ("P-RUST-STRING-FORMAT-ALLOCATION", &[][..]),
     ] {
         let expected_lines: Vec<_> = source
             .lines()
@@ -3934,6 +4554,85 @@ async fn fixture() -> u32 { 42 }
         actual.sort_unstable();
         assert_eq!(actual, expected_lines, "{rule}");
     }
+}
+
+#[test]
+fn http_response_length_preflight_is_not_a_streaming_budget() {
+    let source = r#"
+const LIMIT: usize = 1024 * 1024;
+async fn read(response: reqwest::Response) -> Result<Bytes, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) {
+        return Err(Error::TooLarge);
+    }
+    let full_bytes = response.bytes().await.map_err(convert)?;
+    if full_bytes.len() > LIMIT { return Err(Error::TooLarge); }
+    Ok(full_bytes)
+}
+struct Owner;
+impl Owner {
+    async fn read(&self, reply: ::reqwest::Response, max: u64) -> Result<String, Error> {
+        if reply.content_length().is_some_and(|length| length > max) { return Err(Error::TooLarge); }
+        let full_text = reply.text().await?;
+        Ok(full_text)
+    }
+}
+trait OwnerContract {
+    async fn read(reply: reqwest::Response) -> Result<Payload, Error> {
+        if reply.content_length().is_some_and(|length| length > 1024) { return Err(Error::TooLarge); }
+        let full_json = reply.json::<Payload>().await?;
+        Ok(full_json)
+    }
+}
+async fn buffered(mut response: reqwest::Response) -> Result<Vec<u8>, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) { return Err(Error::TooLarge); }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len().saturating_add(chunk.len()) > LIMIT { return Err(Error::TooLarge); }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+async fn other_type(response: custom::Response) -> Result<Bytes, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) { return Err(Error::TooLarge); }
+    let custom = response.bytes().await?;
+    Ok(custom)
+}
+async fn different_response(first: reqwest::Response, second: reqwest::Response) -> Result<Bytes, Error> {
+    if first.content_length().is_some_and(|length| length > LIMIT as u64) { return Err(Error::TooLarge); }
+    let unrelated = second.bytes().await?;
+    Ok(unrelated)
+}
+async fn shadowed(response: reqwest::Response) -> Result<Bytes, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) { return Err(Error::TooLarge); }
+    let response = bounded(response);
+    let custom = response.bytes().await?;
+    Ok(custom)
+}
+async fn ignored_length(response: reqwest::Response) -> Result<Bytes, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) { log(); }
+    let custom = response.bytes().await?;
+    Ok(custom)
+}
+#[cfg(test)]
+async fn fixture(response: reqwest::Response) -> Result<Bytes, Error> {
+    if response.content_length().is_some_and(|length| length > LIMIT as u64) { return Err(Error::TooLarge); }
+    let custom = response.bytes().await?;
+    Ok(custom)
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/http_limits.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-HTTP-FULL-BODY-BUFFER")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.trim_start().starts_with("let full_"))
+        .map(|(line, _)| line + 1)
+        .collect();
+    assert_eq!(actual, expected);
 }
 
 #[test]
@@ -4767,6 +5466,176 @@ fn sync() {
             .collect();
         assert_eq!(lines, expected, "{rule}");
     }
+}
+
+#[test]
+fn imported_filesystem_calls_are_reviewed_only_in_direct_async_roots() {
+    let source = r#"
+use std::{fs::{self as disk, File}, path::Path};
+async fn cleanup(path: &Path) -> Result<(), Error> {
+    disk::create_dir(path)?; // report
+    if needed() { disk::remove_dir_all(path)?; } // report
+    Ok(())
+}
+impl Worker {
+    async fn inspect(&self, path: &Path) -> Result<(), Error> {
+        let size = disk::metadata(path)?.len(); // report
+        let input = disk::File::open(path)?; // report
+        use_result(size, input)
+    }
+}
+async fn offload(path: &Path) {
+    tokio::task::spawn_blocking(|| disk::remove_dir_all(path)).await;
+    let later = || disk::read(path);
+    let deferred = async { disk::read(path) };
+}
+async fn local_import(path: &Path) {
+    use tokio::fs as disk;
+    disk::read(path).await;
+}
+async fn generic_shadow<disk>(path: &Path) {
+    disk::read(path);
+}
+#[tokio::main]
+async fn main() { disk::read("entry-point"); }
+#[cfg(test)]
+async fn fixture() { disk::read("fixture"); }
+fn synchronous(path: &Path) { disk::read(path); }
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/service.rs"), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-BLOCKING-IO-IN-ASYNC")
+            .map(|f| {
+                assert_eq!(f.confidence, rustok_doctor::Confidence::Heuristic);
+                f.line
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(scan(source), expected);
+    assert!(
+        scan(&source.replace(
+            "use std::{fs::{self as disk, File}, path::Path};",
+            "use tokio::{fs as disk};"
+        ))
+        .is_empty()
+    );
+    assert!(
+        scan(&source.replace(
+            "use std::{fs::{self as disk, File}, path::Path};",
+            "mod std {}
+use std::{fs::{self as disk, File}, path::Path};"
+        ))
+        .is_empty()
+    );
+    assert!(scan(&format!("use custom as std;\n{source}")).is_empty());
+    assert!(scan(&format!("use custom::*;\n{source}")).is_empty());
+}
+
+#[test]
+fn file_read_defaults_preserve_error_review_for_explicit_std_imports() {
+    let source = r#"use std::{fs::{self as disk, File}, path::Path};
+use std::fs;
+fn build(path: &Path) -> Result<(), Error> {
+    if missing_destination {
+        let bytes = disk::read(path).unwrap_or_default(); // report
+        write(bytes)?;
+    }
+    let text = fs::read_to_string(path).unwrap_or_default(); // report
+    let qualified = std::fs::read(path).unwrap_or_default(); // report
+    let good = std::fs::read(path)?;
+    let checked = disk::read(path).unwrap_or_else(|error| panic!("{error}"));
+    let retained = disk::read(path);
+    let custom = custom::fs::read(path).unwrap_or_default();
+    let deferred = || disk::read(path).unwrap_or_default();
+    let later = async { disk::read(path).unwrap_or_default() };
+    Ok(())
+}
+impl Owner {
+    async fn load(&self, path: &Path) {
+        let bytes = disk::read(path).unwrap_or_default(); // report
+        let data = tokio::fs::read(path).await.unwrap_or_default();
+    }
+    fn locally_shadowed(&self, path: &Path) {
+        use custom::fs as disk;
+        let bytes = disk::read(path).unwrap_or_default();
+    }
+}
+fn generic_shadow<disk>() { let value = disk::read(path).unwrap_or_default(); }
+fn generic_std<std>() { let value = std::fs::read(path).unwrap_or_default(); }
+#[cfg(test)]
+fn fixture() { let bytes = disk::read(path).unwrap_or_default(); }
+"#;
+    let scan = |source: &str| {
+        syn::parse_file(source).expect("valid Rust syntax");
+        rustok_doctor::scan_source(Path::new("src/build.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-IO-ERROR-DISCARDED")
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                finding.line
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(scan(source), expected);
+    for (path, expected_count) in [
+        ("src/lib.rs", 4),
+        ("build.rs", 4),
+        ("examples/build.rs", 0),
+        ("tests/build.rs", 0),
+    ] {
+        assert_eq!(
+            rustok_doctor::scan_source(Path::new(path), source)
+                .iter()
+                .filter(|finding| finding.pattern_id == "P-RUST-IO-ERROR-DISCARDED")
+                .count(),
+            expected_count,
+            "{path}"
+        );
+    }
+    assert!(
+        !rustok_doctor::scan_source(
+            Path::new("build.rs"),
+            "fn main() { let data = loader().unwrap(); }"
+        )
+        .iter()
+        .any(|finding| finding.pattern_id == "P-ZERO-PANIC-PROD")
+    );
+    let repeated_sort = "fn main() { data.sort(); data.sort(); }";
+    assert!(
+        rustok_doctor::scan_source(Path::new("src/lib.rs"), repeated_sort)
+            .iter()
+            .any(|finding| finding.pattern_id == "P-RUST-REPEATED-SORT")
+    );
+    assert!(
+        !rustok_doctor::scan_source(Path::new("build.rs"), repeated_sort)
+            .iter()
+            .any(|finding| finding.pattern_id == "P-RUST-REPEATED-SORT")
+    );
+    assert!(scan(&format!("use custom as std;\n{source}")).is_empty());
+    assert!(scan(&format!("use custom::*;\n{source}")).is_empty());
+    assert_eq!(
+        scan("fn build() { let bytes = std::fs::read(path).unwrap_or_default(); }"),
+        [1]
+    );
+    assert!(
+        scan("use tokio::fs; fn build() { let bytes = fs::read(path).unwrap_or_default(); }")
+            .is_empty()
+    );
+    assert!(
+        scan("mod std {} fn build() { let bytes = std::fs::read(path).unwrap_or_default(); }")
+            .is_empty()
+    );
 }
 
 #[test]

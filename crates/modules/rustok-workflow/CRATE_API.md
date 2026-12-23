@@ -12,6 +12,12 @@
 
 ## Lifecycle and admission guards
 
+- Event, manual and authenticated webhook admission carries the exact selected
+  definition revision through the parent-row lock. If the definition, steps,
+  status or webhook credentials changed before admission, reject the stale
+  selection before committing an execution receipt. A manual force request may
+  bypass inactive status only for the same revision.
+
 - Cron syntax is validated with the runtime parser when a Workflow enters
   `active`, when an active cron is modified, and when an active workflow
   version is restored. Draft configurations may be incomplete.

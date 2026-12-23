@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
 import test from 'node:test';
-import { findThreadPostIndex, forumThreadPostSelector } from './thread-navigation.ts';
+import { findThreadPostIndex, forumReadingLine, forumThreadPostSelector } from './thread-navigation.ts';
+import { revealForumPostStart } from './reply-anchor.ts';
 
 const source = readFileSync(
   new URL('./use-thread-navigation.ts', import.meta.url),
@@ -40,6 +41,7 @@ function harness(initial) {
   let posts = [];
   const window = {
     innerHeight: 800,
+    getComputedStyle: () => ({ scrollMarginTop: initial.scrollMarginTop ?? '' }),
     requestAnimationFrame: (fn) => {
       frames.set(++frameId, fn);
       return frameId;
@@ -65,7 +67,9 @@ function harness(initial) {
   };
   const bindings = {
     findThreadPostIndex,
+    forumReadingLine,
     forumThreadPostSelector,
+    revealForumPostStart: (target) => revealForumPostStart(target, initial.reducedMotion ?? false),
     window,
     ResizeObserver: class {
       constructor(callback) {
@@ -131,7 +135,11 @@ function harness(initial) {
             assert.deepEqual(options, { preventScroll: true });
             focused.push(i + 1);
           },
-          scrollIntoView: () => scrolled.push(i + 1),
+          scrollIntoView: (options) => {
+            assert.equal(options.block, 'start');
+            assert.equal(options.behavior, initial.reducedMotion ? 'instant' : 'smooth');
+            scrolled.push(i + 1);
+          },
         };
         post.top = top;
         return post;
@@ -393,4 +401,22 @@ test('resized posts and the mobile layout update the reader without scroll event
   assert.equal(h.resizeObservers.size, 0);
   h.resizeLayout('parent');
   assert.equal(h.frames.size, 0);
+});
+
+test('aligned short posts remain active and a reduced-motion jump starts at the post', async () => {
+  const h = harness({ scopeKey: 'a', loadedReplies: 2, hasMore: false, scrollMarginTop: '96px', reducedMotion: true });
+  h.setPosts([96, 170, 250]);
+  const nav = h.render();
+  h.commit();
+  h.measure();
+  assert.equal(h.render().currentPost, 1);
+  await nav.jumpToPost(2);
+  h.setPosts([10, 96, 170]);
+  h.render();
+  h.commit();
+  h.scroll();
+  h.measure();
+  assert.equal(h.render().currentPost, 2);
+  assert.deepEqual(h.scrolled, [2]);
+  assert.deepEqual(h.focused, [2]);
 });

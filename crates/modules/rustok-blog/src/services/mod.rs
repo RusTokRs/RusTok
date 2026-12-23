@@ -1,5 +1,6 @@
 //! Services for the Blog module
 
+mod analytics;
 mod category;
 mod comment;
 mod comment_projection;
@@ -14,6 +15,7 @@ pub(crate) mod tag;
 pub mod taxonomy;
 mod widget;
 
+pub use analytics::{BlogPostStatsSnapshot, load_blog_post_stats_snapshot};
 pub use widget::BlogWidgetService;
 
 pub use category::{CategoryCommandService, CategoryService};

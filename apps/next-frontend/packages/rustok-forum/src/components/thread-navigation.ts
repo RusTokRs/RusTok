@@ -99,6 +99,16 @@ export function threadPostTotal(
   return hasMore ? Math.max(replies + 2, ownerTotal + 1) : replies + 1;
 }
 
+/** The anchor's actual CSS scroll margin determines the reading line; one pixel
+ * of tolerance keeps an aligned post active even with fractional layout. */
+export function forumReadingLine(viewportHeight: number, scrollMarginTop: number): number | undefined {
+  if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) return undefined;
+  const line = Number.isFinite(scrollMarginTop) && scrollMarginTop >= 0
+    ? scrollMarginTop + 1
+    : viewportHeight * 0.25;
+  return Math.min(line, Math.max(0, viewportHeight - 1));
+}
+
 /** Find the post crossing the reading line in O(log n), including tall posts. */
 export function findThreadPostIndex(
   count: number,
