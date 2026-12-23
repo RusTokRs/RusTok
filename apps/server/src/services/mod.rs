@@ -535,22 +535,6 @@ pub mod module_event_dispatcher {
             ))
         })?;
 
-        #[cfg(feature = "mod-seo")]
-        {
-            let event_bus =
-                crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
-            rustok_seo::register_seo_translation_target_provider(
-                &mut extensions,
-                db.clone(),
-                event_bus,
-            )
-            .map_err(|error| {
-                Error::Message(format!(
-                    "SEO Translation target provider registration failed: {error}"
-                ))
-            })?;
-        }
-
         rustok_index::materialize_postgres_index_query_runtime(&mut extensions, db.clone())
             .map_err(|error| {
                 Error::Message(format!("Index query runtime composition failed: {error}"))
@@ -609,6 +593,83 @@ pub mod module_event_dispatcher {
         }
 
         Ok(Arc::new(extensions))
+    }
+
+    #[cfg(all(
+        test,
+        feature = "mod-navigation",
+        feature = "mod-pages",
+        feature = "mod-commerce",
+        feature = "mod-marketplace_seller",
+        feature = "mod-seo"
+    ))]
+    mod native_content_translation_selection_tests {
+        use super::*;
+        use std::collections::BTreeSet;
+
+        #[tokio::test]
+        async fn native_content_and_commerce_translation_providers_follow_owner_selection() {
+            let settings = RustokSettings::default();
+            let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+            let bus = rustok_core::events::TransactionalEventBus::new(Arc::new(
+                rustok_outbox::OutboxTransport::new(db.clone()),
+            ));
+            for selected in [false, true] {
+                let registry = ModuleRegistry::new();
+                let registry = if selected {
+                    registry
+                        .register(rustok_navigation::NavigationModule)
+                        .register(rustok_pages::PagesModule)
+                        .register(rustok_commerce::CommerceModule)
+                        .register(rustok_marketplace_seller::MarketplaceSellerModule)
+                        .register(rustok_seo::SeoModule)
+                } else {
+                    registry
+                };
+                #[cfg(feature = "mod-reactions")]
+                let registry = registry.register(rustok_reactions::ReactionsModule);
+                #[cfg(feature = "mod-moderation")]
+                let registry = registry.register(rustok_moderation::ModerationModule);
+                let runtime_ctx = ServerRuntimeContext::new(db.clone(), settings.clone());
+                runtime_ctx.shared_insert(bus.clone());
+                let extensions = build_shared_runtime_extensions_with_host_providers(
+                    &registry,
+                    &settings,
+                    runtime_ctx,
+                    crate::auth::test_auth_config("native-content-translation-selection".into()),
+                )
+                .expect("host composition must resolve exactly the selected factory declarations");
+                let descriptors =
+                    rustok_translation_targets::translation_target_registry(&extensions)
+                        .map(|registry| registry.descriptors())
+                        .unwrap_or_default();
+                let actual = descriptors
+                    .iter()
+                    .filter_map(|descriptor| {
+                        let owner = descriptor.owner_slug.as_str();
+                        matches!(
+                            owner,
+                            "navigation" | "pages" | "commerce" | "marketplace_seller" | "seo"
+                        )
+                        .then_some((owner, descriptor.resource_kind.as_str()))
+                    })
+                    .collect::<BTreeSet<_>>();
+                if selected {
+                    assert_eq!(
+                        actual,
+                        BTreeSet::from([
+                            ("navigation", "menu"),
+                            ("pages", "page_metadata"),
+                            ("commerce", "collection_copy"),
+                            ("marketplace_seller", "seller_presentation"),
+                            ("seo", "seo_copy"),
+                        ])
+                    );
+                } else {
+                    assert!(actual.is_empty());
+                }
+            }
+        }
     }
 
     #[cfg(all(test, feature = "mod-product"))]

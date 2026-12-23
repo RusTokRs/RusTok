@@ -86,6 +86,7 @@ impl RusToKModule for PagesModule {
         &self,
         extensions: &mut ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
+        crate::translation_target::declare_translation_target_factory(extensions)?;
         rustok_search_ports::embedded::register_public_search_sources(extensions, [self.slug()])?;
         rustok_search_ports::embedded::register_search_projection_source(
             extensions,
@@ -205,11 +206,10 @@ mod tests {
     #[cfg(feature = "runtime")]
     #[test]
     fn pages_registers_scheduled_publishing_module_work() {
-        let module = PagesModule::new();
-        let mut extensions = ModuleRuntimeExtensions::default();
-        module
-            .register_runtime_extensions(&mut extensions)
-            .expect("pages runtime extension registration");
+        let extensions = rustok_core::ModuleRegistry::new()
+            .register(PagesModule::new())
+            .build_runtime_extensions()
+            .expect("selected Pages runtime extension registration");
         let registrations = extensions
             .get::<rustok_runtime::ModuleWorkRegistrations>()
             .expect("pages must publish module work registrations");

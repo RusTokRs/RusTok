@@ -34,6 +34,7 @@ server = [
     "dep:rustok-page-builder",
     "dep:rustok-seo-targets",
     "dep:rustok-translation-targets",
+    "rustok-translation-targets/native-runtime",
     "dep:rustok-telemetry",
     "dep:rustok-tenant",
     "dep:rustok-web",

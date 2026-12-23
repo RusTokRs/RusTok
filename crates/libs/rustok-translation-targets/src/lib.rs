@@ -27,7 +27,8 @@ pub mod provider_support;
 mod native_registration;
 #[cfg(feature = "native-runtime")]
 pub use native_registration::{
-    materialize_native_translation_target_factories, register_native_translation_target_factory,
+    materialize_native_translation_target_factories,
+    register_native_event_translation_target_factory, register_native_translation_target_factory,
 };
 
 macro_rules! string_identity {
@@ -931,6 +932,7 @@ mod tests {
             descriptor: TranslationTargetProviderDescriptor,
             calls: Arc<AtomicUsize>,
             duplicate: bool,
+            requires_events: bool,
         }
         impl MigrationSource for DeclaringModule {
             fn migrations(&self) -> Vec<Box<dyn rustok_core::module::MigrationTrait>> {
@@ -957,15 +959,26 @@ mod tests {
             ) -> rustok_core::Result<()> {
                 let register = |extensions: &mut ModuleRuntimeExtensions| {
                     let calls = self.calls.clone();
-                    register_native_translation_target_factory(
-                        extensions,
-                        self.descriptor.clone(),
-                        move |_| {
-                            calls.fetch_add(1, Ordering::SeqCst);
-                            Ok(Arc::new(DummyProvider))
-                        },
-                    )
-                    .map_err(|error| rustok_core::Error::Validation(error.to_string()))
+                    let result = if self.requires_events {
+                        register_native_event_translation_target_factory(
+                            extensions,
+                            self.descriptor.clone(),
+                            move |_, _| {
+                                calls.fetch_add(1, Ordering::SeqCst);
+                                Arc::new(DummyProvider)
+                            },
+                        )
+                    } else {
+                        register_native_translation_target_factory(
+                            extensions,
+                            self.descriptor.clone(),
+                            move |_| {
+                                calls.fetch_add(1, Ordering::SeqCst);
+                                Ok(Arc::new(DummyProvider))
+                            },
+                        )
+                    };
+                    result.map_err(|error| rustok_core::Error::Validation(error.to_string()))
                 };
                 register(extensions)?;
                 if self.duplicate {
@@ -992,6 +1005,7 @@ mod tests {
                     descriptor,
                     calls: calls.clone(),
                     duplicate,
+                    requires_events: false,
                 })
                 .build_runtime_extensions()
         };
@@ -1036,6 +1050,27 @@ mod tests {
         ));
         assert!(translation_target_registry(&extensions).is_none());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        let mut extensions = ModuleRegistry::new()
+            .register(DeclaringModule {
+                slug: "content",
+                descriptor: DummyProvider::descriptor(),
+                calls: calls.clone(),
+                duplicate: false,
+                requires_events: true,
+            })
+            .build_runtime_extensions()
+            .unwrap();
+        assert!(matches!(
+            materialize_native_translation_target_factories(&mut extensions, &host),
+            Err(TranslationTargetRegistryError::FactoryUnavailable { .. })
+        ));
+        assert!(translation_target_registry(&extensions).is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        let host = host.with_shared_value(rustok_core::events::TransactionalEventBus::read_only());
+        materialize_native_translation_target_factories(&mut extensions, &host).unwrap();
+        assert!(translation_target_registry(&extensions).is_some());
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 
     #[test]

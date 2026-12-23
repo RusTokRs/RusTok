@@ -1188,56 +1188,9 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     #[cfg(feature = "mod-blog")]
     blog_public_comments_snapshot::register(&mut extensions, &runtime_ctx);
 
-    #[cfg(feature = "mod-navigation")]
-    {
-        let provider = rustok_navigation::NavigationMenuTranslationTargetProvider::new(Arc::new(
-            rustok_navigation::MenuService::new(db.clone()),
-        ));
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Navigation menu translation target provider registration failed: {error}"
-                ))
-            })?;
-    }
-
-    #[cfg(feature = "mod-pages")]
-    {
-        let event_bus =
-            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
-        let provider = rustok_pages::PagesMetadataTranslationTargetProvider::new(Arc::new(
-            rustok_pages::PageService::new(db.clone(), event_bus),
-        ));
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Pages metadata translation target provider registration failed: {error}"
-                ))
-            })?;
-    }
-
     #[cfg(feature = "mod-product")]
     if registry.contains("product") && !settings.runtime.is_registry_only() {
         install_selected_product_translation_targets(&runtime_ctx, &mut extensions)?;
-    }
-
-    #[cfg(feature = "mod-commerce")]
-    {
-        let event_bus =
-            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
-        let service = Arc::new(
-            rustok_commerce::services::collection_translation::CollectionTranslationService::new(
-                db.clone(),
-                event_bus,
-            ),
-        );
-        let provider = rustok_commerce::CommerceCollectionTranslationTargetProvider::new(service);
-        rustok_translation_targets::register_translation_target_provider(&mut extensions, provider)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "Commerce Collection translation target provider registration failed: {error}"
-                ))
-            })?;
     }
 
     if registry.contains("channel") {
@@ -1277,18 +1230,6 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             });
         extensions.insert(fulfillment_registry);
     }
-
-    #[cfg(feature = "mod-marketplace_seller")]
-    rustok_marketplace_seller::register_marketplace_seller_translation_target_provider(
-        &mut extensions,
-        db.clone(),
-        crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
-    )
-    .map_err(|error| {
-        Error::Message(format!(
-            "Marketplace Seller presentation translation target provider registration failed: {error}"
-        ))
-    })?;
 
     #[cfg(feature = "commerce-marketplace-financial")]
     {
@@ -2490,7 +2431,7 @@ mod tests {
         );
         #[cfg(feature = "mod-navigation")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "navigation"
                         && descriptor.resource_kind.as_str() == "menu"
@@ -2498,7 +2439,7 @@ mod tests {
         );
         #[cfg(feature = "mod-pages")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "pages"
                         && descriptor.resource_kind.as_str() == "page_metadata"
@@ -2578,7 +2519,7 @@ mod tests {
         );
         #[cfg(feature = "mod-commerce")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "commerce"
                         && descriptor.resource_kind.as_str() == "collection_copy"
@@ -2610,7 +2551,7 @@ mod tests {
         );
         #[cfg(feature = "mod-marketplace_seller")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "marketplace_seller"
                         && descriptor.resource_kind.as_str() == "seller_presentation"

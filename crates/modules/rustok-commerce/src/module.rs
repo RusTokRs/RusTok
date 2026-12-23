@@ -36,6 +36,13 @@ impl RusToKModule for CommerceModule {
         crate::RUNTIME_DEPENDENCIES
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        crate::collection_translation_target::declare_translation_target_factory(extensions)
+    }
+
     fn register_event_listeners(
         &self,
         registry: &mut ModuleEventListenerRegistry,

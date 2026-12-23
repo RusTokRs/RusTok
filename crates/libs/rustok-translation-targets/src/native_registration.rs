@@ -66,6 +66,33 @@ pub fn register_native_translation_target_factory(
     Ok(())
 }
 
+/// Event-writing owner factories must capture the host-selected transactional
+/// writer. A detached host without that capability is not allowed to silently
+/// construct a substitute writer.
+pub fn register_native_event_translation_target_factory(
+    extensions: &mut ModuleRuntimeExtensions,
+    descriptor: TranslationTargetProviderDescriptor,
+    factory: impl Fn(
+        &HostRuntimeContext,
+        rustok_core::events::TransactionalEventBus,
+    ) -> Arc<dyn TranslationTargetProvider>
+    + Send
+    + Sync
+    + 'static,
+) -> Result<(), TranslationTargetRegistryError> {
+    let owner_slug = descriptor.owner_slug.clone();
+    let resource_kind = descriptor.resource_kind.clone();
+    register_native_translation_target_factory(extensions, descriptor, move |host| {
+        let events = host
+            .shared_get::<rustok_core::events::TransactionalEventBus>()
+            .ok_or_else(|| TranslationTargetRegistryError::FactoryUnavailable {
+                owner_slug: owner_slug.clone(),
+                resource_kind: resource_kind.clone(),
+            })?;
+        Ok(factory(host, events))
+    })
+}
+
 fn duplicate(key: &(OwnerSlug, ResourceKind)) -> TranslationTargetRegistryError {
     TranslationTargetRegistryError::DuplicateProvider {
         owner_slug: key.0.clone(),

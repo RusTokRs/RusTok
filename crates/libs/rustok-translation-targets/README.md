@@ -76,8 +76,11 @@ and supplies a factory that receives the host's runtime context. The host calls
 the neutral materializer once during composition. The declaration owner must
 match the module's trusted registration identity; duplicate owner/resource keys
 and changed factory descriptors fail composition without publishing a partial
-registry. Region, Inventory, Pricing and Fulfillment use this mechanism rather
-than module-specific server registration. Detached trusted compositions can
+registry. Region, Inventory, Pricing, Fulfillment, Navigation, Pages, Commerce,
+Marketplace Seller and SEO use this mechanism rather than module-specific
+server registration. Event-writing owners use
+`register_native_event_translation_target_factory` to capture the exact host
+transactional Events writer; missing writer binding fails materialization. Detached trusted compositions can
 still register explicit provider values using `register_translation_target_provider`.
 Portable or untrusted plugin execution needs its own admitted transport binding;
 native registration does not grant portable plugins database access.

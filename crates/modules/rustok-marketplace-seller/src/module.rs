@@ -35,6 +35,13 @@ impl RusToKModule for MarketplaceSellerModule {
         &["events"]
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        crate::translation_target::declare_translation_target_factory(extensions)
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::MARKETPLACE_SELLERS_CREATE,
