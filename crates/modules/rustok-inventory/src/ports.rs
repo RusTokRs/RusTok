@@ -18,8 +18,8 @@ use rustok_inventory_ports::{
     InventoryReservationReleaseSnapshot, InventoryReservationRequest, InventoryReservationSnapshot,
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Expr, ExprTrait},
 };
 use serde_json::Value;
@@ -556,7 +556,7 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         let available_quantity =
             available_quantity(&context, owner_operation, &txn, inventory_item.id).await?;
         event_plan
-            .publish(&txn, &self.events)
+            .publish(&txn, &self.events, &self.product)
             .await
             .map_err(|error| inventory_error_to_port_error(&context, owner_operation, error))?;
         txn.commit()
@@ -874,7 +874,7 @@ impl InventoryReservationIdentityPort for PersistentInventoryReservationIdentity
         let available_quantity =
             available_quantity(&context, owner_operation, &txn, item.id).await?;
         event_plan
-            .publish(&txn, &self.events)
+            .publish(&txn, &self.events, &self.product)
             .await
             .map_err(|error| inventory_error_to_port_error(&context, owner_operation, error))?;
         txn.commit()
@@ -970,43 +970,31 @@ fn require_tenant_variant(
         })
 }
 
-pub(super) async fn load_tenant_variants<C>(
+pub(super) async fn load_tenant_variants(
     context: &PortContext,
     owner_operation: &'static str,
-    conn: &C,
+    conn: &DatabaseTransaction,
     tenant_id: Uuid,
     variant_ids: &[Uuid],
-) -> Result<BTreeMap<Uuid, crate::product_port::InventoryProductVariantInfo>, PortError>
-where
-    C: ConnectionTrait,
-{
-    if variant_ids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let variants =
-        crate::product_port::find_variants_info_from_conn(conn, tenant_id, variant_ids).await?;
-
-    let mut map = BTreeMap::new();
-    for v in variants {
-        map.insert(v.variant_id, v);
-    }
-    for variant_id in variant_ids {
-        if !map.contains_key(variant_id) {
-            let facts = InventoryOwnerErrorFacts::uuid("variant_not_found", *variant_id);
-            log_inventory_port_failure(
-                context,
-                owner_operation,
-                "inventory.variant_not_found",
-                &facts,
-                false,
-            );
-            return Err(PortError::not_found(
-                "inventory.variant_not_found",
-                "inventory variant was not found",
-            ));
-        }
-    }
-    Ok(map)
+) -> Result<BTreeMap<Uuid, crate::product_port::InventoryProductVariantInfo>, PortError> {
+    // Explicit native compatibility for legacy shipment/restock/cancellation
+    // callers. Selected checkout and source-history writers carry their own
+    // capability; the remaining factories are tracked separately.
+    crate::InventoryProductAvailabilityRuntime::embedded_transaction()
+        .read_variant_references_in_tx(conn, tenant_id, variant_ids)
+        .await
+        .inspect_err(|error| {
+            if error.kind == PortErrorKind::NotFound {
+                let facts = InventoryOwnerErrorFacts::empty("variant_not_found");
+                log_inventory_port_failure(
+                    context,
+                    owner_operation,
+                    "inventory.variant_not_found",
+                    &facts,
+                    false,
+                );
+            }
+        })
 }
 
 pub(super) async fn load_inventory_item_for_update<C>(

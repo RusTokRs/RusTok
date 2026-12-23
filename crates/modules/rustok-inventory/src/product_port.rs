@@ -17,7 +17,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr};
+#[cfg(test)]
+use sea_orm::DatabaseTransaction;
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr};
 use uuid::Uuid;
 
 use rustok_product::services::catalog_references::{
@@ -188,6 +190,7 @@ pub(crate) async fn find_variant_info_from_conn<C: ConnectionTrait>(
 /// New allocations must serialize their policy/identity read with Product edits and
 /// deletion before acquiring an Inventory item lock. Release/adoption paths
 /// retain nonlocking Product reads, avoiding inversion of their item lock order.
+#[cfg(test)]
 pub(crate) async fn find_variant_info_for_reservation(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,

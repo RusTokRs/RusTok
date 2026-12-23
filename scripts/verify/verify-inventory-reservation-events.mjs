@@ -191,7 +191,7 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     const movement = method.slice(method.indexOf("let event_plan"));
     before(
       movement,
-      "event_plan.publish(&txn, self.event_bus())",
+      "event_plan.publish(&txn, self.event_bus(), &self.product_availability)",
       "txn.commit()",
       "fact in the same owner transaction",
     );
@@ -249,7 +249,7 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     const movement = method.slice(method.indexOf("let event_plan"));
     before(
       movement,
-      "event_plan.publish(&txn, &self.events)",
+      "event_plan.publish(&txn, &self.events, &self.product)",
       "txn.commit()",
       "identity movement and fact are atomic",
     );

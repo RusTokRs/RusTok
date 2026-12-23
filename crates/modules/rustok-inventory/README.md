@@ -18,8 +18,9 @@ This is not a reservation or permission to write. Native reservation and
 quantity operations separately require the selected Product transaction
 capability; Inventory uses the caller transaction and checks response scope.
 The reverse Product stock lifecycle declaration is also in the ORM-free Product
-ports crate. Explicit native compatibility paths, batch identity, deletion and
-source history still require Product runtime, so strict Inventory FBA remains
+ports crate. Deletion and source history now use the selected native interface, including
+parent/cursor/whole-batch proof. Ordinary legacy reference reads and explicit
+embedded factories still require Product runtime; strict Inventory FBA remains
 open.
 
 ## Known Limitations / Pending Implementation

@@ -65,7 +65,7 @@ test("source history refuses mutable page identity or weakened atomic checkpoint
     "saved.last_variant_id != request.after_variant_id",
     "update.exec(txn).await?.rows_affected != 1",
     "page::Entity::insert",
-    "super::snapshot::capture_with_budget(txn, tenant, *id, remaining)",
+    "super::snapshot::capture_with_budget(txn, product, tenant, *id, remaining)",
   ])
     fixture((root) => {
       change(root, files.baseline, marker, "unverified_checkpoint");
@@ -75,7 +75,7 @@ test("source history refuses mutable page identity or weakened atomic checkpoint
 
 test("source history refuses incomplete original snapshot and negative counter admission", () => {
   for (const marker of [
-    "verify_variant_with_parent_in_conn(",
+    "verify_variant_parent_in_tx(",
     "MAX_SOURCE_LEVELS + 1",
     "level.incoming_quantity < 0",
     "sha256_digest",

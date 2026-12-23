@@ -118,13 +118,32 @@ impl BootstrapService {
         Ok(location)
     }
 
-    #[instrument(skip(conn, events, location, input))]
     pub async fn create_initial_records_in_tx(
         conn: &sea_orm::DatabaseTransaction,
         events: &rustok_core::events::TransactionalEventBus,
         location: &entities::stock_location::Model,
         actor_id: Uuid,
         input: InitialInventory,
+    ) -> Result<(), sea_orm::DbErr> {
+        Self::create_initial_records_with_product_in_tx(
+            conn,
+            events,
+            location,
+            actor_id,
+            input,
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+        )
+        .await
+    }
+
+    #[instrument(skip(conn, events, location, input, product))]
+    pub(crate) async fn create_initial_records_with_product_in_tx(
+        conn: &sea_orm::DatabaseTransaction,
+        events: &rustok_core::events::TransactionalEventBus,
+        location: &entities::stock_location::Model,
+        actor_id: Uuid,
+        input: InitialInventory,
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> Result<(), sea_orm::DbErr> {
         if location.id.is_nil() {
             return Err(sea_orm::DbErr::Custom(
@@ -151,15 +170,14 @@ impl BootstrapService {
         }
         // INVARIANT: prove and lock the SKU (including its parent tenant) before
         // locking Inventory's location. The supplied model is not ownership proof.
-        let variant = crate::product_port::find_variant_info_for_reservation(
-            conn,
-            location.tenant_id,
-            input.variant_id,
-        )
-        .await?
-        .ok_or_else(|| {
-            sea_orm::DbErr::Custom("Initial inventory SKU ownership could not be verified".into())
-        })?;
+        let variant = product
+            .find_variant_info_for_reservation(conn, location.tenant_id, input.variant_id)
+            .await?
+            .ok_or_else(|| {
+                sea_orm::DbErr::Custom(
+                    "Initial inventory SKU ownership could not be verified".into(),
+                )
+            })?;
         let sku = crate::product_port::verify_variant_sku_snapshot(input.sku, variant.sku)
             .map_err(|()| {
                 sea_orm::DbErr::Custom(
@@ -218,13 +236,13 @@ impl BootstrapService {
             location.tenant_id,
             input.variant_id,
             Some(actor_id),
+            product,
         )
         .await?;
         Ok(())
     }
 
     /// Synchronizes Inventory's SKU snapshot without changing stock levels or history.
-    #[instrument(skip(txn, sku))]
     pub async fn sync_variant_sku_in_tx(
         txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
@@ -232,7 +250,27 @@ impl BootstrapService {
         variant_id: Uuid,
         sku: Option<String>,
     ) -> Result<(), super::QuantityWriteError> {
-        super::quantity::sync_variant_sku(txn, tenant_id, actor_id, variant_id, sku).await
+        Self::sync_variant_sku_with_product_in_tx(
+            txn,
+            tenant_id,
+            actor_id,
+            variant_id,
+            sku,
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+        )
+        .await
+    }
+
+    #[instrument(skip(txn, sku, product))]
+    pub(crate) async fn sync_variant_sku_with_product_in_tx(
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        variant_id: Uuid,
+        sku: Option<String>,
+        product: &crate::InventoryProductAvailabilityRuntime,
+    ) -> Result<(), super::QuantityWriteError> {
+        super::quantity::sync_variant_sku(txn, tenant_id, actor_id, variant_id, sku, product).await
     }
 
     /// Read-only owner selector shared with quantity planning; creation is a separate operation.
@@ -264,7 +302,6 @@ impl BootstrapService {
     }
 
     /// Caller owns commit/rollback, including canonical stock notification and Product effects.
-    #[instrument(skip(txn, events))]
     pub async fn update_initial_quantity_in_tx(
         txn: &sea_orm::DatabaseTransaction,
         events: &rustok_core::events::TransactionalEventBus,
@@ -273,6 +310,30 @@ impl BootstrapService {
         variant_id: Uuid,
         quantity: i32,
         expected_quantity: i32,
+    ) -> Result<(), super::QuantityWriteError> {
+        Self::update_initial_quantity_with_product_in_tx(
+            txn,
+            events,
+            tenant_id,
+            actor_id,
+            variant_id,
+            quantity,
+            expected_quantity,
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+        )
+        .await
+    }
+
+    #[instrument(skip(txn, events, product))]
+    pub(crate) async fn update_initial_quantity_with_product_in_tx(
+        txn: &sea_orm::DatabaseTransaction,
+        events: &rustok_core::events::TransactionalEventBus,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        variant_id: Uuid,
+        quantity: i32,
+        expected_quantity: i32,
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> Result<(), super::QuantityWriteError> {
         if quantity < 0 {
             return Err(super::quantity::QuantityWriteBlocker::InvalidRequest.into());
@@ -286,7 +347,7 @@ impl BootstrapService {
             super::quantity::Change::Set(quantity),
             Some(expected_quantity),
             None,
-            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+            product,
         )
         .await?;
         Ok(())
@@ -318,7 +379,15 @@ impl BootstrapService {
         // Variant and parent Product set before resolving any stock identity.
         super::public_channel::require_tenant_variant_identities(conn, tenant_id, variant_ids)
             .await?;
+        Self::load_available_quantities_for_verified_skus(conn, tenant_id, variant_ids).await
+    }
 
+    /// Stock-only owner projection. The caller has proved the exact Product scope.
+    pub(crate) async fn load_available_quantities_for_verified_skus<C: ConnectionTrait>(
+        conn: &C,
+        tenant_id: Uuid,
+        variant_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, i32>, sea_orm::DbErr> {
         let item_to_variant =
             super::quantity::load_projection_item_bindings(conn, variant_ids).await?;
         let levels = super::quantity::load_projection_levels(conn, &item_to_variant).await?;
@@ -336,7 +405,6 @@ impl BootstrapService {
 
     /// Remove only proved empty bookkeeping; never purge stock or retained history.
     /// The caller must propagate errors and roll back the enclosing transaction.
-    #[instrument(skip(txn, events))]
     pub async fn delete_records_for_variants_in_tx(
         txn: &sea_orm::DatabaseTransaction,
         events: &rustok_core::events::TransactionalEventBus,
@@ -344,7 +412,27 @@ impl BootstrapService {
         actor_id: Uuid,
         variant_ids: &[Uuid],
     ) -> Result<(), CatalogDeletionError> {
-        deletion::delete_records(txn, events, tenant_id, actor_id, variant_ids).await
+        Self::delete_records_for_variants_with_product_in_tx(
+            txn,
+            events,
+            tenant_id,
+            actor_id,
+            variant_ids,
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+        )
+        .await
+    }
+
+    #[instrument(skip(txn, events, product))]
+    pub(crate) async fn delete_records_for_variants_with_product_in_tx(
+        txn: &sea_orm::DatabaseTransaction,
+        events: &rustok_core::events::TransactionalEventBus,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        variant_ids: &[Uuid],
+        product: &crate::InventoryProductAvailabilityRuntime,
+    ) -> Result<(), CatalogDeletionError> {
+        deletion::delete_records(txn, events, tenant_id, actor_id, variant_ids, product).await
     }
 }
 

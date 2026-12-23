@@ -248,32 +248,32 @@ export function verifyInventorySourceDelivery({ root = repository } = {}) {
   for (const [key, marker] of [
     [
       "quantity",
-      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*self\.variant_id,\s*Some\(self\.actor_id\),?\s*\)/,
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*self\.variant_id,\s*Some\(self\.actor_id\),\s*product,?\s*\)/,
     ],
     [
       "reservation",
-      /pub\(crate\) async fn publish\(\s*self,\s*txn: &DatabaseTransaction,\s*events: &TransactionalEventBus,?\s*\)/,
+      /pub\(crate\) async fn publish\(\s*self,\s*txn: &DatabaseTransaction,\s*events: &TransactionalEventBus,\s*product: &crate::InventoryProductAvailabilityRuntime,?\s*\)/,
     ],
     [
       "reservation",
-      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*\*variant_id,\s*self\.actor_id,?\s*\)/,
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*\*variant_id,\s*self\.actor_id,\s*product,?\s*\)/,
     ],
     [
       "physical",
-      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*variant_id,\s*self\.actor_id,?\s*\)/,
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*variant_id,\s*self\.actor_id,\s*&crate::InventoryProductAvailabilityRuntime::embedded_transaction\(\),?\s*\)/,
     ],
     [
       "bootstrap",
-      /record_created\(\s*conn,\s*events,\s*location\.tenant_id,\s*input\.variant_id,\s*Some\(actor_id\),?\s*\)/,
+      /record_created\(\s*conn,\s*events,\s*location\.tenant_id,\s*input\.variant_id,\s*Some\(actor_id\),\s*product,?\s*\)/,
     ],
     [
       "deletion",
-      /prepare_deletion\(\s*txn,\s*tenant_id,\s*variant_id,\s*item_id,\s*Some\(actor_id\),?\s*\)/,
+      /prepare_deletion\(\s*txn,\s*tenant_id,\s*variant_id,\s*item_id,\s*Some\(actor_id\),\s*product,?\s*\)/,
     ],
   ])
     require(code[key], marker, `actual ${key} current-actor writer`);
   before(
-    body(code.bootstrap, "create_initial_records_in_tx"),
+    body(code.bootstrap, "create_initial_records_with_product_in_tx"),
     "actor_id.is_nil()",
     "inventory_item::ActiveModel",
     "bootstrap actor validation before writes",

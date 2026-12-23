@@ -172,3 +172,31 @@ absent. The lock sequence and finite deletion/quantity blockers remain intact.
 Native compatibility constructors explicitly compose the local Product adapter.
 Batch identity, Product deletion proof, source history and remaining legacy
 consumers still need migration, so this is not full Inventory strict FBA.
+
+
+## Native deletion, history and reverse stock reads (2026-12-23)
+
+The existing native Product reference contract also carries a minimal
+nonlocking parent proof, bounded cursor page, exact sorted owned SKU subset
+and complete sorted SKU deletion lock. The Product adapter uses its original
+queries; Inventory never substitutes a local query for the selected native
+capability. Deletion's outer plan and its retained source proof use that
+same capability and transaction, with parent proof remaining nonlocking.
+Selected reservation and quantity writers likewise retain the capability when
+recording source revisions. A standalone baseline/warehouse visibility writer
+can explicitly select the native Product reference through
+`InventorySourceHistory::with_product_reference`. Baseline cursor replies are
+bounded, strictly ordered and checked before the next page is committed.
+
+The server constructs the reverse stock lifecycle adapter and the selected
+embedded Product catalog with the same native capability. Stock projection
+reads use the caller's borrowed transaction when supplied; a pool handle
+instead receives a short read scope rolled back after the bounded Product
+proof and Inventory-only projection, with no mutation or independent commit.
+The previous generic public-channel reads and legacy local construction
+remain separately identifiable compatibility paths. Native shipment, return,
+cancellation and source-channel compatibility bindings now call the
+transaction contract, but do not yet select a host-provided binding in all
+entrypoints. Product's runtime dependency therefore remains visible until
+those factories and ordinary read helpers are migrated. No wire transaction
+or remote reservation is implied.

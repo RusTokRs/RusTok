@@ -8,7 +8,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::{InventorySourceError as E, InventorySourceRecord, MAX_SOURCE_PAGE, model::record};
-use crate::services::load_available_inventory_by_variant_for_public_channel;
+use crate::services::public_channel::load_stock_for_verified_skus;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InventoryChannelStockObservation {
@@ -88,9 +88,10 @@ async fn read_channel_stock(
         .filter(|stock| !stock.deleted)
         .map(|stock| stock.variant_id)
         .collect::<Vec<_>>();
-    let quantities =
-        load_available_inventory_by_variant_for_public_channel(tx, tenant, &live, Some(channel))
-            .await?;
+    crate::InventoryProductAvailabilityRuntime::embedded_transaction()
+        .require_owned_variants_in_tx(tx, tenant, &live)
+        .await?;
+    let quantities = load_stock_for_verified_skus(tx, tenant, &live, Some(channel)).await?;
     records
         .into_iter()
         .map(|stock| {

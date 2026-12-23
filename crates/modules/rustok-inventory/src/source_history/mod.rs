@@ -125,11 +125,22 @@ impl InventorySourceError {
 #[derive(Clone)]
 pub struct InventorySourceHistory {
     pub(super) db: DatabaseConnection,
+    pub(super) product: crate::InventoryProductAvailabilityRuntime,
 }
 
 impl InventorySourceHistory {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self::with_product_reference(
+            db,
+            crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+        )
+    }
+
+    pub fn with_product_reference(
+        db: DatabaseConnection,
+        product: crate::InventoryProductAvailabilityRuntime,
+    ) -> Self {
+        Self { db, product }
     }
 }
 

@@ -229,7 +229,13 @@ async fn deletion_rejects_variant_with_cross_tenant_parent_before_inventory_look
         .await
         .expect("begin Product deletion identity transaction");
     assert_rejected(
-        DeletionPlan::load(&txn, tenant_id, &[variant_id]).await,
+        DeletionPlan::load(
+            &txn,
+            tenant_id,
+            &[variant_id],
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+        )
+        .await,
         CatalogDeletionBlocker::IdentityUnavailable,
     );
     txn.rollback()

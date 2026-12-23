@@ -161,6 +161,123 @@ impl InventoryProductAvailabilityRuntime {
         Ok(map)
     }
 
+    /// A Product stock projection may cover many variants. Prove the same
+    /// sorted unique input in bounded owner batches, without extra locks or
+    /// changing the caller's transaction. A missing ID is not empty stock.
+    pub(crate) async fn require_owned_variants_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        variant_ids: &[Uuid],
+    ) -> Result<(), DbErr> {
+        if tenant_id.is_nil() || variant_ids.iter().any(Uuid::is_nil) {
+            return Err(DbErr::Custom(
+                "Inventory variant identities are invalid".into(),
+            ));
+        }
+        if variant_ids.is_empty() {
+            return Ok(());
+        }
+        let sorted = variant_ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let provider = self.require_native_reference()?;
+        for batch in sorted.chunks(rustok_product_ports::MAX_VARIANT_IDENTITY_BATCH) {
+            let actual = provider
+                .list_owned_variant_ids_in_tx(txn, tenant_id, batch)
+                .await?;
+            if actual.as_slice() != batch {
+                return Err(DbErr::Custom(
+                    "Inventory variant identities are not all owned by the requested tenant".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Nonlocking parent proof, keeping the same caller-owned transaction.
+    pub(crate) async fn verify_variant_parent_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<Option<Uuid>, DbErr> {
+        let result = self
+            .require_native_reference()?
+            .verify_variant_parent_in_tx(txn, tenant_id, variant_id)
+            .await?;
+        match result {
+            None => Ok(None),
+            Some(reference)
+                if reference.tenant_id == tenant_id
+                    && !tenant_id.is_nil()
+                    && reference.variant_id == variant_id
+                    && !variant_id.is_nil()
+                    && !reference.product_id.is_nil() =>
+            {
+                Ok(Some(reference.product_id))
+            }
+            Some(_) => Err(DbErr::Custom(
+                "Inventory Product parent reference scope is invalid".into(),
+            )),
+        }
+    }
+
+    pub(crate) async fn list_tenant_variant_ids_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        after: Option<Uuid>,
+        limit: usize,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        if tenant_id.is_nil()
+            || after.is_some_and(|id| id.is_nil())
+            || limit == 0
+            || limit > rustok_product_ports::MAX_VARIANT_IDENTITY_BATCH
+        {
+            return Err(DbErr::Custom(
+                "Inventory Product transaction page is invalid".into(),
+            ));
+        }
+        let ids = self
+            .require_native_reference()?
+            .list_tenant_variant_ids_in_tx(txn, tenant_id, after, limit)
+            .await?;
+        if ids.len() > limit + 1
+            || ids
+                .iter()
+                .any(|id| id.is_nil() || after.is_some_and(|cursor| *id <= cursor))
+            || ids.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(DbErr::Custom(
+                "Inventory Product transaction page is unverified".into(),
+            ));
+        }
+        Ok(ids)
+    }
+
+    pub(crate) async fn lock_variants_for_deletion_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sorted_variant_ids: &[Uuid],
+    ) -> Result<bool, DbErr> {
+        if tenant_id.is_nil()
+            || sorted_variant_ids.is_empty()
+            || sorted_variant_ids.len() > rustok_product_ports::MAX_CATALOG_DELETE_VARIANTS
+            || sorted_variant_ids.iter().any(Uuid::is_nil)
+            || sorted_variant_ids.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Ok(false);
+        }
+        self.require_native_reference()?
+            .lock_variants_for_deletion_in_tx(txn, tenant_id, sorted_variant_ids)
+            .await
+    }
+
     pub async fn read(
         &self,
         context: &PortContext,
@@ -536,6 +653,43 @@ mod tests {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(vec![self.reference.clone()])
         }
+        async fn verify_variant_parent_in_tx(
+            &self,
+            _txn: &DatabaseTransaction,
+            _tenant: Uuid,
+            _variant: Uuid,
+        ) -> Result<Option<rustok_product_ports::ProductVariantParentReference>, DbErr> {
+            Ok(Some(rustok_product_ports::ProductVariantParentReference {
+                tenant_id: self.reference.tenant_id,
+                variant_id: self.reference.variant_id,
+                product_id: self.reference.product_id,
+            }))
+        }
+        async fn list_tenant_variant_ids_in_tx(
+            &self,
+            _txn: &DatabaseTransaction,
+            _tenant: Uuid,
+            _after: Option<Uuid>,
+            _limit: usize,
+        ) -> Result<Vec<Uuid>, DbErr> {
+            Ok(vec![self.reference.variant_id])
+        }
+        async fn list_owned_variant_ids_in_tx(
+            &self,
+            _txn: &DatabaseTransaction,
+            _tenant: Uuid,
+            _variants: &[Uuid],
+        ) -> Result<Vec<Uuid>, DbErr> {
+            Ok(vec![self.reference.variant_id])
+        }
+        async fn lock_variants_for_deletion_in_tx(
+            &self,
+            _txn: &DatabaseTransaction,
+            _tenant: Uuid,
+            _ids: &[Uuid],
+        ) -> Result<bool, DbErr> {
+            Ok(false)
+        }
         async fn lock_variant_reference_in_tx(
             &self,
             _txn: &DatabaseTransaction,
@@ -610,6 +764,31 @@ mod tests {
             PortErrorKind::NotFound
         );
         assert_eq!(calls.load(Ordering::SeqCst), 6);
+        assert!(
+            selected
+                .verify_variant_parent_in_tx(&txn, Uuid::new_v4(), variant)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            selected
+                .list_tenant_variant_ids_in_tx(&txn, tenant, None, 1)
+                .await
+                .unwrap(),
+            vec![variant]
+        );
+        assert!(
+            selected
+                .list_tenant_variant_ids_in_tx(&txn, tenant, Some(variant), 1)
+                .await
+                .is_err()
+        );
+        assert!(
+            !selected
+                .lock_variants_for_deletion_in_tx(&txn, tenant, &[variant])
+                .await
+                .unwrap()
+        );
         txn.rollback().await.unwrap();
     }
 
@@ -742,6 +921,62 @@ mod tests {
                 .await
                 .unwrap()
                 .is_none()
+        );
+        assert_eq!(
+            selected
+                .verify_variant_parent_in_tx(&txn, tenant, variant)
+                .await
+                .unwrap(),
+            Some(parent)
+        );
+        assert_eq!(
+            selected
+                .verify_variant_parent_in_tx(&txn, tenant, corrupt_variant)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            selected
+                .list_tenant_variant_ids_in_tx(&txn, tenant, None, 1)
+                .await
+                .unwrap(),
+            vec![variant]
+        );
+        assert!(
+            selected
+                .list_tenant_variant_ids_in_tx(&txn, tenant, Some(variant), 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        selected
+            .require_owned_variants_in_tx(&txn, tenant, &[variant, variant])
+            .await
+            .unwrap();
+        assert!(
+            selected
+                .require_owned_variants_in_tx(&txn, tenant, &[variant, corrupt_variant])
+                .await
+                .is_err()
+        );
+        assert!(
+            selected
+                .lock_variants_for_deletion_in_tx(&txn, tenant, &[variant])
+                .await
+                .unwrap()
+        );
+        assert!(
+            !selected
+                .lock_variants_for_deletion_in_tx(&txn, tenant, &[corrupt_variant])
+                .await
+                .unwrap()
+        );
+        assert!(
+            !selected
+                .lock_variants_for_deletion_in_tx(&txn, tenant, &[variant, variant])
+                .await
+                .unwrap()
         );
         txn.rollback().await.unwrap();
         let txn = db.begin().await.unwrap();

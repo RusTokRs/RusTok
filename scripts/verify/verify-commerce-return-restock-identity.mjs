@@ -15,6 +15,7 @@ export const sourceFiles = {
   contract: "crates/modules/rustok-inventory/ports/src/lib.rs",
   inventory: "crates/modules/rustok-inventory/src/return_restock.rs",
   inventoryPorts: "crates/modules/rustok-inventory/src/ports.rs",
+  productReference: "crates/modules/rustok-inventory/src/product_availability.rs",
   terminal: "crates/modules/rustok-inventory/src/reservation_adoption.rs",
   commerce: "crates/modules/rustok-commerce/src/services/return_restock.rs",
   orchestration:
@@ -131,13 +132,16 @@ export function verifyCommerceReturnRestockIdentity({
     /load_tenant_variants\(\s*&context,\s*RESTOCK_OPERATION,\s*&txn,\s*tenant_id,\s*&variant_ids_vec,?\s*\)\.await\?/,
     "batched Variant proof uses the write transaction and tenant",
   );
+  require(variantProof, ".read_variant_references_in_tx(conn, tenant_id, variant_ids)", "batch ownership through native Product interface");
+  const selectedProof = body(sources.productReference, "read_variant_references_in_tx");
   for (const marker of [
-    "find_variants_info_from_conn(conn, tenant_id, variant_ids)",
-    "for variant_id in variant_ids",
-    "if !map.contains_key(variant_id)",
+    "validate_variant_identity_batch(tenant_id, variant_ids)?",
+    "requested.contains(&reference.variant_id)",
+    "verify_native_reference(tenant_id, reference.variant_id, &reference)",
+    "map.len() != requested.len()",
     "return Err(PortError::not_found(",
   ])
-    require(variantProof, marker, "owner proof must cover every requested Variant");
+    require(selectedProof, marker, "owner proof must cover every requested Variant");
   const reservations = body(sources.inventory, "fetch_return_reservation");
   for (const marker of [
     "reservation_item::Column::InventoryItemId.eq(inventory_item_id)",

@@ -14,6 +14,8 @@ const repository = path.resolve(
 export const sourceFiles = {
   bootstrap: "crates/modules/rustok-inventory/src/services/bootstrap.rs",
   plan: "crates/modules/rustok-inventory/src/services/bootstrap/deletion.rs",
+  selectedReference: "crates/modules/rustok-inventory/src/product_availability.rs",
+  productReferenceAdapter: "crates/modules/rustok-product/src/variant_inventory_reference_read_port.rs",
   pure: "crates/modules/rustok-inventory/src/services/bootstrap/deletion/tests.rs",
   inventoryRoot: "crates/modules/rustok-inventory/src/lib.rs",
   inventoryServices: "crates/modules/rustok-inventory/src/services/mod.rs",
@@ -126,8 +128,9 @@ export function verifyInventoryCatalogDeletion({ root = repository } = {}) {
   require(sources.bootstrap, /pub async fn delete_records_for_variants_in_tx\s*\(\s*txn:\s*&sea_orm::DatabaseTransaction,\s*events:\s*&rustok_core::events::TransactionalEventBus,\s*tenant_id:\s*Uuid,/, "concrete transaction/current tenant");
   require(body(
     sources.bootstrap,
-    "delete_records_for_variants_in_tx",
-  ), "deletion::delete_records(txn, events, tenant_id, actor_id, variant_ids).await", "single owner implementation");
+    "delete_records_for_variants_with_product_in_tx",
+  ), "deletion::delete_records(txn, events, tenant_id, actor_id, variant_ids, product).await", "single owner implementation");
+  require(body(sources.bootstrap, "delete_records_for_variants_in_tx"), "Self::delete_records_for_variants_with_product_in_tx(", "legacy wrapper selects the same implementation");
   for (const source of [runtime(sources.bootstrap), plan]) {
     for (const marker of [
       "reservation_item::Entity::delete",
@@ -157,7 +160,7 @@ export function verifyInventoryCatalogDeletion({ root = repository } = {}) {
   before(
     entry,
     "DeletionPlan::load",
-    "plan.apply(txn, events, tenant_id, actor_id)",
+    "plan.apply(txn, events, tenant_id, actor_id, product)",
     "whole plan before effects",
   );
   const request = body(plan, "validate_request");
@@ -192,10 +195,12 @@ export function verifyInventoryCatalogDeletion({ root = repository } = {}) {
     require(load, marker, "complete owner plan");
   before(
     load,
-    /if !rustok_product::services::catalog_references::lock_variants_and_verify_parents_for_deletion_in_tx\(\s*txn,\s*tenant_id,\s*variant_ids,?\s*\)\.await\?\s*\{\s*return Err\(CatalogDeletionBlocker::IdentityUnavailable.into\(\)\);/,
+    /if !product\s*\.lock_variants_for_deletion_in_tx\(\s*txn,\s*tenant_id,\s*variant_ids,?\s*\)\.await\?\s*\{\s*return Err\(CatalogDeletionBlocker::IdentityUnavailable.into\(\)\);/,
     "inventory_item::Entity::find()",
     "tenant proof before Inventory",
   );
+  require(body(sources.selectedReference, "lock_variants_for_deletion_in_tx"), "require_native_reference()?", "selected native deletion provider required");
+  require(body(sources.productReferenceAdapter, "lock_variants_for_deletion_in_tx"), /lock_variants_and_verify_parents_for_deletion_in_tx\(\s*txn,\s*tenant_id,\s*sorted_variant_ids,?\s*\)/, "Product owner still performs exact batch lock");
   const owners = body(sources.productReferences, "lock_variants_and_verify_parents_for_deletion_in_tx");
   for (const marker of [
     "product_variant::Column::TenantId.eq(tenant_id)",

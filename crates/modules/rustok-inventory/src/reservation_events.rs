@@ -76,6 +76,7 @@ impl ReservationEventPlan {
         self,
         txn: &DatabaseTransaction,
         events: &TransactionalEventBus,
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> CommerceResult<()> {
         let InventoryReservationEvent::Changed { variant_id, .. } = &self.event;
         crate::source_history::record_changed(
@@ -84,6 +85,7 @@ impl ReservationEventPlan {
             self.tenant_id,
             *variant_id,
             self.actor_id,
+            product,
         )
         .await?;
         events

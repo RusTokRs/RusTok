@@ -233,9 +233,13 @@ async fn release_checkout_in_tx(
     }
     for plan in event_plans {
         check_budget()?;
-        plan.publish(txn, events)
-            .await
-            .map_err(|error| inventory_error_to_port_error(context, OPERATION, error))?;
+        plan.publish(
+            txn,
+            events,
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+        )
+        .await
+        .map_err(|error| inventory_error_to_port_error(context, OPERATION, error))?;
     }
     check_budget()
 }

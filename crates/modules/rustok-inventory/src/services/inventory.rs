@@ -700,7 +700,9 @@ impl InventoryService {
             ));
         }
 
-        event_plan.publish(&txn, self.event_bus()).await?;
+        event_plan
+            .publish(&txn, self.event_bus(), &self.product_availability)
+            .await?;
         txn.commit().await?;
         Ok(InventoryReservationWriteResult::from_quantities(
             quantity,
@@ -801,7 +803,9 @@ impl InventoryService {
         plan.apply(&txn).await?;
 
         let available_quantity = self.available_quantity(&txn, inventory_item.id).await?;
-        event_plan.publish(&txn, self.event_bus()).await?;
+        event_plan
+            .publish(&txn, self.event_bus(), &self.product_availability)
+            .await?;
         txn.commit().await?;
 
         Ok(InventoryReservationReleaseWriteResult::from_quantities(

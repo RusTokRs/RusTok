@@ -160,6 +160,94 @@ impl rustok_product_ports::ProductVariantInventoryTransactionPort
         .await
     }
 
+    async fn verify_variant_parent_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<Option<rustok_product_ports::ProductVariantParentReference>, DbErr> {
+        crate::services::catalog_references::verify_variant_with_parent_in_conn(
+            txn, tenant_id, variant_id,
+        )
+        .await
+        .map(|parent| {
+            parent.map(
+                |product_id| rustok_product_ports::ProductVariantParentReference {
+                    tenant_id,
+                    variant_id,
+                    product_id,
+                },
+            )
+        })
+    }
+
+    async fn list_tenant_variant_ids_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        tenant_id: Uuid,
+        after: Option<Uuid>,
+        limit: usize,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        if tenant_id.is_nil()
+            || after.is_some_and(|id| id.is_nil())
+            || limit == 0
+            || limit > rustok_product_ports::MAX_VARIANT_IDENTITY_BATCH
+        {
+            return Err(DbErr::Custom(
+                "Product inventory transaction page is invalid".into(),
+            ));
+        }
+        crate::services::catalog_references::list_tenant_variant_ids_in_conn(
+            txn, tenant_id, after, limit,
+        )
+        .await
+    }
+
+    async fn list_owned_variant_ids_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        tenant_id: Uuid,
+        sorted_variant_ids: &[Uuid],
+    ) -> Result<Vec<Uuid>, DbErr> {
+        if tenant_id.is_nil()
+            || sorted_variant_ids.len() > rustok_product_ports::MAX_VARIANT_IDENTITY_BATCH
+            || sorted_variant_ids.iter().any(Uuid::is_nil)
+            || sorted_variant_ids.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(DbErr::Custom(
+                "Product inventory transaction identity batch is invalid".into(),
+            ));
+        }
+        crate::services::catalog_references::list_owned_variant_ids_in_conn(
+            txn,
+            tenant_id,
+            sorted_variant_ids,
+        )
+        .await
+    }
+
+    async fn lock_variants_for_deletion_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        tenant_id: Uuid,
+        sorted_variant_ids: &[Uuid],
+    ) -> Result<bool, DbErr> {
+        if tenant_id.is_nil()
+            || sorted_variant_ids.is_empty()
+            || sorted_variant_ids.len() > rustok_product_ports::MAX_CATALOG_DELETE_VARIANTS
+            || sorted_variant_ids.iter().any(Uuid::is_nil)
+            || sorted_variant_ids.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Ok(false);
+        }
+        crate::services::catalog_references::lock_variants_and_verify_parents_for_deletion_in_tx(
+            txn,
+            tenant_id,
+            sorted_variant_ids,
+        )
+        .await
+    }
+
     async fn lock_variant_reference_in_tx(
         &self,
         txn: &Self::Transaction,
