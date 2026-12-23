@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{HostRuntimeContext, PortContext, SharedStaticModuleSettingsReader};
-use rustok_reactions::{
+use rustok_reactions_embedded::ReactionSubjectProviderFactory;
+use rustok_reactions_ports::{
     ReactionCatalog, ReactionKey, ReactionProviderError, ReactionProviderResult,
     ReactionSelectionPolicy, ReactionSourceSlug, ReactionSubjectAuthorization, ReactionSubjectKind,
-    ReactionSubjectProvider, ReactionSubjectProviderFactory, ReactionSubjectRequest,
+    ReactionSubjectProvider, ReactionSubjectRequest,
 };
 use sea_orm::DatabaseConnection;
 use serde::Deserialize;
@@ -126,8 +127,8 @@ impl ReactionSubjectProvider for BlogReactionSubjectProvider {
         vec![blog_post_reaction_kind()]
     }
 
-    fn deletion_bindings(&self) -> Vec<rustok_reactions::ReactionSubjectDeletionBinding> {
-        vec![rustok_reactions::ReactionSubjectDeletionBinding {
+    fn deletion_bindings(&self) -> Vec<rustok_reactions_ports::ReactionSubjectDeletionBinding> {
+        vec![rustok_reactions_ports::ReactionSubjectDeletionBinding {
             source: blog_reaction_source(),
             kind: blog_post_reaction_kind(),
             target_type: "blog_post".to_string(),
@@ -198,6 +199,177 @@ fn owner_read_error(error: crate::BlogError) -> ReactionProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Settings {
+        enabled: Option<bool>,
+        use_reactions: bool,
+    }
+
+    #[async_trait]
+    impl rustok_api::StaticModuleSettingsReader for Settings {
+        async fn settings(
+            &self,
+            _: uuid::Uuid,
+            module: &str,
+        ) -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, rustok_api::PortError>
+        {
+            assert_eq!(module, "blog");
+            Ok(Some(rustok_api::StaticModuleSettingsSnapshot {
+                enabled: self.enabled,
+                settings: serde_json::json!({ "use_reactions": self.use_reactions }),
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_provider_observes_tenant_lifecycle_channel_and_exact_revision() {
+        use crate::entities::{blog_post, blog_post_channel_visibility};
+        use rustok_api::PortActor;
+        use rustok_reactions_ports::{ReactionSubjectAccess, ReactionSubjectRef};
+        use sea_orm::{
+            ActiveModelTrait, ActiveValue::Set, ConnectionTrait, Database, DatabaseBackend, Schema,
+        };
+        use uuid::Uuid;
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let schema = Schema::new(DatabaseBackend::Sqlite);
+        db.execute_raw(
+            DatabaseBackend::Sqlite.build(&schema.create_table_from_entity(blog_post::Entity)),
+        )
+        .await
+        .unwrap();
+        db.execute_raw(
+            DatabaseBackend::Sqlite
+                .build(&schema.create_table_from_entity(blog_post_channel_visibility::Entity)),
+        )
+        .await
+        .unwrap();
+        let tenant = Uuid::new_v4();
+        let post_id = Uuid::new_v4();
+        let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
+        let post = blog_post::ActiveModel {
+            id: Set(post_id),
+            tenant_id: Set(tenant),
+            author_id: Set(Uuid::new_v4()),
+            category_id: Set(None),
+            status: Set("published".into()),
+            slug: Set("post".into()),
+            metadata: Set(serde_json::json!({})),
+            featured_image_url: Set(None),
+            published_at: Set(Some(now)),
+            created_at: Set(now),
+            updated_at: Set(now),
+            archived_at: Set(None),
+            scheduled_at: Set(None),
+            is_pinned: Set(false),
+            pinned_at: Set(None),
+            comment_count: Set(0),
+            comment_projection_revision: Set(0),
+            version: Set(3),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        blog_post_channel_visibility::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            post_id: Set(post_id),
+            tenant_id: Set(tenant),
+            channel_slug: Set("editorial".into()),
+            created_at: Set(now),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+
+        let settings = SharedStaticModuleSettingsReader(Arc::new(Settings {
+            enabled: Some(true),
+            use_reactions: true,
+        }));
+        let host = HostRuntimeContext::new(db.clone()).with_shared_value(settings);
+        let provider = BlogReactionSubjectProviderFactory.build(&host).unwrap();
+        let context = PortContext::new(
+            tenant.to_string(),
+            PortActor::service("test"),
+            "en",
+            "blog-reactions",
+        )
+        .with_channel("editorial");
+        let request = |revision| ReactionSubjectRequest {
+            subject: ReactionSubjectRef::new(
+                tenant,
+                blog_reaction_source(),
+                blog_post_reaction_kind(),
+                post_id,
+                revision,
+            )
+            .unwrap(),
+            access: ReactionSubjectAccess::Read { actor_id: None },
+        };
+        let allowed = provider
+            .authorize(context.clone(), request(3))
+            .await
+            .unwrap();
+        assert!(matches!(
+            allowed,
+            ReactionSubjectAuthorization::Allowed { .. }
+        ));
+        assert!(allowed.validate_for(&request(3)).is_ok());
+        assert_eq!(
+            provider.authorize(context.clone(), request(2)).await,
+            Err(ReactionProviderError::Conflict)
+        );
+        assert_eq!(
+            provider
+                .authorize(context.clone().with_channel("other"), request(2))
+                .await
+                .unwrap(),
+            ReactionSubjectAuthorization::Unavailable
+        );
+        let wrong_tenant = PortContext::new(
+            Uuid::new_v4().to_string(),
+            PortActor::service("test"),
+            "en",
+            "blog-reactions",
+        );
+        assert_eq!(
+            provider.authorize(wrong_tenant, request(3)).await,
+            Err(ReactionProviderError::InvalidRequest)
+        );
+        let mut draft: blog_post::ActiveModel = post.into();
+        draft.status = Set("draft".into());
+        draft.update(&db).await.unwrap();
+        assert_eq!(
+            provider
+                .authorize(context.clone(), request(2))
+                .await
+                .unwrap(),
+            ReactionSubjectAuthorization::Unavailable
+        );
+
+        for (enabled, use_reactions) in [(Some(false), true), (Some(true), false), (None, true)] {
+            let provider = BlogReactionSubjectProviderFactory
+                .build(&HostRuntimeContext::new(db.clone()).with_shared_value(
+                    SharedStaticModuleSettingsReader(Arc::new(Settings {
+                        enabled,
+                        use_reactions,
+                    })),
+                ))
+                .unwrap();
+            assert_eq!(
+                provider
+                    .authorize(context.clone(), request(3))
+                    .await
+                    .unwrap(),
+                ReactionSubjectAuthorization::Unavailable
+            );
+        }
+        let unavailable = BlogReactionSubjectProviderFactory
+            .build(&HostRuntimeContext::new(db))
+            .unwrap();
+        assert_eq!(
+            unavailable.authorize(context, request(3)).await,
+            Err(ReactionProviderError::CapabilityUnavailable { retryable: false })
+        );
+    }
 
     #[test]
     fn blog_setting_uses_canonical_key() {

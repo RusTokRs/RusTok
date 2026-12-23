@@ -61,6 +61,8 @@ for (const fragment of [
   "SharedForumNotificationRecipientContextPort",
   "assert!(subjects.is_empty());",
   'get_by_str("forum")',
+  'get_by_str("blog")',
+  "blog_and_forum_share_one_selected_reactions_registry",
   'assert_eq!(kinds, vec!["reply".to_string(), "topic".to_string()]);',
   contract.profiles.selected_feature_without_owner.error,
 ]) {
@@ -68,8 +70,8 @@ for (const fragment of [
 }
 
 const commands = contract.executable_evidence.commands;
-if (!Array.isArray(commands) || commands.length !== 4) {
-  fail("exactly four maintainer commands are required");
+if (!Array.isArray(commands) || commands.length !== 6 || profiles.length !== 6) {
+  fail("exactly six owner-selection profiles and maintainer commands are required");
 }
 for (const profile of profiles) {
   if (!commands.some((command) => command.includes(profile.test))) {

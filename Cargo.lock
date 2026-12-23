@@ -13274,7 +13274,8 @@ dependencies = [
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-profiles-ports",
- "rustok-reactions",
+ "rustok-reactions-embedded",
+ "rustok-reactions-ports",
  "rustok-runtime",
  "rustok-search-ports",
  "rustok-seo-targets",
@@ -14843,7 +14844,8 @@ dependencies = [
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-profiles-ports",
- "rustok-reactions",
+ "rustok-reactions-embedded",
+ "rustok-reactions-ports",
  "rustok-search-ports",
  "rustok-seo-targets",
  "rustok-storage",
@@ -17172,6 +17174,8 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-outbox-storage",
+ "rustok-reactions-embedded",
+ "rustok-reactions-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -17179,6 +17183,32 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-reactions-embedded"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
+ "rustok-core",
+ "rustok-reactions-ports",
+ "sea-orm",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-reactions-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
  "uuid",
 ]
 

@@ -33,6 +33,8 @@ async-trait.workspace = true
 chrono = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["runtime"] }
 rustok-core.workspace = true
+rustok-reactions-ports.workspace = true
+rustok-reactions-embedded.workspace = true
 rustok-events = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }

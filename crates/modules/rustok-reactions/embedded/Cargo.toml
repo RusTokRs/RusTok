@@ -1,0 +1,23 @@
+[package]
+name = "rustok-reactions-embedded"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Native host registration for Reactions subject providers"
+
+[dependencies]
+rustok-api = { workspace = true, features = ["runtime"] }
+rustok-core.workspace = true
+rustok-reactions-ports.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+sea-orm.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

@@ -13,7 +13,7 @@
 ## Integration
 
 - Uses shared durable owner-operation receipts and handles `TargetDeleted`;
-- Exposes neutral ports consumed by domain modules.
+- Exposes `rustok-reactions-ports` independently of storage; producers use `rustok-reactions-embedded` only for native host registration.
 
 ## Related documents
 

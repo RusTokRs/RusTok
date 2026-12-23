@@ -133,7 +133,8 @@ registered without materializing a Reactions owner runtime.
 
 Blog is the second real producer for the neutral contract. It registers a
 `ReactionSubjectProviderFactory` for `post` while depending only on
-the `rustok_reactions::api` contracts. The provider:
+the portable `rustok-reactions-ports` contracts and native-only
+`rustok-reactions-embedded` factory registration. The provider:
 
 - validates exact tenant/source/kind identity;
 - uses the Blog-owned positive `blog_posts.version` as subject revision;
@@ -148,6 +149,15 @@ the `rustok_reactions::api` contracts. The provider:
 The Blog module dependency list does not add the Reactions owner. Blog remains
 usable when Reactions is absent, while a selected Reactions owner can materialize
 the Blog factory through the same generic host registry as Forum.
+
+## Portable packages
+
+The owner ports package is independent of ORM and owner runtimes. Native
+registration and materialization remain in a narrow support package using
+the existing host context. Blog and Forum import both seams directly, not
+`rustok-reactions`; the owner's old paths re-export the same contract and
+registry types. The selection policy, revision/tenant checks, lifecycle cleanup
+and receipt behavior remain unchanged. gRPC/service delivery is not claimed.
 
 ## Neutral-contract review
 

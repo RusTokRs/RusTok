@@ -28,11 +28,23 @@ if (contract.contract !== "reactions_foundation_v2") {
 for (const relativePath of contract.required_files) read(relativePath);
 
 const ownerCargo = read("crates/modules/rustok-reactions/Cargo.toml");
+const apiCargo = read(`${contract.api_crate}/Cargo.toml`);
+const nativeCargo = read(`${contract.native_composition_crate}/Cargo.toml`);
+for (const dependency of contract.forbidden_api_dependencies) {
+  if (apiCargo.includes(dependency)) fail(`portable contract imports forbidden dependency ${dependency}`);
+}
+for (const required of ["rustok-reactions-ports.workspace = true", "rustok-reactions-embedded.workspace = true"]) {
+  if (!ownerCargo.includes(required)) fail(`owner is not bound to ${required}`);
+}
+if (!nativeCargo.includes("rustok-reactions-ports.workspace = true") || nativeCargo.includes("rustok-reactions =")) {
+  fail("native factory composition must depend on the port, never the owner implementation");
+}
 const ownerSource = [
   read("crates/modules/rustok-reactions/src/lib.rs"),
-  read("crates/modules/rustok-reactions/src/model.rs"),
+  read(`${contract.api_crate}/src/model.rs`),
   read("crates/modules/rustok-reactions/src/module.rs"),
-  read("crates/modules/rustok-reactions/src/provider.rs"),
+  read(`${contract.api_crate}/src/provider.rs`),
+  read(`${contract.native_composition_crate}/src/lib.rs`),
   read("crates/modules/rustok-reactions/src/service.rs"),
 ].join("\n");
 

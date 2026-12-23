@@ -109,6 +109,37 @@ async fn blog_with_reactions_materializes_post_provider() {
     assert_eq!(kinds, vec!["post".to_string()]);
 }
 
+#[cfg(all(feature = "mod-blog", feature = "mod-forum", feature = "mod-reactions"))]
+#[tokio::test]
+async fn blog_and_forum_share_one_selected_reactions_registry() {
+    let registry = ModuleRegistry::new()
+        .register(IndexModule)
+        .register(rustok_reactions::ReactionsModule)
+        .register(rustok_blog::BlogModule)
+        .register(rustok_forum::ForumModule);
+    let extensions = compose(&registry).await.expect("selected host composition");
+    let subjects =
+        rustok_reactions::api::reaction_subject_registry_from_extensions(extensions.as_ref())
+            .expect("one registry of portable subject providers");
+    assert_eq!(subjects.len(), 2);
+    let blog = subjects.get_by_str("blog").expect("Blog provider");
+    let forum = subjects.get_by_str("forum").expect("Forum provider");
+    assert_eq!(blog.supported_kinds()[0].as_str(), "post");
+    assert_eq!(forum.supported_kinds().len(), 2);
+    let bindings = subjects.deletion_bindings();
+    assert!(
+        bindings
+            .iter()
+            .any(|binding| binding.source.as_str() == "blog" && binding.target_type == "blog_post")
+    );
+    assert!(
+        bindings
+            .iter()
+            .any(|binding| binding.source.as_str() == "forum"
+                && binding.target_type == "forum_topic")
+    );
+}
+
 #[cfg(feature = "mod-reactions")]
 #[tokio::test]
 async fn selected_reactions_feature_fails_when_owner_module_is_missing() {

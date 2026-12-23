@@ -145,13 +145,18 @@ requireAbsent(
 );
 requireContains(
   forumCargo,
-  "rustok-reactions = { workspace = true, default-features = false, optional = true }",
-  "Forum's subject-provider dependency must remain optional and contract-only",
+  "rustok-reactions-ports = { workspace = true, optional = true }",
+  "Forum's subject-provider dependency must remain optional and portable",
+);
+requireContains(
+  forumCargo,
+  "rustok-reactions-embedded = { workspace = true, optional = true }",
+  "Forum must register native providers through the composition support package",
 );
 requireAbsent(
   forumCargo,
-  "rustok-reactions/server",
-  "Forum must not activate the Reactions runtime",
+  "rustok-reactions =",
+  "Forum must not link the Reactions owner",
 );
 
 if (contract.owner !== "apps/storefront host composition") {

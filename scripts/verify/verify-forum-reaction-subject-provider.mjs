@@ -54,8 +54,9 @@ for (const fragment of contract.forbidden_source_fragments) {
 }
 
 for (const fragment of [
-  'rustok-reactions = { workspace = true, default-features = false }',
-  "rustok-notifications.workspace = true",
+  'rustok-reactions-ports = { workspace = true, optional = true }',
+  'rustok-reactions-embedded = { workspace = true, optional = true }',
+  'rustok-notifications = { workspace = true, optional = true }',
 ]) {
   if (!forumCargo.includes(fragment)) fail(`Forum Cargo boundary is missing ${fragment}`);
 }
@@ -67,6 +68,8 @@ for (const fragment of [
 ]) {
   if (!forumLib.includes(fragment)) fail(`Forum module registration is missing ${fragment}`);
 }
+
+if (forumCargo.includes("rustok-reactions =")) fail("Forum must not link the Reactions owner");
 
 // The module's own `dependencies()` and the registry entry must agree; a literal dependency list
 // here would rot the moment an unrelated packet adds a dependency (it did: `media` arrived with

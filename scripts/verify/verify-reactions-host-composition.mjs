@@ -67,9 +67,12 @@ const defaultEnabled = modules.match(/default_enabled\s*=\s*\[[\s\S]*?\]/mu)?.[0
 if (/"reactions"/u.test(defaultEnabled)) {
   fail("modules.toml default_enabled must not include reactions");
 }
-if (!forumCargo.includes('rustok-reactions = { workspace = true, default-features = false }')) {
-  fail("Forum must resolve Reactions API through rustok-reactions with default-features = false");
+for (const pkg of ["rustok-reactions-ports", "rustok-reactions-embedded"]) {
+  if (!forumCargo.includes(`${pkg} = { workspace = true, optional = true }`)) {
+    fail(`Forum must resolve Reactions through ${pkg}`);
+  }
 }
+if (forumCargo.includes("rustok-reactions =")) fail("Forum must not link the Reactions owner");
 
 if (featureLine(distributionCargo, "mod-reactions") !== 'mod-reactions = ["dep:rustok-reactions"]') {
   fail("distribution mod-reactions feature must select only the owner crate");

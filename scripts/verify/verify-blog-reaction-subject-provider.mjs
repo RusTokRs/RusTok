@@ -53,9 +53,12 @@ for (const fragment of contract.forbidden_source_fragments) {
   if (provider.includes(fragment)) fail(`provider contains forbidden fragment ${fragment}`);
 }
 
-if (!blogCargo.includes('rustok-reactions = { workspace = true, default-features = false }')) {
-  fail("Blog must depend on rustok-reactions with default-features = false");
+for (const pkg of ["rustok-reactions-ports", "rustok-reactions-embedded"]) {
+  if (!blogCargo.includes(`${pkg} = { workspace = true, optional = true }`)) {
+    fail(`Blog must depend on the selected ${pkg} boundary`);
+  }
 }
+if (blogCargo.includes("rustok-reactions =")) fail("Blog must not link the Reactions owner");
 
 if (!integrationModule.includes("pub mod reaction_subject;")) {
   fail("Blog integration registry is missing pub mod reaction_subject;");

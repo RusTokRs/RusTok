@@ -44,7 +44,8 @@ rustok-moderation = { workspace = true, optional = true }
 rustok-notifications = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-profiles-ports = { workspace = true, optional = true }
-rustok-reactions = { workspace = true, default-features = false, optional = true }
+rustok-reactions-ports = { workspace = true, optional = true }
+rustok-reactions-embedded = { workspace = true, optional = true }
 rustok-seo-targets = { workspace = true, features = ["server"], optional = true }
 rustok-translation-targets = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true }
@@ -96,7 +97,8 @@ server = [
     "dep:rustok-notifications",
     "dep:rustok-outbox-storage",
     "dep:rustok-profiles-ports",
-    "dep:rustok-reactions",
+    "dep:rustok-reactions-ports",
+    "dep:rustok-reactions-embedded",
     "dep:rustok-seo-targets",
     "dep:rustok-translation-targets",
     "dep:rustok-media-ports",

@@ -6,11 +6,12 @@ use rustok_api::{
     SharedStaticModuleSettingsReader,
 };
 use rustok_core::SecurityContext;
-use rustok_reactions::{
+use rustok_reactions_embedded::ReactionSubjectProviderFactory;
+use rustok_reactions_ports::{
     ReactionCatalog, ReactionKey, ReactionProviderError, ReactionProviderResult,
     ReactionSelectionPolicy, ReactionSourceSlug, ReactionSubjectAccess,
     ReactionSubjectAuthorization, ReactionSubjectKind, ReactionSubjectProvider,
-    ReactionSubjectProviderFactory, ReactionSubjectRequest,
+    ReactionSubjectRequest,
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, Statement,
@@ -475,7 +476,7 @@ fn map_forum_error(error: ForumError) -> ReactionProviderError {
 #[cfg(test)]
 mod tests {
     use rustok_api::{PortActor, StaticModuleSettingsReader, StaticModuleSettingsSnapshot};
-    use rustok_reactions::{ReactionSelectionPolicy, ReactionSubjectRef};
+    use rustok_reactions_ports::{ReactionSelectionPolicy, ReactionSubjectRef};
     use sea_orm::Database;
 
     use super::*;

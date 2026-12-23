@@ -1,0 +1,23 @@
+[package]
+name = "rustok-reactions-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Portable subject authorization and reaction read/write contracts"
+
+[dependencies]
+async-trait.workspace = true
+rustok-api.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

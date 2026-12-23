@@ -16,7 +16,7 @@
 - **Runtime Extensions & Capabilities**:
   - Registers `ForumSearchProjectionSourceFactory` via `rustok-search-ports` with the `embedded` feature.
   - Registers `ForumCategorySeoTargetProvider` and `ForumTopicSeoTargetProvider` via `rustok-seo-targets`.
-  - Registers `ForumReactionSubjectProviderFactory` via `rustok-reactions`.
+  - Registers `ForumReactionSubjectProviderFactory` via `rustok-reactions-embedded` and implements `rustok-reactions-ports`.
   - Registers `ForumModerationSubjectAdapterFactory` (topic and reply) via `rustok-moderation-api`.
   - Registers `ForumNotificationSourceProviderFactory` via `rustok-notifications-api`.
 
@@ -25,7 +25,7 @@
 - **`rustok-content-richtext` / `rustok-api::locale`**: Portable Discussion profile and canonical locale selection. Forum owns its category, topic, and reply storage.
 - **Media via `rustok-media-ports`**: Attachment retention and release use the owner write port; hold inspection uses the owner read port supplied by the host. The Media implementation is a Forum test dependency only.
 - **Taxonomy owner via `ForumTaxonomyPort`**: Shared category route descriptors, localization projections, hierarchy and topic tag associations. `rustok-taxonomy` is a test-only Cargo dependency; the joint Forum+Taxonomy server distribution registers an in-process owner adapter before consumer snapshots; Rust/runtime verification remains pending.
-- **`rustok-reactions`**: Pluggable engagement provider based on the `forum.useReactions` setting.
+- **`rustok-reactions-ports` / `rustok-reactions-embedded`**: Pluggable engagement provider based on the `forum.useReactions` setting.
 - **`rustok-moderation`**: Subject adapter integration for automated and manual topic/reply moderation.
 - **`rustok-notifications`**: Domain event notifications for user mentions and subscription digests.
 - **Events** supplies the publisher for normal Forum mutations. Some moderation and projection helpers still call Outbox directly.

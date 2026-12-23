@@ -4,6 +4,9 @@
 
 Deliberate public modules and exports:
 
+- `rustok-reactions-ports` is the canonical storage-independent DTO, authorization, provider, and read/write package.
+- `rustok-reactions-embedded` carries native factory/materialization helpers that use the host context. The root re-exports the exact same types; producers do not depend on this owner package.
+
 - `model`: Core domain types (`ReactionCatalog`, `ReactionSubjectRef`, `ApplyReactionCommand`, `ReactionSnapshot`, `ReactionActorState`, `ReactionAggregate`, etc.)
 - `provider`: Reaction provider interfaces, registries, and ports (`ReactionSubjectProvider`, `ReactionSubjectRegistry`, `ReactionReadPort`, `ReactionWritePort`, etc.)
 - `module`: `ReactionsModule` implementing `RusToKModule` and `MigrationSource`

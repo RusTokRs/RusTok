@@ -2744,7 +2744,7 @@ node scripts/verify/verify-forum-topic-reactions-storefront-composition.mjs
 node scripts/verify/verify-forum-reply-reactions-storefront-composition.mjs
 node scripts/verify/verify-forum-reactions-storefront-browser-evidence.mjs
 cargo test -p rustok-events reactions
-cargo test -p rustok-reactions-api
+cargo test -p rustok-reactions-ports
 cargo test -p rustok-reactions
 cargo test -p rustok-reactions --features graphql graphql
 cargo test -p rustok-reactions-storefront

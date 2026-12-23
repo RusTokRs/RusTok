@@ -9,7 +9,7 @@ revisioned subjects owned by other RusToK modules.
 
 The module now provides:
 
-- source-owned subject authorization through the `rustok_reactions::api` contracts;
+- source-owned subject authorization through the portable `rustok-reactions-ports` contracts;
 - PostgreSQL/SQLite-compatible SeaORM migrations for tenant-composite owner state;
 - immutable catalog snapshots bound to an explicit catalog revision;
 - one bounded actor state per tenant, subject, and actor;
@@ -78,7 +78,9 @@ declared policy; consumers must not fabricate a zero count. See
 
 - `ReactionsModule`
 - `ReactionsService`
-- `rustok_reactions::api::{ReactionReadPort, ReactionWritePort}`
+- `rustok_reactions_ports::{ReactionReadPort, ReactionWritePort, ReactionSubjectProvider}`
+- `rustok_reactions_embedded` for native host registration (not portable)
+- Owner root `rustok_reactions::api` re-exports the same types for compatibility
 - `ReactionReconciliationRequest`
 - `RepairReactionSubjectCommand`
 - `migrations::migrations()`

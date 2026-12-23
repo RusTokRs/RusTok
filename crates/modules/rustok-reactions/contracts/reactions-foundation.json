@@ -3,7 +3,7 @@
   "module": "reactions",
   "contract": "reactions_foundation_v2",
   "status": "source_ready_maintainer_execution_pending",
-  "api_crate": "crates/modules/rustok-reactions",
+  "api_crate": "crates/modules/rustok-reactions/ports",
   "owner_crate": "crates/modules/rustok-reactions",
   "required_files": [
     "crates/modules/rustok-reactions/Cargo.toml",
@@ -15,7 +15,13 @@
     "crates/modules/rustok-reactions/rustok-module.toml",
     "crates/modules/rustok-reactions/README.md",
     "crates/modules/rustok-reactions/docs/README.md",
-    "crates/modules/rustok-reactions/docs/implementation-plan.md"
+    "crates/modules/rustok-reactions/docs/implementation-plan.md",
+    "crates/modules/rustok-reactions/ports/Cargo.toml",
+    "crates/modules/rustok-reactions/ports/src/lib.rs",
+    "crates/modules/rustok-reactions/ports/src/model.rs",
+    "crates/modules/rustok-reactions/ports/src/provider.rs",
+    "crates/modules/rustok-reactions/embedded/Cargo.toml",
+    "crates/modules/rustok-reactions/embedded/src/lib.rs"
   ],
   "required_api_symbols": [
     "ReactionSourceSlug",
@@ -47,7 +53,13 @@
     "sea-orm-migration",
     "async-graphql",
     "axum",
-    "leptos"
+    "leptos",
+    "rustok-core",
+    "rustok-runtime",
+    "rustok-reactions-embedded",
+    "rustok-reactions =",
+    "features = [\"runtime\"]",
+    "features = [\"server\"]"
   ],
   "forbidden_owner_dependencies": [
     "rustok-forum",
@@ -69,10 +81,13 @@
     "no reputation or achievement ownership"
   ],
   "verification": [
+    "cargo test -p rustok-reactions-ports",
+    "cargo test -p rustok-reactions-embedded",
     "cargo test -p rustok-reactions",
     "cargo check -p rustok-reactions --all-targets",
     "node scripts/verify/verify-reactions-foundation.mjs",
     "node scripts/verify/verify-reactions-owner-persistence.mjs",
     "git diff --check"
-  ]
+  ],
+  "native_composition_crate": "crates/modules/rustok-reactions/embedded"
 }

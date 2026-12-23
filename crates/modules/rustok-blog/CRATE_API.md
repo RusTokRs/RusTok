@@ -82,7 +82,7 @@ result. SEO resolution and editorial reads use the same underlying service.
   - `CommentService`: Neutral thread integration via `CommentsThreadPort` with optimistic validation and compensating deletion.
 - **Runtime Extensions & Capabilities**:
   - Registers `BlogSeoTargetProvider` via `rustok-seo-targets`.
-  - Registers `BlogReactionSubjectProviderFactory` via `rustok-reactions`.
+  - Registers `BlogReactionSubjectProviderFactory` via `rustok-reactions-embedded` and implements `rustok-reactions-ports`.
   - Registers `BlogTaxonomyTranslationOwner` via `rustok-taxonomy`.
   - Registers `BlogSearchProjectionSourceFactory` via `rustok-search-ports` with the `embedded` feature.
   - Registers event listeners for comment projection and target deletion route retirement.
@@ -93,7 +93,7 @@ result. SEO resolution and editorial reads use the same underlying service.
 - **`rustok-content-richtext` / `rustok-api::locale`**: Portable Content policy and canonical locale selection. Blog derives canonical post routes from its slug and owns retired-route redirects through `BlogPostRouteOwner`.
 - **`rustok-taxonomy`**: Shared taxonomy terms and category localization projection for blog category and tag relations.
 - **`rustok-comments-ports`**: Consumed through `CommentsThreadPort` facade; provides thread moderation, comment counts, and public comment snapshots.
-- **`rustok-reactions`**: Provides reaction subject metadata and reaction availability checks.
+- **`rustok-reactions-ports` / `rustok-reactions-embedded`**: Provides reaction subject metadata and reaction availability checks.
 - **`rustok-seo-targets`**: Resolves post and category SEO targets and metadata.
 - **`rustok-channel`**: Channel module binding and public post visibility allowlists.
 - **Events** supplies the publisher for post lifecycle changes, orchestration,
