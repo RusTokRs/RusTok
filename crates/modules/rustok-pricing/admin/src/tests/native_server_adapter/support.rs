@@ -435,3 +435,11 @@ fn admin_pricing_transport_rejects_invalid_channel_id() {
         .expect_err("nil channel_id should be rejected");
     assert!(nil_error.to_string().contains("Invalid channel_id"));
 }
+
+pub(super) fn embedded_pricing_service(
+    db: sea_orm::DatabaseConnection,
+    events: rustok_core::events::TransactionalEventBus,
+) -> rustok_pricing::PricingService {
+    let product = rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
+    rustok_pricing::PricingService::new_with_product_catalog_read_runtime(db, events, product)
+}

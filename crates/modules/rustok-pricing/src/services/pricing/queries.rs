@@ -1,9 +1,9 @@
 use rust_decimal::Decimal;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, ExprTrait, IsolationLevel, QueryFilter, QueryOrder,
-    QuerySelect, Statement, TransactionTrait,
+    AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseTransaction,
+    EntityTrait, ExprTrait, IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Statement,
+    TransactionTrait,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tracing::instrument;
@@ -22,11 +22,13 @@ impl PricingService {
     #[instrument(skip(self))]
     pub async fn preview_percentage_discount(
         &self,
+        tenant_id: Uuid,
         variant_id: Uuid,
         currency_code: &str,
         discount_percent: Decimal,
     ) -> CommerceResult<PriceAdjustmentPreview> {
         self.preview_percentage_discount_with_channel(
+            tenant_id,
             variant_id,
             currency_code,
             discount_percent,
@@ -39,6 +41,7 @@ impl PricingService {
     #[instrument(skip(self))]
     pub async fn preview_percentage_discount_with_channel(
         &self,
+        tenant_id: Uuid,
         variant_id: Uuid,
         currency_code: &str,
         discount_percent: Decimal,
@@ -46,6 +49,7 @@ impl PricingService {
         channel_slug: Option<String>,
     ) -> CommerceResult<PriceAdjustmentPreview> {
         self.preview_scoped_percentage_discount(
+            tenant_id,
             variant_id,
             currency_code,
             discount_percent,
@@ -90,20 +94,12 @@ impl PricingService {
         channel_slug: Option<String>,
     ) -> CommerceResult<PriceAdjustmentPreview> {
         let channel_slug = normalize_channel_slug(channel_slug.as_deref());
-        let active_price_list_id = resolve_requested_price_list_id(
-            &self.db,
-            tenant_id,
-            Some(price_list_id),
-            channel_id,
-            channel_slug.as_deref(),
-        )
-        .await?;
-
         self.preview_scoped_percentage_discount(
+            tenant_id,
             variant_id,
             currency_code,
             discount_percent,
-            active_price_list_id,
+            Some(price_list_id),
             channel_id,
             channel_slug,
         )
@@ -111,8 +107,10 @@ impl PricingService {
     }
 
     #[instrument(skip(self))]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn preview_scoped_percentage_discount(
         &self,
+        tenant_id: Uuid,
         variant_id: Uuid,
         currency_code: &str,
         discount_percent: Decimal,
@@ -123,8 +121,23 @@ impl PricingService {
         self.require_embedded_variant_service_state()?;
         let currency_code = normalize_resolution_currency(currency_code)?;
         validate_discount_percent(discount_percent)?;
+        let txn = self
+            .begin_price_reference_snapshot(tenant_id, variant_id)
+            .await?;
+        self.ensure_variant_tenant(&txn, tenant_id, variant_id)
+            .await?;
+        let price_list_id = resolve_requested_price_list_id(
+            &txn,
+            tenant_id,
+            price_list_id,
+            channel_id,
+            channel_slug.as_deref(),
+        )
+        .await?;
         let price = self
             .find_canonical_price_row(
+                &txn,
+                tenant_id,
                 variant_id,
                 &currency_code,
                 price_list_id,
@@ -132,6 +145,7 @@ impl PricingService {
                 channel_slug.as_deref(),
             )
             .await?;
+        txn.rollback().await?;
         percentage_discount_preview(&price, &currency_code, discount_percent)
     }
 
@@ -288,6 +302,7 @@ impl PricingService {
         caller: &PortContext,
         variant_ids: Vec<Uuid>,
         context: PriceResolutionContext,
+        product_reference: Option<&crate::NativeProductVariantPricingReferencePort>,
         region_currency_read: Option<crate::PricingRegionCurrencyTransactionRead>,
     ) -> Result<BTreeMap<Uuid, Option<ResolvedPrice>>, PortError> {
         use crate::ports::diagnostics::{
@@ -336,20 +351,23 @@ impl PricingService {
                     &context.currency_code,
                 )?;
             }
+            let product_reference = product_reference.ok_or_else(|| {
+                PortError::new(
+                    rustok_api::PortErrorKind::Unavailable,
+                    "pricing.product_reference_capability_unavailable",
+                    "Catalog quote requires the selected native Product reference participant",
+                    false,
+                )
+            })?;
+            let identities = product_reference
+                .read_variant_parents_in_tx(txn, tenant_id, &variant_ids)
+                .await
+                .map_err(|error| {
+                    pricing_error_to_port_error(caller, OPERATION, CommerceError::Database(error))
+                })?;
+            validate_admitted_variant_references(tenant_id, &variant_ids, &identities)?;
+
             let priced = async {
-                let identities =
-                    rustok_product::services::catalog_references::find_variant_references_in_conn(
-                        txn,
-                        tenant_id,
-                        &variant_ids,
-                    )
-                    .await?;
-                if identities.len() != variant_ids.len() {
-                    return Err(CommerceError::Validation(
-                        "Embedded catalog price quote contains an unavailable SKU".into(),
-                    )
-                    .into());
-                }
                 let row = txn
                     .query_one_raw(Statement::from_string(
                         DatabaseBackend::Postgres,
@@ -633,8 +651,11 @@ impl PricingService {
             .unwrap_or_default()
     }
 
-    pub(crate) async fn find_canonical_price_row(
+    #[allow(clippy::too_many_arguments)]
+    async fn find_canonical_price_row(
         &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
         variant_id: Uuid,
         currency_code: &str,
         price_list_id: Option<Uuid>,
@@ -662,16 +683,10 @@ impl PricingService {
         }
         let currency_code = normalize_resolution_currency(currency_code)?;
         let scope = if price_list_id.is_none() {
-            let variant_tenant_id =
-                rustok_product::services::catalog_references::variant_tenant_in_conn(
-                    &self.db, variant_id,
-                )
-                .await?
-                .ok_or(CommerceError::VariantNotFound(variant_id))?;
             let channel = super::scope::resolve_channel_identity(
                 self.channel_reference_read.as_deref(),
-                rustok_channel_ports::ChannelReferenceConnection::Connection(&self.db),
-                variant_tenant_id,
+                rustok_channel_ports::ChannelReferenceConnection::Transaction(txn),
+                tenant_id,
                 channel_id,
                 channel_slug,
             )
@@ -692,7 +707,7 @@ impl PricingService {
             .filter(price::Column::MinQuantity.is_null())
             .filter(price::Column::MaxQuantity.is_null())
             .limit(2)
-            .all(&self.db)
+            .all(txn)
             .await?;
         if prices.len() > 1 {
             return Err(ResolutionError::Ambiguous.into_commerce());
@@ -757,8 +772,8 @@ pub(super) fn percentage_discount_preview(
     })
 }
 
-pub(crate) async fn resolve_requested_price_list_id(
-    db: &DatabaseConnection,
+async fn resolve_requested_price_list_id(
+    db: &impl ConnectionTrait,
     tenant_id: Uuid,
     price_list_id: Option<Uuid>,
     channel_id: Option<Uuid>,
@@ -782,6 +797,35 @@ pub(crate) async fn resolve_requested_price_list_id(
     }
 
     Ok(Some(price_list_id))
+}
+
+/// Selected structural proof in the existing ranked snapshot. Distinguish a
+/// legitimate missing SKU from a malformed or foreign owner response.
+fn validate_admitted_variant_references(
+    tenant_id: Uuid,
+    variant_ids: &[Uuid],
+    identities: &[rustok_product_ports::ProductVariantParentReference],
+) -> Result<(), PortError> {
+    let requested = variant_ids.iter().copied().collect::<BTreeSet<_>>();
+    let mut observed = BTreeSet::new();
+    if identities.iter().any(|identity| {
+        identity.tenant_id != tenant_id
+            || identity.product_id.is_nil()
+            || !requested.contains(&identity.variant_id)
+            || !observed.insert(identity.variant_id)
+    }) {
+        return Err(PortError::invariant_violation(
+            "pricing.catalog_quote_product_reference_invalid",
+            "Selected Product returned an inconsistent catalog SKU reference",
+        ));
+    }
+    if observed != requested {
+        return Err(PortError::validation(
+            "pricing.catalog_quote_variant_unavailable",
+            "Embedded catalog price quote contains an unavailable SKU",
+        ));
+    }
+    Ok(())
 }
 
 /// Base price identity is the tenant-resolved Channel, not its wire spelling.
@@ -856,4 +900,68 @@ pub(crate) fn price_specificity_cmp(
             right.min_quantity.unwrap_or(0),
             right.max_quantity.unwrap_or(i32::MAX),
         ))
+}
+
+#[cfg(test)]
+mod selected_catalog_reference_tests {
+    use super::*;
+    use rustok_product_ports::ProductVariantParentReference;
+
+    #[test]
+    fn admitted_catalog_reference_requires_exact_scope_parent_and_complete_unique_skus() {
+        let tenant = Uuid::from_u128(1);
+        let product = Uuid::from_u128(2);
+        let sku = Uuid::from_u128(3);
+        let another = Uuid::from_u128(4);
+        let reference = ProductVariantParentReference {
+            tenant_id: tenant,
+            product_id: product,
+            variant_id: sku,
+        };
+        let other = ProductVariantParentReference {
+            variant_id: another,
+            ..reference.clone()
+        };
+        validate_admitted_variant_references(
+            tenant,
+            &[sku, another],
+            &[other.clone(), reference.clone()],
+        )
+        .unwrap();
+        let missing = validate_admitted_variant_references(
+            tenant,
+            &[sku, another],
+            std::slice::from_ref(&reference),
+        )
+        .unwrap_err();
+        assert_eq!(missing.kind, rustok_api::PortErrorKind::Validation);
+        for malformed in [
+            vec![reference.clone(), reference.clone()],
+            vec![
+                ProductVariantParentReference {
+                    tenant_id: Uuid::from_u128(9),
+                    ..reference.clone()
+                },
+                other.clone(),
+            ],
+            vec![
+                ProductVariantParentReference {
+                    product_id: Uuid::nil(),
+                    ..reference.clone()
+                },
+                other.clone(),
+            ],
+            vec![
+                ProductVariantParentReference {
+                    variant_id: Uuid::from_u128(9),
+                    ..reference.clone()
+                },
+                other.clone(),
+            ],
+        ] {
+            let error = validate_admitted_variant_references(tenant, &[sku, another], &malformed)
+                .unwrap_err();
+            assert_eq!(error.kind, rustok_api::PortErrorKind::InvariantViolation);
+        }
+    }
 }

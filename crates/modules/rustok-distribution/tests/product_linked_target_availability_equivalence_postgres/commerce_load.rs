@@ -65,7 +65,7 @@ async fn exercise(db: &TestDatabase) -> TestResult<()> {
     .with_deadline(Duration::from_secs(10))
     .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
     .with_claim(BUYER_SELLER_MATCH_CLAIM);
-    let pricing = PricingService::new(db.source.clone(), events()).with_channel_runtime(Some(
+    let pricing = embedded_pricing_service(db.source.clone(), events()).with_channel_runtime(Some(
         rustok_distribution::in_process_pricing_channel_runtime(db.source.clone()),
     ));
     let mut members = Vec::new();

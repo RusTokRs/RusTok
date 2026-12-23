@@ -36,23 +36,15 @@ pub struct PricingService {
         Option<Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>>,
     pub(crate) channel_selection: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     pub(crate) region_read: Option<crate::PricingRegionReadPort>,
-    pub(crate) product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
+    pub(crate) product_catalog_read_runtime: crate::PricingProductReadBindings,
 }
 
 impl PricingService {
-    pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        // This constructor is an explicit embedded baseline. Mounted reads install their
-        // already selected Product runtime before use; failures never select this baseline.
-        let product_catalog_read_runtime =
-            rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
-        Self::new_with_product_catalog_read_runtime(db, event_bus, product_catalog_read_runtime)
-    }
-
     /// Compose Pricing directly with the selected Product authority, without a local fallback.
     pub fn new_with_product_catalog_read_runtime(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
+        product_catalog_read_runtime: impl Into<crate::PricingProductReadBindings>,
     ) -> Self {
         Self {
             channel_reference_read: None,
@@ -61,7 +53,7 @@ impl PricingService {
             region_read: None,
             db,
             event_bus,
-            product_catalog_read_runtime,
+            product_catalog_read_runtime: product_catalog_read_runtime.into(),
         }
     }
 
@@ -77,9 +69,9 @@ impl PricingService {
 
     pub fn with_product_catalog_read_runtime(
         mut self,
-        runtime: rustok_product::ProductCatalogReadRuntime,
+        runtime: impl Into<crate::PricingProductReadBindings>,
     ) -> Self {
-        self.product_catalog_read_runtime = runtime;
+        self.product_catalog_read_runtime = runtime.into();
         self
     }
 
@@ -115,7 +107,7 @@ impl PricingService {
     /// Direct price writes additionally require both explicitly selected native participants.
     pub(crate) fn require_embedded_variant_state(&self) -> Result<(), PortError> {
         if self.product_catalog_read_runtime.profile()
-            != rustok_product::ProductCatalogReadProfile::EmbeddedNative
+            != rustok_product_ports::ProductCatalogReadProfile::EmbeddedNative
         {
             return Err(PortError::new(
                 PortErrorKind::Unavailable,
@@ -168,7 +160,7 @@ impl PricingService {
 
     pub(crate) fn variant_identity_read_port(
         &self,
-    ) -> Result<Arc<dyn rustok_product::ProductVariantIdentityReadPort>, PortError> {
+    ) -> Result<Arc<dyn rustok_product_ports::ProductVariantIdentityReadPort>, PortError> {
         self.product_catalog_read_runtime
             .variant_identity_read_port()
             .ok_or_else(|| {
@@ -184,23 +176,23 @@ impl PricingService {
     pub(crate) async fn read_product_variant_identities(
         &self,
         context: &PortContext,
-        request: &rustok_product::ProductVariantIdentitiesRequest,
-    ) -> Result<Vec<rustok_product::ProductVariantIdentitySnapshot>, PortError> {
+        request: &rustok_product_ports::ProductVariantIdentitiesRequest,
+    ) -> Result<Vec<rustok_product_ports::ProductVariantIdentitySnapshot>, PortError> {
         let identities = self
             .variant_identity_read_port()?
             .read_variant_identities(context.clone(), request.clone())
             .await
             .map_err(projections::pricing_identity_port_error)?;
 
-        rustok_product::validate_variant_identities_response(context, request, &identities)
+        rustok_product_ports::validate_variant_identities_response(context, request, &identities)
             .map_err(|error| {
-                PortError::new(
-                    error.kind,
-                    "pricing.variant_identity_invalid",
-                    "The selected Product owner returned inconsistent SKU ownership",
-                    error.retryable,
-                )
-            })?;
+            PortError::new(
+                error.kind,
+                "pricing.variant_identity_invalid",
+                "The selected Product owner returned inconsistent SKU ownership",
+                error.retryable,
+            )
+        })?;
 
         Ok(identities)
     }

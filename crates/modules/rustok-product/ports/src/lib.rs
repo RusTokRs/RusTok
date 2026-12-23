@@ -12,6 +12,7 @@ pub mod pricing_lifecycle;
 pub mod storefront_filters;
 pub mod storefront_tags;
 pub mod types;
+pub mod variant_identity;
 pub mod variant_replay;
 
 #[cfg(any(feature = "grpc-client", feature = "grpc-server"))]
@@ -27,4 +28,5 @@ pub use pricing_lifecycle::*;
 pub use storefront_filters::*;
 pub use storefront_tags::*;
 pub use types::*;
+pub use variant_identity::*;
 pub use variant_replay::*;

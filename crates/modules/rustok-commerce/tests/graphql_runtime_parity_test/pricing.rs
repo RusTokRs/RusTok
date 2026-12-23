@@ -508,7 +508,7 @@ async fn storefront_graphql_active_price_lists_clear_rule_metadata_without_stale
     let price_list_id =
         seed_active_price_list(&db, tenant_id, "Global Sale", None, None, Some("12.5")).await;
 
-    PricingService::new(db.clone(), mock_transactional_event_bus())
+    embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -568,7 +568,7 @@ async fn storefront_graphql_active_price_lists_respect_scope_update_boundary() {
     let price_list_id =
         seed_active_price_list(&db, tenant_id, "Movable Sale", None, None, Some("10")).await;
 
-    PricingService::new(db.clone(), mock_transactional_event_bus())
+    embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -652,7 +652,7 @@ async fn admin_graphql_pricing_product_applies_price_list_rule_without_override(
         .expect("product should include a variant");
     let price_list_id = seed_active_price_list(&db, tenant_id, "Rule Sale", None, None, None).await;
 
-    let pricing = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let pricing = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )));
@@ -759,7 +759,7 @@ async fn admin_graphql_pricing_product_prefers_explicit_override_over_price_list
         .expect("product should include a variant");
     let price_list_id = seed_active_price_list(&db, tenant_id, "Rule Sale", None, None, None).await;
 
-    let pricing = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let pricing = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )));
@@ -875,7 +875,7 @@ async fn admin_graphql_pricing_product_resolves_effective_price_for_explicit_cha
         .variants
         .first()
         .expect("product should include a variant");
-    PricingService::new(db.clone(), mock_transactional_event_bus())
+    embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -994,7 +994,7 @@ async fn admin_graphql_pricing_product_keeps_compare_at_without_sale_semantics_w
         .variants
         .first()
         .expect("product should include a variant");
-    PricingService::new(db.clone(), mock_transactional_event_bus())
+    embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -1108,7 +1108,7 @@ async fn storefront_graphql_pricing_product_applies_channel_scoped_rule_only_for
     )
     .await;
 
-    let pricing = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let pricing = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )));
@@ -1447,7 +1447,7 @@ async fn admin_graphql_update_pricing_variant_price_supports_price_list_tier_sco
         Value::from(9)
     );
 
-    let persisted = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let persisted = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -1541,7 +1541,7 @@ async fn admin_graphql_update_pricing_variant_price_rejects_price_list_scope_mis
         ))
     );
 
-    let scoped_override = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let scoped_override = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -1706,7 +1706,7 @@ async fn admin_graphql_apply_pricing_variant_discount_updates_base_row() {
         Value::from("19.99")
     );
 
-    let updated = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let updated = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -2167,7 +2167,7 @@ async fn admin_graphql_update_price_list_scope_updates_active_option_and_rows() 
     let price_list_id =
         seed_active_price_list(&db, tenant_id, "Scoped Sale", None, None, None).await;
 
-    PricingService::new(db.clone(), mock_transactional_event_bus())
+    embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -2234,7 +2234,7 @@ async fn admin_graphql_update_price_list_scope_updates_active_option_and_rows() 
         Value::from("web-store")
     );
 
-    let scoped_row = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let scoped_row = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -2274,7 +2274,7 @@ async fn admin_graphql_update_price_list_scope_clears_boundary_and_rows() {
     )
     .await;
 
-    PricingService::new(db.clone(), mock_transactional_event_bus())
+    embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -2343,7 +2343,7 @@ async fn admin_graphql_update_price_list_scope_clears_boundary_and_rows() {
         Value::Null
     );
 
-    let global_row = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let global_row = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )))
@@ -2873,4 +2873,12 @@ async fn storefront_pricing_catalog_and_quotes_expose_owner_counts_context_and_s
         Value::from("KWD")
     );
     assert!(value["unpriced"]["variants"][0]["effectivePrice"].is_null());
+}
+
+fn embedded_pricing_service(
+    db: sea_orm::DatabaseConnection,
+    events: rustok_core::events::TransactionalEventBus,
+) -> PricingService {
+    let product = rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
+    PricingService::new_with_product_catalog_read_runtime(db, events, product)
 }

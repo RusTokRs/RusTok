@@ -1,7 +1,6 @@
 //! Pricing-owned read contract for embedded Index admission.
 
 use rustok_channel_ports::postgres_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
-use rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
 use thiserror::Error;
 
@@ -51,9 +50,14 @@ pub enum BasePriceBaselineError {
 /// The caller supplies the same-schema native owner transaction and its
 /// statement deadline, and must roll back on error. This neither confirms
 /// current absence nor writes Index; always run the normal delivery fence.
+/// The native composition supplies the trusted Product-owned static
+/// live-variant projection (tenant_id, variant_id, product_id). This is not a
+/// transport parameter or caller-supplied SQL; keep it in the same statement
+/// so the Product and Channel share locks protect the Pricing version seed.
 pub async fn provision_base_price_baselines(
     transaction: &DatabaseTransaction,
     snapshot: &StorefrontVariantBasePriceSnapshot,
+    product_live_variant_identities: &'static str,
 ) -> Result<u64, BasePriceBaselineError> {
     if transaction.get_database_backend() != DbBackend::Postgres {
         return Err(BasePriceBaselineError::UnsupportedBackend);
@@ -81,7 +85,7 @@ pub async fn provision_base_price_baselines(
 WITH eligible AS MATERIALIZED (
     SELECT sku.variant_id
     FROM pg_catalog.jsonb_to_recordset($4::jsonb) AS requested(variant_id uuid, product_id uuid)
-    JOIN ({POSTGRES_LIVE_VARIANT_IDENTITIES}) AS sku
+    JOIN ({product_live_variant_identities}) AS sku
       ON sku.tenant_id = $1 AND sku.variant_id = requested.variant_id
      AND sku.product_id = requested.product_id
     JOIN ({POSTGRES_ACTIVE_CHANNEL_SELECTORS}) AS channel

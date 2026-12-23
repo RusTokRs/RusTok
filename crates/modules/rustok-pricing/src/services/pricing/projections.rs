@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use rustok_api::{PortContext, PortError, PortErrorKind, locale_tags_match};
 use rustok_commerce_foundation::error::CommerceError;
-use rustok_product::ProductStatus;
-use rustok_product::dto::{ProductResponse, ProductTranslationResponse};
+use rustok_product_ports::ProductStatus;
+use rustok_product_ports::dto::{ProductResponse, ProductTranslationResponse};
 
 use super::PricingService;
 use super::resolution;
@@ -35,7 +35,7 @@ impl PricingService {
             let products = catalog
                 .list_legacy_admin_products(
                     context.clone(),
-                    rustok_product::LegacyAdminProductsRequest {
+                    rustok_product_ports::LegacyAdminProductsRequest {
                         locale: Some(context.locale.clone()),
                         fallback_locale: fallback_locale.map(str::to_owned),
                         search: search.map(str::to_owned),
@@ -68,7 +68,7 @@ impl PricingService {
                 let product = catalog
                     .read_product_projection(
                         context.clone(),
-                        rustok_product::ProductProjectionRequest {
+                        rustok_product_ports::ProductProjectionRequest {
                             product_id: item.id,
                             locale: Some(context.locale.clone()),
                             fallback_locale: fallback_locale.map(str::to_owned),
@@ -118,7 +118,7 @@ impl PricingService {
                 .read_port()
                 .read_product_projection(
                     context.clone(),
-                    rustok_product::ProductProjectionRequest {
+                    rustok_product_ports::ProductProjectionRequest {
                         product_id,
                         locale: Some(context.locale.clone()),
                         fallback_locale: fallback_locale.map(str::to_owned),
@@ -203,7 +203,7 @@ impl PricingService {
             .read_port()
             .list_legacy_storefront_products(
                 context.clone(),
-                rustok_product::LegacyStorefrontProductsRequest {
+                rustok_product_ports::LegacyStorefrontProductsRequest {
                     vendor: None,
                     product_type: None,
                     search: None,
@@ -232,14 +232,14 @@ impl PricingService {
                 "The selected Product owner returned an inconsistent pricing inspection page",
             ));
         }
-        let identity_request = rustok_product::ProductVariantIdentityListRequest {
+        let identity_request = rustok_product_ports::ProductVariantIdentityListRequest {
             product_ids: products.items.iter().map(|product| product.id).collect(),
         };
         let variants = identity_port
             .list_product_variant_identities(context.clone(), identity_request.clone())
             .await
             .map_err(pricing_identity_port_error)?;
-        rustok_product::validate_product_variant_identity_list_response(
+        rustok_product_ports::validate_product_variant_identity_list_response(
             &context,
             &identity_request,
             &variants,
@@ -357,7 +357,7 @@ impl PricingService {
     pub(crate) async fn get_published_product_pricing(
         &self,
         context: PortContext,
-        subject: rustok_product::StorefrontProductProjectionSubject,
+        subject: rustok_product_ports::StorefrontProductProjectionSubject,
         fallback_locale: Option<&str>,
         public_channel_slug: Option<&str>,
     ) -> Result<Option<StorefrontPricingProductDetail>, PortError> {
@@ -368,7 +368,7 @@ impl PricingService {
                 &context,
                 "read_storefront_product_pricing_projection",
             )?;
-            use rustok_product::StorefrontProductProjectionSubject;
+            use rustok_product_ports::StorefrontProductProjectionSubject;
             let subject = match subject {
                 StorefrontProductProjectionSubject::ProductId { product_id }
                     if !product_id.is_nil() =>
@@ -394,7 +394,7 @@ impl PricingService {
                 .read_port()
                 .read_storefront_product_projection(
                     context.clone(),
-                    rustok_product::StorefrontProductProjectionRequest {
+                    rustok_product_ports::StorefrontProductProjectionRequest {
                         subject: subject.clone(),
                         locale: Some(context.locale.clone()),
                         fallback_locale: fallback_locale.map(str::to_owned),
@@ -474,7 +474,7 @@ pub(crate) fn validate_pricing_product_projection(
     if product.tenant_id != tenant_id
         || product.id.is_nil()
         || expected_product_id.is_some_and(|id| id != product.id)
-        || product.variants.len() > rustok_product::MAX_VARIANT_IDENTITY_BATCH
+        || product.variants.len() > rustok_product_ports::MAX_VARIANT_IDENTITY_BATCH
         || variants.len() != product.variants.len()
         || variants.iter().any(Uuid::is_nil)
         || product

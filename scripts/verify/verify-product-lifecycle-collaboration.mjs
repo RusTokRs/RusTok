@@ -27,6 +27,10 @@ const inventoryBootstrap = read('crates/modules/rustok-inventory/src/services/bo
 const pricingPort = read('crates/modules/rustok-product/ports/src/pricing_lifecycle.rs');
 const pricingReferenceOwner = read('crates/modules/rustok-product/src/variant_pricing_reference_port.rs');
 const pricingAdapter = read('crates/modules/rustok-pricing/src/integrations/product_pricing_port.rs');
+const pricingIndex = read('crates/modules/rustok-pricing/src/index_projection.rs');
+const distributionPriceLinkPlan = read('crates/modules/rustok-distribution/src/pricing_index/link_plan.rs');
+const distributionPriceLinkProjection = read('crates/modules/rustok-distribution/src/pricing_index/link_projection.rs');
+
 const pricingCommands = read('crates/modules/rustok-pricing/src/services/pricing/commands.rs');
 const pricingScope = read('crates/modules/rustok-pricing/src/services/pricing/scope.rs');
 const pricingService = read('crates/modules/rustok-pricing/src/services/pricing/mod.rs');
@@ -143,6 +147,12 @@ for (const [source, value, label] of [
   [pricingReferenceOwner, 'catalog_references::verify_variant_with_parent_in_conn(', 'Product parent proof'],
   [pricingAdapter, 'self.product_reference()?', 'selected Pricing Product proof'],
   [pricingAdapter, 'self.prove_variant_parents(', 'Pricing exact scope proof'],
+  [pricingIndex, "product_live_variant_identities: &'static str", 'trusted native composition supplies Product-owned projection'],
+  [pricingIndex, 'JOIN ({product_live_variant_identities}) AS sku', 'Product proof remains in the same baseline SQL statement'],
+  [pricingIndex, 'FOR SHARE OF sku, channel NOWAIT', 'preserve Product and Channel lock fence'],
+  [distributionPriceLinkPlan, /provision_base_price_baselines\(\s*&tx,\s*snapshot,\s*POSTGRES_LIVE_VARIANT_IDENTITIES,?\s*\)/, 'Distribution selects Product source for link plan'],
+  [distributionPriceLinkProjection, /provision_base_price_baselines\(\s*&tx,\s*snapshot,\s*POSTGRES_LIVE_VARIANT_IDENTITIES,?\s*\)/, 'Distribution selects Product source for projection'],
+
   [pricingPort, 'pub trait ProductCatalogPriceRevisionPort: Send + Sync', 'portable Product price revision participant'],
   [pricingReferenceOwner, 'catalog_references::record_catalog_base_price_change_in_tx(', 'Product-owned price revision and refresh cause'],
   [productReadRuntime, /\.with_catalog_price_revision_port\(\s*crate::in_process_product_catalog_price_revision_port\(\),?\s*\)/, 'embedded selected revision participant'],
@@ -246,6 +256,7 @@ for (const [source, value, label] of [
   [pricingPort, 'use sea_orm::', 'portable Pricing lifecycle storage coupling'],
   [pricingPort, 'rustok_core::', 'portable Pricing lifecycle core coupling'],
   [pricingAdapter, 'rustok_product::', 'Pricing reverse-lifecycle owner runtime coupling'],
+  [pricingIndex, 'rustok_product::', 'Pricing baseline must not import Product runtime'],
   [pricingCommands, 'rustok_product::', 'direct Pricing commands must not import Product runtime'],
   [pricingScope, 'rustok_product::', 'Pricing SKU scope must not lock Product runtime directly'],
 

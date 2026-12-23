@@ -19,13 +19,14 @@ function write(root, relativePath, content) {
 
 function fixture(options = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rustok-product-read-runtime-"));
+  write(root, "crates/modules/rustok-product/ports/src/types.rs",
+    options.omitExternal ? "pub enum ProductCatalogReadProfile { EmbeddedNative }"
+      : "pub enum ProductCatalogReadProfile { EmbeddedNative, External }");
   write(
     root,
     "crates/modules/rustok-product/src/runtime.rs",
     options.omitExternal
-      ? `pub enum ProductCatalogReadProfile {
-    EmbeddedNative,
-}
+      ? `pub use rustok_product_ports::ProductCatalogReadProfile;
 pub struct ProductCatalogReadRuntime {}
 impl ProductCatalogReadRuntime {
     pub fn in_process(catalog: Arc<CatalogService>) -> Self {
@@ -37,10 +38,7 @@ impl ProductCatalogReadRuntime {
     pub const fn profile(&self) -> ProductCatalogReadProfile {}
 }
 `
-      : `pub enum ProductCatalogReadProfile {
-    EmbeddedNative,
-    External,
-}
+      : `pub use rustok_product_ports::ProductCatalogReadProfile;
 pub struct ProductCatalogReadRuntime {
     storefront_http_read_port: Option<Arc<dyn ProductStorefrontHttpReadPort>>,
     storefront_tag_read_port: Option<Arc<dyn ProductStorefrontTagReadPort>>,
@@ -210,7 +208,7 @@ test("runtime composition guard rejects a missing gRPC REST owner binding", () =
 });
 
 test("runtime composition guard rejects missing external profile", () => {
-  reject({ omitExternal: true }, /Product owner runtime/);
+  reject({ omitExternal: true }, /published Product read profile/);
 });
 
 test("runtime composition guard rejects parallel Marketplace provider", () => {

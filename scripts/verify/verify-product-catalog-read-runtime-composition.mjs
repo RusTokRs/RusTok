@@ -49,10 +49,14 @@ const host = read(hostPath);
 const registry = read(registryPath);
 const plan = read(planPath);
 
-requireAll(runtime, [
+requireAll(read("crates/modules/rustok-product/ports/src/types.rs"), [
   "pub enum ProductCatalogReadProfile",
   "EmbeddedNative",
   "External",
+], "published Product read profile");
+requireAll(runtime, [
+  "pub use rustok_product_ports::ProductCatalogReadProfile",
+
   "pub struct ProductCatalogReadRuntime",
   "storefront_http_read_port: Option<Arc<dyn ProductStorefrontHttpReadPort>>",
   "storefront_tag_read_port: Option<Arc<dyn ProductStorefrontTagReadPort>>",

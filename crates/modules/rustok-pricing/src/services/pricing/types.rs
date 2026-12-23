@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
 use rustok_core::money;
-use rustok_product::ProductStatus;
+use rustok_product_ports::ProductStatus;
 
 pub const MAX_PRICE_RESOLUTION_ROWS: usize = 4096;
 pub(crate) const MAX_PUBLIC_PRICE_CATALOG_ROWS: usize = 16_384;

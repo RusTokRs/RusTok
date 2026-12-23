@@ -2,7 +2,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub const MAX_PRICE_RESOLUTION_VARIANTS: usize = rustok_product::MAX_VARIANT_IDENTITY_BATCH;
+pub const MAX_PRICE_RESOLUTION_VARIANTS: usize = rustok_product_ports::MAX_VARIANT_IDENTITY_BATCH;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct UpsertVariantPriceRequest {
@@ -107,7 +107,7 @@ pub struct AdminProductPricingProjectionRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StorefrontProductPricingProjectionRequest {
     pub public_channel_id: Option<Uuid>,
-    pub subject: rustok_product::StorefrontProductProjectionSubject,
+    pub subject: rustok_product_ports::StorefrontProductProjectionSubject,
     pub fallback_locale: Option<String>,
     pub public_channel_slug: Option<String>,
 }

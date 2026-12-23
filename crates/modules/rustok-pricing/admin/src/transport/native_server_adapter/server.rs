@@ -157,12 +157,12 @@ pub(crate) async fn pricing_admin_products_native(
 
         let requested_locale =
             resolve_requested_locale(Some(locale), None, tenant.default_locale.as_str());
-        let service = PricingService::new(
+        let service = PricingService::new_with_product_catalog_read_runtime(
             app_ctx.db_clone(),
             transactional_event_bus_from_runtime(&app_ctx)?,
+            product_read_runtime(&app_ctx)?,
         )
-        .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>())
-        .with_product_catalog_read_runtime(product_read_runtime(&app_ctx)?);
+        .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>());
         let status = status
             .as_deref()
             .map(str::trim)
@@ -292,12 +292,12 @@ pub(crate) async fn pricing_admin_product_native(
             }
         });
         let product_runtime = product_read_runtime(&app_ctx)?;
-        let service = PricingService::new(
+        let service = PricingService::new_with_product_catalog_read_runtime(
             app_ctx.db_clone(),
             transactional_event_bus_from_runtime(&app_ctx)?,
+            product_runtime.clone(),
         )
-        .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>())
-        .with_product_catalog_read_runtime(product_runtime.clone());
+        .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>());
         let pricing_read_port = in_process_pricing_read_port(
             app_ctx.db_clone(),
             transactional_event_bus_from_runtime(&app_ctx)?,

@@ -9,6 +9,21 @@ For product options, start with the [catalog vocabulary](../README.md#attributes
 and follow [Variant axis delivery](#variant-axis-delivery). The dated reviews below
 record separate work with their own scope and evidence.
 
+## Portable Pricing read bindings and identity validation — 2026-12-23
+
+The Product ports package owns the catalog-read execution profile,
+`ProductPricingReadBindings<T, D, E>` and exact SKU identity validators.
+The existing Product runtime converts only its selected catalog, identity,
+native reference and native revision handles into the consumer's narrow
+carrier. The standalone Pricing service uses the portable gRPC reader
+directly; native writes remain unavailable for a read-only external profile.
+Product owns the live-variant PostgreSQL projection, which Distribution
+selects for the unchanged native Pricing baseline fence. Pricing no longer
+imports Product runtime in either production feature graph; the owner is
+retained as a dev fixture. See the
+[Pricing plan](../../rustok-pricing/docs/implementation-plan.md#product-runtime-dependency-cutover--2026-12-23)
+for the separate owner, mounted profile and PostgreSQL evidence.
+
 ## Native Pricing reference and revision collaboration — 2026-12-23
 
 Product ports expose the generic `ProductPricingPort` reverse price lifecycle,

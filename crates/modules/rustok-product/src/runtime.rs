@@ -74,21 +74,7 @@ impl ProductStorefrontCatalogListRuntime {
     }
 }
 
-/// Host-selected execution profile for the Product catalog read boundary.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProductCatalogReadProfile {
-    EmbeddedNative,
-    External,
-}
-
-impl ProductCatalogReadProfile {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::EmbeddedNative => "embedded_native",
-            Self::External => "external",
-        }
-    }
-}
+pub use rustok_product_ports::ProductCatalogReadProfile;
 
 /// Buyer detail hydration selected by the host. This does not change owner
 /// identity reads, pricing quotes, checkout, or other catalog operations.
@@ -502,6 +488,25 @@ impl ProductCatalogReadRuntime {
 
     pub const fn profile(&self) -> ProductCatalogReadProfile {
         self.profile
+    }
+}
+
+impl From<ProductCatalogReadRuntime>
+    for rustok_product_ports::ProductPricingReadBindings<
+        sea_orm::DatabaseTransaction,
+        sea_orm::DbErr,
+        rustok_core::error::Error,
+    >
+{
+    fn from(runtime: ProductCatalogReadRuntime) -> Self {
+        let bindings = Self::new(runtime.read_port(), runtime.profile()).with_native_participants(
+            runtime.variant_pricing_reference_port(),
+            runtime.catalog_price_revision_port(),
+        );
+        match runtime.variant_identity_read_port() {
+            Some(identities) => bindings.with_variant_identity_read_port(identities),
+            None => bindings,
+        }
     }
 }
 

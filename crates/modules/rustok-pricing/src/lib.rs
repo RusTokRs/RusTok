@@ -83,6 +83,15 @@ mod channel_runtime;
 #[cfg(feature = "server")]
 pub use channel_runtime::PricingChannelRuntime;
 
+/// Host-selected Product capability set. Native transaction handle types are
+/// supplied by Pricing; catalog reads and identity validation are portable.
+#[cfg(feature = "server")]
+pub type PricingProductReadBindings = rustok_product_ports::ProductPricingReadBindings<
+    sea_orm::DatabaseTransaction,
+    sea_orm::DbErr,
+    rustok_core::error::Error,
+>;
+
 /// Host-selected Region reader consumed by scoped quotes.
 #[cfg(feature = "server")]
 pub type PricingRegionReadPort = std::sync::Arc<dyn rustok_region_ports::RegionReadPort>;

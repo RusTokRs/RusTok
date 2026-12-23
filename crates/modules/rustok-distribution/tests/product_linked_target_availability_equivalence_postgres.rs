@@ -3976,7 +3976,7 @@ async fn run_product_search_catalog_evidence(
         CreatePriceListOwnerInput, PriceListOwnerService, PriceListOwnerTranslationInput,
         PriceResolutionContext, PricingService,
     };
-    let pricing_owner = PricingService::new(
+    let pricing_owner = embedded_pricing_service(
         database.writer.clone(),
         rustok_core::events::TransactionalEventBus::new(Arc::new(
             rustok_outbox::OutboxTransport::new(database.work.clone()),
@@ -4128,12 +4128,14 @@ async fn run_product_search_catalog_evidence(
         channel_slug: Some("alpha".into()),
         quantity: Some(1),
     };
+    let product_reference = rustok_product::in_process_product_variant_pricing_reference_port();
     let held_quote = || {
         PricingService::resolve_admitted_catalog_prices_in(
             &quote_tx,
             &alpha,
             vec![VARIANT_A_ID],
             quote_context.clone(),
+            Some(product_reference.as_ref()),
             None,
         )
     };
@@ -4145,6 +4147,7 @@ async fn run_product_search_catalog_evidence(
             &no_deadline,
             vec![VARIANT_A_ID],
             quote_context.clone(),
+            Some(product_reference.as_ref()),
             None,
         )
         .await
@@ -4159,12 +4162,27 @@ async fn run_product_search_catalog_evidence(
             &wrong_channel,
             vec![VARIANT_A_ID],
             quote_context.clone(),
+            Some(product_reference.as_ref()),
             None,
         )
         .await
         .expect_err("quote cannot borrow a different Channel scope")
         .code,
         "pricing.catalog_quote_scope_invalid"
+    );
+    assert_eq!(
+        PricingService::resolve_admitted_catalog_prices_in(
+            &quote_tx,
+            &alpha,
+            vec![VARIANT_A_ID],
+            quote_context.clone(),
+            None,
+            None,
+        )
+        .await
+        .expect_err("catalog quote cannot reconstruct an absent Product participant")
+        .code,
+        "pricing.product_reference_capability_unavailable"
     );
     let first = held_quote().await?;
     pricing_owner
@@ -4336,6 +4354,7 @@ async fn run_product_search_catalog_evidence(
             &alpha,
             vec![VARIANT_A_ID],
             regional_context.clone(),
+            Some(product_reference.as_ref()),
             Some(rustok_region::read_region_currency_projection_in_tx),
         )
     };
@@ -4781,7 +4800,7 @@ async fn run_product_search_catalog_evidence(
         assert_eq!(stored_price(locale).await?, Decimal::from(19));
     }
     assert_eq!(global_price().await?, Decimal::from(25));
-    let rejected_writer = PricingService::new(
+    let rejected_writer = embedded_pricing_service(
         database.writer.clone(),
         rustok_core::events::TransactionalEventBus::read_only(),
     )
@@ -6262,7 +6281,7 @@ mod m8_base_price {
         writer.execute_unprepared(&format!(
             "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, min_quantity) VALUES ('{BULK}', '{VARIANT_B_ID}', 'USD', 3000, 30.00, 2)"
         )).await?;
-        let service = PricingService::new(
+        let service = embedded_pricing_service(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         )
@@ -6533,7 +6552,7 @@ mod m8_base_price {
                     ('{price_b}', '{VARIANT_B_ID}', 'USD', 2075, 20.75)"
             ))
             .await?;
-        let pricing = PricingService::new(
+        let pricing = embedded_pricing_service(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         )
@@ -6686,7 +6705,7 @@ mod m8_base_price {
                     ('{eur_id}', '{VARIANT_A_ID}', 'EUR', 1500, 15.00)"
             ))
             .await?;
-        let pricing = PricingService::new(
+        let pricing = embedded_pricing_service(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         )
@@ -7043,7 +7062,7 @@ mod m8_base_price {
         {
             step.up(&manager).await?;
         }
-        let pricing = PricingService::new(
+        let pricing = embedded_pricing_service(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         )
@@ -7176,7 +7195,7 @@ mod m8_base_price {
         {
             step.up(&manager).await?;
         }
-        let pricing = PricingService::new(
+        let pricing = embedded_pricing_service(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         )
@@ -7554,7 +7573,7 @@ mod m8_base_price {
         )).await?;
         provision_price_index_storage(&database.mutation, PRICE_INDEX_STORAGE_ID).await?;
         provision_price_index_storage(&other.mutation, Uuid::from_u128(904)).await?;
-        let pricing = PricingService::new(
+        let pricing = embedded_pricing_service(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         )
@@ -7773,7 +7792,7 @@ mod m8_base_price {
             .await?;
 
         let pricing = Arc::new(
-            PricingService::new(
+            embedded_pricing_service(
                 database.source.clone(),
                 TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
             )
@@ -7934,7 +7953,7 @@ mod m8_base_price {
                 ('{}', '{EXTRA_VARIANT_ID}', 'USD', 100, 1.00, NULL, NULL);
         "#, Uuid::from_u128(701), Uuid::from_u128(702), Uuid::from_u128(703),
             Uuid::from_u128(704), Uuid::from_u128(705), Uuid::from_u128(706))).await?;
-        let service = PricingService::new(
+        let service = embedded_pricing_service(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         )
@@ -9084,4 +9103,13 @@ async fn scoped_connection(
     db.execute_unprepared(&format!("SET application_name TO '{application_name}'"))
         .await?;
     Ok(db)
+}
+
+#[cfg(feature = "mod-pricing")]
+fn embedded_pricing_service(
+    db: sea_orm::DatabaseConnection,
+    events: rustok_core::events::TransactionalEventBus,
+) -> rustok_pricing::PricingService {
+    let product = rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
+    rustok_pricing::PricingService::new_with_product_catalog_read_runtime(db, events, product)
 }

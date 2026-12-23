@@ -92,7 +92,7 @@ async fn selected_channel_provider_filters_active_price_lists_without_local_chan
         slug: "web".into(),
     };
     let runtime = |answer: Option<Result<ActiveChannelSelection, PortError>>| {
-        crate::PricingService::new(
+        crate::tests::embedded_pricing_service(
             db.clone(),
             rustok_test_utils::mock_transactional_event_bus(),
         )

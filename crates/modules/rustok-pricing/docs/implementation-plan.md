@@ -1,5 +1,57 @@
 # Implementation Plan for `rustok-pricing`
 
+## Product runtime dependency cutover — 2026-12-23
+
+On merged main `2b974b6403`, Pricing stores the narrow
+`ProductPricingReadBindings<T, D, E>` from Product ports: selected catalog
+and identity readers plus the optional native SKU reference and revision
+participants. The Product runtime projects its existing selection through
+a compatibility conversion; Pricing's constructor and read/write facades
+accept the portable carrier directly, without first constructing an embedded
+Product. The standalone read service constructs the carrier from the existing
+gRPC client. Product identity request/response validation and its eight
+existing tests now live in the public package, not the runtime.
+
+Ordinary catalog projections and replay consume public types. Discount preview
+requires an explicit tenant and selected nonlocking SKU/parent proof in the
+same snapshot as Pricing rows, Channel identity and price-list scope; it no
+longer derives a tenant from Product storage. The named search quote receives
+the selected native Product reference participant from Distribution, validates
+the complete unique exact tenant/SKU correlation, and retains the borrowed
+snapshot. Region proof and price/quantity calculations are unchanged.
+
+For the embedded Index baseline, Distribution supplies the trusted static
+Product-owned live-variant projection to the Pricing owner. The existing
+single statement retains the Product/Channel share-lock NOWAIT fence, exact
+tenant, parent, SKU and channel checks and version-one insert-on-conflict
+semantics. It is not an arbitrary user SQL parameter, portable SQL contract
+or remote transaction claim. The Product projection remains owner-owned.
+The native PostgreSQL regression for this fence and the named snapshot
+requires an isolated database; execution is not inferred from compilation.
+
+The legacy implicit PricingService constructor is retired: production
+composition and embedded dev fixtures explicitly choose a Product owner.
+`rustok-product` is now a dev dependency only. Both server and service
+normal/build graphs contain Product ports, not Product runtime.
+The package requirement on Product remains because the capability is required,
+and native Product ownership/migrations remain at composition. In the
+reviewed FBA inventory the graph now has 68 owners, 26 packages, 54 public
+and 63 runtime import pairs, with 19/26 strict layouts passing. Merged main
+added SEO → Cache and Security → Cache; this slice removed one runtime
+edge. Full declarations count 70 owners, 27 ports, 55 public and 64 runtime
+pairs, not a deployment recipe; Automation/Workflow are excluded from the
+reviewed slice. The remaining Pricing strict blocker is its service-only
+Channel runtime. No new transport or cross-database write claim.
+
+497 scoped owner tests passed (99 Pricing, 334 Product and 64 Product ports,
+two preexisting Product ignores); 10 Pricing public runtime integration cases
+passed. The eight moved identity-validation cases are counted once.
+The selected external fixture executes without either Product runtime
+construction or Product tables, and refuses an external write. FBA table
+guard and five inventory tests passed; selected Product/Pricing source guard
+17/17 and Product runtime-composition guard 7/7. Mounted API, consumer and
+separate-process execution are recorded separately from owner tests.
+
 ## Selected Product SKU commands and catalog-price revision — 2026-12-23
 
 The direct Pricing command path now selects the existing public
@@ -43,9 +95,10 @@ ORM, core and owner runtime. Strict FBA remains 19/26 within the current
 reviewed slice (54 public and 62 root import pairs); the full declared
 inventory still includes 70 owners, 27 ports, 55 public and 63 root pairs.
 Automation/Workflow are counted only, not reviewed in this slice.
-Product runtime remains for ordinary catalog reads, replay, named search
-snapshot and the live-SKU Index projection; service-only Channel runtime
-also remains. No standalone remote write, generated-client or installed-host
+At that cutover Product runtime still remained for ordinary catalog reads,
+replay, named search snapshot and the live-SKU Index projection; the newer
+runtime dependency cutover above closes those paths. Service-only Channel
+runtime remains. No standalone remote write, generated-client or installed-host
 acceptance is claimed by these native tests.
 
 ## Portable Product pricing lifecycle and selected structural reference — 2026-12-23

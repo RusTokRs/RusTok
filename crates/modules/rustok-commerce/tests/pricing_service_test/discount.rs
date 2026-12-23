@@ -185,7 +185,7 @@ async fn discount_rejects_invalid_historical_reference_without_writing() {
 
     assert!(
         service
-            .preview_percentage_discount(variant_id, "USD", dec!(10))
+            .preview_percentage_discount(tenant_id, variant_id, "USD", dec!(10))
             .await
             .is_err()
     );
@@ -466,7 +466,7 @@ async fn test_preview_percentage_discount_returns_typed_adjustment() {
         .unwrap();
 
     let preview = service
-        .preview_percentage_discount(variant_id, "USD", dec!(25))
+        .preview_percentage_discount(tenant_id, variant_id, "USD", dec!(25))
         .await
         .unwrap();
 
@@ -580,6 +580,7 @@ async fn test_preview_percentage_discount_supports_channel_scoped_base_row() {
 
     let preview = service
         .preview_percentage_discount_with_channel(
+            tenant_id,
             variant_id,
             "USD",
             dec!(10),
@@ -1290,7 +1291,7 @@ async fn test_preview_percentage_discount_rejects_invalid_percent() {
         .unwrap();
 
     let error = service
-        .preview_percentage_discount(variant_id, "USD", dec!(125))
+        .preview_percentage_discount(tenant_id, variant_id, "USD", dec!(125))
         .await
         .unwrap_err();
 
@@ -1415,4 +1416,22 @@ async fn test_resolve_variant_price_omits_discount_percent_for_non_sale_price() 
 
     assert_eq!(resolved.discount_percent, None);
     assert!(!resolved.on_sale);
+}
+
+#[tokio::test]
+async fn native_discount_preview_requires_explicit_tenant_and_selected_sku_proof() {
+    let (_db, service, catalog) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let foreign_tenant = Uuid::new_v4();
+    let (_, variant) = create_test_product(&catalog, tenant_id).await;
+    let error = service
+        .preview_percentage_discount(foreign_tenant, variant, "USD", dec!(10))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, CommerceError::VariantNotFound(id) if id == variant));
+    let preview = service
+        .preview_percentage_discount(tenant_id, variant, "USD", dec!(10))
+        .await
+        .unwrap();
+    assert_eq!(preview.current_amount, dec!(99.99));
 }

@@ -9,6 +9,7 @@ use rustok_index::{
 use rustok_pricing::{
     StorefrontVariantBasePriceSnapshot, index_projection::provision_base_price_baselines,
 };
+use rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
     TransactionTrait,
@@ -147,7 +148,10 @@ pub async fn publish_base_price_index_scope_to_separate_store(
         {
             let tx = owner.begin().await?;
             cap_publication_statement_timeout(&tx, budget).await?;
-            if provision_base_price_baselines(&tx, snapshot).await? != 0 {
+            if provision_base_price_baselines(&tx, snapshot, POSTGRES_LIVE_VARIANT_IDENTITIES)
+                .await?
+                != 0
+            {
                 lock_base_price_index_link_plan(&tx, &plan).await?;
                 lock_retired_base_prices(&tx, snapshot).await?;
                 tx.commit().await?;

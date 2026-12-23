@@ -168,3 +168,11 @@ catalog revision. Absence or failure of either selected write participant
 refuses the price command. No database driver or Product/Pricing runtime is
 required by the contract. Both projections and writes remain native; there
 is no remote cross-database atomicity guarantee.
+
+`ProductPricingReadBindings<T, D, E>` carries the selected catalog, exact
+SKU identity, optional native reference and optional revision capabilities
+without the Product runtime. The public package also owns the complete
+identity request/response validators (tenant, parent, requested SKU order,
+uniqueness and page bounds). Host composition can convert its existing
+selected Product runtime into this narrower carrier; external read-only
+providers do not acquire native write capabilities.

@@ -335,8 +335,13 @@ async fn selected_external_owner_prices_without_any_local_product_storage() {
         &[priced, unpriced],
         IdentityReply::Exact,
     ));
-    let selected = owner.runtime(true);
+    // This caller constructs only the public Product ports carrier, without
+    // allocating or depending on ProductCatalogReadRuntime.
+    let selected = crate::PricingProductReadBindings::external(owner.clone())
+        .with_variant_identity_read_port(owner.clone());
     assert_eq!(selected.profile(), ProductCatalogReadProfile::External);
+    assert!(selected.variant_pricing_reference_port().is_none());
+    assert!(selected.catalog_price_revision_port().is_none());
     let identity = selected.variant_identity_read_port().unwrap();
     assert!(Arc::ptr_eq(
         &identity,
@@ -758,24 +763,29 @@ async fn external_variant_authoring_refuses_before_local_locks_even_when_identit
         &[sku],
         IdentityReply::Exact,
     ));
-    let error =
-        in_process_pricing_write_port(database(false).await, events(), owner.runtime(true), None)
-            .upsert_variant_price(
-                context(tenant),
-                UpsertVariantPriceRequest {
-                    variant_id: sku,
-                    price_list_id: None,
-                    currency_code: "USD".to_owned(),
-                    amount: Decimal::from(10),
-                    compare_at_amount: None,
-                    channel_id: None,
-                    channel_slug: None,
-                    min_quantity: None,
-                    max_quantity: None,
-                },
-            )
-            .await
-            .unwrap_err();
+    let error = in_process_pricing_write_port(
+        database(false).await,
+        events(),
+        crate::PricingProductReadBindings::external(owner.clone())
+            .with_variant_identity_read_port(owner.clone()),
+        None,
+    )
+    .upsert_variant_price(
+        context(tenant),
+        UpsertVariantPriceRequest {
+            variant_id: sku,
+            price_list_id: None,
+            currency_code: "USD".to_owned(),
+            amount: Decimal::from(10),
+            compare_at_amount: None,
+            channel_id: None,
+            channel_slug: None,
+            min_quantity: None,
+            max_quantity: None,
+        },
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::Unavailable);
     assert_eq!(error.code, "pricing.product_write_capability_unavailable");
     assert!(!error.retryable);
@@ -838,7 +848,7 @@ async fn module_path_pricing_factories_keep_the_admitted_facade_and_selected_run
     .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::NotFound);
     assert_eq!(owner.reads.lock().unwrap().len(), 1);
-    let service = PricingService::new(database(false).await, events())
+    let service = crate::tests::embedded_pricing_service(database(false).await, events())
         .with_product_catalog_read_runtime(owner.runtime(true));
     let error = crate::InProcessPricingReadPort::from_service(service)
         .resolve_product_prices(context(tenant), request(product, vec![sku]))

@@ -128,8 +128,8 @@ test("native payment and shipping retain the host-selected Pricing port", () => 
 test("module-path factory cannot bypass the admitted Pricing facade", () => {
   const sources = changed(
     "read",
-    "PricingService::new(db, event_bus)\n                .with_product_catalog_read_runtime(product_runtime)\n                .with_channel_runtime(channel)\n                .with_region_read_port(region),",
-    "PricingService::new(db, event_bus).with_channel_runtime(channel).with_region_read_port(region),",
+    "PricingService::new_with_product_catalog_read_runtime(\n                db,\n                event_bus,\n                product_runtime,\n            )",
+    "PricingService::new(db, event_bus)",
   );
   assert.ok(
     verifyPricingProductIdentityContext(sources).some((failure) =>

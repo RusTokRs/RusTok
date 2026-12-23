@@ -607,7 +607,7 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
     assert!(error.to_string().contains("inconsistent identity"));
     txn.commit().await.unwrap();
 
-    let pricing = crate::PricingService::new(
+    let pricing = crate::tests::embedded_pricing_service(
         db.clone(),
         rustok_test_utils::mock_transactional_event_bus(),
     )
@@ -618,10 +618,11 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
         tenant,
         channel,
         wrong_slug: false,
-        expects_transaction: false,
+        expects_transaction: true,
     }));
     let preview = pricing
         .preview_percentage_discount_with_channel(
+            tenant,
             variant,
             "USD",
             Decimal::new(10, 0),

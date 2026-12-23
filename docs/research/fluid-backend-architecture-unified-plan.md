@@ -380,16 +380,20 @@ Never regenerate over an existing owner to bring its code up to date.
 
 ### Public contract migration by module
 
-**Inventory on 2026-12-23 at `801062e685`.** All 70 native owners are in
-scope, including Automation and Workflow. There are 27 nested ports
-packages, 55 import pairs targeting ports and 63 targeting owner roots.
-These are declarations. Review features and actual calls before classifying
+**Inventory on 2026-12-23, base `2b974b6403` plus Pricing → Product cutover.**
+The full inventory counts 70 native owners (including separately maintained
+Automation and Workflow), 27 nested ports packages, 55 import pairs targeting
+ports and 64 targeting owner roots. The reviewed slice excludes those two
+owners: 68 owners, 26 ports packages, 54 public and 63 runtime import pairs.
+Merged main added SEO → Cache and Security → Cache; this cutover removes
+Pricing → Product from normal/build imports. These are declarations. Review features and actual calls before classifying
 a root import as implementation coupling. The original baseline at
 `d122cbaf6b` had 69 owners, 21 nested ports, 44 ports imports and 76 root
 imports. Inventory membership does not select a deployment.
 
-The strict layout check passed for 19 of 27 packages. Eight have a first
-blocker and 43 owners have no nested package.
+The fresh strict layout check passed for 19 of 26 packages in the reviewed
+slice; seven have a first blocker. The full inventory includes 43 owners
+without a nested package.
 A missing package can be appropriate when no actual external consumer exists;
 classify its operations before adding one. Cart, Blog, Profiles and Inventory have zero
 direct foreign owner-runtime imports. A layout pass is NOT completion of all
@@ -408,8 +412,8 @@ It does not change delivery order, module selection or FBA readiness.
 | Stock Core | 13 | 6 | 0 | 1 | 5 |
 | Stock Optional | 47 | 21 | 44 | 52 | 45 |
 | Additional profile owners | 9 | 0 | 17 | 1 | 13 |
-| Outside reviewed profiles | 1 | 0 | 1 | 1 | 0 |
-| **Total** | **70** | **27** | **62** | **55** | **63** |
+| Outside reviewed profiles | 1 | 0 | 2 | 1 | 1 |
+| **Total** | **70** | **27** | **63** | **55** | **64** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -530,14 +534,14 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`pages`](../../crates/modules/rustok-pages/docs/implementation-plan.md) | [`PageCacheInvalidationPort`](../../crates/modules/rustok-pages/src/cache_invalidation.rs) | content, events, page_builder | **P** channel, search / **R** channel, content, page_builder, tenant | No package | Review | Verify published revisions after invalidation and reject expired previews. |
 | [`party`](../../crates/modules/rustok-party/docs/implementation-plan.md) | [`PartySearchProjectionSource`](../../crates/modules/rustok-party/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether counterparty data may enter public Search. Verify the approved scope or exclusion. |
 | [`payment`](../../crates/modules/rustok-payment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-payment/ports/Cargo.toml) | [`PaymentCollectionPort`](../../crates/modules/rustok-payment/ports/src/collection.rs) | — | — | Pass | Review | Resolve an uncertain collection by identity before repeating a charge. |
-| [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product, region / **R** channel, product | Blocked | Partial | Native Pricing server feature consumes the host-selected Channel and Region contracts; the standalone service-only Channel dependency and Product runtime remain. Region currency reads and native borrowed snapshot proof are selected explicitly; 108 scoped Rust tests passed, server and four SSR profiles and Commerce/Distribution test targets compile. The reverse Product pricing lifecycle and native SKU reference now use the portable Product ports; 715 owner/Commerce tests passed including transaction/outbox rollback and foreign SKU refusal; strict Clippy, server/four SSR profiles and all selected consumer test targets compile. Direct price commands and native SKU reads now select the public reference and Product revision participant; 718 Rust tests (99 Commerce Pricing) and 17 source-contract tests passed, including canonical write facade, last unscoped event and durable rollback. Clippy, server/four SSR, service and consumer test-target compilation passed. PostgreSQL refresh-ledger test compiles; execution remains open. Forward catalog/replay and Index runtime dependencies remain, as does service-only Channel. Reject stale prices in the Index comparison; bind one channel and currency. |
+| [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product, region / **R** channel | Blocked | Partial | Native Pricing server feature consumes the host-selected Channel and Region contracts; the standalone service-only Channel dependency remains. Region currency reads and native borrowed snapshot proof are selected explicitly; 108 scoped Rust tests passed, server and four SSR profiles and Commerce/Distribution test targets compile. The reverse Product pricing lifecycle and native SKU reference now use the portable Product ports; 715 owner/Commerce tests passed including transaction/outbox rollback and foreign SKU refusal; strict Clippy, server/four SSR profiles and all selected consumer test targets compile. Direct price commands and native SKU reads now select the public reference and Product revision participant; 718 Rust tests (99 Commerce Pricing) and 17 source-contract tests passed, including canonical write facade, last unscoped event and durable rollback. Clippy, server/four SSR, service and consumer test-target compilation passed. PostgreSQL refresh-ledger test compiles; execution remains open. Catalog/replay, tenant-scoped preview, named quote and Index baseline now consume the selected Product contracts or trusted composition-owned source; both Pricing normal/build feature graphs exclude Product runtime. The owner remains only a dev fixture. Service-only Channel runtime remains. Reject stale prices in the Index comparison; bind one channel and currency. |
 | [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductTaxonomyPort`](../../crates/modules/rustok-product/src/ports/taxonomy.rs) | taxonomy | **P** channel, flex, media, pricing, search, taxonomy / **R** events, flex | Blocked | Partial | [Product → Taxonomy](#product-and-groups--taxonomy): portable reads and native SQLite tag reuse and rollback verified; server factory selection and other Product contracts remain open. |
 | [`product_bundles`](../../crates/modules/rustok-product-bundles/docs/implementation-plan.md) | [`BundlePort`](../../crates/modules/rustok-product-bundles/src/ports.rs) | product | **R** product | No package | Review | Recheck component eligibility after a Product revision changes. |
 | [`product_relations`](../../crates/modules/rustok-product-relations/docs/implementation-plan.md) | [`ProductRelationsPort`](../../crates/modules/rustok-product-relations/src/ports/mod.rs) | product | **R** pricing, product | No package | Review | Filter hidden related products before pagination and price display. |
 | [`profiles`](../../crates/modules/rustok-profiles/docs/implementation-plan.md) [ports](../../crates/modules/rustok-profiles/ports/Cargo.toml) | [`ProfileSummaryReader`](../../crates/modules/rustok-profiles/ports/src/provider.rs) | media, social_graph, taxonomy | **P** media, social_graph, taxonomy | Pass | Native tests | Selected Social Graph privacy and Taxonomy tag bindings; Forum mention contract. Zero foreign runtime imports; native transaction rechecks remain explicit. Remote deployment separate. |
 | [`reactions`](../../crates/modules/rustok-reactions/docs/implementation-plan.md) [ports](../../crates/modules/rustok-reactions/ports/Cargo.toml) | [`ReactionWritePort`](../../crates/modules/rustok-reactions/ports/src/provider.rs) | events | — | Pass | Native tests | 621 scoped tests including portable, Blog/Forum and PostgreSQL/host evidence. Terminal Blog and reversible Forum deletion preserved. Independent transport still separate. |
 | [`region`](../../crates/modules/rustok-region/docs/implementation-plan.md) [ports](../../crates/modules/rustok-region/ports/Cargo.toml) | [`RegionReadPort`, `RegionTaxPolicyReadPort`](../../crates/modules/rustok-region/ports/src/lib.rs) | — | — | Pass | Native tests | Portable Region reads and tax-policy projection; Cart retains the selected native transaction snapshot. 132 scoped tests including PostgreSQL and two actual host cases. Remote adoption not claimed. |
-| [`seo`](../../crates/modules/rustok-seo/docs/implementation-plan.md) | [`SeoMediaAssetReadProvider`](../../crates/modules/rustok-seo/src/services/mod.rs) | content | **P** media / **R** content, tenant | No package | Review | Build without the Media runtime and test missing-image fallback. |
+| [`seo`](../../crates/modules/rustok-seo/docs/implementation-plan.md) | [`SeoMediaAssetReadProvider`](../../crates/modules/rustok-seo/src/services/mod.rs) | content | **P** media / **R** cache, content, tenant | No package | Review | Build without the Media runtime and test missing-image fallback. |
 | [`social_graph`](../../crates/modules/rustok-social-graph/docs/implementation-plan.md) [ports](../../crates/modules/rustok-social-graph/ports/Cargo.toml) | [`SocialGraphPrivacyReadPort`](../../crates/modules/rustok-social-graph/ports/src/lib.rs) | events, index | **R** events, index, outbox | Blocked | Review | Portable privacy read contract; command and revision-bearing follow-state contracts and Events/Index binding remain separate. |
 | [`tasks`](../../crates/modules/rustok-tasks/docs/implementation-plan.md) | [`TasksSearchProjectionSource`](../../crates/modules/rustok-tasks/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether task records may enter public Search. Verify the approved scope or exclusion. |
 | [`tax`](../../crates/modules/rustok-tax/docs/implementation-plan.md) [ports](../../crates/modules/rustok-tax/ports/Cargo.toml) | [`TaxCalculationPort`](../../crates/modules/rustok-tax/ports/src/lib.rs) | — | — | Pass | Native tests | Portable Tax calculation/request/result validation; Cart selects the owner port, fails closed and rolls back. 133 scoped tests including two host cases. Embedded Commerce compatibility explicitly composes native Tax. |
@@ -567,13 +571,14 @@ counting and paging. Include a missing eligible row in the comparison.
 
 | Module and plan | Example boundary | Requires | Imports | Layout | Review status | Next check |
 | --- | --- | --- | --- | --- | --- | --- |
-| [`security`](../../crates/modules/rustok-security/docs/implementation-plan.md) | [`RateLimiterPort`](../../crates/modules/rustok-security/src/ports.rs) | outbox | **P** search | No package | Unselected | Identify the first admitted consumer and profile. Verify enforcement before claiming activation. |
+| [`security`](../../crates/modules/rustok-security/docs/implementation-plan.md) | [`RateLimiterPort`](../../crates/modules/rustok-security/src/ports.rs) | cache, events | **P** search / **R** cache | No package | Unselected | Identify the first admitted consumer and profile. Verify enforcement before claiming activation. |
 
 #### Contract package layout checks
 
-At `801062e685`, `target/debug/xtask module lint <slug> --fba` passed for
-19 of 27 owners with ports packages. Each of the eight failures reports
-only its first blocker. Recheck after each repair.
+After the Pricing → Product cutover, `target/debug/xtask module lint <slug> --fba`
+passed for 19 of 26 reviewed owners with ports packages. Seven reviewed failures
+report only their first blocker; Workflow remains separately maintained, not
+rerun in this slice. Recheck after each repair.
 
 | Current result | Owners | Next action |
 | --- | --- | --- |

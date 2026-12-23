@@ -8,7 +8,7 @@ use rustok_pricing_ports::{
     MAX_STOREFRONT_CARD_PRICE_PRODUCTS, STOREFRONT_CARD_PRICE_READ_CLAIM, StorefrontCardPrice,
     StorefrontCardPriceItem, StorefrontCardPriceReadPort, StorefrontCardPriceRequest,
 };
-use rustok_product::{
+use rustok_product_ports::{
     ProductVariantIdentityListRequest, StorefrontProductListPrice,
     validate_product_variant_identity_list_response,
 };

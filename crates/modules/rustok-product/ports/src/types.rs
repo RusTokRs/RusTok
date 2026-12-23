@@ -4,6 +4,22 @@ use uuid::Uuid;
 
 use crate::dto::ProductStatus;
 
+/// Host-selected execution profile for the Product catalog read boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProductCatalogReadProfile {
+    EmbeddedNative,
+    External,
+}
+
+impl ProductCatalogReadProfile {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EmbeddedNative => "embedded_native",
+            Self::External => "external",
+        }
+    }
+}
+
 pub const MAX_PUBLISHED_PRODUCTS_PER_PAGE: u64 = 48;
 pub const MAX_ADMIN_PRODUCTS_PER_PAGE: u64 = 100;
 pub const MAX_VARIANT_IDENTITY_BATCH: usize = 256;

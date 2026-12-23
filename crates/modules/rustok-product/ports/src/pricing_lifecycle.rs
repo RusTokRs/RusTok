@@ -6,10 +6,13 @@
 
 use async_trait::async_trait;
 use rust_decimal::Decimal;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
-use crate::{ProductVariantParentReference, StorefrontProductListPrice};
+use crate::{
+    ProductCatalogReadPort, ProductCatalogReadProfile, ProductVariantIdentityReadPort,
+    ProductVariantParentReference, StorefrontProductListPrice,
+};
 
 /// Initial price input for variant bootstrapping.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +120,107 @@ pub trait ProductCatalogPriceRevisionPort: Send + Sync {
         txn: &Self::Transaction,
         change: ProductCatalogPriceRevision,
     ) -> Result<(), ProductPricingFailure<Self::DatabaseError, Self::CoreError>>;
+}
+
+/// Narrow, host-selected Product authority consumed by Pricing, not the
+/// Product owner runtime. A remote catalog/identity reader never implicitly
+/// supplies local native transaction participants. No handle or error type
+/// is chosen by the public package.
+pub struct ProductPricingReadBindings<T: Sync, D: Send, E: Send> {
+    catalog: Arc<dyn ProductCatalogReadPort>,
+    identities: Option<Arc<dyn ProductVariantIdentityReadPort>>,
+    reference:
+        Option<Arc<dyn ProductVariantPricingReferencePort<Transaction = T, StorageError = D>>>,
+    revision: Option<
+        Arc<dyn ProductCatalogPriceRevisionPort<Transaction = T, DatabaseError = D, CoreError = E>>,
+    >,
+    profile: ProductCatalogReadProfile,
+}
+
+impl<T: Sync, D: Send, E: Send> Clone for ProductPricingReadBindings<T, D, E> {
+    fn clone(&self) -> Self {
+        Self {
+            catalog: self.catalog.clone(),
+            identities: self.identities.clone(),
+            reference: self.reference.clone(),
+            revision: self.revision.clone(),
+            profile: self.profile,
+        }
+    }
+}
+
+impl<T: Sync, D: Send, E: Send> ProductPricingReadBindings<T, D, E> {
+    pub fn new(
+        catalog: Arc<dyn ProductCatalogReadPort>,
+        profile: ProductCatalogReadProfile,
+    ) -> Self {
+        Self {
+            catalog,
+            identities: None,
+            reference: None,
+            revision: None,
+            profile,
+        }
+    }
+
+    pub fn external(catalog: Arc<dyn ProductCatalogReadPort>) -> Self {
+        Self::new(catalog, ProductCatalogReadProfile::External)
+    }
+
+    pub fn with_variant_identity_read_port(
+        mut self,
+        identities: Arc<dyn ProductVariantIdentityReadPort>,
+    ) -> Self {
+        self.identities = Some(identities);
+        self
+    }
+
+    pub fn with_native_participants(
+        mut self,
+        reference: Option<
+            Arc<dyn ProductVariantPricingReferencePort<Transaction = T, StorageError = D>>,
+        >,
+        revision: Option<
+            Arc<
+                dyn ProductCatalogPriceRevisionPort<
+                        Transaction = T,
+                        DatabaseError = D,
+                        CoreError = E,
+                    >,
+            >,
+        >,
+    ) -> Self {
+        self.reference = reference;
+        self.revision = revision;
+        self
+    }
+
+    pub const fn profile(&self) -> ProductCatalogReadProfile {
+        self.profile
+    }
+
+    pub fn read_port(&self) -> Arc<dyn ProductCatalogReadPort> {
+        self.catalog.clone()
+    }
+
+    pub fn variant_identity_read_port(&self) -> Option<Arc<dyn ProductVariantIdentityReadPort>> {
+        self.identities.clone()
+    }
+
+    pub fn variant_pricing_reference_port(
+        &self,
+    ) -> Option<Arc<dyn ProductVariantPricingReferencePort<Transaction = T, StorageError = D>>>
+    {
+        self.reference.clone()
+    }
+
+    pub fn catalog_price_revision_port(
+        &self,
+    ) -> Option<
+        Arc<dyn ProductCatalogPriceRevisionPort<Transaction = T, DatabaseError = D, CoreError = E>>,
+    > {
+        self.revision.clone()
+    }
 }
 
 /// Product page size and per-product variant admission limit bound one list request.

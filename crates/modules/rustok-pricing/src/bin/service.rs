@@ -2,9 +2,9 @@ use std::{env, net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail};
 use rustok_core::events::TransactionalEventBus;
+use rustok_pricing::PricingProductReadBindings;
 use rustok_pricing::{PricingService, entities::price};
 use rustok_pricing_ports::grpc::StorefrontCardPriceGrpcService;
-use rustok_product::ProductCatalogReadRuntime;
 use rustok_product_ports::grpc::GrpcProductCatalogReadProvider;
 use sea_orm::{ConnectOptions, Database, EntityTrait, QuerySelect};
 use tokio::net::TcpListener;
@@ -66,7 +66,7 @@ async fn main() -> Result<()> {
         .all(&db)
         .await
         .map_err(|_| anyhow!("Pricing table unreadable; apply the owner migrations"))?;
-    let runtime = ProductCatalogReadRuntime::external(product.clone())
+    let runtime = PricingProductReadBindings::external(product.clone())
         .with_variant_identity_read_port(product);
     let owner = PricingService::new_with_product_catalog_read_runtime(
         db.clone(),

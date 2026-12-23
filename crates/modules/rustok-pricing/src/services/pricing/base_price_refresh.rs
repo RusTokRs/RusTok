@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
 use rustok_commerce_foundation::CommerceError;
 use rustok_pricing_ports::{MAX_STOREFRONT_CARD_PRICE_PRODUCTS, STOREFRONT_CARD_PRICE_READ_CLAIM};
-use rustok_product::{
+use rustok_product_ports::{
     PRODUCT_VARIANT_REPLAY_READ_CLAIM, ProductVariantReplayPort, ProductVariantReplayScan,
     ProductVariantReplayState,
 };

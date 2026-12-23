@@ -1094,6 +1094,7 @@ async fn test_base_price_authoring_and_discount_preview_share_channel_identity()
         .unwrap();
     let preview = service
         .preview_percentage_discount_with_channel(
+            tenant_id,
             variant_id,
             "USD",
             dec!(10),

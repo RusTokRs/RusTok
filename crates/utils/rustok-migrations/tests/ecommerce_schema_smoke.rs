@@ -59,11 +59,13 @@ async fn pricing_service_supports_decimal_prices_on_migrated_schema() {
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
     let event_bus = mock_transactional_event_bus();
     let catalog = CatalogService::new(db.clone(), event_bus.clone());
-    let pricing = PricingService::new(db.clone(), event_bus).with_channel_runtime(Some(
-        rustok_pricing::PricingChannelRuntime::from(
-            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
-        ),
-    ));
+    let product =
+        rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
+    let pricing =
+        PricingService::new_with_product_catalog_read_runtime(db.clone(), event_bus, product)
+            .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+                rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+            )));
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;

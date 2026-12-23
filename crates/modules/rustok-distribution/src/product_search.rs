@@ -323,9 +323,10 @@ pub async fn search_named_product_catalog(
                     let region_currency: Option<rustok_pricing::PricingRegionCurrencyTransactionRead> = Some(rustok_region::read_region_currency_projection_in_tx);
                     #[cfg(not(feature = "mod-region"))]
                     let region_currency = None;
+                    let product_reference = rustok_product::in_process_product_variant_pricing_reference_port();
                     for batch in batches {
                         let mut resolved = rustok_pricing::PricingService::resolve_admitted_catalog_prices_in(
-                            tx, &context, batch.to_vec(), quote_context.clone(), region_currency,
+                            tx, &context, batch.to_vec(), quote_context.clone(), Some(product_reference.as_ref()), region_currency,
                         ).await.map_err(|err| Error::External(format!("Named Product Pricing quote failed: {}", err.code)))?;
                         prices.append(&mut resolved);
                     }

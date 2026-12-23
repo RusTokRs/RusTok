@@ -181,7 +181,7 @@ async fn storefront_line_item_resolution_uses_backend_variant_title_and_price() 
         .variants
         .first()
         .expect("published product must include variant");
-    let pricing_service = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let pricing_service = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )));
@@ -254,7 +254,7 @@ async fn storefront_line_item_resolution_rejects_missing_price_for_cart_currency
         .variants
         .first()
         .expect("published product must include variant");
-    let pricing_service = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let pricing_service = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )));
@@ -313,7 +313,7 @@ async fn storefront_line_item_resolution_falls_back_to_first_product_translation
         .variants
         .first()
         .expect("published product must include variant");
-    let pricing_service = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let pricing_service = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )));
@@ -363,7 +363,7 @@ async fn storefront_line_item_resolution_returns_not_found_for_unknown_variant()
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
     let tenant_id = Uuid::new_v4();
-    let pricing_service = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let pricing_service = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )));
@@ -421,7 +421,7 @@ async fn storefront_line_item_resolution_rejects_quantity_above_channel_visible_
         .variants
         .first()
         .expect("published product must include variant");
-    let pricing_service = PricingService::new(db.clone(), mock_transactional_event_bus())
+    let pricing_service = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )));
@@ -514,4 +514,12 @@ async fn store_product_transport_uses_channel_visible_inventory() {
     assert_eq!(product.variants.len(), 1);
     assert_eq!(product.variants[0].inventory_quantity, 0);
     assert!(!product.variants[0].in_stock);
+}
+
+fn embedded_pricing_service(
+    db: sea_orm::DatabaseConnection,
+    events: rustok_core::events::TransactionalEventBus,
+) -> PricingService {
+    let product = rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
+    PricingService::new_with_product_catalog_read_runtime(db, events, product)
 }

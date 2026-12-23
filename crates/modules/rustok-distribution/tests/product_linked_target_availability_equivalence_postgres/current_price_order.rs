@@ -70,7 +70,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     {
         step.up(&manager).await?;
     }
-    let owner = PricingService::new(
+    let owner = embedded_pricing_service(
         database.source.clone(),
         TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
     )
@@ -135,7 +135,12 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         ))
         .await?;
     assert!(matches!(
-        provision_base_price_baselines(&shadow, &unpriced).await,
+        provision_base_price_baselines(
+            &shadow,
+            &unpriced,
+            rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES
+        )
+        .await,
         Err(BasePriceBaselineError::NotCurrent)
     ));
     shadow.rollback().await?;
@@ -150,14 +155,35 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         ))
         .await?;
     assert!(matches!(
-        provision_base_price_baselines(&shadow, &unpriced).await,
+        provision_base_price_baselines(
+            &shadow,
+            &unpriced,
+            rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES
+        )
+        .await,
         Err(BasePriceBaselineError::NotCurrent)
     ));
     shadow.rollback().await?;
 
     let fence = database.work.begin().await?;
-    assert_eq!(provision_base_price_baselines(&fence, &unpriced).await?, 3);
-    assert_eq!(provision_base_price_baselines(&fence, &unpriced).await?, 0);
+    assert_eq!(
+        provision_base_price_baselines(
+            &fence,
+            &unpriced,
+            rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES
+        )
+        .await?,
+        3
+    );
+    assert_eq!(
+        provision_base_price_baselines(
+            &fence,
+            &unpriced,
+            rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES
+        )
+        .await?,
+        0
+    );
     assert_owner_write_blocked(
         database,
         &format!("SELECT id FROM channels WHERE id = '{CHANNEL_A_ID}' FOR UPDATE"),
@@ -277,7 +303,12 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     assert!(frozen.items().iter().all(|row| row.base_price_revision > 1));
     let witness = database.work.begin().await?;
     assert_eq!(
-        provision_base_price_baselines(&witness, &unpriced).await?,
+        provision_base_price_baselines(
+            &witness,
+            &unpriced,
+            rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES
+        )
+        .await?,
         0
     );
     assert!(matches!(

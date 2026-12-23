@@ -280,7 +280,7 @@ pub async fn prepare_base_price_index_link_plan(
     let tx = db.begin().await?;
     let result = async {
         lock_index_storage_identity(&tx, expected_storage).await?;
-        provision_base_price_baselines(&tx, snapshot).await?;
+        provision_base_price_baselines(&tx, snapshot, POSTGRES_LIVE_VARIANT_IDENTITIES).await?;
         lock_base_price_index_link_plan(&tx, &plan).await?;
         apply_price_deliveries_in_transaction(
             db,

@@ -72,7 +72,7 @@ impl InProcessPricingWritePort {
     pub fn new(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        product_runtime: rustok_product::ProductCatalogReadRuntime,
+        product_runtime: impl Into<crate::PricingProductReadBindings>,
         channel: Option<crate::PricingChannelRuntime>,
     ) -> Self {
         Self {
@@ -95,7 +95,7 @@ impl InProcessPricingWritePort {
 pub fn in_process_pricing_write_port(
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
-    product_runtime: rustok_product::ProductCatalogReadRuntime,
+    product_runtime: impl Into<crate::PricingProductReadBindings>,
     channel: Option<crate::PricingChannelRuntime>,
 ) -> Arc<dyn PricingWritePort> {
     Arc::new(InProcessPricingWritePort::new(

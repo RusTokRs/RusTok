@@ -90,15 +90,18 @@ impl InProcessPricingReadPort {
     pub fn new(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        product_runtime: rustok_product::ProductCatalogReadRuntime,
+        product_runtime: impl Into<crate::PricingProductReadBindings>,
         channel: Option<crate::PricingChannelRuntime>,
         region: Option<crate::PricingRegionReadPort>,
     ) -> Self {
         Self {
-            inner: PricingService::new(db, event_bus)
-                .with_product_catalog_read_runtime(product_runtime)
-                .with_channel_runtime(channel)
-                .with_region_read_port(region),
+            inner: PricingService::new_with_product_catalog_read_runtime(
+                db,
+                event_bus,
+                product_runtime,
+            )
+            .with_channel_runtime(channel)
+            .with_region_read_port(region),
         }
     }
 
@@ -112,7 +115,7 @@ impl InProcessPricingReadPort {
 pub fn in_process_pricing_read_port(
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
-    product_runtime: rustok_product::ProductCatalogReadRuntime,
+    product_runtime: impl Into<crate::PricingProductReadBindings>,
     channel: Option<crate::PricingChannelRuntime>,
     region: Option<crate::PricingRegionReadPort>,
 ) -> Arc<dyn PricingReadPort> {
@@ -368,10 +371,10 @@ impl PricingReadPort for InProcessPricingReadPort {
     ) -> Result<Option<StorefrontPricingProductDetail>, PortError> {
         let diagnostic_context = context.clone();
         let (product_id, handle_length) = match &request.subject {
-            rustok_product::StorefrontProductProjectionSubject::ProductId { product_id } => {
+            rustok_product_ports::StorefrontProductProjectionSubject::ProductId { product_id } => {
                 (Some(*product_id), None)
             }
-            rustok_product::StorefrontProductProjectionSubject::Handle { handle } => {
+            rustok_product_ports::StorefrontProductProjectionSubject::Handle { handle } => {
                 (None, Some(handle.chars().count()))
             }
         };

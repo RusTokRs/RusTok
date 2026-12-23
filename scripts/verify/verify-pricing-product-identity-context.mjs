@@ -18,7 +18,8 @@ export function readSource(root, relative) {
 
 export const sourcePaths = {
   productRuntime: "crates/modules/rustok-product/src/runtime.rs",
-  identities: "crates/modules/rustok-product/src/variant_identity_read_port.rs",
+  identities: "crates/modules/rustok-product/ports/src/variant_identity.rs",
+  bindings: "crates/modules/rustok-product/ports/src/pricing_lifecycle.rs",
   identityTypes: "crates/modules/rustok-product/ports/src/types.rs",
   service: "crates/modules/rustok-pricing/src/services/pricing",
   ports: "crates/modules/rustok-pricing/src/ports",
@@ -150,6 +151,12 @@ export function verifyPricingProductIdentityContext(sources) {
     "external",
   ), "Self::new(read_port, ProductCatalogReadProfile::External)", "external selection");
   require(sources.identityTypes, "pub tenant_id: Uuid", "required response tenant scope");
+  require(sources.bindings, "pub struct ProductPricingReadBindings", "portable selected Product authority");
+  require(sources.service, "product_catalog_read_runtime: crate::PricingProductReadBindings", "Pricing stores ports instead of Product runtime");
+  forbid(sources.identities, "sea_orm::", "pure identity response validation has no ORM");
+  forbid(sources.bindings, "sea_orm::", "portable Pricing binding has no ORM");
+  require(functionBody(sources.productRuntime, "from"), "runtime.variant_identity_read_port()", "selected identity preserved during compatibility conversion");
+
   for (const marker of [
     "response.len() != request.variant_ids.len()",
     "identity.tenant_id != tenant_id",
@@ -187,6 +194,16 @@ export function verifyPricingProductIdentityContext(sources) {
     "CatalogService::new",
     "Pricing must not reconstruct Product catalog reads",
   );
+  forbid(sources.service, "rustok_product::", "Pricing service must use Product ports only");
+  require(functionBody(sources.service, "preview_scoped_percentage_discount"),
+    "self.ensure_variant_tenant(&txn, tenant_id, variant_id)", "native discount preview proves explicit tenant in price snapshot");
+  require(functionBody(sources.service, "resolve_admitted_catalog_prices_in"),
+    ".read_variant_parents_in_tx(txn, tenant_id, &variant_ids)",
+    "admitted quote uses selected Product transaction reference");
+  require(functionBody(sources.service, "resolve_admitted_catalog_prices_in"),
+    "validate_admitted_variant_references(tenant_id, &variant_ids, &identities)",
+    "admitted quote verifies native SKU proof");
+
   forbid(getter, "in_process", "no missing-capability local fallback");
   const quote = functionBody(
     sources.ports,
@@ -354,10 +371,12 @@ export function verifyPricingProductIdentityContext(sources) {
     ["read", sources.read],
     ["write", sources.write],
   ]) {
-    require(wrapper, "product_runtime: rustok_product::ProductCatalogReadRuntime", `mandatory ${kind} composition dependency`);
-    require(wrapper, kind === "write"
-      ? "PricingService::new_with_product_catalog_read_runtime(db, event_bus, product_runtime)"
-      : ".with_product_catalog_read_runtime(product_runtime)", `selected ${kind} service dependency`);
+    require(wrapper, "product_runtime: impl Into<crate::PricingProductReadBindings>", `mandatory ${kind} composition dependency`);
+    require(wrapper,
+      "PricingService::new_with_product_catalog_read_runtime(db, event_bus, product_runtime)",
+      `selected ${kind} service dependency`);
+    forbid(wrapper, "rustok_product::", `${kind} facade must consume the portable Product binding`);
+    forbid(wrapper, "PricingService::new(", `${kind} facade must not allocate embedded fallback`);
     require(
       wrapper,
       `pub fn in_process_pricing_${kind}_port(`,
@@ -453,7 +472,7 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.nativeAdmin,
-      ".with_product_catalog_read_runtime(product_runtime.clone())",
+      "PricingService::new_with_product_catalog_read_runtime(app_ctx.db_clone(), transactional_event_bus_from_runtime(&app_ctx)?, product_runtime.clone())",
       "one native admin metadata/quote selection",
     ],
     [

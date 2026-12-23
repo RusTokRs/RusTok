@@ -131,7 +131,7 @@ async fn setup_pricing_port_service() -> (DatabaseConnection, PricingService, Uu
 
     (
         db.clone(),
-        PricingService::new(
+        embedded_pricing_service(
             db.clone(),
             rustok_core::events::TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         )
@@ -425,7 +425,7 @@ async fn batch_rejects_foreign_or_wrong_product_skus_without_returning_partial_p
 async fn batch_bounds_and_deadline_are_checked_before_accessing_owner_storage() {
     // Deliberately no owner tables: accidental lookup before validation would fail.
     let empty_db = Database::connect("sqlite::memory:").await.unwrap();
-    let service = PricingService::new(
+    let service = embedded_pricing_service(
         empty_db.clone(),
         rustok_core::events::TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
     )
@@ -540,4 +540,12 @@ async fn zero_price_is_priced_and_keeps_its_real_sku_identity() {
         Decimal::ZERO
     );
     assert_eq!(result.items[0].product_id, product_id);
+}
+
+fn embedded_pricing_service(
+    db: sea_orm::DatabaseConnection,
+    events: rustok_core::events::TransactionalEventBus,
+) -> rustok_pricing::PricingService {
+    let product = rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
+    rustok_pricing::PricingService::new_with_product_catalog_read_runtime(db, events, product)
 }

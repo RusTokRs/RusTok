@@ -104,9 +104,10 @@ async fn exercise(
         );
     }
     let events = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
-    let pricing = PricingService::new(owner.clone(), events.clone()).with_channel_runtime(Some(
-        rustok_distribution::in_process_pricing_channel_runtime(owner.clone()),
-    ));
+    let pricing =
+        embedded_pricing_service(owner.clone(), events.clone()).with_channel_runtime(Some(
+            rustok_distribution::in_process_pricing_channel_runtime(owner.clone()),
+        ));
     let product = CatalogService::new(owner.clone(), events);
     let context = PortContext::new(
         TENANT_ID.to_string(),

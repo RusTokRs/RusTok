@@ -132,6 +132,8 @@
     "external_transport": "not_applicable_native_transaction"
   },
   "pricing_native_collaboration": {
+    "read_bindings": "ProductPricingReadBindings",
+    "portable_identity_validation": "crates/modules/rustok-product/ports/src/variant_identity.rs",
     "reference_port": "ProductVariantPricingReferencePort",
     "reference_source": "crates/modules/rustok-product/ports/src/pricing_lifecycle.rs",
     "reference_owner_adapter": "crates/modules/rustok-product/src/variant_pricing_reference_port.rs",
@@ -141,11 +143,13 @@
     "lifecycle_contract_source": "crates/modules/rustok-product/ports/src/pricing_lifecycle.rs",
     "lifecycle_owner_adapter": "crates/modules/rustok-pricing/src/integrations/product_pricing_port.rs",
     "semantics": "caller_owned_native_transaction_only",
-    "selected_consumers": ["catalog_price_initial_write", "catalog_base_price_replace", "catalog_price_cleanup", "catalog_base_price_projection", "storefront_channel_price_projection", "direct_price_command_sku_lock", "native_price_reference_read", "catalog_price_revision_and_refresh"],
+    "selected_consumers": ["catalog_price_initial_write", "catalog_base_price_replace", "catalog_price_cleanup", "catalog_base_price_projection", "storefront_channel_price_projection", "direct_price_command_sku_lock", "native_price_reference_read", "catalog_price_revision_and_refresh", "catalog_identity_and_replay", "native_discount_preview", "named_search_snapshot", "index_baseline_projection"],
     "reverse_adapter_product_runtime_imports": false,
     "direct_price_command_product_runtime_imports": false,
-    "normal_pricing_product_runtime_dependency": true,
-    "remaining_pricing_runtime_work": ["forward_catalog_read", "named_search_snapshot", "index_projection_and_replay"],
+    "normal_pricing_product_runtime_dependency": false,
+    "pricing_product_dev_fixture": "rustok-product",
+    "native_index_projection_selection": "trusted_product_owner_definition_at_distribution_composition",
+    "remaining_pricing_runtime_work": [],
     "external_transport": "not_applicable_native_transaction"
   },
   "external_transport": {

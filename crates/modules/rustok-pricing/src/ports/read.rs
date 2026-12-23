@@ -166,7 +166,7 @@ impl PricingReadPort for crate::PricingService {
         parse_port_tenant_id(&context, "list_storefront_product_pricing")?;
         if request.page == 0
             || request.per_page == 0
-            || request.per_page > rustok_product::MAX_PUBLISHED_PRODUCTS_PER_PAGE
+            || request.per_page > rustok_product_ports::MAX_PUBLISHED_PRODUCTS_PER_PAGE
         {
             return Err(PortError::validation(
                 "pricing.catalog_page_invalid",
@@ -337,7 +337,7 @@ impl PricingReadPort for crate::PricingService {
         self.require_embedded_variant_state()?;
         self.read_product_variant_identities(
             &context,
-            &rustok_product::ProductVariantIdentitiesRequest {
+            &rustok_product_ports::ProductVariantIdentitiesRequest {
                 product_id: None,
                 variant_ids: vec![request.variant_id],
             },
@@ -358,6 +358,7 @@ impl PricingReadPort for crate::PricingService {
             .await
         } else {
             self.preview_percentage_discount_with_channel(
+                tenant_id,
                 request.variant_id,
                 request.currency_code.as_str(),
                 request.discount_percent,
@@ -469,7 +470,7 @@ pub(crate) async fn resolve_product_prices_in_context(
         .pricing
         .normalized()
         .map_err(|error| pricing_error_to_port_error(context, operation, error))?;
-    let identity_request = rustok_product::ProductVariantIdentitiesRequest {
+    let identity_request = rustok_product_ports::ProductVariantIdentitiesRequest {
         product_id: request.product_id,
         variant_ids: request.variant_ids.clone(),
     };
