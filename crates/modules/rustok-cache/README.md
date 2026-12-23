@@ -441,7 +441,10 @@ reported as successfully built.
 `CacheInvalidationService::publish` and `CacheService::publish_invalidation` return a `Result`:
 an invalid message yields `CacheInvalidationError::InvalidMessage`, and a configured-but-failing
 Redis publish yields `CacheInvalidationError::SharedTransport { local_subscribers, detail }`
-after local fan-out succeeded. Memory-only mode is not an error (`redis_published: false`).
+after local fan-out was attempted. Memory-only mode is not an error. Use
+`outcome.is_local_only()` and `outcome.local_delivery_missing()` rather than inspecting
+the configured backend. Local receipts count matching channel and wildcard receivers,
+not proof of applied invalidation; the canonical listener readiness gate remains necessary.
 `publish_durable` propagates the same failure as `DurableCacheInvalidationError::Transport`, so a
 domain cannot advance a generation and believe the fleet was notified. Publishing reuses one
 lazy `ConnectionManager` instead of opening a TCP connection per message.

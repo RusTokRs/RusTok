@@ -457,20 +457,7 @@ async fn publish_rbac_invalidation(
         }
     };
 
-    if cache.redis_configuration_present() {
-        if !outcome.redis_published {
-            tracing::warn!(
-                ?tenant_id,
-                %key,
-                generation,
-                "RBAC invalidation publication deferred to durable generation reconciliation"
-            );
-            rustok_telemetry::metrics::record_event_error(
-                RBAC_PERMISSION_INVALIDATION_CHANNEL,
-                "redis_publish_deferred",
-            );
-        }
-    } else if outcome.local_subscribers == 0 {
+    if outcome.local_delivery_missing() {
         tracing::warn!(
             ?tenant_id,
             %key,

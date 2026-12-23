@@ -108,8 +108,11 @@ clear the affected namespace, bump a generation/version key, or rebuild from the
 truth rather than trusting existing local entries.
 
 In a non-Redis build, `subscribe_local()` is the baseline single-instance fan-out contract;
-`subscribe_local_channel(channel)` filters one namespace. Local broadcast lag must be
-handled using the same fail-safe principle.
+`subscribe_local_channel(channel)` has a bounded queue for that namespace; unrelated
+channels cannot cause it to lag. Unused channel queues are removed when the last
+subscriber drops. The publication receipt counts matching and wildcard receivers,
+not applied invalidations. Local broadcast lag must be handled using the same
+fail-safe principle.
 
 ## Observability
 

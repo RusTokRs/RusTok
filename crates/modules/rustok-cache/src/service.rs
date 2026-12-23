@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
@@ -1052,9 +1052,30 @@ impl std::error::Error for CacheInvalidationMessageError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheInvalidationOutcome {
+    /// Receivers eligible to receive this channel, including wildcard observers.
+    /// This is enqueue evidence, not proof that a consumer applied the message.
     pub local_subscribers: usize,
     pub redis_published: bool,
 }
+
+impl CacheInvalidationOutcome {
+    /// A successful local-only publication still requires the caller's canonical
+    /// listener to be healthy when its delivery policy depends on that listener.
+    pub fn is_local_only(&self) -> bool {
+        !self.redis_published
+    }
+
+    /// A successful local-only publish without an eligible receiver is not a
+    /// notification of the affected namespace. Shared transport failures are
+    /// returned as errors from the publishing API, never as local-only success.
+    pub fn local_delivery_missing(&self) -> bool {
+        self.is_local_only() && self.local_subscribers == 0
+    }
+}
+
+type LocalInvalidationChannels =
+    StdMutex<HashMap<String, broadcast::Sender<CacheInvalidationMessage>>>;
+const LOCAL_INVALIDATION_CAPACITY: usize = 256;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CacheInvalidationStats {
@@ -1073,7 +1094,11 @@ pub struct CacheInvalidationService {
     /// invalidations into a connection storm and adds handshake latency to every fan-out.
     #[cfg(feature = "redis-cache")]
     publish_manager: Arc<AsyncMutex<Option<redis::aio::ConnectionManager>>>,
+    // Wildcard observers keep the legacy all-channel stream. Typed subscribers
+    // use separate bounded queues so unrelated traffic cannot mask missing
+    // receivers or force cache reconciliation through unrelated lag.
     local: broadcast::Sender<CacheInvalidationMessage>,
+    local_channels: Arc<LocalInvalidationChannels>,
     stats: Arc<CacheInvalidationMetrics>,
 }
 
@@ -1087,12 +1112,13 @@ struct CacheInvalidationMetrics {
 
 impl CacheInvalidationService {
     fn new(target: Arc<ResolvedCacheTarget>) -> Self {
-        let (local, _) = broadcast::channel(256);
+        let (local, _) = broadcast::channel(LOCAL_INVALIDATION_CAPACITY);
         Self {
             target,
             #[cfg(feature = "redis-cache")]
             publish_manager: Arc::new(AsyncMutex::new(None)),
             local,
+            local_channels: Arc::new(StdMutex::new(HashMap::new())),
             stats: Arc::new(CacheInvalidationMetrics::default()),
         }
     }
@@ -1105,9 +1131,18 @@ impl CacheInvalidationService {
         &self,
         channel: impl Into<String>,
     ) -> LocalCacheInvalidationSubscription {
+        let channel = channel.into();
+        let receiver = self
+            .local_channels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(channel.clone())
+            .or_insert_with(|| broadcast::channel(LOCAL_INVALIDATION_CAPACITY).0)
+            .subscribe();
         LocalCacheInvalidationSubscription {
-            channel: channel.into(),
-            receiver: self.local.subscribe(),
+            channel,
+            receiver: Some(receiver),
+            channels: Arc::downgrade(&self.local_channels),
         }
     }
 
@@ -1244,7 +1279,19 @@ impl CacheInvalidationService {
             return Err(CacheInvalidationError::InvalidMessage(error));
         }
 
-        let local_subscribers = self.local.send(message.clone()).unwrap_or(0);
+        let local_subscribers = {
+            // Serialize both enqueue operations and typed receiver registration.
+            // The shared transport is intentionally outside this synchronous gate.
+            let channels = self
+                .local_channels
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let wildcard = self.local.send(message.clone()).unwrap_or(0);
+            let matching = channels
+                .get(&message.channel)
+                .map_or(0, |sender| sender.send(message.clone()).unwrap_or(0));
+            wildcard.saturating_add(matching)
+        };
         self.stats
             .local_published_total
             .fetch_add(1, Ordering::Relaxed);
@@ -1478,7 +1525,28 @@ impl std::error::Error for CacheInvalidationError {
 
 pub struct LocalCacheInvalidationSubscription {
     channel: String,
-    receiver: broadcast::Receiver<CacheInvalidationMessage>,
+    receiver: Option<broadcast::Receiver<CacheInvalidationMessage>>,
+    // A listener never keeps the service or its channel senders alive.
+    channels: Weak<LocalInvalidationChannels>,
+}
+
+impl Drop for LocalCacheInvalidationSubscription {
+    fn drop(&mut self) {
+        if let Some(channels) = self.channels.upgrade() {
+            let mut channels = channels
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Deregister under the same gate as subscribe/publish. This prevents
+            // two simultaneous drops from leaving a sender with no receivers.
+            drop(self.receiver.take());
+            if channels
+                .get(&self.channel)
+                .is_some_and(|sender| sender.receiver_count() == 0)
+            {
+                drop(channels.remove(&self.channel));
+            }
+        }
+    }
 }
 
 impl LocalCacheInvalidationSubscription {
@@ -1493,12 +1561,11 @@ impl LocalCacheInvalidationSubscription {
     /// contract is that a lagged consumer clears (or rebuilds) its owned namespace before resuming
     /// fast-path processing, because an unknown number of invalidations for it were lost.
     pub async fn recv(&mut self) -> Result<CacheInvalidationMessage, broadcast::error::RecvError> {
-        loop {
-            let message = self.receiver.recv().await?;
-            if message.channel == self.channel {
-                return Ok(message);
-            }
-        }
+        self.receiver
+            .as_mut()
+            .expect("a live subscription owns its receiver")
+            .recv()
+            .await
     }
 }
 
@@ -2380,7 +2447,9 @@ mod tests {
         let construction = tokio::spawn(async move {
             clone
                 .shared_backend_slot(key, || async {
-                    let _ = started_tx.send(());
+                    started_tx
+                        .send(())
+                        .expect("construction starts before retirement");
                     release_rx.await.unwrap();
                     Arc::new(InMemoryCacheBackend::new(Duration::from_secs(30), 8))
                         as Arc<dyn CacheBackend>
@@ -2990,6 +3059,61 @@ mod tests {
         assert_eq!(tenant_subscriber.channel(), "tenant.cache.invalidate");
         assert_eq!(tenant_message.key, "tenant-a");
         assert_eq!(rbac_message.key, "role:admin");
+    }
+
+    #[tokio::test]
+    async fn local_publication_counts_only_matching_and_wildcard_receivers() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let invalidations = service.invalidations();
+        let unrelated = invalidations.subscribe_local_channel("unrelated");
+        let message = CacheInvalidationMessage::new("target", "key");
+        let missing = invalidations.publish(message.clone()).await.unwrap();
+        assert!(missing.local_delivery_missing());
+        assert_eq!(missing.local_subscribers, 0);
+
+        let mut wildcard = invalidations.subscribe_local();
+        let mut target = invalidations.subscribe_local_channel("target");
+        let published = invalidations.publish(message.clone()).await.unwrap();
+        assert_eq!(published.local_subscribers, 2);
+        assert!(!published.local_delivery_missing());
+        assert_eq!(wildcard.recv().await.unwrap().key, "key");
+        assert_eq!(target.recv().await.unwrap().key, "key");
+
+        drop(target);
+        drop(wildcard);
+        drop(unrelated);
+        assert!(invalidations.local_channels.lock().unwrap().is_empty());
+        let missing = invalidations.publish(message).await.unwrap();
+        assert!(missing.local_delivery_missing());
+    }
+
+    #[tokio::test]
+    async fn unrelated_channel_burst_cannot_lag_a_typed_listener() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let invalidations = service.invalidations();
+        let mut target = invalidations.subscribe_local_channel("target");
+        let mut noisy = invalidations.subscribe_local_channel("noisy");
+        invalidations
+            .publish(CacheInvalidationMessage::new("target", "initial"))
+            .await
+            .unwrap();
+        for _ in 0..(LOCAL_INVALIDATION_CAPACITY + 1) {
+            invalidations
+                .publish(CacheInvalidationMessage::new("noisy", "burst"))
+                .await
+                .unwrap();
+        }
+        assert_eq!(target.recv().await.unwrap().key, "initial");
+        assert!(matches!(
+            noisy.recv().await,
+            Err(broadcast::error::RecvError::Lagged(_))
+        ));
+        drop(invalidations);
+        drop(service);
+        assert!(matches!(
+            target.recv().await,
+            Err(broadcast::error::RecvError::Closed)
+        ));
     }
 
     #[cfg(feature = "redis-cache")]
