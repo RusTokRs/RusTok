@@ -9,6 +9,7 @@ mod admission_counter;
 mod backend_generation;
 mod backend_generation_recovery;
 mod backend_lifecycle;
+mod backend_status_monitor;
 mod backend_target;
 mod bounded_invalidation;
 mod cas_observability;
@@ -82,6 +83,7 @@ pub use backend_generation::{
     bind_cache_backend_generation_aliases, cache_backend_generation_registry_size,
     cache_backend_generation_snapshot, observe_cache_backend_generation,
 };
+pub use backend_status_monitor::CacheBackendStatusMonitor;
 pub use bounded_invalidation::{
     BoundedCacheInvalidationGapTracker, BoundedInvalidationTrackerError,
     DEFAULT_MAX_TRACKED_INVALIDATION_CHANNELS,

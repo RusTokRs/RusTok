@@ -1,4 +1,4 @@
-use crate::services::cache_redis_status_monitor::CacheRedisStatusMonitorHandle;
+use crate::services::cache_redis_status_monitor::CacheStatusMonitorHandle;
 use crate::services::channel_cache_invalidation::ChannelCacheInvalidationListenerHandle;
 use crate::services::event_bus::EventForwarderHandle;
 use crate::services::field_definition_cache::{
@@ -107,7 +107,7 @@ pub async fn collect_runtime_guardrail_snapshot(
     observe_worker(
         &mut snapshot,
         "cache Redis status monitor",
-        ctx.shared_get::<CacheRedisStatusMonitorHandle>()
+        ctx.shared_get::<CacheStatusMonitorHandle>()
             .map(|handle| handle.is_running()),
         RuntimeGuardrailStatus::Degraded,
     );

@@ -218,7 +218,7 @@ impl CacheService {
             reconciled,
             recovered = report.recovered,
             pending = report.pending,
-            ?recovery_error,
+            recovery_failed = recovery_error.is_some(),
             "Verified cache recovery state after a successful Redis PING"
         );
 
