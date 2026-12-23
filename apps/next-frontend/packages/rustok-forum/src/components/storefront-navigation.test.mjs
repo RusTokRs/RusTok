@@ -344,3 +344,25 @@ test('a forum outline is collapsed on mobile, stays open on desktop and re-revea
   assert.match(native, /let _ = mobile_open.map\(\|open\| open.get\(\)\)/);
   assert.match(native, /list.client_height\(\) == 0/);
 });
+
+test('mobile category rail shows the selected section without moving the entire feed down', () => {
+  const next = readFileSync(new URL('./category-rail.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const rail = native.slice(native.indexOf('fn ForumCategoryRail('), native.indexOf('fn ForumThreadPanel('));
+  for (const source of [next, rail]) {
+    assert.match(source, /max-h-\[50vh\]/);
+    assert.match(source, /xl:max-h-\[65vh\]/);
+    assert.match(source, /overflow-y-auto pe-1/);
+    assert.match(source, /xl:hidden/);
+    assert.match(source, /xl:block/);
+  }
+  assert.match(next, /const \[mobileOpen, setMobileOpen\] = useState\(false\)/);
+  assert.match(next, /categories.find\(\(category\) => category.id === selectedCategoryId\)/);
+  assert.match(next, /aria-expanded=\{mobileOpen\}/);
+  assert.match(next, /selectedCategory\?\.name \?\? forum\('categories'\)/);
+  assert.equal((next.match(/onClick=\{\(\) => setMobileOpen\(false\)\}/g) ?? []).length, 2);
+  assert.match(rail, /let mobile_open = RwSignal::new\(false\)/);
+  assert.match(rail, /items.iter\(\).find\(\|item\| &item.id == id\)/);
+  assert.match(rail, /aria-expanded=move \|\| mobile_open.get\(\).to_string\(\)/);
+  assert.equal((rail.match(/on:click=move \|_\| mobile_open.set\(false\)/g) ?? []).length, 2);
+});

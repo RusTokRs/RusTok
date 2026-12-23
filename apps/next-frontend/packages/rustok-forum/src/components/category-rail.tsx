@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { ForumCategoryImage } from './category-media';
 import { forumCategoryLink, forumFeedHref } from './category-route';
@@ -46,10 +46,24 @@ export function CategoryRail({
   tab,
 }: CategoryRailProps) {
   const forum = useTranslations('Forum');
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const selectedCategory = categories.find((category) => category.id === selectedCategoryId);
+  const currentLabel = selectedCategoryId
+    ? selectedCategory?.name ?? forum('categories')
+    : forum('allTopics');
   return (
     <aside className="space-y-4 rounded-[1.75rem] border border-border bg-card p-5 shadow-sm xl:sticky xl:top-6 xl:self-start">
-      <div className="flex items-start justify-between gap-2">
-        <div>
+      <div className="flex min-w-0 items-center justify-between gap-2 xl:items-start">
+        <button type="button" aria-expanded={mobileOpen}
+          onClick={() => setMobileOpen((open) => !open)}
+          className="flex min-w-0 flex-1 items-center justify-between gap-2 text-start xl:hidden">
+          <span className="min-w-0">
+            <span className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{forum('categories')}</span>
+            <bdi lang={selectedCategory?.effectiveLocale} dir="auto" className="block text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{currentLabel}</bdi>
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-lg leading-none text-muted-foreground">{mobileOpen ? '−' : '+'}</span>
+        </button>
+        <div className="hidden min-w-0 xl:block">
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-muted-foreground">
             {forum('categories')}
           </p>
@@ -73,11 +87,12 @@ export function CategoryRail({
         )}
       </div>
 
-      <div className="space-y-2">
+      <div className={`max-h-[50vh] space-y-2 overflow-y-auto pe-1 xl:max-h-[65vh] ${mobileOpen ? "" : "hidden xl:block"}`}>
         {/* All Categories Option */}
         <Link
           href={forumFeedHref(indexHref, tagId, search, tab)}
           aria-current={!selectedCategoryId ? 'page' : undefined}
+          onClick={() => setMobileOpen(false)}
           className={`relative block w-full text-start overflow-hidden rounded-[1.35rem] border p-4 transition ${
             !selectedCategoryId
               ? 'border-primary/50 bg-primary/5 shadow-xs'
@@ -104,6 +119,7 @@ export function CategoryRail({
               key={category.id}
               href={forumCategoryLink(category, indexHref, tagId, search, tab)}
               aria-current={isSelected ? 'page' : undefined}
+              onClick={() => setMobileOpen(false)}
               className={`relative block w-full text-start overflow-hidden rounded-[1.35rem] border p-4 transition ${
                 isSubcategory ? 'ms-3 w-[calc(100%-0.75rem)] border-dashed' : ''
               } ${
