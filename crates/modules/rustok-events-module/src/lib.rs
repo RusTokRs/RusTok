@@ -7,9 +7,11 @@
 //! consumes those contracts; keeping the runtime implementation in a separate
 //! crate preserves the dependency direction and avoids a cycle.
 
+mod backend_admission;
 #[cfg(feature = "connector-settings")]
 mod connector_settings;
 pub mod module;
+pub use backend_admission::{BackendNotInstalled, EventModuleSelection};
 #[cfg(feature = "profile-control")]
 mod runtime_preparation;
 #[cfg(feature = "connector-settings")]
@@ -47,7 +49,10 @@ pub use profile_read::{EventDeliverySettingsError, desired_profile};
 #[cfg(feature = "profile-control")]
 mod profile_control;
 #[cfg(feature = "profile-control")]
-pub use profile_control::{ProfileChange, compact_retired_journal_completions, save_profile};
+pub use profile_control::{
+    EventDeliveryConfiguration, ProfileChange, compact_retired_journal_completions,
+    delivery_configuration, save_profile,
+};
 
 pub use module::EventsModule;
 

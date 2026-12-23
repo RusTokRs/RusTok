@@ -670,11 +670,13 @@ where
     use crate::services::app_lifecycle::{
         admit_iggy_journal_for_bootstrap, shutdown_runtime_workers,
     };
-    use crate::services::event_transport_factory::{IggyConnectorInstalled, build_event_runtime};
+    use crate::services::event_transport_factory::build_event_runtime;
 
     // This fixture explicitly includes the connector in its serving manifest.
     // The normal Events startup still validates the selected profile and route.
-    ctx.shared_insert(IggyConnectorInstalled(true));
+    ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs([
+        "iggy_connector",
+    ]));
     crate::services::cache_runtime::ensure_cache_service(ctx);
     let run = async {
         let runtime = build_event_runtime(ctx).await?;

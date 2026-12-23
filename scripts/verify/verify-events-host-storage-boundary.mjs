@@ -30,3 +30,26 @@ const storage = read("crates/modules/rustok-iggy-connector/src/settings_store.rs
 assert(storage.includes('table_name = "iggy_connector_settings"'));
 assert(storage.includes(".update_columns(columns)"));
 console.log("Events host connector storage and operation-receipt boundary verified");
+
+const factory = read(root + "/services/event_transport_factory.rs").split("\n#[cfg(test)]\nfn transport_with_local_delivery(")[0];
+const bootstrap = read(root + "/services/app_runtime.rs");
+const control = read(root + "/services/event_delivery_settings_service.rs");
+assert(!factory.includes("IggyConnectorInstalled"));
+assert(!factory.includes("requires_iggy()"));
+assert(!factory.includes("ReliabilityLevel::Streaming"));
+assert(/EventModuleSelection::from_slugs\(\s*manifest.modules.keys\(\).cloned\(\),?\s*\)/.test(bootstrap));
+assert(control.includes("rustok_events_module::delivery_configuration("));
+assert(control.includes("rustok_events_module::save_profile("));
+assert(!control.includes("verify_iggy_journal("));
+const admission = read("crates/modules/rustok-events-module/src/backend_admission.rs");
+assert(admission.includes('self.installed.contains("iggy_connector")'));
+const publisher = read("crates/modules/rustok-events-module/src/publisher.rs");
+const registry = publisher.split("pub async fn registry_database_transport(")[1].split("pub async fn outbox_database_transport(")[0];
+const registryPrecheck = registry.indexOf("require_profile(desired)");
+const registryResolve = registry.indexOf("database_transport(db).await?");
+const registryPostcheck = registry.indexOf("require_resolved_writer(");
+assert(registryPrecheck >= 0 && registryPrecheck < registryResolve && registryResolve < registryPostcheck);
+const configPrecheck = events.indexOf("ctx.selection.require_profile(EventDeliveryProfile::Iggy)");
+const configRead = events.indexOf("read_connector_settings(ctx.db)");
+assert(configPrecheck >= 0 && configPrecheck < configRead);
+console.log("Events owns installed-module and resolved-writer admission");

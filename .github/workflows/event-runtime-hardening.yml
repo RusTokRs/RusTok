@@ -10,6 +10,11 @@ on:
       - "apps/server/src/services/event_transport_factory/**"
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
       - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
+      - "crates/modules/rustok-events-module/src/backend_admission.rs"
+      - "crates/modules/rustok-events-module/src/profile_control.rs"
+      - "crates/modules/rustok-events-module/src/publisher.rs"
+      - "apps/server/src/services/event_delivery_settings_service.rs"
+      - "apps/server/src/services/event_delivery_control_adapter.rs"
       - "apps/server/tests/tenant_generation_delivery_gate_guard.rs"
       - "crates/modules/rustok-events-module/src/lib.rs"
       - "crates/modules/rustok-events-module/src/connector_settings.rs"
@@ -32,6 +37,11 @@ on:
       - "apps/server/src/services/event_transport_factory/**"
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
       - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
+      - "crates/modules/rustok-events-module/src/backend_admission.rs"
+      - "crates/modules/rustok-events-module/src/profile_control.rs"
+      - "crates/modules/rustok-events-module/src/publisher.rs"
+      - "apps/server/src/services/event_delivery_settings_service.rs"
+      - "apps/server/src/services/event_delivery_control_adapter.rs"
       - "apps/server/tests/tenant_generation_delivery_gate_guard.rs"
       - "crates/modules/rustok-events-module/src/lib.rs"
       - "crates/modules/rustok-events-module/src/connector_settings.rs"
@@ -104,6 +114,17 @@ jobs:
           grep -F 'test connector_settings::tests::enabling_local_broker_preserves_external_secret_owner_and_settings ... ok' "$RUNNER_TEMP/events-config.log"
           grep -F 'test connector_settings::tests::deployment_validation_rejects_connector_incompatible_settings ... ok' "$RUNNER_TEMP/events-config.log"
           grep -F 'test connector_settings::tests::invalid_address_diagnostics_do_not_echo_credentials ... ok' "$RUNNER_TEMP/events-config.log"
+          grep -F 'test connector_settings::tests::uninstalled_connector_is_inactive_and_rejects_probe_and_secret_access ... ok' "$RUNNER_TEMP/events-config.log"
+      - name: Verify selected module admission at every Events route entrypoint
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib backend_admission::tests | tee "$RUNNER_TEMP/events-selection.log"
+          grep -F 'test backend_admission::tests::only_selected_connector_admits_broker_profiles ... ok' "$RUNNER_TEMP/events-selection.log"
+          grep -F 'test backend_admission::tests::stale_local_desire_cannot_admit_uninstalled_resolved_streaming_writer ... ok' "$RUNNER_TEMP/events-selection.log"
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib registry_refuses_uninstalled_connector_before_database_access | tee "$RUNNER_TEMP/events-registry-selection.log"
+          grep -F 'test publisher::tests::registry_refuses_uninstalled_connector_before_database_access ... ok' "$RUNNER_TEMP/events-registry-selection.log"
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib uninstalled_profile_change_is_rejected_before_journal_or_database | tee "$RUNNER_TEMP/events-profile-selection.log"
+          grep -F 'test profile_control::tests::uninstalled_profile_change_is_rejected_before_journal_or_database ... ok' "$RUNNER_TEMP/events-profile-selection.log"
       - name: Verify Events connector admission under concurrent stop
         shell: bash
         run: |
@@ -121,6 +142,7 @@ jobs:
           grep -F 'test runtime_preparation::tests::compensation_retains_primary_error_and_failed_close ... ok' "$RUNNER_TEMP/events-graph.log"
           grep -F 'test runtime_preparation::tests::local_graph_never_reads_connector_configuration_or_journal_obligations ... ok' "$RUNNER_TEMP/events-graph.log"
           grep -F 'test runtime_preparation::tests::invalid_channel_capacity_is_rejected_before_route_admission ... ok' "$RUNNER_TEMP/events-graph.log"
+          grep -F 'test runtime_preparation::tests::uninstalled_broker_graph_never_opens_resources ... ok' "$RUNNER_TEMP/events-graph.log"
       - name: Verify host preserves Events cleanup outcomes
         shell: bash
         run: |
@@ -134,6 +156,15 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --no-default-features --lib services::event_transport_factory::tests::prepared_owner_resources_are_registered_before_graph_publication -- --exact | tee "$RUNNER_TEMP/events-registration.log"
           grep -F 'test services::event_transport_factory::tests::prepared_owner_resources_are_registered_before_graph_publication ... ok' "$RUNNER_TEMP/events-registration.log"
+      - name: Verify Core-only Events operator configuration without connector schema
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib services::event_delivery_control_adapter::tests::core_only_events_configuration_does_not_require_connector_schema -- --exact | tee "$RUNNER_TEMP/events-core-config.log"
+          grep -F 'test services::event_delivery_control_adapter::tests::core_only_events_configuration_does_not_require_connector_schema ... ok' "$RUNNER_TEMP/events-core-config.log"
+          cargo test --locked -p rustok-server --no-default-features --lib services::app_runtime::tests::registry_events_refuse_outbox_when_iggy_is_selected -- --exact | tee "$RUNNER_TEMP/events-registry-host.log"
+          grep -F 'test services::app_runtime::tests::registry_events_refuse_outbox_when_iggy_is_selected ... ok' "$RUNNER_TEMP/events-registry-host.log"
+          cargo test --locked -p rustok-server --no-default-features --lib services::event_transport_factory::tests::persisted_iggy_route_without_installed_connector_is_refused_before_startup -- --exact | tee "$RUNNER_TEMP/events-bootstrap-selection.log"
+          grep -F 'test services::event_transport_factory::tests::persisted_iggy_route_without_installed_connector_is_refused_before_startup ... ok' "$RUNNER_TEMP/events-bootstrap-selection.log"
       - name: Verify every selected route applies the host effect chain
         shell: bash
         run: |

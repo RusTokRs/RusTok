@@ -437,9 +437,9 @@ async fn iggy_profile_refuses_sqlite_without_starting_outbox_or_iggy() {
         required_consumer_groups: Default::default(),
     });
     let ctx = ServerRuntimeContext::new(db, settings);
-    ctx.shared_insert(
-        rustok_server::services::event_transport_factory::IggyConnectorInstalled(true),
-    );
+    ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs([
+        "iggy_connector",
+    ]));
     ctx.shared_insert(rustok_cache::CacheService::from_url(None));
     let outbound = event_bus_from_context(&ctx);
     let tenant_id = Uuid::new_v4();
@@ -566,9 +566,9 @@ async fn check_configured_iggy_profile(
     settings.runtime.background_workers.seo_index_repair_enabled = false;
     settings.runtime.background_workers.auth_retention_enabled = false;
     let ctx = ServerRuntimeContext::new(db.clone(), settings);
-    ctx.shared_insert(
-        rustok_server::services::event_transport_factory::IggyConnectorInstalled(true),
-    );
+    ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs([
+        "iggy_connector",
+    ]));
     ctx.shared_insert(rustok_cache::CacheService::from_url(None));
     ctx.shared_insert(rustok_storage::StorageRuntime::in_memory());
     let outbound = event_bus_from_context(&ctx);
