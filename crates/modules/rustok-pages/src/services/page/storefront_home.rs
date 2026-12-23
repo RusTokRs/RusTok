@@ -35,6 +35,8 @@ pub enum StorefrontSection {
     Shop,
     Blog,
     Forum,
+    ForumCategory,
+    ForumTopic,
 }
 
 impl StorefrontSection {
@@ -43,6 +45,16 @@ impl StorefrontSection {
             Self::Shop => ChannelHomepageSlot::Shop,
             Self::Blog => ChannelHomepageSlot::Blog,
             Self::Forum => ChannelHomepageSlot::Forum,
+            Self::ForumCategory => ChannelHomepageSlot::ForumCategory,
+            Self::ForumTopic => ChannelHomepageSlot::ForumTopic,
+        }
+    }
+
+    const fn legacy_setting(self) -> &'static str {
+        match self {
+            Self::ForumCategory => "storefront_category_layout_page_id",
+            Self::ForumTopic => "storefront_topic_layout_page_id",
+            _ => STOREFRONT_HOME_PAGE_ID,
         }
     }
 
@@ -50,7 +62,7 @@ impl StorefrontSection {
         match self {
             Self::Shop => "commerce",
             Self::Blog => "blog",
-            Self::Forum => "forum",
+            Self::Forum | Self::ForumCategory | Self::ForumTopic => "forum",
         }
     }
 }
@@ -232,7 +244,7 @@ impl PageService {
                 channel,
                 section.homepage_slot(),
                 section.module_slug(),
-                STOREFRONT_HOME_PAGE_ID,
+                section.legacy_setting(),
             )
             .await?
         else {

@@ -20,6 +20,8 @@ taxonomy = { version_req = ">=0.1.0" }
 
 [settings]
 storefront_home_page_id = { type = "string", default = "", max = 36, description = "Legacy setting for installations without channels. For channel sites, use Pages → Homepages. UUID of a published Page Builder page for the Forum homepage, independent of the website homepage. Leave empty for the standard Forum view." }
+storefront_category_layout_page_id = { type = "string", default = "", max = 36, description = "Legacy published Page Builder layout for forum categories and subcategories. Channel sites use Pages → Homepages." }
+storefront_topic_layout_page_id = { type = "string", default = "", max = 36, description = "Legacy published Page Builder layout for forum topic pages. Channel sites use Pages → Homepages." }
 
 # Posting & Content Limits
 min_topic_title_length = { type = "integer", default = 1, description = "Minimum character length required for topic titles (0 = no minimum beyond the non-empty check)." }

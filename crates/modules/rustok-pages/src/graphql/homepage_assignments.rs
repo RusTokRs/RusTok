@@ -755,6 +755,8 @@ async fn available_sections(
         ("shop", &["commerce", "product"][..]),
         ("blog", &["blog"][..]),
         ("forum", &["forum"][..]),
+        ("forum_category", &["forum"][..]),
+        ("forum_topic", &["forum"][..]),
         ("category", &["commerce", "product"][..]),
     ] {
         if !modules.is_empty() && require_modules_enabled(ctx, modules).await.is_err() {

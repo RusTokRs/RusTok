@@ -685,8 +685,22 @@ fn section_home_for_document(
         "blog" if cfg!(feature = "ui-blog") && query.keys().all(|key| key == "lang") => {
             StorefrontSection::Blog
         }
-        "forum" if cfg!(feature = "ui-forum") && query.keys().all(|key| key == "lang") => {
-            StorefrontSection::Forum
+        "forum" if cfg!(feature = "ui-forum") => {
+            if query
+                .get("category")
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+            {
+                StorefrontSection::ForumCategory
+            } else if query
+                .get("topic")
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+            {
+                StorefrontSection::ForumTopic
+            } else if query.keys().all(|key| key == "lang") {
+                StorefrontSection::Forum
+            } else {
+                return None;
+            }
         }
         _ => return None,
     };

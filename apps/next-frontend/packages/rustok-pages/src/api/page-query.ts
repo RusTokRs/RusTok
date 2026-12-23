@@ -174,7 +174,7 @@ export function readStorefrontCategoryLayout(response: {
   return landing;
 }
 
-export type StorefrontSection = "SHOP" | "BLOG" | "FORUM";
+export type StorefrontSection = "SHOP" | "BLOG" | "FORUM" | "FORUM_CATEGORY" | "FORUM_TOPIC";
 
 export const STOREFRONT_SECTION_HOME_QUERY = `
   query StorefrontSectionHome($section: StorefrontSection!, $locale: String) {

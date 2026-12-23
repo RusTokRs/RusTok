@@ -487,3 +487,18 @@ test('Leptos all-topics transport does not silently select the first visible cat
   assert.match(nativeScope, /let resolved_category_id = exact_selected_category.as_ref\(\).map\(\|category\| category.id\)/);
   assert.doesNotMatch(nativeScope, /categories.first\(\)/);
 });
+
+test('forum category and topic routes mount independent Pages publications', () => {
+  const index = readFileSync(new URL('../../../../src/features/section-home/forum-index.tsx', import.meta.url), 'utf8');
+  const topic = readFileSync(new URL('../../../../src/app/[locale]/forum/t/[...slug]/page.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../apps/storefront/src/lib.rs', import.meta.url), 'utf8');
+  assert.match(index, /<PublishedSectionHome section="FORUM_CATEGORY"/);
+  assert.match(index, /<ForumSection/);
+  assert.match(topic, /<PublishedSectionHome section="FORUM_TOPIC"/);
+  assert.match(topic, /<TopicDetailView/);
+  assert.ok(topic.indexOf('if (!topic)') < topic.indexOf('<PublishedSectionHome section="FORUM_TOPIC"'));
+  const binding = native.slice(native.indexOf('fn section_home_for_document('), native.indexOf('struct SectionDocumentLinks'));
+  assert.match(binding, /StorefrontSection::ForumCategory/);
+  assert.match(binding, /StorefrontSection::ForumTopic/);
+  assert.match(binding, /enabled\(section.module_slug\(\)\)/);
+});
