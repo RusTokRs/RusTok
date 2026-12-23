@@ -51,3 +51,30 @@ test("multilingual guard continues to require the known gap in its owning docume
     assert.ok(failures.some((failure) => failure.includes("missing known gap unrecorded-mcp-copy-gap")), failures.join("\n"));
   });
 });
+
+// The active backfill register must follow the consolidated, executable
+// owner migration names, not the historical donor/binding cutover.
+test("Blog backfill declarations match the active consolidated schema", () => {
+  const register = JSON.parse(readFileSync(path.join(repoRoot, "docs/migrations/backfill-contracts.json"), "utf8"));
+  const registry = readFileSync(path.join(repoRoot, "crates/modules/rustok-blog/src/migrations/mod.rs"), "utf8");
+  for (const migration of [
+    "m20261029_000001_create_blog_schema",
+    "m20261030_000001_widen_blog_translation_columns",
+  ]) {
+    assert.ok(registry.includes(`Box::new(${migration}::Migration)`));
+    const entries = register.contracts.filter((entry) => entry.migration === migration);
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].owner, "rustok-blog");
+    assert.equal(entries[0].mode, "none");
+    assert.equal(entries[0].setup_sql, undefined);
+    assert.equal(entries[0].assertion_sql, undefined);
+  }
+  for (const migration of [
+    "m20260721_000005_expand_blog_locale_storage_columns",
+    "m20260824_000019_add_blog_taxonomy_category_binding",
+    "m20260824_000020_backfill_blog_categories_to_taxonomy",
+  ]) {
+    assert.equal(register.contracts.some((entry) => entry.migration === migration), false);
+    assert.equal(registry.includes(migration), false);
+  }
+});

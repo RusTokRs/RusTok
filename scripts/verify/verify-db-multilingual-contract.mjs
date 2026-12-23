@@ -273,7 +273,7 @@ export function collectDbMultilingualContractFailures(root = repoRoot, contractS
       ["m20260727_000003_create_media_translation_changes", { owner: "rustok-media", mode: "none" }],
       ["m20260721_000003_expand_pages_locale_storage_columns", { owner: "rustok-pages", mode: "none" }],
       ["m20260721_000004_expand_content_locale_storage_columns", { owner: "rustok-content", mode: "none" }],
-      ["m20260721_000005_expand_blog_locale_storage_columns", { owner: "rustok-blog", mode: "none" }],
+      ["m20261030_000001_widen_blog_translation_columns", { owner: "rustok-blog", mode: "none" }],
       ["m20260721_000006_expand_taxonomy_locale_storage_columns", { owner: "rustok-taxonomy", mode: "none" }],
       ["m20260721_000007_expand_comment_locale_storage_columns", { owner: "rustok-comments", mode: "none" }],
       ["m20260721_000009_expand_profile_locale_storage_columns", { owner: "rustok-profiles", mode: "none" }],
