@@ -18491,6 +18491,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-events",
+ "rustok-runtime",
  "rustok-web",
  "rustok-workflow-ports",
  "sea-orm",

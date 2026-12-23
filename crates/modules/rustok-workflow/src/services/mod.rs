@@ -11,6 +11,7 @@ pub use cron_durable::{
     unconfirmed_executions_for_tenant,
 };
 pub use cron_scheduler::WorkflowCronScheduler;
+pub(crate) use cron_scheduler::WorkflowWorkRegistration;
 pub use engine::WorkflowEngine;
 pub use trigger_handler::WorkflowTriggerHandler;
 pub use workflow_service::WorkflowService;

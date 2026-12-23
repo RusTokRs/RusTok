@@ -39,3 +39,15 @@ ACLs and pin the rehashed file against mutation until cleanup.
 
 `RuntimeComposition::map_host` enriches an existing typed host without changing
 settings or instance placement. A database-free runtime remains database-free.
+
+## Module-work scheduling
+
+- `ModuleWorkRegistrations` composes module-owned work into one `ModuleWorkScheduler`.
+- Source/handler pairs retain their existing durable claim and completion contract.
+- `ModuleWorkPoller` is a bounded poll/drain adapter for owners with existing
+  durable multi-operation sweep and recovery logic. The runtime supervises
+  each independent poll lane from one cadence, never overlaps a lane locally,
+  and stops polling before joining accepted work and draining owners.
+- Both registration forms share the worker slug namespace and opt-outs.
+  Owners must fence effects durably across hosts; polling alone is not a lease.
+- `run_once` performs a manual pass; use `run_until_stopped` for managed lifecycle.

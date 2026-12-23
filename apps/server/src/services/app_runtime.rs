@@ -14,8 +14,6 @@ use crate::middleware::rate_limit::{
 };
 use crate::modules;
 use crate::modules::{DeploymentSurfaceContract, ManifestManager};
-#[cfg(feature = "mod-workflow")]
-use crate::services::app_lifecycle::WorkflowCronSchedulerRequirement;
 use crate::services::cache_runtime::ensure_cache_service;
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::event_transport_factory::{build_event_runtime, registry_event_transport};
@@ -339,25 +337,6 @@ pub(super) async fn bootstrap_app_runtime_inner(
             ),
         ));
 
-        #[cfg(feature = "mod-workflow")]
-        {
-            let workflow_module_installed = manifest.modules.contains_key("workflow");
-            let workflow_cron_required =
-                workflow_cron_enabled(&settings, workflow_module_installed);
-            runtime_ctx.shared_insert(WorkflowCronSchedulerRequirement(workflow_cron_required));
-
-            if workflow_cron_required {
-                init_workflow_runtime(&runtime_ctx).await?;
-            } else {
-                tracing::info!(
-                    host_mode = ?settings.runtime.host_mode,
-                    configured = settings.runtime.background_workers.workflow_cron_enabled,
-                    module_installed = workflow_module_installed,
-                    "Workflow cron scheduler disabled for the current runtime profile or module composition"
-                );
-            }
-        }
-
         let Some(alloy_result) =
             await_worker_startup_or_stop(&stop, init_alloy_runtime(&runtime_ctx, &manifest)).await
         else {
@@ -501,7 +480,12 @@ async fn initialize_module_work_runtime(
     } else {
         host
     };
-    let scheduler = rustok_runtime::ModuleWorkScheduler::new();
+    let scheduler = rustok_runtime::ModuleWorkScheduler::new().with_disabled_workers(
+        ctx.settings()
+            .runtime
+            .background_workers
+            .disabled_module_worker_slugs(),
+    );
     // Registration only builds an unpublished in-memory scheduler. If shutdown
     // wins, drop that preparation future and release the startup lock instead
     // of making shutdown wait for an unbounded module callback.
@@ -644,87 +628,6 @@ async fn init_alloy_runtime(
         }
         Ok(())
     }
-}
-
-#[cfg(feature = "mod-workflow")]
-fn workflow_cron_enabled(settings: &RustokSettings, workflow_module_installed: bool) -> bool {
-    workflow_module_installed
-        && settings.runtime.runs_background_workers()
-        && settings.runtime.background_workers.workflow_cron_enabled
-}
-
-#[cfg(feature = "mod-workflow")]
-async fn init_workflow_runtime(ctx: &ServerRuntimeContext) -> Result<()> {
-    use crate::services::app_lifecycle::{
-        WorkflowCronSchedulerHandle, WorkflowCronSchedulerInitializationLock,
-    };
-    use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
-    use rustok_workflow::WorkflowCronScheduler;
-
-    // Serialize startup with concurrent bootstraps and shutdown's handle drain.
-    let stop = StopHandle::ensure(ctx);
-    let initialization = WorkflowCronSchedulerInitializationLock::ensure(ctx);
-    let Some(_guard) = await_worker_startup_or_stop(&stop, initialization.0.lock()).await else {
-        // Preserve the retained-task error contract even if shutdown won the
-        // mutex wait. Do not take the published handle away from the drain.
-        if ctx.shared_contains::<WorkflowCronSchedulerHandle>() {
-            published_worker_running::<WorkflowCronSchedulerHandle>(
-                ctx,
-                "Workflow cron scheduler",
-                WorkflowCronSchedulerHandle::is_finished,
-            )?;
-        }
-        return Ok(());
-    };
-    // As with module work, distinguish a retained task from an already
-    // drained scheduler. Only the former can be reported as running.
-    if ctx.shared_contains::<WorkflowCronSchedulerHandle>()
-        && published_worker_running::<WorkflowCronSchedulerHandle>(
-            ctx,
-            "Workflow cron scheduler",
-            WorkflowCronSchedulerHandle::is_finished,
-        )?
-    {
-        return Ok(());
-    }
-
-    // A receiver subscribed after send_replace(true) will not observe the old
-    // change through changed(); inspect the current value before starting work.
-    let stop_rx = stop.subscribe();
-    if *stop_rx.borrow() {
-        tracing::info!("Shutdown requested; skipping workflow cron scheduler startup");
-        return Ok(());
-    }
-
-    // The Workflow owner supervises each cron execution in a JoinSet and
-    // drains accepted tasks before its scheduler JoinHandle completes. The
-    // host's existing bounded shutdown may still force-abort a stalled task.
-    let mut scheduler = WorkflowCronScheduler::with_event_bus(
-        ctx.db_clone(),
-        Some(crate::services::event_bus::transactional_event_bus_from_context(ctx)),
-    );
-    if let Some(extensions) = ctx.shared_get::<std::sync::Arc<ModuleRuntimeExtensions>>() {
-        scheduler = scheduler.with_extensions(&extensions);
-    }
-    let Some(validation) =
-        await_worker_startup_or_stop(&stop, scheduler.validate_persistence()).await
-    else {
-        return Ok(());
-    };
-    validation.map_err(|error| {
-        Error::Message(format!(
-            "Workflow cron durable storage is not initialized: {error}"
-        ))
-    })?;
-    // Schema validation may await migrations during a concurrent shutdown.
-    // Recheck the stop signal before publishing the scheduler task handle.
-    if *stop_rx.borrow() {
-        return Ok(());
-    }
-    let join_handle = scheduler.start_with_stop(stop_rx);
-    ctx.shared_insert(WorkflowCronSchedulerHandle::new(join_handle));
-    tracing::info!("Workflow runtime initialized (cron scheduler)");
-    Ok(())
 }
 
 struct RateLimitLayers {
@@ -1421,147 +1324,6 @@ mod tests {
         };
 
         assert!(validate_compiled_surface_contract(&contract, false, false).is_ok());
-    }
-
-    #[cfg(feature = "mod-workflow")]
-    #[test]
-    fn workflow_cron_requires_an_installed_module_and_background_worker_profile() {
-        for host_mode in [
-            RuntimeHostMode::Api,
-            RuntimeHostMode::AdminSsr,
-            RuntimeHostMode::StorefrontSsr,
-        ] {
-            let settings = RustokSettings {
-                runtime: RuntimeSettings {
-                    host_mode,
-                    ..RuntimeSettings::default()
-                },
-                ..RustokSettings::default()
-            };
-            assert!(
-                !super::workflow_cron_enabled(&settings, true),
-                "workflow cron must stay disabled for {host_mode:?}"
-            );
-        }
-
-        let settings = RustokSettings {
-            runtime: RuntimeSettings {
-                host_mode: RuntimeHostMode::Worker,
-                background_workers: crate::common::settings::RuntimeBackgroundWorkerSettings {
-                    workflow_cron_enabled: true,
-                    ..Default::default()
-                },
-                ..RuntimeSettings::default()
-            },
-            ..RustokSettings::default()
-        };
-        assert!(super::workflow_cron_enabled(&settings, true));
-        assert!(
-            !super::workflow_cron_enabled(&settings, false),
-            "workflow cron must stay disabled when the workflow module is absent from the active manifest"
-        );
-    }
-
-    #[cfg(feature = "mod-workflow")]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn workflow_cron_initialization_is_idempotent_and_shutdown_is_terminal() {
-        use crate::services::app_lifecycle::{
-            WorkflowCronSchedulerHandle, shutdown_runtime_workers,
-        };
-        use crate::services::server_runtime_context::ServerRuntimeContext;
-
-        let db = setup_test_db_with_migrations::<rustok_migrations::SqliteTestMigrator>().await;
-        let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
-
-        // Concurrent initializers must share one scheduler handle.
-        let (first, second) = tokio::join!(
-            super::init_workflow_runtime(&ctx),
-            super::init_workflow_runtime(&ctx),
-        );
-        first.expect("first workflow cron initialization");
-        second.expect("idempotent workflow cron initialization");
-        let instance_id = ctx
-            .shared_map::<WorkflowCronSchedulerHandle, _>(WorkflowCronSchedulerHandle::instance_id)
-            .expect("workflow cron scheduler should be registered");
-        assert_eq!(
-            ctx.shared_map::<WorkflowCronSchedulerHandle, _>(
-                WorkflowCronSchedulerHandle::instance_id
-            ),
-            Some(instance_id),
-        );
-
-        shutdown_runtime_workers(&ctx)
-            .await
-            .expect("runtime shutdown should succeed");
-        assert!(!ctx.shared_contains::<WorkflowCronSchedulerHandle>());
-
-        // Shutdown is terminal for this runtime context, including late startup.
-        super::init_workflow_runtime(&ctx).await.unwrap();
-        assert!(!ctx.shared_contains::<WorkflowCronSchedulerHandle>());
-    }
-
-    #[cfg(feature = "mod-workflow")]
-    #[tokio::test]
-    async fn waiting_workflow_cron_startup_exits_on_stop_without_acquiring_lock() {
-        use super::ServerRuntimeContext;
-        use crate::services::app_lifecycle::{
-            WorkflowCronSchedulerHandle, WorkflowCronSchedulerInitializationLock,
-        };
-        use crate::services::stop_handle::StopHandle;
-
-        let ctx = ServerRuntimeContext::new(
-            sea_orm::DatabaseConnection::default(),
-            RustokSettings::default(),
-        );
-        let initialization = WorkflowCronSchedulerInitializationLock::ensure(&ctx);
-        let _held = initialization.0.lock().await;
-        let mut startup = Box::pin(super::init_workflow_runtime(&ctx));
-        assert!(futures_util::poll!(&mut startup).is_pending());
-
-        StopHandle::ensure(&ctx).stop().await;
-        tokio::time::timeout(std::time::Duration::from_secs(1), startup)
-            .await
-            .expect("shutdown interrupts queued workflow startup")
-            .expect("stopped workflow startup without a handle is a no-op");
-        assert!(!ctx.shared_contains::<WorkflowCronSchedulerHandle>());
-    }
-
-    #[cfg(feature = "mod-workflow")]
-    #[tokio::test]
-    async fn finished_workflow_cron_scheduler_fails_repeat_initialization() {
-        use super::ServerRuntimeContext;
-        use crate::services::app_lifecycle::WorkflowCronSchedulerHandle;
-
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
-        let finished = tokio::spawn(async {});
-        tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            while !finished.is_finished() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("test cron task must finish");
-        ctx.shared_insert(WorkflowCronSchedulerHandle::new(finished));
-
-        let error = super::init_workflow_runtime(&ctx)
-            .await
-            .expect_err("a terminated cron scheduler cannot be treated as initialized");
-        assert!(error.to_string().contains("has terminated"));
-        assert!(ctx.shared_contains::<WorkflowCronSchedulerHandle>());
-        crate::services::app_lifecycle::StopHandle::ensure(&ctx)
-            .stop()
-            .await;
-        let stopped_error = super::init_workflow_runtime(&ctx)
-            .await
-            .expect_err("a retained cron task must not report startup success during shutdown");
-        assert!(stopped_error.to_string().contains("during server shutdown"));
-        assert!(ctx.shared_contains::<WorkflowCronSchedulerHandle>());
-        ctx.shared_take::<WorkflowCronSchedulerHandle>()
-            .unwrap()
-            .join()
-            .await
-            .unwrap();
     }
 
     #[test]
