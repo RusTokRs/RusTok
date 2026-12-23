@@ -158,6 +158,89 @@ async fn profile_image_upload_is_bounded_image_only_and_attributed() {
 }
 
 #[tokio::test]
+async fn forum_image_upload_is_selectable_by_its_uploader_only() {
+    let (database, storage, _directory, tenant_id) = setup().await;
+    let owner = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO users (id) VALUES (?), (?)",
+            [owner.into(), other.into()],
+        ))
+        .await
+        .unwrap();
+    let media = MediaService::new(database.clone(), storage.clone());
+    // The Forum storefront uses the existing multipart Media owner command
+    // with module=forum, then re-reads its author-scoped ready-image choices.
+    let item = media
+        .upload(UploadInput {
+            tenant_id,
+            owner_module: Some("forum".into()),
+            uploaded_by: Some(owner),
+            original_name: "topic-cover.png".into(),
+            content_type: "image/png".into(),
+            data: png_bytes(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(item.owner_module, "forum");
+    assert_eq!(item.uploaded_by, Some(owner));
+
+    let port: &dyn MediaOwnReadyImageReadPort = &media;
+    let actor_context = |actor: Uuid| {
+        PortContext::new(
+            tenant_id.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            "forum-cover-upload",
+        )
+        .with_deadline(Duration::from_secs(2))
+    };
+    let choices = port.list_own_ready_images(actor_context(owner)).await.unwrap();
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].id, item.id);
+    assert_eq!(choices[0].original_name, "topic-cover.png");
+    assert_eq!(
+        port.get_own_ready_image(actor_context(owner), item.id)
+            .await
+            .unwrap()
+            .id,
+        item.id
+    );
+    assert!(
+        port.list_own_ready_images(actor_context(other))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        port.get_own_ready_image(actor_context(other), item.id)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::NotFound
+    );
+
+    let public_images = MediaPublicImageService::new(database, storage);
+    let public = MediaPublicImageReadPort::get_public_image_asset(
+        &public_images,
+        context(tenant_id),
+        item.id,
+        None,
+    )
+    .await
+    .unwrap();
+    let descriptor = public.descriptor.expect("ready Forum image has a public descriptor");
+    assert_eq!(public.asset.id, item.id);
+    assert_eq!(descriptor.mime_type.as_deref(), Some("image/png"));
+    assert!(
+        descriptor.url.starts_with(&format!("/api/media/public/images/{}/", item.id))
+    );
+    assert_ne!(descriptor.url, item.storage_path);
+}
+
+#[tokio::test]
 async fn non_image_without_public_base_has_no_public_url() {
     let (database, storage, _directory, tenant_id) = setup().await;
     let item = MediaService::new(database, storage)

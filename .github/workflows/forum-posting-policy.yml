@@ -176,7 +176,9 @@ jobs:
       - name: Test forum cover and attachment retention
         id: cover-retention
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        run: cargo +1.100.1 test --locked -p rustok-forum --test attachment_relation_sqlite 2>&1 | tee "$RUNNER_TEMP/forum-cover-retention.log"
+        run: |
+          cargo +1.100.1 test --locked -p rustok-forum --test attachment_relation_sqlite 2>&1 | tee "$RUNNER_TEMP/forum-cover-retention.log"
+          cargo +1.100.1 test --locked -p rustok-media --test public_image_proxy forum_image_upload_is_selectable_by_its_uploader_only 2>&1 | tee -a "$RUNNER_TEMP/forum-cover-retention.log"
       - name: Check forum embedded admin and storefront WASM
         id: forum-embedded
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
