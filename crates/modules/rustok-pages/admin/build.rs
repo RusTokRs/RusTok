@@ -104,6 +104,7 @@ fn main() {
                 "rustok.pages.forum_actions",
                 "rustok.pages.forum_new_topic",
                 "rustok.pages.forum_listing_header",
+                "rustok.pages.forum_feed_filters",
             ]),
         "Pages Forum workspace must declare workspace, feed and thread blocks in order"
     );

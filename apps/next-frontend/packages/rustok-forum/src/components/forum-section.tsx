@@ -24,7 +24,7 @@ import {
 import { ComposerProvider } from '../context/composer-context';
 import { MemberCardProvider } from './member-card';
 import { CategoryRail } from './category-rail';
-import { TopicFeed } from './topic-feed';
+import { TopicFeed, TopicFeedControls } from './topic-feed';
 import { topicFeedSelection, type TopicFilterTab } from './topic-feed-selection';
 import { useForumAuth } from './use-forum-auth';
 import { ThreadPanel } from './thread-panel';
@@ -404,6 +404,15 @@ export function ForumSection({
       tab={activeTab}
     />
   );
+  const feedControls = (
+    <TopicFeedControls
+      activeTab={activeTab} searchQuery={searchQuery} total={topics.length}
+      searchHref={searchHref} clearSearchHref={clearSearchHref}
+      resetFiltersHref={resetFiltersHref}
+      onSearchChange={(query) => { setActiveView('topics'); setSearchQuery(query); }}
+      onTabChange={(tab) => { setActiveView('topics'); setActiveTab(tab); }}
+    />
+  );
   const topicFeed = (
     <TopicFeed
       isLoading={loadingTopics || (auth !== null && topicPage?.key !== feedKey && !topicsError)}
@@ -422,6 +431,7 @@ export function ForumSection({
       onTabChange={setActiveTab}
       isAuthenticated={Boolean(token)}
       hideNewTopic={Boolean(slots.newTopic)}
+      hideFilters={Boolean(slots.feedFilters)}
       hasMore={Boolean(topicsCursor)}
       onLoadMore={() => { if (topicsCursor) void loadTopics(topicsCursor); }}
       selectedTopicId={selectedTopicId}
@@ -525,6 +535,7 @@ export function ForumSection({
   return (
     <ComposerProvider tenantId={tenantId} tenantSlug={tenantSlug}>
       <MemberCardProvider cards={memberCards}>
+        {slots.feedFilters && createPortal(<div lang={locale} className="min-w-0 space-y-3">{feedControls}</div>, slots.feedFilters)}
         {slots.categories && createPortal(<div lang={locale}>{categoryDirectory}</div>, slots.categories)}
         {activeView === 'topics' && activeTab === 'latest' && !normalizedSearchQuery &&
          !selectedCategoryId && !selectedTopicId && !tagId && sectionHome}

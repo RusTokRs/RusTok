@@ -61,9 +61,10 @@ test('only empty released targets are admitted, including all eleven markers', (
   const actions = slot('actions-v1');
   const newTopic = slot('new-topic-v1');
   const listingHeader = slot('listing-header-v1');
-  const landing = body(workspace, categories, topics, opening, replies, outline, tags, composer, breadcrumbs, actions, newTopic, listingHeader);
+  const feedFilters = slot('feed-filters-v1');
+  const landing = body(workspace, categories, topics, opening, replies, outline, tags, composer, breadcrumbs, actions, newTopic, listingHeader, feedFilters);
   assert.deepEqual(resolveForumWorkspaceTargets(landing), {
-    workspace, categories, topics, opening, replies, outline, tags, composer, breadcrumbs, actions, newTopic, listingHeader,
+    workspace, categories, topics, opening, replies, outline, tags, composer, breadcrumbs, actions, newTopic, listingHeader, feedFilters,
   });
   const occupied = slot('actions-v1', [new Element()]);
   const nested = new Element({ 'data-fly-page-body': 'true' }, [slot('topics-v1')]);
@@ -76,14 +77,15 @@ test('a CSS-only revision retains exact occupied owner targets but excludes the 
   const composer = slot('composer-v1');
   const newTopic = slot('new-topic-v1');
   const listingHeader = slot('listing-header-v1');
-  const landing = body(workspace, composer, newTopic, listingHeader);
+  const feedFilters = slot('feed-filters-v1');
+  const landing = body(workspace, composer, newTopic, listingHeader, feedFilters);
   const prior = resolveForumWorkspaceTargets(landing);
   const live = new Element({ 'data-rustok-forum-live-workspace': 'true' }, [slot('opening-v1')]);
   workspace.appendChild(live);
   composer.appendChild(new Element({}, [slot('actions-v1')]));
-  assert.deepEqual(resolveForumWorkspaceTargets(landing, prior), { workspace, composer, newTopic, listingHeader });
+  assert.deepEqual(resolveForumWorkspaceTargets(landing, prior), { workspace, composer, newTopic, listingHeader, feedFilters });
   const listing = selectForumWorkspaceTargets(landing, prior, true, false);
-  assert.deepEqual(listing, { workspace, newTopic, listingHeader });
+  assert.deepEqual(listing, { workspace, newTopic, listingHeader, feedFilters });
   const thread = selectForumWorkspaceTargets(landing, prior, false, true);
   assert.deepEqual(thread, { workspace, composer });
   assert.equal(thread.composer, composer);

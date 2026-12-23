@@ -24,10 +24,11 @@ pub enum ForumWorkspaceSlot {
     Actions,
     NewTopic,
     ListingHeader,
+    FeedFilters,
 }
 
 impl ForumWorkspaceSlot {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Workspace,
         Self::Categories,
         Self::Topics,
@@ -40,14 +41,17 @@ impl ForumWorkspaceSlot {
         Self::Actions,
         Self::NewTopic,
         Self::ListingHeader,
+        Self::FeedFilters,
     ];
 
     pub const fn placement(self) -> ForumSlotPlacement {
         match self {
             Self::Workspace | Self::Breadcrumbs => ForumSlotPlacement::AnyForumPage,
-            Self::Categories | Self::Topics | Self::NewTopic | Self::ListingHeader => {
-                ForumSlotPlacement::Listing
-            }
+            Self::Categories
+            | Self::Topics
+            | Self::NewTopic
+            | Self::ListingHeader
+            | Self::FeedFilters => ForumSlotPlacement::Listing,
             Self::Opening
             | Self::Replies
             | Self::Outline
@@ -71,6 +75,7 @@ impl ForumWorkspaceSlot {
             Self::Actions => "actions-v1",
             Self::NewTopic => "new-topic-v1",
             Self::ListingHeader => "listing-header-v1",
+            Self::FeedFilters => "feed-filters-v1",
         }
     }
 
@@ -92,6 +97,7 @@ impl ForumWorkspaceSlot {
             Self::Actions => "Forum topic actions",
             Self::NewTopic => "Forum new topic composer",
             Self::ListingHeader => "Forum listing header",
+            Self::FeedFilters => "Forum feed filters",
         }
     }
 
@@ -148,6 +154,7 @@ mod tests {
             Slot::Topics,
             Slot::NewTopic,
             Slot::ListingHeader,
+            Slot::FeedFilters,
         ] {
             assert_eq!(slot.placement(), Placement::Listing);
         }

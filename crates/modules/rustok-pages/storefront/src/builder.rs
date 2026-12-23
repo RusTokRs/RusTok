@@ -27,6 +27,7 @@ pub fn PublishedLandingBody(
     #[prop(default = false)] forum_actions_enabled: bool,
     #[prop(default = false)] forum_new_topic_enabled: bool,
     #[prop(default = false)] forum_listing_header_enabled: bool,
+    #[prop(default = false)] forum_feed_filters_enabled: bool,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| PUBLISHED_LANDING_CLASS.to_string());
     view! {
@@ -49,6 +50,7 @@ pub fn PublishedLandingBody(
             forum_actions_enabled
             forum_new_topic_enabled
             forum_listing_header_enabled
+            forum_feed_filters_enabled
         />
     }
 }
@@ -142,6 +144,7 @@ pub fn PublishedStorefrontSectionHome(
                                 plan.topics = false;
                                 plan.new_topic = false;
                                 plan.listing_header = false;
+                                plan.feed_filters = false;
                             } else {
                                 plan.opening = false;
                                 plan.replies = false;
@@ -171,7 +174,7 @@ pub fn PublishedStorefrontSectionHome(
                                     forum_opening_enabled=plan.opening forum_replies_enabled=plan.replies forum_outline_enabled=plan.outline
                                     forum_tags_enabled=plan.tags forum_composer_enabled=plan.composer
                                     forum_breadcrumbs_enabled=plan.breadcrumbs forum_actions_enabled=plan.actions
-                                    forum_new_topic_enabled=plan.new_topic forum_listing_header_enabled=plan.listing_header />
+                                    forum_new_topic_enabled=plan.new_topic forum_listing_header_enabled=plan.listing_header forum_feed_filters_enabled=plan.feed_filters />
                                 {archive}
                             }.into_any()
                         }

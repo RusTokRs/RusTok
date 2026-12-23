@@ -345,7 +345,7 @@ test('native builder moves only an admitted single forum part source', async () 
     if (kind === 'workspace') return slot.children.includes(source);
     return slot.children.includes(sourceRoot) && (kind !== 'topics' || slot.children.includes(controls));
   }
-  for (const kind of ['categories', 'topics', 'opening', 'replies', 'outline', 'tags', 'composer', 'breadcrumbs', 'actions', 'new-topic', 'listing-header']) {
+  for (const kind of ['categories', 'topics', 'opening', 'replies', 'outline', 'tags', 'composer', 'breadcrumbs', 'actions', 'new-topic', 'listing-header', 'feed-filters']) {
     assert.equal(scenario(kind, true, false, false), true, kind);
     assert.equal(scenario(kind, false, false, false), false, kind);
     assert.equal(scenario(kind, true, true, false), false, kind);
@@ -543,6 +543,22 @@ test('native placement refreshes only the authoritative resources and retains st
   assert.deepEqual(listing.slots['listing-header-v1'].children, [newFeed.header]);
   assert.equal(oldFeed.header.parentElement, null);
 
+  // A placed filter block receives the single stable control; the topics
+  // block must move without trying to consume that same element.
+  const separateFeed = makeFeed();
+  const separateControls = part('feed-filters');
+  const separateScope = el({ 'data-rustok-forum-scope-root': 'true' }, [separateControls, separateFeed.result]);
+  const separate = fixture(['topics', 'feed-filters'], separateScope);
+  const separateState = mount(separate.script);
+  assert.deepEqual(separate.slots['topics-v1'].children, [separateFeed.feed]);
+  assert.deepEqual(separate.slots['feed-filters-v1'].children, [separateControls]);
+  const refreshedFeed = makeFeed();
+  separateFeed.result.remove();
+  separateScope.appendChild(refreshedFeed.result);
+  mount(separate.script, separateState);
+  assert.deepEqual(separate.slots['topics-v1'].children, [refreshedFeed.feed]);
+  assert.deepEqual(separate.slots['feed-filters-v1'].children, [separateControls]);
+
   assert.match(bridge, /changedForumHosts\.add\(forumHost\)/);
   assert.match(bridge, /placeForumWorkspace\(placement\.script, placement\)/);
 });
@@ -578,4 +594,19 @@ test('listing header moves the existing category presentation without duplicatin
   assert.match(native, /data-rustok-forum-part-source=block_layout.listing_header.then_some\("listing-header-v1"\)/);
   assert.match(native, /placed_index = block_layout.listing_header && page_key.0.is_none\(\)/);
   assert.match(native, /block_layout.listing_header = false;/);
+});
+
+test('placed feed filters share the existing selection and are not duplicated', () => {
+  const listing = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
+  assert.match(listing, /hideFilters=\{Boolean\(slots.feedFilters\)\}/);
+  assert.match(listing, /slots.feedFilters && createPortal\(<div lang=\{locale\} className="min-w-0 space-y-3">\{feedControls\}<\/div>, slots.feedFilters\)/);
+  assert.match(listing, /const feedControls = \([\s\S]*?setActiveView\('topics'\); setSearchQuery\(query\);[\s\S]*?setActiveView\('topics'\); setActiveTab\(tab\);/);
+  assert.match(feed, /!hideFilters && <TopicFeedControls/);
+  assert.equal(feed.match(/type="search"/g)?.length, 1);
+  assert.equal(native.match(/<ForumFeedControls\s/g)?.length, 1);
+  assert.match(native, /data-rustok-forum-feed-controls-source=\(block_layout.topics && !block_layout.feed_filters\)/);
+  assert.match(native, /data-rustok-forum-part-source=block_layout.feed_filters.then_some\("feed-filters-v1"\)/);
+  assert.match(native, /block_layout.feed_filters = false;/);
 });

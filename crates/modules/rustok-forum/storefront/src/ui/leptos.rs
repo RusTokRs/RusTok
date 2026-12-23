@@ -104,6 +104,7 @@ pub struct ForumBlockLayout {
     pub actions: bool,
     pub new_topic: bool,
     pub listing_header: bool,
+    pub feed_filters: bool,
 }
 
 #[component]
@@ -151,6 +152,7 @@ fn ScopedForumView(
         block_layout.topics = false;
         block_layout.new_topic = false;
         block_layout.listing_header = false;
+        block_layout.feed_filters = false;
     } else {
         block_layout.opening = false;
         block_layout.replies = false;
@@ -318,7 +320,9 @@ fn ScopedForumView(
                     </div>
                 })}
                 {(!full_topic).then(|| view! {
-                    <div lang=route_context.locale.clone() data-rustok-forum-feed-controls-source=block_layout.topics.then_some("true")>
+                    <div lang=route_context.locale.clone()
+                        data-rustok-forum-feed-controls-source=(block_layout.topics && !block_layout.feed_filters).then_some("true")
+                        data-rustok-forum-part-source=block_layout.feed_filters.then_some("feed-filters-v1")>
                         <ForumFeedControls selection read_state_available reset_filters_href />
                     </div>
                 })}

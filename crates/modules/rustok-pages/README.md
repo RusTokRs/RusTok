@@ -110,6 +110,9 @@ marker retain the existing feed action.
 The listing header block places the current category cover, icon, localized title,
 description and direct subcategories (or the forum introduction on the index)
 without moving the topic feed. The topic page cannot host this listing block.
+The feed filters block moves the existing search, tabs and reset controls away
+from the topic list while keeping one shared selection and cursor-backed read.
+Older layouts without a filter marker keep the controls with the topic feed.
 The topic actions block places the existing share/reply controls (and available native
 read-state/report controls) without changing their permission checks or duplicating the handler. In the native
 storefront, the admitted workspace tracks moved parts by their resource/viewer owner:

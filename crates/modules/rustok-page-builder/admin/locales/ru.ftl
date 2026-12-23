@@ -312,6 +312,7 @@ page_builder-forumPreview-breadcrumbs = Навигационная цепочк�
 page_builder-forumPreview-actions = Действия темы форума
 page_builder-forumPreview-newTopic = Форма создания темы
 page_builder-forumPreview-listingHeader = Заголовок форума / категории
+page_builder-forumPreview-feedFilters = Фильтры ленты форума
 page_builder-forumPreview-anyForumPage = Любая страница форума
 page_builder-forumPreview-listing = Главная / категория форума
 page_builder-forumPreview-topic = Страница темы

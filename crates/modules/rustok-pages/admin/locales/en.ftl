@@ -454,6 +454,7 @@ pages-builder-forum-breadcrumbs = Forum breadcrumbs
 pages-builder-forum-actions = Forum topic actions
 pages-builder-forum-new-topic = Forum new topic composer
 pages-builder-forum-listing-header = Forum listing header
+pages-builder-forum-feed-filters = Forum feed filters
 pages-builder-forum-placement-all = Any Forum page
 pages-builder-forum-placement-listing = Forum home / category
 pages-builder-forum-placement-topic = Topic page

@@ -81,7 +81,7 @@ export async function PublishedSectionHome({
     const blogPlan = section === "BLOG" && blogEditorial ? readBlogEditorialPlan(landing.html) : null;
     const editorial = blogPlan?.slots.length ? blogEditorial?.(blogPlan) ?? null : null;
     const plan = workspace ? readForumWorkspacePlan(landing.html) : null;
-    const placedForum = Boolean(plan && (plan.workspace || ((allowForumParts || allowForumThreadParts) && plan.breadcrumbs) || (allowForumParts && (plan.categories || plan.topics || plan.newTopic || plan.listingHeader)) ||
+    const placedForum = Boolean(plan && (plan.workspace || ((allowForumParts || allowForumThreadParts) && plan.breadcrumbs) || (allowForumParts && (plan.categories || plan.topics || plan.newTopic || plan.listingHeader || plan.feedFilters)) ||
       (allowForumThreadParts && (plan.opening || plan.replies || plan.outline || plan.tags || plan.composer || plan.actions))));
     const content = (
       <PageBuilderContent
