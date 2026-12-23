@@ -133,6 +133,9 @@ pub mod module_event_dispatcher {
     #[cfg(test)]
     pub(super) use super::module_event_dispatcher_base::install_configured_recovery_email_binding;
 
+    use super::module_event_dispatcher_base::PreparedModuleRuntimeExtensions;
+    pub(crate) use super::module_event_dispatcher_base::prepare_module_runtime_extensions;
+
     // Core Auth recovery uses the same registration gate as optional workers.
     pub(crate) use super::module_event_dispatcher_base::take_dispatcher_started_worker_for_shutdown;
     pub(crate) use super::module_event_dispatcher_base::take_module_dispatcher_for_shutdown;
@@ -142,28 +145,42 @@ pub mod module_event_dispatcher {
         spawn_module_event_dispatcher,
     };
 
-    /// Adds host-owned adapters after module/distribution registration, materializes the
-    /// canonical Index query and replay runtimes, and then activates selected
-    /// non-authoritative shadows.
+    /// Detached host builder retained for callers that do not own bootstrap.
+    /// Serving bootstrap prepares declarations before the event runtime opens.
     pub fn build_shared_runtime_extensions_with_host_providers(
         registry: &ModuleRegistry,
         settings: &RustokSettings,
         runtime_ctx: ServerRuntimeContext,
         auth_config: AuthConfig,
     ) -> Result<Arc<ModuleRuntimeExtensions>> {
+        let prepared = prepare_module_runtime_extensions(registry)?;
+        materialize_prepared_runtime_extensions_with_host_providers(
+            prepared,
+            settings,
+            runtime_ctx,
+            auth_config,
+        )
+    }
+
+    /// Consumes the selected declaration generation, adds runtime-bound host
+    /// adapters, materializes canonical Index query/replay runtimes and activates
+    /// selected non-authoritative shadows. The Events writer must be selected
+    /// before this phase in serving bootstrap.
+    pub(crate) fn materialize_prepared_runtime_extensions_with_host_providers(
+        prepared: PreparedModuleRuntimeExtensions,
+        settings: &RustokSettings,
+        runtime_ctx: ServerRuntimeContext,
+        auth_config: AuthConfig,
+    ) -> Result<Arc<ModuleRuntimeExtensions>> {
         let db = runtime_ctx.db_clone();
-        let base = super::module_event_dispatcher_base::build_shared_runtime_extensions_with_host_providers(
-            registry,
+        let registry = prepared.registry().clone();
+        let registry = &registry;
+        let mut extensions = super::module_event_dispatcher_base::materialize_prepared_runtime_extensions_with_host_providers(
+            prepared,
             settings,
             runtime_ctx.clone(),
             auth_config,
         )?;
-        let mut extensions = Arc::try_unwrap(base).map_err(|_| {
-            Error::Message(
-                "module runtime extensions must remain uniquely owned during final host composition"
-                    .to_string(),
-            )
-        })?;
 
         if registry.contains("channel") {
             extensions.get_or_insert_with(|| {
@@ -975,6 +992,117 @@ pub mod module_event_dispatcher {
                     assert!(Arc::ptr_eq(writer.as_ref().unwrap(), &supplied_write));
                 }
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod prepared_runtime_extensions_tests {
+        use super::*;
+        use rustok_core::{MigrationSource, RusToKModule};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct DeclarationGeneration(usize);
+
+        struct CountingModule {
+            registrations: Arc<AtomicUsize>,
+            reject: bool,
+        }
+
+        impl MigrationSource for CountingModule {
+            fn migrations(&self) -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> {
+                Vec::new()
+            }
+        }
+
+        impl RusToKModule for CountingModule {
+            fn slug(&self) -> &'static str {
+                "prepared_generation_fixture"
+            }
+            fn name(&self) -> &'static str {
+                "Prepared generation fixture"
+            }
+            fn description(&self) -> &'static str {
+                "Tracks actual owner declaration registration"
+            }
+            fn version(&self) -> &'static str {
+                "0.0.1"
+            }
+            fn register_runtime_extensions(
+                &self,
+                extensions: &mut ModuleRuntimeExtensions,
+            ) -> rustok_core::Result<()> {
+                let generation = self.registrations.fetch_add(1, Ordering::SeqCst) + 1;
+                if self.reject {
+                    return Err(rustok_core::Error::Validation(
+                        "rejected declaration".into(),
+                    ));
+                }
+                extensions.insert(DeclarationGeneration(generation));
+                Ok(())
+            }
+        }
+
+        #[tokio::test]
+        async fn prepared_runtime_declarations_materialize_once_from_same_selection() {
+            let registrations = Arc::new(AtomicUsize::new(0));
+            let registry = ModuleRegistry::new()
+                .register(rustok_search::SearchModule)
+                .register(CountingModule {
+                    registrations: registrations.clone(),
+                    reject: false,
+                });
+            #[cfg(feature = "mod-reactions")]
+            let registry = registry.register(rustok_reactions::ReactionsModule);
+            #[cfg(feature = "mod-moderation")]
+            let registry = registry.register(rustok_moderation::ModerationModule);
+
+            let prepared = prepare_module_runtime_extensions(&registry).unwrap();
+            assert_eq!(registrations.load(Ordering::SeqCst), 1);
+            assert!(std::ptr::eq(
+                prepared
+                    .registry()
+                    .get("prepared_generation_fixture")
+                    .unwrap(),
+                registry.get("prepared_generation_fixture").unwrap(),
+            ));
+
+            // Create a new selection after preparation. The consumed generation
+            // must retain its original owner snapshot, not rebuild from this one.
+            let changed = registry.clone().register(rustok_index::IndexModule);
+            assert!(changed.contains("index"));
+            assert!(!prepared.registry().contains("index"));
+            let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+            let settings = RustokSettings::default();
+            let ctx = ServerRuntimeContext::new(db, settings.clone());
+            let writer = crate::services::event_bus::transactional_event_bus_from_context(&ctx);
+            ctx.shared_insert(writer);
+            let extensions = materialize_prepared_runtime_extensions_with_host_providers(
+                prepared,
+                &settings,
+                ctx,
+                crate::auth::test_auth_config(
+                    "test-secret-key-for-unit-tests-only-32bytes!".into(),
+                ),
+            )
+            .unwrap();
+            assert_eq!(registrations.load(Ordering::SeqCst), 1);
+            assert_eq!(extensions.get::<DeclarationGeneration>().unwrap().0, 1);
+            assert!(extensions.contains::<rustok_search::SearchAudienceRegistry>());
+        }
+
+        #[test]
+        fn rejected_owner_declaration_fails_pure_preparation() {
+            let registrations = Arc::new(AtomicUsize::new(0));
+            let registry = ModuleRegistry::new().register(CountingModule {
+                registrations: registrations.clone(),
+                reject: true,
+            });
+            let error = prepare_module_runtime_extensions(&registry)
+                .err()
+                .expect("invalid owner declaration must reject preparation");
+            assert_eq!(registrations.load(Ordering::SeqCst), 1);
+            assert!(error.to_string().contains("prepared_generation_fixture"));
+            assert!(error.to_string().contains("rejected declaration"));
         }
     }
 

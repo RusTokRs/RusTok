@@ -16,6 +16,9 @@ on:
       - "apps/server/src/services/read_snapshot.rs"
       - "apps/server/src/services/index_source_continuation_runtime.rs"
       - "apps/server/src/services/mod.rs"
+      - "apps/server/src/services/app_runtime.rs"
+      - "apps/server/src/services/module_event_dispatcher.rs"
+      - "crates/libs/rustok-core/src/module.rs"
       - "apps/server/src/services/server_runtime_context.rs"
       - "crates/modules/rustok-search/ports/src/embedded.rs"
       - "crates/modules/rustok-search/src/audience_security.rs"
@@ -54,6 +57,9 @@ on:
       - "apps/server/src/services/read_snapshot.rs"
       - "apps/server/src/services/index_source_continuation_runtime.rs"
       - "apps/server/src/services/mod.rs"
+      - "apps/server/src/services/app_runtime.rs"
+      - "apps/server/src/services/module_event_dispatcher.rs"
+      - "crates/libs/rustok-core/src/module.rs"
       - "apps/server/src/services/server_runtime_context.rs"
       - "crates/modules/rustok-search/ports/src/embedded.rs"
       - "crates/modules/rustok-search/src/audience_security.rs"
@@ -137,6 +143,14 @@ jobs:
         run: cargo test --locked -p rustok-server --no-default-features --lib 'controllers::installer::tests::installer_remote_completion_fences_late_jobs_and_survives_later_failure'
       - name: Test live module authorization against a stale local cache
         run: cargo test --locked -p rustok-server --no-default-features --lib 'services::effective_module_policy::tests::document_policy_observes_durable_continuity_even_when_enabled_set_returns'
+      - name: Verify prepared module declarations are consumed exactly once
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::module_event_dispatcher::prepared_runtime_extensions_tests' | tee "$RUNNER_TEMP/prepared-declarations.log"
+          grep -F 'test services::module_event_dispatcher::prepared_runtime_extensions_tests::prepared_runtime_declarations_materialize_once_from_same_selection ... ok' "$RUNNER_TEMP/prepared-declarations.log"
+          grep -F 'test services::module_event_dispatcher::prepared_runtime_extensions_tests::rejected_owner_declaration_fails_pure_preparation ... ok' "$RUNNER_TEMP/prepared-declarations.log"
+          CARGO_MANIFEST_DIR="$PWD/apps/server" rustc --edition 2024 --test apps/server/tests/platform_composition_guard.rs -o "$RUNNER_TEMP/platform-composition-guard"
+          "$RUNNER_TEMP/platform-composition-guard" application_bootstrap_finalizes_one_provider_generation --exact
       - name: Test provider deployment admission
         shell: bash
         run: |

@@ -1394,9 +1394,19 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
         .find("spawn_module_event_dispatcher(&runtime_ctx")
         .expect("bootstrap must start the module dispatcher");
     let extensions = bootstrap
-        .find("let runtime_extensions = build_shared_runtime_extensions_with_host_providers(")
+        .find(
+            "let runtime_extensions = materialize_prepared_runtime_extensions_with_host_providers(",
+        )
         .expect("bootstrap must capture host providers");
-    assert!(build < extensions && extensions < dispatcher);
+    let declarations = bootstrap
+        .find("let prepared_runtime_extensions = prepare_module_runtime_extensions(&registry)?")
+        .expect("bootstrap must prepare owner declarations before opening durable routes");
+    let writer = bootstrap
+        .find("runtime_ctx.shared_insert(TransactionalEventBus::new(event_transport))")
+        .expect("bootstrap must select the transactional writer before materialization");
+    assert!(
+        declarations < build && build < writer && writer < extensions && extensions < dispatcher
+    );
 }
 
 #[test]

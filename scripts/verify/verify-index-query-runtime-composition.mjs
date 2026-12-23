@@ -97,7 +97,7 @@ const server = requireMarkers(serverPath, [
   'mod module_event_dispatcher_base;',
   'pub mod module_event_dispatcher {',
   'build_shared_runtime_extensions_with_host_providers(',
-  'module_event_dispatcher_base::build_shared_runtime_extensions_with_host_providers(',
+  'module_event_dispatcher_base::materialize_prepared_runtime_extensions_with_host_providers(',
   'materialize_postgres_index_query_runtime(&mut extensions, db.clone())',
   'Index query runtime composition failed',
   'host_materializes_social_graph_index_query_replay_and_event_runtimes',

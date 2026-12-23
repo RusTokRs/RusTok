@@ -29,7 +29,8 @@ use crate::services::marketplace_catalog::{
 };
 use crate::services::marketplace_catalog_cache::HardenedRegistryMarketplaceProvider;
 use crate::services::module_event_dispatcher::{
-    build_shared_runtime_extensions_with_host_providers, spawn_module_event_dispatcher,
+    materialize_prepared_runtime_extensions_with_host_providers, prepare_module_runtime_extensions,
+    spawn_module_event_dispatcher,
 };
 use crate::services::oauth_app::sync_manifest_managed_apps_for_all_tenants;
 use crate::services::platform_composition::PlatformCompositionService;
@@ -159,6 +160,10 @@ pub(super) async fn bootstrap_app_runtime_inner(
     ManifestManager::validate(&manifest)
         .and_then(|_| ManifestManager::validate_with_registry(&manifest, &registry))
         .map_err(|error| Error::BadRequest(format!("modules.toml validation failed: {error}")))?;
+    // Resolve pure owner declarations once before any external providers,
+    // storage, or durable Events routes are opened. Later materialization
+    // consumes this exact selection and captures the admitted Events writer.
+    let prepared_runtime_extensions = prepare_module_runtime_extensions(&registry)?;
     // Publish the validated selection before Events opens durable broker
     // routes. Explicit worker configuration must be checked against these
     // owners before any external subscription or retention registration.
@@ -221,8 +226,8 @@ pub(super) async fn bootstrap_app_runtime_inner(
         };
         storage_result?;
 
-        // Providers capture their publisher while the extension registry is
-        // built. Resolve the delivery runtime first so those providers use
+        // Providers capture their publisher during host materialization.
+        // Resolve the delivery runtime first so those providers use
         // the same writer as GraphQL, REST, and the background forwarder.
         let events = build_event_runtime(&runtime_ctx).await?;
         if provision_superadmin {
@@ -259,8 +264,8 @@ pub(super) async fn bootstrap_app_runtime_inner(
             })?;
         runtime_ctx.shared_insert(rustok_channel::SalesChannelIndexEventWriter(writer));
     }
-    let runtime_extensions = build_shared_runtime_extensions_with_host_providers(
-        &registry,
+    let runtime_extensions = materialize_prepared_runtime_extensions_with_host_providers(
+        prepared_runtime_extensions,
         &settings,
         runtime_ctx.clone(),
         auth_config.clone(),

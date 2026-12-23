@@ -168,12 +168,12 @@ requireMarker(forumLib, "mod search_projection_author;", paths.forumLib);
 requireOrder(
   dispatcher,
   [
-    "pub fn build_shared_runtime_extensions_with_host_providers(",
+    "pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(",
     'if registry.contains("profiles") {',
     "let reader: Arc<dyn rustok_profiles::ProfileSummaryReader>",
     "ProfilePresentationService::new(db.clone())",
     "extensions.insert(reader);",
-    "Ok(Arc::new(extensions))",
+    "Ok(extensions)",
   ],
   paths.dispatcher,
 );

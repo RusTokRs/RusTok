@@ -72,7 +72,8 @@ function fixture(options = {}) {
     else { return Err(stopping); };
     ${options.ignoreConfigurationError ? "drop(product_catalog_result);" : "product_catalog_result?;"}
   `;
-  const compose = "let providers = build_shared_runtime_extensions_with_host_providers();";
+  const prepare = "let prepared_runtime_extensions = prepare_module_runtime_extensions(&registry)?;";
+  const compose = "let providers = materialize_prepared_runtime_extensions_with_host_providers(prepared_runtime_extensions);";
   write(
     root,
     "apps/server/src/services/app_runtime.rs",
@@ -80,7 +81,8 @@ function fixture(options = {}) {
       let runtime = bootstrap_app_runtime_inner(runtime_ctx, auth_config).await?;
     }
     pub(super) async fn bootstrap_app_runtime_inner() {
-      ${options.bootstrapAfter ? `${compose} ${configure}` : `${configure} ${compose}`}
+      ${options.lateDeclarations ? "" : prepare}
+      ${options.bootstrapAfter ? `${compose} ${configure}` : `${configure} ${options.lateDeclarations ? prepare : ""} ${compose}`}
     }`,
   );
   write(
@@ -179,6 +181,9 @@ test("deployment guard rejects silent embedded fallback", () => {
 
 test("deployment guard rejects configuration after app bootstrap", () => {
   reject({ bootstrapAfter: true }, /before app runtime composition/);
+});
+test("deployment guard rejects owner declaration preparation after provider connection", () => {
+  reject({ lateDeclarations: true }, /prepare owner declarations/);
 });
 
 test("deployment guard rejects continuing after Product configuration fails", () => {
