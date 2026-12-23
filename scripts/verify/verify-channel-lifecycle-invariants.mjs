@@ -21,6 +21,8 @@ const repoRoot = process.env.RUSTOK_VERIFY_REPO_ROOT
 
 const MIGRATION =
   "crates/modules/rustok-channel/src/migrations/m20261126_000013_channel_lifecycle_invariants.rs";
+const TARGET_IDENTITY_MIGRATION =
+  "crates/modules/rustok-channel/src/migrations/m20261213_000018_unique_channel_target_identity.rs";
 const SERVICE = "crates/modules/rustok-channel/src/services/channel_service.rs";
 const ERROR = "crates/modules/rustok-channel/src/error.rs";
 const PORTS = "crates/modules/rustok-channel/src/ports.rs";
@@ -103,6 +105,13 @@ for (const [name, postgresPredicate, sqlitePredicate] of partialIndexes) {
       problems.push(`${backend} up() must keep ${name} partial (${predicate})`);
   }
 }
+
+// Non-web identities have their own channel-scoped partial uniqueness rule.
+const identityMigration = read(TARGET_IDENTITY_MIGRATION);
+requirePattern(identityMigration,
+  /CREATE UNIQUE INDEX uq_channel_targets_channel_identity\s+ON channel_targets \(channel_id, target_type, value\)\s+WHERE target_type <> 'web_domain'/,
+  "non-web target identity is channel-scoped in storage");
+requireText(identityMigration, "DROP INDEX uq_channel_targets_channel_identity", "identity migration down() removes the index");
 
 // Legacy rows are repaired before the indexes exist, otherwise creating them on
 // a database written by the old code fails.
@@ -267,10 +276,25 @@ for (const [branch, writer] of [
     `Translation's ${writer} must follow the same lock order as admin`);
 }
 
-requireText(service, "clear_primary_target(&txn, channel_id, None, now)", "add_target demotes the previous primary");
-requireText(service, "clear_primary_target(&txn, channel_id, Some(target_id), now)", "update_target demotes the previous primary");
-requireText(lifecycleTransaction, "self.begin_write_tx()", "lifecycle admission uses the shared writer transaction");
+requireOrder(lifecycleTransaction, "self.begin_write_tx(tenant_id)", "pg_advisory_xact_lock", "lifecycle admission uses the shared tenant writer transaction");
 requireText(functionBody(service, "pub(crate) async fn begin_write_tx("), "SqliteTransactionMode::Immediate", "SQLite reserves the writer before transaction reads");
+// Every compatibility entry point delegates to the same checked owner writer.
+const checkedChildWrite = (name, args) => {
+  const wrapper = functionBody(service, `pub async fn ${name}(`);
+  requireText(wrapper, `self.${name}_checked(${args}, None)`, `${name} delegates to the checked owner writer`);
+  return functionBody(service, `pub async fn ${name}_checked(`);
+};
+const childWrites = new Map([
+  ["add_target", "channel_id, input"],
+  ["update_target", "channel_id, target_id, input"],
+  ["delete_target", "channel_id, target_id"],
+  ["bind_module", "channel_id, input"],
+  ["bind_oauth_app", "channel_id, input"],
+  ["remove_module_binding", "channel_id, binding_id"],
+  ["revoke_oauth_app_binding", "channel_id, binding_id"],
+].map(([name, args]) => [name, checkedChildWrite(name, args)]));
+requireOrder(childWrites.get("add_target"), "clear_primary_target(&txn, channel_id, None, now)", ".insert(&txn)", "add_target demotes the previous primary before inserting");
+requireOrder(childWrites.get("update_target"), "clear_primary_target(&txn, channel_id, Some(target_id), now)", "active.update(&txn)", "update_target demotes the previous primary before promoting");
 const beginChannelChildWrite = functionBody(service, "async fn begin_channel_child_write(");
 requireOrder(
   beginChannelChildWrite, "self.begin_lifecycle_tx(tenant_id)", "Self::load_channel_for_write",
@@ -282,12 +306,12 @@ for (const [name, firstAction] of [
   ["delete_target", "Self::load_target_for_write"],
 ]) {
   requireOrder(
-    functionBody(service, `pub async fn ${name}(`), "self.begin_channel_child_write(channel_id)", firstAction,
+    childWrites.get(name), "self.begin_channel_child_write(channel_id)", firstAction,
     `${name} admits the parent before touching targets`,
   );
 }
 requireOrder(
-  functionBody(service, "pub async fn update_target("),
+  childWrites.get("update_target"),
   "Self::load_target_for_write", "clear_primary_target",
   "promotion locks its candidate before demotion takes the resolution-generation row",
 );
@@ -310,7 +334,9 @@ for (const [command, readOrWrite] of [
 }
 const patchRule = functionBody(service, "pub async fn update_resolution_rule(");
 requireOrder(patchRule, "Self::load_rule_for_write", 'require_rule_field("priority"', "rule edits check the submitted before-value against the locked row");
-requireOrder(patchRule, 'apply_rule_text_edit("locale"', "active.update(&txn)", "predicate conflicts reject the whole write before updating the row");
+requirePattern(patchRule, /require_rule_field\(\s*"locale",\s*&locale\.as_deref\(\)\.unwrap_or_default\(\),\s*&edit\.expected\.as_str\(\),\s*\)\?;/,
+  "locale predicate compares the exact observed catalog value");
+requireOrder(patchRule, '"locale",', "active.update(&txn)", "predicate conflicts reject the whole write before updating the row");
 requireText(read("apps/server/src/controllers/channel.rs"), '"channel_policy_rule_field_stale"', "REST reports a distinct conflict for a stale field");
 requireText(read("crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs"), "update_resolution_rule_input(UpdateResolutionRuleRequest", "native admin shares REST rule edit normalization");
 const reorderRules = functionBody(service, "pub async fn reorder_resolution_rules(");
@@ -344,8 +370,8 @@ requirePattern(
 // Target claims: the collision is classified from state, not from index names,
 // so a lost race in the primary slot is a retryable conflict, not a false
 // "target already exists".
-const addTarget = functionBody(service, "pub async fn add_target(");
-const updateTarget = functionBody(service, "pub async fn update_target(");
+const addTarget = childWrites.get("add_target");
+const updateTarget = childWrites.get("update_target");
 for (const [name, body] of [
   ["add_target", addTarget],
   ["update_target", updateTarget],
@@ -355,39 +381,52 @@ for (const [name, body] of [
   if (body.includes("ChannelError::TargetAlreadyExists("))
     problems.push(`${name} must not answer every unique violation as TargetAlreadyExists`);
 }
-requireText(service, "async fn classify_target_conflict(", "owner classifies target conflicts");
-requireText(
-  service,
-  "Ok(Some(_)) if target_type == ChannelTargetType::WebDomain",
-  "only a web host collision may be reported as a duplicate target",
-);
+const classifyTarget = functionBody(service, "async fn classify_target_conflict(", "\n}");
+for (const field of [
+  "Column::TenantId.eq(tenant_id)",
+  "Column::TargetType.eq(target_type.as_str())",
+  "Column::Value.eq(target_value)",
+  "Column::Id.ne(target_id)",
+]) {
+  requireOrder(classifyTarget, field, "match claim.one(db).await", "target conflict classification queries the exact competing claim");
+}
+// Web claims are tenant-wide; non-web identities are unique within a channel
+// under migration 000018. Both may return duplicate only on an actual claim.
+requirePattern(classifyTarget,
+  /if target_type != ChannelTargetType::WebDomain \{\s*claim = claim\.filter\(channel_target::Column::ChannelId.eq\(channel_id\)\);\s*\}/,
+  "non-web duplicate claims must be channel-scoped");
+requirePattern(classifyTarget, /Ok\(Some\(_\)\) => \{\s*ChannelError::TargetAlreadyExists\(/,
+  "only an observed competing claim may be reported as duplicate target");
+requireText(classifyTarget, "Ok(_) if requested_primary => ChannelError::Conflict(", "unclaimed primary-slot race is retryable");
+requireText(classifyTarget, "Ok(_) => ChannelError::Conflict(", "unclaimed target race is retryable");
 
 // Bind upserts and their read-back share one transaction, so a concurrent unbind
 // cannot turn a successful bind into a `Database(RecordNotInserted)`.
-for (const [name, signature, readBack] of [
-  ["bind_module", "pub async fn bind_module(", "Column::ModuleSlug.eq(&module_slug))\n            .one(&txn)"],
-  ["bind_oauth_app", "pub async fn bind_oauth_app(", "Column::OauthAppId.eq(input.oauth_app_id))\n            .one(&txn)"],
+for (const [name, identity] of [
+  ["bind_module", "Column::ModuleSlug.eq(&module_slug)"],
+  ["bind_oauth_app", "Column::OauthAppId.eq(input.oauth_app_id)"],
 ]) {
-  const body = functionBody(service, signature);
+  const body = childWrites.get(name);
   requireOrder(body, "self.begin_channel_child_write(channel_id)", "exec_without_returning(&txn)",
     `${name} rechecks its channel before the binding upsert`);
-  if (!body.includes("exec_without_returning(&txn)"))
-    problems.push(`${name} must upsert through the transaction`);
-  if (!body.includes(readBack))
-    problems.push(`${name} must read the row back from the same transaction`);
-  if (!body.includes("txn.commit().await?;"))
-    problems.push(`${name} must commit the transaction`);
+  requireOrder(body, "Column::ChannelId.eq(channel_id)", "exec_without_returning(&txn)", `${name} selection is channel-scoped`);
+  requireOrder(body, identity, "exec_without_returning(&txn)", `${name} selection is identity-scoped`);
+  requireOrder(body, identity, "Self::lock_channel_child_selection(&txn, selection.clone())", `${name} locks the selected binding before comparing it`);
+  const afterUpsert = body.slice(body.indexOf("exec_without_returning(&txn)"));
+  requirePattern(afterUpsert, /let model = selection\s*\.one\(&txn\)/, `${name} must read the row back from the same transaction`);
+  requireOrder(afterUpsert, "let model = selection", "txn.commit().await?;", `${name} must commit the transaction after reading back`);
 }
 
-const oauthBind = functionBody(service, "pub async fn bind_oauth_app(");
+const oauthBind = childWrites.get("bind_oauth_app");
 const oauthAppLock = functionBody(service, "async fn lock_active_oauth_app(");
 requireOrder(oauthBind, "Self::lock_active_oauth_app", "exec_without_returning(&txn)",
   "OAuth binding locks the admitted app before the binding upsert");
 requireText(oauthAppLock, "id = $1 AND tenant_id = $2 AND is_active = TRUE", "OAuth app admission is active and tenant-scoped");
 requireText(oauthAppLock, "FOR SHARE", "OAuth app admission blocks concurrent deactivation");
 for (const name of ["remove_module_binding", "revoke_oauth_app_binding"]) {
-  const body = functionBody(service, `pub async fn ${name}(`);
+  const body = childWrites.get(name);
   requireOrder(body, "self.begin_channel_child_write(channel_id)", "Self::lock_channel_child_selection", `${name} rechecks the channel and locks the response row`);
+  requireOrder(body, "Self::lock_channel_child_selection", ".exec(&txn)", `${name} locks the response before deleting`);
   requireOrder(body, ".exec(&txn)", "txn.commit()", `${name} deletes through the transaction that observed the row`);
 }
 

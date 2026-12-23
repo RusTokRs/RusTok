@@ -2070,7 +2070,7 @@ async fn verify_up_invariants(db: &DatabaseConnection) -> TestResult {
     .await?;
     let message = expect_rejected(
         db,
-        "INSERT INTO channel_targets (id, channel_id, tenant_id, target_type, value)
+        "INSERT INTO channel_targets (id, channel_id, tenant_id, target_type, value, is_primary)
          VALUES ($1, $2, $3, 'web_domain', 'shop.example.test', false)",
         vec![Uuid::new_v4().into(), second.id.into(), tenant.into()],
     )

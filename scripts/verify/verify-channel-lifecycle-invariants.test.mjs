@@ -27,6 +27,7 @@ const FIXTURE_FILES = [
   "crates/modules/rustok-commerce/src/controllers/store/mod.rs",
   "crates/modules/rustok-channel/src/translation_target.rs",
   "crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs",
+  "crates/modules/rustok-channel/src/migrations/m20261213_000018_unique_channel_target_identity.rs",
 ];
 
 function buildFixture(mutate = () => {}) {
@@ -42,6 +43,7 @@ function buildFixture(mutate = () => {}) {
   mutate({
     root,
     write(relativePath, content) {
+      assert.notEqual(content, originals.get(relativePath), `mutation must change ${relativePath}`);
       const target = path.join(root, relativePath);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, content);
@@ -158,20 +160,20 @@ test("fails when deactivation promotes a default outside its transaction", () =>
     write(
       SERVICE,
       original(SERVICE).replace(
-        "self.promote_oldest_active_channel(&txn, tenant_id, now)",
-        "self.promote_oldest_active_channel(&self.db, tenant_id, now)",
+        "self.promote_locked_channel(&txn, successor, now)",
+        "self.promote_locked_channel(&self.db, successor, now)",
       ),
     );
-  }, "set_channel_active must promote the oldest active channel in the same transaction");
+  }, "set_channel_active must promote the successor after the old default is retired");
 });
 
 test("fails when the default pointer is set before it is cleared", () => {
   expectFailure(({ write, original }) => {
     const source = original(SERVICE);
     const start = source.indexOf("async fn replace_default_channel(");
-    const clear = source.indexOf("        let clear = channel::Entity::update_many()", start);
-    const promote = source.indexOf("        let mut active: channel::ActiveModel = target.into();", clear);
-    const after = source.indexOf("        self.publish_index_refresh(&txn, tenant_id, channel_id, false)", promote);
+    const clear = source.indexOf("        let previous = channel::Entity::find()", start);
+    const promote = source.indexOf("        let promoted = self.promote_locked_channel(&txn, target, now).await?;", clear);
+    const after = source.indexOf("\n", promote) + 1;
     assert.ok(start >= 0 && start < clear && clear < promote && promote < after);
     write(
       SERVICE,
@@ -180,7 +182,7 @@ test("fails when the default pointer is set before it is cleared", () => {
         source.slice(clear, promote) +
         source.slice(after),
     );
-  }, "replace_default_channel clears the previous default");
+  }, "manual default replacement demotes the old default before promoting the new one");
 });
 
 test("fails when remove_resolution_rule goes back to ActiveModel::delete", () => {
@@ -237,16 +239,16 @@ test("fails when a target write goes back to a blanket TargetAlreadyExists", () 
   }, "must not answer every unique violation as TargetAlreadyExists");
 });
 
-test("fails when any target type collision is reported as a duplicate", () => {
+test("fails when non-web claims are not channel-scoped", () => {
   expectFailure(({ write, original }) => {
     write(
       SERVICE,
       original(SERVICE).replace(
-        "Ok(Some(_)) if target_type == ChannelTargetType::WebDomain => {",
-        "Ok(Some(_)) => {",
+        "if target_type != ChannelTargetType::WebDomain {",
+        "if target_type == ChannelTargetType::WebDomain {",
       ),
     );
-  }, "only a web host collision may be reported as a duplicate target");
+  }, "non-web duplicate claims must be channel-scoped");
 });
 
 test("fails when a bind upsert reads the row back outside its transaction", () => {
@@ -254,8 +256,8 @@ test("fails when a bind upsert reads the row back outside its transaction", () =
     write(
       SERVICE,
       original(SERVICE).replace(
-        "            .filter(channel_module_binding::Column::ModuleSlug.eq(&module_slug))\n            .one(&txn)",
-        "            .filter(channel_module_binding::Column::ModuleSlug.eq(&module_slug))\n            .one(&self.db)",
+        "let model = selection\n            .one(&txn)",
+        "let model = selection\n            .one(&self.db)",
       ),
     );
   }, "must read the row back from the same transaction");
@@ -299,9 +301,9 @@ test("fails when the storefront read turns a channel conflict into a 500", () =>
   expectFailure(({ write, original }) => {
     write(
       COMMERCE_STORE,
-      original(COMMERCE_STORE).replace("PortErrorKind::Conflict =>", "PortErrorKind::Forbidden =>"),
+      original(COMMERCE_STORE).replace("PortErrorKind::Conflict => (\n            StatusCode::SERVICE_UNAVAILABLE,\n            \"commerce_store_channel_conflict\"", "PortErrorKind::Conflict => (\n            StatusCode::INTERNAL_SERVER_ERROR,\n            \"commerce_store_channel_conflict\""),
     );
-  }, "must map the typed channel conflict explicitly");
+  }, "a channel conflict on a storefront read is a retry");
 });
 
 test("fails when REST stops answering 409 for the typed conflict", () => {
@@ -311,4 +313,42 @@ test("fails when REST stops answering 409 for the typed conflict", () => {
       original(CONTROLLER).replace("ChannelError::Conflict(_) =>", "ChannelError::Validation(_) =>"),
     );
   }, "REST maps the conflict");
+});
+
+
+test("fails when a compatibility wrapper bypasses the checked writer", () => {
+  expectFailure(({ write, original }) => {
+    write(SERVICE, original(SERVICE).replace(
+      "self.add_target_checked(channel_id, input, None)",
+      "self.add_target_unchecked(channel_id, input)",
+    ));
+  }, "add_target delegates to the checked owner writer");
+});
+
+test("fails when a checked target writer bypasses lifecycle admission", () => {
+  expectFailure(({ write, original }) => {
+    write(SERVICE, original(SERVICE).replace(
+      "let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;",
+      "let (txn, tenant_id) = self.begin_unchecked_write(channel_id).await?;",
+    ));
+  }, "add_target admits the parent before touching targets");
+});
+
+test("fails when the stale locale check is removed", () => {
+  expectFailure(({ write, original }) => {
+    write(SERVICE, original(SERVICE).replace(
+      'require_rule_field(\n                    "locale",',
+      'ignore_rule_field(\n                    "locale",',
+    ));
+  }, "locale predicate compares the exact observed catalog value");
+});
+
+
+test("fails when the non-web uniqueness index loses its channel scope", () => {
+  const identityMigration = FIXTURE_FILES[12];
+  expectFailure(({ write, original }) => {
+    write(identityMigration, original(identityMigration).replace(
+      "(channel_id, target_type, value)", "(target_type, value)",
+    ));
+  }, "non-web target identity is channel-scoped in storage");
 });

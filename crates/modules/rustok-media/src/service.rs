@@ -2068,7 +2068,7 @@ impl MediaService {
                 &error.to_string(),
             )
             .await;
-            return Err(error.into());
+            return Err(error);
         }
 
         let timestamp = created_at.fixed_offset();
@@ -2206,7 +2206,7 @@ impl MediaService {
                 "failed",
                 processing_started.elapsed().as_secs_f64(),
             );
-            return Err(error.into());
+            return Err(error);
         }
 
         rustok_telemetry::metrics::record_media_rendition(
