@@ -126,8 +126,9 @@ pub fn RbacAdmin() -> impl IntoView {
                             let initial_history_user = history_user_query.with(|query| {
                                 query.as_deref().and_then(|value| crate::core::parse_history_uuid(value).ok().flatten())
                             });
+                            let history_allowed = RwSignal::new(data.role_assignment_history_allowed);
                             let history = mutation_scope.clone().filter(|scope| {
-                                observed_client.is_ready() && data.role_assignment_history_allowed
+                                observed_client.is_ready()
                                     && !data.tenant_slug.is_empty()
                                     && role_tenant.as_deref() == Some(data.tenant_slug.as_str())
                                     && scope.matches_browser_session(
@@ -136,9 +137,16 @@ pub fn RbacAdmin() -> impl IntoView {
                                             .and_then(|id| id.parse::<uuid::Uuid>().ok()),
                                     )
                             }).map(|scope| {
-                                view! { <RoleAssignmentHistory scope=scope token=role_token.clone()
-                                    tenant=role_tenant.clone() locale=loc.clone() is_current=is_current
-                                    initial_user_id=initial_history_user /> }
+                                let role_token = role_token.clone();
+                                let role_tenant = role_tenant.clone();
+                                let loc = loc.clone();
+                                view! {
+                                    <Show when=move || history_allowed.get() && is_current.get()>
+                                        <RoleAssignmentHistory scope=scope.clone() token=role_token.clone()
+                                            tenant=role_tenant.clone() locale=loc.clone() is_current=is_current
+                                            initial_user_id=initial_history_user />
+                                    </Show>
+                                }
                             });
 
                             view! {
@@ -197,6 +205,7 @@ pub fn RbacAdmin() -> impl IntoView {
                                     tenant_slug=data.tenant_slug
                                     is_current=is_current
                                     permission_rows=permission_rows
+                                    history_allowed=history_allowed
                                     on_assign_started=Callback::new(move |_| set_assignment_confirmed.set(false))
                                     on_assigned=on_assigned
                                     on_mutated=on_mutated
@@ -249,6 +258,7 @@ fn RbacRolesGridSection(
     tenant_slug: String,
     is_current: Signal<bool>,
     permission_rows: RwSignal<Vec<RbacPermissionRowViewModel>>,
+    history_allowed: RwSignal<bool>,
     on_assign_started: Callback<()>,
     on_assigned: Callback<()>,
     on_mutated: Callback<()>,
@@ -299,6 +309,7 @@ fn RbacRolesGridSection(
         let (token, tenant, locale, tenant_slug) = recovery_args.get_value();
         let user = current_user.get_untracked();
         set_recovery.set(RoleCatalogStatus::Reading);
+        history_allowed.set(false);
         spawn_local(async move {
             let result = transport::refresh_role_catalog(token, tenant, locale, user).await;
             if is_current.try_get_untracked() != Some(true) {
@@ -314,6 +325,7 @@ fn RbacRolesGridSection(
                         roles.set(data.roles);
                         manage_allowed.set(data.write_capabilities.manage_role_definitions);
                         assign_allowed.set(data.write_capabilities.assign_user_roles);
+                        history_allowed.set(data.role_assignment_history_allowed);
                         set_recovery.set(RoleCatalogStatus::Current);
                     });
                 }

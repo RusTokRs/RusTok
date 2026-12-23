@@ -408,9 +408,8 @@ pub async fn create_role_native(
             scope,
         )
         .await?;
-        decode_owner_role_mutation(data, "createRole")?
-            .confirm_creation(&draft.slug)
-            .map_err(ServerFnError::new)
+        let role = decode_owner_role_mutation(data, "createRole")?;
+        draft.confirm_receipt(role).map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -437,10 +436,7 @@ pub async fn update_role_native(
         )
         .await?;
         let role = decode_owner_role_mutation(data, "updateRole")?;
-        update
-            .target
-            .confirm_update(role)
-            .map_err(ServerFnError::new)
+        update.confirm_receipt(role).map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {

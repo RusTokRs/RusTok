@@ -186,6 +186,27 @@ function readPermissionKeys(value: unknown): Set<string> | null {
   return keys.size === value.length ? keys : null;
 }
 
+// Owner normalization trims the last resource/action separator and treats
+// the legacy "*" action as "manage". Compare sets, not transport ordering.
+function matchesRequestedGrants(
+  role: RoleInfo,
+  requested: readonly string[]
+): boolean {
+  const expected = new Set<string>();
+  for (const name of requested) {
+    const separator = name.lastIndexOf(':');
+    if (separator <= 0) return false;
+    const resource = name.slice(0, separator).trim();
+    const action = name.slice(separator + 1).trim();
+    if (!resource || !action) return false;
+    expected.add(resource + ':' + (action === '*' ? 'manage' : action));
+  }
+  return (
+    role.permissions.length === expected.size &&
+    role.permissions.every((name) => expected.has(name))
+  );
+}
+
 function isPersistedRole(value: unknown): value is RoleInfo & { id: string } {
   if (
     !isRecord(value) ||
@@ -386,9 +407,10 @@ export async function createRole(
     receipt.success !== true ||
     !isPersistedRole(receipt.role) ||
     receipt.role.slug !== cleanSlug ||
-    receipt.role.isSystem !== false
+    receipt.role.isSystem !== false ||
+    !matchesRequestedGrants(receipt.role, payload.permissions)
   ) {
-    throw new Error('Role creation was not confirmed for the requested slug');
+    throw new Error('Role creation was not confirmed for the requested slug and grants');
   }
   return { success: true, role: receipt.role };
 }
@@ -465,9 +487,11 @@ export async function updateRole(
     receipt.success !== true ||
     !isPersistedRole(receipt.role) ||
     receipt.role.slug !== cleanSlug ||
-    receipt.role.id.toLowerCase() !== roleId
+    receipt.role.id.toLowerCase() !== roleId ||
+    (permissions !== undefined &&
+      !matchesRequestedGrants(receipt.role, permissions))
   ) {
-    throw new Error('Role update was not confirmed for the requested identity');
+    throw new Error('Role update was not confirmed for the requested identity and grants');
   }
   return { success: true, role: receipt.role };
 }

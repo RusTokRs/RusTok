@@ -240,7 +240,7 @@ pub async fn create_role(
         .role
         .map(RbacRoleInfo::from)
         .ok_or_else(|| "RBAC owner returned no created role payload".to_string())?;
-    role.confirm_creation(&draft.slug)
+    draft.confirm_receipt(role)
 }
 
 pub async fn update_role(
@@ -267,7 +267,7 @@ pub async fn update_role(
         .role
         .map(Into::into)
         .ok_or_else(|| "RBAC owner returned no updated role payload".to_string())?;
-    update.target.confirm_update(role)
+    update.confirm_receipt(role)
 }
 
 pub async fn delete_role(

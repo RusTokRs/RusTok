@@ -47,7 +47,7 @@ export function RbacView({
   roles: initialRoles,
   platformPermissions: initialPermissions,
   writeCapabilities: initialCapabilities,
-  historyAllowed,
+  historyAllowed: initialHistoryAllowed,
   initialHistoryUser = null,
   onAuthorityChanged,
   token,
@@ -60,6 +60,11 @@ export function RbacView({
     React.useState(initialCapabilities);
   const [platformPermissions, setPlatformPermissions] =
     React.useState(initialPermissions);
+  const [historyAllowed, setHistoryAllowed] =
+    React.useState(initialHistoryAllowed);
+  const [activeTab, setActiveTab] = React.useState(
+    initialHistoryAllowed && initialHistoryUser ? 'assignment-history' : 'roles'
+  );
   const { manageRoleDefinitions, assignUserRoles } = writeCapabilities;
   const [catalogState, setCatalogState] = React.useState<
     'current' | 'reading' | 'stale'
@@ -98,6 +103,8 @@ export function RbacView({
   function refreshCatalog() {
     if (recovery.pending.current) return;
     setCatalogState('reading');
+    setHistoryAllowed(false);
+    setAssignDialogOpen(false);
     void recovery.submit(async () => {
       try {
         const current = await loadRbacOverview({
@@ -110,6 +117,7 @@ export function RbacView({
         setRoles(current.roles);
         setPlatformPermissions(current.platformPermissions);
         setWriteCapabilities(current.rbacWriteCapabilities);
+        setHistoryAllowed(current.rbacRoleAssignmentHistoryAllowed);
         setCatalogState('current');
       } catch {
         if (recovery.mounted.current) setCatalogState('stale');
@@ -165,9 +173,12 @@ export function RbacView({
         </div>
       )}
       <Tabs
-        defaultValue={
-          historyAllowed && initialHistoryUser ? 'assignment-history' : 'roles'
+        value={
+          activeTab === 'assignment-history' && (!historyAllowed || catalogBlocked)
+            ? 'roles'
+            : activeTab
         }
+        onValueChange={setActiveTab}
         className='w-full'
       >
         <div className='flex flex-col justify-between gap-4 pb-2 sm:flex-row sm:items-center'>
@@ -183,7 +194,7 @@ export function RbacView({
               <IconKey className='h-4 w-4' />
               <span>{t('tab-permissions')}</span>
             </TabsTrigger>
-            {historyAllowed && (
+            {historyAllowed && !catalogBlocked && (
               <TabsTrigger value='assignment-history'>
                 {t('history-title')}
               </TabsTrigger>
@@ -247,7 +258,7 @@ export function RbacView({
             platformPermissions={platformPermissions}
           />
         </TabsContent>
-        {historyAllowed && (
+        {historyAllowed && !catalogBlocked && (
           <TabsContent value='assignment-history' className='mt-4'>
             <AssignmentHistory
               tenantId={tenantId}
@@ -307,7 +318,7 @@ export function RbacView({
 
       {/* Assign Role to User Dialog */}
       <AssignRoleDialog
-        open={assignUserRoles && assignDialogOpen}
+        open={assignUserRoles && !catalogBlocked && assignDialogOpen}
         onOpenChange={setAssignDialogOpen}
         defaultRoleId={assignRoleId}
         onSuccess={onAuthorityChanged}
