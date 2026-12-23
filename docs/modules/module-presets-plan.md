@@ -2244,10 +2244,12 @@ uses this queue for owner migrations. Keep per-binding progress here. A
 verified embedded operation does not qualify a remote deployment or an
 independent package. Apply the [uniform public-contract standard and convergence
 gate](../research/fluid-backend-architecture-unified-plan.md#uniform-public-contract-standard-and-convergence)
-to each binding. After the migration, re-review the same inventory for
-consistent package structure, naming, API appearance and evidence, including
-bindings already marked complete. Keep the two pass results separate in the
-existing module rows and linked owner records.
+to each binding. After the migration, first perform the
+[mandatory second-round CodeGraph inventory](../research/fluid-backend-architecture-unified-plan.md#mandatory-second-round-codegraph-inventory)
+on every in-scope owner, including completed rows; resolve newly found edges
+before final uniformity of package structure, naming, API appearance and
+evidence. Keep first-pass, graph-recheck and final convergence results separate
+in the existing module rows and linked owner records.
 
 #### Migration queue
 

@@ -96,13 +96,84 @@ participation and published events do not require a network call.
 #### Pass 2 — Final structure, naming and presentation convergence
 
 After the migration and guarantee review cover the inventory, perform a
-dedicated cross-module conformance pass on all in-scope published boundaries,
-including the first reference implementations. Do not assume the earliest or
-largest implementation is automatically the best. Select the strongest
-verified pattern for each operation class and update the canonical
+dedicated cross-module conformance pass on every in-scope owner, including
+previously completed rows, owners without a published package, and the first
+reference implementations. Start with the [mandatory second-round CodeGraph
+inventory](#mandatory-second-round-codegraph-inventory), remediate the
+discovered contract gaps, and finish the common structure and style review.
+Do not assume the earliest or largest implementation is automatically the
+best. Select the strongest verified pattern for each operation class and update the canonical
 [structural standard](#22-structural-standard-for-module-migration), the
 [module scaffold](../modules/module-authoring.md) and relevant existing
 verifiers together. Subsequent additions must use the same pattern.
+
+##### Mandatory second-round CodeGraph inventory
+
+The [Product CodeGraph investigation](../../crates/modules/rustok-product/docs/implementation-plan.md#cross-owner-public-contract-inventory--2026-12-23-codegraph-audit)
+is the practical reason for repeating the entire owner inventory. It found
+missing Brand admission, UI-local owner construction, runtime-root contract
+declarations, transactional reference dependencies and foreign lifecycle
+effects even after several targeted migration rounds. Cargo edges and a
+passing layout were insufficient to establish operation coverage. A large
+remaining gap is plausible; measure discoveries instead of assuming a
+percentage or treating an earlier review as exhaustive.
+
+For each in-scope owner, including Core, optional and currently unselected
+owners, execute this sequence on a recorded current revision:
+
+1. Require CodeGraph availability. Check `codegraph status`, run
+   `codegraph sync`, and resolve stale or incomplete indexes (including
+   unresolved references from interrupted runs) before trusting caller and
+   impact results. Record the revision and graph status; if a reliable graph
+   cannot be obtained, mark the second-round review blocked rather than
+   passing a row from an old graph or substituting an import-only review.
+2. Explore **both directions** from the owner's public ports and implementations,
+   service constructors, entry points and storage/transaction adapters. Use
+   `codegraph explore`, `callers`, `callees`, `implementations`, `impact` and
+   `affected` as appropriate. Follow actual call chains through host
+   composition (including provider selection, optional absence and fallback),
+   REST/GraphQL, Admin/Storefront, CLI, workers, jobs and event handlers.
+   Look for runtime re-exports, unpublished operations, private service access,
+   duplicate implementations, unselected local owners, and unverified
+   provider responses. Check every supported owner feature/profile, not only
+   the default build or direct normal dependencies.
+3. Corroborate the graph with locked Cargo metadata, source search, manifests
+   and feature flags, actual registered ports and composition data. Inspect
+   raw SQL and ORM relations, migrations, foreign keys/cascades, triggers,
+   locks and transaction participants, events/Outbox, replay and idempotency,
+   projections, caches, Index and invalidation. These dependencies may not
+   appear as direct call or import edges. Trace actual data and authority
+   flow in the relevant source; graph absence is not proof of independence.
+4. Update the existing module row, linked owner record and applicable
+   Distribution queue entry. Record each newly found or previously migrated
+   operation with direction, consumer/provider, concrete graph query and
+   source path, selected profile, behavioral invariant, classification,
+   migration status, test command/result and revision. Distinguish a missing
+   contract, bypassed binding, hidden storage/lifecycle collaboration,
+   legitimate owner-local/host/migration-only dependency, and an existing
+   conformant operation. Do not add ports for nonexistent consumers.
+5. Remediate confirmed in-scope violations using the first-pass standard.
+   Preserve transactions and existing behavior; test a coherent set of
+   affected owner, consumer, selected-host and failure/replay cases. Refresh
+   CodeGraph after changes and recheck affected callers in both directions.
+   Reopen earlier rows whenever a newly discovered edge crosses an already
+   reviewed boundary. Repeat until all in-scope candidates are classified
+   and required repairs verified; do not mark a discovered gap complete
+   merely because it is documented.
+
+Use the existing inventory and owner plans as the **single progress record**,
+not a separate audit ledger. Track second-round coverage, missing contracts
+and bypasses discovered/repaired, remaining classified findings and blocked
+reviews separately from first-pass counts. Report measured discoveries
+against the refreshed inventory; record newly discovered edges immediately.
+Completion requires a second-round review of every in-scope owner with no
+unclassified or unresolved required boundary findings. If the tool cannot
+verify an edge, record the limit and independently inspect the affected
+source rather than silently passing it. This is a targeted public-contract
+conformance pass, not initiation of the separate platform-wide audit
+protocols. The active exclusion of Automation/Workflow still applies.
+
+##### Source shape and final acceptance
 
 The final source shape must be predictable: a nested `ports/Cargo.toml` and
 `ports/src/lib.rs` with a clear canonical export surface; consistent
@@ -799,6 +870,7 @@ two callers. If only one caller has passed, binding coverage is 1/2.
 | Owner review | Owners with all incoming and outgoing paths classified and evidenced / all inventoried owners | 100% |
 | Contract migration | Verified consumer paths through published contracts / all inventoried cross-owner paths in scope | 100% |
 | Contract guarantee conformance (pass 1) | Reviewed operation/profile records meeting the applicable uniform-standard dimensions / inventoried records in scope | 100% |
+| Second-round CodeGraph coverage (pass 2) | Owners re-traced in both directions on a current complete graph, independently cross-checked and all required discoveries repaired and evidenced / all owners in scope | 100%; no unclassified or unresolved required findings |
 | Structure and style convergence (pass 2) | Reviewed published contract packages and operation records matching the final common layout, naming, API and evidence conventions / applicable records in scope | 100%; no unexplained deviation |
 | Private access | Confirmed unauthorized reads or writes against another owner's tables, repositories or storage | 0 |
 | Implementation coupling | Confirmed unjustified dependencies on foreign implementations after feature and binding review | 0 |
