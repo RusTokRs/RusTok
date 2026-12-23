@@ -1,9 +1,10 @@
+import { Suspense } from "react";
+import { PublishedSectionHome } from "@rustok/pages-frontend";
 import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { getSectionIndexHref } from "@/features/section-home/routes";
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
-import { cookies } from 'next/headers';
-import { ADMIN_TENANT_KEY, ADMIN_TOKEN_KEY } from '@/shared/lib/auth';
+import { readStorefrontAccessToken } from '@/shared/lib/auth.server';
 
 import {
   TopicDetailView,
@@ -130,11 +131,7 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
   };
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();
-  const cookieStore = await cookies();
-  const cookieTenant = cookieStore.get(ADMIN_TENANT_KEY)?.value ?? 'demo';
-  const token = !tenantSlug || cookieTenant === tenantSlug
-    ? cookieStore.get(ADMIN_TOKEN_KEY)?.value
-    : undefined;
+  const token = await readStorefrontAccessToken(tenantSlug);
 
   const { topicId, shouldRedirectTo } = await resolveTopicId(
     locale,
@@ -179,24 +176,30 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
   }
 
   const indexHref = await getSectionIndexHref("forum", locale);
+  const workspace = (
+    <TopicDetailView
+      tenantId={tenantId}
+      tenantSlug={tenantSlug}
+      locale={locale}
+      indexHref={indexHref}
+      returnHref={forumFeedReturnHref(indexHref, feedContext)}
+      categoryFilters={categoryFilters}
+      feedCategory={feedContext.category}
+      topicId={topic.id}
+      initialTopic={topic}
+      initialReplies={repliesData.items}
+      initialRepliesTotal={topic.replyCount}
+      initialRepliesCursor={repliesData.nextCursor}
+      focusReplyId={replyParam}
+    />
+  );
   return (
     <main className="min-h-screen bg-background py-8">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <TopicDetailView
-          tenantId={tenantId}
-          tenantSlug={tenantSlug}
-          locale={locale}
-          indexHref={indexHref}
-          returnHref={forumFeedReturnHref(indexHref, feedContext)}
-          categoryFilters={categoryFilters}
-          feedCategory={feedContext.category}
-          topicId={topic.id}
-          initialTopic={topic}
-          initialReplies={repliesData.items}
-          initialRepliesTotal={topic.replyCount}
-          initialRepliesCursor={repliesData.nextCursor}
-          focusReplyId={replyParam}
-        />
+        <Suspense fallback={null}>
+          <PublishedSectionHome section="FORUM_TOPIC" locale={locale} tenantSlug={tenantSlug}
+            forumWorkspace={workspace} />
+        </Suspense>
       </div>
     </main>
   );

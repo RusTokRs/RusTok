@@ -1544,7 +1544,24 @@ payload media type, admission, dependency graph and capability revisions, ABI,
 policy, reports, claims, desired/observed heads,
 idempotency receipts, and transactional events; rejects stale lifecycle
 identity; and alone activates a fully healthy set. Node agents can claim and
-report only one exact assignment. `SeaOrmArtifactNodeReadiness` now gates the
+report only one exact assignment. Forward phase work now precedes healthy or
+active observation claims on the same node. The owner binds exact DB-clock
+claim and heartbeat deadlines and validates the persisted assignment and
+payload locator, original lease deadline, complete report receipt and
+aggregate observations/heads after storage/outbox work. The authorizer
+receives the transaction and is rechecked before settlement; topology resolution
+stays outside owner locks. Authorized replacement of a provably stale
+in-flight desired reconciliation now fences the old/new union of installation
+slugs before the singleton state, persists the old failure and fresh desired
+set with separate state revisions/events in one transaction, and preserves
+the observed predecessor and historical claims. Filtered absence or corrupt
+identity does not justify replacement. Sequences advance from retained history;
+a failed/diverged desired head may explicitly reselect the same observed
+topology for reconvergence. Terminal owner settlement is not worker drain;
+stock healthy/active observation now rotates by oldest report and uses an
+owner-fenced Healthy refresh that preserves the phase and head, with bounded
+monitor retry and failure reporting. Physical node convergence and loss-of-
+lease local/external execution fencing remain open. `SeaOrmArtifactNodeReadiness` now gates the
 server's non-lifecycle artifact executor against the observed head, comparing
 the selected installation, current admission, current canonical policy
 revision, and both desired/observed identities exactly, including payload kind
@@ -1572,7 +1589,11 @@ operation ledger retains trace and correlation only for operator requests;
 agent reports retain null values because their mTLS principal is their sole
 command evidence. The serving runtime now places a bounded
 digest-keyed `VerifiedArtifactNodeCache` in front of durable CAS and rehashes
-every cache hit. The separately deployed `rustok-artifact-node-agent` now
+every cache hit. Dynamic claims and heartbeat receipts now include the
+final database issue sample and bounded remaining window. Protocol revision
+2 agents account for the full RPC round trip and refuse new local work
+after expiry; physical cancellation and sustained recovery remain separate
+verification work. The separately deployed `rustok-artifact-node-agent` now
 claims only those mTLS-authenticated assignments, retrieves the exact admitted
 digest directly from CAS, atomically materializes and rehashes its canonical
 node-local payload cache, and records a runtime-fingerprint-bound preparation

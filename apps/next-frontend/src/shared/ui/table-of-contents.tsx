@@ -12,7 +12,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { AlignLeft } from 'lucide-react';
-import { tocScrollDelta } from './table-of-contents-scroll';
+import { revealScrollportItem } from './table-of-contents-scroll';
 
 export interface TocItem {
   id: string;
@@ -184,14 +184,7 @@ export function TableOfContents({
     if (activeItemId === undefined || headings.length < minHeadings) return;
     const list = listRef.current;
     if (!list) return;
-    const revealCurrent = () => {
-      const item = list.querySelector<HTMLAnchorElement>(':scope > li > a[aria-current="location"]');
-      if (!item || list.clientHeight === 0 || list.scrollHeight <= list.clientHeight) return;
-      const top = list.getBoundingClientRect().top + list.clientTop;
-      const rect = item.getBoundingClientRect();
-      const delta = tocScrollDelta(top, top + list.clientHeight, rect.top, rect.bottom);
-      if (delta !== 0) list.scrollTop += delta;
-    };
+    const revealCurrent = () => revealScrollportItem(list, ':scope > li > a[aria-current="location"]');
     revealCurrent();
     // Reopening on mobile or crossing the breakpoint makes the list measurable again.
     if (typeof ResizeObserver === 'undefined') return;

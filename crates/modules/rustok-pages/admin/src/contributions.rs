@@ -73,19 +73,22 @@ pub fn pages_admin_contribution_policy() -> ContributionAssemblyPolicy {
 pub struct PagesSectionBlockAdmission {
     pub shop_catalog: bool,
     pub blog_editorial: bool,
+    pub forum_workspace: bool,
 }
 
 impl PagesSectionBlockAdmission {
     pub fn from_enabled_modules<'a>(modules: impl IntoIterator<Item = &'a str>) -> Self {
-        let (mut commerce, mut product, mut blog) = (false, false, false);
+        let (mut commerce, mut product, mut blog, mut forum) = (false, false, false, false);
         for slug in modules {
             commerce |= slug == "commerce";
             product |= slug == "product";
             blog |= slug == "blog";
+            forum |= slug == "forum";
         }
         Self {
             shop_catalog: commerce && product,
             blog_editorial: blog,
+            forum_workspace: forum,
         }
     }
 }
@@ -107,6 +110,7 @@ pub(crate) fn build_pages_admin_contribution_registry_with_sections(
     manifest.admin.retain(|row| match row.id.as_str() {
         PAGES_SHOP_CATALOG_CONTRIBUTION_ID => admission.shop_catalog,
         PAGES_BLOG_EDITORIAL_CONTRIBUTION_ID => admission.blog_editorial,
+        PAGES_FORUM_WORKSPACE_CONTRIBUTION_ID => admission.forum_workspace,
         _ => true,
     });
     build_admin_contribution_registry_from_manifests([manifest], policy)
@@ -206,6 +210,50 @@ pub(crate) fn install_pages_blog_editorial_blocks(
                 if existing.component != slot.section(None, &existing.label) {
                     return Err(
                         "Pages Editorial Blog block conflicts with the active registry".to_string(),
+                    );
+                }
+            } else {
+                registries
+                    .blocks
+                    .register(block)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn install_pages_forum_workspace_block(
+    controller: &mut AdminCanvasController,
+    locale: Option<&str>,
+) -> Result<(), AdminCanvasError> {
+    use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot;
+
+    controller.install_contribution_registries(|registries| {
+        for (slot, id) in ForumWorkspaceSlot::ALL
+            .into_iter()
+            .zip(PAGES_FORUM_WORKSPACE_BLOCK_IDS)
+        {
+            let message = match slot {
+                ForumWorkspaceSlot::Workspace => "pages-builder-forum-workspace",
+                ForumWorkspaceSlot::Categories => "pages-builder-forum-categories",
+                ForumWorkspaceSlot::Topics => "pages-builder-forum-topics",
+                ForumWorkspaceSlot::Opening => "pages-builder-forum-opening",
+                ForumWorkspaceSlot::Replies => "pages-builder-forum-replies",
+                ForumWorkspaceSlot::Outline => "pages-builder-forum-outline",
+                ForumWorkspaceSlot::Tags => "pages-builder-forum-tags",
+            };
+            let label = crate::i18n::t(locale, message, slot.default_title());
+            let block = fly::BlockDefinition {
+                id: (*id).to_owned(),
+                label: label.clone(),
+                category: "forum".to_owned(),
+                component: slot.component_with_name(&label),
+            };
+            if let Some(existing) = registries.blocks.get(id) {
+                if !slot.matches_registered_component(&existing.component, &existing.label) {
+                    return Err(
+                        "Pages Forum workspace conflicts with the active registry".to_owned()
                     );
                 }
             } else {
@@ -391,6 +439,61 @@ mod tests {
         assert_eq!(
             markers,
             BlogEditorialSlot::ALL
+                .into_iter()
+                .map(|slot| slot.marker().to_owned())
+                .collect::<BTreeSet<_>>()
+        );
+    }
+
+    #[test]
+    fn forum_palette_names_slots_without_changing_their_markers() {
+        use rustok_page_builder::forum_workspace_slot::{
+            FORUM_WORKSPACE_ATTRIBUTE, ForumWorkspaceSlot,
+        };
+
+        let mut controller = AdminCanvasController::new(
+            "home",
+            "rev-1",
+            serde_json::json!({
+                "pages": [{ "id": "home", "component": { "id": "root", "type": "wrapper" } }],
+            }),
+        )
+        .unwrap();
+        install_pages_forum_workspace_block(&mut controller, Some("ru")).unwrap();
+        install_pages_forum_workspace_block(&mut controller, Some("en")).unwrap();
+        for (slot, id) in ForumWorkspaceSlot::ALL
+            .into_iter()
+            .zip(PAGES_FORUM_WORKSPACE_BLOCK_IDS)
+        {
+            let block = controller.palette_block(id).unwrap();
+            assert_eq!(block.component, slot.component_with_name(&block.label));
+            let insert = controller.insert_palette_block_intent(id).unwrap();
+            controller.dispatch(insert).unwrap();
+        }
+        let mut markers = BTreeSet::new();
+        controller
+            .editor()
+            .document()
+            .project()
+            .visit_components(|component, _, _| {
+                if let Some(marker) = component
+                    .attributes
+                    .get(FORUM_WORKSPACE_ATTRIBUTE)
+                    .and_then(serde_json::Value::as_str)
+                {
+                    markers.insert(marker.to_owned());
+                    assert!(
+                        component
+                            .extensions
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(|name| !name.is_empty())
+                    );
+                }
+            });
+        assert_eq!(
+            markers,
+            ForumWorkspaceSlot::ALL
                 .into_iter()
                 .map(|slot| slot.marker().to_owned())
                 .collect::<BTreeSet<_>>()

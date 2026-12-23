@@ -80,7 +80,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(super::workflow_graphql_error)
     }
 
     async fn update_workflow(
@@ -97,7 +97,8 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .update(
                 tenant.id,
@@ -113,7 +114,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -131,7 +132,7 @@ impl WorkflowMutation {
         service
             .delete(tenant.id, id)
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -145,7 +146,8 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .update(
                 tenant.id,
@@ -157,7 +159,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -171,7 +173,8 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .update(
                 tenant.id,
@@ -183,7 +186,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -217,7 +220,7 @@ impl WorkflowMutation {
                 force.unwrap_or(false),
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(super::workflow_graphql_error)
     }
 
     async fn add_workflow_step(
@@ -234,7 +237,8 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .add_step(
                 tenant.id,
@@ -248,7 +252,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(super::workflow_graphql_error)
     }
 
     async fn update_workflow_step(
@@ -266,7 +270,8 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .update_step(
                 tenant.id,
@@ -281,7 +286,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -304,7 +309,7 @@ impl WorkflowMutation {
         service
             .delete_step(tenant.id, workflow_id, step_id)
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -323,11 +328,12 @@ impl WorkflowMutation {
             "Permission denied: workflows:update required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
+        let service = WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?);
         service
             .restore_version(tenant.id, workflow_id, version, auth.human_user_id())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }

@@ -32,6 +32,8 @@ fn section_label(locale: &str, key: &str) -> Option<String> {
         "shop" => ("pages-homepages-shop", "Shop home"),
         "blog" => ("pages-homepages-blog", "Blog home"),
         "forum" => ("pages-homepages-forum", "Forum home"),
+        "forum_category" => ("pages-homepages-forum-category", "Forum category layout"),
+        "forum_topic" => ("pages-homepages-forum-topic", "Forum topic layout"),
         "category" => ("pages-homepages-category", "Shop category layout"),
         _ => return None,
     };

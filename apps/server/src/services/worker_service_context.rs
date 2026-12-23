@@ -31,7 +31,6 @@ const BINDINGS_ENV: &str = "RUSTOK_WORKER_SERVICE_TOKENS_JSON";
 const MOUNT_ROOT_ENV: &str = "RUSTOK_WORKER_SERVICE_SECRET_MOUNT_ROOT";
 const MAX_BINDINGS: usize = 256;
 const MAX_CONFIG_BYTES: usize = 256 * 1024;
-const MAX_TOKEN_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -202,7 +201,7 @@ impl WorkerServiceContextPort for ServerWorkerServiceContext {
             // Effective grants are also resolved from current persisted authority below.
             let token = self.secrets.resolve_fresh_for_tenant(request.tenant_id(), reference).await
                 .map_err(|_| unavailable())?;
-            if token.expose_secret().is_empty() || token.expose_secret().len() > MAX_TOKEN_BYTES {
+            if token.expose_secret().is_empty() || token.expose_secret().len() > rustok_auth::MAX_AUTH_JWT_BYTES {
                 return Err(unavailable());
             }
             let current = resolve_current_user_from_access_token(&self.auth, request.tenant_id(), token.expose_secret()).await

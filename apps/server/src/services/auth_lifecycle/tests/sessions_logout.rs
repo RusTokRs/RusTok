@@ -8,6 +8,35 @@ use super::{
 use crate::services::event_bus::outbox_test_context;
 
 #[tokio::test]
+async fn malformed_refresh_credentials_cannot_confirm_expected_logout() {
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let ctx = outbox_test_context(db, Default::default());
+    let oversized = "x".repeat(rustok_auth::MAX_PRESENTED_REFRESH_TOKEN_BYTES + 1);
+    for token in ["", "a b", oversized.as_str()] {
+        assert!(matches!(
+            AuthLifecycleService::logout_by_refresh_token_runtime(
+                &ctx,
+                Uuid::new_v4(),
+                token,
+                None
+            )
+            .await,
+            Err(AuthLifecycleError::InvalidRefreshToken)
+        ));
+        assert!(matches!(
+            AuthLifecycleService::logout_by_refresh_token_runtime(
+                &ctx,
+                Uuid::new_v4(),
+                token,
+                Some(Uuid::new_v4())
+            )
+            .await,
+            Err(AuthLifecycleError::SessionLineageMismatch)
+        ));
+    }
+}
+
+#[tokio::test]
 async fn logout_can_find_previous_rotated_token_without_crossing_tenant() {
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let tenant = tenants::ActiveModel::new("Logout rotation", "logout-rotation")

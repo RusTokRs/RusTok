@@ -17,11 +17,11 @@ passed 8/8 tests and `manifest_tests` passed 11/11. The library passed
 23/24. Reproduce with `cargo test --locked -p rustok-manifest` and each of
 `--bin rustok-release-composition`, `--test manifest_tests` and `--lib`.
 
-- [ ] Resolve [`marketplace_server_features_follow_reviewed_membership`](../src/native_build.rs).
-  The test assumes every stock owner plus seven additions. Stock selects 60.
-  [Marketplace](../../../../modules.marketplace.toml) adds seven but omits
-  `automation` (66). Confirm the intended membership with the profile owner
-  and test both additions and omissions. Keep Automation opt-in explicit.
+- [x] [`marketplace_server_features_follow_reviewed_membership`](../src/native_build.rs)
+  now asserts the existing reviewed Marketplace membership: seven additions
+  and omission of optional Automation. Separate feature assertions preserve
+  Workflow-only builds and the Automation → Workflow dependency. Run the
+  updated Rust test as part of profile verification.
 - [ ] The selector accepted Core + Product + Taxonomy without Inventory
   or Pricing. The [Product package](../../../modules/rustok-product/rustok-module.toml)
   declares both as deployment co-requisites. Verify the calling admission

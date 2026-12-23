@@ -89,6 +89,11 @@ impl AuthLifecycleService {
         let new_hash = hash_password_async(new_password.to_string())
             .await
             .map_err(AuthLifecycleError::from)?;
+        // Hashing can outlast admission. Persist a fresh clock observation
+        // before acquiring any domain lock, matching authenticated password change.
+        if rustok_auth::application_clock::admit_now(ctx.db()).await? >= claims.expires_at {
+            return Err(AuthLifecycleError::InvalidResetToken);
+        }
         let tx = ctx.db().begin().await.map_err(AuthLifecycleError::from)?;
         let (current, now) = AuthLifecycleService::lock_user_for_recovery(
             &tx,

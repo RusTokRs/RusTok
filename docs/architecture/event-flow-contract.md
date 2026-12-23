@@ -170,8 +170,8 @@ This contract does not include:
 - transport forwarders;
 - long-running host maintenance tasks.
 
-For example, `WorkflowCronScheduler` remains a separate background runtime path and is not
-published as an `event_listener`.
+For example, Workflow cron and continuation polls are registered with the generic
+`ModuleWorkScheduler`, not published as an `event_listener`.
 
 ## Acknowledged local root projections (2026-11-18; source only)
 

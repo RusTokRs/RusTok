@@ -16,7 +16,9 @@ use crate::services::oauth_token_service::{
 use chrono::Utc;
 use reqwest::Url;
 use rustok_api::Permission;
-use rustok_api::context::{is_oauth_scope_token, restrict_permissions_to_scopes, scope_matches};
+use rustok_api::context::{
+    oauth_scope_list_is_bounded, restrict_permissions_to_scopes, scope_matches,
+};
 use rustok_core::{Rbac, UserRole};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -24,7 +26,6 @@ use sea_orm::{
     TransactionTrait, sea_query::Expr,
 };
 use std::str::FromStr;
-use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 /// Outcome classification for one consent-grant attempt: a unique-index
@@ -969,6 +970,9 @@ impl OAuthAppService {
         code_challenge: String,
         clock: &(dyn Fn() -> Result<chrono::DateTime<Utc>> + Send + Sync),
     ) -> Result<String> {
+        if !rustok_auth::is_valid_s256_challenge(&code_challenge) {
+            return Err(Error::BadRequest("Invalid S256 PKCE challenge".into()));
+        }
         clock()?;
         rustok_auth::application_clock::admit_now(db).await?;
         let tx = db.begin().await.map_err(|_| Error::InternalServerError)?;
@@ -987,22 +991,17 @@ impl OAuthAppService {
                 "OAuth application does not allow authorization-code grants".to_string(),
             ));
         }
-        if !app.redirect_uris_list().contains(&redirect_uri) {
+        // A registered URI may predate the current registration policy.
+        // Revalidate under the same app lock before writing consent or a code.
+        if !registered_redirect_is_allowed(&app, &redirect_uri) {
             return Err(Error::BadRequest(
-                "OAuth redirect URI is no longer registered".to_string(),
-            ));
-        }
-        // Legacy persisted redirect URIs may predate registration validation.
-        // Reject ambiguous callbacks before any consent or code is written.
-        if !Url::parse(&redirect_uri).is_ok_and(|url| redirect_response_query_is_unambiguous(&url))
-        {
-            return Err(Error::BadRequest(
-                "OAuth redirect URI contains reserved response parameters or is invalid"
-                    .to_string(),
+                "OAuth redirect URI is no longer registered or permitted".into(),
             ));
         }
         let allowed_scopes = app.scopes_list();
         if scopes.is_empty()
+            || !oauth_scope_list_is_bounded(&allowed_scopes)
+            || !oauth_scope_list_is_bounded(&scopes)
             || scopes
                 .iter()
                 .any(|scope| scope.trim().is_empty() || !scope_matches(&allowed_scopes, scope))
@@ -1054,7 +1053,8 @@ impl OAuthAppService {
                     let granted = consent
                         .scopes_list()
                         .map_err(|_| Error::InternalServerError)?;
-                    scopes.iter().all(|scope| scope_matches(&granted, scope))
+                    oauth_scope_list_is_bounded(&granted)
+                        && scopes.iter().all(|scope| scope_matches(&granted, scope))
                 }
                 None => false,
             };
@@ -1098,7 +1098,9 @@ impl OAuthAppService {
             let granted = consent
                 .scopes_list()
                 .map_err(|_| Error::InternalServerError)?;
-            if !scopes.iter().all(|scope| scope_matches(&granted, scope)) {
+            if !oauth_scope_list_is_bounded(&granted)
+                || !scopes.iter().all(|scope| scope_matches(&granted, scope))
+            {
                 return Err(Error::Unauthorized(
                     "OAuth consent no longer covers requested scopes".to_string(),
                 ));
@@ -1111,10 +1113,7 @@ impl OAuthAppService {
         // Generate a fresh code only after the caller has passed authoritative
         // checks. Hashing an opaque random code does not leak plaintext to DB.
         // Use the Auth owner's fallible CSPRNG; preserve base64url wire format.
-        let random_bytes =
-            hex::decode(auth::generate_refresh_token()?).map_err(|_| Error::InternalServerError)?;
-        use base64::{Engine as _, engine::general_purpose};
-        let code = general_purpose::URL_SAFE_NO_PAD.encode(random_bytes);
+        let code = rustok_auth::generate_oauth_authorization_code()?;
         let code_hash = auth::hash_refresh_token(&code);
 
         let verified = rustok_auth::application_clock::verified_now(&tx).await?;
@@ -1218,33 +1217,6 @@ impl OAuthAppService {
             ));
         }
         Ok(code)
-    }
-
-    /// Verify a PKCE code_verifier against the stored code_challenge
-    /// code_challenge = BASE64URL-ENCODE(SHA256(ASCII(code_verifier)))
-    pub fn verify_pkce(code_challenge: &str, code_verifier: &str) -> bool {
-        use base64::{Engine as _, engine::general_purpose};
-        use sha2::{Digest, Sha256};
-
-        if !(43..=128).contains(&code_verifier.len())
-            || !code_verifier
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte))
-        {
-            return false;
-        }
-
-        let mut hasher = Sha256::new();
-        hasher.update(code_verifier.as_bytes());
-        let hash = hasher.finalize();
-
-        let expected_challenge = general_purpose::URL_SAFE_NO_PAD.encode(hash);
-
-        // Constant time comparison is safer for crypto
-        expected_challenge
-            .as_bytes()
-            .ct_eq(code_challenge.as_bytes())
-            .into()
     }
 
     /// Revoke an OAuth access or refresh token and its family by hash (RFC 7009).
@@ -1379,6 +1351,11 @@ impl OAuthAppService {
 
         if let Some(c) = consent {
             let granted_scopes = c.scopes_list().map_err(|_| Error::InternalServerError)?;
+            if !oauth_scope_list_is_bounded(requested_scopes)
+                || !oauth_scope_list_is_bounded(&granted_scopes)
+            {
+                return Ok(false);
+            }
             // Check if all requested scopes are covered by granted scopes
             for req_scope in requested_scopes {
                 if !scope_matches(&granted_scopes, req_scope) {
@@ -2698,9 +2675,9 @@ fn validate_app_configuration(
         ));
     }
 
-    if scopes.iter().any(|scope| !is_oauth_scope_token(scope)) {
+    if !oauth_scope_list_is_bounded(scopes) {
         return Err(Error::BadRequest(
-            "Each OAuth scope must be one non-empty scope token".to_string(),
+            "OAuth scopes are invalid or exceed the scope list budget".to_string(),
         ));
     }
 
@@ -2851,6 +2828,22 @@ fn validate_redirect_uri(
     }
 
     Ok(())
+}
+
+/// Registration and runtime admission share the same redirect policy.
+pub(crate) fn registered_redirect_is_allowed(app: &oauth_apps::Model, uri: &str) -> bool {
+    let allow_loopback_http = app.app_type == "mobile"
+        || (app.app_type == "first_party"
+            && app.managed_by_manifest()
+            && app
+                .metadata
+                .get("public_url")
+                .and_then(|v| v.as_str())
+                .is_some_and(public_url_uses_loopback_http));
+    app.redirect_uris_list()
+        .iter()
+        .any(|registered| registered == uri)
+        && validate_redirect_uri(&app.app_type, uri, allow_loopback_http).is_ok()
 }
 
 /// OAuth response parameters belong exclusively to the authorization server.
@@ -3690,13 +3683,13 @@ mod tests {
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
         let expected_challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
-        assert!(OAuthAppService::verify_pkce(expected_challenge, verifier));
+        assert!(rustok_auth::verify_pkce_s256(expected_challenge, verifier));
     }
 
     #[test]
     fn rfc7636_wrong_verifier_rejected() {
         let expected_challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-        assert!(!OAuthAppService::verify_pkce(
+        assert!(!rustok_auth::verify_pkce_s256(
             expected_challenge,
             "wrong_verifier"
         ));
@@ -3705,7 +3698,7 @@ mod tests {
     #[test]
     fn rfc7636_wrong_challenge_rejected() {
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-        assert!(!OAuthAppService::verify_pkce("wrong_challenge", verifier));
+        assert!(!rustok_auth::verify_pkce_s256("wrong_challenge", verifier));
     }
 
     #[test]
@@ -3722,7 +3715,7 @@ mod tests {
         let challenge = general_purpose::URL_SAFE_NO_PAD.encode(hash);
 
         // verify_pkce should accept the correctly generated challenge
-        assert!(OAuthAppService::verify_pkce(&challenge, &verifier));
+        assert!(rustok_auth::verify_pkce_s256(&challenge, &verifier));
     }
 
     #[test]
@@ -3736,19 +3729,19 @@ mod tests {
         let mut hasher = Sha256::new();
         hasher.update(verifier_min.as_bytes());
         let challenge_min = general_purpose::URL_SAFE_NO_PAD.encode(hasher.finalize());
-        assert!(OAuthAppService::verify_pkce(&challenge_min, &verifier_min));
+        assert!(rustok_auth::verify_pkce_s256(&challenge_min, &verifier_min));
 
         // Maximum length (128 chars)
         let verifier_max = "b".repeat(128);
         let mut hasher = Sha256::new();
         hasher.update(verifier_max.as_bytes());
         let challenge_max = general_purpose::URL_SAFE_NO_PAD.encode(hasher.finalize());
-        assert!(OAuthAppService::verify_pkce(&challenge_max, &verifier_max));
+        assert!(rustok_auth::verify_pkce_s256(&challenge_max, &verifier_max));
     }
 
     #[test]
     fn rfc7636_constant_time_comparison() {
-        // Verify that verify_pkce uses constant-time comparison (subtle::ConstantTimeEq)
+        // Verify that the Auth-owned constant-time comparison rejects mismatches
         // by checking that wrong challenges of same length still fail
         use base64::{Engine as _, engine::general_purpose};
         use sha2::{Digest, Sha256};
@@ -3766,13 +3759,13 @@ mod tests {
         let wrong_challenge = String::from_utf8(wrong_challenge).unwrap();
 
         assert_eq!(correct_challenge.len(), wrong_challenge.len());
-        assert!(OAuthAppService::verify_pkce(&correct_challenge, verifier));
-        assert!(!OAuthAppService::verify_pkce(&wrong_challenge, verifier));
+        assert!(rustok_auth::verify_pkce_s256(&correct_challenge, verifier));
+        assert!(!rustok_auth::verify_pkce_s256(&wrong_challenge, verifier));
     }
 
     #[test]
     fn rfc7636_empty_verifier() {
-        assert!(!OAuthAppService::verify_pkce("some_challenge", ""));
+        assert!(!rustok_auth::verify_pkce_s256("some_challenge", ""));
     }
 
     #[test]
@@ -3787,7 +3780,7 @@ mod tests {
         ] {
             let challenge =
                 general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-            assert!(!OAuthAppService::verify_pkce(&challenge, &verifier));
+            assert!(!rustok_auth::verify_pkce_s256(&challenge, &verifier));
         }
     }
 
@@ -3979,7 +3972,7 @@ mod tests {
                 tenant.id,
                 redirect_uri.to_string(),
                 scopes.clone(),
-                "challenge".to_string(),
+                "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
                 &authorization_test_clock,
             )
         };
@@ -4110,7 +4103,7 @@ mod tests {
                 tenant.id,
                 "https://partner.example.com/callback".to_string(),
                 vec!["openid".to_string()],
-                "challenge".to_string(),
+                "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
                 &authorization_test_clock,
             )
         };
@@ -4221,7 +4214,7 @@ mod tests {
             tenant.id,
             "https://partner.example.com/callback".to_string(),
             vec!["openid".to_string()],
-            "challenge".to_string(),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
             &authorization_test_clock,
         )
         .await;
@@ -4268,7 +4261,7 @@ mod tests {
                 tenant.id,
                 "https://partner.example.com/callback".to_string(),
                 vec!["openid".to_string()],
-                "challenge".to_string(),
+                "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
                 &authorization_test_clock,
             )
         };
@@ -4320,7 +4313,7 @@ mod tests {
             tenant.id,
             "https://partner.example.com/callback".to_string(),
             vec!["openid".to_string()],
-            "challenge".to_string(),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
             &clock,
         )
         .await;
@@ -4363,7 +4356,7 @@ mod tests {
                 tenant.id,
                 "https://partner.example.com/callback".to_string(),
                 vec!["openid".to_string()],
-                "challenge".to_string(),
+                "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
                 &authorization_test_clock,
             )
         };
@@ -4642,7 +4635,7 @@ mod tests {
             tenant.id,
             "https://partner.example.com/callback".to_string(),
             scopes,
-            "challenge".to_string(),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
             &authorization_test_clock,
         )
         .await
@@ -4693,7 +4686,7 @@ mod tests {
                 tenant_id,
                 "https://partner.example.com/callback".to_string(),
                 vec!["openid".to_string()],
-                "challenge".to_string(),
+                "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
                 &authorization_test_clock,
             )
         };

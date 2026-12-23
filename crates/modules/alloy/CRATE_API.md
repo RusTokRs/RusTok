@@ -66,3 +66,14 @@
 - `ScriptError::Aborted`: Script intentionally halted lifecycle transition via `abort(...)`.
 - `AlloyAuthoringError::NotFound`: Requested script or revision does not exist.
 - `AlloyAuthoringError::InvalidState`: Illegal lifecycle transition (e.g. activating an unreviewed draft).
+
+## Scheduled execution controls
+
+`scheduler::AlloyCronControl` is the tenant-scoped owner contract for pending
+cron claims and explicit interrupted-claim review. Both operations require a
+human principal with `scripts.manage`. The close command is bound to the
+exact script and execution, requires prior-worker fencing and bounded
+operator evidence, and atomically closes the cursor with an immutable
+review. It never creates an execution result or requeues an old occurrence.
+REST and GraphQL call this same owner contract; review is available without
+a live scripting sandbox. See the [operator guide](README.md#review-an-interrupted-cron-claim).

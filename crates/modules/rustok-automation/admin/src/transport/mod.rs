@@ -61,16 +61,22 @@ pub async fn screen(
     Ok(Screen::List(rows))
 }
 
-pub async fn submit(scope: Scope, op: Request) -> Result<Option<String>, String> {
+pub enum SubmitResult {
+    Created(String),
+    Execution(String),
+    Accepted,
+}
+
+pub async fn submit(scope: Scope, op: Request) -> Result<SubmitResult, String> {
     let response = request(scope, op).await?;
-    if let Some(id) = response["created"].as_str() {
-        return Ok(Some(id.to_owned()));
+    if let Some(id) = response["created"].as_str().filter(|id| !id.is_empty()) {
+        return Ok(SubmitResult::Created(id.to_owned()));
     }
-    if response["accepted"] == true
-        || response["step"].is_string()
-        || response["execution"].is_string()
-    {
-        return Ok(None);
+    if let Some(id) = response["execution"].as_str().filter(|id| !id.is_empty()) {
+        return Ok(SubmitResult::Execution(id.to_owned()));
+    }
+    if response["accepted"] == true || response["step"].as_str().is_some_and(|id| !id.is_empty()) {
+        return Ok(SubmitResult::Accepted);
     }
     Err("Action was not confirmed".into())
 }

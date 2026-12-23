@@ -72,6 +72,11 @@ impl RusToKModule for WorkflowModule {
         extensions.insert(rustok_workflow_ports::ScenarioFactory(
             crate::scenario::bind,
         ));
+        extensions
+            .get_or_insert_with::<rustok_runtime::ModuleWorkRegistrations, _>(Default::default)
+            .register(std::sync::Arc::new(
+                crate::services::WorkflowWorkRegistration,
+            ));
         Ok(())
     }
 

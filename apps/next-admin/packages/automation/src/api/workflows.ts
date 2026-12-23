@@ -239,6 +239,8 @@ export async function createWorkflow(
     tenantId: opts.tenantId,
     expectedSessionId: opts.expectedSessionId
   });
+  if (typeof data.createWorkflow !== 'string' || !data.createWorkflow.trim())
+    throw new Error('Mutation was not confirmed.');
   return data.createWorkflow;
 }
 
@@ -342,6 +344,8 @@ export async function triggerWorkflow(
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
+  if (typeof data.triggerWorkflow !== 'string' || !data.triggerWorkflow.trim())
+    throw new Error('Mutation was not confirmed.');
   return data.triggerWorkflow;
 }
 
@@ -364,6 +368,8 @@ export async function addWorkflowStep(
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
+  if (typeof data.addWorkflowStep !== 'string' || !data.addWorkflowStep.trim())
+    throw new Error('Mutation was not confirmed.');
   return data.addWorkflowStep;
 }
 
@@ -478,6 +484,11 @@ export async function createWorkflowFromTemplate(
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
+  if (
+    typeof data.createWorkflowFromTemplate !== 'string' ||
+    !data.createWorkflowFromTemplate.trim()
+  )
+    throw new Error('Mutation was not confirmed.');
   return data.createWorkflowFromTemplate;
 }
 

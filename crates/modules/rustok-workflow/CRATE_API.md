@@ -59,8 +59,10 @@
 
 ## Cron lifecycle ownership (2026-11-23)
 
-`WorkflowCronScheduler::start_with_stop` binds the Workflow owner's cron
-scheduler to a host-provided watch stop receiver. The scheduler tracks its
+Workflow registers its cron and continuation poll through
+`rustok-runtime::ModuleWorkRegistrations`. The generic host scheduler owns
+cadence and the stop receiver; standalone `WorkflowCronScheduler::start_with_stop`
+delegates to that same runtime. The scheduler tracks its
 spawned execution tasks, refuses new triggers on stop (including after async
 step loading), and joins accepted executions on cooperative shutdown. A forced
 host abort or process crash still interrupts those tasks and is **not**
@@ -79,9 +81,10 @@ inside the owner. The operator UI uses these same contracts.
 
 The module registry installs ProcessFactory and ScenarioFactory. The host
 supplies the database, ModuleRuntimeExtensions and transactional event writer.
-The supervised WorkflowCronScheduler checks durable storage at startup and
-drains accepted work at shutdown. Enable background workers and
-`workflow_cron_enabled` on at least one worker profile.
+The registered Workflow poll validates durable storage at startup and drains
+accepted work at shutdown. Enable background workers on at least one host
+and do not exclude the `workflow_cron` slug in `disabled_module_workers`.
+The legacy `workflow_cron_enabled: false` remains an opt-out.
 
 ## Domain Collaborations
 
@@ -143,3 +146,34 @@ Only trusted Rust modules can register activities. A user-defined scenario
 cannot name an activity to bypass the provider's authority. A new activity
 requires a real owner and a versioned contract. Keep the old provider
 available while an admitted run can still need it.
+
+Cron inline execution rechecks the exact firing/execution token and current
+scenario author authority before every dispatch, including after retry
+backoff. A known pre-dispatch policy refusal closes the execution as failed
+without invoking an owner. An unavailable tenant policy before reservation
+releases only the live worker's exact unstarted claim; bounded keyset scans
+advance past it so unrelated tenants continue. Crashed or journal-reserved
+claims remain subject to the existing reconciliation contract. Retry bounds
+are shared between scenario validation, continuations and inline cron.
+
+REST and GraphQL bind authenticated tenant identity before owner access.
+Native Workflow admin listing uses the same effective module policy and
+the public read port; GraphQL/port errors expose safe codes and messages,
+not raw database or executor error strings. Activation validates trigger
+reachability and stored step configuration. Workflow versions restore
+scenario content, not webhook credential history: the current slug and
+secret remain paired, and any credential change requires explicit update.
+
+The cron down migration refuses pending, running or reconciliation-required
+firings and immutable review evidence. Stop writers and drain the queue
+before considering a rollback; retain the owner tables if reviews exist.
+
+### Scenario step provider admission
+
+The public `rustok-workflow-ports::WorkflowStep` interface separates pure
+`validate_config` from the async `validate_admission` authorization check
+and `execute`. Registered providers own their configuration parser, and
+Workflow checks all bound providers before issuing any effect, including
+preclaimed cron runs. Runtime dispatch rechecks owner authority. Scope
+metadata (tenant, origin actor, effect key) is supplied by Workflow, not by
+scenario payload. No Automation implementation is imported by Workflow.

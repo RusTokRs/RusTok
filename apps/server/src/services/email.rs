@@ -1177,12 +1177,11 @@ pub(crate) async fn request_recovery_email_runtime(
         .one(ctx.db())
         .await
         .map_err(AuthLifecycleError::from)?;
-    let user = if tenant.is_some() {
-        users::Entity::find_by_email(ctx.db(), tenant_id, address.trim())
+    let user = match (tenant.is_some(), rustok_auth::normalize_email(address)) {
+        (true, Ok(email)) => users::Entity::find_by_email(ctx.db(), tenant_id, &email)
             .await
-            .map_err(AuthLifecycleError::from)?
-    } else {
-        None
+            .map_err(AuthLifecycleError::from)?,
+        _ => None,
     };
     crate::auth::mask_auth_lookup_timing()
         .await

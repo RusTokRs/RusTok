@@ -153,6 +153,28 @@ format = "grapesjs"
 surface = "admin"
 
 [[fba.builder_consumer.contribution_manifest.admin]]
+role = "forum_workspace_block"
+id = "rustok.pages.forum-workspace-block"
+provider = "rustok.pages"
+required_capabilities = ["tree", "properties"]
+blocks = [
+  "rustok.pages.forum_workspace",
+  "rustok.pages.forum_categories",
+  "rustok.pages.forum_topics",
+  "rustok.pages.forum_opening",
+  "rustok.pages.forum_replies",
+  "rustok.pages.forum_outline",
+  "rustok.pages.forum_tags",
+]
+
+[fba.builder_consumer.contribution_manifest.admin.messages]
+"pages.builder.contributions.forumWorkspace" = "Live Forum workspace"
+
+[fba.builder_consumer.contribution_manifest.admin.metadata]
+format = "grapesjs"
+surface = "admin"
+
+[[fba.builder_consumer.contribution_manifest.admin]]
 role = "metadata"
 id = "rustok.pages.metadata"
 provider = "rustok.pages"

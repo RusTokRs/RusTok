@@ -20,6 +20,7 @@ pub enum Request {
     Create(Value),
     Update(String, Value),
     Append(String, Value),
+    EditStep(String, String, Value),
     Remove(String, String),
     Restore(String, i32),
     Run(String, Value),
@@ -65,6 +66,7 @@ pub struct Step {
     pub step_type: String,
     pub config: Value,
     pub on_error: String,
+    pub timeout_ms: Option<i64>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

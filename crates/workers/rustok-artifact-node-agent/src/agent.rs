@@ -11,11 +11,14 @@ use rustok_modules::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use tokio::{sync::watch, time::Instant};
 use uuid::Uuid;
 
 const HEALTH_EVIDENCE_CONTRACT: &str = "rustok.artifact-node-agent.health";
 const MAX_FAILURE_CODE_BYTES: usize = 128;
 const MAX_FAILURE_DETAIL_BYTES: usize = 2_000;
+const MIN_MONITOR_POLL: Duration = Duration::from_secs(5);
+const MONITOR_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// Narrow client contract used by the independently deployed node agent. The
 /// concrete mTLS transport derives node and agent identity from the client
@@ -68,9 +71,10 @@ pub struct NodeArtifactPreparation {
 }
 
 /// Distinguishes a retryable infrastructure condition from a terminal exact
-/// artifact or local-boundary failure. Retryable conditions are never reported
-/// as `healthy` or terminal `failed`; the owner lease is allowed to expire or
-/// be reclaimed for another attempt.
+/// artifact or local-boundary failure. During forward preparation a retryable
+/// condition is not a terminal report; a subsequent attempt can reuse the
+/// live claim. Monitoring retries once, then reports unavailable health rather
+/// than leaving historical readiness as if a current check had succeeded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtifactNodeMaterializationError {
     Retryable { detail: String },
@@ -158,30 +162,57 @@ where
     /// means the authenticated controller currently has no assignment for this
     /// node; it does not imply the node is globally healthy.
     pub async fn run_once(&self) -> Result<bool, ArtifactNodeAgentError> {
+        Ok(self.run_iteration().await? != IterationOutcome::NoWork)
+    }
+
+    async fn run_iteration(&self) -> Result<IterationOutcome, ArtifactNodeAgentError> {
+        let sent_at = Instant::now();
         let Some(work) = self
             .controller
             .claim_assignment()
             .await
             .map_err(ArtifactNodeAgentError::Controller)?
         else {
-            return Ok(false);
+            return Ok(IterationOutcome::NoWork);
         };
-        if work.assignment.node_id != self.identity.node_id {
+        if work.assignment.node_id != self.identity.node_id
+            || work.claim_id.is_nil()
+            || work.assignment.active_claim_id != Some(work.claim_id)
+            || work.assignment.claimed_by_agent.as_deref() != Some(self.identity.agent_id.as_str())
+            || work.assignment.claim_expires_at != Some(work.lease_expires_at)
+            || work.expected_observation_revision != work.assignment.observation_revision
+        {
             return Err(ArtifactNodeAgentError::AssignmentIdentityMismatch);
         }
-        self.run_claimed_assignment(work).await?;
-        Ok(true)
+        let monitoring = matches!(
+            work.assignment.phase,
+            ModuleReconciliationPhase::Healthy | ModuleReconciliationPhase::Active
+        );
+        let lease = AssignmentLease::new(&work, sent_at, Instant::now())
+            .map_err(ArtifactNodeAgentError::Controller)?;
+        self.run_claimed_assignment(work, lease).await?;
+        Ok(if monitoring {
+            IterationOutcome::Monitoring
+        } else {
+            IterationOutcome::Progress
+        })
     }
 
     pub async fn run_until_shutdown(&self, poll_interval: Duration) {
+        let poll_interval = poll_interval.max(Duration::from_millis(100));
         let shutdown = rustok_worker_transport::shutdown_signal();
         tokio::pin!(shutdown);
         loop {
             tokio::select! {
                 _ = &mut shutdown => return,
-                result = self.run_once() => match result {
-                    Ok(true) => {}
-                    Ok(false) => {
+                result = self.run_iteration() => match result {
+                    Ok(IterationOutcome::Progress) => {}
+                    Ok(IterationOutcome::Monitoring) => {
+                        if wait_for_poll_or_shutdown(&mut shutdown, poll_interval.max(MIN_MONITOR_POLL)).await {
+                            return;
+                        }
+                    }
+                    Ok(IterationOutcome::NoWork) => {
                         if wait_for_poll_or_shutdown(&mut shutdown, poll_interval).await {
                             return;
                         }
@@ -200,16 +231,19 @@ where
     async fn run_claimed_assignment(
         &self,
         work: ModuleArtifactNodeAssignmentWorkItem,
+        lease: AssignmentLease,
     ) -> Result<(), ArtifactNodeAgentError> {
         // The materializer includes synchronous compilation and filesystem
         // work, so the heartbeat must run as a separate task. Abort it on
         // drop rather than detaching it when an iteration is cancelled.
+        let (deadline_tx, deadline_rx) = watch::channel(lease.deadline);
         let mut heartbeat = HeartbeatTask(tokio::spawn(maintain_assignment_lease(
             Arc::clone(&self.controller),
-            work.claim_id,
+            lease,
             self.heartbeat_interval,
+            deadline_tx,
         )));
-        let processing = self.process_assignment(&work);
+        let processing = self.process_assignment(&work, &deadline_rx);
         tokio::pin!(processing);
         let observation = tokio::select! {
             biased;
@@ -236,6 +270,7 @@ where
             observation.phase,
             observation.health_evidence,
             observation.failure,
+            &deadline_rx,
         );
         tokio::pin!(report);
         tokio::select! {
@@ -259,7 +294,9 @@ where
     async fn process_assignment(
         &self,
         work: &ModuleArtifactNodeAssignmentWorkItem,
+        deadline: &watch::Receiver<Instant>,
     ) -> Result<AssignmentObservation, ArtifactNodeAgentError> {
+        require_live_lease(deadline)?;
         match work.assignment.phase {
             ModuleReconciliationPhase::Pending => match self.materializer.prepare(work).await {
                 Ok(_) => Ok(AssignmentObservation {
@@ -279,7 +316,40 @@ where
                     Err(error) => materialization_failure(error),
                 }
             }
-            _ => Err(ArtifactNodeAgentError::UnexpectedAssignmentPhase),
+            ModuleReconciliationPhase::Healthy | ModuleReconciliationPhase::Active => {
+                let initial = self.materializer.verify_ready(work).await;
+                let result = if matches!(
+                    initial,
+                    Err(ArtifactNodeMaterializationError::Retryable { .. })
+                ) {
+                    tokio::time::sleep(MONITOR_RETRY_DELAY).await;
+                    require_live_lease(deadline)?;
+                    self.materializer.verify_ready(work).await
+                } else {
+                    initial
+                };
+                match result {
+                    Ok(preparation) => Ok(AssignmentObservation {
+                        phase: ModuleReconciliationPhase::Healthy,
+                        health_evidence: Some(health_evidence(work, &preparation)?),
+                        failure: None,
+                    }),
+                    Err(ArtifactNodeMaterializationError::Retryable { detail }) => {
+                        Ok(AssignmentObservation {
+                            phase: ModuleReconciliationPhase::Failed,
+                            health_evidence: None,
+                            failure: Some(ModuleReconciliationFailure {
+                                code: "health_observation_unavailable".into(),
+                                detail,
+                            }),
+                        })
+                    }
+                    Err(error) => materialization_failure(error),
+                }
+            }
+            ModuleReconciliationPhase::Failed => {
+                Err(ArtifactNodeAgentError::UnexpectedAssignmentPhase)
+            }
         }
     }
 
@@ -289,6 +359,7 @@ where
         phase: ModuleReconciliationPhase,
         health_evidence: Option<ModuleReconciliationEvidence>,
         failure: Option<ModuleReconciliationFailure>,
+        deadline: &watch::Receiver<Instant>,
     ) -> Result<(), ArtifactNodeAgentError> {
         let report = ModuleArtifactNodeAssignmentReport {
             claim_id: work.claim_id,
@@ -314,12 +385,42 @@ where
             agent_id: self.identity.agent_id.clone(),
             idempotency_key: Uuid::new_v4(),
         };
-        self.controller
+        let expected_revision = report
+            .expected_observation_revision
+            .checked_add(1)
+            .filter(|revision| *revision <= i64::MAX as u64)
+            .ok_or_else(|| {
+                ArtifactNodeAgentError::Controller(
+                    "artifact node observation revision overflow".into(),
+                )
+            })?;
+        require_live_lease(deadline)?;
+        let receipt = self
+            .controller
             .report_assignment(&report)
             .await
             .map_err(ArtifactNodeAgentError::Controller)?;
+        if receipt.reconciliation_id != report.reconciliation_id
+            || receipt.reconciliation_revision != work.reconciliation.reconciliation_revision
+            || receipt.reconciliation_state_revision == 0
+            || receipt.node_id != report.node_id
+            || receipt.installation_id != report.installation_id
+            || receipt.observation_revision != expected_revision
+            || receipt.phase != report.phase
+        {
+            return Err(ArtifactNodeAgentError::Controller(
+                "artifact node report receipt does not match the sent observation".into(),
+            ));
+        }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IterationOutcome {
+    NoWork,
+    Progress,
+    Monitoring,
 }
 
 async fn wait_for_poll_or_shutdown<F>(
@@ -374,28 +475,110 @@ fn heartbeat_failure(
     })
 }
 
+// Database timestamps are not comparable to the agent's wall clock.
+// Start the remaining window at the request's send instant (subtracting
+// its entire RTT), with a margin for the database's millisecond clock.
+const LEASE_CLOCK_MARGIN: Duration = Duration::from_millis(1);
+
+struct AssignmentLease {
+    claim_id: Uuid,
+    expires_at: chrono::DateTime<chrono::Utc>,
+    issued_at: chrono::DateTime<chrono::Utc>,
+    deadline: Instant,
+}
+
+impl AssignmentLease {
+    fn new(
+        work: &ModuleArtifactNodeAssignmentWorkItem,
+        sent_at: Instant,
+        received_at: Instant,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            claim_id: work.claim_id,
+            expires_at: work.lease_expires_at,
+            issued_at: work.lease_issued_at,
+            deadline: lease_deadline(work.remaining_window(), sent_at, received_at)?,
+        })
+    }
+
+    fn renew(
+        &mut self,
+        receipt: ModuleArtifactNodeAssignmentHeartbeatReceipt,
+        sent_at: Instant,
+        received_at: Instant,
+    ) -> Result<(), String> {
+        if receipt.claim_id != self.claim_id {
+            return Err("artifact node heartbeat returned a different claim".into());
+        }
+        if received_at >= self.deadline
+            || receipt.lease_issued_at < self.issued_at
+            || receipt.lease_expires_at < self.expires_at
+        {
+            return Err("artifact node heartbeat did not renew the live assignment lease".into());
+        }
+        let deadline = lease_deadline(receipt.remaining_window(), sent_at, received_at)?;
+        // A replay of the same absolute expiry cannot extend local authority.
+        self.deadline = if receipt.lease_expires_at == self.expires_at {
+            self.deadline.min(deadline)
+        } else {
+            deadline
+        };
+        self.expires_at = receipt.lease_expires_at;
+        self.issued_at = receipt.lease_issued_at;
+        Ok(())
+    }
+}
+
+fn lease_deadline(
+    window: Option<Duration>,
+    sent_at: Instant,
+    received_at: Instant,
+) -> Result<Instant, String> {
+    window
+        .and_then(|window| window.checked_sub(LEASE_CLOCK_MARGIN))
+        .and_then(|window| sent_at.checked_add(window))
+        .filter(|deadline| *deadline > received_at)
+        .ok_or_else(|| "artifact node response left no usable assignment lease time".into())
+}
+
+fn require_live_lease(deadline: &watch::Receiver<Instant>) -> Result<(), ArtifactNodeAgentError> {
+    if deadline.has_changed().is_err() || Instant::now() >= *deadline.borrow() {
+        return Err(ArtifactNodeAgentError::Controller(
+            "artifact node assignment lease expired or heartbeat stopped".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn maintain_assignment_lease<C>(
     controller: Arc<C>,
-    claim_id: Uuid,
+    mut lease: AssignmentLease,
     heartbeat_interval: Duration,
+    deadline_tx: watch::Sender<Instant>,
 ) -> Result<(), String>
 where
     C: ArtifactNodeAssignmentController + 'static,
 {
-    let mut interval = tokio::time::interval(heartbeat_interval);
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    interval.tick().await;
     loop {
-        interval.tick().await;
-        let receipt = tokio::time::timeout(
-            heartbeat_interval,
-            controller.heartbeat_assignment(claim_id),
-        )
-        .await
-        .map_err(|_| "artifact node heartbeat request timed out".to_string())??;
-        if receipt.claim_id != claim_id {
-            return Err("artifact node heartbeat returned a different claim".to_string());
+        let now = Instant::now();
+        if now >= lease.deadline {
+            return Err("artifact node assignment lease expired".into());
         }
+        let next = now + heartbeat_interval.min((lease.deadline - now) / 2);
+        tokio::time::sleep_until(next).await;
+        let sent_at = Instant::now();
+        let deadline = (sent_at + heartbeat_interval).min(lease.deadline);
+        if sent_at >= deadline {
+            return Err("artifact node assignment lease expired".into());
+        }
+        let receipt =
+            tokio::time::timeout_at(deadline, controller.heartbeat_assignment(lease.claim_id))
+                .await
+                .map_err(|_| "artifact node heartbeat request timed out".to_string())??;
+        lease.renew(receipt, sent_at, Instant::now())?;
+        deadline_tx
+            .send(lease.deadline)
+            .map_err(|_| "artifact node iteration ended".to_string())?;
     }
 }
 
@@ -490,7 +673,7 @@ pub enum ArtifactNodeAgentError {
     InvalidConfiguration(String),
     #[error("artifact node controller request failed: {0}")]
     Controller(String),
-    #[error("owner assignment node does not match the authenticated agent identity")]
+    #[error("owner assignment does not match the authenticated agent or exact claim identity")]
     AssignmentIdentityMismatch,
     #[error("owner assignment is not in an agent-actionable phase")]
     UnexpectedAssignmentPhase,
@@ -542,9 +725,11 @@ mod tests {
                 .lock()
                 .expect("heartbeats lock")
                 .push(claim_id);
+            let lease_issued_at = Utc::now();
             Ok(ModuleArtifactNodeAssignmentHeartbeatReceipt {
                 claim_id,
-                lease_expires_at: Utc::now(),
+                lease_issued_at,
+                lease_expires_at: lease_issued_at + chrono::Duration::seconds(299),
             })
         }
 
@@ -567,6 +752,30 @@ mod tests {
                 phase: report.phase,
                 created: true,
             })
+        }
+    }
+
+    struct MismatchingReceiptController(RecordingController);
+    #[async_trait]
+    impl ArtifactNodeAssignmentController for MismatchingReceiptController {
+        async fn claim_assignment(
+            &self,
+        ) -> Result<Option<ModuleArtifactNodeAssignmentWorkItem>, String> {
+            self.0.claim_assignment().await
+        }
+        async fn heartbeat_assignment(
+            &self,
+            claim_id: uuid::Uuid,
+        ) -> Result<ModuleArtifactNodeAssignmentHeartbeatReceipt, String> {
+            self.0.heartbeat_assignment(claim_id).await
+        }
+        async fn report_assignment(
+            &self,
+            report: &ModuleArtifactNodeAssignmentReport,
+        ) -> Result<ModuleArtifactNodeAssignmentReportReceipt, String> {
+            let mut receipt = self.0.report_assignment(report).await?;
+            receipt.installation_id = uuid::Uuid::new_v4();
+            Ok(receipt)
         }
     }
 
@@ -606,10 +815,14 @@ mod tests {
         phase: ModuleReconciliationPhase,
         observation_revision: u64,
     ) -> ModuleArtifactNodeAssignmentWorkItem {
+        let claim_id = uuid::Uuid::new_v4();
+        let lease_issued_at = Utc::now();
+        let lease_expires_at = lease_issued_at + chrono::Duration::seconds(299);
         ModuleArtifactNodeAssignmentWorkItem {
-            claim_id: uuid::Uuid::new_v4(),
+            claim_id,
             payload_generation_id: None,
-            lease_expires_at: Utc::now(),
+            lease_issued_at,
+            lease_expires_at,
             expected_observation_revision: observation_revision,
             reconciliation: ModuleArtifactNodeReconciliationWorkIdentity {
                 reconciliation_id: uuid::Uuid::new_v4(),
@@ -639,9 +852,9 @@ mod tests {
                 failure: None,
                 reported_by: None,
                 last_report_digest: None,
-                active_claim_id: None,
-                claimed_by_agent: None,
-                claim_expires_at: None,
+                active_claim_id: Some(claim_id),
+                claimed_by_agent: Some("node-agent-a".into()),
+                claim_expires_at: Some(lease_expires_at),
             },
         }
     }
@@ -684,6 +897,116 @@ mod tests {
         assert!(reports[0].health_evidence.is_none());
         assert_eq!(reports[1].phase, ModuleReconciliationPhase::Healthy);
         assert!(reports[1].health_evidence.is_some());
+    }
+
+    #[tokio::test]
+    async fn monitored_healthy_and_active_assignments_report_fresh_health_and_yield() {
+        let identity = identity();
+        let first = work(identity.node_id, ModuleReconciliationPhase::Healthy, 2);
+        let second = work(identity.node_id, ModuleReconciliationPhase::Active, 4);
+        let controller = std::sync::Arc::new(RecordingController {
+            claims: Mutex::new(VecDeque::from([first.clone(), second.clone()])),
+            reports: Mutex::new(Vec::new()),
+            heartbeats: Mutex::new(Vec::new()),
+        });
+        let agent = ArtifactNodeAgent::new(
+            controller.clone(),
+            std::sync::Arc::new(successful_materializer()),
+            identity,
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!(
+            agent.run_iteration().await.unwrap(),
+            super::IterationOutcome::Monitoring
+        );
+        assert_eq!(
+            agent.run_iteration().await.unwrap(),
+            super::IterationOutcome::Monitoring
+        );
+        assert_eq!(
+            agent.run_iteration().await.unwrap(),
+            super::IterationOutcome::NoWork
+        );
+        let reports = controller.reports.lock().unwrap();
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0].claim_id, first.claim_id);
+        assert_eq!(reports[1].claim_id, second.claim_id);
+        assert!(
+            reports
+                .iter()
+                .all(|report| report.phase == ModuleReconciliationPhase::Healthy
+                    && report.health_evidence.is_some()
+                    && report.failure.is_none())
+        );
+        assert_ne!(reports[0].health_evidence, reports[1].health_evidence);
+    }
+
+    #[tokio::test]
+    async fn unavailable_monitoring_retries_then_reports_failed_not_healthy() {
+        let identity = identity();
+        let controller = std::sync::Arc::new(RecordingController {
+            claims: Mutex::new(VecDeque::from([work(
+                identity.node_id,
+                ModuleReconciliationPhase::Active,
+                3,
+            )])),
+            reports: Mutex::new(Vec::new()),
+            heartbeats: Mutex::new(Vec::new()),
+        });
+        let materializer = RecordingMaterializer {
+            prepare: Ok(NodeArtifactPreparation {
+                runtime_fingerprint: format!("sha256:{}", "a".repeat(64)),
+            }),
+            ready: Err(ArtifactNodeMaterializationError::retryable(
+                "runtime readiness is unavailable",
+            )),
+            delay: None,
+        };
+        let agent = ArtifactNodeAgent::new(
+            controller.clone(),
+            std::sync::Arc::new(materializer),
+            identity,
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!(
+            agent.run_iteration().await.unwrap(),
+            super::IterationOutcome::Monitoring
+        );
+        let reports = controller.reports.lock().unwrap();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].phase, ModuleReconciliationPhase::Failed);
+        assert!(reports[0].health_evidence.is_none());
+        assert_eq!(
+            reports[0].failure.as_ref().unwrap().code,
+            "health_observation_unavailable"
+        );
+    }
+
+    #[tokio::test]
+    async fn mismatched_monitoring_receipt_does_not_confirm_health() {
+        let identity = identity();
+        let controller = std::sync::Arc::new(MismatchingReceiptController(RecordingController {
+            claims: Mutex::new(VecDeque::from([work(
+                identity.node_id,
+                ModuleReconciliationPhase::Active,
+                3,
+            )])),
+            reports: Mutex::new(Vec::new()),
+            heartbeats: Mutex::new(Vec::new()),
+        }));
+        let agent = ArtifactNodeAgent::new(
+            controller.clone(),
+            std::sync::Arc::new(successful_materializer()),
+            identity,
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert!(
+            matches!(agent.run_once().await, Err(super::ArtifactNodeAgentError::Controller(message)) if message.contains("receipt does not match"))
+        );
+        assert_eq!(controller.0.reports.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -802,6 +1125,7 @@ mod tests {
             } else if self.wrong_claim {
                 Ok(ModuleArtifactNodeAssignmentHeartbeatReceipt {
                     claim_id: uuid::Uuid::new_v4(),
+                    lease_issued_at: Utc::now(),
                     lease_expires_at: Utc::now(),
                 })
             } else {
@@ -990,17 +1314,166 @@ mod tests {
             wrong_claim: true,
             heartbeat_dropped: None,
         });
+        let work = work(uuid::Uuid::new_v4(), ModuleReconciliationPhase::Pending, 0);
+        let now = super::Instant::now();
+        let lease = super::AssignmentLease::new(&work, now, now).unwrap();
+        let (deadline_tx, _deadline_rx) = super::watch::channel(lease.deadline);
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             super::maintain_assignment_lease(
                 controller,
-                uuid::Uuid::new_v4(),
+                lease,
                 std::time::Duration::from_millis(10),
+                deadline_tx,
             ),
         )
         .await
         .unwrap();
         assert!(result.unwrap_err().contains("different claim"));
+    }
+
+    #[test]
+    fn local_lease_accounts_for_full_round_trip_and_ignores_host_wall_clock() {
+        let mut work = work(uuid::Uuid::new_v4(), ModuleReconciliationPhase::Pending, 0);
+        let now = super::Instant::now();
+        let window = std::time::Duration::from_millis(100);
+        for offset in [-365, 365] {
+            work.lease_issued_at = Utc::now() + chrono::Duration::days(offset);
+            work.lease_expires_at = work.lease_issued_at + chrono::Duration::milliseconds(100);
+            let lease = super::AssignmentLease::new(&work, now, now + window / 2).unwrap();
+            assert_eq!(lease.deadline, now + window - super::LEASE_CLOCK_MARGIN);
+            assert!(super::AssignmentLease::new(&work, now, now + window).is_err());
+        }
+        for millis in [0, -1, 301_000] {
+            work.lease_expires_at = work.lease_issued_at + chrono::Duration::milliseconds(millis);
+            assert!(super::AssignmentLease::new(&work, now, now).is_err());
+        }
+    }
+
+    #[test]
+    fn renewal_cannot_resurrect_or_extend_a_replayed_local_lease() {
+        let mut work = work(uuid::Uuid::new_v4(), ModuleReconciliationPhase::Pending, 0);
+        work.lease_expires_at = work.lease_issued_at + chrono::Duration::milliseconds(100);
+        let now = super::Instant::now();
+        let mut lease = super::AssignmentLease::new(&work, now, now).unwrap();
+        let receipt = ModuleArtifactNodeAssignmentHeartbeatReceipt {
+            claim_id: work.claim_id,
+            lease_issued_at: work.lease_issued_at,
+            lease_expires_at: work.lease_expires_at,
+        };
+        let first_deadline = lease.deadline;
+        let later = now + std::time::Duration::from_millis(30);
+        lease.renew(receipt.clone(), later, later).unwrap();
+        assert_eq!(lease.deadline, first_deadline);
+        // Even a correctly extended server receipt cannot resurrect local work
+        // after its previous conservative deadline.
+        let mut renewed = receipt.clone();
+        renewed.lease_issued_at += chrono::Duration::milliseconds(30);
+        renewed.lease_expires_at += chrono::Duration::milliseconds(100);
+        assert!(lease.renew(renewed.clone(), later, first_deadline).is_err());
+        lease.renew(renewed, later, later).unwrap();
+        assert!(lease.deadline > first_deadline);
+        assert!(lease.renew(receipt, later, later).is_err());
+        let delayed = ModuleArtifactNodeAssignmentHeartbeatReceipt {
+            claim_id: work.claim_id,
+            lease_issued_at: lease.issued_at,
+            lease_expires_at: lease.expires_at,
+        };
+        assert!(lease.renew(delayed, now, lease.deadline).is_err());
+    }
+
+    #[tokio::test]
+    async fn malformed_claim_never_starts_local_materialization() {
+        let identity = identity();
+        let mut invalid = work(identity.node_id, ModuleReconciliationPhase::Pending, 0);
+        invalid.lease_expires_at = invalid.lease_issued_at;
+        invalid.assignment.claim_expires_at = Some(invalid.lease_expires_at);
+        let mut wrong_agent = work(identity.node_id, ModuleReconciliationPhase::Prepared, 1);
+        wrong_agent.assignment.claimed_by_agent = Some("another-agent".into());
+        let mut wrong_claim = work(identity.node_id, ModuleReconciliationPhase::Pending, 0);
+        wrong_claim.assignment.active_claim_id = Some(uuid::Uuid::new_v4());
+        let controller = std::sync::Arc::new(RecordingController {
+            claims: Mutex::new(VecDeque::from([invalid, wrong_agent, wrong_claim])),
+            reports: Mutex::new(Vec::new()),
+            heartbeats: Mutex::new(Vec::new()),
+        });
+        let started = std::sync::Arc::new(tokio::sync::Notify::new());
+        let agent = ArtifactNodeAgent::new(
+            controller.clone(),
+            std::sync::Arc::new(BlockingMaterializer {
+                started: started.clone(),
+                release: Default::default(),
+                finished: Default::default(),
+            }),
+            identity,
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        for _ in 0..3 {
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_secs(1), agent.run_once())
+                    .await
+                    .unwrap()
+                    .is_err()
+            );
+        }
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(10), started.notified())
+                .await
+                .is_err()
+        );
+        assert!(controller.reports.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn short_replayed_lease_bounds_hanging_heartbeat_and_drains_materializer() {
+        let identity = identity();
+        let mut short = work(identity.node_id, ModuleReconciliationPhase::Pending, 0);
+        short.lease_expires_at = short.lease_issued_at + chrono::Duration::milliseconds(200);
+        short.assignment.claim_expires_at = Some(short.lease_expires_at);
+        let heartbeat_started = std::sync::Arc::new(tokio::sync::Notify::new());
+        let heartbeat_dropped = std::sync::Arc::new(tokio::sync::Notify::new());
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let controller = std::sync::Arc::new(FailingHeartbeatController {
+            claims: Mutex::new(VecDeque::from([short])),
+            reports: Mutex::new(Vec::new()),
+            heartbeat_started: heartbeat_started.clone(),
+            report_started: Default::default(),
+            report_release: None,
+            hang_heartbeat: true,
+            wrong_claim: false,
+            heartbeat_dropped: Some(heartbeat_dropped.clone()),
+        });
+        let agent = ArtifactNodeAgent::new(
+            controller.clone(),
+            std::sync::Arc::new(BlockingMaterializer {
+                started: Default::default(),
+                release: release.clone(),
+                finished: finished.clone(),
+            }),
+            identity,
+            std::time::Duration::from_secs(30),
+        )
+        .unwrap();
+        let task = tokio::spawn(async move { agent.run_once().await });
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            heartbeat_started.notified(),
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            heartbeat_dropped.notified(),
+        )
+        .await
+        .unwrap();
+        assert!(!task.is_finished());
+        release.notify_one();
+        assert!(task.await.unwrap().is_err());
+        assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(controller.reports.lock().unwrap().is_empty());
     }
 
     #[test]

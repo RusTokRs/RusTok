@@ -17,7 +17,11 @@ use axum::{
     routing::{get, post},
 };
 use reqwest::Url;
-use rustok_api::{AuthPrincipalKind, context::parse_oauth_scope_parameter};
+use rustok_api::{
+    AuthPrincipalKind,
+    context::{oauth_scope_list_is_bounded, parse_oauth_scope_parameter},
+};
+use rustok_auth::is_valid_s256_challenge;
 pub use rustok_auth::{
     AuthorizeRequest, BrowserAuthorizeRequest, BrowserSessionResponse, ConsentRequest,
     RevokeRequest, TokenErrorResponse, TokenRequest, TokenResponse,
@@ -33,7 +37,7 @@ use crate::extractors::auth::{
     CurrentUser, OptionalCurrentUser, resolve_current_user_from_access_token,
 };
 use crate::services::oauth_app::{
-    AuthorizationSession, OAuthAppService, redirect_response_query_is_unambiguous,
+    AuthorizationSession, OAuthAppService, registered_redirect_is_allowed,
 };
 use crate::services::oauth_token_service::{
     OAuthTokenProtocolError, OAuthTokenService, authenticate_revocation_client,
@@ -339,7 +343,10 @@ fn parse_basic_client_credentials(
     }
 
     let encoded = encoded.trim();
-    if encoded.is_empty() || encoded.bytes().any(|byte| byte.is_ascii_whitespace()) {
+    if encoded.is_empty()
+        || encoded.len() > rustok_auth::MAX_OAUTH_BASIC_CREDENTIAL_BYTES
+        || encoded.bytes().any(|byte| byte.is_ascii_whitespace())
+    {
         return Err(oauth_invalid_client_error("Invalid client authentication"));
     }
 
@@ -358,6 +365,7 @@ fn parse_basic_client_credentials(
         .ok_or_else(|| oauth_invalid_client_error("Invalid client authentication"))?;
     if client_id.trim().is_empty()
         || client_secret.trim().is_empty()
+        || client_secret.len() > rustok_auth::MAX_PASSWORD_LENGTH_BYTES
         || client_id.chars().any(char::is_control)
         || client_secret.chars().any(char::is_control)
     {
@@ -1095,22 +1103,6 @@ fn may_skip_browser_authorization_confirmation(
     explicit_bearer && (!requires_user_consent || has_consent)
 }
 
-fn is_valid_s256_challenge(challenge: &str) -> bool {
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-
-    if challenge.len() != 43
-        || !challenge
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
-    {
-        return false;
-    }
-
-    URL_SAFE_NO_PAD
-        .decode(challenge)
-        .is_ok_and(|digest| digest.len() == 32 && URL_SAFE_NO_PAD.encode(digest) == challenge)
-}
-
 #[allow(clippy::too_many_arguments)]
 async fn validate_authorize_request(
     ctx: &ServerRuntimeContext,
@@ -1164,22 +1156,10 @@ async fn validate_authorize_request(
         });
     }
 
-    let parsed_redirect = Url::parse(&redirect_uri).map_err(|_| TokenErrorResponse {
-        error: "invalid_request".to_string(),
-        error_description: "redirect_uri is not a valid absolute URI".to_string(),
-    })?;
-    if !redirect_response_query_is_unambiguous(&parsed_redirect) {
+    if !registered_redirect_is_allowed(&app, &redirect_uri) {
         return Err(TokenErrorResponse {
             error: "invalid_request".to_string(),
-            error_description:
-                "redirect_uri contains reserved OAuth response parameters or a fragment".to_string(),
-        });
-    }
-
-    if !app.redirect_uris_list().contains(&redirect_uri) {
-        return Err(TokenErrorResponse {
-            error: "invalid_request".to_string(),
-            error_description: "redirect_uri is not configured for this client".to_string(),
+            error_description: "redirect_uri is not registered or permitted for this client".into(),
         });
     }
 
@@ -1217,6 +1197,15 @@ fn validate_authorization_scopes(
         return Err(TokenErrorResponse {
             error: "invalid_scope".to_string(),
             error_description: error_description.to_string(),
+        });
+    }
+
+    if !oauth_scope_list_is_bounded(allowed_scopes)
+        || !oauth_scope_list_is_bounded(&requested_scopes)
+    {
+        return Err(TokenErrorResponse {
+            error: "invalid_scope".into(),
+            error_description: "OAuth scopes are invalid or exceed the scope list budget".into(),
         });
     }
 
@@ -1708,14 +1697,10 @@ async fn revoke_handler_inner(
         .await
         .map_err(oauth_client_auth_error)?;
 
-    if req.token.trim().is_empty() || req.token.chars().any(char::is_whitespace) {
-        return Err(oauth_invalid_request_error("A non-empty token is required"));
-    }
-
-    // 2. Hash the token and try to revoke it. The canonical helper is
-    // shared with refresh/access registration so RFC 7009 matches the
-    // stored hash for either token kind.
-    let token_hash = crate::auth::hash_refresh_token(&req.token);
+    // Accept both opaque refresh tokens and access JWTs within the Auth
+    // owner's wire budgets; malformed input never reaches the hash lookup.
+    let token_hash = rustok_auth::hash_presented_oauth_revocation_token(&req.token)
+        .ok_or_else(|| oauth_invalid_request_error("A valid non-empty token is required"))?;
 
     OAuthAppService::revoke_authenticated_token_by_hash(
         ctx.db(),

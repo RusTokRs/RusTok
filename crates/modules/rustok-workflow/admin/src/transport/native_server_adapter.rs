@@ -14,7 +14,8 @@ pub async fn fetch_workflows_native(
         use leptos::prelude::use_context;
         use rustok_api::Permission;
         use rustok_api::{
-            AuthContext, HostRuntimeContext, TenantContext, has_any_effective_permission,
+            AuthContext, HostRuntimeContext, PortContext, TenantContext,
+            has_any_effective_permission, module_policy::SharedModuleEffectivePolicyReader,
         };
 
         let auth = leptos_axum::extract::<AuthContext>()
@@ -40,62 +41,40 @@ pub async fn fetch_workflows_native(
 
         let runtime_ctx = use_context::<HostRuntimeContext>()
             .ok_or_else(|| ServerFnError::new("Workflow host unavailable"))?;
-        if !rustok_api::is_tenant_module_enabled(runtime_ctx.db(), tenant.id, "workflow")
+        let policy = runtime_ctx
+            .shared_get::<SharedModuleEffectivePolicyReader>()
+            .ok_or_else(|| ServerFnError::new("Workflow availability unknown"))?;
+        let snapshot = policy
+            .0
+            .resolve(tenant.id)
             .await
-            .map_err(|_| ServerFnError::new("Workflow availability unknown"))?
+            .map_err(|_| ServerFnError::new("Workflow availability unknown"))?;
+        if !snapshot
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == "workflow" && decision.enabled)
         {
             return Err(ServerFnError::new("Workflow disabled"));
         }
+        use rustok_workflow::WorkflowReadPort;
+        let context = PortContext::new(
+            tenant.id.to_string(),
+            auth.port_actor(),
+            tenant.default_locale,
+            "workflow-admin/list-workflows",
+        )
+        .with_deadline(std::time::Duration::from_secs(5));
         rustok_workflow::WorkflowService::new(runtime_ctx.db_clone())
-            .list(tenant.id)
+            .list_workflows(context)
             .await
             .map(|items| items.into_iter().map(map_workflow_summary).collect())
-            .map_err(map_workflow_error)
+            .map_err(|error| ServerFnError::new(error.message))
     }
     #[cfg(not(feature = "ssr"))]
     {
         Err(ServerFnError::new(
             "workflow-admin/list-workflows requires the `ssr` feature",
         ))
-    }
-}
-
-#[cfg(feature = "ssr")]
-fn map_workflow_error(err: rustok_workflow::WorkflowError) -> ServerFnError {
-    match err {
-        rustok_workflow::WorkflowError::NotFound(id) => {
-            ServerFnError::new(format!("Workflow not found: {id}"))
-        }
-        rustok_workflow::WorkflowError::VersionNotFound(id, version) => ServerFnError::new(
-            format!("Workflow version not found: workflow_id={id}, version={version}"),
-        ),
-        rustok_workflow::WorkflowError::StepNotFound(id) => {
-            ServerFnError::new(format!("Workflow step not found: {id}"))
-        }
-        rustok_workflow::WorkflowError::ExecutionNotFound(id) => {
-            ServerFnError::new(format!("Workflow execution not found: {id}"))
-        }
-        rustok_workflow::WorkflowError::NotActive(status) => {
-            ServerFnError::new(format!("Workflow is not active (status: {status})"))
-        }
-        rustok_workflow::WorkflowError::InvalidTriggerConfig(msg) => {
-            ServerFnError::new(format!("Invalid trigger configuration: {msg}"))
-        }
-        rustok_workflow::WorkflowError::InvalidStepConfig(msg) => {
-            ServerFnError::new(format!("Invalid step configuration: {msg}"))
-        }
-        rustok_workflow::WorkflowError::Database(db_err) => {
-            tracing::error!(%db_err, "Workflow database operation failed");
-            ServerFnError::new("Internal database error")
-        }
-        rustok_workflow::WorkflowError::Serialization(ser_err) => {
-            tracing::error!(%ser_err, "Workflow serialization failed");
-            ServerFnError::new("Serialization error")
-        }
-        other => {
-            tracing::error!(%other, "Workflow operation failed");
-            ServerFnError::new("Workflow operation failed")
-        }
     }
 }
 

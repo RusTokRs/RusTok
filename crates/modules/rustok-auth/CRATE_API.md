@@ -203,3 +203,44 @@ The administrative user deletion API is deactivation; physical removal is
 staged after owner retention, not an evidence-erasing cascade. The database
 also refuses premature terminal deletion using a conservative database-time
 lower bound; the owner sweep independently verifies time.
+
+### Bounded credential admission
+
+Auth issues and accepts complete JWT wire values of at most 16 KiB for every
+purpose; malformed compact segments are refused before verification. Issuer
+and audience are canonical, bounded deployment values. OAuth scope admission
+uses the shared `rustok-api::context` policy (256 entries, 512 bytes per token,
+8 KiB combined including delimiters). Persisted oversized or malformed scope
+policies fail closed, never truncate; reconfigure such an app before issuing
+new credentials. Empty service scopes still confer no authority. GraphQL
+session listing and credential-producing administrative mutations consume
+the shared Auth ingress budget, including aliases.
+
+### Account-bound recovery and opaque credentials
+
+The owner exposes `RecoveryIdentity`, `issue_bound_password_reset_token`,
+`decode_bound_password_reset_token`, and the corresponding bound email
+verification functions. The server maps persisted accounts to this DTO and
+keeps the existing transaction/revision checks. The signed subject format
+is unchanged, but structured claims are never lowercased: UUID, revision,
+canonical mailbox and MAC spelling must match exactly. Reset and verification
+lifetimes cannot exceed 15 minutes and 24 hours respectively. A stale
+credential MAC is checked with constant-time purpose-specific verification.
+The legacy generic email encoders are not account recovery authorization.
+
+The owner supplies the shared dummy password hash and timing mask. New opaque
+credentials are canonical nonzero 256-bit hex values; direct refresh/logout
+admit bounded legacy opaque values (at most 1024 bytes) before digest lookup.
+A malformed token cannot confirm an explicitly expected logout lineage.
+
+### OAuth credential proofs
+
+The Auth owner exposes `is_valid_s256_challenge`, `verify_pkce_s256`,
+`generate_oauth_authorization_code` and bounded presented-code/revocation
+hash helpers. S256 challenges must be canonical unpadded base64url SHA-256
+digests; verifiers must be 43–128 unreserved ASCII bytes. Authorization codes
+keep their existing base64url wire format and exact-value lookup semantics.
+OAuth refresh uses the bounded opaque refresh helper; revocation accepts both
+opaque and JWT credentials up to the Auth JWT cap without decoding. The host
+rechecks registered callback safety against current app type and manifest
+policy at authorize, code issuance, and both exchange admission and commit.

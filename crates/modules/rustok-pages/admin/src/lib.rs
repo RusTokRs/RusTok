@@ -94,7 +94,7 @@ pub use contribution_browser_intent::{
     dispatch_pages_browser_intent_with_capabilities, dispatch_pages_browser_intent_with_sections,
     dispatch_pages_browser_intent_with_store,
     dispatch_pages_browser_intent_with_store_and_capabilities, pages_intent_uses_blog_editorial,
-    pages_intent_uses_shop_catalog, pages_palette_block_access,
+    pages_intent_uses_forum_workspace, pages_intent_uses_shop_catalog, pages_palette_block_access,
 };
 pub use contributions::{
     FLY_BUILTIN_PROVIDER, FLY_BUILTIN_PROVIDER_VERSION, PAGES_BUILDER_CAPABILITIES,

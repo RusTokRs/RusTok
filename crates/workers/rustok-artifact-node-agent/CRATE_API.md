@@ -23,7 +23,7 @@ The agent operates under strict architectural isolation boundaries:
 
 ### Primary public types and traits
 
-- `ArtifactNodeAgent<C, M>`: Main daemon loop claiming assignments, maintaining active leases via background heartbeats, and reporting reconciliation phases.
+- `ArtifactNodeAgent<C, M>`: Main daemon loop claiming assignments, maintaining conservative monotonic local deadlines from database-issued claim/heartbeat windows via background heartbeats, reporting forward preparation, and periodically refreshing Healthy/Active evidence without authoring Active. It verifies exact report receipts, retries an unavailable monitor once, and yields between monitor iterations.
 - `ArtifactNodeAgentConfig`: Environment-derived configuration for controller and sandbox endpoints, node identity, storage runtime, and polling intervals.
 - `ArtifactNodeAssignmentController`: Async trait abstracting assignment claiming, heartbeat lease renewals, and report submissions.
 - `ArtifactNodeMaterializer`: Async trait abstracting payload download, local materialization, and runtime readiness verification.
@@ -91,15 +91,16 @@ The agent binary (`rustok-artifact-node-agent`) requires the following environme
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
-- `ModuleArtifactNodeAssignmentWorkItem`: Dispatched unit of work containing assignment specification, claim ID, and reconciliation metadata.
+- `ModuleArtifactNodeAssignmentWorkItem`: Dispatched unit of work containing assignment specification, claim ID, database issue sample, persisted expiry, and reconciliation metadata.
 - `ModuleArtifactNodeAssignmentReport`: Terminal or progress report submitted back to the controller.
 
 ### Domain Invariants
-1. **Node Identity Pinning**: Agents reject assignments whose `node_id` does not strictly match their provisioned `ModuleArtifactNodeAgentIdentity`.
-2. **Zero-Attempt Pre-Switch Protection**: Candidate failures occurring during pre-staging or isolated boot consume 0 recovery attempts; predecessor serving capacity remains 100% untouched.
-3. **Bounded Post-Switch Rollback**: Automated traffic or worker generation rollback consumes exactly 1 attempt; subsequent rollback requests fail closed.
-4. **Fenced Worker Exclusivity**: Active worker generations must be fenced before candidate generation authorization, preventing duplicate job consumption.
-5. **Masked Configuration Secrets**: Storage backend credentials and connection strings are redacted in `Debug` representations.
+1. **Node Identity Pinning**: Agents reject assignments whose node, claimed agent, claim ID, expiry or expected observation revision disagree with the authenticated exact assignment.
+2. **Local Lease Deadline**: Dynamic revision 2 subtracts full RPC latency from the bounded owner-clock window. New local steps and reports require a live monotonic lease; in-flight effects are not assumed cancelled.
+3. **Zero-Attempt Pre-Switch Protection**: Candidate failures occurring during pre-staging or isolated boot consume 0 recovery attempts; predecessor serving capacity remains 100% untouched.
+4. **Bounded Post-Switch Rollback**: Automated traffic or worker generation rollback consumes exactly 1 attempt; subsequent rollback requests fail closed.
+5. **Fenced Worker Exclusivity**: Active worker generations must be fenced before candidate generation authorization, preventing duplicate job consumption.
+6. **Masked Configuration Secrets**: Storage backend credentials and connection strings are redacted in `Debug` representations.
 
 ### Events / Outbox Side Effects
 - Does not publish domain events directly; submits typed `ModuleArtifactNodeAssignmentReport` DTOs to the controller over mTLS gRPC.

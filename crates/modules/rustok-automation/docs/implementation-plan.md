@@ -34,19 +34,19 @@ tracks the shared manifest check and outstanding deployment evidence.
 
 ## Public contracts
 
-- [ ] [Webhook admission](../src/webhook.rs) constructs an in-process Tenant
-  reader and resolves the Workflow scenario factory from the host. Verify
-  both against selected public contracts. Preserve active-tenant resolution,
-  signature verification and replay identity. Test absence, withdrawal and
-  failure without falling back to a local provider. Coordinate the
-  [Workflow package change](../../rustok-workflow/docs/implementation-plan.md#contract-package).
+- [x] [Webhook admission](../src/webhook.rs) resolves the installed Tenant
+  read factory and Workflow scenario factory from host runtime extensions.
+  Tenant lookup has a bounded deadline; a missing provider fails closed
+  rather than falling back to a local reader. The original signed bytes
+  are passed to the Workflow owner. Source regressions cover missing
+  bindings, exact tenant resolution and duplicate signature headers.
+  Runtime execution and webhook deployment evidence still require maintainer tests.
 
 ## Build selection
 
-- [ ] The [Automation preset](../../../../docs/modules/module-presets-plan.md#native-selector-recheck)
-  currently selects Workflow, Flex and Media. The built-in catalog omits
-  `automation`. Reconcile the label and promised authoring operations with
-  the reviewed roots and discovery. Preserve Workflow-only installations.
+- [x] The [Automation preset](../../../../docs/modules/module-presets-plan.md#native-selector-recheck)
+  selects Automation, Workflow, Flex and Media. Both admin packages are
+  declared in the module manifest. Workflow remains independently selectable.
 - [ ] Compare stock and Marketplace intent with the [Manifest tests](../../../libs/rustok-manifest/docs/implementation-plan.md#profile-verification).
   Verify both clients can select and run a template when admitted. Check
   the [Admin feature plans](../../../../docs/modules/admin-parity.md#build-selection)
@@ -60,3 +60,34 @@ both modules for one tenant and Workflow alone for another. Verify successful
 execution, denied catalog access, missing provider, duplicate event delivery
 and no automatic redelivery of an ambiguous external request. Retain the
 previous binary until all in-flight work has been accounted for.
+
+## Linear scenario editor
+
+Both admin packages now author the installed scenario step kinds through the
+Workflow public mutations. The editors provide starter JSON for each kind,
+editable positions, timeouts, error policy, and validation for signal waits,
+cron delays and retry bounds. Use a free integer position to reorder a step;
+the Workflow owner rejects position collisions under the parent row lock.
+A blank timeout preserves the configured/default timeout. The Workflow
+operator workspace remains the only execution journal. Both editors expose
+the confirmed execution ID and a link to that journal.
+
+Node tests cover trigger and step input preparation. Leptos core and Workflow
+owner regression tests require the maintainers' Rust test run.
+
+## Execution admission
+
+The Workflow public step contract separates pure configuration validation
+from current provider authorization and effect dispatch. Automation uses the
+same parser for static authoring checks and execution for Condition, HTTP and
+Transform. Workflow checks the whole plan before the first receipt/effect,
+including preclaimed cron runs. HTTP hostname resolution is intentionally
+performed at dispatch (and pinned); configuration validation never contacts a
+remote destination. Existing durable work still checks current authority
+during dispatch. Invalid or ambiguous positions cannot be admitted.
+
+Script and notification adapters remain optional, unbound providers. Their
+contracts require authenticated tenant/actor scope and a stable execution
+effect key; the generator may be registered by its owning module using
+`ScenarioGenerator`, with no server-specific schema injection. Do not mark
+these actions available until a real owner implements and registers them.

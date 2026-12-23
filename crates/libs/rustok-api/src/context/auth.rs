@@ -7,6 +7,7 @@ use axum::{
 use std::collections::HashSet;
 use uuid::Uuid;
 
+use super::oauth_scope::oauth_scope_list_is_bounded;
 pub use super::oauth_scope::scope_matches;
 
 /// Apply the OAuth maximum-authority boundary to an RBAC permission snapshot.
@@ -20,6 +21,9 @@ pub fn restrict_permissions_to_scopes(
     permissions: &[Permission],
     scopes: &[String],
 ) -> Vec<Permission> {
+    if !oauth_scope_list_is_bounded(scopes) {
+        return Vec::new();
+    }
     if scopes.iter().any(|scope| scope == "*:*") {
         return permissions.to_vec();
     }
@@ -239,11 +243,25 @@ impl AuthContext {
     /// For direct grants (embedded/user login), scopes are empty and access is allowed.
     /// For OAuth2 tokens, scopes must include the required scope (with wildcard support).
     pub fn require_scope(&self, required: &str) -> Result<(), async_graphql::Error> {
-        if self.client_id.is_none() {
-            return Ok(());
+        if self.user_id.is_nil()
+            || self.tenant_id.is_nil()
+            || !oauth_scope_list_is_bounded(&self.scopes)
+        {
+            return Err(async_graphql::Error::new("Invalid authentication scope"));
         }
-        if scope_matches(&self.scopes, required) {
-            return Ok(());
+        match AuthPrincipalKind::from_authenticated_facts(
+            &self.grant_type,
+            self.client_id,
+            self.session_id,
+        ) {
+            Some(AuthPrincipalKind::DirectUser) if self.scopes.is_empty() => return Ok(()),
+            Some(AuthPrincipalKind::DelegatedUser | AuthPrincipalKind::Service)
+                if scope_matches(&self.scopes, required) =>
+            {
+                return Ok(());
+            }
+            None => return Err(async_graphql::Error::new("Invalid authentication scope")),
+            _ => {}
         }
         Err(async_graphql::Error::new(format!(
             "Insufficient scope: required '{}', granted: {:?}",
@@ -314,7 +332,11 @@ mod tests {
     fn make_auth_ctx(client_id: Option<Uuid>, scopes: Vec<String>) -> AuthContext {
         AuthContext {
             user_id: Uuid::new_v4(),
-            session_id: Uuid::new_v4(),
+            session_id: if client_id.is_some() {
+                Uuid::nil()
+            } else {
+                Uuid::new_v4()
+            },
             tenant_id: Uuid::new_v4(),
             permissions: vec![],
             client_id,
@@ -333,6 +355,21 @@ mod tests {
         assert!(ctx.require_scope("catalog:read").is_ok());
         assert!(ctx.require_scope("admin:users").is_ok());
         assert!(ctx.require_scope("anything").is_ok());
+    }
+
+    #[test]
+    fn inconsistent_principal_or_invalid_scope_list_never_grants_authority() {
+        let mut malformed = make_auth_ctx(None, vec![]);
+        malformed.grant_type = "client_credentials".into();
+        assert!(malformed.require_scope("catalog:read").is_err());
+        let malformed = make_auth_ctx(Some(Uuid::nil()), vec!["*:*".into()]);
+        assert!(malformed.require_scope("catalog:read").is_err());
+        let malformed = make_auth_ctx(Some(Uuid::new_v4()), vec!["*:*".into(), "bad scope".into()]);
+        assert!(malformed.require_scope("catalog:read").is_err());
+        assert!(
+            restrict_permissions_to_scopes(&[Permission::PRODUCTS_READ], &malformed.scopes)
+                .is_empty()
+        );
     }
 
     #[test]

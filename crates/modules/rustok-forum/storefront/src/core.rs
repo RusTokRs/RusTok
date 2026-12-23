@@ -132,7 +132,9 @@ pub fn forum_storefront_category_card_view_model(
         topic_count: item.topic_count,
         description: item
             .description
-            .clone()
+            .as_ref()
+            .filter(|description| !description.trim().is_empty())
+            .cloned()
             .unwrap_or_else(|| labels.no_description.clone()),
     }
 }
@@ -426,6 +428,29 @@ pub(crate) fn thread_post_at_offset(
         }
     }
     Some(low.max(1))
+}
+
+/// Compare the nearest candidates from independently placed opening/reply columns.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn thread_reading_candidate(
+    opening: Option<(usize, f64)>,
+    reply: Option<(usize, f64)>,
+    line: f64,
+) -> Option<usize> {
+    let opening = opening.filter(|(_, top)| top.is_finite());
+    let reply = reply.filter(|(_, top)| top.is_finite());
+    match (opening, reply) {
+        (Some((opening_post, opening_top)), Some((reply_post, reply_top))) => {
+            let choose_reply = if reply_top <= line {
+                opening_top > line || reply_top > opening_top
+            } else {
+                opening_top > line && reply_top < opening_top
+            };
+            Some(if choose_reply { reply_post } else { opening_post })
+        }
+        (Some((post, _)), None) | (None, Some((post, _))) => Some(post),
+        (None, None) => None,
+    }
 }
 
 pub(crate) fn thread_reply_index(post: NonZeroUsize) -> Option<usize> {
@@ -915,6 +940,22 @@ mod tests {
     }
 
     #[test]
+    fn reply_cursor_walk_separate_thread_columns_follow_visual_order() {
+        assert_eq!(
+            thread_reading_candidate(Some((1, 600.0)), Some((2, 50.0)), 200.0),
+            Some(2)
+        );
+        assert_eq!(
+            thread_reading_candidate(Some((1, 96.0)), Some((4, 350.0)), 97.0),
+            Some(1)
+        );
+        assert_eq!(
+            thread_reading_candidate(Some((1, 600.0)), Some((2, 300.0)), 200.0),
+            Some(2)
+        );
+    }
+
+    #[test]
     fn reply_cursor_walk_reading_line_matches_the_scroll_margin() {
         assert_eq!(thread_reading_line(800.0, Some(96.0)), Some(97.0));
         assert_eq!(thread_reading_line(800.0, None), Some(200.0));
@@ -1031,6 +1072,42 @@ mod tests {
         assert!(jump.request("b"));
         assert!(!jump.accepts_next(Some("a")));
         assert!(!jump.request("a"));
+    }
+
+    #[test]
+    fn category_card_uses_the_localized_placeholder_only_for_blank_descriptions() {
+        let mut item = crate::model::ForumCategoryListItem {
+            id: "550e8400-e29b-41d4-a716-446655440000".into(),
+            effective_locale: "ar".into(),
+            name: "أدلة".into(),
+            slug: "guides".into(),
+            description: Some("  \n ".into()),
+            icon: None,
+            color: None,
+            image_url: None,
+            cover_url: None,
+            parent_id: None,
+            topic_count: 12,
+            reply_count: 0,
+        };
+        let labels = ForumStorefrontCategoryRailLabels {
+            no_description: "Описание отсутствует".into(),
+        };
+        let card = |item: &crate::model::ForumCategoryListItem| {
+            forum_storefront_category_card_view_model(
+                "/ru/forum",
+                item,
+                None,
+                None,
+                None,
+                None,
+                &labels,
+            )
+        };
+        assert_eq!(card(&item).description, labels.no_description);
+        item.description = Some("  وصف  ".into());
+        assert_eq!(card(&item).description, "  وصف  ");
+        assert_eq!(card(&item).topic_count, 12);
     }
 
     #[test]

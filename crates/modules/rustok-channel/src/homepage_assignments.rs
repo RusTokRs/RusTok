@@ -20,7 +20,9 @@ use crate::{ChannelError, ChannelResult, ChannelService, ChannelTargetType};
 
 pub const HOMEPAGE_ASSIGNMENTS_KEY: &str = "pages_homepage_assignments";
 
-pub const SECTIONS: [&str; 5] = ["site", "shop", "blog", "forum", "category"];
+pub const SECTIONS: [&str; 7] = [
+    "site", "shop", "blog", "forum", "category", "forum_category", "forum_topic",
+];
 const MAX_ASSIGNMENTS: usize = 2_048;
 
 pub type LocaleHomepages = BTreeMap<String, BTreeMap<String, Option<Uuid>>>;
@@ -140,6 +142,8 @@ impl ChannelHomepageReadPort for ChannelService {
             ChannelHomepageSlot::Shop => "shop",
             ChannelHomepageSlot::Blog => "blog",
             ChannelHomepageSlot::Forum => "forum",
+            ChannelHomepageSlot::ForumCategory => "forum_category",
+            ChannelHomepageSlot::ForumTopic => "forum_topic",
         };
         tokio::time::timeout(
             deadline,
@@ -357,6 +361,37 @@ impl ChannelService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forum_layout_assignments_are_independent() {
+        let mut channel = ChannelHomepages::default();
+        let home = Uuid::from_u128(1);
+        let category = Uuid::from_u128(2);
+        let topic = Uuid::from_u128(3);
+        let target = Uuid::from_u128(4);
+        channel.shared.entry("ru".into()).or_default().extend([
+            ("forum".into(), Some(home)),
+            ("forum_category".into(), Some(category)),
+        ]);
+        channel
+            .targets
+            .entry(target)
+            .or_default()
+            .entry("ru".into())
+            .or_default()
+            .insert("forum_topic".into(), Some(topic));
+        assert_eq!(channel.effective(Some(target), "ru", "forum"), Some(home));
+        assert_eq!(
+            channel.effective(Some(target), "ru", "forum_category"),
+            Some(category)
+        );
+        assert_eq!(
+            channel.effective(Some(target), "ru", "forum_topic"),
+            Some(topic)
+        );
+        assert_eq!(channel.effective(None, "ru", "forum_topic"), None);
+        assert_eq!(channel.effective(Some(target), "en", "forum_category"), None);
+    }
 
     #[test]
     fn target_inherits_only_its_channel_and_exact_locale() {

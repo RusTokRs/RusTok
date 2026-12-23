@@ -346,6 +346,46 @@ async fn expired_signal_is_rejected_before_the_sweeper_arrives() {
 }
 
 #[tokio::test]
+async fn author_withdrawal_backoff_cannot_extend_an_expired_signal_deadline() {
+    use sea_orm::ConnectionTrait;
+    let (db, tenant, workflow) = fixture().await;
+    crate::scenario::enable_test_author(&db, tenant).await;
+    let extensions = crate::scenario::test_extensions();
+    let engine = WorkflowEngine::new(db.clone()).with_extensions(&extensions);
+    let mut wait = step(workflow, StepType::WaitForSignal, json!({"signal":"ok"}));
+    wait.timeout_ms = Some(60_000);
+    let run = engine
+        .execute(workflow, tenant, None, vec![wait.clone()], Value::Null)
+        .await
+        .unwrap();
+    make_due(&db, run).await;
+    let expired = engine.pending_wait(tenant, run).await.unwrap().unwrap()["wake_at"].clone();
+    db.execute_unprepared("UPDATE tenant_modules SET enabled=0 WHERE module_slug='test-author'")
+        .await
+        .unwrap();
+    assert_eq!(engine.recover_due(tenant, 10).await.unwrap(), 0);
+    let cursor = load_cursor(&db, tenant, run).await.unwrap().unwrap();
+    assert!(cursor.due_at.unwrap() > Utc::now());
+    assert_eq!(
+        engine.pending_wait(tenant, run).await.unwrap().unwrap()["wake_at"],
+        expired
+    );
+    db.execute_unprepared("UPDATE tenant_modules SET enabled=1 WHERE module_slug='test-author'")
+        .await
+        .unwrap();
+    let restarted = WorkflowEngine::new(db.clone()).with_extensions(&extensions);
+    assert!(
+        !restarted
+            .signal(tenant, run, wait.id, "ok", json!(true))
+            .await
+            .unwrap()
+    );
+    make_due(&db, run).await;
+    assert_eq!(restarted.recover_due(tenant, 10).await.unwrap(), 1);
+    assert_eq!(execution(&db, run).await.status, ExecutionStatus::TimedOut);
+}
+
+#[tokio::test]
 async fn retry_count_and_backoff_survive_restart() {
     let (db, tenant, workflow) = fixture().await;
     let mut engine = WorkflowEngine::new(db.clone());
@@ -631,9 +671,22 @@ async fn scheduler_resumes_overdue_work_and_preserves_a_revoked_author() {
         .unwrap();
     make_due(&db, id).await;
     let (stop, rx) = tokio::sync::watch::channel(false);
-    let scheduler = crate::WorkflowCronScheduler::new(db.clone()).with_extensions(&extensions);
-    scheduler.validate_persistence().await.unwrap();
-    let worker = scheduler.start_with_stop(rx);
+    use rustok_runtime::{HostRuntimeContext, ModuleWorkRegistration, ModuleWorkScheduler};
+    let scheduler = ModuleWorkScheduler::new();
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(Arc::new(extensions))
+        .with_shared_value(rustok_core::events::TransactionalEventBus::new(Arc::new(
+            rustok_core::events::MemoryTransport::new(),
+        )));
+    super::super::WorkflowWorkRegistration
+        .register(&host, &scheduler)
+        .await
+        .unwrap();
+    let worker = tokio::spawn(async move {
+        scheduler
+            .run_until_stopped(rx, std::time::Duration::from_millis(10))
+            .await;
+    });
     tokio::time::timeout(std::time::Duration::from_secs(4), async {
         while execution(&db, id).await.status == ExecutionStatus::Running {
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;

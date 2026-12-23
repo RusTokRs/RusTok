@@ -237,7 +237,7 @@ Checks are published in `checks` with `kind = "worker"`:
   (`mod-comments`), and the notification intake/fanout/candidate workers
   (`mod-notifications`) — critical once their corresponding handles are
   registered; optional before those module runtimes start them;
-- `worker:workflow_cron` — critical if `mod-workflow` is compiled in and cron is enabled.
+- `worker:module_work_scheduler` — supervises registered module work, including Workflow cron when installed and enabled.
 
 Comments audit handoff takes the exact source row lock before evaluating
 lease expiry using the PostgreSQL wall clock. Publication rechecks the lease

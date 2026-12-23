@@ -90,6 +90,17 @@ fn forum_resource_source(
     }
 }
 
+/// Host-admitted presentation only; the Forum continues to own data, selection and auth.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ForumBlockLayout {
+    pub categories: bool,
+    pub topics: bool,
+    pub opening: bool,
+    pub replies: bool,
+    pub outline: bool,
+    pub tags: bool,
+}
+
 #[component]
 pub fn ForumView() -> impl IntoView {
     let auth = use_context::<AuthContext>();
@@ -129,6 +140,16 @@ fn ScopedForumView(
     let selected_category_id = read_route_query_value(&route_context, "category");
     let selected_topic_id = read_route_query_value(&route_context, "topic");
     let full_topic = selected_topic_id.is_some() && selected_category_id.is_none();
+    let mut block_layout = use_context::<ForumBlockLayout>().unwrap_or_default();
+    if full_topic {
+        block_layout.categories = false;
+        block_layout.topics = false;
+    } else {
+        block_layout.opening = false;
+        block_layout.replies = false;
+        block_layout.outline = false;
+        block_layout.tags = false;
+    }
     let locale = route_context.locale.clone();
     let mutation_locale = route_context.locale.clone();
     let badge_label = t(locale.as_deref(), "forum.badge", "forum");
@@ -291,7 +312,11 @@ fn ScopedForumView(
                         {format!("{}: {error}", mutation_error_label)}
                     </div>
                 })}
-                {(!full_topic).then(|| view! { <ForumFeedControls selection read_state_available reset_filters_href /> })}
+                {(!full_topic).then(|| view! {
+                    <div lang=route_context.locale.clone() data-rustok-forum-feed-controls-source=block_layout.topics.then_some("true")>
+                        <ForumFeedControls selection read_state_available reset_filters_href />
+                    </div>
+                })}
                 <Suspense fallback=|| view! {
                     <div class="grid gap-4 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]">
                         <div class="h-80 animate-pulse rounded-[1.5rem] bg-muted"></div>
@@ -320,6 +345,7 @@ fn ScopedForumView(
                                             page_key
                                             reset_filters_href
                                             full_topic
+                                            block_layout
                                             data
                                             selection
                                             on_mark_topic_read
@@ -349,6 +375,7 @@ fn ForumShowcase(
     page_key: ForumResourceKey,
     reset_filters_href: Memo<Option<String>>,
     full_topic: bool,
+    block_layout: ForumBlockLayout,
     data: StorefrontForumData,
     selection: RwSignal<crate::model::ForumTopicSelection>,
     on_post_submitted: Callback<String>,
@@ -550,6 +577,7 @@ fn ForumShowcase(
     let overview_total = categories.total;
     let overview_locale = StoredValue::new(showcase_locale.clone());
     let (view_mode, set_view_mode) = signal(ForumViewMode::Topics);
+    let split_layout = block_layout.categories || block_layout.topics;
 
     // Cursor paging state. The owner returns `nextCursor` with every list page, so the widget can
     // extend the page it already rendered instead of stopping at one page. `ForumShowcase` is
@@ -828,7 +856,7 @@ fn ForumShowcase(
             {tag_filter}
             {search_link}
             // View Mode Switcher
-            <div class:hidden=full_topic class="flex items-center justify-end">
+            <div class:hidden={full_topic || split_layout} class="flex items-center justify-end">
                 <div class="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
                     <button
                         type="button"
@@ -863,7 +891,20 @@ fn ForumShowcase(
                 </div>
             </div>
 
-            {move || match view_mode.get() {
+            {block_layout.categories.then(|| view! {
+                <div lang=overview_locale.get_value() dir="auto" data-rustok-forum-part-source="categories-v1">
+                    <CategoryOverview
+                        items=overview_categories.clone()
+                        total=overview_total
+                        locale=overview_locale.get_value()
+                        tag_id
+                        search
+                        feed_tab
+                        on_select_category=on_select_category
+                    />
+                </div>
+            })}
+            {move || match if split_layout { ForumViewMode::Topics } else { view_mode.get() } {
                 ForumViewMode::Categories => {
                     let overview_categories = overview_categories.clone();
                     view! {
@@ -883,16 +924,21 @@ fn ForumShowcase(
                 }
                 ForumViewMode::Topics => {
                     view! {
-                        <div class=if full_topic { "mx-auto max-w-5xl" } else { "grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]" }>
-                            {(!full_topic).then(|| view! { <ForumCategoryRail
+                        <div data-rustok-forum-feed-grid=(!full_topic).then_some("true")
+                            data-rustok-forum-has-rail=(!block_layout.categories && !full_topic).then_some("true")
+                            class=if full_topic { "mx-auto max-w-5xl" } else if block_layout.categories && block_layout.topics { "grid gap-6" } else if block_layout.categories { "grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]" } else if block_layout.topics { "grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)]" } else { "grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]" }>
+                            {(!full_topic && !block_layout.categories).then(|| view! { <ForumCategoryRail
                                 items=categories.items.clone()
                                 total=categories.total
                                 tag_id
                                 search
                                 feed_tab
                                 selected_category_id=selected_category_id.clone()
+                                hide_grid=split_layout
                                 on_switch_to_overview=Callback::new(move |_| set_view_mode.set(ForumViewMode::Categories))
-                            />
+                            /> })}
+                            {(!full_topic).then(|| view! {
+                            <div class="min-w-0" lang=overview_locale.get_value() dir="auto" data-rustok-forum-part-source=block_layout.topics.then_some("topics-v1")>
                             <ForumTopicFeed
                                 topics=topics_page
                                 selection
@@ -906,9 +952,11 @@ fn ForumShowcase(
                                 paging_busy=topics_busy
                                 paging_error=topics_error
                                 on_load_more=load_more_topics
-                            /> })}
+                            />
+                            </div> })}
                             <ForumThreadPanel
                                 full_topic
+                                block_layout
                                 tag_feed_href=tag_feed_href.clone()
                                 solution_route=solution_route.clone()
                                 topic=selected_topic.clone()
@@ -1036,6 +1084,7 @@ fn ForumCategoryRail(
     search: StoredValue<Option<String>>,
     feed_tab: Option<&'static str>,
     on_switch_to_overview: Callback<()>,
+    #[prop(default = false)] hide_grid: bool,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
@@ -1047,10 +1096,21 @@ fn ForumCategoryRail(
     let module_route_base = route_context.module_route_base(route_segment.as_str());
     let categories_label = t(locale.as_deref(), "forum.categories.label", "Categories");
     let categories_title = t(locale.as_deref(), "forum.categories.title", "Community map");
+    let grid_label = t(locale.as_deref(), "forum.categories.grid", "Grid");
+    let grid_title = t(
+        locale.as_deref(),
+        "forum.categories.openMatrix",
+        "Open category matrix with subcategories",
+    );
+    let category_totals_hint = t(
+        locale.as_deref(),
+        "forum.categories.overviewTotalsHint",
+        "Category totals may include discussions unavailable to you.",
+    );
     let categories_total_label = count_message(
         locale.as_deref(),
-        "forum.categories.total",
-        "{count} sections published from the forum module.",
+        "forum.categories.overviewTotalCount",
+        "All categories: {count}",
         total,
     );
     let no_description_label = t(
@@ -1073,11 +1133,68 @@ fn ForumCategoryRail(
         "forum.categories.allTopicsHint",
         "View discussions across all categories",
     );
+    let mobile_open = RwSignal::new(false);
+    let selected_category = selected_category_id
+        .as_ref()
+        .and_then(|id| items.iter().find(|item| &item.id == id));
+    let current_label = selected_category
+        .map(|item| item.name.clone())
+        .unwrap_or_else(|| {
+            if all_topics_active {
+                all_topics_label.clone()
+            } else {
+                categories_label.clone()
+            }
+        });
+    let current_lang = selected_category
+        .map(|item| forum_storefront_content_lang(item.effective_locale.as_str()))
+        .unwrap_or_else(|| ui_content_lang.clone());
+    let mobile_categories_label = categories_label.clone();
+    let category_list_ref = NodeRef::<leptos::html::Div>::new();
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        use leptos::ev;
+        use leptos::leptos_dom::helpers::{request_animation_frame, window_event_listener};
+        use leptos::wasm_bindgen::JsCast;
+        use rustok_ui_leptos::toc::reveal_scrollport_item;
+
+        let (viewport_revision, set_viewport_revision) = signal(0_u32);
+        let resize = window_event_listener(ev::resize, move |_| {
+            let _ = set_viewport_revision.try_update(|value| *value = value.wrapping_add(1));
+        });
+        on_cleanup(move || resize.remove());
+        Effect::new(move |_| {
+            let _ = viewport_revision.get();
+            let _ = mobile_open.get();
+            if category_list_ref.get().is_none() {
+                return;
+            }
+            request_animation_frame(move || {
+                let Some(list) = category_list_ref.try_get_untracked().flatten() else {
+                    return;
+                };
+                reveal_scrollport_item(
+                    list.unchecked_ref::<web_sys::Element>(),
+                    r#":scope > a[aria-current="page"]"#,
+                );
+            });
+        });
+    }
 
     view! {
         <aside class="space-y-4 rounded-[1.75rem] border border-border bg-card p-5 shadow-sm xl:sticky xl:top-6 xl:self-start">
-            <div class="flex items-start justify-between gap-2">
-                <div>
+            <div class="flex min-w-0 items-center justify-between gap-2 xl:items-start">
+                <button type="button" aria-expanded=move || mobile_open.get().to_string()
+                    on:click=move |_| mobile_open.update(|open| *open = !*open)
+                    class="flex min-w-0 flex-1 items-center justify-between gap-2 text-start xl:hidden">
+                    <span class="min-w-0">
+                        <span class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{mobile_categories_label}</span>
+                        <bdi lang=current_lang dir="auto" class="block text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{current_label}</bdi>
+                    </span>
+                    <span aria-hidden="true" class="shrink-0 text-lg leading-none text-muted-foreground">{move || if mobile_open.get() { "−" } else { "+" }}</span>
+                </button>
+                <div class="hidden min-w-0 xl:block">
                     <p class="text-xs font-semibold uppercase tracking-[0.22em] text-muted-foreground">
                         {categories_label}
                     </p>
@@ -1085,21 +1202,28 @@ fn ForumCategoryRail(
                     <p class="mt-2 text-sm leading-6 text-muted-foreground">
                         {categories_total_label}
                     </p>
+                    <p class="mt-1 text-xs text-muted-foreground">{category_totals_hint.clone()}</p>
                 </div>
                 <button
                     type="button"
-                    title="Open category matrix with subcategories"
+                    title=grid_title
+                    class:hidden=hide_grid
                     class="shrink-0 rounded-full border border-border bg-background p-2 text-xs font-medium text-muted-foreground transition hover:border-primary hover:text-foreground"
                     on:click=move |_| on_switch_to_overview.run(())
                 >
-                    "Grid ⊞"
+                    {grid_label} " " <span aria-hidden="true">"⊞"</span>
                 </button>
             </div>
 
-            <div class="space-y-2">
+            <div node_ref=category_list_ref class=move || if mobile_open.get() {
+                "max-h-[50vh] space-y-2 overflow-y-auto pe-1 xl:max-h-[65vh]"
+            } else {
+                "hidden max-h-[50vh] space-y-2 overflow-y-auto pe-1 xl:block xl:max-h-[65vh]"
+            }>
                 <a
                     href=all_topics_href
                     aria-current=all_topics_active.then_some("page")
+                    on:click=move |_| mobile_open.set(false)
                     class=format!("relative block overflow-hidden rounded-[1.35rem] border p-4 transition {}", forum_storefront_category_card_class(all_topics_active))
                 >
                     <span class=if all_topics_active { "absolute inset-y-0 start-0 w-1.5 bg-primary" } else { "absolute inset-y-0 start-0 w-1.5 bg-transparent" }></span>
@@ -1134,6 +1258,13 @@ fn ForumCategoryRail(
                         feed_tab,
                         &labels,
                     ));
+                    let topic_count_label = count_message(
+                        locale.as_deref(),
+                        "forum.categories.overviewTopicCount",
+                        "Topics: {count}",
+                        i64::from(card.topic_count),
+                    );
+                    let topic_count_hint = category_totals_hint.clone();
                     view! {
                         <a
                             class=format!(
@@ -1143,18 +1274,19 @@ fn ForumCategoryRail(
                             )
                             href=card.href
                             aria-current=card.is_active.then_some("page")
+                            on:click=move |_| mobile_open.set(false)
                         >
                             <span class=format!("absolute inset-y-0 start-0 w-1.5 {}", card.accent_class)></span>
                             <div class="ps-3">
-                                <div class="flex items-start justify-between gap-3">
-                                    <div class="min-w-0 flex-1">
+                                <div class="flex flex-wrap items-start justify-between gap-2">
+                                    <div class="min-w-0 flex-1 basis-24">
                                         <h4
                                             data-forum-target-localized=""
                                             lang=content_lang
                                             dir="auto"
                                             class="flex items-center gap-1.5 text-sm font-semibold text-foreground"
                                         >
-                                            {is_subcategory.then(|| view! { <span class="text-xs text-muted-foreground">"↳"</span> })}
+                                            {is_subcategory.then(|| view! { <span aria-hidden="true" class="text-xs text-muted-foreground">"↳"</span> })}
                                             <ForumCategoryImage url=item.image_url.clone()
                                                 fallback=item.icon.clone().unwrap_or_else(|| item.name.chars().take(1).collect::<String>().to_uppercase())
                                                 class="h-6 w-6 rounded-md bg-primary/10 text-xs text-primary".to_string() />
@@ -1166,8 +1298,8 @@ fn ForumCategoryRail(
                                             class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
                                         >{card.slug_badge}</p>
                                     </div>
-                                    <span class="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                                        {card.topic_count}
+                                    <span title=topic_count_hint class="max-w-full rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground [overflow-wrap:anywhere]">
+                                        {topic_count_label}
                                     </span>
                                 </div>
                                 <p
@@ -1190,6 +1322,7 @@ fn ForumCategoryRail(
 #[component]
 fn ForumThreadPanel(
     full_topic: bool,
+    block_layout: ForumBlockLayout,
     tag_feed_href: String,
     solution_route: Option<(uuid::Uuid, String)>,
     topic: Option<ForumTopicDetail>,
@@ -1400,7 +1533,9 @@ fn ForumThreadPanel(
         "More replies remain. Use Jump to end again to keep going.",
     );
     let posts_root = NodeRef::<leptos::html::Aside>::new();
-    let current_post = thread_reading_position(posts_root, replies);
+    let opening_root = NodeRef::<leptos::html::Div>::new();
+    let replies_root = NodeRef::<leptos::html::Div>::new();
+    let current_post = thread_reading_position(posts_root, opening_root, replies_root, replies);
     // Keep the disclosure stable when the reactive reply-page outline is rebuilt.
     let outline_open = RwSignal::new(false);
     let active_outline_id = Memo::new(move |_| {
@@ -1416,53 +1551,10 @@ fn ForumThreadPanel(
         })
     });
 
-    view! {
-        <div class=if full_topic { "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "grid min-w-0 content-start gap-3 xl:self-start" }>
-        {move || {
-            let page = replies.get();
-            let loaded = u64::try_from(page.items.len()).unwrap_or(u64::MAX).saturating_add(1);
-            let has_more = page.has_more();
-            let total = if has_more {
-                replies_total.saturating_add(1).max(loaded.saturating_add(1))
-            } else {
-                loaded
-            };
-            let mut items = vec![TocItem::new("forum-thread-top", outline_title.clone(), 2)];
-            if !page.items.is_empty() {
-                items.push(TocItem::new(FORUM_THREAD_REPLIES_ANCHOR, outline_replies.clone(), 2));
-                items.extend(page.items.iter().enumerate().map(|(index, reply)| {
-                    let number = index + 2;
-                    let accepted = solution_override.with(|current| match current {
-                        Some(solution) => solution.as_deref() == Some(reply.id.as_str()),
-                        None => reply.is_solution,
-                    });
-                    let label = if accepted {
-                        format!("#{number} · {outline_accepted_answer}")
-                    } else {
-                        format!("#{number}")
-                    };
-                    TocItem::new(thread_reply_anchor(&reply.id), label, 3)
-                }));
-            }
-            view! {
-                <div class:hidden=move || !full_topic && total <= 1 && numbered_jump.get().is_none()
-                    class=if full_topic {
-                    "row-start-1 min-w-0 self-start space-y-3 lg:sticky lg:top-20 lg:col-start-2"
-                } else {
-                    "min-w-0 self-start"
-                }>
-                    {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) mobile_open=outline_open title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
-                    <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump compact=true
-                        on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
-                        on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />
-                </div>
-            }
-        }}
-            <aside node_ref=posts_root class=if full_topic {
-                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6 lg:col-start-1 lg:row-start-1"
-            } else {
-                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 overflow-hidden"
-            }>
+    let locale_for_parts = locale.clone();
+    let outline_locale = locale.clone();
+    let opening_view = view! {
+        <>
                 <div class="scroll-mt-24 space-y-3" id="forum-thread-top" node_ref=thread_start data-thread-post-number="1" tabindex="-1">
                 <div class="flex flex-wrap items-center gap-2">
                     <span class=forum_storefront_status_badge_class(status_class)>
@@ -1568,7 +1660,8 @@ fn ForumThreadPanel(
                 view! { <span class="hidden"></span> }.into_any()
             } else {
                 view! {
-                    <div class="flex flex-wrap gap-2">
+                    <div class="flex flex-wrap gap-2" lang=content_lang.clone()
+                        data-rustok-forum-part-source=block_layout.tags.then_some("tags-v1")>
                         {topic.tag_terms.into_iter().map(|tag| view! {
                             <a
                                 href=forum_storefront_tag_href(&tag_feed_href, Some(tag.id))
@@ -1598,6 +1691,10 @@ fn ForumThreadPanel(
                     </a>
                 })
             }}
+        </>
+    };
+    let replies_view = view! {
+        <>
             {move || solution_issue.get().map(|changed| {
                 let label = if changed { solution_changed_label.clone() } else { solution_failed_label.clone() };
                 let topic_id = reload_topic_id.clone();
@@ -1754,6 +1851,71 @@ fn ForumThreadPanel(
                     </a>
                 })}
             </div>
+        </>
+    };
+
+    view! {
+        <div class=if full_topic && (block_layout.outline || (block_layout.opening && block_layout.replies)) { "grid min-w-0 gap-4" } else if full_topic { "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "grid min-w-0 content-start gap-3 xl:self-start" }>
+        {move || {
+            let page = replies.get();
+            let loaded = u64::try_from(page.items.len()).unwrap_or(u64::MAX).saturating_add(1);
+            let has_more = page.has_more();
+            let total = if has_more {
+                replies_total.saturating_add(1).max(loaded.saturating_add(1))
+            } else {
+                loaded
+            };
+            let mut items = vec![TocItem::new("forum-thread-top", outline_title.clone(), 2)];
+            if !page.items.is_empty() {
+                items.push(TocItem::new(FORUM_THREAD_REPLIES_ANCHOR, outline_replies.clone(), 2));
+                items.extend(page.items.iter().enumerate().map(|(index, reply)| {
+                    let number = index + 2;
+                    let accepted = solution_override.with(|current| match current {
+                        Some(solution) => solution.as_deref() == Some(reply.id.as_str()),
+                        None => reply.is_solution,
+                    });
+                    let label = if accepted {
+                        format!("#{number} · {outline_accepted_answer}")
+                    } else {
+                        format!("#{number}")
+                    };
+                    TocItem::new(thread_reply_anchor(&reply.id), label, 3)
+                }));
+            }
+            view! {
+                <div class:hidden=move || !full_topic && total <= 1 && numbered_jump.get().is_none()
+                    lang=outline_locale.clone() data-rustok-forum-part-source=block_layout.outline.then_some("outline-v1")
+                    class=if block_layout.outline || (block_layout.opening && block_layout.replies) {
+                        "min-w-0 self-start space-y-3"
+                    } else if full_topic {
+                    "row-start-1 min-w-0 self-start space-y-3 lg:sticky lg:top-20 lg:col-start-2"
+                } else {
+                    "min-w-0 self-start"
+                }>
+                    {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) mobile_open=outline_open title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
+                    <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump compact=true
+                        on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
+                        on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />
+                </div>
+            }
+        }}
+            <aside node_ref=posts_root data-rustok-forum-thread-root="true" class=if full_topic {
+                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6 lg:col-start-1 lg:row-start-1"
+            } else {
+                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 overflow-hidden"
+            }>
+                {if block_layout.opening {
+                    view! { <div node_ref=opening_root class="space-y-4" lang=locale_for_parts.clone() dir="auto"
+                        data-rustok-forum-part-source="opening-v1">{opening_view}</div> }.into_any()
+                } else {
+                    opening_view.into_any()
+                }}
+                {if block_layout.replies {
+                    view! { <div node_ref=replies_root class="space-y-4" lang=locale_for_parts.clone()
+                        data-rustok-forum-part-source="replies-v1">{replies_view}</div> }.into_any()
+                } else {
+                    replies_view.into_any()
+                }}
         </aside>
     </div>
     }.into_any()

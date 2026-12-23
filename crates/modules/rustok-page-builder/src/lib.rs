@@ -7,6 +7,7 @@
 
 pub mod adapters;
 pub mod blog_editorial_slot;
+pub mod forum_workspace_slot;
 pub mod browser_host;
 #[cfg(feature = "server")]
 pub mod composition;

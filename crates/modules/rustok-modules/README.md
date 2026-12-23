@@ -479,7 +479,18 @@ See the [local documentation](./docs/README.md).
 Deployment reconciliation and migration checkpoints now share the platform slug
 ordering: reconciliation fences all target slugs before readiness state, uses
 read-only identity locks compatible with PostgreSQL FK KEY SHARE, and rechecks
-all target identities before convergence. This is source-only remediation;
+all target identities before convergence. Forward assignment work precedes
+monitoring claims on the same node; lease issuance, heartbeat and report
+settlement verify exact persisted state, authority and original deadlines.
+Dynamic claim/replay and heartbeat receipts expose a final database issue
+sample and a bounded remaining window for conservative node-local deadlines.
+Authorized replacement of a provably stale in-flight desired set now
+fences old/new slugs, atomically settles the old failure and records fresh
+desired work, preserves the observed predecessor and old claim history, and
+allocates monotonically from retained reconciliation history. Stock healthy/
+active monitoring now refreshes exact readiness without promoting a phase,
+rotates claims and records unavailable checks after a bounded retry. Physical
+worker drain and external-effect fencing remain implementation gaps. The initial lock-order remediation is source-only;
 registry platform trigger entry is fenced by migration 000098. Migration 000099
 also rejects contended late release/request and publication/yank/unyank receipt
 FK parent acquisition (PostgreSQL 55P03). Retry from a new transaction; broader

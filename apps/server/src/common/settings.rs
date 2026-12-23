@@ -534,6 +534,10 @@ pub struct RuntimeSettings {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RuntimeBackgroundWorkerSettings {
+    /// Generic opt-outs for module-owned workers by registered slug.
+    #[serde(default)]
+    pub disabled_module_workers: Vec<String>,
+    /// Compatibility with deployment files created before module-work registration.
     #[serde(default = "default_true")]
     pub workflow_cron_enabled: bool,
     #[serde(default = "default_true")]
@@ -816,9 +820,21 @@ impl Default for RuntimeSettings {
     }
 }
 
+impl RuntimeBackgroundWorkerSettings {
+    pub fn disabled_module_worker_slugs(&self) -> Vec<String> {
+        let mut disabled = self.disabled_module_workers.clone();
+        // Keep old installations that explicitly disabled Workflow cron safe.
+        if !self.workflow_cron_enabled {
+            disabled.push("workflow_cron".into());
+        }
+        disabled
+    }
+}
+
 impl Default for RuntimeBackgroundWorkerSettings {
     fn default() -> Self {
         Self {
+            disabled_module_workers: Vec::new(),
             workflow_cron_enabled: true,
             seo_bulk_enabled: true,
             seo_sitemap_enabled: true,
@@ -1771,6 +1787,30 @@ mod tests {
     };
     use std::sync::{Mutex, OnceLock};
     use uuid::Uuid;
+
+    #[test]
+    fn module_worker_configs_preserve_legacy_cron_opt_out() {
+        let legacy: super::RuntimeBackgroundWorkerSettings = serde_json::from_value(
+            serde_json::json!({"workflow_cron_enabled":false,"disabled_module_workers":["third_party"]})
+        ).unwrap();
+        assert_eq!(
+            legacy.disabled_module_worker_slugs(),
+            vec!["third_party", "workflow_cron"]
+        );
+        let generic: super::RuntimeBackgroundWorkerSettings = serde_json::from_value(
+            serde_json::json!({"disabled_module_workers":["workflow_cron"]}),
+        )
+        .unwrap();
+        assert_eq!(
+            generic.disabled_module_worker_slugs(),
+            vec!["workflow_cron"]
+        );
+        assert!(
+            super::RuntimeBackgroundWorkerSettings::default()
+                .disabled_module_worker_slugs()
+                .is_empty()
+        );
+    }
 
     const EVENT_DELIVERY_PROFILE_ENV: &str = "RUSTOK_EVENT_DELIVERY_PROFILE";
     const EVENT_TRANSPORT_ENV: &str = EVENT_DELIVERY_PROFILE_ENV;

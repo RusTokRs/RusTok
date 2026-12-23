@@ -111,7 +111,8 @@ test('category cards keep their image, long labels and counters within narrow la
   const section = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
   const rustSection = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
   assert.match(rail, /min-w-0 \[overflow-wrap:anywhere\][^>]*>\{category.name\}/);
-  assert.match(rail, /shrink-0 rounded-full border border-border px-2/);
+  assert.match(rail, /max-w-full rounded-full border border-border px-2[^"]*\[overflow-wrap:anywhere\]/);
+  assert.match(rail, /\{topicCountLabel\}/);
   assert.match(section, /min-w-0 \[overflow-wrap:anywhere\][^>]*>\{child.name\}/);
   assert.match(rustSection, /min-w-0 \[overflow-wrap:anywhere\][^>]*>\{card.name\}/);
   assert.match(rustSection, /min-w-0 \[overflow-wrap:anywhere\][^>]*>\{category.name\}/);

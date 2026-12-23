@@ -7,16 +7,16 @@ import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-s
 import { listWorkflows, listWorkflowTemplates } from '../api/workflows';
 import { TemplateGallery } from '../components/template-gallery';
 
-export default function AutomationPage() {
+export default function AutomationPage({ templatesOnly = false }: { templatesOnly?: boolean }) {
   const t = useTranslations('automation');
   const { graphqlScope: opts, scope } = useDashboardSessionScope();
   const load = useCallback(async () => {
     if (!opts) throw new Error('Sign in to view scenarios.');
     return Promise.allSettled([
-      listWorkflows(opts),
+      templatesOnly ? Promise.resolve([]) : listWorkflows(opts),
       listWorkflowTemplates(opts)
     ] as const);
-  }, [opts]);
+  }, [opts, templatesOnly]);
   const { result } = useAdminQuery(load);
   if (result.status === 'loading') return <p role='status'>Loading…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
@@ -24,7 +24,7 @@ export default function AutomationPage() {
   const [scenarios, templates] = result.data;
   return (
     <div className='space-y-6' key={scope.key}>
-      {scenarios.status === 'rejected' ? (
+      {!templatesOnly && (scenarios.status === 'rejected' ? (
         <p role='alert'>Could not load scenarios.</p>
       ) : (
         <ul className='divide-border divide-y'>
@@ -41,7 +41,7 @@ export default function AutomationPage() {
             </li>
           ))}
         </ul>
-      )}
+      ))}
       {templates.status === 'rejected' ? (
         <p role='alert'>Could not load templates.</p>
       ) : (

@@ -17,7 +17,7 @@ pub async fn request(
             json!({}),
         ),
         Request::Detail(id) => (
-            "query Scenario($id:UUID!) { workflow(id:$id) {id name status description triggerConfig webhookSlug steps {id position stepType config onError}} workflowVersions(workflowId:$id){version createdAt} }",
+            "query Scenario($id:UUID!) { workflow(id:$id) {id name status description triggerConfig webhookSlug steps {id position stepType config onError timeoutMs}} workflowVersions(workflowId:$id){version createdAt} }",
             json!({"id":id}),
         ),
         Request::Instantiate { template_id, name } => (
@@ -35,6 +35,10 @@ pub async fn request(
         Request::Append(id, input) => (
             "mutation AppendStep($id:UUID!,$input:GqlCreateStepInput!){step:addWorkflowStep(workflowId:$id,input:$input)}",
             json!({"id":id,"input":input}),
+        ),
+        Request::EditStep(id, step, input) => (
+            "mutation EditStep($id:UUID!,$step:UUID!,$input:GqlUpdateStepInput!){accepted:updateWorkflowStep(workflowId:$id,stepId:$step,input:$input)}",
+            json!({"id":id,"step":step,"input":input}),
         ),
         Request::Remove(id, step) => (
             "mutation RemoveStep($id:UUID!,$step:UUID!){accepted:deleteWorkflowStep(workflowId:$id,stepId:$step)}",

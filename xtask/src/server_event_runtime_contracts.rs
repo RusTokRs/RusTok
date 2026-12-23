@@ -73,9 +73,11 @@ pub(crate) fn validate_server_event_runtime_contract(manifest_path: &Path) -> Re
             app_runtime_path.display()
         );
     }
-    if !app_runtime.contains("WorkflowCronScheduler") {
+    if app_runtime.contains("WorkflowCronScheduler")
+        || !app_runtime.contains("ModuleWorkScheduler::new()")
+    {
         anyhow::bail!(
-            "Server event runtime contract drift: {} must keep WorkflowCronScheduler as separate background runtime",
+            "Server event runtime contract drift: {} must use generic ModuleWorkScheduler, never a Workflow-owned scheduler loop",
             app_runtime_path.display()
         );
     }

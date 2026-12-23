@@ -3,7 +3,12 @@
 `rustok-artifact-node-transport` supplies independently composed
 mTLS gRPC services for the owner reconciliation port. `ArtifactNodeService`
 is the node-agent framing and carries a protocol revision plus JSON-encoded
-Rust-owned assignment, heartbeat receipt, and report contracts.
+Rust-owned assignment, heartbeat receipt, and report contracts. Dynamic
+agent protocol revision 2 requires `lease_issued_at` and `lease_expires_at`
+in each claim/replay and heartbeat receipt. A new agent rejects revision 1
+responses and an updated controller rejects revision 1 requests before
+owner work. Drain old dynamic agents before coordinated controller/agent
+upgrade; neither the native nor operator revision changes.
 
 Every RPC extracts PeerCertificateFingerprint from the verified mTLS leaf
 certificate. ModuleArtifactNodeAgentAuthenticator maps that fingerprint to one
@@ -20,12 +25,12 @@ and drain old claims before enabling the generation CAS composition. The
 owner validates the same persisted locator on replay, heartbeat and report.
 
 `NativeDistributionAgentService` uses the same bounded envelopes with a
-separate protocol revision (2), allowlist and native rollout DTOs. The
+separate protocol revision (3), allowlist and native rollout DTOs. The
 certificate's node UUID must match the topology node ID. The RPC derives the
 owner lease key from that UUID, the configured agent label and scope; a native report
 must echo the exact node and `assignment.claimed_by_agent` from its work item.
 Renewals use the derived principal and never accept a caller-selected agent
-ID. Revision 2 sends the owner database clock sampled after renewal and the
+ID. Since revision 2, native replies include the owner database clock sampled after renewal and the
 committed expiry, so an agent can budget local work without trusting its host
 wall clock. Upgrade the controller and native agents together; revision 1
 cannot provide this lease bound.
@@ -52,7 +57,9 @@ to a request-scoped resolver. The transport copies the snapshot's canonical
 topology digest into the owner command, so it is included in the idempotency
 identity and must equal the resolver output. The owner then reloads the full
 admitted installation identity under transaction before it creates any
-assignment.
+assignment. The certificate-bound authorizer is evaluated against the owner
+transaction again before settlement; the topology resolver still runs outside
+owner locks. This internal owner-port change does not change the wire DTOs.
 
 Claim, report and operator requests use `WorkerAdmission`. Lease heartbeats
 use the listener deadline and per-connection limit without waiting for that

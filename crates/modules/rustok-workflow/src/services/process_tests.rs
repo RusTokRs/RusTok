@@ -307,3 +307,53 @@ async fn provider_withdrawal_disallows_forward_and_reverse_effects_on_resume() {
     assert_eq!(run.status, ExecutionStatus::ReconciliationRequired);
     assert_eq!(log.0.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn native_signal_does_not_advance_while_workflow_is_disabled() {
+    let (db, registry, auth, log) = fixture().await;
+    let engine = WorkflowEngine::new(db.clone()).with_activities(registry.clone());
+    let id = engine
+        .start_process::<AwaitApproval<2>>(&auth, Uuid::new_v4(), 1)
+        .await
+        .unwrap();
+    let wait = engine
+        .pending_wait(auth.tenant_id, id)
+        .await
+        .unwrap()
+        .unwrap();
+    let step_id = serde_json::from_value(wait["step_id"].clone()).unwrap();
+    db.execute_unprepared("UPDATE tenant_modules SET enabled=0 WHERE module_slug='workflow'")
+        .await
+        .unwrap();
+    assert!(
+        !engine
+            .signal(auth.tenant_id, id, step_id, "approved", json!(true))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        engine
+            .pending_wait(auth.tenant_id, id)
+            .await
+            .unwrap()
+            .unwrap(),
+        wait
+    );
+    assert_eq!(log.0.lock().unwrap().len(), 1);
+    db.execute_unprepared("UPDATE tenant_modules SET enabled=1 WHERE module_slug='workflow'")
+        .await
+        .unwrap();
+    let restarted = WorkflowEngine::new(db.clone()).with_activities(registry);
+    assert!(
+        restarted
+            .signal(auth.tenant_id, id, step_id, "approved", json!(true))
+            .await
+            .unwrap()
+    );
+    let run = WorkflowService::new(db)
+        .get_execution(auth.tenant_id, id)
+        .await
+        .unwrap();
+    assert_eq!(run.status, ExecutionStatus::Completed);
+    assert_eq!(log.0.lock().unwrap().len(), 2);
+}

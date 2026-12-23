@@ -143,12 +143,14 @@ pub async fn list(
     tenant: TenantContext,
     auth: AuthContext,
 ) -> HttpResult<Json<Vec<WorkflowSummary>>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_workflow_permission(
         &auth,
         &[Permission::WORKFLOWS_LIST],
         "Permission denied: workflows:list required",
     )?;
 
+    runtime.require_workflow(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     let workflows = service
         .list(tenant.id)
@@ -163,12 +165,14 @@ pub async fn get(
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<Json<WorkflowResponse>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_workflow_permission(
         &auth,
         &[Permission::WORKFLOWS_READ],
         "Permission denied: workflows:read required",
     )?;
 
+    runtime.require_workflow(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     let workflow = service
         .get(tenant.id, id)
@@ -183,6 +187,7 @@ pub async fn create(
     auth: AuthContext,
     Json(input): Json<CreateWorkflowInput>,
 ) -> HttpResult<Json<serde_json::Value>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_workflow_permission(
         &auth,
         &[Permission::WORKFLOWS_CREATE],
@@ -205,6 +210,7 @@ pub async fn update(
     Path(id): Path<Uuid>,
     Json(input): Json<UpdateWorkflowInput>,
 ) -> HttpResult<Json<serde_json::Value>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_workflow_permission(
         &auth,
         &[Permission::WORKFLOWS_UPDATE],
@@ -212,7 +218,7 @@ pub async fn update(
     )?;
 
     runtime.require_author(tenant.id).await?;
-    let service = WorkflowService::new(runtime.db_clone());
+    let service = runtime.execution_service();
     service
         .update(tenant.id, id, auth.human_user_id(), input)
         .await
@@ -226,6 +232,7 @@ pub async fn delete_workflow(
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<Json<serde_json::Value>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_workflow_permission(
         &auth,
         &[Permission::WORKFLOWS_DELETE],
@@ -247,6 +254,7 @@ pub async fn activate(
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<Json<serde_json::Value>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_workflow_permission(
         &auth,
         &[Permission::WORKFLOWS_UPDATE],
@@ -254,7 +262,7 @@ pub async fn activate(
     )?;
 
     runtime.require_author(tenant.id).await?;
-    let service = WorkflowService::new(runtime.db_clone());
+    let service = runtime.execution_service();
     service
         .update(
             tenant.id,
@@ -276,6 +284,7 @@ pub async fn pause(
     auth: AuthContext,
     Path(id): Path<Uuid>,
 ) -> HttpResult<Json<serde_json::Value>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_workflow_permission(
         &auth,
         &[Permission::WORKFLOWS_UPDATE],
@@ -283,7 +292,7 @@ pub async fn pause(
     )?;
 
     runtime.require_author(tenant.id).await?;
-    let service = WorkflowService::new(runtime.db_clone());
+    let service = runtime.execution_service();
     service
         .update(
             tenant.id,
@@ -314,6 +323,7 @@ pub async fn trigger_manual(
     Path(id): Path<Uuid>,
     Json(input): Json<TriggerManualInput>,
 ) -> HttpResult<Json<serde_json::Value>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_workflow_permission(
         &auth,
         &[Permission::WORKFLOWS_EXECUTE],

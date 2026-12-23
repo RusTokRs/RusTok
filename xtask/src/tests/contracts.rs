@@ -2032,7 +2032,7 @@ fn validate_server_event_runtime_contract_accepts_module_owned_dispatcher_path()
     std::fs::create_dir_all(&services_dir).expect("temporary services dir should exist");
     std::fs::write(
             services_dir.join("app_runtime.rs"),
-            "use crate::services::module_event_dispatcher::spawn_module_event_dispatcher;\nfn bootstrap() { spawn_module_event_dispatcher(); }\nfn workflow() { let _ = WorkflowCronScheduler::new(todo!()); }",
+            "use crate::services::module_event_dispatcher::spawn_module_event_dispatcher;\nfn bootstrap() { spawn_module_event_dispatcher(); }\nfn module_work() { let _ = ModuleWorkScheduler::new(); }",
         )
         .expect("temporary app_runtime.rs should be writable");
     std::fs::write(

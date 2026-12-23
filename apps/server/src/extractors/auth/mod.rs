@@ -20,7 +20,7 @@ use axum_extra::{
 };
 use rustok_api::{
     AuthPrincipalKind, Permission,
-    context::{restrict_permissions_to_scopes, scope_matches},
+    context::{oauth_scope_list_is_bounded, restrict_permissions_to_scopes, scope_matches},
 };
 use rustok_core::{SecurityActorKind, UserRole};
 use sea_orm::{
@@ -292,9 +292,11 @@ pub(crate) fn validate_oauth_token_scopes(
             "Stored OAuth app scopes are invalid",
         )
     })?;
-    if token_scopes
-        .iter()
-        .all(|scope| scope_matches(&allowed_scopes, scope))
+    if oauth_scope_list_is_bounded(&allowed_scopes)
+        && oauth_scope_list_is_bounded(token_scopes)
+        && token_scopes
+            .iter()
+            .all(|scope| scope_matches(&allowed_scopes, scope))
     {
         return Ok(());
     }
@@ -345,9 +347,11 @@ pub(crate) async fn validate_active_user_consent(
             "Stored OAuth consent scopes are invalid",
         )
     })?;
-    if token_scopes
-        .iter()
-        .all(|scope| scope_matches(&consent_scopes, scope))
+    if oauth_scope_list_is_bounded(&consent_scopes)
+        && oauth_scope_list_is_bounded(token_scopes)
+        && token_scopes
+            .iter()
+            .all(|scope| scope_matches(&consent_scopes, scope))
     {
         return Ok(());
     }

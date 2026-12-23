@@ -701,10 +701,7 @@ async fn reclaim_stale_mailbox_reservation(
 }
 
 fn is_canonical_email_change_token(token: &str) -> bool {
-    token.len() == 64
-        && token
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    rustok_auth::is_canonical_opaque_credential(token)
 }
 
 // The setting rejects policy-filtered reads/writes; it never bypasses RLS.

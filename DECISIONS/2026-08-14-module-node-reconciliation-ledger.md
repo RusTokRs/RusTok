@@ -33,6 +33,19 @@ asked to act. Node agents can claim only their own assignment under a bounded
 lease and receive no other-node observations, database access, capability
 grants, secret handles, or mutable release selection.
 
+Every dynamic claim (including replay) and heartbeat carries the database
+clock sampled after the final locked settlement and the persisted expiry.
+The agent must derive a conservative monotonic deadline from that bounded
+remaining window minus the full RPC round trip, not its wall clock. It may
+not begin preparation, a new monitoring check, or an observation report
+after local expiry or heartbeat loss. A renewal received after the old local
+deadline cannot revive local work; replaying the same absolute expiry cannot
+extend it. Already-dispatched work/report resolution is distinct from
+permission to initiate new work. This is not proof of physical cancellation.
+Dynamic agent protocol revision 2 is required; stop/drain revision 1 agents
+and upgrade controller and agents together. Native and operator protocols
+remain independent.
+
 The ledger persists desired and observed heads, revisioned assignment reports,
 idempotency receipts, and failure evidence in the same transaction as its
 outbox events. Baseline reports use the shared `pending`, `prepared`,
@@ -40,6 +53,17 @@ outbox events. Baseline reports use the shared `pending`, `prepared`,
 aggregate activation and observed-head convergence after every required
 assignment is healthy or active; stale, divergent, and expired-lease reports
 fail closed.
+
+Owner-authorized monitoring is also an observation of that exact assignment.
+A leased `healthy` report on an already healthy or active assignment refreshes
+the evidence and observation revision without changing its phase, granting
+Active authority or changing an aggregate head. A failed monitor observation
+uses the existing failure/degradation transition. The stock agent checks
+forward work first, then rotates observations by oldest report with bounded
+polling. An unavailable monitor check is retried once; if health still cannot
+be established it records an unavailable observation, not an invented healthy
+receipt. This is a readiness decision, not evidence that an external process
+has physically stopped. Exact captured observation fences remain in force.
 
 Native distribution rollout remains a distinct aggregate because its immutable
 role bundle, direct predecessor, and release-head transition are different

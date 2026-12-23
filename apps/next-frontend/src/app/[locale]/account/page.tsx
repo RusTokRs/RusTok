@@ -9,7 +9,6 @@
  */
 
 import type { Metadata } from 'next';
-import { cookies } from 'next/headers';
 import Link from '@/shared/locale/shopper-navigation';
 import { getTranslations, setRequestLocale } from '@rustok/next-fluent/server';
 import { storefrontGraphql } from '@/shared/lib/graphql.server';
@@ -23,7 +22,7 @@ import {
 } from '@rustok/profiles-frontend';
 import { saveAccountProfileAvatar, uploadAccountProfileAvatar } from './profile-avatar-action';
 import { saveAccountProfileLocale } from './profile-locale-action';
-import { ADMIN_TOKEN_KEY, ADMIN_USER_KEY, type AuthUser } from '@/shared/lib/auth';
+import { readStorefrontAccessToken } from '@/shared/lib/auth.server';
 import {
   Package,
   User,
@@ -69,18 +68,16 @@ export default async function AccountPage({ params }: AccountPageProps) {
   const isRu = locale.toLowerCase().startsWith('ru');
   const tenantSlug = getStorefrontTenantSlug();
 
-  const cookieStore = await cookies();
-  const token = cookieStore.get(ADMIN_TOKEN_KEY)?.value ?? null;
-  const userCookie = cookieStore.get(ADMIN_USER_KEY)?.value;
-
-  let user: AuthUser | null = null;
-  if (userCookie) {
-    try {
-      user = JSON.parse(decodeURIComponent(userCookie)) as AuthUser;
-    } catch {
-      user = null;
-    }
-  }
+  const token = await readStorefrontAccessToken(tenantSlug);
+  // The legacy user-cookie projection is not authoritative and can outlive
+  // the session. Only the Auth owner's verified current user powers the banner.
+  const user = token && tenantSlug
+    ? await storefrontGraphql<{ me: { name: string | null; email: string } | null }>({
+        query: 'query StorefrontAccountIdentity { me { name email } }',
+        token, tenant: tenantSlug
+      }).then((response) => response.errors?.length ? null : response.data?.me ?? null)
+        .catch(() => null)
+    : null;
 
   const [ordersData, profileSettings, avatarSettings, profileText] = await Promise.all([
     token ? fetchStorefrontOrders(storefrontGraphql, { perPage: 3 }, tenantSlug, token) : null,
@@ -123,13 +120,17 @@ export default async function AccountPage({ params }: AccountPageProps) {
                 </h1>
                 <p className='text-sm text-muted-foreground'>
                   {user?.email ??
-                    (token
+                    (user
                       ? isRu
                         ? 'Авторизованный покупатель'
                         : 'Authenticated Shopper'
-                      : isRu
-                      ? 'Гостевая сессия'
-                      : 'Guest Session')}
+                      : token
+                        ? isRu
+                          ? 'Сессия не подтверждена'
+                          : 'Session unconfirmed'
+                        : isRu
+                          ? 'Гостевая сессия'
+                          : 'Guest Session')}
                 </p>
               </div>
             </div>

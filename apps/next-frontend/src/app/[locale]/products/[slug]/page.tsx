@@ -12,8 +12,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { RelatedProductsSection } from "@rustok/product-relations-frontend";
 import { locales } from "@/i18n-config";
-import { cookies } from "next/headers";
-import { ADMIN_TOKEN_KEY } from "@rustok/ui-auth/browser";
+import { readStorefrontAccessToken } from "@/shared/lib/auth.server";
 import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
 import { cleanStorefrontHref } from "@/shared/locale/public-path";
 import { ProductRouteClient } from "@/features/product/components/product-route-client";
@@ -109,7 +108,7 @@ export default async function ProductDetailPage({
   }
 
   const primaryCategory = readVerifiedProductCategory(product.primaryCategoryId, locale, tenantSlug);
-  const token = (await cookies()).get(ADMIN_TOKEN_KEY)?.value ?? null;
+  const token = (await readStorefrontAccessToken(tenantSlug)) ?? null;
   const buyerPath = storefrontProductPath(locale, slug);
   const publicBuyerPath = (await readStorefrontLocaleMode()) === "shopper"
     ? cleanStorefrontHref(buyerPath, locale)

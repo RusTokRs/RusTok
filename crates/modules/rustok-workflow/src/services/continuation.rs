@@ -43,6 +43,10 @@ struct Progress {
     phase: Phase,
     confirmed: Vec<usize>,
     compensating: Option<Compensation>,
+    // due_at doubles as the worker's next poll time. Preserve the original
+    // wait deadline when authority withdrawal makes a due wait back off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deferred_wait_deadline: Option<Time>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -128,7 +132,7 @@ pub(crate) fn validate_wait(step: &WorkflowStep) -> WorkflowResult<()> {
     Ok(())
 }
 
-fn retry_policy(step: &WorkflowStep) -> WorkflowResult<(u32, u64)> {
+pub(crate) fn retry_policy(step: &WorkflowStep) -> WorkflowResult<(u32, u64)> {
     if step.on_error != OnError::Retry {
         return Ok((0, 0));
     }
@@ -211,7 +215,11 @@ impl WorkflowEngine {
             ));
         }
         let mut ids = HashSet::new();
+        let mut positions = HashSet::new();
         for step in &steps {
+            if !positions.insert(step.position) {
+                return Err(invalid("step positions must be unique"));
+            }
             if step.workflow_id != workflow_id || step.id.is_nil() || !ids.insert(step.id) {
                 return Err(invalid(
                     "step identity is invalid, duplicated or belongs to another workflow",
@@ -226,15 +234,9 @@ impl WorkflowEngine {
             if step.step_type == StepType::EmitEvent {
                 crate::steps::emit_event::signal_name(&step.config)?;
             }
-            // Fail before the first effect if a later provider was omitted
-            // from this distribution. Dispatch still checks current authority.
-            if !matches!(
-                step.step_type,
-                StepType::Activity | StepType::Delay | StepType::WaitForSignal
-            ) && !self.steps.contains_key(&step.step_type.to_string())
-            {
-                return Err(WorkflowError::UnknownStepType(step.step_type.to_string()));
-            }
+            // Check every provider before recording or dispatching any effect.
+            // Current authorization is also checked independently at dispatch.
+            self.validate_provider_admission(step, tenant_id).await?;
         }
         let id = Uuid::new_v4();
         let now = Utc::now().fixed_offset();
@@ -531,7 +533,7 @@ impl WorkflowEngine {
             None
         };
         Ok(Some(json!({
-            "step_id": step.id, "signal": signal, "wake_at": run.due_at,
+            "step_id": step.id, "signal": signal, "wake_at": run.wait_deadline(),
             "phase": run.progress.phase.name(), "attempt": run.progress.attempts,
             "compensating": run.progress.compensating.is_some(),
         })))
@@ -563,7 +565,7 @@ impl WorkflowEngine {
         let Some(tx) = run.claim(&self.db).await? else {
             return Ok(false);
         };
-        if run.due_at.is_some_and(|time| time <= Utc::now()) {
+        if run.wait_deadline().is_some_and(|time| time <= Utc::now()) {
             tx.rollback().await?;
             return Ok(false);
         }
@@ -607,6 +609,11 @@ impl WorkflowEngine {
     }
 
     async fn can_resume(&self, run: &Run) -> WorkflowResult<bool> {
+        // Native processes have no scenario author, but timers and signals
+        // still require current Workflow authority just like activity dispatch.
+        if run.plan.native_digest.is_some() {
+            return self.modules_enabled(run.tenant, &["workflow"]).await;
+        }
         let Some(author) = &run.plan.author else {
             return Ok(true);
         };
@@ -626,6 +633,9 @@ impl WorkflowEngine {
             // after withdrawal. No new effect may start from a revoked plan.
             if !matches!(run.progress.phase, Phase::Running(_)) && !self.can_resume(&run).await? {
                 if let Some(tx) = run.claim(&self.db).await? {
+                    if matches!(run.progress.phase, Phase::Timer(_) | Phase::Signal(_)) {
+                        run.progress.deferred_wait_deadline = run.wait_deadline();
+                    }
                     run.due_at = Some(Utc::now().fixed_offset() + Duration::seconds(30));
                     run.save(tx).await?;
                 }
@@ -708,6 +718,7 @@ impl WorkflowEngine {
     async fn dispatch(&self, run: &Run, step: &WorkflowStep) -> WorkflowResult<StepOutput> {
         let mut context = StepContext::new(run.context.clone());
         context.tenant_id = Some(run.tenant);
+        context.actor_id = run.plan.origin.actor_id;
         context.effect_key = Some(effect_key(run.tenant, run.id, step.id));
         if step.step_type == StepType::Activity {
             let actor_id = run
@@ -796,6 +807,10 @@ impl Run {
         self.steps()
             .get(self.progress.position)
             .ok_or(WorkflowError::ExecutionOutcomeUncertain(self.id))
+    }
+
+    fn wait_deadline(&self) -> Option<Time> {
+        self.progress.deferred_wait_deadline.or(self.due_at)
     }
 
     fn is_done(&self) -> bool {
@@ -930,6 +945,7 @@ impl Run {
             update_receipt(tx, self.id, id, status, Value::Null, None).await?;
         }
         self.progress.phase = phase;
+        self.progress.deferred_wait_deadline = None;
         self.due_at = due;
         Ok(dispatch)
     }
@@ -947,6 +963,7 @@ impl Run {
         self.progress.position += 1;
         self.progress.attempts = 0;
         self.progress.phase = Phase::Ready;
+        self.progress.deferred_wait_deadline = None;
         self.due_at = Some(Utc::now().fixed_offset());
         if self.is_done() {
             self.finish();
@@ -982,6 +999,7 @@ impl Run {
                 self.progress.position = 0;
                 self.progress.attempts = 0;
                 self.progress.phase = Phase::Ready;
+                self.progress.deferred_wait_deadline = None;
                 self.due_at = Some(Utc::now().fixed_offset());
                 return Ok(());
             }
@@ -1071,6 +1089,7 @@ impl Run {
                     )
                     .await?;
                     self.progress.phase = Phase::Retry(id);
+                    self.progress.deferred_wait_deadline = None;
                     self.due_at =
                         Some(Utc::now().fixed_offset() + Duration::milliseconds(delay as i64));
                 } else if safe && step.on_error == OnError::Skip {

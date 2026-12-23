@@ -10,14 +10,13 @@
 
 'use server';
 
-import { cookies } from 'next/headers';
 import {
   saveProfileLocaleSettings,
   type ProfileLocaleActionState,
   type ProfileLocaleSettings
 } from '@rustok/profiles-frontend';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
-import { ADMIN_TOKEN_KEY } from '@/shared/lib/auth';
+import { readStorefrontAccessToken } from '@/shared/lib/auth.server';
 import { storefrontGraphql } from '@/shared/lib/graphql.server';
 
 export async function saveAccountProfileLocale(
@@ -30,8 +29,8 @@ export async function saveAccountProfileLocale(
   const locale = values[0].trim();
   if (locale.length > 32) return { kind: 'invalid' };
 
-  const token = (await cookies()).get(ADMIN_TOKEN_KEY)?.value;
   const tenant = getStorefrontTenantSlug();
+  const token = await readStorefrontAccessToken(tenant);
   if (!token || !tenant) return { kind: 'failed' };
 
   try {

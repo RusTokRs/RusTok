@@ -280,6 +280,28 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `SeaOrmArtifactDataSnapshotService`, `SeaOrmModulePromotionService`, and
   `SeaOrmModuleStaticDistributionReleaseService` own their respective durable
   state transitions.
+- `ModuleControlPlane::artifact_node_reconciliation()` owns dynamic node
+  desired sets, observations and convergence; its authorizer receives the
+  owner transaction before locks and at settlement. Topology resolution is
+  outside that transaction. A fresh authorized request can settle a
+  provably stale in-flight desired set as Failed, append its status event
+  and create the next Preparing set in the same transaction under the
+  old/new installation slug fences. Its receipt advances both state
+  revisions; no historical claim or observed predecessor is discarded.
+  Filtered absence and malformed installation evidence deny replacement.
+  The narrow authenticated
+  `artifact_node_agent()` port prioritizes pending/prepared work over
+  healthy/active observation claims on the same node. Observation claims
+  rotate by oldest report; a leased Healthy refresh retains the recorded
+  Healthy/Active phase and increments the evidence revision, never authorizes
+  Active or repairs a Failed assignment. Every claim, heartbeat and report
+  is bound to the exact assignment, original deadline, durable payload
+  locator and persisted receipt. Work and heartbeat receipts carry
+  `lease_issued_at` (final database clock sample) and `lease_expires_at`;
+  `remaining_window()` rejects nonpositive or over-TTL windows. Replay
+  returns the remaining original lease, not a fresh grant.
+  No new deployment or traffic
+  authority is implied by a physical-cache or health observation alone.
 - `ModuleControlPlane::static_distribution_agent()` exposes the
   `ModuleStaticDistributionAgentPort` projection of the same durable owner:
   claim, renew and report one exact native role assignment. Trusted transports

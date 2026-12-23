@@ -2,27 +2,111 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use cron::Schedule;
+use rustok_runtime::{
+    HostRuntimeContext, ModuleWorkError, ModuleWorkPoller, ModuleWorkRegistration,
+    ModuleWorkScheduler,
+};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 use tokio::task::{JoinHandle, JoinSet};
-use tokio::time::MissedTickBehavior;
-use tracing::{error, info, warn};
+use tracing::{error, warn};
 
 use crate::entities::{WorkflowEntity, WorkflowStatus, workflow};
 use crate::services::cron_durable::{
     MAX_ACTIVE_EXECUTIONS, MAX_PENDING_FIRINGS_PER_TICK, claim_firing, enqueue_due_slots,
-    execute_claim, pending_firings, quarantine_stale_attempts,
+    execute_claim, pending_firings_after, quarantine_stale_attempts,
 };
 use crate::services::{WorkflowEngine, WorkflowService};
 
-/// Polls active workflows with cron triggers and fires them on schedule.
-///
-/// Each workflow with `{"type": "cron", "expression": "0 * * * * *"}` trigger
-/// is checked every second against its cron expression.
+pub const WORKFLOW_CRON_WORKER: &str = "workflow_cron";
+
+/// Owner-side bounded cron and continuation poll. The generic runtime owns
+/// polling cadence and shutdown; Workflow owns durable execution claims.
 pub struct WorkflowCronScheduler {
     db: DatabaseConnection,
     engine: Arc<WorkflowEngine>,
     service: Arc<WorkflowService>,
+    state: Mutex<PollState>,
+}
+
+#[derive(Default)]
+struct PollState {
+    executions: JoinSet<()>,
+    workflow_cursor: Option<uuid::Uuid>,
+    tenant_cursor: Option<uuid::Uuid>,
+    pending_cursor: Option<(chrono::DateTime<chrono::FixedOffset>, uuid::Uuid)>,
+}
+
+pub(crate) struct WorkflowWorkRegistration;
+
+#[async_trait::async_trait]
+impl ModuleWorkRegistration for WorkflowWorkRegistration {
+    async fn register(
+        &self,
+        host: &HostRuntimeContext,
+        scheduler: &ModuleWorkScheduler,
+    ) -> Result<(), ModuleWorkError> {
+        if !scheduler.worker_enabled(WORKFLOW_CRON_WORKER) {
+            return Ok(());
+        }
+        let events = host
+            .shared_get::<rustok_core::events::TransactionalEventBus>()
+            .ok_or_else(|| {
+                ModuleWorkError::Handler(
+                    "Workflow requires the host transactional event bus".into(),
+                )
+            })?;
+        let extensions = host
+            .shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>()
+            .ok_or_else(|| {
+                ModuleWorkError::Handler("Workflow requires finalized module extensions".into())
+            })?;
+        let poller = WorkflowCronScheduler::with_event_bus(host.db_clone(), Some(events))
+            .with_extensions(&extensions);
+        poller.validate_persistence().await.map_err(|error| {
+            ModuleWorkError::Source(format!(
+                "Workflow cron durable storage is not initialized: {error}"
+            ))
+        })?;
+        scheduler.register_poller(Arc::new(poller)).await
+    }
+}
+
+#[async_trait::async_trait]
+impl ModuleWorkPoller for WorkflowCronScheduler {
+    fn worker_slug(&self) -> &'static str {
+        WORKFLOW_CRON_WORKER
+    }
+
+    async fn poll(&self, stop: &watch::Receiver<bool>) -> Result<(), ModuleWorkError> {
+        let mut state = self.state.lock().await;
+        let PollState {
+            executions,
+            workflow_cursor,
+            tenant_cursor,
+            pending_cursor,
+        } = &mut *state;
+        while let Some(result) = executions.try_join_next() {
+            observe_cron_execution_result(result);
+        }
+        if *stop.borrow() {
+            return Ok(());
+        }
+        self.tick(
+            executions,
+            Some(stop),
+            workflow_cursor,
+            tenant_cursor,
+            pending_cursor,
+        )
+        .await
+        .map_err(|error| ModuleWorkError::Source(error.to_string()))
+    }
+
+    async fn drain(&self) {
+        let mut state = self.state.lock().await;
+        drain_cron_executions(&mut state.executions).await;
+    }
 }
 
 impl WorkflowCronScheduler {
@@ -45,6 +129,7 @@ impl WorkflowCronScheduler {
             db,
             engine,
             service,
+            state: Mutex::new(PollState::default()),
         }
     }
 
@@ -56,110 +141,36 @@ impl WorkflowCronScheduler {
         Ok(())
     }
 
-    /// Start the scheduler without a host shutdown signal.
-    /// Aborting this handle also drops and aborts its owned executions; callers
-    /// with a lifecycle signal should prefer `start_with_stop`.
+    /// Standalone compatibility entry point. Uses the same generic runtime
+    /// scheduler rather than a Workflow-owned polling loop.
     pub fn start(self) -> JoinHandle<()> {
+        let (keepalive, stop) = watch::channel(false);
         tokio::spawn(async move {
-            if let Err(error) = self.validate_persistence().await {
-                error!(%error, "Workflow cron scheduler cannot run without durable owner storage");
-                return;
-            }
-            info!("WorkflowCronScheduler started");
-            self.run(None).await;
+            let _keepalive = keepalive;
+            self.run_standalone(stop).await;
         })
     }
 
-    /// Start with host-owned graceful shutdown. Stop admitting new triggers,
-    /// then wait for already-started execution tasks before the scheduler exits.
-    /// The host may still enforce a bounded forced-abort deadline.
-    pub fn start_with_stop(self, stop_rx: watch::Receiver<bool>) -> JoinHandle<()> {
-        tokio::spawn(async move {
-            // Do not touch storage when a host already requested shutdown.
-            if *stop_rx.borrow() {
-                return;
-            }
-            if let Err(error) = self.validate_persistence().await {
-                error!(%error, "Workflow cron scheduler cannot run without durable owner storage");
-                return;
-            }
-            // The async readiness query may have raced shutdown.
-            if *stop_rx.borrow() {
-                return;
-            }
-            info!("WorkflowCronScheduler started with host shutdown supervision");
-            self.run(Some(stop_rx)).await;
-        })
+    pub fn start_with_stop(self, stop: watch::Receiver<bool>) -> JoinHandle<()> {
+        tokio::spawn(async move { self.run_standalone(stop).await })
     }
 
-    async fn run(&self, mut stop_rx: Option<watch::Receiver<bool>>) {
-        let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(1));
-        interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        let mut executions = JoinSet::new();
-        let mut workflow_cursor = None;
-        let mut tenant_cursor = None;
-
-        loop {
-            // Reap every completed execution so panics are observable and the
-            // JoinSet does not grow without bound across normal cron ticks.
-            while let Some(result) = executions.try_join_next() {
-                observe_cron_execution_result(result);
-            }
-            if stop_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
-                break;
-            }
-
-            if let Some(stop) = stop_rx.as_mut() {
-                // Resolve the wait before borrowing the same stop receiver for
-                // tick admission. The stop branch is biased ahead of the tick.
-                let tick_due = tokio::select! {
-                    biased;
-                    changed = stop.changed() => {
-                        if changed.is_err() || *stop.borrow() {
-                            break;
-                        }
-                        false
-                    }
-                    _ = interval.tick() => true,
-                };
-                if !tick_due {
-                    continue;
-                }
-                if *stop.borrow() {
-                    break;
-                }
-                if let Err(error) = self
-                    .tick(
-                        &mut executions,
-                        Some(stop),
-                        &mut workflow_cursor,
-                        &mut tenant_cursor,
-                    )
-                    .await
-                {
-                    error!(%error, "CronScheduler tick error");
-                }
-            } else {
-                interval.tick().await;
-                if let Err(error) = self
-                    .tick(
-                        &mut executions,
-                        None,
-                        &mut workflow_cursor,
-                        &mut tenant_cursor,
-                    )
-                    .await
-                {
-                    error!(%error, "CronScheduler tick error");
-                }
-            }
+    async fn run_standalone(self, stop: watch::Receiver<bool>) {
+        if *stop.borrow() {
+            return;
         }
-
-        // A graceful stop is a fence on new work, not cancellation of accepted
-        // HTTP/notification/step effects. Join the owned executions so their
-        // database terminal states can be persisted before host shutdown.
-        drain_cron_executions(&mut executions).await;
-        info!("WorkflowCronScheduler stopped");
+        if let Err(error) = self.validate_persistence().await {
+            error!(%error, "Workflow cron scheduler cannot run without durable owner storage");
+            return;
+        }
+        let scheduler = ModuleWorkScheduler::new();
+        if let Err(error) = scheduler.register_poller(Arc::new(self)).await {
+            error!(%error, "Workflow schedule registration failed");
+            return;
+        }
+        scheduler
+            .run_until_stopped(stop, std::time::Duration::from_secs(1))
+            .await;
     }
 
     async fn tick(
@@ -168,6 +179,7 @@ impl WorkflowCronScheduler {
         stop_rx: Option<&watch::Receiver<bool>>,
         workflow_cursor: &mut Option<uuid::Uuid>,
         tenant_cursor: &mut Option<uuid::Uuid>,
+        pending_cursor: &mut Option<(chrono::DateTime<chrono::FixedOffset>, uuid::Uuid)>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         const WORKFLOW_PAGE_SIZE: u64 = 100;
         // Reserve at most half the available capacity for continuations.
@@ -183,8 +195,13 @@ impl WorkflowCronScheduler {
                 if stop_rx.is_some_and(|rx| *rx.borrow()) {
                     return Ok(());
                 }
-                if !self.engine.modules_enabled(tenant, &["workflow"]).await? {
-                    continue;
+                match self.engine.modules_enabled(tenant, &["workflow"]).await {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        error!(tenant_id = %tenant, %error, "Skipping tenant with unavailable Workflow policy");
+                        continue;
+                    }
                 }
                 let engine = Arc::clone(&self.engine);
                 executions.spawn(async move {
@@ -220,8 +237,14 @@ impl WorkflowCronScheduler {
             if trigger.get("type").and_then(|v| v.as_str()) != Some("cron") {
                 continue;
             }
-            if !self.engine.author_enabled(wf.tenant_id).await? {
-                continue;
+            match self.engine.author_enabled(wf.tenant_id).await {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    error!(tenant_id = %wf.tenant_id, workflow_id = %wf.id, %error,
+                        "Skipping cron definition with unavailable author policy");
+                    continue;
+                }
             }
             let expr = match trigger.get("expression").and_then(|v| v.as_str()) {
                 Some(expression) => expression,
@@ -264,17 +287,24 @@ impl WorkflowCronScheduler {
         if capacity == 0 || stop_rx.is_some_and(|rx| *rx.borrow()) {
             return Ok(());
         }
-        let pending = pending_firings(
+        let pending = pending_firings_after(
             &self.db,
             (capacity as u64).min(MAX_PENDING_FIRINGS_PER_TICK),
+            *pending_cursor,
         )
         .await?;
+        *pending_cursor = pending.last().map(|item| (item.scheduled_at, item.id));
         for item in pending {
             if stop_rx.is_some_and(|rx| *rx.borrow()) {
                 break;
             }
-            let Some(token) = claim_firing(&self.db, &item, chrono::Utc::now()).await? else {
-                continue;
+            let token = match claim_firing(&self.db, &item, chrono::Utc::now()).await {
+                Ok(Some(token)) => token,
+                Ok(None) => continue,
+                Err(error) => {
+                    error!(firing_id = %item.id, %error, "Workflow cron claim failed");
+                    continue;
+                }
             };
             // The durable claim is the admission point: this owner must
             // supervise the newly accepted operation to completion.
@@ -311,6 +341,111 @@ async fn drain_cron_executions(executions: &mut JoinSet<()>) {
 mod tests {
     use super::*;
     use tokio::sync::oneshot;
+
+    struct OneUnavailableTenant(uuid::Uuid);
+
+    #[async_trait::async_trait]
+    impl rustok_api::module_policy::ModuleEffectivePolicyReader for OneUnavailableTenant {
+        async fn resolve(
+            &self,
+            tenant_id: uuid::Uuid,
+        ) -> Result<
+            rustok_api::module_policy::ModuleEffectivePolicyView,
+            rustok_api::module_policy::ModuleEffectivePolicyReaderError,
+        > {
+            use rustok_api::module_policy::{
+                ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReaderError,
+                ModuleEffectivePolicySelectionSource, ModuleEffectivePolicyView,
+            };
+            if tenant_id == self.0 {
+                return Err(ModuleEffectivePolicyReaderError::Unavailable);
+            }
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "fixture".into(),
+                decisions: ["workflow", "test-author"]
+                    .into_iter()
+                    .map(|slug| ModuleEffectivePolicyDecisionView {
+                        module_slug: slug.into(),
+                        enabled: true,
+                        selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                        policy_revision: "fixture".into(),
+                        denial_reasons: vec![],
+                    })
+                    .collect(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn unavailable_tenant_does_not_block_later_cron_definitions_or_claims() {
+        use crate::entities::workflow_cron_firing as firing;
+        use sea_orm::{ActiveModelTrait, Database, Set};
+        use sea_orm_migration::SchemaManager;
+        use uuid::Uuid;
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        for migration in crate::migrations::migrations() {
+            migration.up(&SchemaManager::new(&db)).await.unwrap();
+        }
+        let bad = Uuid::new_v4();
+        let good = Uuid::new_v4();
+        let seeded = (chrono::Utc::now() - chrono::Duration::minutes(3)).fixed_offset();
+        // Deterministic ID order places the failed policy lookup first.
+        for (id, tenant) in [(Uuid::from_u128(1), bad), (Uuid::from_u128(2), good)] {
+            workflow::ActiveModel {
+                id: Set(id),
+                tenant_id: Set(tenant),
+                name: Set(format!("Cron {tenant}")),
+                description: Set(None),
+                status: Set(WorkflowStatus::Active),
+                trigger_config: Set(serde_json::json!({"type":"cron","expression":"0 * * * * *"})),
+                created_by: Set(None),
+                created_at: Set(seeded),
+                updated_at: Set(seeded),
+                failure_count: Set(0),
+                auto_disabled_at: Set(None),
+                webhook_slug: Set(None),
+                webhook_secret: Set(None),
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+        }
+        let mut extensions = crate::scenario::test_extensions();
+        extensions.insert(
+            rustok_api::module_policy::SharedModuleEffectivePolicyReader(Arc::new(
+                OneUnavailableTenant(bad),
+            )),
+        );
+        let scheduler = WorkflowCronScheduler::new(db.clone()).with_extensions(&extensions);
+        let (_stop, rx) = watch::channel(false);
+        scheduler.poll(&rx).await.unwrap();
+        scheduler.drain().await;
+        let rows = firing::Entity::find().all(&db).await.unwrap();
+        assert!(!rows.is_empty());
+        assert!(
+            rows.iter()
+                .all(|row| row.tenant_id == good && row.status == firing::COMPLETED)
+        );
+    }
+
+    #[tokio::test]
+    async fn registry_publishes_workflow_poll_and_disabled_worker_needs_no_storage() {
+        let extensions = rustok_core::ModuleRegistry::new()
+            .register(crate::WorkflowModule)
+            .build_runtime_extensions()
+            .unwrap();
+        let registrations = extensions
+            .get::<rustok_runtime::ModuleWorkRegistrations>()
+            .unwrap();
+        let host = HostRuntimeContext::new(DatabaseConnection::default());
+        let disabled =
+            ModuleWorkScheduler::new().with_disabled_workers([WORKFLOW_CRON_WORKER.to_owned()]);
+        registrations.register_all(&host, &disabled).await.unwrap();
+        assert!(disabled.is_empty().await);
+        let enabled = ModuleWorkScheduler::new();
+        assert!(registrations.register_all(&host, &enabled).await.is_err());
+        assert!(enabled.is_empty().await);
+    }
 
     #[tokio::test]
     async fn graceful_cron_drain_waits_for_accepted_work() {

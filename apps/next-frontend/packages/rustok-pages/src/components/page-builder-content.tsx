@@ -8,6 +8,8 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import type { ReactNode } from "react";
+import { PublishedForumWorkspacePortal } from "./published-forum-workspace-portal";
 import type { PublishedShopCatalogSlots } from "./shop-catalog-slots";
 import { PublishedShopCatalogPortal } from "./published-shop-catalog-portal";
 import type { BlogEditorialContent } from "./blog-editorial-slots";
@@ -39,6 +41,9 @@ export interface PageBuilderContentProps {
   /** Optional host-provided Product content for the published Shop artifact. */
   shopCatalog?: PublishedShopCatalogSlots | null;
   blogEditorial?: BlogEditorialContent | null;
+  forumWorkspace?: ReactNode;
+  allowForumParts?: boolean;
+  allowForumThreadParts?: boolean;
 }
 
 export function PageBuilderContent({
@@ -49,6 +54,9 @@ export function PageBuilderContent({
   nonce,
   shopCatalog,
   blogEditorial,
+  forumWorkspace,
+  allowForumParts,
+  allowForumThreadParts,
 }: PageBuilderContentProps) {
   // Pure derivation: this component is rendered as a Server Component on the
   // published page, where client hooks are unavailable. It is cheap enough to
@@ -69,6 +77,7 @@ export function PageBuilderContent({
         lang={contentLocale}
         dangerouslySetInnerHTML={{ __html: html }}
       />
+      {forumWorkspace ? <PublishedForumWorkspacePortal allowParts={allowForumParts} allowThreadParts={allowForumThreadParts}>{forumWorkspace}</PublishedForumWorkspacePortal> : null}
       {blogEditorial ? <PublishedBlogEditorialPortal sections={blogEditorial} /> : null}
       {shopCatalog ? (
         <PublishedShopCatalogPortal {...shopCatalog} />

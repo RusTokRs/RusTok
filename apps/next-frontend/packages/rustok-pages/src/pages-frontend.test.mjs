@@ -19,6 +19,7 @@ import {
   readStorefrontHomePage,
   readStorefrontPage,
 } from "./api/page-query.ts";
+import { hasForumWorkspaceSlot, readForumWorkspacePlan } from "./components/forum-workspace-marker.ts";
 import { readBlogEditorialPlan } from "./components/blog-editorial-marker-plan.ts";
 import { scopeLandingCss } from "./components/css-scope.ts";
 import { buyerHandoffHref, safeNavigationHref } from "./components/landing-bridge.ts";
@@ -690,4 +691,38 @@ test("the first empty editorial tags slot owns its display limit", () => {
     <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="4"></div>
   `), { slots: ["tags-v1"], tagLimit: 8, latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false,
     featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
+});
+
+test("route-bound Forum slot excludes occupied, nested and inert marker lookalikes", () => {
+  const invalid = `
+    <!-- <div data-rustok-forum-workspace="v1"></div> -->
+    <template><div data-rustok-forum-workspace="v1"></div></template>
+    <section data-fly-page-body><div data-rustok-forum-workspace="v1"></div></section>
+    <div data-rustok-forum-workspace="v1">content</div>
+    <div data-rustok-forum-workspace="v2"></div>
+  `;
+  assert.equal(hasForumWorkspaceSlot(invalid), false);
+  assert.equal(hasForumWorkspaceSlot(invalid + '<div data-rustok-forum-workspace="v1"> </div>'), true);
+});
+
+test("category and topic markers are independent of the workspace marker", () => {
+  assert.deepEqual(readForumWorkspacePlan(
+    '<div data-rustok-forum-workspace="categories-v1"></div>' +
+    '<div data-rustok-forum-workspace="topics-v1"></div>'
+  ), { workspace: false, categories: true, topics: true, opening: false, replies: false, outline: false, tags: false });
+});
+
+test("topic opening, replies and outline markers work without a workspace marker", () => {
+  assert.deepEqual(readForumWorkspacePlan(
+    '<div data-rustok-forum-workspace="opening-v1"></div>' +
+    '<div data-rustok-forum-workspace="replies-v1"></div>' +
+    '<div data-rustok-forum-workspace="outline-v1"></div>' +
+    '<div data-rustok-forum-workspace="tags-v1"></div>'
+  ), { workspace: false, categories: false, topics: false, opening: true, replies: true, outline: true, tags: true });
+});
+
+test("a tag-only assignment retains the route-owned workspace", () => {
+  const plan = readForumWorkspacePlan('<div data-rustok-forum-workspace="tags-v1"></div>');
+  assert.equal(plan.tags, true);
+  assert.equal(plan.workspace, false);
 });

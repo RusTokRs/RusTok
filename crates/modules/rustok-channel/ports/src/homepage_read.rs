@@ -11,6 +11,8 @@ pub enum ChannelHomepageSlot {
     Shop,
     Blog,
     Forum,
+    ForumCategory,
+    ForumTopic,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

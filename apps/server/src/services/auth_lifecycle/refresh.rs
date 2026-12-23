@@ -246,9 +246,10 @@ impl AuthLifecycleService {
         retry_key: Option<&AuthRefreshRetryKey>,
         expected_session_id: Option<uuid::Uuid>,
     ) -> std::result::Result<(users::Model, AuthTokens), AuthLifecycleError> {
+        let token_hash = rustok_auth::hash_presented_refresh_token(refresh_token)
+            .ok_or(AuthLifecycleError::InvalidRefreshToken)?;
         rustok_auth::application_clock::admit_now(db).await?;
         Self::credential_now(db, config).await?;
-        let token_hash = hash_refresh_token(refresh_token);
         let observed =
             Self::find_observed_refresh_session(db, tenant_id, &token_hash, expected_session_id)
                 .await?;

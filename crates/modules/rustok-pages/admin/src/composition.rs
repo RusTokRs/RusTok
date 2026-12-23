@@ -3,8 +3,8 @@ use crate::browser_intent::{mark_stale_draft_conflict, pages_browser_draft_store
 use crate::builder::{self, PagesBuilderFacade, PagesBuilderSaveSnapshot};
 use crate::contributions::{
     PagesSectionBlockAdmission, build_pages_admin_contribution_registry_with_sections,
-    install_pages_blog_editorial_blocks, install_pages_shop_catalog_blocks,
-    pages_admin_contribution_policy,
+    install_pages_blog_editorial_blocks, install_pages_forum_workspace_block,
+    install_pages_shop_catalog_blocks, pages_admin_contribution_policy,
 };
 use crate::core;
 use crate::core::pages_admin_section_for_subpath;
@@ -2119,6 +2119,17 @@ fn PagesFlyBuilder(
 
     match controller {
         Ok(mut controller) => {
+            if section_blocks.forum_workspace {
+                let ui = use_context::<UiRouteContext>().unwrap_or_default().locale;
+                if let Err(error) =
+                    install_pages_forum_workspace_block(&mut controller, ui.as_deref())
+                {
+                    tracing::error!(%error, "failed to install the Pages Forum workspace block");
+                    return view! {
+                        <p role="alert">{t(ui.as_deref(), "pages-builder-forum-workspace-install-error", "Could not load the Forum block. Reload the editor.")}</p>
+                    }.into_any();
+                }
+            }
             if section_blocks.blog_editorial {
                 let ui = use_context::<UiRouteContext>().unwrap_or_default().locale;
                 if let Err(error) = install_pages_blog_editorial_blocks(&mut controller, ui.as_deref()) {

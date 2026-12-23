@@ -28,3 +28,11 @@ A bearer without its tenant is not an authenticated or guest observation. The
 host must not use a browser cookie to supply a missing request tenant.
 The Next storefront observes this reader in its host-owned auth binding, and checks a fresh
 snapshot before mutation continuations. Access tokens are not passed through RSC props.
+
+Both the server and browser adapters use the same `admitStorefrontSession`
+contract. Duplicate cookie names, malformed encodings, oversized bearers and
+orphaned credentials produce an invalid observation, not an authenticated
+viewer. Server components read the raw Cookie header and use
+`storefrontAccessToken` to avoid selecting a duplicate or forwarding a bearer
+for a different tenant. The account banner reads the verified Auth `me` query,
+not the deprecated user-cookie projection.

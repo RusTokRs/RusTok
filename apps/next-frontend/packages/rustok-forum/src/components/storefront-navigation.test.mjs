@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { tocScrollDelta } from '../../../../src/shared/ui/table-of-contents-scroll.ts';
+import { revealScrollportItem, tocScrollDelta } from '../../../../src/shared/ui/table-of-contents-scroll.ts';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
 import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
@@ -44,7 +44,7 @@ test('active outline entries reveal themselves inside the list, never by scrolli
   const nextToc = readFileSync(new URL('../../../../src/shared/ui/table-of-contents.tsx', import.meta.url), 'utf8');
   const leptosToc = readFileSync(new URL('../../../../../../crates/ui/rustok-ui/leptos/src/toc.rs', import.meta.url), 'utf8');
   assert.match(nextToc, /if \(activeItemId === undefined \|\| headings.length < minHeadings\) return/);
-  assert.match(nextToc, /if \(delta !== 0\) list.scrollTop \+= delta/);
+  assert.match(nextToc, /revealScrollportItem\(list,/);
   assert.match(leptosToc, /if let Some\(active\) = active_item_id/);
   assert.match(leptosToc, /list_ref.try_get_untracked\(\).flatten\(\)/);
   assert.match(leptosToc, /list.set_scroll_top\(/);
@@ -334,7 +334,9 @@ test('a forum outline is collapsed on mobile, stays open on desktop and re-revea
   assert.match(toc, /aria-expanded=\{mobileOpen\}/);
   assert.match(toc, /collapseOnMobile && !mobileOpen \? "hidden lg:block"/);
   assert.match(toc, /new ResizeObserver\(revealCurrent\)/);
-  assert.match(toc, /list.clientHeight === 0/);
+  assert.match(toc, /revealScrollportItem\(list,/);
+  const helper = readFileSync(new URL('../../../../src/shared/ui/table-of-contents-scroll.ts', import.meta.url), 'utf8');
+  assert.match(helper, /list.clientHeight === 0/);
   assert.match(host, /let outline_open = RwSignal::new\(false\)/);
   assert.match(host, /<TableOfContents[^>]+mobile_open=outline_open/);
   assert.ok(host.indexOf('let outline_open = RwSignal::new(false)') < host.indexOf('mobile_open=outline_open'));
@@ -343,4 +345,268 @@ test('a forum outline is collapsed on mobile, stays open on desktop and re-revea
   assert.match(native, /format!\("\{list_class\} hidden lg:block"\)/);
   assert.match(native, /let _ = mobile_open.map\(\|open\| open.get\(\)\)/);
   assert.match(native, /list.client_height\(\) == 0/);
+});
+
+test('mobile category rail shows the selected section without moving the entire feed down', () => {
+  const next = readFileSync(new URL('./category-rail.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const rail = native.slice(native.indexOf('fn ForumCategoryRail('), native.indexOf('fn ForumThreadPanel('));
+  for (const source of [next, rail]) {
+    assert.match(source, /max-h-\[50vh\]/);
+    assert.match(source, /xl:max-h-\[65vh\]/);
+    assert.match(source, /overflow-y-auto pe-1/);
+    assert.match(source, /xl:hidden/);
+    assert.match(source, /xl:block/);
+  }
+  assert.match(next, /const \[mobileOpen, setMobileOpen\] = useState\(false\)/);
+  assert.match(next, /categories.find\(\(category\) => category.id === selectedCategoryId\)/);
+  assert.match(next, /aria-expanded=\{mobileOpen\}/);
+  assert.match(next, /selectedCategory\?\.name \?\? forum\('categories'\)/);
+  assert.equal((next.match(/onClick=\{\(\) => setMobileOpen\(false\)\}/g) ?? []).length, 2);
+  assert.match(rail, /let mobile_open = RwSignal::new\(false\)/);
+  assert.match(rail, /items.iter\(\).find\(\|item\| &item.id == id\)/);
+  assert.match(rail, /aria-expanded=move \|\| mobile_open.get\(\).to_string\(\)/);
+  assert.equal((rail.match(/on:click=move \|_\| mobile_open.set\(false\)/g) ?? []).length, 2);
+});
+
+test('shared scrollport reveal brings the selected category into view without page scrolling', () => {
+  const selector = ':scope > a[aria-current="page"]';
+  let top = 200, bottom = 240;
+  const list = {
+    clientHeight: 100,
+    scrollHeight: 400,
+    scrollTop: 40,
+    clientTop: 2,
+    getBoundingClientRect: () => ({ top: 50 }),
+    querySelector: (value) => {
+      assert.equal(value, selector);
+      return { getBoundingClientRect: () => ({ top, bottom }) };
+    },
+  };
+  revealScrollportItem(list, selector);
+  assert.equal(list.scrollTop, 128);
+  top = 80; bottom = 100;
+  revealScrollportItem(list, selector);
+  assert.equal(list.scrollTop, 128);
+  top = 30; bottom = 60;
+  revealScrollportItem(list, selector);
+  assert.equal(list.scrollTop, 106);
+  list.clientHeight = 0;
+  revealScrollportItem(list, selector);
+  assert.equal(list.scrollTop, 106);
+  const next = readFileSync(new URL('./category-rail.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const rail = native.slice(native.indexOf('fn ForumCategoryRail('), native.indexOf('fn ForumThreadPanel('));
+  assert.match(next, /revealScrollportItem\(list, ':scope > a\[aria-current="page"\]'\)/);
+  assert.match(next, /\[mobileOpen, selectedCategoryId, categories\]/);
+  assert.match(next, /resize.disconnect\(\)/);
+  assert.match(rail, /category_list_ref.try_get_untracked\(\).flatten\(\)/);
+  assert.match(rail, /reveal_scrollport_item\(/);
+  assert.ok(rail.includes(':scope > a[aria-current="page"]'));
+  assert.doesNotMatch(rail, /scroll_into_view\(/);
+});
+
+test('category rail isolates authored language and uses the overview count and fallback labels', () => {
+  const next = readFileSync(new URL('./category-rail.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const rail = native.slice(native.indexOf('fn ForumCategoryRail('), native.indexOf('fn ForumThreadPanel('));
+  assert.match(next, /<bdi lang=\{category.effectiveLocale\} dir="auto"/);
+  assert.match(next, /lang=\{description \? category.effectiveLocale : undefined\}/);
+  assert.match(next, /description \?\? forum\('noSectionDescription'\)/);
+  assert.match(next, /forum\('categoryTopicCount', \{ count: category.topicCount \}\)/);
+  assert.match(next, /forum\('categoryTotalCount', \{ count: total \}\)/);
+  assert.match(rail, /"forum.categories.overviewTopicCount"/);
+  assert.match(rail, /i64::from\(card.topic_count\)/);
+  assert.match(rail, /"forum.categories.overviewTotalsHint"/);
+  assert.match(rail, /"forum.categories.grid"/);
+  assert.match(rail, /"forum.categories.openMatrix"/);
+  for (const language of ['en', 'ru', 'ar']) {
+    const catalog = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/locales/' + language + '.ftl', import.meta.url), 'utf8');
+    assert.match(catalog, /^forum-categories-grid = .+$/m);
+    assert.match(catalog, /^forum-categories-openMatrix = .+$/m);
+  }
+});
+
+test('feed controls wrap by available column width and expose the active filter', () => {
+  const next = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/topic_feed.rs', import.meta.url), 'utf8');
+  const controls = native.slice(native.indexOf('pub fn ForumFeedControls('));
+  for (const source of [next, controls]) {
+    assert.ok(source.includes('grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))]'));
+    assert.match(source, /role="group"/);
+    assert.match(source, /aria-pressed=/);
+    assert.doesNotMatch(source, /min-w-48/);
+  }
+  for (const tab of ['latest', 'top', 'unread', 'solved']) {
+    assert.ok(next.includes("aria-pressed={activeTab === '" + tab + "'}"));
+  }
+  assert.match(next, /const canResetLocalFilters = activeTab !== 'latest' \|\| hasSearch/);
+  assert.match(next, /\{\(searchHref \|\| canResetLocalFilters\) && \(/);
+  assert.match(next, /absolute end-2.5/);
+  assert.match(next, /absolute start-3/);
+  assert.match(next, /ps-9 pe-8/);
+  assert.match(controls, /aria-label=search_label.clone\(\)/);
+  assert.match(controls, /selection.update\(\|value\| value.search = Some\(search_draft.get_untracked\(\)\)\)/);
+  assert.match(controls, /w-full min-w-0 flex-1 rounded-xl/);
+  assert.match(controls, /<ForumFilterReset/);
+});
+
+test('feed topic cards use compact author identity and keep reply links outside the title column', () => {
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  const badge = readFileSync(new URL('./member-card.tsx', import.meta.url), 'utf8');
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/topic_feed.rs', import.meta.url), 'utf8');
+  const nativeBadge = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/member_card.rs', import.meta.url), 'utf8');
+  assert.match(feed, /<AuthorBadge authorId=\{topic.authorId\} compact \/>/);
+  assert.match(badge, /compact = false/);
+  assert.match(badge, /if \(compact\) \{/);
+  assert.match(badge, /initials=\{initials\} decorative/);
+  assert.match(feed, /<bdi lang=\{topic.effectiveLocale\} dir="auto">\{topic.title\}/);
+  assert.doesNotMatch(detail, /<AuthorBadge[^>]+compact/);
+  assert.match(native, /<ForumAuthorBadge author_id compact=true/);
+  assert.match(nativeBadge, /#\[prop\(default = false\)\] compact: bool/);
+  assert.match(nativeBadge, /if compact \{/);
+  for (const source of [feed, native]) {
+    assert.match(source, /mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2 border-t/);
+    assert.match(source, /h-14 w-20 shrink-0 rounded-lg object-cover/);
+    assert.match(source, /inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border/);
+    assert.doesNotMatch(source, /mt-1 block text-2xl font-semibold text-foreground/);
+  }
+});
+
+test('Leptos all-topics transport does not silently select the first visible category', () => {
+  const graphql = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/transport/graphql_adapter.rs', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs', import.meta.url), 'utf8');
+  const graphqlScope = graphql.slice(graphql.indexOf('let resolved_category_id ='), graphql.indexOf('let personalized =', graphql.indexOf('let resolved_category_id =')));
+  const nativeScope = native.slice(native.indexOf('let requested_category_id ='), native.indexOf('let topic_filter =', native.indexOf('let requested_category_id =')));
+  assert.match(graphqlScope, /selected_category_id.or_else/);
+  assert.match(graphqlScope, /selected_topic\s+\.as_ref\(\)\s+\.map\(\|topic\| topic.category_id.clone\(\)\)/);
+  assert.doesNotMatch(graphqlScope, /categories.items.first\(\)/);
+  assert.match(nativeScope, /requested_category_id\s+\.or_else\(\|\| selected_topic.as_ref\(\).map\(\|topic\| topic.category_id\)\)/);
+  assert.match(nativeScope, /load_audience_visible_category/);
+  assert.match(nativeScope, /let resolved_category_id = exact_selected_category.as_ref\(\).map\(\|category\| category.id\)/);
+  assert.doesNotMatch(nativeScope, /categories.first\(\)/);
+});
+
+test('forum category and topic routes mount independent Pages publications', () => {
+  const index = readFileSync(new URL('../../../../src/features/section-home/forum-index.tsx', import.meta.url), 'utf8');
+  const topic = readFileSync(new URL('../../../../src/app/[locale]/forum/t/[...slug]/page.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../apps/storefront/src/lib.rs', import.meta.url), 'utf8');
+  assert.match(index, /\? "FORUM_CATEGORY" : "FORUM"/);
+  assert.match(index, /<PublishedSectionHome section=\{section\}/);
+  assert.match(index, /forumWorkspace=\{workspace\}/);
+  assert.match(index, /<ForumSection/);
+  assert.match(topic, /<PublishedSectionHome section="FORUM_TOPIC"/);
+  assert.match(topic, /<TopicDetailView/);
+  assert.match(topic, /forumWorkspace=\{workspace\}/);
+  assert.ok(topic.indexOf('if (!topic)') < topic.indexOf('<PublishedSectionHome section="FORUM_TOPIC"'));
+  const binding = native.slice(native.indexOf('fn section_home_for_document('), native.indexOf('struct SectionDocumentLinks'));
+  assert.match(binding, /StorefrontSection::ForumCategory/);
+  assert.match(binding, /StorefrontSection::ForumTopic/);
+  assert.match(binding, /enabled\(section.module_slug\(\)\)/);
+});
+
+test('published category and topic feed slots reuse the same route workspace', () => {
+  const next = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const portal = readFileSync(new URL('../../../rustok-pages/src/components/published-forum-workspace-portal.tsx', import.meta.url), 'utf8');
+  assert.match(next, /useForumLayoutSlots\(\)/);
+  assert.match(next, /createPortal\(<div lang=\{locale\}>\{categoryDirectory\}<\/div>, slots.categories\)/);
+  assert.match(next, /createPortal\(<div lang=\{locale\}>\{topicFeed\}<\/div>, slots.topics\)/);
+  assert.match(portal, /<ForumLayoutSlots.Provider value=\{targets\}>/);
+  assert.match(portal, /allowParts && marker === "categories-v1"/);
+  assert.match(portal, /allowParts && marker === "topics-v1"/);
+  assert.match(native, /block_layout.categories.then\(\|\| view!/);
+  assert.match(native, /data-rustok-forum-part-source=block_layout.topics.then_some\("topics-v1"\)/);
+  assert.match(native, /topics=topics_page/);
+});
+
+test('published topic parts stay in the current thread, even in separate layout slots', () => {
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const portal = readFileSync(new URL('../../../rustok-pages/src/components/published-forum-workspace-portal.tsx', import.meta.url), 'utf8');
+  assert.match(portal, /allowThreadParts && marker === "opening-v1"/);
+  assert.match(portal, /allowThreadParts && marker === "replies-v1"/);
+  assert.match(portal, /allowThreadParts && marker === "outline-v1"/);
+  assert.match(detail, /createPortal\(<div ref=\{navigation.openingRef\}/);
+  assert.match(detail, /createPortal\(<div ref=\{navigation.repliesRef\}/);
+  assert.match(detail, /focusForumReplyPost\(anchorId, navigation.repliesRef.current \?\? navigation.postsRef.current\)/);
+  assert.match(native, /thread_reading_position\(posts_root, opening_root, replies_root, replies\)/);
+  assert.match(native, /data-rustok-forum-part-source="opening-v1"/);
+  assert.match(native, /data-rustok-forum-part-source="replies-v1"/);
+  assert.match(native, /block_layout.outline.then_some\("outline-v1"\)/);
+});
+
+test('topic tags can move separately without losing their route filter context', () => {
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const tags = readFileSync(new URL('./topic-tags.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const bridge = readFileSync(new URL('../../../../../../crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', import.meta.url), 'utf8');
+  assert.match(detail, /const topicTags = <TopicTags terms=\{topic.tagTerms\} feedHref=\{discussionHref\}/);
+  assert.match(detail, /slots.tags \? createPortal\(topicTags, slots.tags\) : topicTags/);
+  assert.match(tags, /forumTagHref\(feedHref, id\)/);
+  assert.match(native, /data-rustok-forum-part-source=block_layout.tags.then_some\("tags-v1"\)/);
+  assert.match(native, /forum_storefront_tag_href\(&tag_feed_href, Some\(tag.id\)\)/);
+  assert.ok(bridge.includes('["tags", "opening", "replies", "outline"]'));
+});
+
+test('native placement extracts nested tag chips before moving the opening block', () => {
+  const bridge = readFileSync(new URL('../../../../../../crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', import.meta.url), 'utf8');
+  const start = bridge.indexOf('  function placeForumWorkspace(script) {');
+  const end = bridge.indexOf('  function cartAvailable', start);
+  assert.ok(start >= 0 && end > start);
+
+  function scenario(tagsEnabled) {
+    const htmlNamespace = 'http://www.w3.org/1999/xhtml';
+    const node = (attrs = {}, children = []) => {
+      const n = {
+        attrs, children: [], parentElement: null, textContent: '',
+        namespaceURI: htmlNamespace,
+        getAttribute(key) { return this.attrs[key] ?? null; },
+        matches(selector) { return selector.includes('aside[') && this.attrs.root === 'aside'; },
+        appendChild(child) {
+          if (child.parentElement) {
+            child.parentElement.children = child.parentElement.children.filter((entry) => entry !== child);
+          }
+          this.children.push(child);
+          child.parentElement = this;
+        },
+      };
+      for (const child of children) n.appendChild(child);
+      return n;
+    };
+    const tags = node({ 'data-rustok-forum-part-source': 'tags-v1' });
+    const opening = node({ 'data-rustok-forum-part-source': 'opening-v1' }, [tags]);
+    const aside = node({ root: 'aside' }, [opening]);
+    const source = node({
+      'data-rustok-forum-opening-enabled': 'true',
+      'data-rustok-forum-tags-enabled': tagsEnabled ? 'true' : null,
+    }, [aside]);
+    const tagSlot = node({ 'data-rustok-forum-workspace': 'tags-v1' });
+    const openingSlot = node({ 'data-rustok-forum-workspace': 'opening-v1' });
+    const body = node({}, [openingSlot, tagSlot]);
+    const host = node({}, [body, source]);
+    host.matches = () => true;
+    host.querySelectorAll = (selector) => selector.includes('data-fly-page-body') ? [body] : [source];
+    const descendants = (root) => root.children.flatMap((child) => [child, ...descendants(child)]);
+    const matching = (root, selector) => {
+      const m = selector.match(/\[([^=]+)='([^']+)'\]/);
+      return m ? descendants(root).filter((child) => child.getAttribute(m[1]) === m[2]) : [];
+    };
+    body.querySelectorAll = (selector) => matching(body, selector);
+    source.querySelectorAll = (selector) => matching(source, selector);
+    openingSlot.closest = tagSlot.closest = () => host;
+    const mount = new Function('enabledModules', 'landingRoot',
+      bridge.slice(start, end) + '\nreturn placeForumWorkspace;')(
+      () => new Set(['pages', 'forum']),
+      () => body,
+    );
+    mount({ nonce: 'verified', matches: () => true, parentElement: host });
+    assert.deepEqual(openingSlot.children, [opening]);
+    assert.equal(aside.hidden, true);
+    assert.deepEqual(tagSlot.children, tagsEnabled ? [tags] : []);
+    assert.deepEqual(opening.children, tagsEnabled ? [] : [tags]);
+  }
+  scenario(true);
+  scenario(false);
 });

@@ -685,8 +685,20 @@ fn section_home_for_document(
         "blog" if cfg!(feature = "ui-blog") && query.keys().all(|key| key == "lang") => {
             StorefrontSection::Blog
         }
-        "forum" if cfg!(feature = "ui-forum") && query.keys().all(|key| key == "lang") => {
-            StorefrontSection::Forum
+        "forum" if cfg!(feature = "ui-forum") => {
+            if query
+                .get("category")
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+            {
+                StorefrontSection::ForumCategory
+            } else if query
+                .get("topic")
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+            {
+                StorefrontSection::ForumTopic
+            } else {
+                StorefrontSection::Forum
+            }
         }
         _ => return None,
     };
@@ -953,10 +965,10 @@ async fn render_module_page_with_modules(
             if let Some(section) = section_home {
                 let layout_locale = locale.clone();
                 provide_context(crate::app::StorefrontSectionDecoration(
-                    std::sync::Arc::new(move |fallback, shop_slot, blog_slot| {
+                    std::sync::Arc::new(move |fallback, shop_slot, blog_slot, forum_slot| {
                         view! {
                             <rustok_pages_storefront::PublishedStorefrontSectionHome
-                                locale=layout_locale.clone() section fallback shop_slot blog_slot
+                                locale=layout_locale.clone() section fallback shop_slot blog_slot forum_slot
                             />
                         }.into_any()
                     }),

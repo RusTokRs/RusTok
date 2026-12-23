@@ -137,7 +137,7 @@ pub const fn module_preset_catalog() -> ModulePresetCatalog {
             ModulePreset {
                 id: ModulePresetId::Automation,
                 label: "Automation and low-code",
-                roots: &["workflow", "flex", "media"],
+                roots: &["automation", "workflow", "flex", "media"],
                 default_selected: false,
             },
             ModulePreset {
@@ -642,7 +642,7 @@ mod tests {
                 .find(|preset| preset.id == ModulePresetId::Automation)
                 .unwrap()
                 .roots,
-            &["workflow", "flex", "media"]
+            &["automation", "workflow", "flex", "media"]
         );
     }
 

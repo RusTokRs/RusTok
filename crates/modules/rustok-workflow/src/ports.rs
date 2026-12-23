@@ -65,7 +65,7 @@ fn workflow_tenant_id(context: &PortContext) -> Result<Uuid, PortError> {
     Ok(id)
 }
 
-fn workflow_error_to_port_error(error: WorkflowError) -> PortError {
+pub(crate) fn workflow_error_to_port_error(error: WorkflowError) -> PortError {
     match error {
         WorkflowError::NotFound(id) => PortError::new(
             PortErrorKind::NotFound,
@@ -85,17 +85,22 @@ fn workflow_error_to_port_error(error: WorkflowError) -> PortError {
             format!("workflow execution not found: {id}"),
             false,
         ),
-        WorkflowError::NotActive(status) => PortError::new(
+        WorkflowError::NotActive(_) => PortError::new(
             PortErrorKind::Conflict,
             "workflow.not_active",
-            format!("workflow is not active: {status}"),
+            "Workflow operation conflicts with the current state",
             false,
         ),
-        WorkflowError::StepFailed(message)
-        | WorkflowError::UnknownStepType(message)
-        | WorkflowError::InvalidTriggerConfig(message)
-        | WorkflowError::InvalidStepConfig(message) => {
-            PortError::validation("workflow.validation", message)
+        WorkflowError::StepFailed(_) => PortError::new(
+            PortErrorKind::InvariantViolation,
+            "workflow.execution_failed",
+            "Workflow execution could not be completed safely",
+            false,
+        ),
+        WorkflowError::UnknownStepType(_)
+        | WorkflowError::InvalidTriggerConfig(_)
+        | WorkflowError::InvalidStepConfig(_) => {
+            PortError::validation("workflow.validation", "Workflow request is invalid")
         }
         WorkflowError::WebhookSignatureMissing => PortError::new(
             PortErrorKind::Forbidden,
@@ -121,10 +126,10 @@ fn workflow_error_to_port_error(error: WorkflowError) -> PortError {
             format!("workflow version not found: workflow_id={workflow_id}, version={version}"),
             false,
         ),
-        WorkflowError::TemplateNotFound(template_id) => PortError::new(
+        WorkflowError::TemplateNotFound(_) => PortError::new(
             PortErrorKind::NotFound,
             "workflow.template_not_found",
-            format!("workflow template not found: {template_id}"),
+            "Workflow template not found",
             false,
         ),
         WorkflowError::WorkflowDeletionBlocked(id) => PortError::new(
@@ -156,14 +161,14 @@ fn workflow_error_to_port_error(error: WorkflowError) -> PortError {
             "workflow.step_timed_out",
             format!("workflow step timed out: step_id={step_id}, timeout_ms={timeout_ms}"),
         ),
-        WorkflowError::Database(message) => PortError::unavailable(
+        WorkflowError::Database(_) => PortError::unavailable(
             "workflow.database_unavailable",
-            format!("workflow database error: {message}"),
+            "Workflow storage is temporarily unavailable",
         ),
-        WorkflowError::Serialization(message) => PortError::new(
+        WorkflowError::Serialization(_) => PortError::new(
             PortErrorKind::InvariantViolation,
             "workflow.serialization_failed",
-            format!("workflow serialization error: {message}"),
+            "Workflow operation could not be completed safely",
             false,
         ),
     }
@@ -191,6 +196,20 @@ mod tests {
         let context = sample_context("invalid-uuid");
         let err = workflow_tenant_id(&context).unwrap_err();
         assert_eq!(err.code, "workflow.tenant_id_invalid");
+    }
+
+    #[test]
+    fn public_ports_do_not_return_internal_storage_or_executor_text() {
+        let sensitive = "private connection and payload details";
+        for error in [
+            WorkflowError::Database(sea_orm::DbErr::Custom(sensitive.into())),
+            WorkflowError::StepFailed(sensitive.into()),
+            WorkflowError::InvalidTriggerConfig(sensitive.into()),
+            WorkflowError::NotActive(sensitive.into()),
+        ] {
+            let public = workflow_error_to_port_error(error);
+            assert!(!public.message.contains(sensitive));
+        }
     }
 
     #[test]

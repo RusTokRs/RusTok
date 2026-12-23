@@ -36,8 +36,6 @@ static REMOTE_EXECUTOR_REAPER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 #[cfg(feature = "mod-seo")]
 static SEO_BULK_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 static MODULE_WORK_SCHEDULER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
-#[cfg(feature = "mod-workflow")]
-static WORKFLOW_CRON_SCHEDULER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 
 #[cfg(feature = "mod-seo")]
 const SEO_BULK_WORKER_POLL_INTERVAL_MS: u64 = 2_000;
@@ -176,19 +174,6 @@ pub(crate) struct ModuleWorkSchedulerInitializationLock(
 );
 
 impl ModuleWorkSchedulerInitializationLock {
-    pub(crate) fn ensure(ctx: &ServerRuntimeContext) -> Self {
-        ctx.shared_get_or_insert_with(Self::default)
-    }
-}
-
-#[cfg(feature = "mod-workflow")]
-#[derive(Clone, Default)]
-pub(crate) struct WorkflowCronSchedulerInitializationLock(
-    pub(crate) std::sync::Arc<tokio::sync::Mutex<()>>,
-);
-
-#[cfg(feature = "mod-workflow")]
-impl WorkflowCronSchedulerInitializationLock {
     pub(crate) fn ensure(ctx: &ServerRuntimeContext) -> Self {
         ctx.shared_get_or_insert_with(Self::default)
     }
@@ -364,42 +349,6 @@ impl ModuleWorkSchedulerHandle {
     pub fn new(handle: JoinHandle<()>) -> Self {
         Self {
             instance_id: MODULE_WORK_SCHEDULER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed),
-            _handle: handle,
-        }
-    }
-
-    pub fn instance_id(&self) -> u64 {
-        self.instance_id
-    }
-
-    pub fn is_finished(&self) -> bool {
-        self._handle.is_finished()
-    }
-
-    pub async fn join(self) -> std::result::Result<(), tokio::task::JoinError> {
-        self._handle.await
-    }
-
-    fn into_task(self) -> JoinHandle<()> {
-        self._handle
-    }
-}
-
-#[cfg(feature = "mod-workflow")]
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct WorkflowCronSchedulerRequirement(pub(crate) bool);
-
-#[cfg(feature = "mod-workflow")]
-pub struct WorkflowCronSchedulerHandle {
-    instance_id: u64,
-    _handle: JoinHandle<()>,
-}
-
-#[cfg(feature = "mod-workflow")]
-impl WorkflowCronSchedulerHandle {
-    pub fn new(handle: JoinHandle<()>) -> Self {
-        Self {
-            instance_id: WORKFLOW_CRON_SCHEDULER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed),
             _handle: handle,
         }
     }
@@ -720,23 +669,6 @@ pub(crate) fn additional_runtime_worker_snapshots(
             required: local,
             finished: ctx.shared_map::<ProductMediaReleaseWorkerHandle, _>(
                 ProductMediaReleaseWorkerHandle::is_finished,
-            ),
-        },
-        #[cfg(feature = "mod-workflow")]
-        RuntimeWorkerSnapshot {
-            name: "workflow_cron",
-            required: local
-                && ctx
-                    .shared_get::<WorkflowCronSchedulerRequirement>()
-                    .map(|requirement| requirement.0)
-                    .unwrap_or_else(|| {
-                        ctx.settings()
-                            .runtime
-                            .background_workers
-                            .workflow_cron_enabled
-                    }),
-            finished: ctx.shared_map::<WorkflowCronSchedulerHandle, _>(
-                WorkflowCronSchedulerHandle::is_finished,
             ),
         },
     ];
@@ -1565,32 +1497,6 @@ async fn drain_runtime_workers(
         }
     };
 
-    #[cfg(feature = "mod-workflow")]
-    let workflow_drain = async {
-        let initialization = WorkflowCronSchedulerInitializationLock::ensure(runtime_ctx);
-        let deadline = tokio::time::Instant::now() + timeout_duration;
-        let worker = match tokio::time::timeout_at(deadline, initialization.0.lock()).await {
-            Ok(_guard) => runtime_ctx.shared_take::<WorkflowCronSchedulerHandle>(),
-            Err(_) => {
-                failures.record("workflow startup barrier");
-                tracing::warn!("Workflow cron scheduler initialization did not stop within 5s");
-                return;
-            }
-        };
-        if let Some(worker) = worker
-            && !await_runtime_worker_shutdown_until(
-                "Workflow cron scheduler",
-                worker.into_task(),
-                deadline,
-            )
-            .await
-        {
-            failures.record("Workflow cron scheduler");
-        }
-    };
-    #[cfg(not(feature = "mod-workflow"))]
-    let workflow_drain = std::future::ready(());
-
     let watchdog_drain = async {
         if let Some(worker) = runtime_ctx.shared_take::<crate::services::module_transition_watchdog::ModuleTransitionWatchdogHandle>()
             && !await_runtime_worker_shutdown("Module transition watchdog", Some(worker.into_task())).await
@@ -2060,7 +1966,6 @@ async fn drain_runtime_workers(
         reaper_drain,
         seo_drain,
         module_work_drain,
-        workflow_drain,
         watchdog_drain,
         module_artifact_maintenance_drain,
         comments_tcp_drain,
@@ -3066,28 +2971,6 @@ mod tests {
             error
                 .to_string()
                 .contains("durable storage is not initialized")
-        );
-    }
-
-    #[cfg(feature = "mod-workflow")]
-    #[tokio::test]
-    async fn workflow_cron_readiness_uses_the_bootstrap_requirement_marker() {
-        use crate::common::settings::RuntimeHostMode;
-
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let mut settings = RustokSettings::default();
-        settings.runtime.host_mode = RuntimeHostMode::Worker;
-        settings.runtime.background_workers.workflow_cron_enabled = true;
-        let ctx = ServerRuntimeContext::new(db, settings);
-        ctx.shared_insert(super::WorkflowCronSchedulerRequirement(false));
-
-        let workflow = super::runtime_worker_snapshots(&ctx)
-            .into_iter()
-            .find(|worker| worker.name == "workflow_cron")
-            .expect("workflow cron readiness snapshot must be registered");
-        assert!(
-            !workflow.required,
-            "an intentionally disabled scheduler must not keep the worker host unready"
         );
     }
 

@@ -27,7 +27,10 @@ pub use host_authority::{
     HOST_AUTHORITY_REQUIRED, HostAuthority, HostAuthorityContext, authorizes_host_or_permission,
     current_host_authority, with_host_authority_scope,
 };
-pub use oauth_scope::{is_oauth_scope_token, parse_oauth_scope_parameter, scope_matches};
+pub use oauth_scope::{
+    MAX_OAUTH_SCOPE_BYTES, MAX_OAUTH_SCOPE_COUNT, MAX_OAUTH_SCOPE_TOKEN_BYTES,
+    is_oauth_scope_token, oauth_scope_list_is_bounded, parse_oauth_scope_parameter, scope_matches,
+};
 pub use principal_kind::AuthPrincipalKind;
 #[cfg(feature = "server")]
 pub use tenant::{OptionalTenant, TenantContext, TenantContextExt, TenantContextExtension};

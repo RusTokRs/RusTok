@@ -1329,6 +1329,7 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
                     &workspace_canvas_instance_id,
                     &workspace_runtime_context,
                     canvas_nonce.as_ref().map(UiCspNonce::as_str),
+                    route_locale.as_deref(),
                 );
                 (
                     Some(rsx! {

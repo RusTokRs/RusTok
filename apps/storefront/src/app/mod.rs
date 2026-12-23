@@ -171,6 +171,7 @@ pub(crate) struct StorefrontSectionDecoration(
                 Option<ChildrenFn>,
                 Option<rustok_pages_storefront::ShopCatalogSlotRenderer>,
                 Option<rustok_pages_storefront::BlogEditorialSlotRenderer>,
+                Option<rustok_pages_storefront::ForumWorkspaceRenderer>,
             ) -> AnyView
             + Send
             + Sync,
@@ -219,7 +220,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                                     Some((request, body))
                                 }).collect()
                             });
-                        (render.0)(Some(fallback), Some(shop_slot), None)
+                        (render.0)(Some(fallback), Some(shop_slot), None, None)
                     }
                     None => fallback(),
                 });
@@ -300,21 +301,43 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                 }
                 .into_any()
             });
-        let content = (render.0)(Some(fallback), None, Some(slot));
+        let content = (render.0)(Some(fallback), None, Some(slot), None);
         let body = view! { <main class="container-app px-4 py-10">{content}</main> }.into_any();
         return view! { <StorefrontLayout locale body /> }.into_any();
     }
-    #[cfg(feature = "ssr")]
-    let decoration = section_owner.map(|render| (render.0)(None, None, None));
-    #[cfg(not(feature = "ssr"))]
-    let decoration: Option<AnyView> = None;
     let body = match page_for_route_segment(route_segment.as_str(), Some(&enabled_modules)) {
         StorefrontPageLookup::Found(page) => {
+            #[cfg(feature = "ssr")]
+            let (decoration, module_body) = match section_owner {
+                #[cfg(feature = "ui-forum")]
+                Some(render) if route_segment == "forum" => {
+                    let page_render = page.render;
+                    let fallback: ChildrenFn = std::sync::Arc::new(move || page_render());
+                    let forum_slot: rustok_pages_storefront::ForumWorkspaceRenderer =
+                        std::sync::Arc::new(move |plan| {
+                            provide_context(rustok_forum_storefront::ForumBlockLayout {
+                                categories: plan.categories,
+                                topics: plan.topics,
+                                opening: plan.opening,
+                                replies: plan.replies,
+                                outline: plan.outline,
+                                tags: plan.tags,
+                            });
+                            page_render()
+                        });
+                    (None, (render.0)(Some(fallback), None, None, Some(forum_slot)))
+                }
+                Some(render) => (Some((render.0)(None, None, None, None)), (page.render)()),
+                None => (None, (page.render)()),
+            };
+            #[cfg(not(feature = "ssr"))]
+            let (decoration, module_body): (Option<AnyView>, AnyView) =
+                (None, (page.render)());
             if page.full_width {
                 view! {
                     <main class="w-full px-2 sm:px-6 py-4">
                         {decoration}
-                        {(page.render)()}
+                        {module_body}
                     </main>
                 }
                 .into_any()
@@ -329,7 +352,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                                 <h1 class="text-4xl font-bold text-foreground">{page.title}</h1>
                             </div>
                             {decoration}
-                            {(page.render)()}
+                            {module_body}
                         </section>
                     </main>
                 }

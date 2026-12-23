@@ -283,7 +283,31 @@ pub fn generate_refresh_token() -> Result<String> {
     OsRng
         .try_fill_bytes(&mut bytes)
         .map_err(|_| AuthError::RefreshTokenGenerationFailed)?;
+    if bytes == [0; 32] {
+        return Err(AuthError::RefreshTokenGenerationFailed);
+    }
     Ok(hex::encode(bytes))
+}
+
+/// All newly generated opaque refresh and mailbox challenge values are
+/// nonzero 256-bit lowercase hexadecimal secrets.
+pub fn is_canonical_opaque_credential(value: &str) -> bool {
+    crate::is_canonical_auth_mac_tag(value) && value.bytes().any(|byte| byte != b'0')
+}
+
+/// Bound untrusted legacy refresh values before hashing. Newly issued values
+/// use the canonical format; legacy opaque values retain trim+hash semantics.
+pub const MAX_PRESENTED_REFRESH_TOKEN_BYTES: usize = 1024;
+
+pub fn hash_presented_refresh_token(token: &str) -> Option<String> {
+    if token.len() > MAX_PRESENTED_REFRESH_TOKEN_BYTES {
+        return None;
+    }
+    let token = token.trim();
+    if token.is_empty() || token.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    Some(hash_refresh_token(token))
 }
 
 /// SHA-256 hash of a refresh token for secure storage.
@@ -295,9 +319,69 @@ pub fn hash_refresh_token(token: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
+const DUMMY_PASSWORD_VALUE: &str = "rustok-timing-equalization-dummy";
+
+static DUMMY_PASSWORD_HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// A valid Argon2id hash of a non-credential constant, generated once per
+/// process. Verifying a candidate password against it costs the same as
+/// verifying against a real stored hash, which keeps unknown-email logins
+/// indistinguishable by latency from wrong-password logins.
+pub fn dummy_password_hash() -> Result<String> {
+    if let Some(hash) = DUMMY_PASSWORD_HASH.get() {
+        return Ok(hash.clone());
+    }
+    let generated = hash_password(DUMMY_PASSWORD_VALUE)?;
+    Ok(DUMMY_PASSWORD_HASH.get_or_init(|| generated).clone())
+}
+
+/// Async initialization uses the same bounded credential admission as every
+/// other hash. The OnceCell only publishes a finished hash, never holds a
+/// blocking initialization lock during Argon2 work. Concurrent cold callers
+/// may generate redundant candidates, but only one value is published and
+/// every candidate is bounded. The host prewarms before serving requests.
+pub async fn dummy_password_hash_async() -> Result<String> {
+    if let Some(hash) = DUMMY_PASSWORD_HASH.get() {
+        return Ok(hash.clone());
+    }
+    let generated = hash_password_async(DUMMY_PASSWORD_VALUE.to_string()).await?;
+    Ok(DUMMY_PASSWORD_HASH.get_or_init(|| generated).clone())
+}
+
+/// Perform a fixed-cost password verification on public account-lookup
+/// paths so an unknown address does not return materially faster than a
+/// known address. The dummy hash is prewarmed during host initialization.
+pub async fn mask_auth_lookup_timing() -> Result<()> {
+    let dummy_hash = dummy_password_hash_async().await?;
+    verify_password_async(DUMMY_PASSWORD_VALUE.to_string(), dummy_hash).await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opaque_credential_admission_is_bounded_and_canonical() {
+        assert!(is_canonical_opaque_credential(&"a".repeat(64)));
+        assert!(!is_canonical_opaque_credential(&"0".repeat(64)));
+        assert!(!is_canonical_opaque_credential(&"A".repeat(64)));
+        assert!(!is_canonical_opaque_credential(&"a".repeat(63)));
+        assert!(
+            hash_presented_refresh_token(&"x".repeat(MAX_PRESENTED_REFRESH_TOKEN_BYTES)).is_some()
+        );
+        assert!(
+            hash_presented_refresh_token(&"x".repeat(MAX_PRESENTED_REFRESH_TOKEN_BYTES + 1))
+                .is_none()
+        );
+        assert!(hash_presented_refresh_token(" \n ").is_none());
+        assert!(hash_presented_refresh_token("a\0b").is_none());
+        assert!(hash_presented_refresh_token("hello world").is_none());
+        assert_eq!(
+            hash_presented_refresh_token(" legacy "),
+            Some(hash_refresh_token("legacy"))
+        );
+    }
 
     #[tokio::test(start_paused = true)]
     async fn credential_admission_bounds_waiters_and_releases_cancelled_or_expired_waits() {

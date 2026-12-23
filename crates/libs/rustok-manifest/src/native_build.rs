@@ -375,8 +375,19 @@ mod-example = []
                 .collect::<BTreeSet<_>>(),
             BTreeSet::from(family)
         );
+        // Marketplace does not select the optional Automation authoring owner.
+        assert_eq!(
+            base.modules
+                .keys()
+                .filter(|slug| !explicit.modules.contains_key(*slug))
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["automation"])
+        );
         for (slug, spec) in &base.modules {
-            assert_eq!(explicit.modules.get(slug), Some(spec), "{slug}");
+            if slug != "automation" {
+                assert_eq!(explicit.modules.get(slug), Some(spec), "{slug}");
+            }
         }
         assert_eq!(
             base.settings
@@ -419,6 +430,20 @@ mod-example = []
         for slug in family {
             assert!(selected_family.contains(&format!("mod-{slug}")));
         }
+        let marketplace_modules = graph.effective_module_slugs(&selected_family).unwrap();
+        assert!(marketplace_modules.contains("workflow"));
+        assert!(!marketplace_modules.contains("automation"));
+        let workflow_only = graph.select(|slug| slug == "workflow").unwrap();
+        assert!(
+            !graph
+                .effective_module_slugs(&workflow_only)
+                .unwrap()
+                .contains("automation")
+        );
+        let automation = graph.select(|slug| slug == "automation").unwrap();
+        let automation_modules = graph.effective_module_slugs(&automation).unwrap();
+        assert!(automation_modules.contains("automation"));
+        assert!(automation_modules.contains("workflow"));
         assert_eq!(
             market_modules(&["mod-marketplace".into()]),
             family.into_iter().map(str::to_owned).collect()

@@ -130,6 +130,8 @@ export type AppMessageKey =
   | 'app.nav.attributes'
   | 'app-nav-automation'
   | 'app.nav.automation'
+  | 'app-nav-automationTemplates'
+  | 'app.nav.automationTemplates'
   | 'app-nav-blog'
   | 'app.nav.blog'
   | 'app-nav-brands'
@@ -306,14 +308,44 @@ export type AppMessageKey =
   | 'automation.choose'
   | 'automation-config'
   | 'automation.config'
+  | 'automation-cron'
+  | 'automation.cron'
+  | 'automation-cronExpression'
+  | 'automation.cronExpression'
+  | 'automation-cronRequired'
+  | 'automation.cronRequired'
   | 'automation-description'
   | 'automation.description'
   | 'automation-edit'
   | 'automation.edit'
+  | 'automation-editStep'
+  | 'automation.editStep'
   | 'automation-empty'
   | 'automation.empty'
+  | 'automation-emptySteps'
+  | 'automation.emptySteps'
+  | 'automation-event'
+  | 'automation.event'
+  | 'automation-eventRequired'
+  | 'automation.eventRequired'
+  | 'automation-eventType'
+  | 'automation.eventType'
+  | 'automation-execution'
+  | 'automation.execution'
+  | 'automation-invalidConfig'
+  | 'automation.invalidConfig'
+  | 'automation-invalidPosition'
+  | 'automation.invalidPosition'
+  | 'automation-invalidStep'
+  | 'automation.invalidStep'
+  | 'automation-invalidTimeout'
+  | 'automation.invalidTimeout'
+  | 'automation-journal'
+  | 'automation.journal'
   | 'automation-list'
   | 'automation.list'
+  | 'automation-manual'
+  | 'automation.manual'
   | 'automation-name'
   | 'automation.name'
   | 'automation-new'
@@ -324,24 +356,46 @@ export type AppMessageKey =
   | 'automation.payload'
   | 'automation-policy'
   | 'automation.policy'
+  | 'automation-position'
+  | 'automation.position'
+  | 'automation-positionHint'
+  | 'automation.positionHint'
   | 'automation-prefix'
   | 'automation.prefix'
   | 'automation-remove'
   | 'automation.remove'
   | 'automation-restore'
   | 'automation.restore'
+  | 'automation-retryHint'
+  | 'automation.retryHint'
+  | 'automation-revokeHint'
+  | 'automation.revokeHint'
   | 'automation-run'
   | 'automation.run'
   | 'automation-save'
   | 'automation.save'
   | 'automation-secret'
   | 'automation.secret'
+  | 'automation-secretHint'
+  | 'automation.secretHint'
+  | 'automation-secretLength'
+  | 'automation.secretLength'
+  | 'automation-secretRequired'
+  | 'automation.secretRequired'
   | 'automation-slug'
   | 'automation.slug'
+  | 'automation-slugRequired'
+  | 'automation.slugRequired'
+  | 'automation-stepFailed'
+  | 'automation.stepFailed'
   | 'automation-steps'
   | 'automation.steps'
   | 'automation-templates'
   | 'automation.templates'
+  | 'automation-timeout'
+  | 'automation.timeout'
+  | 'automation-timeoutHint'
+  | 'automation.timeoutHint'
   | 'automation-title'
   | 'automation.title'
   | 'automation-trigger'
@@ -352,6 +406,8 @@ export type AppMessageKey =
   | 'automation.use'
   | 'automation-versions'
   | 'automation.versions'
+  | 'automation-webhook'
+  | 'automation.webhook'
   | 'blog-categories-actionsHeader'
   | 'blog.categories.actionsHeader'
   | 'blog-categories-add'
@@ -1656,6 +1712,10 @@ export type AppMessageKey =
   | 'pages.homepages.description'
   | 'pages-homepages-forum'
   | 'pages.homepages.forum'
+  | 'pages-homepages-forumCategory'
+  | 'pages.homepages.forumCategory'
+  | 'pages-homepages-forumTopic'
+  | 'pages.homepages.forumTopic'
   | 'pages-homepages-inheriting'
   | 'pages.homepages.inheriting'
   | 'pages-homepages-language'
@@ -4040,6 +4100,8 @@ export interface AppMessageArgs {
   'app.nav.attributes'?: Record<string, never>;
   'app-nav-automation'?: Record<string, never>;
   'app.nav.automation'?: Record<string, never>;
+  'app-nav-automationTemplates'?: Record<string, never>;
+  'app.nav.automationTemplates'?: Record<string, never>;
   'app-nav-blog'?: Record<string, never>;
   'app.nav.blog'?: Record<string, never>;
   'app-nav-brands'?: Record<string, never>;
@@ -4216,14 +4278,44 @@ export interface AppMessageArgs {
   'automation.choose'?: Record<string, never>;
   'automation-config'?: Record<string, never>;
   'automation.config'?: Record<string, never>;
+  'automation-cron'?: Record<string, never>;
+  'automation.cron'?: Record<string, never>;
+  'automation-cronExpression'?: Record<string, never>;
+  'automation.cronExpression'?: Record<string, never>;
+  'automation-cronRequired'?: Record<string, never>;
+  'automation.cronRequired'?: Record<string, never>;
   'automation-description'?: Record<string, never>;
   'automation.description'?: Record<string, never>;
   'automation-edit'?: Record<string, never>;
   'automation.edit'?: Record<string, never>;
+  'automation-editStep'?: Record<string, never>;
+  'automation.editStep'?: Record<string, never>;
   'automation-empty'?: Record<string, never>;
   'automation.empty'?: Record<string, never>;
+  'automation-emptySteps'?: Record<string, never>;
+  'automation.emptySteps'?: Record<string, never>;
+  'automation-event'?: Record<string, never>;
+  'automation.event'?: Record<string, never>;
+  'automation-eventRequired'?: Record<string, never>;
+  'automation.eventRequired'?: Record<string, never>;
+  'automation-eventType'?: Record<string, never>;
+  'automation.eventType'?: Record<string, never>;
+  'automation-execution'?: Record<string, never>;
+  'automation.execution'?: Record<string, never>;
+  'automation-invalidConfig'?: Record<string, never>;
+  'automation.invalidConfig'?: Record<string, never>;
+  'automation-invalidPosition'?: Record<string, never>;
+  'automation.invalidPosition'?: Record<string, never>;
+  'automation-invalidStep'?: Record<string, never>;
+  'automation.invalidStep'?: Record<string, never>;
+  'automation-invalidTimeout'?: Record<string, never>;
+  'automation.invalidTimeout'?: Record<string, never>;
+  'automation-journal'?: Record<string, never>;
+  'automation.journal'?: Record<string, never>;
   'automation-list'?: Record<string, never>;
   'automation.list'?: Record<string, never>;
+  'automation-manual'?: Record<string, never>;
+  'automation.manual'?: Record<string, never>;
   'automation-name'?: Record<string, never>;
   'automation.name'?: Record<string, never>;
   'automation-new'?: Record<string, never>;
@@ -4234,24 +4326,46 @@ export interface AppMessageArgs {
   'automation.payload'?: Record<string, never>;
   'automation-policy'?: Record<string, never>;
   'automation.policy'?: Record<string, never>;
+  'automation-position'?: Record<string, never>;
+  'automation.position'?: Record<string, never>;
+  'automation-positionHint'?: Record<string, never>;
+  'automation.positionHint'?: Record<string, never>;
   'automation-prefix'?: Record<string, never>;
   'automation.prefix'?: Record<string, never>;
   'automation-remove'?: Record<string, never>;
   'automation.remove'?: Record<string, never>;
   'automation-restore'?: Record<string, never>;
   'automation.restore'?: Record<string, never>;
+  'automation-retryHint'?: Record<string, never>;
+  'automation.retryHint'?: Record<string, never>;
+  'automation-revokeHint'?: Record<string, never>;
+  'automation.revokeHint'?: Record<string, never>;
   'automation-run'?: Record<string, never>;
   'automation.run'?: Record<string, never>;
   'automation-save'?: Record<string, never>;
   'automation.save'?: Record<string, never>;
   'automation-secret'?: Record<string, never>;
   'automation.secret'?: Record<string, never>;
+  'automation-secretHint'?: Record<string, never>;
+  'automation.secretHint'?: Record<string, never>;
+  'automation-secretLength'?: Record<string, never>;
+  'automation.secretLength'?: Record<string, never>;
+  'automation-secretRequired'?: Record<string, never>;
+  'automation.secretRequired'?: Record<string, never>;
   'automation-slug'?: Record<string, never>;
   'automation.slug'?: Record<string, never>;
+  'automation-slugRequired'?: Record<string, never>;
+  'automation.slugRequired'?: Record<string, never>;
+  'automation-stepFailed'?: Record<string, never>;
+  'automation.stepFailed'?: Record<string, never>;
   'automation-steps'?: Record<string, never>;
   'automation.steps'?: Record<string, never>;
   'automation-templates'?: Record<string, never>;
   'automation.templates'?: Record<string, never>;
+  'automation-timeout'?: Record<string, never>;
+  'automation.timeout'?: Record<string, never>;
+  'automation-timeoutHint'?: Record<string, never>;
+  'automation.timeoutHint'?: Record<string, never>;
   'automation-title'?: Record<string, never>;
   'automation.title'?: Record<string, never>;
   'automation-trigger'?: Record<string, never>;
@@ -4262,6 +4376,8 @@ export interface AppMessageArgs {
   'automation.use'?: Record<string, never>;
   'automation-versions'?: Record<string, never>;
   'automation.versions'?: Record<string, never>;
+  'automation-webhook'?: Record<string, never>;
+  'automation.webhook'?: Record<string, never>;
   'blog-categories-actionsHeader'?: Record<string, never>;
   'blog.categories.actionsHeader'?: Record<string, never>;
   'blog-categories-add'?: Record<string, never>;
@@ -5566,6 +5682,10 @@ export interface AppMessageArgs {
   'pages.homepages.description'?: Record<string, never>;
   'pages-homepages-forum'?: Record<string, never>;
   'pages.homepages.forum'?: Record<string, never>;
+  'pages-homepages-forumCategory'?: Record<string, never>;
+  'pages.homepages.forumCategory'?: Record<string, never>;
+  'pages-homepages-forumTopic'?: Record<string, never>;
+  'pages.homepages.forumTopic'?: Record<string, never>;
   'pages-homepages-inheriting'?: Record<string, never>;
   'pages.homepages.inheriting'?: Record<string, never>;
   'pages-homepages-language'?: Record<string, never>;
@@ -7951,6 +8071,8 @@ export interface AppMessages {
   'app.nav.attributes': Record<string, never>;
   'app-nav-automation': Record<string, never>;
   'app.nav.automation': Record<string, never>;
+  'app-nav-automationTemplates': Record<string, never>;
+  'app.nav.automationTemplates': Record<string, never>;
   'app-nav-blog': Record<string, never>;
   'app.nav.blog': Record<string, never>;
   'app-nav-brands': Record<string, never>;
@@ -8127,14 +8249,44 @@ export interface AppMessages {
   'automation.choose': Record<string, never>;
   'automation-config': Record<string, never>;
   'automation.config': Record<string, never>;
+  'automation-cron': Record<string, never>;
+  'automation.cron': Record<string, never>;
+  'automation-cronExpression': Record<string, never>;
+  'automation.cronExpression': Record<string, never>;
+  'automation-cronRequired': Record<string, never>;
+  'automation.cronRequired': Record<string, never>;
   'automation-description': Record<string, never>;
   'automation.description': Record<string, never>;
   'automation-edit': Record<string, never>;
   'automation.edit': Record<string, never>;
+  'automation-editStep': Record<string, never>;
+  'automation.editStep': Record<string, never>;
   'automation-empty': Record<string, never>;
   'automation.empty': Record<string, never>;
+  'automation-emptySteps': Record<string, never>;
+  'automation.emptySteps': Record<string, never>;
+  'automation-event': Record<string, never>;
+  'automation.event': Record<string, never>;
+  'automation-eventRequired': Record<string, never>;
+  'automation.eventRequired': Record<string, never>;
+  'automation-eventType': Record<string, never>;
+  'automation.eventType': Record<string, never>;
+  'automation-execution': Record<string, never>;
+  'automation.execution': Record<string, never>;
+  'automation-invalidConfig': Record<string, never>;
+  'automation.invalidConfig': Record<string, never>;
+  'automation-invalidPosition': Record<string, never>;
+  'automation.invalidPosition': Record<string, never>;
+  'automation-invalidStep': Record<string, never>;
+  'automation.invalidStep': Record<string, never>;
+  'automation-invalidTimeout': Record<string, never>;
+  'automation.invalidTimeout': Record<string, never>;
+  'automation-journal': Record<string, never>;
+  'automation.journal': Record<string, never>;
   'automation-list': Record<string, never>;
   'automation.list': Record<string, never>;
+  'automation-manual': Record<string, never>;
+  'automation.manual': Record<string, never>;
   'automation-name': Record<string, never>;
   'automation.name': Record<string, never>;
   'automation-new': Record<string, never>;
@@ -8145,24 +8297,46 @@ export interface AppMessages {
   'automation.payload': Record<string, never>;
   'automation-policy': Record<string, never>;
   'automation.policy': Record<string, never>;
+  'automation-position': Record<string, never>;
+  'automation.position': Record<string, never>;
+  'automation-positionHint': Record<string, never>;
+  'automation.positionHint': Record<string, never>;
   'automation-prefix': Record<string, never>;
   'automation.prefix': Record<string, never>;
   'automation-remove': Record<string, never>;
   'automation.remove': Record<string, never>;
   'automation-restore': Record<string, never>;
   'automation.restore': Record<string, never>;
+  'automation-retryHint': Record<string, never>;
+  'automation.retryHint': Record<string, never>;
+  'automation-revokeHint': Record<string, never>;
+  'automation.revokeHint': Record<string, never>;
   'automation-run': Record<string, never>;
   'automation.run': Record<string, never>;
   'automation-save': Record<string, never>;
   'automation.save': Record<string, never>;
   'automation-secret': Record<string, never>;
   'automation.secret': Record<string, never>;
+  'automation-secretHint': Record<string, never>;
+  'automation.secretHint': Record<string, never>;
+  'automation-secretLength': Record<string, never>;
+  'automation.secretLength': Record<string, never>;
+  'automation-secretRequired': Record<string, never>;
+  'automation.secretRequired': Record<string, never>;
   'automation-slug': Record<string, never>;
   'automation.slug': Record<string, never>;
+  'automation-slugRequired': Record<string, never>;
+  'automation.slugRequired': Record<string, never>;
+  'automation-stepFailed': Record<string, never>;
+  'automation.stepFailed': Record<string, never>;
   'automation-steps': Record<string, never>;
   'automation.steps': Record<string, never>;
   'automation-templates': Record<string, never>;
   'automation.templates': Record<string, never>;
+  'automation-timeout': Record<string, never>;
+  'automation.timeout': Record<string, never>;
+  'automation-timeoutHint': Record<string, never>;
+  'automation.timeoutHint': Record<string, never>;
   'automation-title': Record<string, never>;
   'automation.title': Record<string, never>;
   'automation-trigger': Record<string, never>;
@@ -8173,6 +8347,8 @@ export interface AppMessages {
   'automation.use': Record<string, never>;
   'automation-versions': Record<string, never>;
   'automation.versions': Record<string, never>;
+  'automation-webhook': Record<string, never>;
+  'automation.webhook': Record<string, never>;
   'blog-categories-actionsHeader': Record<string, never>;
   'blog.categories.actionsHeader': Record<string, never>;
   'blog-categories-add': Record<string, never>;
@@ -9477,6 +9653,10 @@ export interface AppMessages {
   'pages.homepages.description': Record<string, never>;
   'pages-homepages-forum': Record<string, never>;
   'pages.homepages.forum': Record<string, never>;
+  'pages-homepages-forumCategory': Record<string, never>;
+  'pages.homepages.forumCategory': Record<string, never>;
+  'pages-homepages-forumTopic': Record<string, never>;
+  'pages.homepages.forumTopic': Record<string, never>;
   'pages-homepages-inheriting': Record<string, never>;
   'pages.homepages.inheriting': Record<string, never>;
   'pages-homepages-language': Record<string, never>;

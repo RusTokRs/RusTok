@@ -90,7 +90,21 @@ channel boundaries. A channel with no applicable assignment keeps its normal
 built-in view. Non-web targets can inspect inheritance but this workspace does not
 promise a Page Builder renderer for them or expose web URL settings.
 
-Shop, Blog, Forum and category decoration appear only if the required modules are
+Forum has separate assignments for its homepage, category/subcategory layout and
+topic layout. Each uses the same channel, target and language rules. Insert the **Live Forum workspace** block into any of the three assigned pages.
+Its position in the published document determines where the current route’s
+Forum workspace appears; the block stores no category/topic identity or viewer
+data. Existing assignments without the block keep the live view after their
+published content. Duplicate markers never duplicate the workspace. The category directory and topic feed can also be inserted as separate blocks
+on the Forum homepage/category layout; they use the same authorized route and
+selection state as the workspace. Unplaced thread preview/composer remain in the
+workspace. On the topic layout, opening post, replies, outline/timeline and topic tags are independent
+blocks. They retain the one route-owned thread, reply cursor, numbering and
+composer; unplaced parts remain in the workspace. The Forum Homepage, Forum Category
+and Forum Topic starters provide editable layouts using these same slots; publish
+a page and assign it under Pages → Homepages for the desired channel and language.
+The isolated authoring canvas labels empty Forum slots in the editor language;
+these visual placeholders are not included in the published artifact. Shop, Blog, Forum and category decoration appear only if the required modules are
 enabled in the selected channel. These assignments do not change Product,
 navigation, checkout or existing URLs. Channel owns the stored configuration and
 the revision used for updates; Pages owns the published artifact and rechecks its

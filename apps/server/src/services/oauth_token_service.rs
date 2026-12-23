@@ -1,7 +1,8 @@
 use axum::http::StatusCode;
 use chrono::Utc;
 use rustok_api::context::{
-    parse_oauth_scope_parameter, restrict_permissions_to_scopes, scope_matches,
+    oauth_scope_list_is_bounded, parse_oauth_scope_parameter, restrict_permissions_to_scopes,
+    scope_matches,
 };
 use rustok_auth::{AuthRefreshRetryKey, OauthAccessTokenInput, TokenRequest, TokenResponse};
 use sea_orm::{
@@ -9,7 +10,6 @@ use sea_orm::{
     QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait, TryIntoModel,
     sea_query::{Expr, LockBehavior, LockType},
 };
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::auth::{self, AuthConfig};
@@ -21,7 +21,9 @@ use crate::models::{
     tenants,
     users::{self, Entity as Users},
 };
-use crate::services::oauth_app::{OAuthAppService, lock_oauth_app_for_mutation};
+use crate::services::oauth_app::{
+    OAuthAppService, lock_oauth_app_for_mutation, registered_redirect_is_allowed,
+};
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerAuthRuntime;
 
@@ -515,6 +517,11 @@ async fn authenticate_client(
     client_secret: Option<&str>,
     operation: OAuthClientOperation,
 ) -> Result<ClientAuthentication, OAuthTokenProtocolError> {
+    if client_secret.is_some_and(|secret| secret.len() > rustok_auth::MAX_PASSWORD_LENGTH_BYTES) {
+        return Err(OAuthTokenProtocolError::invalid_client(
+            "Invalid client credentials",
+        ));
+    }
     let authentication = client_authentication_policy(app, operation, client_secret.is_some())?;
     if authentication == ClientAuthentication::Public {
         return Ok(authentication);
@@ -588,7 +595,11 @@ fn validate_scope_subset(
 ) -> Result<(), OAuthTokenProtocolError> {
     // An empty persisted authorization code or refresh grant must not pass
     // a vacuous subset check and be exchanged for a new credential.
-    if !requested.is_empty() && requested.iter().all(|scope| scope_matches(allowed, scope)) {
+    if !requested.is_empty()
+        && oauth_scope_list_is_bounded(allowed)
+        && oauth_scope_list_is_bounded(requested)
+        && requested.iter().all(|scope| scope_matches(allowed, scope))
+    {
         Ok(())
     } else {
         Err(OAuthTokenProtocolError::invalid_scope(
@@ -606,7 +617,8 @@ async fn validate_authorization_code(
     verifier: &str,
     clock: &OAuthClock<'_>,
 ) -> Result<oauth_codes::Model, OAuthTokenProtocolError> {
-    let code_hash = hex::encode(Sha256::digest(raw_code.as_bytes()));
+    let code_hash = rustok_auth::hash_presented_oauth_authorization_code(raw_code)
+        .ok_or_else(|| OAuthTokenProtocolError::invalid_grant("Invalid authorization code"))?;
     let code = oauth_codes::Entity::find()
         .filter(oauth_codes::Column::CodeHash.eq(code_hash))
         .filter(oauth_codes::Column::AppId.eq(app.id))
@@ -632,7 +644,7 @@ async fn validate_authorization_code(
             "redirect_uri does not match the authorization request",
         ));
     }
-    if !app.redirect_uris_list().contains(&code.redirect_uri) {
+    if !registered_redirect_is_allowed(app, &code.redirect_uri) {
         return Err(OAuthTokenProtocolError::invalid_grant(
             "Authorization code redirect URI is no longer registered",
         ));
@@ -643,7 +655,7 @@ async fn validate_authorization_code(
         ));
     }
 
-    if !OAuthAppService::verify_pkce(&code.code_challenge, verifier) {
+    if !rustok_auth::verify_pkce_s256(&code.code_challenge, verifier) {
         return Err(OAuthTokenProtocolError::invalid_grant(
             "PKCE verification failed",
         ));
@@ -702,7 +714,8 @@ async fn validate_refresh_token(
     allow_recovery: bool,
     clock: &OAuthClock<'_>,
 ) -> Result<oauth_tokens::Model, OAuthTokenProtocolError> {
-    let token_hash = auth::hash_refresh_token(raw_token);
+    let token_hash = rustok_auth::hash_presented_refresh_token(raw_token)
+        .ok_or_else(|| OAuthTokenProtocolError::invalid_grant("Invalid refresh token"))?;
     let token = OAuthTokens::find()
         .filter(oauth_tokens::Column::TokenHash.eq(token_hash.clone()))
         .filter(oauth_tokens::Column::AppId.eq(app.id))
@@ -2112,10 +2125,7 @@ async fn commit_authorization_code_exchange(
         // must not result in a persisted refresh credential.
         require_grant(&current_app, REFRESH_TOKEN_GRANT)?;
     }
-    if !current_app
-        .redirect_uris_list()
-        .contains(&code.redirect_uri)
-    {
+    if !registered_redirect_is_allowed(&current_app, &code.redirect_uri) {
         return Err(OAuthTokenProtocolError::invalid_grant(
             "Authorization code redirect URI is no longer registered",
         ));
@@ -2805,8 +2815,8 @@ mod tests {
     use super::{
         ClientAuthentication, OAuthClientOperation, PreparedOAuthTokens, REFRESH_TOKEN_GRANT,
         USER_REFRESH_FAMILY_ABSOLUTE_LIFETIME_DAYS, authenticate_client, commit_refresh_rotation,
-        lock_active_oauth_subject, refresh_family_deadline, require_grant, resolve_client,
-        scopes_for_refresh, validate_requested_scopes,
+        lock_active_oauth_subject, refresh_family_deadline, registered_redirect_is_allowed,
+        require_grant, resolve_client, scopes_for_refresh, validate_requested_scopes,
     };
     use crate::models::{
         oauth_apps, oauth_authorization_codes as oauth_codes, oauth_consents, oauth_tokens,
@@ -3109,6 +3119,41 @@ mod tests {
             created_at: now,
             updated_at: now,
         }
+    }
+
+    #[test]
+    fn persisted_redirects_cannot_bypass_registration_policy() {
+        let mut client = app(
+            serde_json::json!(["openid"]),
+            serde_json::json!(["authorization_code"]),
+        );
+        let unsafe_uris = [
+            "javascript:alert(1)",
+            "https://user:password@example.com/callback",
+            "http://example.com/callback",
+            "https://example.com/callback?%63ode=bad",
+            "https://example.com/callback#fragment",
+            "http://localhost:3000/callback",
+        ];
+        client.redirect_uris = serde_json::json!(unsafe_uris);
+        for uri in unsafe_uris {
+            assert!(!registered_redirect_is_allowed(&client, uri), "{uri}");
+        }
+        let loopback = "http://localhost:3000/callback";
+        client.app_type = "first_party".into();
+        client.metadata = serde_json::json!({"public_url": "http://localhost:3000"});
+        assert!(!registered_redirect_is_allowed(&client, loopback));
+        client.auto_created = true;
+        client.manifest_ref = Some("manifest".into());
+        assert!(registered_redirect_is_allowed(&client, loopback));
+        client.metadata = serde_json::json!({"public_url": "https://example.com"});
+        assert!(!registered_redirect_is_allowed(&client, loopback));
+        client.app_type = "mobile".into();
+        assert!(registered_redirect_is_allowed(&client, loopback));
+        assert!(!registered_redirect_is_allowed(
+            &client,
+            "http://localhost:3000/other"
+        ));
     }
 
     #[test]
@@ -5142,6 +5187,33 @@ mod tests {
                 "invalid_scope"
             );
         }
+    }
+
+    #[test]
+    fn bounded_scope_budget_rejects_oversized_persisted_policy_and_refresh_grant() {
+        let mut too_many =
+            vec!["catalog:read".to_owned(); rustok_api::context::MAX_OAUTH_SCOPE_COUNT + 1];
+        too_many[0] = "catalog:*".into();
+        let app = app(
+            serde_json::json!(too_many),
+            serde_json::json!(["client_credentials"]),
+        );
+        assert_eq!(
+            validate_requested_scopes(&app, None).unwrap_err().error,
+            "invalid_scope"
+        );
+        assert_eq!(
+            validate_requested_scopes(&app, Some("catalog:read"))
+                .unwrap_err()
+                .error,
+            "invalid_scope"
+        );
+        assert_eq!(
+            scopes_for_refresh(&too_many, Some("catalog:read"))
+                .unwrap_err()
+                .error,
+            "invalid_scope"
+        );
     }
 
     #[test]

@@ -175,7 +175,9 @@ test('host cookie admission rejects duplicate names and orphan access credential
     pair + '; rustok-access=a; rustok-access=b',
     'rustok-access=orphan',
     'rustok-session=' + refreshToken,
-    pair + '; rustok-access=a,b'
+    pair + '; rustok-access=a,b',
+    pair + '; rustok-access=a\x00b',
+    pair + '; rustok-access=' + 'a'.repeat(16385)
   ]) {
     const result = parseRustokHostCookies(value);
     assert.equal(result.invalid, true);
@@ -564,4 +566,11 @@ test('explicit BFF session intent fails closed after account switch, logout or m
   assert.equal(matchesExpectedRustokSession(first + ',' + first, first), false);
   assert.equal(matchesExpectedRustokSession('', first), false);
   assert.equal(matchesExpectedRustokSession(null, first), true);
+});
+
+
+test('access projection and refresh envelope reject oversized wire values', () => {
+  assert.equal(parseRustokRefreshCredential('a'.repeat(10000)), null);
+  assert.equal(rustokDirectSessionClaims('a.' + 'a'.repeat(16384) + '.b'), null);
+  assert.equal(isRustokAccessTokenExpiring('a.' + 'a'.repeat(16384) + '.b'), true);
 });

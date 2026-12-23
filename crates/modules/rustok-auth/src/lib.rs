@@ -36,7 +36,9 @@ pub mod lifecycle;
 pub mod migrations;
 pub mod module;
 pub mod oauth_app_translation;
+mod oauth_credentials;
 pub mod recovery_email;
+pub mod recovery_tokens;
 pub mod rest;
 pub mod retention;
 pub mod tenant_admission;
@@ -76,19 +78,21 @@ pub use config::{
 };
 pub use credentials::{
     DEFAULT_MIN_PASSWORD_LENGTH_CHARS, MAX_MIN_PASSWORD_LENGTH_CHARS, MAX_PASSWORD_LENGTH_BYTES,
-    MIN_PASSWORD_LENGTH_FLOOR_CHARS, generate_refresh_token, hash_password, hash_password_async,
-    hash_refresh_token, password_hash_needs_rehash, validate_password_policy, verify_password,
+    MAX_PRESENTED_REFRESH_TOKEN_BYTES, MIN_PASSWORD_LENGTH_FLOOR_CHARS, dummy_password_hash,
+    dummy_password_hash_async, generate_refresh_token, hash_password, hash_password_async,
+    hash_presented_refresh_token, hash_refresh_token, is_canonical_opaque_credential,
+    mask_auth_lookup_timing, password_hash_needs_rehash, validate_password_policy, verify_password,
     verify_password_async,
 };
 pub use crypto::{
     AuthMacPurpose, AuthRefreshCookie, AuthRefreshRetryKey, EXPECTED_SESSION_ID_HEADER,
     REFRESH_RETRY_KEY_HEADER, auth_purpose_mac, is_canonical_auth_mac_tag,
-    parse_expected_session_id,
+    parse_expected_session_id, verify_auth_purpose_mac,
 };
 pub use error::AuthError;
 pub use jwt::{
     Claims, EmailVerificationClaims, InviteClaims, IssuedAccessToken, IssuedOauthAccessToken,
-    OauthAccessTokenInput, PasswordResetClaims, decode_access_token,
+    MAX_AUTH_JWT_BYTES, OauthAccessTokenInput, PasswordResetClaims, decode_access_token,
     decode_email_verification_token, decode_invite_token, decode_password_reset_token,
     encode_access_token, encode_email_verification_token, encode_invite_token,
     encode_oauth_access_token, encode_password_reset_token, issue_direct_access_token,
@@ -106,6 +110,17 @@ pub use lifecycle::{
 pub use oauth_app_translation::{
     OAuthAppTranslationLifecycle, oauth_app_translation_lifecycle,
     oauth_app_translation_locale_revision, oauth_app_translation_resource_revision,
+};
+pub use oauth_credentials::{
+    MAX_OAUTH_BASIC_CREDENTIAL_BYTES, generate_oauth_authorization_code,
+    hash_presented_oauth_authorization_code, hash_presented_oauth_revocation_token,
+    is_valid_s256_challenge, verify_pkce_s256,
+};
+pub use recovery_tokens::{
+    BoundEmailVerificationClaims, BoundPasswordResetClaims, RecoveryIdentity,
+    decode_bound_email_verification_token, decode_bound_password_reset_token,
+    issue_bound_email_verification_token, issue_bound_password_reset_token,
+    password_reset_credential_matches,
 };
 pub use rest::{
     AcceptInviteParams, ActiveSessionListParams, AuthResponse, AuthorizeRequest,

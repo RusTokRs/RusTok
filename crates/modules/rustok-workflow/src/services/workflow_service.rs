@@ -56,6 +56,15 @@ impl WorkflowService {
         self
     }
 
+    fn validate_authored_step(
+        &self,
+        trigger: &serde_json::Value,
+        step: &crate::entities::WorkflowStep,
+    ) -> WorkflowResult<()> {
+        validate_scenario_step(trigger, step)?;
+        self.engine().validate_scenario_provider(step)
+    }
+
     // ── Workflows ──────────────────────────────────────────────────────────────
 
     #[instrument(skip(self, input), fields(tenant_id = %tenant_id, workflow_id))]
@@ -116,6 +125,7 @@ impl WorkflowService {
         let steps = WorkflowStepEntity::find()
             .filter(workflow_step::Column::WorkflowId.eq(id))
             .order_by(workflow_step::Column::Position, Order::Asc)
+            .order_by(workflow_step::Column::Id, Order::Asc)
             .all(&self.db)
             .await?;
 
@@ -188,13 +198,24 @@ impl WorkflowService {
             .as_ref()
             .unwrap_or(&existing.trigger_config);
         validate_scenario_edit(&existing.name, input.name.as_deref(), trigger)?;
-        if trigger["type"] == "cron" {
+        // Validate changed triggers and runnable plans, but retain the
+        // ability to pause an already invalid legacy scenario.
+        if input.trigger_config.is_some()
+            || input.status.as_ref().unwrap_or(&existing.status) == &WorkflowStatus::Active
+        {
+            let mut positions = std::collections::HashSet::new();
             for step in WorkflowStepEntity::find()
                 .filter(workflow_step::Column::WorkflowId.eq(id))
                 .all(&transaction)
                 .await?
             {
-                validate_scenario_step(trigger, &step)?;
+                if !positions.insert(step.position) {
+                    return Err(WorkflowError::InvalidStepConfig(
+                        "Step positions must be unique".into(),
+                    ));
+                }
+                super::engine::validate_step_timeout_ms(step.timeout_ms)?;
+                self.validate_authored_step(trigger, &step)?;
             }
         }
         let next_webhook_slug = input
@@ -212,12 +233,7 @@ impl WorkflowService {
         // cron must fail at the owner write boundary instead of leaving an
         // apparently active workflow that the scheduler silently skips.
         if input.status.as_ref().unwrap_or(&existing.status) == &WorkflowStatus::Active {
-            validate_active_cron_trigger(
-                input
-                    .trigger_config
-                    .as_ref()
-                    .unwrap_or(&existing.trigger_config),
-            )?;
+            validate_active_scenario_trigger(trigger, next_webhook_slug.as_deref())?;
         }
 
         // Save version snapshot before applying the update while the workflow row is locked.
@@ -314,8 +330,9 @@ impl WorkflowService {
         // interleave with step creation.
         let parent = lock_scenario(&transaction, tenant_id, workflow_id).await?;
 
+        ensure_free_step_position(&transaction, workflow_id, input.position, None).await?;
         let step_id = Uuid::new_v4();
-        validate_scenario_step(
+        self.validate_authored_step(
             &parent.trigger_config,
             &crate::entities::WorkflowStep {
                 id: step_id,
@@ -364,6 +381,9 @@ impl WorkflowService {
             .await?
             .ok_or(WorkflowError::StepNotFound(step_id))?;
 
+        if let Some(position) = input.position {
+            ensure_free_step_position(&transaction, workflow_id, position, Some(step_id)).await?;
+        }
         let mut candidate = existing.clone();
         if let Some(ref kind) = input.step_type {
             candidate.step_type = kind.clone();
@@ -377,7 +397,7 @@ impl WorkflowService {
         if let Some(ref on_error) = input.on_error {
             candidate.on_error = on_error.clone();
         }
-        validate_scenario_step(&parent.trigger_config, &candidate)?;
+        self.validate_authored_step(&parent.trigger_config, &candidate)?;
         let step_type = input.step_type.as_ref().unwrap_or(&existing.step_type);
         if *step_type == crate::entities::StepType::EmitEvent {
             crate::steps::emit_event::signal_name(
@@ -446,6 +466,7 @@ impl WorkflowService {
         let steps = WorkflowStepEntity::find()
             .filter(workflow_step::Column::WorkflowId.eq(workflow_id))
             .order_by(workflow_step::Column::Position, Order::Asc)
+            .order_by(workflow_step::Column::Id, Order::Asc)
             .all(&self.db)
             .await?;
         Ok(steps)
@@ -734,6 +755,7 @@ impl WorkflowService {
         let steps = WorkflowStepEntity::find()
             .filter(workflow_step::Column::WorkflowId.eq(workflow_id))
             .order_by(workflow_step::Column::Position, Order::Asc)
+            .order_by(workflow_step::Column::Id, Order::Asc)
             .all(conn)
             .await?;
 
@@ -880,12 +902,12 @@ impl WorkflowService {
             .unwrap_or(&existing.trigger_config)
             .clone();
         validate_scenario_edit(&existing.name, snapshot["name"].as_str(), &trigger)?;
+        let (webhook_slug, _) = normalize_webhook_configuration(
+            existing.webhook_slug.clone(),
+            existing.webhook_secret.clone(),
+        )?;
         if existing.status == WorkflowStatus::Active {
-            validate_active_cron_trigger(
-                snapshot
-                    .get("trigger_config")
-                    .unwrap_or(&existing.trigger_config),
-            )?;
+            validate_active_scenario_trigger(&trigger, webhook_slug.as_deref())?;
         }
 
         // Save current state as a new version before restoring.
@@ -905,12 +927,9 @@ impl WorkflowService {
         if let Some(tc) = snapshot.get("trigger_config").cloned() {
             model.trigger_config = Set(tc);
         }
-        if let Some(slug) = snapshot.get("webhook_slug") {
-            model.webhook_slug = Set(slug
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .map(str::to_string));
-        }
+        // Versions are content snapshots, not a credential history. A
+        // restore cannot revive a revoked slug or pair it with another
+        // generation's secret. Change credentials via an explicit update.
         model.updated_at = Set(next_definition_at);
         model.update(&transaction).await?;
 
@@ -921,6 +940,7 @@ impl WorkflowService {
             .await?;
 
         if let Some(steps) = snapshot.get("steps").and_then(|v| v.as_array()) {
+            let mut positions = std::collections::HashSet::new();
             for step in steps {
                 let step_id = step
                     .get("id")
@@ -928,7 +948,16 @@ impl WorkflowService {
                     .and_then(|s| s.parse::<Uuid>().ok())
                     .unwrap_or_else(Uuid::new_v4);
 
-                let position = step.get("position").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                let position = step
+                    .get("position")
+                    .and_then(|v| v.as_i64())
+                    .and_then(|v| i32::try_from(v).ok())
+                    .filter(|v| positions.insert(*v))
+                    .ok_or_else(|| {
+                        WorkflowError::InvalidStepConfig(
+                            "Invalid or duplicated position in snapshot".into(),
+                        )
+                    })?;
                 let step_type: crate::entities::StepType = step
                     .get("step_type")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -949,7 +978,7 @@ impl WorkflowService {
                     crate::steps::emit_event::signal_name(&config)?;
                 }
 
-                validate_scenario_step(
+                self.validate_authored_step(
                     &trigger,
                     &crate::entities::WorkflowStep {
                         id: step_id,
@@ -1015,6 +1044,27 @@ fn validate_scenario_edit(
     }
 }
 
+// Caller holds the parent row lock, serializing all scenario step edits.
+async fn ensure_free_step_position(
+    transaction: &DatabaseTransaction,
+    workflow_id: Uuid,
+    position: i32,
+    except: Option<Uuid>,
+) -> WorkflowResult<()> {
+    let mut query = WorkflowStepEntity::find()
+        .filter(workflow_step::Column::WorkflowId.eq(workflow_id))
+        .filter(workflow_step::Column::Position.eq(position));
+    if let Some(id) = except {
+        query = query.filter(workflow_step::Column::Id.ne(id));
+    }
+    if query.one(transaction).await?.is_some() {
+        return Err(WorkflowError::InvalidStepConfig(
+            "Step position is already occupied".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_scenario_trigger(trigger: &serde_json::Value) -> WorkflowResult<()> {
     if trigger["type"] == "process" {
         return Err(WorkflowError::InvalidTriggerConfig(
@@ -1052,6 +1102,10 @@ pub(crate) fn validate_scenario_step(
             "Cron requires inline steps with delays up to 60 seconds".into(),
         ));
     }
+    if step.step_type == StepType::EmitEvent {
+        crate::steps::emit_event::signal_name(&step.config)?;
+    }
+    super::continuation::retry_policy(step)?;
     super::continuation::validate_wait(step)
 }
 
@@ -1159,6 +1213,31 @@ fn next_workflow_definition_timestamp(
             )
         })?;
     Ok(std::cmp::max(Utc::now().fixed_offset(), incremented))
+}
+
+/// Drafts can be incomplete, but an active scenario must have a trigger
+/// that can actually be selected by its owner. Preserve Alloy/manual
+/// compatibility, which uses the authenticated manual dispatch contract.
+fn validate_active_scenario_trigger(
+    config: &serde_json::Value,
+    webhook_slug: Option<&str>,
+) -> WorkflowResult<()> {
+    match config.get("type").and_then(|value| value.as_str()) {
+        Some("manual" | "alloy") => Ok(()),
+        Some("cron") => validate_active_cron_trigger(config),
+        Some("event")
+            if config
+                .get("event_type")
+                .and_then(|value| value.as_str())
+                .is_some_and(|event| !event.trim().is_empty()) =>
+        {
+            Ok(())
+        }
+        Some("webhook") if webhook_slug.is_some() => Ok(()),
+        _ => Err(WorkflowError::InvalidTriggerConfig(
+            "An active scenario requires a valid event, cron, manual or webhook trigger".into(),
+        )),
+    }
 }
 
 /// Only active schedules must be immediately runnable. Invalid drafts
@@ -1312,6 +1391,100 @@ mod cron_revision_tests {
         assert!(validate_scenario_edit(old, Some("renamed"), &manual).is_ok());
         assert!(validate_scenario_edit(old, None, &native).is_err());
         assert!(validate_scenario_edit(old, Some("renamed"), &native).is_err());
+    }
+
+    #[tokio::test]
+    async fn restoring_a_snapshot_never_revives_old_webhook_credentials() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        for migration in crate::migrations::migrations() {
+            migration.up(&SchemaManager::new(&db)).await.unwrap();
+        }
+        let tenant = Uuid::new_v4();
+        let service = WorkflowService::new(db.clone());
+        let id = service
+            .create(
+                tenant,
+                None,
+                CreateWorkflowInput {
+                    name: "Original".into(),
+                    description: None,
+                    trigger_config: serde_json::json!({"type":"manual"}),
+                    webhook_slug: Some("old-hook".into()),
+                    webhook_secret: Some("a".repeat(32)),
+                },
+            )
+            .await
+            .unwrap();
+        service
+            .update(
+                tenant,
+                id,
+                None,
+                UpdateWorkflowInput {
+                    name: Some("Changed".into()),
+                    webhook_slug: Some("new-hook".into()),
+                    webhook_secret: Some("b".repeat(32)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let snapshot = service.get_version(tenant, id, 1).await.unwrap();
+        assert!(snapshot.snapshot.get("webhook_secret").is_none());
+        service.restore_version(tenant, id, 1, None).await.unwrap();
+        let row = WorkflowEntity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.name, "Original");
+        assert_eq!(row.webhook_slug.as_deref(), Some("new-hook"));
+        assert_eq!(row.webhook_secret.as_deref(), Some("b".repeat(32).as_str()));
+
+        service
+            .update(
+                tenant,
+                id,
+                None,
+                UpdateWorkflowInput {
+                    webhook_slug: Some(String::new()),
+                    webhook_secret: Some(String::new()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        service.restore_version(tenant, id, 1, None).await.unwrap();
+        let row = WorkflowEntity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(row.webhook_slug.is_none() && row.webhook_secret.is_none());
+    }
+
+    #[test]
+    fn active_trigger_requires_a_reachable_selector() {
+        for malformed in [
+            serde_json::json!({}),
+            serde_json::json!({"type":"event"}),
+            serde_json::json!({"type":"event","event_type":" "}),
+            serde_json::json!({"type":"webhook"}),
+            serde_json::json!({"type":"unknown"}),
+        ] {
+            assert!(validate_active_scenario_trigger(&malformed, None).is_err());
+        }
+        assert!(
+            validate_active_scenario_trigger(
+                &serde_json::json!({"type":"event","event_type":"order.*"}),
+                None
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_active_scenario_trigger(&serde_json::json!({"type":"webhook"}), Some("hook"))
+                .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -1822,7 +1995,8 @@ mod cron_revision_tests {
             .unwrap();
         let before_revision =
             crate::services::cron_durable::schedule_revision(&before, "0 * * * * *");
-        WorkflowService::new(db.clone())
+        let service = WorkflowService::new(db.clone());
+        let step_id = service
             .add_step(
                 tenant_id,
                 workflow_id,
@@ -1836,6 +2010,59 @@ mod cron_revision_tests {
             )
             .await
             .unwrap();
+        let duplicate = service
+            .add_step(
+                tenant_id,
+                workflow_id,
+                CreateWorkflowStepInput {
+                    position: 0,
+                    step_type: StepType::Delay,
+                    config: serde_json::json!({"delay_ms":0}),
+                    on_error: OnError::Stop,
+                    timeout_ms: None,
+                },
+            )
+            .await;
+        assert!(matches!(
+            duplicate,
+            Err(WorkflowError::InvalidStepConfig(_))
+        ));
+        let other = service
+            .add_step(
+                tenant_id,
+                workflow_id,
+                CreateWorkflowStepInput {
+                    position: 10,
+                    step_type: StepType::Delay,
+                    config: serde_json::json!({"delay_ms":0}),
+                    on_error: OnError::Stop,
+                    timeout_ms: None,
+                },
+            )
+            .await
+            .unwrap();
+        let change_position = |position| UpdateWorkflowStepInput {
+            position: Some(position),
+            step_type: None,
+            config: None,
+            on_error: None,
+            timeout_ms: None,
+        };
+        assert!(matches!(
+            service
+                .update_step(tenant_id, workflow_id, other, change_position(0))
+                .await,
+            Err(WorkflowError::InvalidStepConfig(_))
+        ));
+        service
+            .update_step(tenant_id, workflow_id, other, change_position(-10))
+            .await
+            .unwrap();
+        let ordered = service.load_steps(workflow_id).await.unwrap();
+        assert_eq!(
+            ordered.iter().map(|step| step.id).collect::<Vec<_>>(),
+            vec![other, step_id]
+        );
         let after = WorkflowEntity::find_by_id(workflow_id)
             .one(&db)
             .await

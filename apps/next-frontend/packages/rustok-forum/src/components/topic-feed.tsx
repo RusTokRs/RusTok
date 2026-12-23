@@ -81,7 +81,7 @@ export function TopicFeed({
   const solvedCountTotal = activeTab === 'solved' ? topics.length : 0;
 
   const hasSearch = Boolean(searchQuery.trim());
-  const canResetLocalFilters = hasTopicFeedNarrowing(activeTab, searchQuery);
+  const canResetLocalFilters = activeTab !== 'latest' || hasSearch;
   const hasSpecificMatchFilter = activeTab === 'unread'
     ? Boolean(hasSearch || tagId)
     : hasTopicFeedNarrowing(activeTab, searchQuery, tagId);
@@ -91,11 +91,11 @@ export function TopicFeed({
     onSearchChange('');
   };
 
-  const clearSearchClass = "absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground transition hover:text-foreground";
+  const clearSearchClass = "absolute end-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground transition hover:text-foreground";
   const resetClass = "mt-4 inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted";
 
   return (
-    <section className="space-y-4 rounded-[1.75rem] border border-border bg-card p-6 shadow-sm">
+    <section className="min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 shadow-sm 2xl:p-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -107,7 +107,7 @@ export function TopicFeed({
           </h3>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground">
             {forum('loadedThreads', { count: total })}
           </span>
@@ -123,48 +123,51 @@ export function TopicFeed({
       </div>
 
       {/* Filter Tabs and Search Bar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="grid min-w-0 gap-3">
         {/* Discourse/NodeBB Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-1 rounded-2xl border border-border bg-muted/30 p-1">
+        <div role="group" aria-label={forum('topicFeed')} className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-1 rounded-2xl border border-border bg-muted/30 p-1">
           <button
             type="button"
             onClick={() => onTabChange('latest')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+            aria-pressed={activeTab === 'latest'}
+            className={`flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold [overflow-wrap:anywhere] transition ${
               activeTab === 'latest'
                 ? 'bg-background text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5 text-primary" />
+            <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-primary" />
             {forum('latest')}
           </button>
 
           <button
             type="button"
             onClick={() => onTabChange('top')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+            aria-pressed={activeTab === 'top'}
+            className={`flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold [overflow-wrap:anywhere] transition ${
               activeTab === 'top'
                 ? 'bg-background text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <Flame className="h-3.5 w-3.5 text-amber-500" />
+            <Flame aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-amber-500" />
             {forum('top')}
           </button>
 
           <button
             type="button"
             onClick={() => onTabChange('unread')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+            aria-pressed={activeTab === 'unread'}
+            className={`flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold [overflow-wrap:anywhere] transition ${
               activeTab === 'unread'
                 ? 'bg-background text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <MessageSquare className="h-3.5 w-3.5 text-blue-500" />
+            <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-blue-500" />
             {forum('unread')}
             {unreadCountTotal > 0 && (
-              <span className="ml-0.5 rounded-full bg-blue-500/20 px-1.5 py-0.2 text-[10px] font-bold text-blue-600 dark:text-blue-400">
+              <span className="ms-0.5 rounded-full bg-blue-500/20 px-1.5 py-0.5 text-[10px] font-bold text-blue-600 dark:text-blue-400">
                 {unreadCountTotal}
               </span>
             )}
@@ -173,16 +176,17 @@ export function TopicFeed({
           <button
             type="button"
             onClick={() => onTabChange('solved')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+            aria-pressed={activeTab === 'solved'}
+            className={`flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold [overflow-wrap:anywhere] transition ${
               activeTab === 'solved'
                 ? 'bg-background text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+            <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
             {forum('solved')}
             {solvedCountTotal > 0 && (
-              <span className="ml-0.5 rounded-full bg-emerald-500/20 px-1.5 py-0.2 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+              <span className="ms-0.5 rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
                 {solvedCountTotal}
               </span>
             )}
@@ -190,15 +194,15 @@ export function TopicFeed({
         </div>
 
         {/* Real-time Search Box */}
-        <div className="relative flex-1 sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        <div className="relative min-w-0 w-full">
+          <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             aria-label={forum('searchPlaceholder')}
             placeholder={forum('searchPlaceholder')}
-            className="w-full rounded-2xl border border-border bg-background/80 py-1.5 pl-9 pr-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden [&::-webkit-search-cancel-button]:hidden"
+            className="w-full rounded-2xl border border-border bg-background/80 py-1.5 ps-9 pe-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden [&::-webkit-search-cancel-button]:hidden"
           />
           {clearSearchHref ? (
             <Link href={clearSearchHref} replace={true} aria-label={forum('clearSearch')} className={clearSearchClass}>
@@ -217,10 +221,25 @@ export function TopicFeed({
         </div>
       </div>
 
-      {searchHref && (
-        <Link href={searchHref} prefetch={false} className="inline-flex text-sm text-primary underline">
-          {forum('searchLink')}
-        </Link>
+      {(searchHref || canResetLocalFilters) && (
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          {searchHref && (
+            <Link href={searchHref} prefetch={false} className="inline-flex text-primary underline">
+              {forum('searchLink')}
+            </Link>
+          )}
+          {canResetLocalFilters && (resetFiltersHref ? (
+            <Link href={resetFiltersHref} replace={true}
+              className="rounded-xl border border-border px-3 py-1.5 font-semibold hover:bg-muted">
+              {forum('clearFilters')}
+            </Link>
+          ) : (
+            <button type="button" onClick={handleResetFilters}
+              className="rounded-xl border border-border px-3 py-1.5 font-semibold hover:bg-muted">
+              {forum('clearFilters')}
+            </button>
+          ))}
+        </div>
       )}
 
       {/* Topic List */}
@@ -291,19 +310,15 @@ export function TopicFeed({
             const solvedBadge = <><CheckCircle2 className="h-3 w-3" aria-hidden="true" /> {forum('solved')}</>;
             const replyCount = (
               <>
-                <span className="block text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
-                  {forum('replies')}
-                </span>
-                <span className="mt-1 block text-2xl font-semibold text-foreground">
-                  {topic.replyCount}
-                </span>
+                <span className="font-semibold text-foreground">{topic.replyCount}</span>
+                <span className="text-muted-foreground">{forum('replies')}</span>
               </>
             );
             return (
               <div
                 key={topic.id}
                 onClick={() => onSelectTopic?.(topic.id)}
-                className={`block cursor-pointer rounded-[1.5rem] border p-5 transition ${
+                className={`block min-w-0 cursor-pointer rounded-[1.5rem] border p-4 transition ${
                   isSelected
                     ? 'border-primary/50 bg-primary/5 shadow-xs'
                     : 'border-border bg-background/60 hover:border-border/80 hover:bg-muted/30'
@@ -368,8 +383,8 @@ export function TopicFeed({
                             href={topicHref}
                             onClick={event => event.stopPropagation()}
                             className="hover:underline"
-                          >{topic.title}</Link>
-                        ) : topic.title}
+                          ><bdi lang={topic.effectiveLocale} dir="auto">{topic.title}</bdi></Link>
+                        ) : <bdi lang={topic.effectiveLocale} dir="auto">{topic.title}</bdi>}
                       </h4>
                       {onSelectTopic && (
                         <button
@@ -400,20 +415,19 @@ export function TopicFeed({
                         ))}
                       </ul>
                     )}
-                    <AuthorBadge authorId={topic.authorId} />
                   </div>
-
-                  <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-start justify-end gap-3">
-                    {topic.coverUrl && <TopicCoverThumbnail key={topic.coverUrl} url={topic.coverUrl} />}
-                    <div className="min-w-0 text-end">
+                  {topic.coverUrl && <TopicCoverThumbnail key={topic.coverUrl} url={topic.coverUrl} />}
+                </div>
+                <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-3">
+                  <AuthorBadge authorId={topic.authorId} compact />
+                  <div className="ms-auto min-w-0">
                     {topicHref && topic.replyCount > 0 ? (
                       <a
                         href={`${topicHref}#${THREAD_REPLIES}`}
                         onClick={event => event.stopPropagation()}
-                        className="block rounded hover:underline focus-visible:outline-2 focus-visible:outline-primary"
+                        className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs hover:underline focus-visible:outline-2 focus-visible:outline-primary"
                       >{replyCount}</a>
-                    ) : replyCount}
-                    </div>
+                    ) : <span className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs">{replyCount}</span>}
                   </div>
                 </div>
               </div>
@@ -437,6 +451,10 @@ export function TopicFeed({
 
 function TopicCoverThumbnail({ url }: { url: string }) {
   const [failed, setFailed] = React.useState(false);
-  return failed ? null : <img src={url} alt="" loading="lazy" decoding="async"
-    className="h-16 w-24 shrink-0 rounded-lg object-cover sm:h-20 sm:w-28" onError={() => setFailed(true)} />;
+  return failed ? null : (
+    <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-start justify-end">
+      <img src={url} alt="" loading="lazy" decoding="async"
+        className="h-14 w-20 shrink-0 rounded-lg object-cover 2xl:h-16 2xl:w-24" onError={() => setFailed(true)} />
+    </div>
+  );
 }

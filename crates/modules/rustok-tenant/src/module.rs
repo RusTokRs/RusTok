@@ -60,6 +60,19 @@ impl RusToKModule for TenantModule {
         ModuleKind::Core
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        if extensions.contains::<crate::TenantReadFactory>() {
+            return Err(rustok_core::Error::Internal(
+                "Duplicate Tenant read factory".into(),
+            ));
+        }
+        extensions.insert(crate::TenantReadFactory(crate::ports::tenant_read_port));
+        Ok(())
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::TENANTS_CREATE,
@@ -76,5 +89,19 @@ impl RusToKModule for TenantModule {
 
     async fn health(&self) -> HealthStatus {
         HealthStatus::Healthy
+    }
+}
+
+#[cfg(test)]
+mod tenant_read_factory_tests {
+    use super::*;
+
+    #[test]
+    fn tenant_owner_registers_the_public_read_factory() {
+        let extensions = rustok_core::ModuleRegistry::new()
+            .register(TenantModule)
+            .build_runtime_extensions()
+            .unwrap();
+        assert!(extensions.contains::<crate::TenantReadFactory>());
     }
 }

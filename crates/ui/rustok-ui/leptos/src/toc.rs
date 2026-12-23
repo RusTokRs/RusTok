@@ -40,6 +40,29 @@ fn toc_scroll_delta(
     0.0
 }
 
+/// Reveal an owner-rendered entry inside its scrollport without moving document
+/// scroll or keyboard focus. The selector should describe direct list entries.
+#[cfg(target_arch = "wasm32")]
+pub fn reveal_scrollport_item(list: &web_sys::Element, selector: &str) {
+    if list.client_height() == 0 || list.scroll_height() <= list.client_height() {
+        return;
+    }
+    let Some(item) = list.query_selector(selector).ok().flatten() else {
+        return;
+    };
+    let top = list.get_bounding_client_rect().top() + f64::from(list.client_top());
+    let rect = item.get_bounding_client_rect();
+    let delta = toc_scroll_delta(
+        top,
+        top + f64::from(list.client_height()),
+        rect.top(),
+        rect.bottom(),
+    );
+    if delta != 0.0 {
+        list.set_scroll_top((f64::from(list.scroll_top()) + delta).round() as i32);
+    }
+}
+
 /// Universal Table of Contents component for Leptos applications.
 ///
 /// Renders a sticky navigation block for long-form content across blog posts,
@@ -97,6 +120,7 @@ pub fn TableOfContents(
     if let Some(active) = active_item_id {
         use leptos::ev;
         use leptos::leptos_dom::helpers::{request_animation_frame, window_event_listener};
+        use leptos::wasm_bindgen::JsCast;
 
         let (viewport_revision, set_viewport_revision) = signal(0_u32);
         if mobile_open.is_some() {
@@ -119,27 +143,10 @@ pub fn TableOfContents(
                 let Some(list) = list_ref.try_get_untracked().flatten() else {
                     return;
                 };
-                if list.client_height() == 0 || list.scroll_height() <= list.client_height() {
-                    return;
-                }
-                let Some(item) = list
-                    .query_selector(r#":scope > li > a[aria-current="location"]"#)
-                    .ok()
-                    .flatten()
-                else {
-                    return;
-                };
-                let top = list.get_bounding_client_rect().top() + f64::from(list.client_top());
-                let rect = item.get_bounding_client_rect();
-                let delta = toc_scroll_delta(
-                    top,
-                    top + f64::from(list.client_height()),
-                    rect.top(),
-                    rect.bottom(),
+                reveal_scrollport_item(
+                    list.unchecked_ref::<web_sys::Element>(),
+                    r#":scope > li > a[aria-current="location"]"#,
                 );
-                if delta != 0.0 {
-                    list.set_scroll_top((f64::from(list.scroll_top()) + delta).round() as i32);
-                }
             });
         });
     }

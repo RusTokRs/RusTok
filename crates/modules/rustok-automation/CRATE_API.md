@@ -13,7 +13,9 @@ route. The catalog contains a manual approval filter and a daily UTC signal.
 
 AutomationModule registers condition, HTTP and transform providers. The
 GraphQL adapter offers workflowTemplates, createWorkflowFromTemplate and
-generateWorkflowFromDescription. Generation requires an actual script runner.
+generateWorkflowFromDescription. Generation requires a tenant-scoped ScenarioGenerator registered by its
+owner through runtime extensions. Script and notification adapters are not
+registered in the stock distribution.
 
 ## Platform Capability Bindings
 
@@ -22,8 +24,16 @@ The runtime uses Workflow ScenarioFactory and StepProviders from
 
 ## Domain Collaborations
 
-The tenant reader resolves active webhook destinations. Workflow verifies
-the signature against its persisted secret and dispatches the selected plan.
+The registered TenantReadFactory resolves active webhook destinations with
+a five-second deadline and no default-tenant fallback. Workflow verifies
+the signature over the original bytes against its persisted secret and dispatches the selected plan.
+A missing Tenant or Workflow binding returns unavailable; repeated signature
+headers are refused. Condition comparisons require a value for eq/ne and
+do not approve a missing context field. HTTP validates typed options before
+network access, pins public DNS, refuses redirects and avoids URL-bearing
+errors in the execution journal. The public Workflow step contract validates
+static configuration and live provider authorization for the whole plan
+before dispatch. Runtime inputs and DNS remain independently checked at use.
 
 ## Minimum Contract Set
 

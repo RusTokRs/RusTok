@@ -43,7 +43,8 @@ async fn main() {
         PagesBuilderSaveSnapshot, PagesSectionBlockAdmission, csrf_secret_from_access_token,
         dispatch_pages_browser_intent_with_sections, fetch_pages_builder_rollout_snapshot,
         pages_editor_capabilities_for_snapshot, pages_editor_capability_policy_from_effective,
-        pages_intent_uses_blog_editorial, pages_intent_uses_shop_catalog, verify_csrf_token,
+        pages_intent_uses_blog_editorial, pages_intent_uses_forum_workspace,
+        pages_intent_uses_shop_catalog, verify_csrf_token,
     };
     use serde_json::{Value, json};
 
@@ -161,7 +162,8 @@ async fn main() {
         // A caller cannot self-report module availability or reuse a stale draft to enable it.
         let section_blocks = if editor_capabilities.edit
             && (pages_intent_uses_shop_catalog(&envelope)
-                || pages_intent_uses_blog_editorial(&envelope))
+                || pages_intent_uses_blog_editorial(&envelope)
+                || pages_intent_uses_forum_workspace(&envelope))
         {
             let modules =
                 rustok_admin::features::modules::transport::fetch_module_navigation_slugs(
