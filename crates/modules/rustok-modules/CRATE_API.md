@@ -295,23 +295,31 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   The drain-only agent projection dispatches that decision once for its exact
   running predecessor, binding the authenticated actor and supervisor's key
   to a non-renewable window of up to 15 seconds. The owner revalidates the
-  decision on each replay; no execution-lease credential is returned. Clean
-  exit uses that same dispatch key, even if proof arrives after the window.
-  Neither dispatch nor exit receipt permits successor launch or traffic.
+  decision on each replay; no execution-lease credential is returned. The
+  host authority and live predecessor are checked again before admission
+  commits; the owner reads back the exact stored decision and dispatch,
+  rechecking expiry after storage using the database wall clock. Legacy decisions without a deadline cannot redeliver
+  stop authority. Clean exit uses that same dispatch key, authenticated
+  principal and exact trace/correlation, even if proof arrives after the
+  window; only the authenticated agent port records exit. Neither dispatch
+  nor exit receipt permits successor launch or traffic.
 - The separately authorized host methods `inspect_native_launch_plan`,
   `authorize_native_launch`, and `verify_native_launch_decision` bind the
   successor and its current security epoch to a committed matching stop
   receipt and independent signed launch evidence. The host authorizer
   defaults to deny and must verify the signer, operator and exact evidence on
-  the same transaction. The stored authorization expires within five minutes.
-  With the independently verified evidence digest, the native execution
+  the same transaction, including authority and deadline revalidation before
+  commit and exact context matching on authorization replay. The stored
+  authorization expires within five minutes. With the independently verified
+  evidence digest, the native execution
   principal can claim one exact successor dispatch bound to its node and
   actor. It lasts at most 15 seconds, does not renew or transfer, and does
   not grant the normal rollout assignment, worker startup, public traffic,
   or recovery. `record_native_launch_boot` binds that exact live dispatch and
   the independently verified plan to one process PID in the same fenced
-  owner transaction. The launch-only reply is no longer replayable after
-  boot is committed. Boot acknowledgement is not application readiness.
+  owner transaction. Dispatch and boot expiry are rechecked after the guarded
+  writes. The launch-only reply is no longer replayable after boot is
+  committed. Boot acknowledgement is not application readiness.
   `inspect_native_worker_plan` binds a separate decision to that confirmed
   boot and the current launch plan. `authorize_native_workers` defaults to
   deny unless the host verifies independent approval in the transaction.

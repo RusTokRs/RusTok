@@ -143,7 +143,11 @@ below wherever they differ.
   lineage, revocation settles invalidated in-flight snapshots, and rollout
   revision allocation survives head clearance. These owner changes do not
   establish production release authority, physical process quiescence or
-  sustained Recovery serving cutover. R3-23 closed: UI collision checks read the admission-time
+  sustained Recovery serving cutover.
+  Native stop/launch decisions also recheck authority and database deadlines
+  at commit, dispatch and boot settlement; only the authenticated agent
+  path can record an exact historical exit. Legacy deadline-less dispatch
+  is never redelivered. Physical supervision remains a separate proof. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in

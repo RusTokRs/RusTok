@@ -238,9 +238,28 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
                     .ok_or(ModuleStaticDistributionRolloutError::LeaseOverflow)?
                     .min(decision.expires_at);
                 persist_launch_dispatch(&tx, &command, expiry).await?;
-                expiry
+                let stored = load_launch_decision(&tx, &plan, &command.signed_evidence_digest)
+                    .await?
+                    .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
+                if stored.expires_at != decision.expires_at {
+                    return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
+                }
+                stored
+                    .dispatch
+                    .filter(|dispatch| {
+                        dispatch.key == command.dispatch_key
+                            && dispatch.actor_id == command.actor_id
+                            && dispatch.booted_pid.is_none()
+                            && dispatch.expires_at == expiry
+                    })
+                    .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?
+                    .expires_at
             }
         };
+        let issued_at = now.max(rollout_lease_database_now(&tx).await?);
+        if expires_at <= issued_at {
+            return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
+        }
         tx.commit().await.map_err(store_error)?;
         Ok(Some(ModuleStaticNativeLaunchWorkItem {
             dispatch_key: command.dispatch_key,
@@ -249,7 +268,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             launch_plan_digest: plan.launch_plan_digest,
             signed_evidence_digest: command.signed_evidence_digest,
             drain_receipt: plan.drain_receipt,
-            issued_at: now,
+            issued_at,
             expires_at,
         }))
     }
@@ -313,7 +332,22 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
                 "native launch evidence is expired or outside its bounded window".into(),
             ));
         }
-        persist_launch_authorization(&tx, &command).await?;
+        let stored_deadline = persist_launch_authorization(&tx, &command).await?;
+        if recovery {
+            self.authorizer
+                .authorize_native_recovery_launch_intent(&tx, &command)
+                .await?;
+        } else {
+            self.authorizer
+                .authorize_native_launch_intent(&tx, &command)
+                .await?;
+        }
+        super::native_drain::ensure_native_authorization_live(
+            &tx,
+            stored_deadline,
+            ModuleStaticNativeLaunchAuthorizationCommand::MAX_LIFETIME_SECONDS,
+        )
+        .await?;
         tx.commit().await.map_err(store_error)?;
         Ok(plan)
     }
@@ -376,7 +410,10 @@ async fn record_launch_boot(
         .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
     verify(&plan)?;
     let now = rollout_lease_database_now(&tx).await?;
-    if dispatch.expires_at <= now || decision.expires_at <= now {
+    if dispatch.expires_at <= now
+        || decision.expires_at <= now
+        || dispatch.expires_at > decision.expires_at
+    {
         return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
     }
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
@@ -395,6 +432,20 @@ async fn record_launch_boot(
     if updated.rows_affected() != 1 {
         return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
     }
+    let stored = load_launch_decision(&tx, &plan, &command.signed_evidence_digest)
+        .await?
+        .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
+    if stored.expires_at != decision.expires_at
+        || !stored.dispatch.is_some_and(|confirmed| {
+            confirmed.key == dispatch.key
+                && confirmed.actor_id == dispatch.actor_id
+                && confirmed.expires_at == dispatch.expires_at
+                && confirmed.booted_pid == Some(i64::from(command.process_id))
+        })
+    {
+        return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
+    }
+    ensure_rollout_lease_live(&tx, dispatch.expires_at.min(decision.expires_at)).await?;
     tx.commit().await.map_err(store_error)?;
     Ok(ModuleStaticNativeLaunchBootReceipt {
         rollout_id: command.rollout_id,
@@ -616,7 +667,7 @@ async fn persist_launch_dispatch(
 async fn persist_launch_authorization(
     tx: &DatabaseTransaction,
     command: &ModuleStaticNativeLaunchAuthorizationCommand,
-) -> Result<(), ModuleStaticDistributionRolloutError> {
+) -> Result<DateTime<Utc>, ModuleStaticDistributionRolloutError> {
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     let digest = crate::idempotency::semantic_request_digest(command).map_err(promotion_error)?;
     let values = (1..=10)
@@ -642,19 +693,22 @@ async fn persist_launch_authorization(
                 backend.uuid_value(command.context.actor_id),
                 command.context.trace_id.clone().into(),
                 backend.uuid_value(command.context.correlation_id),
-                backend.datetime_value(command.expires_at),
+                backend.datetime_value(crate::backend::align_to_storage_precision(
+                    command.expires_at,
+                )),
             ],
         ))
         .await
         .map_err(store_error)?;
-    if inserted.rows_affected() == 1 {
-        return Ok(());
+    if inserted.rows_affected() > 1 {
+        return Err(ModuleStaticDistributionRolloutError::IdempotencyConflict);
     }
     let existing = tx
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT request_digest FROM module_static_native_launch_authorizations
+                "SELECT request_digest, trace_id, correlation_id, node_id, actor_id,
+                launch_plan_digest, signed_evidence_digest, expires_at FROM module_static_native_launch_authorizations
             WHERE rollout_id = {} AND idempotency_key = {}",
                 backend.placeholder(1),
                 backend.placeholder(2)
@@ -668,8 +722,32 @@ async fn persist_launch_authorization(
         .map_err(store_error)?;
     if let Some(row) = existing {
         let recorded: String = row.try_get("", "request_digest").map_err(store_error)?;
-        if recorded == digest {
-            return Ok(());
+        if recorded == digest
+            && row.try_get::<String>("", "trace_id").map_err(store_error)?
+                == command.context.trace_id
+            && uuid_from_row(&row, "correlation_id", backend).map_err(store_error)?
+                == command.context.correlation_id
+            && row.try_get::<String>("", "node_id").map_err(store_error)? == command.node_id
+            && uuid_from_row(&row, "actor_id", backend).map_err(store_error)?
+                == command.context.actor_id
+        {
+            if row
+                .try_get::<String>("", "launch_plan_digest")
+                .map_err(store_error)?
+                != command.expected_launch_plan_digest
+                || row
+                    .try_get::<String>("", "signed_evidence_digest")
+                    .map_err(store_error)?
+                    != command.signed_evidence_digest
+            {
+                return Err(ModuleStaticDistributionRolloutError::IdempotencyConflict);
+            }
+            return super::native_drain::stored_native_deadline(
+                command.expires_at,
+                backend
+                    .datetime_from_row(&row, "expires_at")
+                    .map_err(store_error)?,
+            );
         }
     }
     Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)

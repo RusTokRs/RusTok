@@ -2503,6 +2503,29 @@ clock movement. A lost lease or database revocation is not process exit,
 traffic withdrawal or a rollback authorization. Physical supervision and
 sustained Recovery activation are still distinct, unfinished evidence lanes.
 
+### Native maintenance and launch decision settlement
+
+Update and Recovery drain decisions revalidate the host authority, exact
+locked owner plan and live predecessor or serving lease immediately before
+commit. Launch decisions similarly recheck their host authority and bounded
+signed deadline; an exact retry must retain node, actor, trace and correlation.
+Decision settlement reads back the exact stored context and storage-normalized
+deadline, never extending the signed window. Both stop and launch claims
+read back the exact persisted dispatch, recheck the database wall clock after
+storage, and use a monotonic issue timestamp for the returned window.
+An old stop dispatch whose authorization has no live decision deadline
+cannot be redelivered as execution authority. An authenticated late exit
+may still be recorded against the exact historical dispatch and its context;
+there is no alternative operator-side stop receipt entrypoint.
+
+The boot acknowledgement rechecks the live dispatch and decision deadline
+after the conditional PID write and remains single-consumption. These
+owner fences distinguish starting execution from recording historical exit,
+but do not themselves observe process birth, physical exit, network
+quiescence or sustained readiness. The separately authenticated supervisor
+and measured process verifier own those facts. Native worker/traffic/ingress
+and sustained Recovery serving cutover require separate verification.
+
 ### Schedule digest upgrade note (R3-41)
 
 Schedule binding digests are computed over the canonical six-field cron

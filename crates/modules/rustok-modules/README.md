@@ -451,6 +451,11 @@ production readiness. The documented implementation and operational gaps include
   of an interrupted native maintenance/Recovery chain and sustained Recovery
   serving cutover, and reapproval of a stale unselected admission remain
   production safety work.
+- Native Update/Recovery stop and launch decisions recheck authorization and
+  bounded deadlines at commit, including dispatch and boot settlement.
+  Historical exit proof requires the exact authenticated dispatch context,
+  but a durable receipt does not itself measure a process or establish
+  application readiness.
 - Release-safety closure still needs the release-admission installer and update
   coordinator, admission/recovery reconcilers and executor prefetch/readiness,
   authenticated outside-candidate deployment/process supervision, singular
