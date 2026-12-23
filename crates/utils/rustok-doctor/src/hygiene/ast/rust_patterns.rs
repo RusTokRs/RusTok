@@ -1,7 +1,11 @@
 use super::{AstFinding, Severity, is_test_item};
 
 mod blocking_helpers;
+mod json_digest;
+mod json_size;
+mod linear_lookup;
 mod logic;
+mod object_reads;
 mod stream_limits;
 use crate::catalog::rule::*;
 pub(super) use crate::syntax::{
@@ -46,6 +50,17 @@ pub(super) fn scan_observed(
         ..RustPatternVisitor::default()
     };
     visitor.visit_file(file);
+    for line in blocking_helpers::direct_imported_calls(file, lines) {
+        visitor.add(
+            line,
+            BLOCKING_IO_IN_ASYNC,
+            "Imported Blocking I/O in Async Code",
+            Severity::High,
+            "A direct async function or method calls synchronous filesystem I/O through an explicit root std::fs module import. The operation runs on the thread polling the future unless independently offloaded.",
+            "Review the executing thread and operation size; use tokio::fs or an appropriate blocking executor when needed. Preserve error, cleanup and cancellation semantics.",
+        );
+    }
+    report_defaulted_file_reads(&mut visitor, file, lines);
     for observation in blocking_helpers::scan(file, lines) {
         let (rule, name) = match observation.context {
             blocking_helpers::Context::Async => {
@@ -61,7 +76,65 @@ pub(super) fn scan_observed(
             "Move blocking work to an appropriate blocking executor or an explicit asynchronous cleanup path; review caller and cancellation semantics before changing behavior.",
         );
     }
+    for line in json_digest::scan(file, lines) {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Materialized Only for a SHA-256 Digest",
+            Severity::Medium,
+            "A qualified serde_json::to_vec result is immediately consumed by a SHA-256 digest at the visible return boundary. The encoded bytes are materialized even though only the digest is retained.",
+            "Consider serializing the same value and JSON representation into a writer that updates SHA-256 incrementally, then finalize only after successful serialization. Verify byte-identical digests, error behavior and any canonical serialization/ordering contract. Keep a buffer if its bytes are independently required.",
+        );
+    }
+    for line in stream_limits::imported_file_preflights(file, lines) {
+        visitor.report_metadata_full_read(line);
+    }
+    for line in object_reads::scan(file, lines) {
+        visitor.add(
+            line,
+            RUST_FULL_STREAM_BUFFER,
+            "Whole Object Store Body Materialized Without a Read Budget",
+            Severity::Medium,
+            "An explicitly typed RusToK StorageRuntime field performs an unrestricted ObjectStore get followed by GetResult::bytes. The entire returned object is materialized before the caller can reject its length or verify its digest.",
+            "Review an expected-size or independent maximum before consumption and enforce it while streaming chunks. Preserve the exact object version, integrity, allocation and storage error semantics; keep whole reads when an enforceable independent bound exists.",
+        );
+    }
     (visitor.findings, visitor.observations)
+}
+
+// Build scripts deliberately do not receive the complete production rule
+// set. A failed input read transformed into a published empty asset is the
+// same I/O classification issue in either execution context.
+pub(super) fn scan_build_io(
+    file: &syn::File,
+    lines: &[crate::source::SourceLine<'_>],
+) -> (
+    Vec<AstFinding>,
+    Vec<(usize, &'static str, Option<EvidenceSpans>)>,
+) {
+    let mut visitor = RustPatternVisitor {
+        source_lines: lines,
+        ..RustPatternVisitor::default()
+    };
+    report_defaulted_file_reads(&mut visitor, file, lines);
+    (visitor.findings, visitor.observations)
+}
+
+fn report_defaulted_file_reads(
+    visitor: &mut RustPatternVisitor<'_>,
+    file: &syn::File,
+    lines: &[crate::source::SourceLine<'_>],
+) {
+    for line in blocking_helpers::defaulted_file_reads(file, lines) {
+        visitor.add(
+            line,
+            RUST_IO_ERROR_DISCARDED,
+            "Filesystem Read Error Replaced by Empty Data",
+            Severity::Medium,
+            "A standard filesystem read or read_to_string immediately uses unwrap_or_default(). Missing or unreadable input (and invalid UTF-8 in read_to_string) is indistinguishable from an empty file.",
+            "Review whether absence alone permits empty content. Propagate other I/O errors or explicitly handle the expected error kind; do not publish an empty derived artifact on a failed required read.",
+        );
+    }
 }
 
 #[derive(Default)]
@@ -298,6 +371,30 @@ impl RustPatternVisitor<'_> {
         );
     }
 
+    fn check_http_length_preflight(&mut self, signature: &syn::Signature, block: &syn::Block) {
+        if let Some(line) = stream_limits::http_length_preflight(signature, block) {
+            self.add(
+                line,
+                RUST_HTTP_FULL_BODY_BUFFER,
+                "HTTP Content-Length Preflight Before Whole-Body Read",
+                Severity::Medium,
+                "A Content-Length size check precedes a whole-body read of the same explicitly typed reqwest response. An unknown body length passes the preflight; bytes, text or json may accumulate the entire body before a later check.",
+                "Enforce the byte budget while streaming chunks, or establish an independent enforceable response size limit. Preserve status, decoding and error semantics.",
+            );
+        }
+    }
+
+    fn report_metadata_full_read(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_FULL_STREAM_BUFFER,
+            "File Size Preflight Before Whole-File Read",
+            Severity::Medium,
+            "A metadata size check precedes a whole-file read on the same visible path. The read itself has no byte limit; metadata does not bound bytes read later.",
+            "Review an enforceable byte budget on the opened reader. Preserve errors, decoding and independently established immutable-input bounds.",
+        );
+    }
+
     fn report_full_stream_buffer(&mut self, line: usize) {
         self.add(
             line,
@@ -468,24 +565,6 @@ impl RustPatternVisitor<'_> {
         );
     }
 
-    fn check_string_format_append(&mut self, call: &ExprMethodCall) {
-        if call.method != "push_str"
-            || call.args.len() != 1
-            || call.turbofish.is_some()
-            || !call.args.first().is_some_and(is_borrowed_format_macro)
-        {
-            return;
-        }
-        self.add(
-            call.span().start().line,
-            RUST_STRING_FORMAT_ALLOCATION,
-            "Temporary format! Allocation Appended to String",
-            Severity::Medium,
-            "push_str receives a borrowed format! result, which allocates a temporary String before copying its bytes into the destination.",
-            "Append directly with write! using std::fmt::Write, or push_str/push individual fragments. Keep format! when the newly allocated String is itself the required result.",
-        );
-    }
-
     fn check_boxed_collection(&mut self, call: &ExprCall) {
         let Expr::Path(function) = call.func.as_ref() else {
             return;
@@ -616,6 +695,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
+        self.check_http_length_preflight(&item.sig, &item.block);
         if item.attrs.is_empty() {
             self.check_logic_forwarding(&item.sig, &item.block);
         }
@@ -704,6 +784,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
+        self.check_http_length_preflight(&item.sig, &item.block);
         if item.attrs.is_empty() {
             self.check_logic_forwarding(&item.sig, &item.block);
         }
@@ -867,15 +948,21 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.check_logic_block(block);
         for (index, statement) in block.stmts.iter().enumerate() {
-            if let Some(line) = stream_limits::metadata_only_full_read(block, index) {
+            if let Some((line, encoding)) = json_size::guarded_length(block, index) {
                 self.add(
                     line,
-                    RUST_FULL_STREAM_BUFFER,
-                    "File Size Preflight Before Whole-File Read",
+                    RUST_INTERMEDIATE_COLLECT,
+                    "JSON Buffer Retained Only for a Size Guard",
                     Severity::Medium,
-                    "A metadata size check precedes a whole-file read on the same visible path. The read itself has no byte limit; metadata does not bound bytes read later.",
-                    "Review an enforceable byte budget on the opened reader. Preserve errors, decoding and independently established immutable-input bounds.",
+                    match encoding {
+                        json_size::Encoding::Vec => "A named serde_json::to_vec buffer is checked by an adjacent returning size guard, and its bounded visible remaining scope uses it only through len(). The encoded bytes themselves are not consumed.",
+                        json_size::Encoding::String => "A named serde_json::to_string buffer is checked by an adjacent returning size guard, and its bounded visible remaining scope uses it only through len(). The encoded text itself is not consumed.",
+                    },
+                    "Review counting or limit-aware serialization through a writer instead of materializing the full document. Preserve serialization errors, the exact byte rule, and other validation behavior.",
                 );
+            }
+            if let Some(line) = stream_limits::metadata_only_full_read(block, index) {
+                self.report_metadata_full_read(line);
             }
             if let Some(line) = growing_vec_dedup(block, index) {
                 self.add(
@@ -1112,6 +1199,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             self.visit_attribute(attribute);
         }
         self.visit_pat(&item.pat);
+        for line in linear_lookup::for_loop(item).into_iter().flatten() {
+            self.add(
+                line,
+                RUST_REPEATED_LINEAR_LOOKUP,
+                "Repeated Linear Key Lookup in a For Loop",
+                Severity::Medium,
+                "A leading loop statement searches a captured collection from its beginning, comparing keys rooted in the current outer and inner items. Standard slice or Vec iterators can require a pass per outer item; zero-argument key accessors are not proven pure.",
+                "Measure the actual collection sizes and review a reusable index where the keys and collection remain stable. Preserve first-match semantics, missing-key behavior, key accessor effects, and iteration order.",
+            );
+        }
         if let Some(line) = linear_dedup_loop(item) {
             self.add(
                 line,
@@ -1193,6 +1290,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.async_context = item.sig.asyncness.is_some();
         if let Some(block) = &item.default {
             self.check_async_mutex(&item.sig, block);
+            self.check_http_length_preflight(&item.sig, block);
         }
         let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
             active: true,
@@ -1320,6 +1418,19 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         self.check_logic_method(item);
         let method = item.method.to_string();
+        if let Some((line, encoding)) = json_size::direct_length(item) {
+            self.add(
+                line,
+                RUST_INTERMEDIATE_COLLECT,
+                "JSON Buffer Materialized Only to Count Encoded Bytes",
+                Severity::Medium,
+                match encoding {
+                    json_size::Encoding::Vec => "A qualified serde_json::to_vec result is consumed only to obtain its byte length. This allocates the entire encoded document even though the bytes themselves are not used.",
+                    json_size::Encoding::String => "A qualified serde_json::to_string result is consumed only to obtain its byte length. This allocates the entire encoded text even though its contents are not used.",
+                },
+                "Review using serde_json::to_writer with a checked counting writer, or an explicitly bounded writer when only a size ceiling matters. Preserve encoding, serialization errors and the caller's size or fallback contract.",
+            );
+        }
         if ((method == "push" && item.args.len() == 1)
             || (method == "insert" && item.args.len() == 2))
             && let Some(entry) = item.args.last()
@@ -1399,8 +1510,20 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Review whether searching by reference and cloning only the selected value preserves ownership, predicate behavior and drop timing. Keep an independent snapshot if required.",
             );
         }
+        if method == "filter"
+            && let Some(line) = linear_lookup::filter_membership(item)
+        {
+            self.add(
+                line,
+                RUST_REPEATED_LINEAR_LOOKUP,
+                "Repeated Linear Key Membership in an Iterator Filter",
+                Severity::Medium,
+                "An iterator filter searches the same captured collection with any() for each outer item, comparing their keys. Standard slice or Vec iterators can require a scan per item.",
+                "Measure the input sizes. Review a reusable membership index where equality and key freshness permit; preserve outer order, duplicates, predicate effects and rejection semantics.",
+            );
+        }
         if matches!(method.as_str(), "map" | "filter_map")
-            && let Some(line) = repeated_linear_lookup(item)
+            && let Some(line) = linear_lookup::mapping(item)
         {
             self.add(
                 line,
@@ -1452,14 +1575,17 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if matches!(method.as_str(), "sort_by_key" | "sort_unstable_by_key")
             && item.args.len() == 1
             && item.turbofish.is_none()
-            && item.args.first().is_some_and(string_sort_key)
+            && let Some(conversion) = item.args.first().and_then(string_sort_key)
         {
             self.add(
                 item.span().start().line,
                 RUST_ALLOCATING_SORT_KEY,
                 "String Conversion Repeated by Sort Key",
                 Severity::Medium,
-                "A sorting key closure directly converts its item to a String. Ordinary sort_by_key may evaluate the key repeatedly during sorting.",
+                match conversion {
+                    SortKeyConversion::Item => "A sorting key closure directly converts its item to a String. Ordinary sort_by_key may evaluate the key repeatedly during sorting.",
+                    SortKeyConversion::FieldOrTuple => "A sorting key closure constructs an owned String from an item field or a flat tuple component. Ordinary sorting may evaluate that conversion many times per item.",
+                },
                 "Review whether an equivalent borrowed key or cached/precomputed key is suitable. Preserve ordering, side effects, stability and memory requirements; do not substitute a stable sort for an unstable sort blindly.",
             );
         }
@@ -1777,10 +1903,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 format!("The '{method}' operation can violate pinning guarantees if a structurally pinned field is moved or exposed with an invalid lifetime."),
                 "Prefer safe pin projection or a reviewed projection abstraction. For manual projection, document structural pinning, movable fields, and Drop invariants and verify every unsafe precondition.",
             );
-        }
-
-        if method == "push_str" {
-            self.check_string_format_append(item);
         }
 
         visit::visit_expr_method_call(self, item);
@@ -2469,16 +2591,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 Severity::Medium,
                 "A direct chars().count() computes the entire Unicode scalar count only to test whether it exceeds the upper bound.",
                 "Keep the same Unicode scalar limit. For long inputs, consider overflow-safe UTF-8 byte-length bounds or a bounded character scan, and measure near the limit before replacing count().",
-            );
-        }
-        if matches!(&item.op, BinOp::AddAssign(_)) && is_borrowed_format_macro(&item.right) {
-            self.add(
-                item.span().start().line,
-                RUST_STRING_FORMAT_ALLOCATION,
-                "Temporary format! Allocation Appended to String",
-                Severity::Medium,
-                "String += &format!(...) allocates a temporary String before copying it into the destination.",
-                "Append directly with write! using std::fmt::Write, or push_str/push individual fragments. Keep format! when the new String is itself required.",
             );
         }
         visit::visit_expr_binary(self, item);
@@ -4742,115 +4854,6 @@ fn slice_filter_predicate(expression: &Expr) -> bool {
             if local_path_name(&view.receiver) != Some(binding))
 }
 
-fn repeated_linear_lookup(mapping: &ExprMethodCall) -> Option<usize> {
-    fn unary_closure(expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
-        let Expr::Closure(closure) = strip_parens(expr) else {
-            return None;
-        };
-        if !closure.attrs.is_empty() || closure.asyncness.is_some() || closure.inputs.len() != 1 {
-            return None;
-        }
-        let binding = plain_binding(closure.inputs.first()?)?;
-        Some((binding, &closure.body))
-    }
-
-    fn key_root(expr: &Expr) -> Option<&syn::Ident> {
-        // Accept a single explicit borrow or dereference and one named field;
-        // calls, indexing, arithmetic and arbitrary deref chains are opaque.
-        let expr = match strip_parens(expr) {
-            Expr::Reference(reference)
-                if reference.attrs.is_empty() && reference.mutability.is_none() =>
-            {
-                &reference.expr
-            }
-            Expr::Unary(unary) if unary.attrs.is_empty() && matches!(unary.op, UnOp::Deref(_)) => {
-                &unary.expr
-            }
-            expr => expr,
-        };
-        match strip_parens(expr) {
-            Expr::Field(field)
-                if field.attrs.is_empty() && matches!(field.member, Member::Named(_)) =>
-            {
-                local_path_name(&field.base)
-            }
-            expr => local_path_name(expr),
-        }
-    }
-
-    if !mapping.attrs.is_empty()
-        || mapping.turbofish.is_some()
-        || mapping.args.len() != 1
-        || !matches!(strip_parens(&mapping.receiver), Expr::MethodCall(iter)
-            if (iter.method == "iter" || iter.method == "into_iter")
-                && iter.attrs.is_empty() && iter.args.is_empty() && iter.turbofish.is_none())
-    {
-        return None;
-    }
-    let (outer, body) = unary_closure(mapping.args.first()?)?;
-    let Expr::Block(body) = strip_parens(body) else {
-        return None;
-    };
-    if !body.attrs.is_empty() || body.label.is_some() {
-        return None;
-    }
-    let syn::Stmt::Local(first) = body.block.stmts.first()? else {
-        return None;
-    };
-    let init = first.init.as_ref()?;
-    if !first.attrs.is_empty() || init.diverge.is_some() || conditional_expression(&init.expr) {
-        return None;
-    }
-    let mut expr = &*init.expr;
-    // Allow only a short chain that consumes the result after the search.
-    for _ in 0..5 {
-        match strip_parens(expr) {
-            Expr::Try(tried) if tried.attrs.is_empty() => expr = &tried.expr,
-            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none() => {
-                match (call.method.to_string().as_str(), call.args.len()) {
-                    ("cloned" | "copied", 0) | ("and_then" | "map" | "ok_or_else", 1) => {
-                        expr = &call.receiver;
-                    }
-                    ("find", 1) => {
-                        let Expr::MethodCall(iter) = strip_parens(&call.receiver) else {
-                            return None;
-                        };
-                        if iter.method != "iter"
-                            || !iter.attrs.is_empty()
-                            || !iter.args.is_empty()
-                            || iter.turbofish.is_some()
-                            || local_path_name(&iter.receiver).is_none_or(|name| name == outer)
-                        {
-                            return None;
-                        }
-                        let (inner, predicate) = unary_closure(call.args.first()?)?;
-                        let Expr::Binary(equal) = strip_parens(predicate) else {
-                            return None;
-                        };
-                        if inner == outer
-                            || !equal.attrs.is_empty()
-                            || !matches!(equal.op, BinOp::Eq(_))
-                        {
-                            return None;
-                        }
-                        return match (key_root(&equal.left), key_root(&equal.right)) {
-                            (Some(a), Some(b))
-                                if (a == inner && b == outer) || (a == outer && b == inner) =>
-                            {
-                                Some(call.method.span().start().line)
-                            }
-                            _ => None,
-                        };
-                    }
-                    _ => return None,
-                }
-            }
-            _ => return None,
-        }
-    }
-    None
-}
-
 fn cloned_into_iter(expression: &Expr) -> bool {
     matches!(strip_parens(expression), Expr::MethodCall(iter)
         if iter.method == "into_iter" && iter.args.is_empty() && iter.turbofish.is_none()
@@ -4860,19 +4863,76 @@ fn cloned_into_iter(expression: &Expr) -> bool {
                     && clone.attrs.is_empty()))
 }
 
-fn string_sort_key(expression: &Expr) -> bool {
+#[derive(Clone, Copy)]
+enum SortKeyConversion {
+    Item,
+    FieldOrTuple,
+}
+
+fn string_sort_key(expression: &Expr) -> Option<SortKeyConversion> {
     let Expr::Closure(closure) = strip_parens(expression) else {
-        return false;
+        return None;
     };
     if closure.inputs.len() != 1 || closure.asyncness.is_some() || !closure.attrs.is_empty() {
-        return false;
+        return None;
     }
-    let Some(binding) = closure.inputs.first().and_then(plain_binding) else {
-        return false;
+    let binding = closure.inputs.first().and_then(plain_binding)?;
+    // A single expression block preserves the exact key expression.
+    let body = match strip_parens(&closure.body) {
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+            let [syn::Stmt::Expr(tail, None)] = block.block.stmts.as_slice() else {
+                return None;
+            };
+            strip_parens(tail)
+        }
+        body => body,
     };
-    matches!(strip_parens(&closure.body), Expr::MethodCall(call)
-        if call.method == "to_string" && call.args.is_empty() && call.turbofish.is_none()
-            && call.attrs.is_empty() && local_path_name(&call.receiver) == Some(binding))
+    if let Some(conversion) = string_key_component(body, binding) {
+        return Some(conversion);
+    }
+    let Expr::Tuple(tuple) = body else {
+        return None;
+    };
+    // Flat tuple keys only, with a fixed bound on inspection. No guesses
+    // about clone cost or arbitrary computed receivers or nested adapters.
+    (tuple.attrs.is_empty()
+        && tuple.elems.len() <= 8
+        && tuple
+            .elems
+            .iter()
+            .any(|part| string_key_component(part, binding).is_some()))
+    .then_some(SortKeyConversion::FieldOrTuple)
+}
+
+fn string_key_component(expression: &Expr, binding: &syn::Ident) -> Option<SortKeyConversion> {
+    let Expr::MethodCall(call) = strip_parens(expression) else {
+        return None;
+    };
+    if call.method != "to_string"
+        || !call.args.is_empty()
+        || call.turbofish.is_some()
+        || !call.attrs.is_empty()
+    {
+        return None;
+    }
+    if local_path_name(&call.receiver) == Some(binding) {
+        return Some(SortKeyConversion::Item);
+    }
+    let receiver = match strip_parens(&call.receiver) {
+        Expr::MethodCall(accessor)
+            if accessor.method == "as_str"
+                && accessor.args.is_empty()
+                && accessor.turbofish.is_none()
+                && accessor.attrs.is_empty() =>
+        {
+            strip_parens(&accessor.receiver)
+        }
+        receiver => receiver,
+    };
+    matches!(receiver, Expr::Field(field)
+        if field.attrs.is_empty() && matches!(&field.member, Member::Named(_))
+            && local_path_name(&field.base) == Some(binding))
+    .then_some(SortKeyConversion::FieldOrTuple)
 }
 
 fn linear_dedup_loop(loop_: &ExprForLoop) -> Option<usize> {
@@ -5270,16 +5330,6 @@ fn is_box_leak(path: &Path) -> bool {
 
 fn is_zero(expression: &Expr) -> bool {
     unsigned_literal(expression).is_some_and(|(value, _)| value == 0)
-}
-
-fn is_borrowed_format_macro(expression: &Expr) -> bool {
-    let Expr::Reference(reference) = strip_parens(expression) else {
-        return false;
-    };
-    matches!(
-        strip_parens(&reference.expr),
-        Expr::Macro(mac) if path_matches(&mac.mac.path, &["format", "std::format", "alloc::format"])
-    )
 }
 
 // Cover the rustfmt-split SeaORM-shaped read missed by the existing lexical
