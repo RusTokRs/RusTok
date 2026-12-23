@@ -693,7 +693,6 @@ impl EffectiveModulePolicyService {
         registry: &ModuleRegistry,
         tenant_id: uuid::Uuid,
         supported_payload_kinds: &[rustok_modules::ArtifactPayloadKind],
-        channel: Option<ModuleEffectivePolicyChannelInput>,
         maintenance: ModuleEffectivePolicyMaintenanceInput,
     ) -> Result<
         (
@@ -712,7 +711,7 @@ impl EffectiveModulePolicyService {
             .artifact_serving_policy_for_context(
                 tenant_id,
                 supported_payload_kinds,
-                channel,
+                None, // Module availability is platform/tenant policy, not Channel.
                 Some(maintenance),
             )
             .await

@@ -78,12 +78,13 @@ struct ArtifactServingAuthority {
 }
 
 /// Exact request resolution input, retained only by the host. The owner
-/// generation covers binding, active state, target and resolution-rule ABA.
+/// generation covers active state, target and resolution-rule ABA. Channel
+/// supplies only frontend identity, not artifact/module authorization.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ArtifactChannelAuthority {
     tenant_id: uuid::Uuid,
     generation: u64,
-    input: Option<rustok_modules::ModuleEffectivePolicyChannelInput>,
+    channel_id: Option<uuid::Uuid>,
 }
 
 impl ArtifactChannelAuthority {
@@ -92,7 +93,6 @@ impl ArtifactChannelAuthority {
         tenant_id: uuid::Uuid,
     ) -> std::result::Result<Option<Self>, ArtifactEffectivePolicyResolveError> {
         use rustok_channel::{ChannelResolver, read_resolution_invalidation_generation};
-        use sha2::{Digest, Sha256};
         let Some(request) = crate::middleware::channel::artifact_channel_request() else {
             // Non-HTTP callers have their own owner admission, without an
             // implicit channel or an actor-derived channel selector.
@@ -122,46 +122,31 @@ impl ArtifactChannelAuthority {
         {
             return Err(denied());
         }
-        let input = if let Some(detail) = decision.detail {
-            if detail.channel.tenant_id != tenant_id || !detail.channel.is_active {
+        if let Some(detail) = decision.detail {
+            if detail.channel.tenant_id != tenant_id
+                || detail.channel.id.is_nil()
+                || !detail.channel.is_active
+            {
                 return Err(denied());
             }
-            let mut hash = Sha256::new();
-            hash.update(b"rustok:artifact-channel-authority:v1");
-            hash.update(tenant_id.as_bytes());
-            hash.update(detail.channel.id.as_bytes());
-            hash.update(generation.to_be_bytes());
-            Some(rustok_modules::ModuleEffectivePolicyChannelInput {
-                tenant_id,
-                channel_id: detail.channel.id,
-                surface: "http".into(),
-                channel_revision: format!("sha256:{}", hex::encode(hash.finalize())),
-                active: detail.channel.is_active,
-                bindings: detail
-                    .module_bindings
-                    .into_iter()
-                    .map(
-                        |binding| rustok_modules::ModuleEffectivePolicyChannelBinding {
-                            module_slug: binding.module_slug,
-                            enabled: binding.is_enabled,
-                        },
-                    )
-                    .collect(),
-            })
-        } else {
-            None
-        };
+            // Do not widen an unresolved legacy restriction if an older
+            // database is served before the retirement migration succeeds.
+            detail
+                .require_retired_module_policy()
+                .map_err(|_| denied())?;
+        }
         Ok(Some(Self {
             tenant_id,
             generation,
-            input,
+            channel_id: selected,
         }))
     }
 
     async fn is_current(&self, db: &DatabaseConnection) -> bool {
-        rustok_channel::read_resolution_invalidation_generation(db)
-            .await
-            .is_ok_and(|current| current == self.generation)
+        self.channel_id.is_none_or(|id| !id.is_nil())
+            && rustok_channel::read_resolution_invalidation_generation(db)
+                .await
+                .is_ok_and(|current| current == self.generation)
     }
 
     async fn require_current_on(
@@ -213,7 +198,6 @@ impl ServerArtifactEffectivePolicyResolver {
                 &self.registry,
                 tenant_id,
                 &self.supported_payload_kinds,
-                channel.as_ref().and_then(|authority| authority.input.clone()),
                 maintenance.input().clone(),
             )
             .await

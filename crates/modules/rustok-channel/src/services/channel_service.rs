@@ -4148,7 +4148,12 @@ mod tests {
         .await
         .expect("oauth_apps table should exist for channel foreign keys");
         let manager = SchemaManager::new(&db);
-        for migration in migrations::migrations() {
+        for migration in migrations::migrations()
+            .into_iter()
+            .take_while(|migration| {
+                migration.name() != crate::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
+            })
+        {
             migration
                 .up(&manager)
                 .await

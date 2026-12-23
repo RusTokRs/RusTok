@@ -823,7 +823,12 @@ mod tests {
         .await
         .expect("OAuth apps table should exist for Channel migration dependencies");
         let manager = SchemaManager::new(&db);
-        for migration in migrations::migrations() {
+        for migration in migrations::migrations()
+            .into_iter()
+            .take_while(|migration| {
+                migration.name() != rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
+            })
+        {
             match migration.up(&manager).await {
                 Ok(_) => {}
                 Err(error)

@@ -17,9 +17,7 @@ use rustok_api::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
     TenantContext, TenantContextExtension,
 };
-use rustok_channel::{
-    BindChannelModuleInput, ChannelModule, ChannelResponse, ChannelService, CreateChannelInput,
-};
+use rustok_channel::{ChannelModule, ChannelResponse, ChannelService, CreateChannelInput};
 use rustok_core::events::EventHandler;
 use rustok_core::{EventTransport, MigrationSource, ReliabilityLevel, SecurityContext};
 use rustok_events::{DomainEvent, EventEnvelope};
@@ -690,16 +688,6 @@ async fn create_enabled_channel(
             name: name.to_string(),
             settings: None,
         })
-        .await?;
-    service
-        .bind_module(
-            channel.id,
-            BindChannelModuleInput {
-                module_slug: "pages".to_string(),
-                is_enabled: true,
-                settings: None,
-            },
-        )
         .await?;
     Ok(channel)
 }

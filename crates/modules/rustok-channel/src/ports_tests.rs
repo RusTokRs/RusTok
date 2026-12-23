@@ -89,6 +89,31 @@ fn fixture() -> (PortContext, SelectedChannelProvider, Uuid) {
     )
 }
 
+#[test]
+fn retirement_guard_does_not_require_channel_module_bindings() {
+    let (_, provider, id) = fixture();
+    let mut detail = provider.projection.unwrap().detail;
+    assert!(detail.require_retired_module_policy().is_ok());
+    let mut binding = crate::ChannelModuleBindingResponse {
+        id: Uuid::new_v4(),
+        channel_id: id,
+        module_slug: "pages".into(),
+        is_enabled: true,
+        settings: serde_json::json!({}),
+        created_at: detail.channel.created_at,
+        updated_at: detail.channel.updated_at,
+    };
+    detail.module_bindings.push(binding.clone());
+    assert!(detail.require_retired_module_policy().is_ok());
+    binding.is_enabled = false;
+    detail.module_bindings[0] = binding.clone();
+    assert!(detail.require_retired_module_policy().is_err());
+    binding.is_enabled = true;
+    binding.settings = serde_json::json!({"legacy": 1});
+    detail.module_bindings[0] = binding;
+    assert!(detail.require_retired_module_policy().is_err());
+}
+
 #[tokio::test]
 async fn explicit_pair_completes_one_selector_without_context_or_default_borrowing() {
     let (context, provider, id) = fixture();
@@ -410,7 +435,12 @@ async fn setup_db_for_port_tests() -> sea_orm::DatabaseConnection {
     .await
     .unwrap();
     let manager = SchemaManager::new(&db);
-    for migration in crate::migrations::migrations() {
+    for migration in crate::migrations::migrations()
+        .into_iter()
+        .take_while(|migration| {
+            migration.name() != crate::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
+        })
+    {
         migration.up(&manager).await.unwrap();
     }
     db
