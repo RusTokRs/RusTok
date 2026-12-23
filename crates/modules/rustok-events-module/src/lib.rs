@@ -12,6 +12,8 @@ mod backend_admission;
 mod connector_settings;
 pub mod module;
 #[cfg(feature = "profile-control")]
+pub mod readiness;
+#[cfg(feature = "profile-control")]
 pub mod worker_lifecycle;
 pub use backend_admission::{BackendNotInstalled, EventModuleSelection};
 #[cfg(feature = "profile-control")]
@@ -103,10 +105,10 @@ mod event_runtime;
 pub mod outbox_retention_worker;
 #[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
 pub use event_runtime::EventRuntime;
-#[cfg(feature = "iggy-worker")]
-pub use event_runtime::IggyConsumerRuntime;
 #[cfg(feature = "profile-control")]
 pub use event_runtime::legacy_iggy_relay;
+#[cfg(feature = "iggy-worker")]
+pub use event_runtime::{ContractConsumerSource, IggyConsumerRuntime};
 /// Verified owner retirement evidence consumed by the profile-control API.
 #[cfg(feature = "profile-control")]
 pub type IggyRetirementPlan = (

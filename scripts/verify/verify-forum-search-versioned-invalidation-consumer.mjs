@@ -182,7 +182,7 @@ requireAll(reconciler, [
 
 requireAll(worker, [
   "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED",
-  "delivery_profile.requires_iggy()",
+  ".contract_consumer_source()",
   "ContractConsumer",
   "ContractDelivery::Event",
   "ContractDelivery::DecodeFailure",

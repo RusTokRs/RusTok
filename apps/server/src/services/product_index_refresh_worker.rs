@@ -147,11 +147,9 @@ pub async fn start_product_index_refresh_worker_if_enabled(
     let event_runtime = ctx
         .shared_get::<Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime is unavailable".to_string()))?;
-    if !event_runtime.delivery_profile.requires_iggy() {
-        return Err(Error::Message(format!(
-            "{ENABLE_ENV}=true requires an Iggy-backed Events profile"
-        )));
-    }
+    event_runtime
+        .contract_consumer_source()
+        .map_err(|error| Error::Message(format!("{ENABLE_ENV}=true: {error}")))?;
 
     let extensions = require_index_runtime_extensions(ctx)?;
     let schemas = extensions

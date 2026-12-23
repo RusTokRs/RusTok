@@ -11,6 +11,11 @@ on:
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
       - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
       - "crates/modules/rustok-events-module/src/worker_lifecycle.rs"
+      - "crates/modules/rustok-events-module/src/readiness.rs"
+      - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/services/product_index_refresh_worker.rs"
+      - "apps/server/src/services/forum_search_contract_consumer.rs"
+      - "apps/server/src/services/social_graph_index_worker.rs"
       - "apps/server/src/services/app_lifecycle.rs"
       - "apps/server/tests/rbac_startup_invalidation_architecture_guard.rs"
       - "apps/server/tests/tenant_cache_architecture_guard.rs"
@@ -45,6 +50,11 @@ on:
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
       - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
       - "crates/modules/rustok-events-module/src/worker_lifecycle.rs"
+      - "crates/modules/rustok-events-module/src/readiness.rs"
+      - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/services/product_index_refresh_worker.rs"
+      - "apps/server/src/services/forum_search_contract_consumer.rs"
+      - "apps/server/src/services/social_graph_index_worker.rs"
       - "apps/server/src/services/app_lifecycle.rs"
       - "apps/server/tests/rbac_startup_invalidation_architecture_guard.rs"
       - "apps/server/tests/tenant_cache_architecture_guard.rs"
@@ -169,6 +179,16 @@ jobs:
           grep -F 'test runtime_preparation::tests::local_graph_never_reads_connector_configuration_or_journal_obligations ... ok' "$RUNNER_TEMP/events-graph.log"
           grep -F 'test runtime_preparation::tests::invalid_channel_capacity_is_rejected_before_route_admission ... ok' "$RUNNER_TEMP/events-graph.log"
           grep -F 'test runtime_preparation::tests::uninstalled_broker_graph_never_opens_resources ... ok' "$RUNNER_TEMP/events-graph.log"
+      - name: Verify owner schema diagnostics and persistent consumer capability
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib readiness::tests | tee "$RUNNER_TEMP/events-readiness.log"
+          grep -F 'test readiness::tests::schema_contract_checks_only_the_selected_backend ... ok' "$RUNNER_TEMP/events-readiness.log"
+          grep -F 'test readiness::tests::registry_contract_rejects_missing_and_memory_writers ... ok' "$RUNNER_TEMP/events-readiness.log"
+          grep -F 'test readiness::tests::module_readiness_requires_live_evidence_until_route_is_inactive ... ok' "$RUNNER_TEMP/events-readiness.log"
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib contract_consumer_source_ | tee "$RUNNER_TEMP/events-consumer-source.log"
+          grep -F 'test event_runtime::tests::contract_consumer_source_requires_matching_writer_and_durable_route ... ok' "$RUNNER_TEMP/events-consumer-source.log"
+          grep -F 'test event_runtime::tests::contract_consumer_source_rejects_local_missing_and_degraded_routes ... ok' "$RUNNER_TEMP/events-consumer-source.log"
       - name: Verify Events worker requirements are profile-owned
         shell: bash
         run: |
@@ -213,3 +233,10 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --no-default-features --test tenant_cache_architecture_guard outbox_keeps_transactional_transport_separate_from_delivery_effects -- --exact | tee "$RUNNER_TEMP/events-cache-order.log"
           grep -F 'test outbox_keeps_transactional_transport_separate_from_delivery_effects ... ok' "$RUNNER_TEMP/events-cache-order.log"
+      - name: Verify host readiness consumes the selected Events diagnostics
+        shell: bash
+        run: |
+          for test in serving_schema_probe_delegates_selected_events_backend registry_schema_readiness_ignores_search_but_requires_the_admitted_writer_table delegated_outbox_requires_its_own_live_queue_evidence delegated_outbox_is_inactive_only_on_live_standalone_iggy sqlite_outbox_lag_accepts_large_unsigned_thresholds; do
+            cargo test --locked -p rustok-server --no-default-features --lib "controllers::health::tests::$test" -- --exact | tee "$RUNNER_TEMP/events-health-$test.log"
+            grep -F "test controllers::health::tests::$test ... ok" "$RUNNER_TEMP/events-health-$test.log"
+          done

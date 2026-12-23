@@ -1,6 +1,8 @@
 //! Delivery runtime value and canonical route composition.
 use std::sync::Arc;
 
+#[cfg(feature = "iggy-worker")]
+use rustok_core::events::ReliabilityLevel;
 use rustok_core::events::{EventBus, EventTransport};
 #[cfg(feature = "iggy-worker")]
 use rustok_iggy::{IggyConfig, IggyTransport};
@@ -1666,6 +1668,60 @@ pub struct EventRuntime {
     pub relay_fallback_active: bool,
 }
 
+/// The durable source admission a domain consumer must use. The module
+/// chooses its own ingestion/retention policy by source semantics, not by a
+/// broker brand or host delivery profile.
+#[cfg(feature = "iggy-worker")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContractConsumerSource {
+    Journal,
+    HistoricalRelay,
+}
+
+#[cfg(feature = "iggy-worker")]
+fn select_contract_consumer_source(
+    profile: EventDeliveryProfile,
+    reliability: ReliabilityLevel,
+    journal: Option<bool>,
+    fallback: bool,
+) -> rustok_core::Result<ContractConsumerSource> {
+    if fallback {
+        return Err(rustok_core::Error::Validation(
+            "Persistent Events contract delivery is unavailable on a degraded route".into(),
+        ));
+    }
+    let source = match profile {
+        EventDeliveryProfile::Outbox => {
+            return Err(rustok_core::Error::Validation(
+                "Selected Events route does not provide persistent contract consumers".into(),
+            ));
+        }
+        EventDeliveryProfile::OutboxIggy => ContractConsumerSource::HistoricalRelay,
+        EventDeliveryProfile::Iggy => ContractConsumerSource::Journal,
+    };
+    if !profile.worker_is_compiled() {
+        return Err(rustok_core::Error::Validation(
+            "Persistent Events contract consumer is unavailable in this build".into(),
+        ));
+    }
+    let journal = journal.ok_or_else(|| {
+        rustok_core::Error::External(
+            "Persistent Events contract consumer runtime is unavailable".into(),
+        )
+    })?;
+    let expected = match source {
+        ContractConsumerSource::Journal => ReliabilityLevel::Streaming,
+        ContractConsumerSource::HistoricalRelay => ReliabilityLevel::Outbox,
+    };
+    if journal != (source == ContractConsumerSource::Journal) || reliability != expected {
+        return Err(rustok_core::Error::Validation(
+            "Persistent Events contract consumer source does not match the admitted delivery route"
+                .into(),
+        ));
+    }
+    Ok(source)
+}
+
 impl EventRuntime {
     #[cfg(feature = "iggy-worker")]
     pub fn external_iggy_settings_changed(&self, desired: &IggyConfig) -> bool {
@@ -1701,10 +1757,25 @@ impl EventRuntime {
             .await
     }
 
+    /// Refuse an unavailable, degraded or inconsistent persistent consumer
+    /// route before a domain worker performs retention/admission side effects.
+    #[cfg(feature = "iggy-worker")]
+    pub fn contract_consumer_source(&self) -> rustok_core::Result<ContractConsumerSource> {
+        select_contract_consumer_source(
+            self.delivery_profile,
+            self.transport.reliability_level(),
+            self.iggy_consumer_runtime
+                .as_ref()
+                .map(|runtime| runtime.journal_db.is_some()),
+            self.relay_fallback_active,
+        )
+    }
+
     /// Observe the route of the transport used to open contract cursors.
     /// This is not a broker-issued incarnation lease or replay floor.
     #[cfg(feature = "iggy-worker")]
     pub async fn verified_contract_consumer_route(&self) -> rustok_core::Result<String> {
+        self.contract_consumer_source()?;
         let runtime = self.iggy_consumer_runtime.as_ref().ok_or_else(|| {
             rustok_core::Error::External("Events Iggy consumer runtime is unavailable".into())
         })?;
@@ -1719,6 +1790,8 @@ impl EventRuntime {
         topic: &str,
         stop: &tokio::sync::watch::Receiver<bool>,
     ) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
+        self.contract_consumer_source()
+            .map_err(ConsumerOpenError::Open)?;
         let Some(runtime) = self.iggy_consumer_runtime.as_ref() else {
             return Err(ConsumerOpenError::Open(rustok_core::Error::External(
                 "Events Iggy consumer runtime is unavailable"
@@ -2227,6 +2300,69 @@ mod tests {
         let received: Option<()> =
             receive_delivery_until_stop(&mut stop, async { panic!("receive after close") }).await;
         assert_eq!(received, None);
+    }
+
+    #[cfg(feature = "profile-control")]
+    #[test]
+    fn contract_consumer_source_requires_matching_writer_and_durable_route() {
+        for (profile, reliability, journal, expected) in [
+            (
+                EventDeliveryProfile::Iggy,
+                ReliabilityLevel::Streaming,
+                true,
+                ContractConsumerSource::Journal,
+            ),
+            (
+                EventDeliveryProfile::OutboxIggy,
+                ReliabilityLevel::Outbox,
+                false,
+                ContractConsumerSource::HistoricalRelay,
+            ),
+        ] {
+            assert_eq!(
+                select_contract_consumer_source(profile, reliability, Some(journal), false)
+                    .unwrap(),
+                expected
+            );
+            assert!(
+                select_contract_consumer_source(profile, reliability, Some(!journal), false)
+                    .is_err()
+            );
+            assert!(
+                select_contract_consumer_source(
+                    profile,
+                    ReliabilityLevel::InMemory,
+                    Some(journal),
+                    false
+                )
+                .is_err()
+            );
+            assert!(select_contract_consumer_source(profile, reliability, None, false).is_err());
+            assert!(
+                select_contract_consumer_source(profile, reliability, Some(journal), true).is_err()
+            );
+        }
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[test]
+    fn contract_consumer_source_rejects_local_missing_and_degraded_routes() {
+        for profile in [
+            EventDeliveryProfile::Outbox,
+            EventDeliveryProfile::Iggy,
+            EventDeliveryProfile::OutboxIggy,
+        ] {
+            let mut runtime = runtime(profile);
+            assert!(runtime.contract_consumer_source().is_err());
+            runtime.relay_fallback_active = true;
+            assert!(
+                runtime
+                    .contract_consumer_source()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("degraded")
+            );
+        }
     }
 
     #[cfg(feature = "iggy-worker")]
