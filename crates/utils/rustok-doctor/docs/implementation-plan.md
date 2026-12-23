@@ -421,6 +421,58 @@ Doctor executable sources remain unchanged. Reconcile and verify those
 inputs when the sequential integration branch is refreshed. Product
 untouched; no automatic fixes, rule IDs or gate thresholds added.
 
+### Maintenance: review quadratic ordered Vec deduplication
+
+Input prepared branch: `0f38d2ae6ee153da65fe40e81ffd677d0efa7edc`;
+current source reference `82edc81718e35b43b7560c08a7bde546ff9dc12a`.
+Two real code paths use linear membership over a growing Vec:
+`crates/libs/rustok-core/src/utils/mod.rs:252` (generic ordered dedup
+also clones accepted values into a second Vec) and
+`crates/modules/rustok-blog/admin/src/core/commands.rs:31` (ordered tag
+dedup after CSV parsing). The Blog admin caller parses the tag string
+before sending it to the owner. The generic helper's Eq + Clone
+contract does not guarantee Hash; do not blindly change its public
+bounds or Clone semantics. No current hot-path caller of that generic
+helper was established in the inspected references.
+
+A pinned optimized typed replay of the actual Blog CSV normalization
+(trim, skip empty, first occurrence order) compared the original loop
+and a borrowed string membership index, asserting equal ordered outputs
+including empty, repeated and Unicode inputs. Median of nine runs on
+distinct synthetic tags: 10 tags, 610 ns vs 824 ns (index slower);
+1,000 tags, 12.01 ms vs 0.153 ms (~78x);
+8,000 tags, 284.25 ms vs 7.16 ms (~40x). The original performs up to
+499,500 and 31,996,000 equality checks respectively. These are local
+replays of equal outputs, not a production latency or typical tag-list
+claim. Default pinned Clippy was silent; expanded all/pedantic/nursery
+Clippy produced only three unrelated must-use suggestions.
+
+Extend the existing `P-RUST-SLICE-MEMBERSHIP-IN-LOOP` advisory. Admit only
+an adjacent fresh mutable Vec and a direct for loop over a local input
+or simple call result, with exactly the negated membership guard and
+the push of that same item. Also admit the witnessed two fresh Vecs
+with a clone into the membership Vec and move into ordered output.
+Exclude fixed arrays/ranges, conventional constant names, indexed
+collections, different operands, additional loop work or a visible
+running bound. Do not infer input cardinality or mandate hashing.
+The separate slice and captured-lookup shapes are unchanged.
+
+The exact input scanner reports zero on both witness files and fails the
+new regression (zero rather than two expected observations). Core utils
+(1 Rust file) and Blog admin (45 files) each produced exactly one new
+heuristic AST observation. Profiles (37 files), RBAC GraphQL
+(7 files) and Modules governance (42 files) produced none, with no
+parse failures; examples with bounded handle/permission/stage
+normalization and fixed fallback input were not expanded. This is a
+negative scoped result, not a reason to repeat those searches. The new
+fixture and two existing algorithm/lookup controls passed; scoped
+strict Clippy, fmt and staged remediation diff/dependency checks passed. Strict new-findings over two changed Rust
+files returned zero new findings and no parse failures. Main advanced
+to `3fade78d` without changes to the relevant source, evidence, catalog
+or toolchain/dependency files since `82edc817`; recheck on integration.
+No Product scan or application code edits, no new rule, gate or
+automatic rewrite.
+
 ### Maintenance: distinguish an encoding failure from an empty JSON entry
 
 Input branch: `e48863190ecf3800618e2dac21618a5e5f0c0c7e` (the prepared stream

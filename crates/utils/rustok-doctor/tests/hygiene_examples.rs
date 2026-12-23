@@ -596,6 +596,66 @@ fn text(path: &Path) -> Result<(), Error> {
 }
 
 #[test]
+fn growing_vec_dedup_reviews_real_order_preserving_membership_work() {
+    // Real core dedup and Blog CSV tag parsing. Fixed literal inputs,
+    // indexed membership and unrelated membership/output stay out.
+    let source = r#"fn dedup<T: Eq + Clone>(input: Vec<T>) -> Vec<T> {
+    let mut seen = Vec::new();
+    let mut result = Vec::new();
+    for item in input {
+        if !seen.contains(&item) {
+            seen.push(item.clone());
+            result.push(item);
+        }
+    }
+    result
+}
+fn parse_tags(raw: &str) -> Vec<String> {
+    let mut tags = Vec::new();
+    for tag in parse_ui_csv(raw) {
+        if !tags.contains(&tag) { tags.push(tag); }
+    }
+    tags
+}
+fn fixed() {
+    let mut bases = Vec::new();
+    for item in [1, 2, 3] { if !bases.contains(&item) { bases.push(item); } }
+}
+fn indexed(input: Vec<String>) {
+    let mut seen = HashSet::new();
+    for item in input { if !seen.contains(&item) { seen.insert(item); } }
+}
+fn unrelated(input: Vec<String>) {
+    let mut seen = Vec::new();
+    for item in input { if !seen.contains(&other) { seen.push(item); } }
+}
+fn unknown(input: Vec<String>) {
+    let mut seen = Vec::new();
+    for item in input { inspect(&item); if !seen.contains(&item) { seen.push(item); } }
+}
+fn bounded(input: Vec<String>) {
+    let mut seen = Vec::new();
+    for item in input { if seen.len() == 8 { break; } if !seen.contains(&item) { seen.push(item); } }
+}
+fn constant() {
+    let mut seen = Vec::new();
+    for item in FIXED { if !seen.contains(&item) { seen.push(item); } }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/util.rs"), source);
+    let mut lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-SLICE-MEMBERSHIP-IN-LOOP")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            finding.line
+        })
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [5, 15]);
+}
+
+#[test]
 fn detects_queries_after_an_inner_loop() {
     let source = "async fn load() {\n for first in items {\n  for second in first.children {\n   inspect(second);\n  }\n  Entity::find().all(db).await;\n }\n}\n";
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);

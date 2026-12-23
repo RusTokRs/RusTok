@@ -5194,6 +5194,7 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Algorithmic cost. **Failure:** repeated slice membership checks can scan a sequence for every query.
 - **Canonical review:** consider an appropriate reusable membership index for large workloads. Preserve equality, freshness, memory limits and small-input performance.
+- **Growing ordered dedup evidence:** the adjacent fresh Vec / negated contains(&item) / push(item) loop, including the witnessed second Vec receiving the original while the membership Vec receives its clone, can compare every distinct pair. The narrow syntax check excludes fixed literal arrays/ranges, unknown loop bodies, different operands and indexed collections. Review actual cardinality, first-occurrence order, generic Eq/Hash/Clone semantics and small workloads before changing the algorithm. No unconditional rewrite.
 
 ### P-RUST-LINEAR-MEMBERSHIP-FILTER — Review nested membership work during filtering
 
@@ -5964,7 +5965,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-FILE-SYNC-IN-LOOP: detects qualified std/Tokio File::sync_all and sync_data in repeated loop regions. Does not establish whether synchronization can be batched without weakening durability.
 - P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Also reviews the exact metadata-preflight/Vec-capacity/EOF accumulation and qualified metadata-preflight/whole-file read shapes described above; other stored readers, take adapters and limits are not resolved.
 
-- P-RUST-SLICE-MEMBERSHIP-IN-LOOP: detects local as_slice().contains(...) calls in repeated loop regions. No input size, actual complexity or receiver type is established.
+- P-RUST-SLICE-MEMBERSHIP-IN-LOOP: detects local as_slice().contains(...) calls in repeated loop regions, and the exact adjacent fresh Vec ordered-dedup shape described above. No actual input size or production latency is established.
 - P-RUST-LINEAR-MEMBERSHIP-FILTER: detects iter().filter with a single-binding closure directly testing another local as_slice().contains(*binding). Indexed membership and unresolved predicates are excluded.
 - P-RUST-CLONE-BEFORE-SEARCH: detects clone().into_iter() immediately consumed by find, find_map, position, any or all. Collection and Clone costs are unresolved.
 - P-RUST-ALLOCATING-SORT-KEY: detects sort_by_key/sort_unstable_by_key closures returning binding.to_string(). Cached keys, other key expressions and actual allocation costs are unresolved.
