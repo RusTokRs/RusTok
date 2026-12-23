@@ -120,7 +120,7 @@ jobs:
       - name: Test selected Forum capabilities and optional Groups bridge
         shell: bash
         run: |
-          cargo test --locked -p rustok-server --no-default-features --features mod-forum,mod-groups --lib services::module_event_dispatcher::tests::forum_fact_adapters_are_published_only_for_selected_forum -- --exact | tee "$RUNNER_TEMP/forum-owner.log"
-          grep -F 'test services::module_event_dispatcher::tests::forum_fact_adapters_are_published_only_for_selected_forum ... ok' "$RUNNER_TEMP/forum-owner.log"
+          cargo test --locked -p rustok-server --no-default-features --features mod-forum,mod-groups --lib services::module_event_dispatcher_base::tests::forum_fact_adapters_are_published_only_for_selected_forum -- --exact | tee "$RUNNER_TEMP/forum-owner.log"
+          grep -F 'test services::module_event_dispatcher_base::tests::forum_fact_adapters_are_published_only_for_selected_forum ... ok' "$RUNNER_TEMP/forum-owner.log"
           cargo test --locked -p rustok-server --no-default-features --features mod-forum,mod-groups --lib services::forum_audience_group_facts::tests::group_facts_are_bound_only_to_the_selected_owner -- --exact | tee "$RUNNER_TEMP/groups-owner.log"
           grep -F 'test services::forum_audience_group_facts::tests::group_facts_are_bound_only_to_the_selected_owner ... ok' "$RUNNER_TEMP/groups-owner.log"

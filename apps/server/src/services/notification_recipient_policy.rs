@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_core::ModuleRuntimeExtensions;
+use rustok_core::{ModuleRegistry, ModuleRuntimeExtensions};
 #[cfg(feature = "mod-social_graph")]
 use rustok_index::SharedIndexQueryRuntime;
 use rustok_notifications::{
@@ -32,8 +32,8 @@ use rustok_telemetry::social_graph_index_privacy_shadow_metrics::{
 };
 use sea_orm::DatabaseConnection;
 
-pub const NOTIFICATION_CANDIDATE_WORKER_ENABLED_ENV: &str =
-    "RUSTOK_NOTIFICATIONS_CANDIDATE_WORKER_ENABLED";
+pub use super::notification_candidate_worker::NOTIFICATION_CANDIDATE_WORKER_ENABLED_ENV;
+use super::notification_candidate_worker::candidate_worker_enabled_from_environment;
 #[cfg(feature = "mod-social_graph")]
 pub const SOCIAL_GRAPH_INDEX_PRIVACY_SHADOW_ENABLED_ENV: &str =
     "RUSTOK_SOCIAL_GRAPH_INDEX_PRIVACY_SHADOW_ENABLED";
@@ -159,6 +159,20 @@ pub struct ServerNotificationRecipientPolicy {
 }
 
 impl ServerNotificationRecipientPolicy {
+    /// Do not instantiate a Profiles storage adapter merely because both
+    /// crates were compiled. Missing privacy authority remains unavailable.
+    pub fn compose_for_selected_owners(
+        db: DatabaseConnection,
+        registry: &ModuleRegistry,
+        extensions: &ModuleRuntimeExtensions,
+    ) -> Option<NotificationRecipientPolicyRuntime> {
+        if registry.contains("notifications") && registry.contains("profiles") {
+            Some(Self::compose(db, extensions))
+        } else {
+            None
+        }
+    }
+
     pub fn compose(
         db: DatabaseConnection,
         extensions: &ModuleRuntimeExtensions,
@@ -335,32 +349,6 @@ impl NotificationRecipientPolicy for ServerNotificationRecipientPolicy {
     }
 }
 
-fn candidate_worker_enabled_from_environment() -> bool {
-    match std::env::var(NOTIFICATION_CANDIDATE_WORKER_ENABLED_ENV) {
-        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" | "on" => true,
-            "" | "0" | "false" | "no" | "off" => false,
-            _ => {
-                tracing::warn!(
-                    variable = NOTIFICATION_CANDIDATE_WORKER_ENABLED_ENV,
-                    value,
-                    "Invalid notification candidate worker enable flag; keeping worker disabled"
-                );
-                false
-            }
-        },
-        Err(std::env::VarError::NotPresent) => false,
-        Err(error) => {
-            tracing::warn!(
-                variable = NOTIFICATION_CANDIDATE_WORKER_ENABLED_ENV,
-                error = %error,
-                "Notification candidate worker enable flag is unreadable; keeping worker disabled"
-            );
-            false
-        }
-    }
-}
-
 #[cfg(feature = "mod-social_graph")]
 fn parse_bool(variable: &str, value: &str) -> Result<bool, String> {
     match value.trim().to_ascii_lowercase().as_str() {
@@ -394,6 +382,32 @@ fn map_port_error(error: PortError) -> NotificationRecipientPolicyError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recipient_policy_requires_selected_notifications_and_profiles() {
+        let db = DatabaseConnection::default();
+        let extensions = ModuleRuntimeExtensions::default();
+        for (notifications, profiles) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let mut registry = ModuleRegistry::new();
+            if notifications {
+                registry = registry.register(rustok_notifications::NotificationsModule);
+            }
+            if profiles {
+                registry = registry.register(rustok_profiles::ProfilesModule::new());
+            }
+            assert_eq!(
+                ServerNotificationRecipientPolicy::compose_for_selected_owners(
+                    db.clone(),
+                    &registry,
+                    &extensions
+                )
+                .is_some(),
+                notifications && profiles
+            );
+        }
+    }
 
     #[test]
     fn recipient_policy_readiness_tracks_selected_social_graph_provider() {

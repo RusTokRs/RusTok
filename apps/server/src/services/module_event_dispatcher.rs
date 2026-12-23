@@ -713,6 +713,27 @@ fn install_selected_forum_facts(
     Ok(())
 }
 
+/// Source factories are declarations from other owners. They should be
+/// materialized only when this deployment actually owns Notifications.
+#[cfg(feature = "mod-notifications")]
+fn install_selected_notification_sources(
+    db: &DatabaseConnection,
+    registry: &ModuleRegistry,
+    extensions: &mut ModuleRuntimeExtensions,
+) -> Result<()> {
+    if registry.contains("notifications") {
+        let host =
+            extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+        rustok_notifications::api::materialize_notification_source_registry(extensions, &host)
+            .map_err(|error| {
+                Error::Message(format!(
+                    "notification source provider materialization failed: {error}"
+                ))
+            })?;
+    }
+    Ok(())
+}
+
 pub fn build_shared_runtime_extensions_with_host_providers(
     registry: &ModuleRegistry,
     settings: &RustokSettings,
@@ -1423,11 +1444,11 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(all(feature = "mod-notifications", feature = "mod-profiles"))]
-    {
-        let policy = crate::services::notification_recipient_policy::ServerNotificationRecipientPolicy::compose(
-            db.clone(),
-            &extensions,
-        );
+    if let Some(policy) = crate::services::notification_recipient_policy::ServerNotificationRecipientPolicy::compose_for_selected_owners(
+        db.clone(),
+        registry,
+        &extensions,
+    ) {
         extensions.insert(policy);
     }
 
@@ -1476,16 +1497,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     #[cfg(feature = "mod-notifications")]
-    {
-        let host =
-            extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
-        rustok_notifications::api::materialize_notification_source_registry(&mut extensions, &host)
-            .map_err(|error| {
-                Error::Message(format!(
-                    "notification source provider materialization failed: {error}"
-                ))
-            })?;
-    }
+    install_selected_notification_sources(&db, registry, &mut extensions)?;
 
     Ok(Arc::new(extensions))
 }
@@ -2231,10 +2243,67 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "mod-notifications")]
+    #[test]
+    fn unselected_notifications_does_not_materialize_source_factories() {
+        use super::install_selected_notification_sources;
+        use rustok_core::ModuleRuntimeExtensions;
+        use rustok_notifications::api::{
+            NotificationProviderError, NotificationProviderResult, NotificationSourceProvider,
+            NotificationSourceProviderFactory, NotificationSourceSlug,
+            notification_source_registry_from_extensions,
+            register_notification_source_provider_factory,
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct UnavailableFactory(Arc<AtomicUsize>);
+        impl NotificationSourceProviderFactory for UnavailableFactory {
+            fn slug(&self) -> NotificationSourceSlug {
+                NotificationSourceSlug::new("external-source").unwrap()
+            }
+            fn build(
+                &self,
+                _: &rustok_api::HostRuntimeContext,
+            ) -> NotificationProviderResult<Arc<dyn NotificationSourceProvider>> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Err(NotificationProviderError::CapabilityUnavailable { retryable: true })
+            }
+        }
+
+        let db = sea_orm::DatabaseConnection::default();
+        let bare = ModuleRegistry::new();
+        let selected = bare
+            .clone()
+            .register(rustok_notifications::NotificationsModule);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut extensions = ModuleRuntimeExtensions::default();
+        register_notification_source_provider_factory(
+            &mut extensions,
+            UnavailableFactory(calls.clone()),
+        )
+        .unwrap();
+        install_selected_notification_sources(&db, &bare, &mut extensions).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(notification_source_registry_from_extensions(&extensions).is_none());
+        assert!(install_selected_notification_sources(&db, &selected, &mut extensions).is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(notification_source_registry_from_extensions(&extensions).is_none());
+
+        let mut extensions = ModuleRuntimeExtensions::default();
+        install_selected_notification_sources(&db, &selected, &mut extensions).unwrap();
+        assert!(notification_source_registry_from_extensions(&extensions).is_some());
+    }
+
     #[cfg(feature = "mod-forum")]
     #[tokio::test]
     async fn forum_fact_adapters_are_published_only_for_selected_forum() {
+        use super::install_selected_forum_facts;
         use crate::services::forum_posting_policy_facts::SharedForumPostingPolicyFactsComposer;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_core::ModuleRuntimeExtensions;
         use rustok_forum::{
             ForumModule, SharedForumAudienceFactsPort, SharedForumNotificationRecipientContextPort,
         };
@@ -2546,14 +2615,10 @@ mod tests {
             rustok_notifications::api::notification_source_registry_from_extensions(
                 extensions.as_ref()
             )
-            .is_some()
+            .is_none()
         );
         #[cfg(all(feature = "mod-notifications", feature = "mod-profiles"))]
-        assert!(
-            extensions
-                .get::<rustok_notifications::NotificationRecipientPolicyRuntime>()
-                .is_some_and(|runtime| !runtime.candidate_worker_ready())
-        );
+        assert!(!extensions.contains::<rustok_notifications::NotificationRecipientPolicyRuntime>());
         #[cfg(feature = "mod-fulfillment")]
         {
             assert!(
