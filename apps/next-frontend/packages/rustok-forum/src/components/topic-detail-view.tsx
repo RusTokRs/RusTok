@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ForumBreadcrumbs } from './forum-breadcrumbs';
-import { useForumLayoutSlots } from '@/shared/ui/forum-layout-slots';
+import { useForumLayoutRevision, useForumLayoutSlots } from '@/shared/ui/forum-layout-slots';
 import Link from '@/shared/locale/shopper-navigation';
 import { useStorefrontAuth } from '@/shared/lib/auth-session';
 import { TopicTags } from './topic-tags';
@@ -92,7 +92,8 @@ function TopicDetailContent({
 }: TopicDetailViewProps) {
   const forum = useTranslations('Forum');
   const slots = useForumLayoutSlots();
-  const layoutKey = JSON.stringify([Boolean(slots.opening), Boolean(slots.replies), Boolean(slots.outline)]);
+  const layoutRevision = useForumLayoutRevision();
+  const layoutKey = JSON.stringify([layoutRevision, Boolean(slots.opening), Boolean(slots.replies), Boolean(slots.outline)]);
   const { openReply } = useComposer();
   const auth = useForumAuth(tenantSlug);
   const hostAuth = useStorefrontAuth();

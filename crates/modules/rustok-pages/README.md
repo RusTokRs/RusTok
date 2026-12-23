@@ -107,7 +107,9 @@ The topic actions block places the existing share/reply controls (and available 
 read-state/report controls) without changing their permission checks or duplicating the handler. In the native
 storefront, the admitted workspace tracks moved parts by their resource/viewer owner:
 refreshing a result retires only its previous live nodes and places the new nodes in
-the same slots, while stable controls and the composer retain their state. The Forum Homepage, Forum Category
+the same slots, while stable controls and the composer retain their state.
+The Next.js host keeps one stable portal container across artifact revisions and
+fallbacks; changing route-compatible target positions does not remount the Forum owner. The Forum Homepage, Forum Category
 and Forum Topic starters provide editable layouts using these same slots; publish
 a page and assign it under Pages → Homepages for the desired channel and language.
 The localized block palette and isolated authoring canvas show which page family
