@@ -13,7 +13,7 @@ use fly_ui::{UiIntent, resolve_editor_shortcut};
 #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
 use fly_web::BrowserPoint;
 use leptos::prelude::*;
-use rustok_ui_core::UiCspNonce;
+use rustok_ui_core::{UiCspNonce, UiRouteContext};
 #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
 use std::collections::BTreeMap;
 
@@ -50,6 +50,7 @@ pub fn IsolatedAuthoringCanvas(runtime: AdminEditorRuntime) -> impl IntoView {
     let pointer = RwSignal::new(None::<String>);
 
     let csp_nonce = use_context::<UiCspNonce>();
+    let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let canvas_srcdoc = Memo::new({
         let runtime = runtime.clone();
         move |_| {
@@ -72,6 +73,7 @@ pub fn IsolatedAuthoringCanvas(runtime: AdminEditorRuntime) -> impl IntoView {
                     &instance_id,
                     &context,
                     csp_nonce.as_ref().map(|nonce| nonce.as_str()),
+                    ui_locale.as_deref(),
                 )
             })
         }

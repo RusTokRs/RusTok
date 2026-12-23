@@ -299,3 +299,12 @@ page_builder-workspace-previewFailed = Не удалось показать пр
 
 page_builder-draftRecovery-message = Редактор не соответствует черновику. Редактирование остановлено. Восстановите черновик перед продолжением: срок его хранения ограничен.
 page_builder-draftRecovery-link = Восстановить черновик или перезагрузить адрес
+
+page_builder-forumPreview-workspace = Живой интерфейс форума
+page_builder-forumPreview-categories = Каталог категорий форума
+page_builder-forumPreview-topics = Лента тем форума
+page_builder-forumPreview-opening = Содержимое темы форума
+page_builder-forumPreview-replies = Ответы темы форума
+page_builder-forumPreview-outline = Оглавление и навигация темы
+page_builder-forumPreview-tags = Теги темы форума
+page_builder-forumPreview-liveHint = Данные форума появятся после публикации

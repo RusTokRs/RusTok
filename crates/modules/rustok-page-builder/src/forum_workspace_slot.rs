@@ -39,7 +39,35 @@ impl ForumWorkspaceSlot {
         Self::ALL.into_iter().find(|slot| slot.marker() == marker)
     }
 
+    pub const fn default_title(self) -> &'static str {
+        match self {
+            Self::Workspace => "Live Forum workspace",
+            Self::Categories => "Forum category directory",
+            Self::Topics => "Forum topic feed",
+            Self::Opening => "Forum opening post",
+            Self::Replies => "Forum replies",
+            Self::Outline => "Forum topic contents",
+            Self::Tags => "Forum topic tags",
+        }
+    }
+
     pub fn component(self) -> fly::ComponentNode {
+        self.component_with_name(self.default_title())
+    }
+
+    pub fn component_with_name(self, name: &str) -> fly::ComponentNode {
+        self.named_component(Some(name))
+    }
+
+    /// Existing authoring sessions may still hold the former unnamed block.
+    /// It has the same delivery marker and can remain usable without rewriting a draft.
+    pub fn matches_registered_component(self, component: &fly::ComponentNode, label: &str) -> bool {
+        component == &self.component_with_name(label)
+            || component == &self.component()
+            || component == &self.named_component(None)
+    }
+
+    fn named_component(self, name: Option<&str>) -> fly::ComponentNode {
         fly::ComponentNode::Object(Box::new(fly::ComponentObject {
             component_type: Some("container".to_owned()),
             tag_name: Some("div".to_owned()),
@@ -47,7 +75,41 @@ impl ForumWorkspaceSlot {
                 FORUM_WORKSPACE_ATTRIBUTE.to_owned(),
                 serde_json::Value::String(self.marker().to_owned()),
             )]),
+            extensions: name
+                .map(|name| {
+                    serde_json::Map::from_iter([(
+                        "name".to_owned(),
+                        serde_json::Value::String(name.to_owned()),
+                    )])
+                })
+                .unwrap_or_default(),
             ..Default::default()
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn localized_and_legacy_slots_keep_their_exact_marker() {
+        for slot in ForumWorkspaceSlot::ALL {
+            let named = slot.component_with_name("Localized");
+            assert!(slot.matches_registered_component(&named, "Localized"));
+            assert!(slot.matches_registered_component(&slot.named_component(None), ""));
+            if slot != ForumWorkspaceSlot::Workspace {
+                assert!(!slot.matches_registered_component(
+                    &ForumWorkspaceSlot::Workspace.component(),
+                    "Other",
+                ));
+            }
+            let encoded = serde_json::to_value(named).unwrap();
+            assert_eq!(encoded["name"], "Localized");
+            assert_eq!(
+                encoded["attributes"][FORUM_WORKSPACE_ATTRIBUTE],
+                slot.marker()
+            );
+        }
     }
 }
