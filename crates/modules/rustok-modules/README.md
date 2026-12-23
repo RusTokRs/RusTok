@@ -418,6 +418,14 @@ production readiness. The documented implementation and operational gaps include
   `not_applicable`/`ready`/`migration_required` state.
 - Production secret management/revocation and value-use authorization remain
   open; stateless MCP runtime verification is pending.
+- Artifact Schedule materialization uses per-binding bounded misfire pages and
+  durable overlap checks. A quarantined or retired winning installation does
+  not restore a lower-scope schedule. Queue and Allow are not differentiated
+  by a fleet-wide execution serialization fence; Forbid prevents additional
+  materialization while durable work is active, not overlap with a physically
+  executing worker after lease expiry. UTC-ordered bounded time pages preserve
+  repeated-hour slots and omit nonexistent local times. The current host still lacks the
+  artifact-aware policy composition needed for production guest dispatch.
 - Release-safety closure still needs the release-admission installer and update
   coordinator, admission/recovery reconcilers and executor prefetch/readiness,
   authenticated outside-candidate deployment/process supervision, singular

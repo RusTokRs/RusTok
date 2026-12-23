@@ -9,7 +9,7 @@ use std::str::FromStr;
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use chrono_tz::Tz;
-use cron::Schedule;
+use cron::{Schedule, TimeUnitSpec};
 use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, Statement, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -121,12 +121,46 @@ impl ArtifactScheduleMaterializer {
             // creation, and the cursor advance commit atomically. Two
             // concurrent materializers can no longer both observe "no
             // active delivery" and create overlapping slots.
-            let transaction = self.db.begin().await.map_err(storage_error)?;
+            let transaction = crate::backend::begin_fenced_transaction(&self.db)
+                .await
+                .map_err(storage_error)?;
             configure_tenant_scope(&transaction, tenant_id)
                 .await
                 .map_err(storage_error)?;
             let backend =
                 SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+            // The projection is observational. Recheck the selected exact
+            // installation before writing a cursor (including initialization).
+            // Security/retirement hold of a winning scope must not resurrect
+            // a lower-priority candidate or stall schedules for other slugs.
+            use crate::delivery_descriptor::LoadAdmittedDescriptorError;
+            let descriptor = match crate::delivery_descriptor::load_admitted_descriptor(
+                &transaction,
+                backend,
+                tenant_id,
+                binding.installation_id,
+            )
+            .await
+            {
+                Ok(descriptor) => descriptor,
+                Err(
+                    LoadAdmittedDescriptorError::Unavailable
+                    | LoadAdmittedDescriptorError::SecurityBlocked,
+                ) => {
+                    transaction.rollback().await.map_err(storage_error)?;
+                    continue;
+                }
+                Err(error) => return Err(storage_error(error)),
+            };
+            if !descriptor.bindings.iter().any(|current| {
+                current.id == binding.binding_id
+                    && current.kind == ModuleRuntimeBindingKind::Schedule
+                    && current.schedule.as_ref().is_some_and(|schedule| {
+                        schedule_binding_digest(schedule) == binding.schedule_digest
+                    })
+            }) {
+                return Err(ArtifactScheduleMaterializationError::InvalidState);
+            }
             let Some(through) =
                 Self::cursor_through_in_transaction(&transaction, backend, tenant_id, &binding)
                     .await?
@@ -147,18 +181,25 @@ impl ArtifactScheduleMaterializer {
                 .saturating_add(decision.skipped_misfires);
             if binding.schedule.overlap == ModuleScheduleOverlapPolicy::Forbid
                 && !selected.is_empty()
-                && Self::has_active_delivery_in_transaction(
+            {
+                let keep = if Self::has_active_delivery_in_transaction(
                     &transaction,
                     backend,
                     tenant_id,
                     &binding,
                 )
                 .await?
-            {
+                {
+                    0
+                } else {
+                    1
+                };
+                // The first selected slot itself becomes active. Never
+                // enqueue a second slot from this same catch-up page.
                 report.skipped_overlaps = report
                     .skipped_overlaps
-                    .saturating_add(u32::try_from(selected.len()).unwrap_or(u32::MAX));
-                selected.clear();
+                    .saturating_add(u32::try_from(selected.len() - keep).unwrap_or(u32::MAX));
+                selected.truncate(keep);
             }
             for scheduled_for in selected {
                 let receipt = self
@@ -446,7 +487,7 @@ fn due_slots(
     if through >= now {
         return Ok(DueSlots {
             slots: Vec::new(),
-            advance_through: now,
+            advance_through: through,
             skipped_misfires: 0,
         });
     }
@@ -456,49 +497,50 @@ fn due_slots(
         .ok_or(ArtifactScheduleMaterializationError::InvalidSchedule)?;
     let schedule = Schedule::from_str(&expression)
         .map_err(|_| ArtifactScheduleMaterializationError::InvalidSchedule)?;
-    let cutoff = now - Duration::seconds(i64::from(config.misfire_grace_seconds));
+    let cutoff = now
+        .checked_sub_signed(Duration::seconds(i64::from(config.misfire_grace_seconds)))
+        .ok_or(ArtifactScheduleMaterializationError::InvalidRequest)?;
     let (slots, skipped_misfires, advance_through) = match binding.misfire {
         ModuleScheduleMisfirePolicy::Skip => {
-            // Slots older than the grace cutoff are skipped, and counted
-            // honestly instead of vanishing from the report.
-            let start = through.max(cutoff - Duration::seconds(1));
-            let skipped_misfires = count_due_between(&schedule, timezone, through, start);
-            let slots = due_after(
-                &schedule,
-                timezone,
-                start,
-                now,
-                config.max_slots_per_binding,
+            let start = through.max(
+                cutoff
+                    .checked_sub_signed(Duration::seconds(1))
+                    .ok_or(ArtifactScheduleMaterializationError::InvalidRequest)?,
             );
-            (slots, skipped_misfires, now)
-        }
-        ModuleScheduleMisfirePolicy::RunOnce => {
-            // Run the most recently missed slot once; every earlier missed
-            // slot is a skipped misfire. (Previously the *oldest* slot ran,
-            // which executes the stalest possible work and hides the rest.)
-            let (latest, due_count, exhausted) = latest_due(&schedule, timezone, through, now);
-            match latest {
-                Some(latest) => {
-                    let skipped_misfires = due_count.saturating_sub(1);
-                    // If the scan hit its bound before reaching `now`, do
-                    // not pretend the backlog is drained: advance only to
-                    // the last scanned slot so the next poll continues.
-                    let advance_through = if exhausted { now } else { latest };
-                    (vec![latest], skipped_misfires, advance_through)
-                }
-                None => (Vec::new(), 0, now),
+            let skipped = scan_due(&schedule, timezone, through, start, MAX_SCAN_MINUTES as u32)?;
+            let skipped_misfires = skipped.slots.len() as u32;
+            if skipped.advance_through < start {
+                // Preserve the unexamined old misfires for the next poll.
+                (Vec::new(), skipped_misfires, skipped.advance_through)
+            } else {
+                let due = scan_due(
+                    &schedule,
+                    timezone,
+                    start,
+                    now,
+                    config.max_slots_per_binding,
+                )?;
+                (due.slots, skipped_misfires, due.advance_through)
             }
         }
+        ModuleScheduleMisfirePolicy::RunOnce => {
+            let due = scan_due(&schedule, timezone, through, now, MAX_SCAN_MINUTES as u32)?;
+            let skipped_misfires = (due.slots.len() as u32).saturating_sub(1);
+            (
+                due.slots.last().copied().into_iter().collect(),
+                skipped_misfires,
+                due.advance_through,
+            )
+        }
         ModuleScheduleMisfirePolicy::CatchUp => {
-            let slots = due_after(
+            let due = scan_due(
                 &schedule,
                 timezone,
                 through,
                 now,
                 config.max_slots_per_binding,
-            );
-            let advance_through = slots.last().copied().unwrap_or(now);
-            (slots, 0, advance_through)
+            )?;
+            (due.slots, 0, due.advance_through)
         }
     };
     Ok(DueSlots {
@@ -508,74 +550,88 @@ fn due_slots(
     })
 }
 
-/// Upper bound on cron occurrences inspected per binding per poll while
-/// counting skipped misfires or finding the latest due slot. The bound
-/// keeps one poll's CPU independent of backlog age: when a scan stops at
-/// the bound, `RunOnce` advances the cursor only to the last scanned
-/// slot, so the next poll (seconds later) continues draining the backlog
-/// instead of pretending it is gone. At the admitted minimum interval
-/// of one minute, one pass covers ~7 days of backlog per binding.
-const MAX_MISFIRE_COUNT_SCAN: u32 = 10_000;
+/// Bound UTC clock time inspected per binding per poll, even when a cron is
+/// sparse. A no-match page still advances through the examined interval.
+/// For dense schedules the maximum is about seven days of minutes.
+const MAX_SCAN_MINUTES: i64 = 10_000;
 
-/// Counts occurrences in `(after, through_inclusive]`, saturating at
-/// `MAX_MISFIRE_COUNT_SCAN`.
-fn count_due_between(
-    schedule: &Schedule,
-    timezone: Tz,
-    after: DateTime<Utc>,
-    through_inclusive: DateTime<Utc>,
-) -> u32 {
-    let mut count = 0u32;
-    for occurrence in schedule.after(&after.with_timezone(&timezone)) {
-        if occurrence.with_timezone(&Utc) > through_inclusive || count >= MAX_MISFIRE_COUNT_SCAN {
-            break;
-        }
-        count += 1;
-    }
-    count
+struct ScannedSlots {
+    slots: Vec<DateTime<Utc>>,
+    advance_through: DateTime<Utc>,
 }
 
-/// Finds the latest occurrence in `(after, now]` and how many occurrences
-/// the bounded scan saw. `exhausted` is false when the scan stopped at
-/// `MAX_MISFIRE_COUNT_SCAN` before reaching `now`.
-fn latest_due(
-    schedule: &Schedule,
-    timezone: Tz,
-    after: DateTime<Utc>,
-    now: DateTime<Utc>,
-) -> (Option<DateTime<Utc>>, u32, bool) {
-    let mut latest = None;
-    let mut count = 0u32;
-    for occurrence in schedule.after(&after.with_timezone(&timezone)) {
-        let occurrence = occurrence.with_timezone(&Utc);
-        if occurrence > now {
-            return (latest, count, true);
-        }
-        if count >= MAX_MISFIRE_COUNT_SCAN {
-            return (latest, count, false);
-        }
-        latest = Some(occurrence);
-        count += 1;
-    }
-    (latest, count, true)
-}
-
-fn due_after(
+/// Match the admitted local cron on an ascending UTC timeline. The cron
+/// library's local-time iterator emits both occurrences of the *same* local
+/// minute consecutively during a fold, which can put a future UTC instant
+/// before earlier due slots. Stopping at that instant loses those slots.
+/// A UTC time page instead visits both occurrences in chronological order,
+/// and never invents an occurrence in a nonexistent local hour.
+fn scan_due(
     schedule: &Schedule,
     timezone: Tz,
     through: DateTime<Utc>,
     now: DateTime<Utc>,
     limit: u32,
-) -> Vec<DateTime<Utc>> {
-    let mut due = Vec::new();
-    for occurrence in schedule.after(&through.with_timezone(&timezone)) {
-        let occurrence = occurrence.with_timezone(&Utc);
-        if occurrence > now || due.len() >= limit as usize {
-            break;
-        }
-        due.push(occurrence);
+) -> Result<ScannedSlots, ArtifactScheduleMaterializationError> {
+    let mut result = ScannedSlots {
+        slots: Vec::new(),
+        advance_through: through,
+    };
+    if through >= now {
+        return Ok(result);
     }
-    due
+    // The admitted cron has one fixed local second. In a stable-offset UTC
+    // minute, inspect exactly the corresponding UTC second; historical zones
+    // can have sub-minute offsets, so this is not always the cron's second.
+    let mut seconds = schedule.seconds().iter();
+    let second = seconds
+        .next()
+        .filter(|_| seconds.next().is_none())
+        .ok_or(ArtifactScheduleMaterializationError::InvalidSchedule)?;
+    let end = now.min(
+        through
+            .checked_add_signed(Duration::minutes(MAX_SCAN_MINUTES))
+            .unwrap_or(now),
+    );
+    // Leave enough room for chrono's internal local-offset and minute arithmetic.
+    if through < DateTime::<Utc>::MIN_UTC + Duration::days(2)
+        || end > DateTime::<Utc>::MAX_UTC - Duration::days(2)
+    {
+        return Err(ArtifactScheduleMaterializationError::InvalidRequest);
+    }
+    let mut minute = through
+        .with_second(0)
+        .and_then(|date| date.with_nanosecond(0))
+        .ok_or(ArtifactScheduleMaterializationError::InvalidRequest)?;
+    while minute <= end {
+        let minute_end = minute + Duration::seconds(59);
+        let local_start = minute.with_timezone(&timezone);
+        let local_end = minute_end.with_timezone(&timezone);
+        let (first, last) = if local_start.offset() == local_end.offset() {
+            let utc_second = (second + 60 - local_start.second()) % 60;
+            (utc_second, utc_second)
+        } else {
+            // At a TZDB offset transition within this minute, inspect each
+            // second. This also handles historical fractional-minute offsets.
+            (0, 59)
+        };
+        for utc_second in first..=last {
+            let candidate = minute + Duration::seconds(i64::from(utc_second));
+            if candidate > through
+                && candidate <= end
+                && schedule.includes(candidate.with_timezone(&timezone))
+            {
+                result.slots.push(candidate);
+                if result.slots.len() == limit as usize {
+                    result.advance_through = candidate;
+                    return Ok(result);
+                }
+            }
+        }
+        minute += Duration::minutes(1);
+    }
+    result.advance_through = end;
+    Ok(result)
 }
 
 fn datetime_from_row(
@@ -883,6 +939,227 @@ mod due_slot_tests {
         .expect("due slots");
         assert!(decision.slots.is_empty());
         assert_eq!(decision.skipped_misfires, 6);
+    }
+
+    #[test]
+    fn skip_respects_page_size_inside_grace_and_never_regresses_clock() {
+        let config = ArtifactScheduleMaterializationConfig {
+            misfire_grace_seconds: 3600,
+            max_slots_per_binding: 2,
+        };
+        let schedule = binding(ModuleScheduleMisfirePolicy::Skip);
+        let first = due_slots(&schedule, at(0, 0), at(1, 0), &config).unwrap();
+        assert_eq!(first.slots, vec![at(0, 10), at(0, 20)]);
+        assert_eq!(first.advance_through, at(0, 20));
+        let second = due_slots(&schedule, first.advance_through, at(1, 0), &config).unwrap();
+        assert_eq!(second.slots, vec![at(0, 30), at(0, 40)]);
+        let third = due_slots(&schedule, second.advance_through, at(1, 0), &config).unwrap();
+        assert_eq!(third.slots, vec![at(0, 50), at(1, 0)]);
+        let backwards = due_slots(&schedule, third.advance_through, at(0, 59), &config).unwrap();
+        assert!(backwards.slots.is_empty());
+        assert_eq!(backwards.advance_through, at(1, 0));
+    }
+
+    #[test]
+    fn skip_pages_large_misfire_scan_without_losing_counts() {
+        let config = ArtifactScheduleMaterializationConfig::default();
+        let mut schedule = binding(ModuleScheduleMisfirePolicy::Skip);
+        schedule.cron = "* * * * *".into();
+        let start = at(0, 0);
+        let end = start + Duration::minutes(MAX_SCAN_MINUTES + 5);
+        let first = due_slots(&schedule, start, end, &config).unwrap();
+        assert!(first.slots.is_empty());
+        assert_eq!(first.skipped_misfires, MAX_SCAN_MINUTES as u32);
+        assert_eq!(
+            first.advance_through,
+            start + Duration::minutes(MAX_SCAN_MINUTES)
+        );
+        let second = due_slots(&schedule, first.advance_through, end, &config).unwrap();
+        assert_eq!(second.skipped_misfires, 3);
+        assert_eq!(second.slots, vec![end - Duration::minutes(1), end]);
+        assert_eq!(second.advance_through, end);
+    }
+
+    #[test]
+    fn repeated_local_hour_materializes_both_folds_in_utc_order_across_pages() {
+        let mut schedule = binding(ModuleScheduleMisfirePolicy::CatchUp);
+        schedule.timezone = "America/Chicago".into();
+        let config = ArtifactScheduleMaterializationConfig {
+            misfire_grace_seconds: 3600,
+            max_slots_per_binding: 2,
+        };
+        let through = DateTime::parse_from_rfc3339("2026-11-01T05:50:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let now = through + Duration::minutes(130);
+        let mut cursor = through;
+        let mut slots = Vec::new();
+        while cursor < now {
+            let page = due_slots(&schedule, cursor, now, &config).unwrap();
+            assert!(page.advance_through > cursor);
+            cursor = page.advance_through;
+            slots.extend(page.slots);
+        }
+        assert_eq!(
+            slots,
+            (1..=13)
+                .map(|index| through + Duration::minutes(index * 10))
+                .collect::<Vec<_>>()
+        );
+
+        // An early poll ending before the second fold still sees all due
+        // minutes of the first fold, rather than stopping at its future twin.
+        let early = due_slots(
+            &schedule,
+            through,
+            through + Duration::minutes(30),
+            &ArtifactScheduleMaterializationConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(early.slots.len(), 3);
+        schedule.misfire = ModuleScheduleMisfirePolicy::RunOnce;
+        let latest = due_slots(&schedule, through, now, &config).unwrap();
+        assert_eq!(latest.slots, vec![now]);
+        assert_eq!(latest.skipped_misfires, 12);
+    }
+
+    #[test]
+    fn timezone_gap_has_no_phantom_slot_and_historical_seconds_are_respected() {
+        let mut schedule = binding(ModuleScheduleMisfirePolicy::CatchUp);
+        schedule.timezone = "America/Chicago".into();
+        schedule.cron = "30 2 * * *".into();
+        let start = DateTime::parse_from_rfc3339("2026-03-08T07:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let end = start + Duration::hours(3);
+        let page = due_slots(
+            &schedule,
+            start,
+            end,
+            &ArtifactScheduleMaterializationConfig::default(),
+        )
+        .unwrap();
+        assert!(page.slots.is_empty());
+        assert_eq!(page.advance_through, end);
+
+        schedule.timezone = "Africa/Monrovia".into();
+        schedule.cron = "0 */10 * * * *".into();
+        let start = DateTime::parse_from_rfc3339("1971-12-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let end = start + Duration::hours(1);
+        let page = due_slots(
+            &schedule,
+            start,
+            end,
+            &ArtifactScheduleMaterializationConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            page.slots,
+            (0..6)
+                .map(|index| start + Duration::seconds(270 + index * 600))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[tokio::test]
+    async fn forbid_catch_up_materializes_one_and_quarantine_does_not_stall_other_slug() {
+        use crate::ArtifactScheduleDeliveryConfig;
+        use crate::installation_selection::test_support::ProjectionFixture;
+        use sea_orm::{DbBackend, Statement};
+
+        let fixture = ProjectionFixture::new().await;
+        fixture.repair_tenant().await;
+        fixture.install_delivery_schema().await;
+        // The quarantined tenant winner must neither initialize its cursor
+        // nor restore a platform fallback. The unrelated binding catches up.
+        fixture.db.execute_unprepared(
+            "INSERT INTO module_artifact_security_states VALUES ('sample_module', '1.0.0', 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'quarantined')"
+        ).await.unwrap();
+        let row = fixture
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT descriptor FROM module_artifact_installations WHERE installation_id=?1",
+                vec![fixture.other.to_string().into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut descriptor: ModuleArtifactDescriptor =
+            serde_json::from_str(&row.try_get::<String>("", "descriptor").unwrap()).unwrap();
+        let schedule = descriptor
+            .bindings
+            .iter_mut()
+            .find_map(|binding| binding.schedule.as_mut())
+            .unwrap();
+        schedule.misfire = ModuleScheduleMisfirePolicy::CatchUp;
+        schedule.overlap = ModuleScheduleOverlapPolicy::Forbid;
+        fixture
+            .db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE module_artifact_installations SET descriptor=?1 WHERE installation_id=?2",
+                vec![
+                    serde_json::to_string(&descriptor).unwrap().into(),
+                    fixture.other.to_string().into(),
+                ],
+            ))
+            .await
+            .unwrap();
+        let queue = SeaOrmArtifactScheduleDeliveryQueue::new(
+            fixture.db.clone(),
+            ArtifactScheduleDeliveryConfig::default(),
+        )
+        .unwrap();
+        let materializer = ArtifactScheduleMaterializer::new(
+            fixture.db.clone(),
+            queue,
+            ArtifactScheduleMaterializationConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            materializer
+                .materialize_tenant(fixture.tenant, at(0, 0))
+                .await
+                .unwrap()
+                .initialized_cursors,
+            1
+        );
+        let report = materializer
+            .materialize_tenant(fixture.tenant, at(1, 5))
+            .await
+            .unwrap();
+        assert_eq!(report.created_slots, 1);
+        assert_eq!(report.skipped_overlaps, 5);
+        let report = materializer
+            .materialize_tenant(fixture.tenant, at(1, 20))
+            .await
+            .unwrap();
+        assert_eq!(report.created_slots, 0);
+        assert_eq!(report.skipped_overlaps, 2);
+        assert_eq!(
+            materializer
+                .materialize_tenant(fixture.tenant, at(1, 20))
+                .await
+                .unwrap()
+                .skipped_overlaps,
+            0
+        );
+        let rows = fixture
+            .db
+            .query_all_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT installation_id FROM module_artifact_schedule_deliveries".to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].try_get::<String>("", "installation_id").unwrap(),
+            fixture.other.to_string()
+        );
     }
 
     #[test]
