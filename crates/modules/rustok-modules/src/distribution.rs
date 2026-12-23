@@ -729,7 +729,9 @@ where
     ) -> Result<Option<ModuleStaticDistributionWorkItem>, ModuleStaticDistributionError> {
         validate_runner_id(&command.runner_id)?;
         self.authorizer.authorize_claim(&command).await?;
-        let transaction = self.db.begin().await.map_err(store_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
@@ -737,22 +739,34 @@ where
             transaction.commit().await.map_err(store_error)?;
             return Ok(None);
         };
-        let now = self.infrastructure.now();
+        if candidate.status == ModuleStaticDistributionBuildStatus::Running {
+            let claim_id = candidate
+                .active_claim_id
+                .ok_or(ModuleStaticDistributionError::ClaimConflict)?;
+            // Build is locked by candidate selection. Admit the exact
+            // attempt before deciding whether the former lease expired.
+            let build = lock_claimed_build(&transaction, candidate.distribution_build_id).await?;
+            let attempt = lock_attempt(&transaction, claim_id).await?;
+            let previous_deadline = validate_running_pair(
+                candidate.distribution_build_id,
+                claim_id,
+                &attempt.runner_id,
+                &build,
+                &attempt,
+            )?;
+            if previous_deadline > distribution_lease_now(&transaction).await? {
+                return Err(ModuleStaticDistributionError::ClaimConflict);
+            }
+            expire_active_attempt(&transaction, claim_id).await?;
+        }
+        let now = distribution_lease_now(&transaction).await?;
         let lease_expires_at = now
             .checked_add_signed(Duration::seconds(DISTRIBUTION_LEASE_SECONDS))
             .ok_or(ModuleStaticDistributionError::LeaseOverflow)?;
-        if candidate.status == ModuleStaticDistributionBuildStatus::Running {
-            expire_active_attempt(
-                &transaction,
-                candidate
-                    .active_claim_id
-                    .ok_or(ModuleStaticDistributionError::ClaimConflict)?,
-            )
-            .await?;
-        }
         let attempt_number = candidate
             .attempt_count
             .checked_add(1)
+            .filter(|&attempt| i32::try_from(attempt).is_ok())
             .ok_or(ModuleStaticDistributionError::AttemptOverflow)?;
         let claim_id = self.infrastructure.new_id();
         claim_build(
@@ -761,7 +775,8 @@ where
             claim_id,
             attempt_number,
             &command.runner_id,
-            &lease_expires_at,
+            now,
+            lease_expires_at,
         )
         .await?;
         let build = load_build(&transaction, candidate.distribution_build_id).await?;
@@ -798,16 +813,13 @@ where
     ) -> Result<ModuleStaticDistributionHeartbeatReceipt, ModuleStaticDistributionError> {
         validate_heartbeat_command(&command)?;
         self.authorizer.authorize_heartbeat(&command).await?;
-        let lease_expires_at = self
-            .infrastructure
-            .now()
-            .checked_add_signed(Duration::seconds(DISTRIBUTION_LEASE_SECONDS))
-            .ok_or(ModuleStaticDistributionError::LeaseOverflow)?;
-        let transaction = self.db.begin().await.map_err(store_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
-        heartbeat_claim(&transaction, &command, &lease_expires_at).await?;
+        let lease_expires_at = heartbeat_claim(&transaction, &command).await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(ModuleStaticDistributionHeartbeatReceipt {
             claim_id: command.claim_id,
@@ -823,7 +835,9 @@ where
         self.authorizer.authorize_completion(&command).await?;
         let completion_digest =
             crate::idempotency::semantic_request_digest(&command).map_err(promotion_error)?;
-        let transaction = self.db.begin().await.map_err(store_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
@@ -846,6 +860,10 @@ where
                 attempt.status.as_str(),
                 "succeeded" | "failed" | "cancelled"
             ) && attempt.completion_digest.as_deref() == Some(completion_digest.as_str())
+                && build.status == attempt.status
+                && build.completion_digest.as_deref() == Some(completion_digest.as_str())
+                && build.lease_expires_at.is_none()
+                && build.attempt_count == attempt.attempt_number
             {
                 let build = load_build(&transaction, command.distribution_build_id).await?;
                 transaction.commit().await.map_err(store_error)?;
@@ -860,6 +878,16 @@ where
             } else {
                 ModuleStaticDistributionError::CompletionConflict
             });
+        }
+        let deadline = validate_running_pair(
+            command.distribution_build_id,
+            command.claim_id,
+            &command.runner_id,
+            &build,
+            &attempt,
+        )?;
+        if deadline <= distribution_lease_now(&transaction).await? {
+            return Err(ModuleStaticDistributionError::LeaseExpired);
         }
         let terminal = TerminalBuildFields::from_outcome(&command.outcome);
         complete_claim(&transaction, &command, &completion_digest, &terminal).await?;
@@ -1000,6 +1028,9 @@ struct AttemptRecord {
     runner_id: String,
     status: String,
     completion_digest: Option<String>,
+    attempt_number: u32,
+    lease_expires_at: DateTime<Utc>,
+    last_heartbeat_at: DateTime<Utc>,
 }
 
 struct ClaimedBuildRecord {
@@ -1007,6 +1038,11 @@ struct ClaimedBuildRecord {
     claimed_by: Option<String>,
     composition_revision: u64,
     composition_digest: String,
+    status: String,
+    attempt_count: u32,
+    completion_digest: Option<String>,
+    lease_expires_at: Option<DateTime<Utc>>,
+    last_heartbeat_at: Option<DateTime<Utc>>,
 }
 
 struct TerminalBuildFields {
@@ -1095,6 +1131,52 @@ impl TerminalBuildFields {
     }
 }
 
+async fn distribution_lease_now(
+    transaction: &DatabaseTransaction,
+) -> Result<DateTime<Utc>, ModuleStaticDistributionError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
+    let row = transaction
+        .query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            format!("SELECT {} AS lease_now", backend.lease_now_sql()),
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or_else(|| store_error("database lease clock returned no row"))?;
+    backend
+        .datetime_from_row(&row, "lease_now")
+        .map_err(store_error)
+}
+
+/// Build and attempt locks must already be held in this order. The records
+/// are two views of one claim, not independent expiry authorities.
+fn validate_running_pair(
+    build_id: Uuid,
+    claim_id: Uuid,
+    runner: &str,
+    build: &ClaimedBuildRecord,
+    attempt: &AttemptRecord,
+) -> Result<DateTime<Utc>, ModuleStaticDistributionError> {
+    if build.active_claim_id != Some(claim_id)
+        || build.claimed_by.as_deref() != Some(runner)
+        || build.status != "running"
+        || attempt.status != "running"
+        || attempt.distribution_build_id != build_id
+        || attempt.runner_id != runner
+        || build.attempt_count != attempt.attempt_number
+        || build.lease_expires_at != Some(attempt.lease_expires_at)
+        || build
+            .last_heartbeat_at
+            .is_none_or(|heartbeat| heartbeat >= attempt.lease_expires_at)
+        || attempt.last_heartbeat_at >= attempt.lease_expires_at
+        || build.completion_digest.is_some()
+        || attempt.completion_digest.is_some()
+    {
+        return Err(ModuleStaticDistributionError::ClaimConflict);
+    }
+    Ok(attempt.lease_expires_at)
+}
+
 async fn lock_next_build_candidate(
     transaction: &DatabaseTransaction,
 ) -> Result<Option<BuildCandidate>, ModuleStaticDistributionError> {
@@ -1111,10 +1193,10 @@ async fn lock_next_build_candidate(
                 "SELECT distribution_build_id, status, active_claim_id, attempt_count
                  FROM module_static_distribution_builds
                  WHERE status = 'queued'
-                    OR (status = 'running' AND lease_expires_at < {})
+                    OR (status = 'running' AND lease_expires_at <= {})
                  ORDER BY composition_revision, requested_at, distribution_build_id
                  LIMIT 1{lock}",
-                backend.now_sql(),
+                backend.lease_now_sql(),
             ),
         ))
         .await
@@ -1144,10 +1226,10 @@ async fn expire_active_attempt(
             format!(
                 "UPDATE module_static_distribution_attempts
                  SET status = 'lease_expired', completed_at = {}
-                 WHERE claim_id = {} AND status = 'running' AND lease_expires_at < {}",
-                backend.now_sql(),
+                 WHERE claim_id = {} AND status = 'running' AND lease_expires_at <= {}",
+                backend.lease_now_sql(),
                 backend.placeholder(1),
-                backend.now_sql(),
+                backend.lease_now_sql(),
             ),
             vec![backend.uuid_value(claim_id)],
         ))
@@ -1165,7 +1247,8 @@ async fn claim_build(
     claim_id: Uuid,
     attempt_number: u32,
     runner_id: &str,
-    lease_expires_at: &DateTime<Utc>,
+    now: DateTime<Utc>,
+    lease_expires_at: DateTime<Utc>,
 ) -> Result<(), ModuleStaticDistributionError> {
     let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
     let candidate_guard = match candidate.status {
@@ -1173,37 +1256,39 @@ async fn claim_build(
             "status = 'queued' AND active_claim_id IS NULL".to_string()
         }
         ModuleStaticDistributionBuildStatus::Running => format!(
-            "status = 'running' AND active_claim_id = {} AND lease_expires_at < {}",
+            "status = 'running' AND active_claim_id = {} AND lease_expires_at <= {}",
             backend.placeholder(6),
-            backend.now_sql(),
+            backend.lease_now_sql(),
         ),
         _ => return Err(ModuleStaticDistributionError::ClaimConflict),
     };
     let mut values = vec![
         backend.uuid_value(claim_id),
         runner_id.to_owned().into(),
-        lease_expires_at.to_owned().into(),
-        i64::from(attempt_number).into(),
+        backend.datetime_value(lease_expires_at),
+        i32::try_from(attempt_number)
+            .map_err(|_| ModuleStaticDistributionError::AttemptOverflow)?
+            .into(),
         backend.uuid_value(candidate.distribution_build_id),
     ];
     if let Some(active_claim_id) = candidate.active_claim_id {
         values.push(backend.uuid_value(active_claim_id));
     }
+    let now_parameter = backend.placeholder(values.len() + 1);
+    values.push(backend.datetime_value(now));
     let updated = transaction
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
                 "UPDATE module_static_distribution_builds
                  SET status = 'running', active_claim_id = {}, claimed_by = {},
-                     lease_expires_at = {}, last_heartbeat_at = {}, attempt_count = {},
-                     started_at = COALESCE(started_at, {})
+                     lease_expires_at = {}, last_heartbeat_at = {now_parameter}, attempt_count = {},
+                     started_at = COALESCE(started_at, {now_parameter})
                  WHERE distribution_build_id = {} AND {candidate_guard}",
                 backend.placeholder(1),
                 backend.placeholder(2),
                 backend.placeholder(3),
-                backend.now_sql(),
                 backend.placeholder(4),
-                backend.now_sql(),
                 backend.placeholder(5),
             ),
             values,
@@ -1226,15 +1311,18 @@ async fn claim_build(
                 backend.placeholder(3),
                 backend.placeholder(4),
                 backend.placeholder(5),
-                backend.now_sql(),
-                backend.now_sql(),
+                backend.placeholder(6),
+                backend.placeholder(6),
             ),
             vec![
                 backend.uuid_value(claim_id),
                 backend.uuid_value(candidate.distribution_build_id),
-                i64::from(attempt_number).into(),
+                i32::try_from(attempt_number)
+                    .map_err(|_| ModuleStaticDistributionError::AttemptOverflow)?
+                    .into(),
                 runner_id.to_owned().into(),
-                lease_expires_at.to_owned().into(),
+                backend.datetime_value(lease_expires_at),
+                backend.datetime_value(now),
             ],
         ))
         .await
@@ -1245,62 +1333,73 @@ async fn claim_build(
 async fn heartbeat_claim(
     transaction: &DatabaseTransaction,
     command: &ModuleStaticDistributionHeartbeatCommand,
-    lease_expires_at: &DateTime<Utc>,
-) -> Result<(), ModuleStaticDistributionError> {
+) -> Result<DateTime<Utc>, ModuleStaticDistributionError> {
     let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
-    let updated_build = transaction
-        .execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "UPDATE module_static_distribution_builds
-                 SET lease_expires_at = {}, last_heartbeat_at = {}
-                 WHERE active_claim_id = {} AND claimed_by = {} AND status = 'running'
-                   AND lease_expires_at >= {}",
-                backend.placeholder(1),
-                backend.now_sql(),
-                backend.placeholder(2),
-                backend.placeholder(3),
-                backend.now_sql(),
-            ),
-            vec![
-                lease_expires_at.to_owned().into(),
-                backend.uuid_value(command.claim_id),
-                command.runner_id.clone().into(),
-            ],
-        ))
-        .await
-        .map_err(store_error)?;
-    if updated_build.rows_affected() != 1 {
+    // Locate the attempt without taking its lock, then lock build -> attempt
+    // in the same order as claim/reclaim and completion.
+    let row = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(), format!("SELECT distribution_build_id FROM module_static_distribution_attempts WHERE claim_id = {}", backend.placeholder(1)),
+        vec![backend.uuid_value(command.claim_id)],
+    )).await.map_err(store_error)?.ok_or(ModuleStaticDistributionError::ClaimNotFound)?;
+    let build_id = uuid_from_row(&row, "distribution_build_id", backend).map_err(store_error)?;
+    let build = lock_claimed_build(transaction, build_id).await?;
+    let attempt = lock_attempt(transaction, command.claim_id).await?;
+    if build.active_claim_id != Some(command.claim_id)
+        || build.status != "running"
+        || attempt.status != "running"
+    {
         return Err(
             classify_claim_failure(transaction, command.claim_id, &command.runner_id).await?,
         );
     }
-    let updated_attempt = transaction
-        .execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "UPDATE module_static_distribution_attempts
-                 SET lease_expires_at = {}, last_heartbeat_at = {}
-                 WHERE claim_id = {} AND runner_id = {} AND status = 'running'
-                   AND lease_expires_at >= {}",
-                backend.placeholder(1),
-                backend.now_sql(),
-                backend.placeholder(2),
-                backend.placeholder(3),
-                backend.now_sql(),
-            ),
-            vec![
-                lease_expires_at.to_owned().into(),
-                backend.uuid_value(command.claim_id),
-                command.runner_id.clone().into(),
-            ],
-        ))
-        .await
-        .map_err(store_error)?;
-    if updated_attempt.rows_affected() != 1 {
-        return Err(ModuleStaticDistributionError::ClaimConflict);
+    let old_deadline = validate_running_pair(
+        build_id,
+        command.claim_id,
+        &command.runner_id,
+        &build,
+        &attempt,
+    )?;
+    let now = distribution_lease_now(transaction).await?;
+    if old_deadline <= now {
+        return Err(ModuleStaticDistributionError::LeaseExpired);
     }
-    Ok(())
+    let new_deadline = old_deadline.max(
+        now.checked_add_signed(Duration::seconds(DISTRIBUTION_LEASE_SECONDS))
+            .ok_or(ModuleStaticDistributionError::LeaseOverflow)?,
+    );
+    let heartbeat_at = now.max(attempt.last_heartbeat_at).max(
+        build
+            .last_heartbeat_at
+            .ok_or(ModuleStaticDistributionError::ClaimConflict)?,
+    );
+    let values = vec![
+        backend.datetime_value(new_deadline),
+        backend.datetime_value(heartbeat_at),
+        backend.uuid_value(command.claim_id),
+        command.runner_id.clone().into(),
+        backend.uuid_value(build_id),
+    ];
+    let updated_build = transaction.execute_raw(Statement::from_sql_and_values(
+        backend.db_backend(), format!(
+            "UPDATE module_static_distribution_builds SET lease_expires_at = {}, last_heartbeat_at = {} \
+             WHERE active_claim_id = {} AND claimed_by = {} AND distribution_build_id = {} AND status = 'running' AND lease_expires_at > {}",
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4), backend.placeholder(5), backend.lease_now_sql(),
+        ), values.clone(),
+    )).await.map_err(store_error)?;
+    if updated_build.rows_affected() != 1 {
+        return Err(ModuleStaticDistributionError::LeaseExpired);
+    }
+    let updated_attempt = transaction.execute_raw(Statement::from_sql_and_values(
+        backend.db_backend(), format!(
+            "UPDATE module_static_distribution_attempts SET lease_expires_at = {}, last_heartbeat_at = {} \
+             WHERE claim_id = {} AND runner_id = {} AND distribution_build_id = {} AND status = 'running' AND lease_expires_at > {}",
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4), backend.placeholder(5), backend.lease_now_sql(),
+        ), values,
+    )).await.map_err(store_error)?;
+    if updated_attempt.rows_affected() != 1 {
+        return Err(ModuleStaticDistributionError::LeaseExpired);
+    }
+    Ok(new_deadline)
 }
 
 async fn classify_claim_failure(
@@ -1346,7 +1445,7 @@ async fn lock_attempt(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT distribution_build_id, runner_id, status, completion_digest
+                "SELECT distribution_build_id, runner_id, status, completion_digest, attempt_number, lease_expires_at, last_heartbeat_at
                  FROM module_static_distribution_attempts WHERE claim_id = {}{lock}",
                 backend.placeholder(1),
             ),
@@ -1361,6 +1460,18 @@ async fn lock_attempt(
         runner_id: row.try_get("", "runner_id").map_err(store_error)?,
         status: row.try_get("", "status").map_err(store_error)?,
         completion_digest: row.try_get("", "completion_digest").map_err(store_error)?,
+        attempt_number: u32::try_from(
+            backend
+                .int4_from_row(&row, "attempt_number")
+                .map_err(store_error)?,
+        )
+        .map_err(|_| ModuleStaticDistributionError::AttemptOverflow)?,
+        lease_expires_at: backend
+            .datetime_from_row(&row, "lease_expires_at")
+            .map_err(store_error)?,
+        last_heartbeat_at: backend
+            .datetime_from_row(&row, "last_heartbeat_at")
+            .map_err(store_error)?,
     })
 }
 
@@ -1378,7 +1489,7 @@ async fn lock_claimed_build(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT active_claim_id, claimed_by, composition_revision, composition_digest
+                "SELECT active_claim_id, claimed_by, composition_revision, composition_digest, status, attempt_count, completion_digest, lease_expires_at, last_heartbeat_at
                  FROM module_static_distribution_builds WHERE distribution_build_id = {}{lock}",
                 backend.placeholder(1),
             ),
@@ -1392,6 +1503,15 @@ async fn lock_claimed_build(
         claimed_by: row.try_get("", "claimed_by").map_err(store_error)?,
         composition_revision: positive_revision(&row, "composition_revision")?,
         composition_digest: row.try_get("", "composition_digest").map_err(store_error)?,
+        status: row.try_get("", "status").map_err(store_error)?,
+        attempt_count: build_attempt_count(&row, backend)?,
+        completion_digest: row.try_get("", "completion_digest").map_err(store_error)?,
+        lease_expires_at: backend
+            .optional_datetime_from_row(&row, "lease_expires_at")
+            .map_err(store_error)?,
+        last_heartbeat_at: backend
+            .optional_datetime_from_row(&row, "last_heartbeat_at")
+            .map_err(store_error)?,
     })
 }
 
@@ -1439,7 +1559,7 @@ async fn complete_claim(
                      test_evidence_digest = {}, failure_code = {}, failure_detail = {},
                      completion_digest = {}, completed_at = {}
                  WHERE claim_id = {} AND runner_id = {} AND status = 'running'
-                   AND lease_expires_at >= {}",
+                   AND lease_expires_at > {}",
                 backend.placeholder(1),
                 backend.placeholder(2),
                 backend.placeholder(3),
@@ -1456,10 +1576,10 @@ async fn complete_claim(
                 backend.placeholder(14),
                 backend.placeholder(15),
                 backend.placeholder(16),
-                backend.now_sql(),
+                backend.lease_now_sql(),
                 backend.placeholder(17),
                 backend.placeholder(18),
-                backend.now_sql(),
+                backend.lease_now_sql(),
             ),
             attempt_values,
         ))
@@ -1486,7 +1606,7 @@ async fn complete_claim(
                      test_evidence_digest = {}, failure_code = {}, failure_detail = {},
                      completion_digest = {}, lease_expires_at = NULL, completed_at = {}
                  WHERE distribution_build_id = {} AND active_claim_id = {} AND claimed_by = {}
-                   AND status = 'running' AND lease_expires_at >= {}",
+                   AND status = 'running' AND lease_expires_at > {}",
                 backend.placeholder(1),
                 backend.placeholder(2),
                 backend.placeholder(3),
@@ -1503,11 +1623,11 @@ async fn complete_claim(
                 backend.placeholder(14),
                 backend.placeholder(15),
                 backend.placeholder(16),
-                backend.now_sql(),
+                backend.lease_now_sql(),
                 backend.placeholder(17),
                 backend.placeholder(18),
                 backend.placeholder(19),
-                backend.now_sql(),
+                backend.lease_now_sql(),
             ),
             build_values,
         ))
@@ -2237,6 +2357,326 @@ mod tests {
 
     fn digest(byte: char) -> String {
         format!("sha256:{}", byte.to_string().repeat(64))
+    }
+
+    #[derive(Clone)]
+    struct AllowedWorker;
+    #[async_trait]
+    impl ModuleStaticDistributionWorkerAuthorizer for AllowedWorker {
+        async fn authorize_claim(
+            &self,
+            _: &ModuleStaticDistributionClaimCommand,
+        ) -> Result<(), ModuleStaticDistributionError> {
+            Ok(())
+        }
+        async fn authorize_heartbeat(
+            &self,
+            _: &ModuleStaticDistributionHeartbeatCommand,
+        ) -> Result<(), ModuleStaticDistributionError> {
+            Ok(())
+        }
+        async fn authorize_completion(
+            &self,
+            _: &ModuleStaticDistributionCompletionCommand,
+        ) -> Result<(), ModuleStaticDistributionError> {
+            Ok(())
+        }
+    }
+
+    struct SkewedClock;
+    impl crate::ControlPlaneClock for SkewedClock {
+        fn now(&self) -> DateTime<Utc> {
+            DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc)
+        }
+    }
+    struct RandomIds;
+    impl crate::ControlPlaneIdGenerator for RandomIds {
+        fn new_id(&self) -> Uuid {
+            Uuid::new_v4()
+        }
+    }
+
+    fn worker(
+        db: DatabaseConnection,
+    ) -> SeaOrmModuleStaticDistributionWorkerService<AllowedWorker> {
+        let infra = ControlPlaneInfrastructure::new(
+            std::sync::Arc::new(SkewedClock),
+            std::sync::Arc::new(RandomIds),
+        )
+        .with_transactional_event_writer(std::sync::Arc::new(
+            rustok_events_module::DatabaseEventWriter::new(db.clone()),
+        ));
+        SeaOrmModuleStaticDistributionWorkerService::with_infrastructure(db, AllowedWorker, infra)
+    }
+
+    async fn seed_queued_build(db: &DatabaseConnection) -> Uuid {
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+        db.execute_unprepared("CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY); CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY)").await.unwrap();
+        let manager = SchemaManager::new(db);
+        crate::migrations::migrations()
+            .into_iter()
+            .find(|migration| migration.name().contains("000034_static_promotions"))
+            .unwrap()
+            .up(&manager)
+            .await
+            .unwrap();
+        rustok_outbox::SysEventsMigration
+            .up(&manager)
+            .await
+            .unwrap();
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        let build = Uuid::new_v4();
+        let source = digest('b');
+        db.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
+            format!("INSERT INTO module_static_distribution_builds (distribution_build_id, composition_revision, composition_digest, platform_source_reference, platform_source_digest, toolchain_digest, build_target, status, requested_by) VALUES ({}, 1, {}, {}, {}, {}, 'x86_64-unknown-linux-gnu', 'queued', {})",
+                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4), backend.placeholder(5), backend.placeholder(6)),
+            vec![backend.uuid_value(build), digest('a').into(), format!("cas://{source}").into(), source.into(), digest('c').into(), backend.uuid_value(Uuid::new_v4())],
+        )).await.unwrap();
+        build
+    }
+
+    fn failure_command(
+        work: &ModuleStaticDistributionWorkItem,
+    ) -> ModuleStaticDistributionCompletionCommand {
+        ModuleStaticDistributionCompletionCommand {
+            claim_id: work.claim_id,
+            runner_id: "worker".into(),
+            distribution_build_id: work.build.distribution_build_id,
+            composition_revision: work.build.composition_revision,
+            composition_digest: work.build.composition_digest.clone(),
+            outcome: ModuleStaticDistributionCompletionOutcome::Failed {
+                failure_code: "test_failure".into(),
+                failure_detail: "test failure".into(),
+            },
+        }
+    }
+
+    async fn set_lease(
+        db: &DatabaseConnection,
+        work: &ModuleStaticDistributionWorkItem,
+        deadline: DateTime<Utc>,
+        heartbeat: DateTime<Utc>,
+    ) {
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        for (table, column, id) in [
+            (
+                "module_static_distribution_builds",
+                "distribution_build_id",
+                work.build.distribution_build_id,
+            ),
+            (
+                "module_static_distribution_attempts",
+                "claim_id",
+                work.claim_id,
+            ),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "UPDATE {table} SET lease_expires_at={},last_heartbeat_at={} WHERE {column}={}",
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3)
+                ),
+                vec![
+                    backend.datetime_value(deadline),
+                    backend.datetime_value(heartbeat),
+                    backend.uuid_value(id),
+                ],
+            ))
+            .await
+            .unwrap();
+        }
+    }
+
+    async fn read_pair(
+        db: &DatabaseConnection,
+        work: &ModuleStaticDistributionWorkItem,
+    ) -> (ClaimedBuildRecord, AttemptRecord) {
+        let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
+        let build = lock_claimed_build(&tx, work.build.distribution_build_id)
+            .await
+            .unwrap();
+        let attempt = lock_attempt(&tx, work.claim_id).await.unwrap();
+        tx.commit().await.unwrap();
+        (build, attempt)
+    }
+
+    #[tokio::test]
+    async fn sqlite_distribution_lease_uses_database_clock_preserves_monotonic_renewal_and_reclaims_expiry()
+     {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let build = seed_queued_build(&db).await;
+        let worker = worker(db.clone());
+        let work = worker
+            .claim_next(ModuleStaticDistributionClaimCommand {
+                runner_id: "worker".into(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(work.build.distribution_build_id, build);
+        assert!(work.lease_expires_at > Utc::now());
+        let (parent, attempt) = read_pair(&db, &work).await;
+        assert_eq!(parent.lease_expires_at, Some(work.lease_expires_at));
+        assert_eq!(attempt.lease_expires_at, work.lease_expires_at);
+        let future = work.lease_expires_at + Duration::minutes(5);
+        let prior_heartbeat = future - Duration::minutes(5);
+        set_lease(&db, &work, future, prior_heartbeat).await;
+        let renewed = worker
+            .heartbeat(ModuleStaticDistributionHeartbeatCommand {
+                claim_id: work.claim_id,
+                runner_id: "worker".into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(renewed.lease_expires_at, future);
+        let (parent, attempt) = read_pair(&db, &work).await;
+        assert_eq!(parent.last_heartbeat_at, Some(prior_heartbeat));
+        assert_eq!(attempt.last_heartbeat_at, prior_heartbeat);
+        let expired = DateTime::parse_from_rfc3339("2001-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        set_lease(&db, &work, expired, expired - Duration::seconds(300)).await;
+        assert!(matches!(
+            worker
+                .heartbeat(ModuleStaticDistributionHeartbeatCommand {
+                    claim_id: work.claim_id,
+                    runner_id: "worker".into()
+                })
+                .await,
+            Err(ModuleStaticDistributionError::LeaseExpired)
+        ));
+        assert!(matches!(
+            worker.complete(failure_command(&work)).await,
+            Err(ModuleStaticDistributionError::LeaseExpired)
+        ));
+        let next = worker
+            .claim_next(ModuleStaticDistributionClaimCommand {
+                runner_id: "worker".into(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(work.claim_id, next.claim_id);
+        assert_eq!(next.attempt_number, 2);
+        assert!(
+            worker
+                .complete(failure_command(&next))
+                .await
+                .unwrap()
+                .created
+        );
+        assert!(
+            !worker
+                .complete(failure_command(&next))
+                .await
+                .unwrap()
+                .created
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
+    async fn postgres_distribution_heartbeat_and_completion_recheck_after_build_row_lock_wait() {
+        use sea_orm::ConnectOptions;
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+        async fn connection(url: &str) -> DatabaseConnection {
+            let mut options = ConnectOptions::new(url);
+            options
+                .max_connections(1)
+                .min_connections(1)
+                .sqlx_logging(false);
+            sea_orm::Database::connect(options).await.unwrap()
+        }
+        let admin = connection(&url).await;
+        let replica = connection(&url).await;
+        let monitor = connection(&url).await;
+        let schema = format!("distribution_lease_{}", Uuid::new_v4().simple());
+        admin
+            .execute_unprepared(&format!(
+                "CREATE SCHEMA {schema}; SET search_path TO {schema}"
+            ))
+            .await
+            .unwrap();
+        replica
+            .execute_unprepared(&format!("SET search_path TO {schema}"))
+            .await
+            .unwrap();
+        let build = seed_queued_build(&admin).await;
+        let pid: i32 = replica
+            .query_one_raw(Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                "SELECT pg_backend_pid() AS pid".to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "pid")
+            .unwrap();
+        let worker = worker(replica.clone());
+        let work = worker
+            .claim_next(ModuleStaticDistributionClaimCommand {
+                runner_id: "worker".into(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        for completion in [false, true] {
+            let tx = crate::backend::begin_fenced_transaction(&admin)
+                .await
+                .unwrap();
+            let now = distribution_lease_now(&tx).await.unwrap();
+            tx.commit().await.unwrap();
+            set_lease(&admin, &work, now + Duration::seconds(2), now).await;
+            let lock = crate::backend::begin_fenced_transaction(&admin)
+                .await
+                .unwrap();
+            lock_claimed_build(&lock, build).await.unwrap();
+            let task_worker = worker.clone();
+            let task_work = work.clone();
+            let task = tokio::spawn(async move {
+                if completion {
+                    matches!(
+                        task_worker.complete(failure_command(&task_work)).await,
+                        Err(ModuleStaticDistributionError::LeaseExpired)
+                    )
+                } else {
+                    matches!(
+                        task_worker
+                            .heartbeat(ModuleStaticDistributionHeartbeatCommand {
+                                claim_id: task_work.claim_id,
+                                runner_id: "worker".into()
+                            })
+                            .await,
+                        Err(ModuleStaticDistributionError::LeaseExpired)
+                    )
+                }
+            });
+            let mut blocked = false;
+            for _ in 0..100 {
+                let row=monitor.query_one_raw(Statement::from_sql_and_values(sea_orm::DbBackend::Postgres,"SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND wait_event_type='Lock') AS blocked",vec![pid.into()])).await.unwrap().unwrap();
+                if row.try_get::<bool>("", "blocked").unwrap() {
+                    blocked = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(blocked);
+            tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+            lock.commit().await.unwrap();
+            assert!(task.await.unwrap(), "expired command was not refused");
+            let (parent, attempt) = read_pair(&admin, &work).await;
+            assert_eq!(parent.status, "running");
+            assert_eq!(attempt.status, "running");
+            assert_eq!(parent.lease_expires_at, Some(attempt.lease_expires_at));
+        }
+        admin
+            .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[test]

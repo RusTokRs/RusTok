@@ -205,10 +205,11 @@ const configureIndex = bootstrap.indexOf(
   "configure_profile_media_public_image_deployment(&runtime_ctx)",
 );
 const bootstrapIndex = bootstrap.indexOf(
-  "let runtime_extensions = build_shared_runtime_extensions_with_host_providers(",
+  "let runtime_extensions = materialize_prepared_runtime_extensions_with_host_providers(",
 );
-if (configureIndex < 0 || bootstrapIndex < 0 || configureIndex > bootstrapIndex) {
-  failures.push(`${bootstrapPath}: select the provider before building the shared runtime snapshot`);
+const preparationIndex = bootstrap.indexOf("prepare_module_runtime_extensions(&registry)");
+if (!(preparationIndex >= 0 && preparationIndex < configureIndex && configureIndex < bootstrapIndex)) {
+  failures.push(`${bootstrapPath}: prepare owner declarations and select the provider before building the shared runtime snapshot`);
 }
 requireMarker(dispatcher, "register_profile_media_public_image_provider(", `${dispatcherPath}: provider registration must run while the extensions are built`);
 for (const marker of [

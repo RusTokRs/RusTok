@@ -4,8 +4,9 @@ use std::{sync::Arc, time::Duration};
 
 use rustok_cache::CacheService;
 use rustok_core::events::{EventBus, EventTransport, MemoryTransport, TransactionalEventBus};
-use rustok_events_module::IggyConsumerRuntime;
-use rustok_iggy::{IggyTransport, postgres_journal::ReplicationConfig};
+use rustok_events_module::{
+    IggyConsumerRuntime, IggyJournalReplicationConfig, IggyTransportHandle, IggyTransportOpenError,
+};
 use rustok_modules::{
     ArtifactEventDeliveryConfig, ControlPlaneInfrastructure, ModuleControlPlane,
     SeaOrmArtifactEventSubscriptionProjector,
@@ -15,7 +16,8 @@ use super::{
     Error, EventDeliveryProfile, EventRuntime, EventStartupRegistration,
     OutboxRetentionRuntimeConfig, RelayConfig, RelayRuntimeConfig, Result, ServerRuntimeContext,
     ServerRuntimeContextLink, StopHandle, await_worker_startup_or_stop,
-    event_runtime_shutdown_error, settle_startup_cleanup, with_delivery_effects,
+    event_runtime_shutdown_error, record_startup_cleanup_failure, settle_startup_cleanup,
+    with_delivery_effects,
 };
 use crate::common::settings::IggyJournalSettings;
 use crate::services::iggy_module_delivery_worker::{
@@ -23,7 +25,7 @@ use crate::services::iggy_module_delivery_worker::{
 };
 
 struct IggyStartup {
-    broker: Arc<IggyTransport>,
+    broker: Arc<IggyTransportHandle>,
     module_delivery: IggyModuleDeliveryConfig,
     journal_publisher: Option<IggyJournalPublisherConfig>,
 }
@@ -38,7 +40,7 @@ impl EventStartupRegistration for IggyStartup {
     }
 
     async fn abort(&self) -> rustok_core::Result<()> {
-        self.broker.shutdown().await
+        rustok_events_module::close_iggy_transport(&self.broker).await
     }
 }
 
@@ -46,14 +48,16 @@ fn iggy_start_error(error: impl std::fmt::Display) -> Error {
     Error::BadRequest(format!("Iggy event runtime admission failed: {error}"))
 }
 
-fn iggy_journal_replication(settings: &IggyJournalSettings) -> Result<ReplicationConfig> {
+fn iggy_journal_replication(
+    settings: &IggyJournalSettings,
+) -> Result<IggyJournalReplicationConfig> {
     rustok_events_module::iggy_journal_replication(settings).map_err(iggy_start_error)
 }
 
 async fn open_configured_iggy(
     ctx: &ServerRuntimeContext,
     stop: &StopHandle,
-) -> Result<Arc<IggyTransport>> {
+) -> Result<Arc<IggyTransportHandle>> {
     let config = await_worker_startup_or_stop(
         stop,
         crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::resolved_config(ctx),
@@ -61,18 +65,36 @@ async fn open_configured_iggy(
     .await
     .ok_or_else(event_runtime_shutdown_error)?
     .map_err(iggy_start_error)?;
-    if stop.is_stopping() {
-        return Err(event_runtime_shutdown_error());
+    // Events owns connector creation and close. The host keeps cleanup
+    // evidence in its tracked initialization lifecycle and never opens the
+    // broker directly or cancels an admitted operation.
+    let stopped = stop.subscribe();
+    finish_iggy_transport_admission(
+        ctx,
+        rustok_events_module::open_iggy_transport_with_cleanup_evidence(config, &stopped).await,
+    )
+}
+
+fn finish_iggy_transport_admission(
+    ctx: &ServerRuntimeContext,
+    outcome: std::result::Result<Option<Arc<IggyTransportHandle>>, IggyTransportOpenError>,
+) -> Result<Arc<IggyTransportHandle>> {
+    match outcome {
+        Ok(Some(broker)) => Ok(broker),
+        Ok(None) => Err(event_runtime_shutdown_error()),
+        Err(error) => {
+            match &error {
+                IggyTransportOpenError::Open(_) => {}
+                IggyTransportOpenError::CleanupFailed(_) => {
+                    record_startup_cleanup_failure(ctx, "event_startup_cleanup_failed");
+                }
+                IggyTransportOpenError::CleanupTimedOut => {
+                    record_startup_cleanup_failure(ctx, "event_startup_cleanup_timeout");
+                }
+            }
+            Err(iggy_start_error(error))
+        }
     }
-    // The host-owned preparation task must let admitted setup settle.
-    // Keep post-open cleanup evidence rather than using a helper that logs
-    // the close failure and returns an indistinguishable stopped outcome.
-    let broker = Arc::new(IggyTransport::new(config).await.map_err(iggy_start_error)?);
-    if stop.is_stopping() {
-        settle_startup_cleanup(ctx, broker.shutdown(), Duration::from_secs(5)).await;
-        return Err(event_runtime_shutdown_error());
-    }
-    Ok(broker)
 }
 
 pub(super) async fn prepare_journal(
@@ -130,11 +152,21 @@ pub(super) async fn prepare_journal(
     )
     .await;
     if let Err(error) = admission {
-        settle_startup_cleanup(ctx, broker.shutdown(), Duration::from_secs(5)).await;
+        settle_startup_cleanup(
+            ctx,
+            rustok_events_module::close_iggy_transport(&broker),
+            Duration::from_secs(5),
+        )
+        .await;
         return Err(iggy_start_error(error));
     }
     if stop.is_stopping() {
-        settle_startup_cleanup(ctx, broker.shutdown(), Duration::from_secs(5)).await;
+        settle_startup_cleanup(
+            ctx,
+            rustok_events_module::close_iggy_transport(&broker),
+            Duration::from_secs(5),
+        )
+        .await;
         return Err(event_runtime_shutdown_error());
     }
     let listener_bus = MemoryTransport::with_capacity(channel_capacity).event_bus();
@@ -261,4 +293,54 @@ pub(super) async fn prepare_legacy(
             journal_publisher: None,
         }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn events_connector_open_failure_does_not_report_a_failed_close() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let result = finish_iggy_transport_admission(
+            &ctx,
+            Err(IggyTransportOpenError::Open(rustok_core::Error::External(
+                "open refused".into(),
+            ))),
+        );
+        assert!(result.err().unwrap().to_string().contains("open refused"));
+        assert!(!StopHandle::ensure(&ctx).is_stopping());
+        crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn events_connector_cleanup_evidence_reaches_host_shutdown() {
+        for error in [
+            IggyTransportOpenError::CleanupFailed(rustok_core::Error::External(
+                "close refused".into(),
+            )),
+            IggyTransportOpenError::CleanupTimedOut,
+        ] {
+            let ctx = ServerRuntimeContext::new(
+                sea_orm::DatabaseConnection::default(),
+                crate::common::settings::RustokSettings::default(),
+            );
+            let result = finish_iggy_transport_admission(&ctx, Err(error));
+            assert!(result.is_err());
+            assert!(StopHandle::ensure(&ctx).is_stopping());
+            let shutdown = crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+                .await
+                .expect_err("incomplete Events cleanup must remain visible to the host");
+            assert!(
+                shutdown
+                    .to_string()
+                    .contains("event startup resource cleanup")
+            );
+        }
+    }
 }

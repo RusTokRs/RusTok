@@ -1945,43 +1945,146 @@ where
     Ok(Some(consumer))
 }
 
-/// Open one admitted connector for the delivery graph. A stop before
-/// admission prevents connecting; once started, connector setup must settle
-/// instead of being cancelled midway through broker or topology creation.
-/// `None` denotes shutdown, not a transport failure or permission to fall back.
+/// Distinguish connector setup from compensating close failures. The host
+/// must record an incomplete shutdown when a close cannot be proven.
 #[cfg(feature = "iggy-worker")]
-pub async fn open_iggy_transport(
-    config: IggyConfig,
+#[derive(Debug)]
+pub enum IggyTransportOpenError {
+    Open(rustok_core::Error),
+    CleanupFailed(rustok_core::Error),
+    CleanupTimedOut,
+}
+
+#[cfg(feature = "iggy-worker")]
+impl std::fmt::Display for IggyTransportOpenError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Open(error) => write!(formatter, "Iggy transport open failed: {error}"),
+            Self::CleanupFailed(error) => {
+                write!(
+                    formatter,
+                    "unpublished Iggy transport close failed: {error}"
+                )
+            }
+            Self::CleanupTimedOut => formatter
+                .write_str("unpublished Iggy transport close exceeded startup cleanup grace"),
+        }
+    }
+}
+
+#[cfg(feature = "iggy-worker")]
+impl std::error::Error for IggyTransportOpenError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Open(error) | Self::CleanupFailed(error) => Some(error),
+            Self::CleanupTimedOut => None,
+        }
+    }
+}
+
+#[cfg(feature = "iggy-worker")]
+const IGGY_STARTUP_CLEANUP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Close only through the Events connector boundary. Host lifecycle may
+/// impose its own shutdown deadline around this operation.
+#[cfg(feature = "iggy-worker")]
+pub async fn close_iggy_transport(transport: &IggyTransport) -> rustok_core::Result<()> {
+    transport.shutdown().await
+}
+
+#[cfg(feature = "iggy-worker")]
+async fn settle_unpublished_iggy_close(
+    close: impl std::future::Future<Output = rustok_core::Result<()>>,
+    grace: std::time::Duration,
+) -> std::result::Result<(), IggyTransportOpenError> {
+    match tokio::time::timeout(grace, close).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(IggyTransportOpenError::CleanupFailed(error)),
+        Err(_) => Err(IggyTransportOpenError::CleanupTimedOut),
+    }
+}
+
+/// Admit connector creation only while admission is open. The admitted
+/// operation must settle, even if stop arrives while opening. Preserve
+/// cleanup failures separately from a clean stop.
+#[cfg(feature = "iggy-worker")]
+async fn open_admitted_iggy_transport<T, Open, Close, OpenFuture, CloseFuture>(
     stop: &tokio::sync::watch::Receiver<bool>,
-) -> rustok_core::Result<Option<Arc<IggyTransport>>> {
+    grace: std::time::Duration,
+    open: Open,
+    close: Close,
+) -> std::result::Result<Option<T>, IggyTransportOpenError>
+where
+    Open: FnOnce() -> OpenFuture,
+    OpenFuture: std::future::Future<Output = rustok_core::Result<T>>,
+    Close: FnOnce(T) -> CloseFuture,
+    CloseFuture: std::future::Future<Output = rustok_core::Result<()>>,
+{
     if !rustok_runtime::may_admit_next_worker_operation(stop) {
         return Ok(None);
     }
-    let broker = Arc::new(IggyTransport::new(config).await?);
+    let broker = open().await.map_err(IggyTransportOpenError::Open)?;
     if !rustok_runtime::may_admit_next_worker_operation(stop) {
-        shutdown_unpublished_iggy(Some(&broker)).await;
+        settle_unpublished_iggy_close(close(broker), grace).await?;
         return Ok(None);
     }
     Ok(Some(broker))
 }
 
-/// Compensate an unsuccessful bootstrap before publishing the connector.
-/// The host still owns normal shutdown of an already registered graph.
+/// Open the connector through Events and retain post-open cleanup evidence.
+/// The serving host calls this under its tracked initialization task so setup
+/// and compensation are never canceled by dropping a bootstrap waiter.
+#[cfg(feature = "iggy-worker")]
+pub async fn open_iggy_transport_with_cleanup_evidence(
+    config: IggyConfig,
+    stop: &tokio::sync::watch::Receiver<bool>,
+) -> std::result::Result<Option<Arc<IggyTransport>>, IggyTransportOpenError> {
+    open_admitted_iggy_transport(
+        stop,
+        IGGY_STARTUP_CLEANUP_GRACE,
+        || async { IggyTransport::new(config).await.map(Arc::new) },
+        |broker| async move { close_iggy_transport(&broker).await },
+    )
+    .await
+}
+
+/// Compatibility API for hosts that expect a core error. A failed close
+/// must never be reported as a clean stopped connector.
+#[cfg(feature = "iggy-worker")]
+pub async fn open_iggy_transport(
+    config: IggyConfig,
+    stop: &tokio::sync::watch::Receiver<bool>,
+) -> rustok_core::Result<Option<Arc<IggyTransport>>> {
+    open_iggy_transport_with_cleanup_evidence(config, stop)
+        .await
+        .map_err(|error| match error {
+            IggyTransportOpenError::Open(error) => error,
+            cleanup => rustok_core::Error::External(cleanup.to_string()),
+        })
+}
+
+/// Legacy best-effort compensation entrypoint. Serving hosts must use the
+/// evidence-preserving admission or the fallible close operation above.
 #[cfg(feature = "iggy-worker")]
 pub async fn shutdown_unpublished_iggy(transport: Option<&Arc<IggyTransport>>) {
     let Some(transport) = transport else {
         return;
     };
-    const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
-    match tokio::time::timeout(GRACE, transport.shutdown()).await {
-        Ok(Ok(())) => {}
-        Ok(Err(_)) => tracing::warn!(
+    match settle_unpublished_iggy_close(close_iggy_transport(transport), IGGY_STARTUP_CLEANUP_GRACE)
+        .await
+    {
+        Ok(()) => {}
+        Err(IggyTransportOpenError::CleanupFailed(_)) => tracing::warn!(
             failure_code = "event_runtime_unpublished_iggy_shutdown_failed",
             "Failed to shut down unpublished Iggy transport"
         ),
-        Err(_) => tracing::warn!(
+        Err(IggyTransportOpenError::CleanupTimedOut) => tracing::warn!(
             failure_code = "event_runtime_unpublished_iggy_shutdown_timeout",
             "Unpublished Iggy transport shutdown exceeded startup cleanup grace"
+        ),
+        Err(IggyTransportOpenError::Open(_)) => tracing::warn!(
+            failure_code = "event_runtime_unpublished_iggy_shutdown_failed",
+            "Unexpected error closing unpublished Iggy transport"
         ),
     }
 }
@@ -2282,6 +2385,69 @@ mod tests {
         })
         .await;
         assert!(matches!(result, Ok(Some(42))));
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn iggy_transport_stop_after_open_preserves_cleanup_evidence() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        for mode in 0..3 {
+            let (signal, stop) = tokio::sync::watch::channel(false);
+            let closes = AtomicUsize::new(0);
+            let result = open_admitted_iggy_transport(
+                &stop,
+                if mode == 2 {
+                    std::time::Duration::ZERO
+                } else {
+                    std::time::Duration::from_secs(1)
+                },
+                || async {
+                    signal.send_replace(true);
+                    Ok(42)
+                },
+                |broker| {
+                    assert_eq!(broker, 42);
+                    closes.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        match mode {
+                            0 => Ok(()),
+                            1 => Err(rustok_core::Error::External("close refused".into())),
+                            _ => std::future::pending().await,
+                        }
+                    }
+                },
+            )
+            .await;
+            assert_eq!(closes.load(Ordering::SeqCst), 1);
+            match (mode, result) {
+                (0, Ok(None)) => {}
+                (1, Err(IggyTransportOpenError::CleanupFailed(error))) => {
+                    assert!(error.to_string().contains("close refused"));
+                }
+                (2, Err(IggyTransportOpenError::CleanupTimedOut)) => {}
+                (_, other) => panic!("unexpected connector result: {other:?}"),
+            }
+        }
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn iggy_transport_open_failure_is_not_masked_by_concurrent_stop() {
+        let (signal, stop) = tokio::sync::watch::channel(false);
+        let result = open_admitted_iggy_transport(
+            &stop,
+            std::time::Duration::ZERO,
+            || async {
+                signal.send_replace(true);
+                Err::<(), _>(rustok_core::Error::External("open refused".into()))
+            },
+            |_| async { panic!("an unsuccessful open has no registered connector to close") },
+        )
+        .await;
+        assert!(
+            matches!(result, Err(IggyTransportOpenError::Open(error)) if error.to_string().contains("open refused"))
+        );
     }
 
     #[cfg(feature = "iggy-worker")]

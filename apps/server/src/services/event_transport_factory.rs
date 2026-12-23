@@ -89,6 +89,10 @@ async fn settle_startup_cleanup(
         Ok(Err(_)) => "event_startup_cleanup_failed",
         Err(_) => "event_startup_cleanup_timeout",
     };
+    record_startup_cleanup_failure(ctx, failure);
+}
+
+fn record_startup_cleanup_failure(ctx: &ServerRuntimeContext, failure: &'static str) {
     crate::services::app_lifecycle::record_runtime_shutdown_failure(
         ctx,
         "event startup resource cleanup",

@@ -131,7 +131,7 @@ for (const [source, name] of nativeOwnerCalls) {
   forbid(body, "in_process_cart_storefront_port(", `${name}: no implicit owner fallback`);
 }
 forbid(selectCart, "in_process_cart_storefront_port(", "Cart selection has no implicit fallback");
-const composition = rustFunctionBody(serverComposition, "build_shared_runtime_extensions_with_host_providers");
+const composition = rustFunctionBody(serverComposition, "materialize_prepared_runtime_extensions_with_host_providers");
 for (const marker of ['#[cfg(feature = "mod-cart")]', 'registry.contains("cart")',
   'get::<Arc<dyn rustok_cart::CartStorefrontPort>>()',
   'runtime_ctx.shared_get::<Arc<dyn rustok_cart::CartStorefrontPort>>()',

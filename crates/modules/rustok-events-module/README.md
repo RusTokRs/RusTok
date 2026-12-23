@@ -17,6 +17,13 @@ one admitted route, not parallel publication pipelines.
 - Resolve the admitted transactional publisher and expose route-specific diagnostics.
 - Expose committed SQL intake and durable consumer acknowledgement through the selected delivery backend.
 - Own physical DLQ observer configuration, profile admission and read-only scanning for the historical Iggy route.
+- Own Iggy connector open/close operations. The serving host resolves settings
+  and calls `open_iggy_transport_with_cleanup_evidence` under its tracked
+  startup task; the Events adapter distinguishes a clean stop from an
+  unsuccessful or timed-out close of an opened but unpublished connector.
+  The host records incomplete cleanup in its lifecycle instead of bypassing
+  Events or treating it as a clean stop. `close_iggy_transport` also handles
+  compensation when admission fails after opening.
 - Own the acknowledged module-event dispatcher and durable completion receipts; `rustok-iggy` remains the broker transport/cursor implementation and does not execute business handlers.
 - Own the acknowledged local SQL delivery target and its failure accounting; the host binds module listeners and supervises workers.
 - Delegate concrete runtime readiness and worker lifecycle to host composition.

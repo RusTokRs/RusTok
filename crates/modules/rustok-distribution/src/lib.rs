@@ -41,6 +41,8 @@ pub mod inventory_index;
 mod localized_record_index;
 #[cfg(feature = "mod-marketplace_listing")]
 pub mod marketplace_index;
+#[cfg(feature = "mod-notifications")]
+pub mod notification_intake;
 #[cfg(feature = "mod-pricing")]
 pub mod pricing_index;
 #[cfg(feature = "mod-blog")]

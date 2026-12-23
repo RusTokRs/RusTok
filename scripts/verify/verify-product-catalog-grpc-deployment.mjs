@@ -136,9 +136,10 @@ const configureIndex = sharedBootstrap.search(
   /let Some\(product_catalog_result\)\s*=\s*await_worker_startup_or_stop\(\s*&stop,\s*configure_product_catalog_deployment\(&runtime_ctx\)\s*,?\s*\)\s*\.await/,
 );
 const admissionIndex = sharedBootstrap.indexOf("product_catalog_result?;");
-const composeIndex = sharedBootstrap.indexOf("build_shared_runtime_extensions_with_host_providers(");
-if (!(configureIndex >= 0 && configureIndex < admissionIndex && admissionIndex < composeIndex)) {
-  failures.push("server bootstrap must configure Product deployment before app runtime composition");
+const prepareIndex = sharedBootstrap.indexOf("prepare_module_runtime_extensions(&registry)");
+const composeIndex = sharedBootstrap.indexOf("materialize_prepared_runtime_extensions_with_host_providers(");
+if (!(prepareIndex >= 0 && prepareIndex < configureIndex && configureIndex < admissionIndex && admissionIndex < composeIndex)) {
+  failures.push("server bootstrap must prepare owner declarations, then configure Product deployment before app runtime composition");
 }
 
 requireAll(composition, [

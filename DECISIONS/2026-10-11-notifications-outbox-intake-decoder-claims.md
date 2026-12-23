@@ -65,6 +65,28 @@ selection and acquires the original source row lock using the canonical Outbox
 entity. Notifications no longer models or reads `sys_events` directly. No
 schema, claim vocabulary, cursor ordering or terminal outcome changes.
 
+## Native distribution compatibility boundary (2026-12-23)
+
+The four already registered historical claims (the three Forum types and
+`messenger.message.dispatched`) and their canonical envelope normalization
+move together to `rustok-distribution::notification_intake`. The executable
+server injects that decoder for SQL intake and uses the same claim/decode
+implementation for Iggy delivery effects. Notifications remains
+transport-neutral and knows no producer-specific vocabulary. The compatibility
+adapter imports only existing public canonical Events and Notifications
+contracts, not either producer's runtime or persistence.
+
+This historical list remains complete even when Forum or Messenger is absent:
+removing runtime membership does not retire already registered durable
+obligations. Messenger keeps its deterministic per-message UUID and exact
+historical conversation-ID lookup, with revision checks unchanged. This is not
+a new extensibility or delivery mechanism: future native owner declarations
+need a generic decoder registration and durable claim admission on both
+transports before new claims can be enabled. The sealed Events contract is
+unchanged. The earlier decision's references to the server decode arms now
+refer to this distribution compatibility adapter; the server still owns
+transport wiring and worker lifecycle.
+
 ## Sources of truth and ownership
 
 - `rustok-forum`: the notification event vocabulary and every audience, privacy, and

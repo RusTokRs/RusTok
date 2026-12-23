@@ -125,7 +125,7 @@ fn application_bootstrap_finalizes_one_provider_generation() {
         .find("ManifestManager::validate(&manifest)")
         .expect("manifest validation");
     let build = inner
-        .find("build_shared_runtime_extensions_with_host_providers(")
+        .find("materialize_prepared_runtime_extensions_with_host_providers(")
         .expect("extension construction");
     let events = inner
         .find("build_event_runtime(&runtime_ctx)")
@@ -134,6 +134,21 @@ fn application_bootstrap_finalizes_one_provider_generation() {
         events < build,
         "select the publisher before providers capture it"
     );
+    let prepared = inner
+        .find("let prepared_runtime_extensions = prepare_module_runtime_extensions(&registry)?")
+        .expect("pure declaration preparation");
+    let selected_registry = inner
+        .find("runtime_ctx.shared_insert(registry.clone())")
+        .expect("validated module registry publication");
+    assert!(manifest < prepared && prepared < selected_registry && selected_registry < events);
+    assert!(inner[build..].starts_with(
+        "materialize_prepared_runtime_extensions_with_host_providers(\n        prepared_runtime_extensions,"
+    ));
+    assert_eq!(
+        inner.matches("prepare_module_runtime_extensions(").count(),
+        1
+    );
+
     for provider in [
         "configure_product_catalog_deployment(",
         "configure_profile_media_public_image_deployment(",
@@ -141,12 +156,12 @@ fn application_bootstrap_finalizes_one_provider_generation() {
         assert!(!standalone.contains(provider));
         assert!(!router.contains(provider));
         let select = inner.find(provider).expect("common deployment selection");
-        assert!(manifest < select && select < build);
+        assert!(selected_registry < select && select < build);
     }
 
     let builder = extract_function_block(
         &dispatcher,
-        "pub fn build_shared_runtime_extensions_with_host_providers(",
+        "pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(",
     )
     .expect("host extension builder");
     let selected = builder
@@ -155,8 +170,8 @@ fn application_bootstrap_finalizes_one_provider_generation() {
     assert!(
         selected
             < builder
-                .find("Ok(Arc::new(extensions))")
-                .expect("extension publication")
+                .find("Ok(extensions)")
+                .expect("owned extension materialization")
     );
     if let Some(snapshot) = builder.find("extensions.apply_to_host_runtime(") {
         assert!(selected < snapshot);

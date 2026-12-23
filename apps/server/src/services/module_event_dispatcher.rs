@@ -570,16 +570,42 @@ fn spawn_payment_provider_event_worker_if_enabled(ctx: &ServerRuntimeContext) ->
     )
 }
 
-pub fn build_shared_runtime_extensions(
+/// Pure declaration generation bound to the exact selected registry.
+/// No database, event transport, or host service is required during preparation.
+/// It is consumed exactly once: cloning the extension values would leave
+/// mutable registrations with shared Arcs during later materialization.
+pub(crate) struct PreparedModuleRuntimeExtensions {
+    registry: ModuleRegistry,
+    extensions: ModuleRuntimeExtensions,
+}
+
+impl PreparedModuleRuntimeExtensions {
+    pub(crate) fn registry(&self) -> &ModuleRegistry {
+        &self.registry
+    }
+}
+
+pub(crate) fn prepare_module_runtime_extensions(
     registry: &ModuleRegistry,
-    _settings: &RustokSettings,
-) -> Result<Arc<ModuleRuntimeExtensions>> {
+) -> Result<PreparedModuleRuntimeExtensions> {
     let extensions = rustok_distribution::build_runtime_extensions(registry).map_err(|error| {
         Error::Message(format!(
             "module runtime extension initialization failed: {error}"
         ))
     })?;
-    Ok(Arc::new(extensions))
+    Ok(PreparedModuleRuntimeExtensions {
+        registry: registry.clone(),
+        extensions,
+    })
+}
+
+/// Detached declaration-only entrypoint for trusted consumers and fixtures.
+pub fn build_shared_runtime_extensions(
+    registry: &ModuleRegistry,
+    _settings: &RustokSettings,
+) -> Result<Arc<ModuleRuntimeExtensions>> {
+    let prepared = prepare_module_runtime_extensions(registry)?;
+    Ok(Arc::new(prepared.extensions))
 }
 
 /// Select both sides of the recovery contract from one immutable deployment
@@ -827,19 +853,35 @@ fn install_selected_media_translation_target(
     Ok(())
 }
 
-pub fn build_shared_runtime_extensions_with_host_providers(
+/// Test-facing detached builder, using the same two phases as the serving host.
+#[cfg(test)]
+fn build_shared_runtime_extensions_with_host_providers(
     registry: &ModuleRegistry,
     settings: &RustokSettings,
     runtime_ctx: ServerRuntimeContext,
     auth_config: AuthConfig,
 ) -> Result<Arc<ModuleRuntimeExtensions>> {
-    let base = build_shared_runtime_extensions(registry, settings)?;
-    let mut extensions = Arc::try_unwrap(base).map_err(|_| {
-        Error::Message(
-            "module runtime extensions must remain uniquely owned during host provider registration"
-                .to_string(),
-        )
-    })?;
+    let prepared = prepare_module_runtime_extensions(registry)?;
+    materialize_prepared_runtime_extensions_with_host_providers(
+        prepared,
+        settings,
+        runtime_ctx,
+        auth_config,
+    )
+    .map(Arc::new)
+}
+
+pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
+    prepared: PreparedModuleRuntimeExtensions,
+    settings: &RustokSettings,
+    runtime_ctx: ServerRuntimeContext,
+    auth_config: AuthConfig,
+) -> Result<ModuleRuntimeExtensions> {
+    let PreparedModuleRuntimeExtensions {
+        registry,
+        mut extensions,
+    } = prepared;
+    let registry = &registry;
     // Background dispatch uses the same effective tenant policy as HTTP.
     extensions.insert(
         crate::services::effective_module_policy::ServerEffectiveModulePolicyReader::shared(
@@ -1477,7 +1519,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     #[cfg(feature = "mod-notifications")]
     install_selected_notification_sources(&db, registry, &mut extensions)?;
 
-    Ok(Arc::new(extensions))
+    Ok(extensions)
 }
 
 pub fn build_module_event_dispatcher(

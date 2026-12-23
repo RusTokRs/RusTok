@@ -10,6 +10,7 @@
   "rejection_migration": "crates/modules/rustok-notifications/src/migrations/m20260723_000014_add_outbox_intake_rejections.rs",
   "owner_driver": "crates/modules/rustok-notifications/src/outbox_intake.rs",
   "server_worker": "apps/server/src/services/notification_outbox_intake_worker.rs",
+  "decoder_adapter": "crates/modules/rustok-distribution/src/notification_intake.rs",
   "bootstrap": "apps/server/src/services/server_bootstrap.rs",
   "forum_provider": "crates/modules/rustok-forum/src/notification_source.rs",
   "intake": {
@@ -20,6 +21,8 @@
     "calls_producer_services": false,
     "owner_imports_event_or_outbox_crates": false,
     "decoder_injected_by_executable_host": true,
+    "host_uses_distribution_decoder": true,
+    "historical_claims_independent_of_producer_runtime_membership": true,
     "receipt_table": "notification_outbox_intake_receipts",
     "rejection_table": "notification_outbox_intake_rejections",
     "receipt_identity": "outbox_event_id",
@@ -57,7 +60,8 @@
     "messenger.message.dispatched": {
       "family": "root",
       "source_slug": "messenger",
-      "source_event_identity": "conversation_id",
+      "source_event_identity": "messenger_message_source_id(conversation_id, message_id)",
+      "legacy_source_event_identity": "conversation_id",
       "source_revision": "message_id"
     }
   },
@@ -86,7 +90,8 @@
   },
   "tests": [
     "crates/modules/rustok-notifications/tests/outbox_intake_sqlite.rs",
-    "apps/server/src/services/notification_outbox_intake_worker.rs"
+    "apps/server/src/services/notification_outbox_intake_worker.rs",
+    "crates/modules/rustok-distribution/src/notification_intake.rs"
   ],
   "verification": {
     "source_verifier": "scripts/verify/verify-notifications-outbox-intake.mjs",

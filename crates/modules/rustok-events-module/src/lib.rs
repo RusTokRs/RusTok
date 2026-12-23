@@ -81,8 +81,10 @@ pub use event_runtime::IggyConsumerRuntime;
 pub use event_runtime::legacy_iggy_relay;
 #[cfg(feature = "iggy-worker")]
 pub use event_runtime::{
-    ConsumerLoopExit, ConsumerOpenError, finish_iggy_consumer, open_iggy_consumer,
-    open_iggy_transport, receive_delivery_until_stop, shutdown_unpublished_iggy,
+    ConsumerLoopExit, ConsumerOpenError, IggyTransportOpenError, close_iggy_transport,
+    finish_iggy_consumer, open_iggy_consumer, open_iggy_transport,
+    open_iggy_transport_with_cleanup_evidence, receive_delivery_until_stop,
+    shutdown_unpublished_iggy,
 };
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 pub use event_runtime::{
@@ -92,6 +94,11 @@ pub use event_runtime::{
 pub use rustok_iggy::IggyConfig as OfflineIggyConfig;
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 pub use rustok_iggy::IggyCutoverBoundary as OfflineContractBoundary;
+#[cfg(feature = "iggy-worker")]
+pub use rustok_iggy::{
+    IggyTransport as IggyTransportHandle,
+    postgres_journal::ReplicationConfig as IggyJournalReplicationConfig,
+};
 #[cfg(feature = "receipt-retention")]
 mod outbox_settings;
 #[cfg(feature = "receipt-retention")]

@@ -286,8 +286,11 @@ pub trait RusToKModule: Send + Sync + MigrationSource {
     ) {
     }
 
-    /// Registers module-owned typed runtime capabilities.
+    /// Declares module-owned typed runtime capabilities and factories.
     ///
+    /// The host may prepare this generation before any database, broker, or
+    /// external provider is opened. Keep this hook side-effect-free; factories
+    /// capture runtime authority only during subsequent host materialization.
     /// Duplicate providers and invalid deployment configuration must be returned
     /// as errors so the host can fail startup cleanly instead of panicking.
     fn register_runtime_extensions(

@@ -488,7 +488,9 @@ port exists.
 
 Outbox intake does not know this vocabulary: the worker passes its
 `NotificationOutboxEnvelopeDecoder::accepted_event_types` claims to the Events source,
-which the host decoder implements to match its own decode arms. A claim list an
+which the executable host injects from the native distribution compatibility
+adapter for the four historical claims. Notifications contains neither the
+producer vocabulary nor decoder implementation. A claim list an
 executor leaves empty selects every committed row and relies on decode-time
 filtering. See
 [`DECISIONS/2026-10-11-notifications-outbox-intake-decoder-claims.md`](../../../DECISIONS/2026-10-11-notifications-outbox-intake-decoder-claims.md).

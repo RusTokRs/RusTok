@@ -509,12 +509,6 @@ async fn compose_storefront_with_product(
     ctx.shared_insert(Arc::new(rustok_outbox::OutboxTransport::new(db)) as Arc<dyn EventTransport>);
     ctx.shared_insert(transactional_event_bus_from_context(&ctx));
     ctx.shared_insert(rustok_storage::StorageRuntime::in_memory());
-    match selected_product {
-        Some(runtime) => ctx.shared_insert(runtime),
-        None => configure_product_catalog_deployment(&ctx).await?,
-    }
-    eprintln!("Commerce connected to the selected Product provider");
-
     let registry = build_registry();
     let mut manifest = ManifestManager::load()?;
     manifest.modules.retain(|slug, _| registry.contains(slug));
@@ -526,6 +520,12 @@ async fn compose_storefront_with_product(
     manifest.build.server.embed_storefront = embed_storefront;
     ManifestManager::validate(&manifest)?;
     ManifestManager::validate_with_registry(&manifest, &registry)?;
+    ctx.shared_insert(registry.clone());
+    match selected_product {
+        Some(runtime) => ctx.shared_insert(runtime),
+        None => configure_product_catalog_deployment(&ctx).await?,
+    }
+    eprintln!("Commerce connected to the selected Product provider");
     let snapshot = PlatformCompositionService::manifest_snapshot_json(&manifest)?;
     ModuleControlPlane::new(ctx.db_clone())
         .composition()
@@ -539,7 +539,6 @@ async fn compose_storefront_with_product(
         auth.clone(),
     )?;
     ctx.shared_insert(extensions);
-    ctx.shared_insert(registry.clone());
     ctx.shared_insert(rustok_modules::SharedModuleMarketplaceCatalog(Arc::new(
         ServerMarketplaceCatalog::new(ctx.clone(), registry.clone()),
     )));

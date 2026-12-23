@@ -112,8 +112,9 @@ locks its minimal envelope projection inside the owner transaction. The worker
 supplies its terminal-ID exclusions; selection preserves `created_at/id` order
 and ignores general relay status.
 
-The owner does not depend directly on platform event or outbox crates. The server
-decoder validates envelope metadata/schema and maps supported envelopes into
+The owner does not depend directly on platform event or outbox crates. The
+executable host injects the distribution compatibility decoder, which validates
+envelope metadata/schema and maps historical supported envelopes into
 `NotificationSourceEventRef` values.
 
 Accepted source inbox state and its receipt commit in one transaction. Permanent

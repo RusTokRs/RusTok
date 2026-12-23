@@ -17,6 +17,7 @@ Typed gRPC transport adapter for the RusToK trust verification port (`rustok_mod
 - The response body contains canonical UTF-8 JSON serialization of `TrustVerificationDecision`.
 - Strict mTLS: The only production connection constructor requires `ClientTlsConfig` (`connect_with_tls`), ensuring bidirectional identity authentication.
 - Bounded admission: The server enforces process-wide concurrent request ceilings via `WorkerAdmission::acquire()`.
+- Bounded client transport: connection 10 seconds, readiness 5 seconds, verification 120 seconds; local timeout plus gRPC request deadline. Readiness is not serialized behind Verify.
 
 ## Minimum Contract Set
 
@@ -39,5 +40,5 @@ Typed gRPC transport adapter for the RusToK trust verification port (`rustok_mod
 - `Status::internal`: Serialization failure of `TrustVerificationDecision` to response payload.
 
 ## Verification & Test Coverage
-- Unit tests verify readiness probe, successful verification pass-through, and precondition rejection handling.
+- Unit tests verify readiness probe, successful verification pass-through, precondition rejection handling and bounded stalled RPCs through an actual loopback gRPC listener.
 - Contract tests verify Cargo manifest standards, API documentation completeness, and Debug formatting.

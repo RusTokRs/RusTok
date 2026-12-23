@@ -148,9 +148,18 @@ owners. Current selectors are deliberately bounded:
 - `RUSTOK_PROFILE_MEDIA_PROVIDER=grpc` selects Profiles public-image descriptors.
   It does not move all Media operations or image-byte delivery.
 
+Explicit remote selection requires its owner in the validated module registry and
+a build with the matching transport (Product: `mod-product`; Media: `media-grpc`
+or `mod-profiles`). Otherwise startup rejects the configuration before opening
+a connection. Embedded defaults remain inert for unselected owners.
 Invalid selected-remote configuration or connection aborts startup. Index query
 admission and absence watermarks still require the shared database profile.
 
+Bootstrap prepares the selected native module declaration generation once,
+before connecting providers or opening storage and durable Events routes.
+The generation is kept unpublished and uniquely owned; after the Events writer
+is admitted, the host consumes it to bind runtime-dependent providers. Owner
+declaration failures therefore stop startup before those external effects.
 The finalized extension registry and deployment-selected providers are
 published in one host-owned `SharedHostRuntimeContext` before module-work
 registration, GraphQL schema composition or native server-function routing.

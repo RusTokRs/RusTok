@@ -225,7 +225,7 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
         .expect("module marketplace catalog must be composed before GraphQL schema construction");
     // Search composes its audience corpus once at boot: the declaration and the gated
     // policies are inserted into the host runtime by
-    // `build_shared_runtime_extensions_with_host_providers`. The schema must hand that
+    // `materialize_prepared_runtime_extensions_with_host_providers`. The schema must hand that
     // registry to every request, otherwise the storefront fields cannot tell which
     // source modules are gated and would have to fail closed on every query. Search is a
     // required module, so the manifest `runtime_data_factory` hook does not cover it and

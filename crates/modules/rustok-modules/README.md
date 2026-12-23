@@ -70,7 +70,8 @@ The owner exposes `module_preset_catalog` as a read-only selection policy with t
   state.
 - Lease distribution build intents to separately authorized workers with
   immutable attempts, heartbeat ownership, expired-lease reclaim, and
-  digest-pinned terminal publication evidence. The static-distribution worker
+  digest-pinned terminal publication evidence. Build and attempt lock order
+  precedes database-clock lease decisions; renewal never shortens the lease. The static-distribution worker
   alone publishes one complete OCI role bundle and canonical receipt.
 - Admit verified role bundles without changing the serving head. The
   production rollout operation freezes the then-serving direct predecessor,
@@ -420,12 +421,24 @@ production readiness. The documented implementation and operational gaps include
   open; stateless MCP runtime verification is pending.
 - Artifact Schedule materialization uses per-binding bounded misfire pages and
   durable overlap checks. A quarantined or retired winning installation does
-  not restore a lower-scope schedule. Queue and Allow are not differentiated
-  by a fleet-wide execution serialization fence; Forbid prevents additional
-  materialization while durable work is active, not overlap with a physically
-  executing worker after lease expiry. UTC-ordered bounded time pages preserve
-  repeated-hour slots and omit nonexistent local times. The current host still lacks the
-  artifact-aware policy composition needed for production guest dispatch.
+  not restore a lower-scope schedule. Queue and Forbid serialize durable
+  running claims per exact tenant, installation and binding digest across
+  replicas; Allow permits concurrent claims. Forbid also prevents additional
+  materialization while durable work is active. None of these guarantees
+  physical execution has stopped after lease expiry. UTC-ordered bounded time
+  pages preserve repeated-hour slots and omit nonexistent local times. The
+  current host still lacks artifact-aware policy composition for production
+  guest dispatch.
+- Maintenance verification RPCs have bounded client deadlines and do not
+  serialize readiness behind verification. A tick can still process several
+  slow candidates sequentially. Current-policy reverification trusts the
+  configured owner and verifier revisions; no independent durable newest
+  policy authority prevents a jointly stale deployment from re-verifying under
+  earlier policy evidence. Policy rollback semantics need an owner decision.
+- The static distribution build worker owner and mTLS executor service exist,
+  but no production host composition of its worker authorizer and dispatch
+  loop is registered. The lease owner tests do not establish deployable
+  execution authority or production rollout readiness.
 - Release-safety closure still needs the release-admission installer and update
   coordinator, admission/recovery reconcilers and executor prefetch/readiness,
   authenticated outside-candidate deployment/process supervision, singular

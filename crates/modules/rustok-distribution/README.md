@@ -68,6 +68,17 @@ The native `mod-cart` feature includes `mod-tax`, `mod-region`, and `mod-fulfill
   transaction-bound calls on the consumer's transaction while Taxonomy owns the
   queries and mutations.
 
+## Historical Notifications intake compatibility
+
+The `mod-notifications` distribution feature exposes
+`notification_intake::notification_intake_decoder()` for SQL and acknowledged
+Iggy intake. Its four historical canonical claim mappings stay present even
+without the producer runtimes so previously registered obligations are not
+lost. There is no Forum or Messenger dependency or business state access.
+The Notifications owner continues to own receipts and rejections; the
+executable server owns transport lifecycle. Adding new native claims needs a
+separate generic owner declaration and durable admission contract.
+
 ## Interactions
 
 - `apps/server` uses the registry for HTTP host composition.

@@ -2373,9 +2373,22 @@ admission and schedule digest before even initializing a cursor. An inactive,
 retired, or security-blocked winner is omitted without falling back to a
 lower scope; queue enqueue independently revalidates admission. A materializer
 failure is observable but does not prevent separately gated, previously durable
-slots from being claimed. This does not establish a shared projection/dispatch
-snapshot, distinguish Queue and Allow at claim time across replicas, or prove
-physical execution has stopped.
+slots from being claimed.
+
+Queue and Forbid additionally serialize durable claims across replicas for the
+exact tenant, installation, binding ID and schedule digest. PostgreSQL acquires
+a non-waiting transaction advisory gate before the running sibling recheck;
+SQLite has a write reservation from the expired-claim sweep. The independent
+row lock and token still fence each slot. Allow bypasses the serial-binding
+gate. Claims prefer ready bindings with no running sibling; busy groups
+are skipped without spending attempts and excluded for the rest of a bounded
+16-candidate poll. Migration `000342` adds the running-binding lookup index.
+This prevents a large backlog of one busy binding from hiding independent
+ready work, not a global fairness guarantee across arbitrarily many busy
+groups. Stop old delivery workers before relying on the serial claim fence.
+An existing running row is not retroactively cancelled. This does not
+establish a shared projection/dispatch snapshot or prove physical execution
+has stopped.
 
 The migration registration guard pins the three existing dated identities
 sharing ordinal `000001` (artifact installations, native build leases and
@@ -2396,6 +2409,32 @@ live after either a success or an error; lost ownership or heartbeat
 persistence after the committed state leaves the post-hook outcome pending for
 reconciliation. These changes do not prove guest effects stopped or make
 uncertain execution safe to repeat.
+
+### Distribution build lease clock and maintenance verification deadlines
+
+Static distribution build claim/reclaim, heartbeat and completion take the
+build lock before the exact attempt lock. The two rows must agree on claim,
+runner, attempt number and deadline. The new deadline uses the database wall
+clock after these locks; equality with the deadline is expired. Renewal
+preserves the greatest existing deadline/heartbeat time on a backwards clock,
+and successful completion rechecks live expiry inside the guarded writes.
+The terminal exact-retry path checks both persisted results. These are durable
+owner fences, not a process stop or release activation guarantee. The
+transport-neutral worker owner and mTLS executor service remain distinct:
+the production host authorizer and dispatch-loop composition are not
+registered in the current repository.
+
+The maintenance verifier adapter caps connection at 10 seconds, readiness
+at 5 seconds, and verification at 120 seconds. Each RPC has a server-visible
+deadline and a local elapsed-time cap; cloned HTTP/2 clients avoid holding a
+mutex over a stalled call. WorkerAdmission remains the server concurrency
+owner. Neither a timeout nor a cancelled request proves a remote process
+stopped, and a tick may still spend its budget across multiple sequential calls.
+The configured trust and capability revision pair is checked against the
+verifier decision, but no independent current-policy witness currently
+prevents jointly stale owner/worker configuration from reverifying newer
+evidence under older revisions. A durable policy authority and explicit
+rollback semantics remain separate owner work.
 
 ### Schedule digest upgrade note (R3-41)
 

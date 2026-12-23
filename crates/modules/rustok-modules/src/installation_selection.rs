@@ -215,7 +215,7 @@ pub(crate) mod test_support {
         pub other: Uuid,
     }
 
-    fn descriptor(slug: &str) -> String {
+    pub(crate) fn descriptor(slug: &str) -> String {
         let schema =
             json!({"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object"});
         let digest = canonical_schema_digest(&schema);
@@ -300,7 +300,7 @@ pub(crate) mod test_support {
             }
             let manager = SchemaManager::new(&self.db);
             for migration in crate::migrations::migrations() {
-                if ["000018", "000019", "000020", "000092", "000341"]
+                if ["000018", "000019", "000020", "000092", "000341", "000342"]
                     .contains(&migration.name().split('_').nth(1).unwrap_or_default())
                 {
                     migration.up(&manager).await.unwrap();
