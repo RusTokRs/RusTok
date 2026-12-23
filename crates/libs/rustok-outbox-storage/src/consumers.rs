@@ -173,6 +173,22 @@ impl OutboxConsumer {
             .await
     }
 
+    /// Admit a decoder's complete event-type claim set. Registration remains
+    /// additive, but the caller must still be able to handle every previously
+    /// registered type for this consumer. Reject an incomplete decoder before
+    /// adding new obligations, under the same registry-write fence.
+    ///
+    /// This is not retirement. Removing a historical claim requires the
+    /// explicit drained-retirement operation after its producers are quiesced.
+    pub async fn register_complete_required_event_types(
+        &self,
+        consumer_key: &str,
+        event_types: &[String],
+    ) -> Result<()> {
+        self.register_obligations(&[consumer_key], event_types, None, true)
+            .await
+    }
+
     /// Registers all obligations for the same event set atomically. This lets a
     /// broker consumer retain the source independently of its result receipt.
     pub async fn register_delivery_obligations(
@@ -180,7 +196,7 @@ impl OutboxConsumer {
         consumer_keys: &[&str],
         event_types: &[String],
     ) -> Result<()> {
-        self.register_obligations(consumer_keys, event_types, None)
+        self.register_obligations(consumer_keys, event_types, None, false)
             .await
     }
 
@@ -192,7 +208,7 @@ impl OutboxConsumer {
         route: &str,
     ) -> Result<()> {
         validate_consumer_key(route)?;
-        self.register_obligations(consumer_keys, event_types, Some(route))
+        self.register_obligations(consumer_keys, event_types, Some(route), false)
             .await
     }
 
@@ -201,6 +217,7 @@ impl OutboxConsumer {
         consumer_keys: &[&str],
         event_types: &[String],
         route: Option<&str>,
+        require_complete_claims: bool,
     ) -> Result<()> {
         if consumer_keys.is_empty() {
             return Err(Error::Validation(
@@ -233,10 +250,17 @@ impl OutboxConsumer {
         let txn = self.begin_registry_write().await?;
         let mut expected = BTreeMap::new();
         for &consumer_key in consumer_keys {
-            expected.insert(
-                consumer_key,
-                Self::registry_snapshot(&txn, consumer_key).await?,
-            );
+            let subscriptions = Self::registry_snapshot(&txn, consumer_key).await?;
+            if require_complete_claims
+                && let Some(missing) = subscriptions
+                    .keys()
+                    .find(|event_type| !normalized.contains(*event_type))
+            {
+                return Err(Error::Validation(format!(
+                    "outbox consumer {consumer_key} no longer claims registered event type {missing}; restore its decoder or explicitly drain and retire the consumer"
+                )));
+            }
+            expected.insert(consumer_key, subscriptions);
         }
         for (&consumer_key, subscriptions) in &mut expected {
             Self::register_on(&txn, consumer_key, &normalized, route, subscriptions).await?;
@@ -1087,6 +1111,78 @@ mod tests {
             );
         }
         txn.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn complete_decoder_registration_preserves_historical_obligations() {
+        let db = test_db().await;
+        let consumer = OutboxConsumer::new(db.clone());
+        let key = "consumer.decoder";
+        let tenant_id = Uuid::new_v4();
+        let old_event =
+            EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        let old_type = old_event.event_type.clone();
+        let new_type = "tenant.created".to_string();
+        consumer
+            .register_required_event_types(key, std::slice::from_ref(&old_type))
+            .await
+            .unwrap();
+        OutboxTransport::new(db.clone())
+            .publish(old_event.clone())
+            .await
+            .unwrap();
+
+        let txn = db.begin().await.unwrap();
+        let original = OutboxConsumer::registry_snapshot(&txn, key).await.unwrap();
+        txn.rollback().await.unwrap();
+        // A replacement decoder dropping a registered type cannot admit its
+        // new types or silently release the old source's retention hold.
+        let error = consumer
+            .register_complete_required_event_types(key, std::slice::from_ref(&new_type))
+            .await
+            .expect_err("omitted durable decoder must reject registration");
+        assert!(error.to_string().contains(old_type.as_str()), "{error}");
+        let txn = db.begin().await.unwrap();
+        assert_eq!(
+            OutboxConsumer::registry_snapshot(&txn, key).await.unwrap(),
+            original
+        );
+        txn.rollback().await.unwrap();
+        assert!(consumer.retire_if_drained(key).await.is_err());
+
+        // A superset may expand the decoder and preserve prior registration.
+        let both = [old_type.clone(), new_type.clone()];
+        consumer
+            .register_complete_required_event_types(key, &both)
+            .await
+            .unwrap();
+        consumer
+            .register_complete_required_event_types(key, &both)
+            .await
+            .unwrap();
+        let txn = db.begin().await.unwrap();
+        let expanded = OutboxConsumer::registry_snapshot(&txn, key).await.unwrap();
+        assert_eq!(expanded.len(), 2);
+        assert_eq!(expanded.get(&old_type), original.get(&old_type));
+        txn.rollback().await.unwrap();
+        assert!(consumer.retire_if_drained(key).await.is_err());
+        consumer
+            .acknowledge_existing(key, old_event.id)
+            .await
+            .unwrap();
+        consumer.retire_if_drained(key).await.unwrap();
+        // Explicit drained retirement, not registration, permits a new set.
+        consumer
+            .register_complete_required_event_types(key, &[new_type.clone()])
+            .await
+            .unwrap();
+        let txn = db.begin().await.unwrap();
+        let after_retirement = OutboxConsumer::registry_snapshot(&txn, key).await.unwrap();
+        assert_eq!(
+            after_retirement.keys().cloned().collect::<Vec<_>>(),
+            vec![new_type]
+        );
+        txn.rollback().await.unwrap();
     }
 
     #[tokio::test]

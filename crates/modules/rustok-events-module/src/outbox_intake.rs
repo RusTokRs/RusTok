@@ -37,6 +37,18 @@ impl OutboxIntakeSource {
             .await
     }
 
+    /// Register a complete decoder claim set without forgetting any durable
+    /// historical obligation. The Events owner checks and registers atomically.
+    pub async fn register_complete_required_event_types(
+        &self,
+        consumer_key: &str,
+        event_types: &[String],
+    ) -> rustok_core::Result<()> {
+        OutboxConsumer::new(self.db.clone())
+            .register_complete_required_event_types(consumer_key, event_types)
+            .await
+    }
+
     pub async fn acknowledge_existing(
         &self,
         consumer_key: &str,
@@ -159,5 +171,39 @@ impl SqlEventIntakeSource for OutboxIntakeSource {
                     payload,
                 },
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustok_outbox_storage::SysEventsMigration;
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+    #[tokio::test]
+    async fn complete_intake_claims_reject_an_omitted_existing_subscription() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        let source = OutboxIntakeSource::new(db);
+        let key = "external.decoder";
+        source
+            .register_required_event_types(key, &["tenant.updated".into()])
+            .await
+            .unwrap();
+        let error = source
+            .register_complete_required_event_types(key, &["tenant.created".into()])
+            .await
+            .expect_err("historical claim cannot silently disappear");
+        assert!(error.to_string().contains("tenant.updated"), "{error}");
+        source
+            .register_complete_required_event_types(
+                key,
+                &["tenant.updated".into(), "tenant.created".into()],
+            )
+            .await
+            .unwrap();
     }
 }

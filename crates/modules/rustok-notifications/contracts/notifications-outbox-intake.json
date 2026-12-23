@@ -103,6 +103,8 @@
     "outbox_consumer_registration": "sys_event_consumers",
     "outbox_acknowledgement": "sys_event_consumer_receipts",
     "registers_before_retention_worker": true,
+    "complete_decoder_claim_set_required": true,
+    "missing_registered_claim_rejects_before_new_registration": true,
     "terminal_receipt_and_outbox_ack_same_transaction": true,
     "startup_backfills_existing_terminal_receipts": true,
     "retryable_failure_acknowledged": false,
