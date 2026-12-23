@@ -42,6 +42,7 @@ server = [
     "dep:rustok-events",
     "dep:rustok-outbox-storage",
     "dep:rustok-translation-targets",
+    "rustok-translation-targets/native-runtime",
     "dep:serde",
     "dep:thiserror",
     "dep:tracing",

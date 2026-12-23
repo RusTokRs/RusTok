@@ -10,7 +10,7 @@ Inspect process definitions, step policies, execution and version history. The j
 
 ## Public surface
 
-`WorkflowAdmin` at `/modules/workflow`. Use ?workflow_id=<uuid> to select a process.
+`WorkflowAdmin` uses the logical route `/modules/workflow`. The embedded host mounts it at `/admin/modules/workflow`. Use ?workflow_id=<uuid> to select a process.
 
 ## Minimum Contract Set
 

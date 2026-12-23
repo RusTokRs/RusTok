@@ -30,6 +30,7 @@ server = [
   "dep:rustok-media-ports",
   "dep:rustok-tenant",
   "dep:rustok-translation-targets",
+  "rustok-translation-targets/native-runtime",
   "dep:reqwest",
   "rustok-seo-targets/server",
   "dep:sea-orm",

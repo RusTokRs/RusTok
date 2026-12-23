@@ -78,6 +78,7 @@ pub struct InventoryService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     low_stock_threshold: i32,
+    product_availability: crate::InventoryProductAvailabilityRuntime,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -155,12 +156,35 @@ impl InventoryReservationReleaseWriteResult {
 }
 
 impl InventoryService {
+    /// Explicit native compatibility composition for legacy embedded callers.
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+        let product = crate::InventoryProductAvailabilityRuntime::embedded_native(db.clone());
+        Self::with_product_availability(db, event_bus, product)
+    }
+
+    pub fn with_product_availability(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        product_availability: crate::InventoryProductAvailabilityRuntime,
+    ) -> Self {
         Self {
             db,
             event_bus,
             low_stock_threshold: 5,
+            product_availability,
         }
+    }
+
+    pub fn from_host(
+        host: &rustok_api::HostRuntimeContext,
+        event_bus: TransactionalEventBus,
+    ) -> Self {
+        Self::with_product_availability(
+            host.db_clone(),
+            event_bus,
+            host.shared_get::<crate::InventoryProductAvailabilityRuntime>()
+                .unwrap_or_default(),
+        )
     }
 
     pub fn event_bus(&self) -> &TransactionalEventBus {
@@ -413,17 +437,60 @@ impl InventoryService {
             channel_slug = ?public_channel_slug,
             "checking variant availability for channel"
         );
-        let available =
-            super::public_channel::check_current_variant_availability_for_public_channel(
-                &self.db,
-                tenant_id,
-                variant_id,
-                requested_quantity,
-                public_channel_slug,
-            )
-            .await?;
+        let context = availability_context(tenant_id, variant_id, public_channel_slug);
+        self.check_variant_availability_for_channel_in_context(
+            &context,
+            tenant_id,
+            variant_id,
+            requested_quantity,
+            public_channel_slug,
+        )
+        .await
+        .map_err(|error| product_availability_error(variant_id, error))
+    }
 
-        Ok(InventoryAvailabilityCheckResult { available })
+    pub(crate) async fn check_variant_availability_for_channel_in_context(
+        &self,
+        context: &rustok_api::PortContext,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+        requested_quantity: i32,
+        public_channel_slug: Option<&str>,
+    ) -> Result<InventoryAvailabilityCheckResult, rustok_api::PortError> {
+        use rustok_api::PortError;
+        if tenant_id.is_nil()
+            || variant_id.is_nil()
+            || context.tenant_id.trim().parse::<Uuid>().ok() != Some(tenant_id)
+            || requested_quantity < 0
+        {
+            return Err(PortError::validation(
+                "inventory.availability_invalid",
+                "Inventory availability scope is invalid",
+            ));
+        }
+        let variant = self.product_availability.read(context, variant_id).await?;
+        if inventory_policy_allows_backorder(&variant.inventory_policy) {
+            return Ok(InventoryAvailabilityCheckResult { available: true });
+        }
+        // The selected Product owner proved the SKU. Don't issue a second,
+        // potentially inconsistent local Product query before reading stock.
+        let stock = super::public_channel::load_stock_for_verified_skus(
+            &self.db,
+            tenant_id,
+            &[variant_id],
+            public_channel_slug,
+        )
+        .await
+        .map_err(|error| {
+            crate::ports_impl::inventory_error_to_port_error(
+                context,
+                "check_availability",
+                CommerceError::Database(error),
+            )
+        })?;
+        Ok(InventoryAvailabilityCheckResult {
+            available: stock.get(&variant_id).copied().unwrap_or(0) >= requested_quantity,
+        })
     }
 
     pub async fn check_availability(
@@ -443,7 +510,12 @@ impl InventoryService {
             "checking availability"
         );
 
-        let variant = self.load_variant(&self.db, tenant_id, variant_id).await?;
+        let context = availability_context(tenant_id, variant_id, None);
+        let variant = self
+            .product_availability
+            .read(&context, variant_id)
+            .await
+            .map_err(|error| product_availability_error(variant_id, error))?;
 
         if inventory_policy_allows_backorder(&variant.inventory_policy) {
             return Ok(true);
@@ -1036,6 +1108,29 @@ fn validate_non_nil_uuid(id: Uuid, field_name: &'static str) -> CommerceResult<(
         )));
     }
     Ok(())
+}
+
+fn availability_context(
+    tenant_id: Uuid,
+    variant_id: Uuid,
+    channel: Option<&str>,
+) -> rustok_api::PortContext {
+    let mut context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::service("rustok-inventory.availability"),
+        rustok_api::PLATFORM_FALLBACK_LOCALE,
+        format!("inventory-availability:{variant_id}"),
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    context.channel = channel.map(str::to_string);
+    context
+}
+
+fn product_availability_error(variant_id: Uuid, error: rustok_api::PortError) -> CommerceError {
+    match error.kind {
+        rustok_api::PortErrorKind::NotFound => CommerceError::VariantNotFound(variant_id),
+        _ => CommerceError::Database(sea_orm::DbErr::Custom(error.message)),
+    }
 }
 
 fn validate_availability_request_quantity(requested_quantity: i32) -> CommerceResult<()> {

@@ -416,6 +416,77 @@ def contract_inventory(metadata: dict, root: Path) -> dict:
     return {"summary": summary, "owners": rows}
 
 
+
+# Automation and Workflow have a separate review scope. Do not infer readiness
+# from their metadata or silently add them to the current reviewed board.
+FBA_TABLE_EXCLUDED = {"automation", "workflow"}
+FBA_TABLE_PATH = "docs/research/fluid-backend-architecture-unified-plan.md"
+
+
+def check_contract_table(inventory: dict, markdown: str) -> list[str]:
+    """Verify the live table's declared edges and counts, not behavioral evidence."""
+    section = markdown.partition("### Public contract migration by module\n")[2].partition("### Baseline matrix\n")[0]
+    if not section:
+        return ["Missing Public contract migration by module section"]
+    rows = {row["slug"]: row for row in inventory["owners"] if row["slug"] not in FBA_TABLE_EXCLUDED}
+    errors: list[str] = []
+    seen: set[str] = set()
+    totals: dict[str, list[str]] = {}
+    scopes = {"Stock Core": "stock_core", "Stock Optional": "stock_optional",
+              "Additional profile owners": "profile_only", "Outside reviewed profiles": "unselected",
+              "**Total**": None}
+    for line in section.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.split("|")[1:-1]]
+        if cells and cells[0] in scopes:
+            if cells[0] in totals:
+                errors.append(f"Duplicate scope total: {cells[0]}")
+            totals[cells[0]] = cells[1:]
+        match = re.match(r"\| \[`([^`]+)`\]", line)
+        if not match:
+            continue
+        slug = match.group(1)
+        if slug in FBA_TABLE_EXCLUDED:
+            continue
+        if slug in seen:
+            errors.append(f"Duplicate owner row: {slug}")
+        seen.add(slug)
+        row = rows.get(slug)
+        if row is None:
+            errors.append(f"Unexpected owner row: {slug}")
+            continue
+        if len(cells) != 7:
+            errors.append(f"Invalid owner row columns: {slug}")
+            continue
+        imports = []
+        if row["ports_imports"]:
+            imports.append("**P** " + ", ".join(row["ports_imports"]))
+        if row["runtime_imports"]:
+            imports.append("**R** " + ", ".join(row["runtime_imports"]))
+        expected = " / ".join(imports) or "—"
+        if cells[2] != (", ".join(row["requires"]) or "—"):
+            errors.append(f"Stale package requirements: {slug}")
+        if cells[3] != expected:
+            errors.append(f"Stale imports: {slug}: expected {expected}")
+        link = f"[ports](../../{row['path']}/ports/Cargo.toml)"
+        if (link in cells[0]) != bool(row["ports"]) or (not row["ports"] and "[ports]" in cells[0]):
+            errors.append(f"Stale portable package link: {slug}")
+        if (row["ports"] and cells[4] not in {"Pass", "Blocked"}) or (not row["ports"] and cells[4] != "No package"):
+            errors.append(f"Inconsistent static layout status: {slug}")
+    for slug in sorted(rows.keys() - seen):
+        errors.append(f"Missing owner row: {slug}")
+    for label, scope in scopes.items():
+        group = [row for row in rows.values() if scope is None or row["scope"] == scope]
+        expected = [len(group), sum(row["ports"] is not None for row in group),
+                    sum(len(row["requires"]) for row in group), sum(len(row["ports_imports"]) for row in group),
+                    sum(len(row["runtime_imports"]) for row in group)]
+        actual = [value.strip("*") for value in totals.get(label, [])]
+        if actual != [str(value) for value in expected]:
+            errors.append(f"Stale scope totals: {label}: expected {expected}")
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     inventory = parser.add_mutually_exclusive_group()
@@ -426,8 +497,24 @@ def main() -> int:
         "--fba-contract-inventory", action="store_true",
         help="Report all local native owners and their ports/runtime dependency declarations as JSON",
     )
+    inventory.add_argument(
+        "--check-fba-contract-table", action="store_true",
+        help="Check the reviewed public-contract board's rows and counts against locked Cargo metadata",
+    )
     args = parser.parse_args()
-    metadata = run_metadata(locked=args.fba_contract_inventory)
+    metadata = run_metadata(locked=args.fba_contract_inventory or args.check_fba_contract_table)
+    if args.check_fba_contract_table:
+        try:
+            errors = check_contract_table(contract_inventory(metadata, ROOT), (ROOT / FBA_TABLE_PATH).read_text())
+        except (ValueError, KeyError, OSError) as error:
+            print(f"[fba-contract-table] {error}", file=sys.stderr)
+            return 1
+        if errors:
+            for error in errors:
+                print(f"[fba-contract-table] {error}", file=sys.stderr)
+            return 1
+        print("[fba-contract-table] OK: reviewed owner rows and counts match locked metadata.")
+        return 0
     if args.fba_contract_inventory:
         try:
             print(json.dumps(contract_inventory(metadata, ROOT), indent=2, ensure_ascii=False))

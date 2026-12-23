@@ -5,7 +5,7 @@ use rustok_core::ModuleRuntimeExtensions;
 use rustok_core::events::TransactionalEventBus;
 use rustok_product_ports::{
     ProductAttachedValuesReadPort, ProductAttachedValuesWritePort,
-    ProductStorefrontAttributeFilterReadPort,
+    ProductStorefrontAttributeFilterReadPort, ProductVariantInventoryReferenceReadPort,
 };
 use rustok_translation_targets::{
     TranslationTargetRegistryError, register_translation_target_provider,
@@ -111,6 +111,8 @@ pub struct ProductCatalogReadRuntime {
     read_port: Arc<dyn ProductCatalogReadPort>,
     search_projection_catalog: Option<Arc<CatalogService>>,
     variant_identity_read_port: Option<Arc<dyn ProductVariantIdentityReadPort>>,
+    variant_inventory_reference_read_port:
+        Option<Arc<dyn ProductVariantInventoryReferenceReadPort>>,
     schema_read_port: Option<Arc<dyn ProductCatalogSchemaReadPort>>,
     storefront_attribute_filter_read_port:
         Option<Arc<dyn ProductStorefrontAttributeFilterReadPort>>,
@@ -132,6 +134,7 @@ impl ProductCatalogReadRuntime {
             read_port,
             search_projection_catalog: None,
             variant_identity_read_port: None,
+            variant_inventory_reference_read_port: None,
             schema_read_port: None,
             storefront_attribute_filter_read_port: None,
             storefront_http_read_port: None,
@@ -208,6 +211,11 @@ impl ProductCatalogReadRuntime {
             .with_storefront_tag_read_port(catalog.clone())
             .with_storefront_category_read_port(catalog.clone())
             .with_variant_identity_read_port(catalog.clone())
+            .with_variant_inventory_reference_read_port(
+                crate::in_process_product_variant_inventory_reference_read_port(
+                    catalog.database().clone(),
+                ),
+            )
             .with_attached_values_read_port(catalog)
     }
 
@@ -227,6 +235,21 @@ impl ProductCatalogReadRuntime {
 
     pub fn variant_identity_read_port(&self) -> Option<Arc<dyn ProductVariantIdentityReadPort>> {
         self.variant_identity_read_port.clone()
+    }
+
+    /// Bounded stock policy read from the same selected Product authority.
+    pub fn with_variant_inventory_reference_read_port(
+        mut self,
+        port: Arc<dyn ProductVariantInventoryReferenceReadPort>,
+    ) -> Self {
+        self.variant_inventory_reference_read_port = Some(port);
+        self
+    }
+
+    pub fn variant_inventory_reference_read_port(
+        &self,
+    ) -> Option<Arc<dyn ProductVariantInventoryReferenceReadPort>> {
+        self.variant_inventory_reference_read_port.clone()
     }
 
     pub fn with_schema_read_port(
@@ -287,33 +310,49 @@ impl ProductCatalogReadRuntime {
         request: crate::StorefrontProductProjectionRequest,
     ) -> Result<Option<crate::dto::ProductResponse>, PortError> {
         if self.profile == ProductCatalogReadProfile::EmbeddedNative {
-            return self.read_port.read_storefront_product_projection(context, request).await;
+            return self
+                .read_port
+                .read_storefront_product_projection(context, request)
+                .await;
         }
         context.require_policy(rustok_api::PortCallPolicy::read())?;
-        let missing_stock = || PortError::unavailable(
-            "product.storefront_stock_unavailable", "Product storefront stock is temporarily unavailable",
-        );
-        let tenant_id = context.tenant_id.parse::<uuid::Uuid>().ok()
+        let missing_stock = || {
+            PortError::unavailable(
+                "product.storefront_stock_unavailable",
+                "Product storefront stock is temporarily unavailable",
+            )
+        };
+        let tenant_id = context
+            .tenant_id
+            .parse::<uuid::Uuid>()
+            .ok()
             .filter(|id| !id.is_nil())
             .ok_or_else(missing_stock)?;
         if request.public_channel_slug != context.channel {
             return Err(PortError::validation(
-                "product.storefront_detail_channel_invalid", "Product storefront channel does not match the admitted request",
+                "product.storefront_detail_channel_invalid",
+                "Product storefront channel does not match the admitted request",
             ));
         }
         let expected = match &request.subject {
-            crate::StorefrontProductProjectionSubject::ProductId { product_id } => Some(*product_id),
+            crate::StorefrontProductProjectionSubject::ProductId { product_id } => {
+                Some(*product_id)
+            }
             crate::StorefrontProductProjectionSubject::Handle { .. } => None,
         };
-        let budget = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default().min(30_000));
+        let budget =
+            std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default().min(30_000));
         let started = std::time::Instant::now();
         tokio::time::timeout(budget, async {
             context.deadline_ms = Some(budget.as_millis() as u64);
             let projection_started = tracing::enabled!(
                 target: "rustok_product::storefront_detail_profile", tracing::Level::DEBUG
-            ).then(std::time::Instant::now);
-            let projected = self.read_port
-                .read_storefront_product_projection(context.clone(), request).await?;
+            )
+            .then(std::time::Instant::now);
+            let projected = self
+                .read_port
+                .read_storefront_product_projection(context.clone(), request)
+                .await?;
             if let Some(projection_started) = projection_started {
                 tracing::debug!(target: "rustok_product::storefront_detail_profile",
                     phase = "product_projection",
@@ -323,23 +362,36 @@ impl ProductCatalogReadRuntime {
             let Some(mut product) = projected else {
                 return Ok(None);
             };
-            if product.id.is_nil() || expected.is_some_and(|expected| expected != product.id)
-                || product.tenant_id != tenant_id || product.status != crate::dto::ProductStatus::Active
+            if product.id.is_nil()
+                || expected.is_some_and(|expected| expected != product.id)
+                || product.tenant_id != tenant_id
+                || product.status != crate::dto::ProductStatus::Active
                 || product.published_at.is_none()
-                || product.variants.iter().any(|sku| sku.product_id != product.id)
+                || product
+                    .variants
+                    .iter()
+                    .any(|sku| sku.product_id != product.id)
             {
                 return Err(missing_stock());
             }
             if !product.variants.is_empty() {
                 let stock = self.storefront_stock.as_ref().ok_or_else(missing_stock)?;
-                context.deadline_ms = Some(budget.saturating_sub(started.elapsed()).as_millis() as u64);
+                context.deadline_ms =
+                    Some(budget.saturating_sub(started.elapsed()).as_millis() as u64);
                 context.require_policy(rustok_api::PortCallPolicy::read())?;
-                stock.hydrate_storefront_stock(context, &mut product).await?;
+                stock
+                    .hydrate_storefront_stock(context, &mut product)
+                    .await?;
             }
             Ok(Some(product))
-        }).await.map_err(|_| PortError::timeout(
-            "product.storefront_detail_deadline", "Product storefront detail deadline elapsed",
-        ))?
+        })
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "product.storefront_detail_deadline",
+                "Product storefront detail deadline elapsed",
+            )
+        })?
     }
 
     /// Search must read the same owner service and collaborators selected for Product.
@@ -581,6 +633,30 @@ impl ProductCatalogCommandRuntime {
             let schema_service = Arc::new(schema_service.clone());
             register_translation_target_provider(
                 extensions,
+                ProductCatalogSchemaService::attribute_translation_target_provider(
+                    schema_service.clone(),
+                ),
+            )?;
+            register_translation_target_provider(
+                extensions,
+                ProductCatalogSchemaService::attribute_schema_translation_target_provider(
+                    schema_service.clone(),
+                ),
+            )?;
+            register_translation_target_provider(
+                extensions,
+                ProductCatalogSchemaService::category_form_translation_target_provider(
+                    schema_service.clone(),
+                ),
+            )?;
+            register_translation_target_provider(
+                extensions,
+                ProductCatalogSchemaService::category_seo_translation_target_provider(
+                    schema_service.clone(),
+                ),
+            )?;
+            register_translation_target_provider(
+                extensions,
                 ProductCatalogSchemaService::attribute_value_translation_target_provider(
                     schema_service.clone(),
                 ),
@@ -720,7 +796,7 @@ mod tests {
     use sea_orm::Database;
 
     #[tokio::test]
-    async fn embedded_runtime_registers_product_variant_image_and_eav_translation_targets() {
+    async fn embedded_runtime_registers_all_product_translation_targets() {
         let database = Database::connect("sqlite::memory:")
             .await
             .expect("database should connect");
@@ -736,7 +812,25 @@ mod tests {
 
         let registry = rustok_translation_targets::translation_target_registry(&extensions)
             .expect("Product Translation target registry should be created");
-        assert_eq!(registry.descriptors().len(), 5);
+        let descriptors = registry.descriptors();
+        let actual = descriptors
+            .iter()
+            .map(|descriptor| descriptor.resource_kind.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            actual,
+            std::collections::BTreeSet::from([
+                "attribute",
+                "attribute_schema",
+                "attribute_value",
+                "category_form",
+                "category_seo",
+                "image",
+                "product",
+                "variant",
+                "variant_attribute_value",
+            ])
+        );
     }
 
     #[tokio::test]

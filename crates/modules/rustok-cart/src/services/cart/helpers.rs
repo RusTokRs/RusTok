@@ -6,7 +6,7 @@ use sea_orm::{
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     time::Duration,
 };
 use uuid::Uuid;
@@ -18,8 +18,8 @@ use rustok_core::{generate_id, money};
 use rustok_fulfillment_ports::{
     ReadShippingOptionProjectionRequest, ShippingOptionReadPort, ShippingOptionResponse,
 };
-use rustok_region::RegionService;
-use rustok_tax::{
+use rustok_region_ports::RegionTaxPolicyReadRequest;
+use rustok_tax_ports::{
     TaxCalculationInput, TaxCalculationPort, TaxPolicyCountryRule, TaxPolicySnapshot, TaxableAmount,
 };
 
@@ -1033,6 +1033,7 @@ pub async fn load_shipping_total(
 async fn recalculate_tax_lines(
     conn: &DatabaseTransaction,
     tax_calculation_port: &dyn TaxCalculationPort,
+    region_tax_policy: &crate::CartRegionTaxPolicyRuntime,
     cart: &entities::cart::Model,
     line_items: &[entities::cart_line_item::Model],
     adjustments: &[entities::cart_adjustment::Model],
@@ -1047,10 +1048,36 @@ async fn recalculate_tax_lines(
         return Ok((Decimal::ZERO, false));
     };
 
-    let policy =
-        RegionService::read_tax_policy_in_tx(conn, cart.tenant_id, region_id, cart.channel_id)
-            .await?
-            .ok_or_else(|| CartError::Validation("Region not found for cart".to_string()))?;
+    let projection = tokio::time::timeout(
+        Duration::from_secs(2),
+        region_tax_policy.read_in(
+            conn,
+            cart_tax_port_context(cart),
+            RegionTaxPolicyReadRequest {
+                region_id,
+                channel_id: cart.channel_id,
+            },
+        ),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(PortError::timeout(
+            "cart.region_policy_timeout",
+            "Region tax policy read timed out",
+        ))
+    })
+    .map_err(cart_tax_port_error)?
+    .ok_or_else(|| CartError::Validation("Region not found for cart".to_string()))?;
+    if projection.tenant_id != cart.tenant_id
+        || projection.region_id != region_id
+        || projection.channel_id != cart.channel_id
+    {
+        return Err(cart_tax_port_error(PortError::invariant_violation(
+            "cart.region_policy_mismatch",
+            "Region returned a mismatched tax policy projection",
+        )));
+    }
+    let policy = projection.policy;
     let now = Utc::now();
     let mut taxable_amounts = Vec::new();
 
@@ -1126,34 +1153,61 @@ async fn recalculate_tax_lines(
         });
     }
 
-    let result = tax_calculation_port
-        .calculate_tax(
-            cart_tax_port_context(cart),
-            TaxCalculationInput {
-                currency_code: cart.currency_code.clone(),
-                channel_id: cart.channel_id,
-                customer_tax_exempt: customer_tax_exempt(&cart.metadata),
-                policy: TaxPolicySnapshot {
-                    provider_id: policy.provider_id,
-                    channel_provider_id: policy.channel_provider_id,
-                    country_code: cart.country_code.clone(),
+    let request = TaxCalculationInput {
+        currency_code: cart.currency_code.clone(),
+        channel_id: cart.channel_id,
+        customer_tax_exempt: customer_tax_exempt(&cart.metadata),
+        policy: TaxPolicySnapshot {
+            provider_id: policy.provider_id,
+            channel_provider_id: policy.channel_provider_id,
+            country_code: cart.country_code.clone(),
+            tax_rate: policy.tax_rate,
+            tax_included: policy.tax_included,
+            country_rules: policy
+                .country_rules
+                .into_iter()
+                .map(|policy| TaxPolicyCountryRule {
+                    country_code: policy.country_code,
                     tax_rate: policy.tax_rate,
                     tax_included: policy.tax_included,
-                    country_rules: policy
-                        .country_rules
-                        .into_iter()
-                        .map(|policy| TaxPolicyCountryRule {
-                            country_code: policy.country_code,
-                            tax_rate: policy.tax_rate,
-                            tax_included: policy.tax_included,
-                        })
-                        .collect(),
-                },
-                taxable_amounts,
-            },
-        )
-        .await
-        .map_err(cart_tax_port_error)?;
+                })
+                .collect(),
+        },
+        taxable_amounts,
+    };
+    let expected_currency = rustok_tax_ports::validate_calculation_request(&request)
+        .map_err(|violation| cart_tax_port_error(violation.into_port_error()))?;
+    let exempt = request.customer_tax_exempt;
+    let targets = request
+        .taxable_amounts
+        .iter()
+        .map(|amount| (amount.line_item_id, amount.shipping_option_id))
+        .collect::<HashSet<_>>();
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        tax_calculation_port.calculate_tax(cart_tax_port_context(cart), request),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(PortError::timeout(
+            "cart.tax_timeout",
+            "Tax calculation timed out",
+        ))
+    })
+    .map_err(cart_tax_port_error)?;
+    // A host-selected provider is not necessarily the native owner adapter.
+    // Apply the same public invariants before retaining any provider snapshot.
+    rustok_tax_ports::validate_calculation_result(&expected_currency, exempt, &targets, &result)
+        .map_err(|violation| cart_tax_port_error(violation.into_port_error()))?;
+    if result.lines.iter().any(|line| {
+        !money::round_to_currency(line.amount, &cart.currency_code)
+            .is_ok_and(|rounded| rounded == line.amount)
+    }) {
+        return Err(cart_tax_port_error(PortError::invariant_violation(
+            "cart.tax_precision_invalid",
+            "Tax provider returned a non-canonical currency amount",
+        )));
+    }
 
     let tax_lines = result
         .lines
@@ -1167,7 +1221,7 @@ async fn recalculate_tax_lines(
             provider_id: Set(line.provider_id),
             rate: Set(line.rate),
             amount: Set(line.amount),
-            currency_code: Set(line.currency_code),
+            currency_code: Set(line.currency_code.trim().to_ascii_uppercase()),
             metadata: Set(line.metadata),
             created_at: Set(now.into()),
             updated_at: Set(now.into()),
@@ -1187,6 +1241,7 @@ pub(crate) async fn recalculate_totals(
     conn: &DatabaseTransaction,
     tax_calculation_port: &dyn TaxCalculationPort,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
+    region_tax_policy: &crate::CartRegionTaxPolicyRuntime,
     cart: entities::cart::Model,
 ) -> CartResult<()> {
     let cart = entities::cart::Entity::find_by_id(cart.id)
@@ -1227,6 +1282,7 @@ pub(crate) async fn recalculate_totals(
     let (tax_total, tax_included) = recalculate_tax_lines(
         conn,
         tax_calculation_port,
+        region_tax_policy,
         &cart,
         &line_items,
         &adjustments,
@@ -1242,9 +1298,20 @@ pub(crate) async fn recalculate_totals(
         shipping_adjustments,
     );
     let total_amount = if tax_included {
+        if tax_total > payable {
+            return Err(cart_tax_port_error(PortError::invariant_violation(
+                "cart.tax_included_exceeds_payable",
+                "Included tax exceeds the payable amount",
+            )));
+        }
         payable
     } else {
-        payable + tax_total
+        payable.checked_add(tax_total).ok_or_else(|| {
+            cart_tax_port_error(PortError::invariant_violation(
+                "cart.tax_total_overflow",
+                "Tax causes the payable amount to exceed the decimal range",
+            ))
+        })?
     };
 
     let mut active: entities::cart::ActiveModel = cart.into();

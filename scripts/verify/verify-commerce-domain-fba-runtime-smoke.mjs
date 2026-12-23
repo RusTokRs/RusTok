@@ -174,7 +174,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
 
   for (const marker of [
     'tax_calculation_port: Arc<dyn TaxCalculationPort>',
-    'in_process_tax_calculation_port()',
+    'CartShippingRuntime::default().tax_calculation_port()',
     'with_tax_calculation_port',
   ]) {
     if (!cartServiceSource.includes(marker)) {
@@ -187,6 +187,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     'PortActor::service("rustok-cart.tax")',
     '.with_deadline(Duration::from_secs(2))',
     'CartError::TaxBoundary',
+    'validate_calculation_result(',
   ]) {
     if (!cartHelpersSource.includes(marker)) {
       fail(`cart tax provider-consumer invocation missing: ${marker}`);

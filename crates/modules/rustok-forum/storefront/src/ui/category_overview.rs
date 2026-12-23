@@ -6,6 +6,7 @@ use rustok_api::normalize_locale_tag;
 use rustok_ui_core::css_hex_accent_class;
 
 use crate::core::{category_href, forum_storefront_feed_href};
+use crate::i18n::{count_message, t};
 use crate::model::ForumCategoryListItem;
 
 fn forum_storefront_content_lang(locale: &str) -> String {
@@ -205,6 +206,7 @@ fn CategoryOverviewLink(
 pub fn CategoryOverview(
     items: Vec<ForumCategoryListItem>,
     total: u64,
+    locale: Option<String>,
     tag_id: Option<uuid::Uuid>,
     search: StoredValue<Option<String>>,
     feed_tab: Option<&'static str>,
@@ -216,43 +218,62 @@ pub fn CategoryOverview(
     let total_subcategories: usize = hierarchy.iter().map(|node| node.subcategories.len()).sum();
     let aggregate_topics: i64 = hierarchy.iter().map(|node| node.total_topic_count).sum();
     let root_count = hierarchy.len();
+    let overview_locale = StoredValue::new(locale);
+    let label = |key: &str, fallback: &str| {
+        overview_locale.with_value(|locale| t(locale.as_deref(), key, fallback))
+    };
+    let filter_label = label(
+        "forum.categories.overviewFilter",
+        "Filter categories or subcategories…",
+    );
+    let clear_label = StoredValue::new(label("forum.categories.overviewClear", "Clear"));
+    let totals_hint = label(
+        "forum.categories.overviewTotalsHint",
+        "Category totals include topics and replies that may not be visible to you.",
+    );
 
     let filtered_hierarchy = move || filter_category_hierarchy(&hierarchy, &search_query.get());
 
     view! {
         <div class="space-y-6">
             // Header stats banner and search input
-            <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-border bg-card p-4 shadow-sm">
+            <div class="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between rounded-2xl border border-border bg-card p-4 shadow-sm">
                 <div class="flex flex-wrap items-center gap-3 text-xs font-medium text-muted-foreground">
                     <span class="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 font-semibold text-primary">
                         <span class="h-2 w-2 rounded-full bg-primary"></span>
-                        {format!("{root_count} Root Categories")}
+                        {overview_locale.with_value(|locale| count_message(locale.as_deref(), "forum.categories.overviewRootCount", "Root categories: {count}", root_count as u64))}
                     </span>
                     <span class="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-muted-foreground">
-                        {format!("{total_categories} Total Categories")}
+                        {overview_locale.with_value(|locale| count_message(locale.as_deref(), "forum.categories.overviewTotalCount", "All categories: {count}", total_categories))}
                     </span>
                     {if total_subcategories > 0 {
                         Some(view! {
                             <span class="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-muted-foreground">
-                                {format!("{total_subcategories} Subcategories")}
+                                {overview_locale.with_value(|locale| count_message(locale.as_deref(), "forum.categories.overviewSubcategoryCount", "Subcategories: {count}", total_subcategories as u64))}
                             </span>
                         })
                     } else {
                         None
                     }}
                     <span class="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-muted-foreground">
-                        {format!("{aggregate_topics} Total Topics")}
+                        {overview_locale.with_value(|locale| count_message(locale.as_deref(), "forum.categories.overviewTopicCount", "Topics: {count}", aggregate_topics))}
                     </span>
+                    <span class="text-xs text-muted-foreground">{totals_hint}</span>
                 </div>
 
-                <div class="relative min-w-64 max-w-sm">
+                <div class="relative w-full min-w-0 max-w-sm sm:flex-1 sm:basis-48 flex items-center gap-2">
                     <input
                         type="search"
-                        placeholder="Filter categories or subcategories…"
+                        placeholder=filter_label.clone()
+                        aria-label=filter_label
                         prop:value=move || search_query.get()
                         on:input=move |ev| set_search_query.set(event_target_value(&ev))
-                        class="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
+                        class="min-w-0 flex-1 rounded-xl border border-border bg-background px-3.5 py-2 text-sm outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
                     />
+                    <Show when=move || !search_query.get().is_empty()>
+                        <button type="button" class="shrink-0 text-xs text-muted-foreground hover:text-foreground"
+                            on:click=move |_| set_search_query.set(String::new())>{clear_label.get_value()}</button>
+                    </Show>
                 </div>
             </div>
 
@@ -266,10 +287,10 @@ pub fn CategoryOverview(
                                 "📁"
                             </div>
                             <h3 class="mt-4 text-base font-semibold text-foreground">
-                                "No matching categories found"
+                                {overview_locale.with_value(|locale| t(locale.as_deref(), "forum.categories.overviewEmpty", "No matching categories found"))}
                             </h3>
                             <p class="mt-1 text-sm text-muted-foreground">
-                                "Try searching with a different term or clear the filter."
+                                {overview_locale.with_value(|locale| t(locale.as_deref(), "forum.categories.overviewEmptyHint", "Try searching with a different term or clear the filter."))}
                             </p>
                         </div>
                     }.into_any()
@@ -292,26 +313,26 @@ pub fn CategoryOverview(
                                 let content_lang = forum_storefront_content_lang(category.effective_locale.as_str());
 
                                 view! {
-                                    <div class="group relative flex flex-col justify-between overflow-hidden rounded-[1.75rem] border border-border bg-card p-6 shadow-sm transition hover:border-primary/40 hover:shadow-md">
+                                    <div class="group relative flex min-w-0 flex-col justify-between overflow-hidden rounded-[1.75rem] border border-border bg-card p-4 shadow-sm transition hover:border-primary/40 hover:shadow-md sm:p-6">
                                         <span class=format!("absolute inset-y-0 left-0 w-1.5 transition-all group-hover:w-2 {accent_class}")></span>
 
                                         <div class="pl-3">
                                             <ForumCategoryCover url=category.cover_url.clone() />
-                                            <div class="flex items-start justify-between gap-4">
-                                                <div class="flex items-start gap-3">
+                                            <div class="flex flex-wrap items-start justify-between gap-3">
+                                                <div class="flex min-w-0 grow basis-40 items-start gap-3">
                                                     <ForumCategoryImage url=category.image_url.clone() fallback=icon_display
                                                         class="h-11 w-11 rounded-2xl bg-primary/10 text-lg font-bold text-primary shadow-sm".to_string() />
-                                                    <div>
+                                                    <div class="min-w-0 flex-1">
                                                         <CategoryOverviewLink
                                                             href=href.clone()
                                                             category_id=cat_id
                                                             on_select=on_select_category
-                                                            class="text-left text-lg font-semibold text-card-foreground transition hover:text-primary"
+                                                            class="text-start text-lg font-semibold text-card-foreground transition hover:text-primary [overflow-wrap:anywhere]"
                                                         >
                                                             {category.name.clone()}
                                                         </CategoryOverviewLink>
                                                         <div class="mt-0.5 flex items-center gap-2">
-                                                            <span class="font-mono text-xs text-muted-foreground">
+                                                            <span class="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
                                                                 {format!("/{}", category.slug)}
                                                             </span>
                                                         </div>
@@ -322,21 +343,21 @@ pub fn CategoryOverview(
                                                     href
                                                     category_id=browse_id
                                                     on_select=on_select_category
-                                                    class="shrink-0 rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted"
+                                                    class="ms-auto max-w-full rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted [overflow-wrap:anywhere]"
                                                 >
-                                                    "Browse →"
+                                                    {overview_locale.with_value(|locale| t(locale.as_deref(), "forum.categories.overviewBrowse", "Browse"))} " →"
                                                 </CategoryOverviewLink>
                                             </div>
 
-                                            <p class="mt-3 text-sm leading-6 text-muted-foreground line-clamp-2">
-                                                {category.description.clone().unwrap_or_else(|| "No description provided for this section.".to_string())}
+                                            <p class="mt-3 text-sm leading-6 text-muted-foreground line-clamp-2 [overflow-wrap:anywhere]">
+                                                {category.description.clone().unwrap_or_else(|| overview_locale.with_value(|locale| t(locale.as_deref(), "forum.categories.noDescription", "No description yet.")))}
                                             </p>
 
                                             {if !subcategories.is_empty() {
                                                 Some(view! {
                                                     <div class="mt-5 space-y-2 border-t border-border/60 pt-4">
                                                         <p class="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
-                                                            "Subcategories"
+                                                            {overview_locale.with_value(|locale| t(locale.as_deref(), "forum.categories.subcategories", "Subcategories"))}
                                                         </p>
                                                         <div class="flex flex-wrap gap-2">
                                                             {subcategories.into_iter().map(|sub| {
@@ -352,13 +373,13 @@ pub fn CategoryOverview(
                                                                         href
                                                                         category_id=sub_id
                                                                         on_select=on_select_category
-                                                                        class="group/sub inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
+                                                                        class="group/sub inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
                                                                     >
                                                                         <ForumCategoryImage url=category.image_url.clone()
                                                                             fallback=category.icon.clone().unwrap_or_else(|| category.name.chars().take(1).collect::<String>().to_uppercase())
                                                                             class=format!("h-5 w-5 rounded-full text-[10px] text-primary-foreground {sub_accent}") />
-                                                                        <span>{display_name}</span>
-                                                                        <span class="text-[10px] text-muted-foreground">
+                                                                        <span class="min-w-0 [overflow-wrap:anywhere]">{display_name}</span>
+                                                                        <span class="shrink-0 text-[10px] text-muted-foreground">
                                                                             {category.topic_count}
                                                                         </span>
                                                                     </CategoryOverviewLink>
@@ -372,19 +393,17 @@ pub fn CategoryOverview(
                                             }}
                                         </div>
 
-                                        <div class="mt-6 flex items-center justify-between border-t border-border/40 pl-3 pt-4 text-xs font-medium text-muted-foreground">
-                                            <div class="flex items-center gap-4">
+                                        <div class="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pl-3 pt-4 text-xs font-medium text-muted-foreground">
+                                            <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
                                                 <span class="flex items-center gap-1">
-                                                    <span class="font-semibold text-foreground">{total_topics}</span>
-                                                    " topics"
+                                                    <span class="font-semibold text-foreground">{overview_locale.with_value(|locale| count_message(locale.as_deref(), "forum.categories.overviewTopicCount", "Topics: {count}", total_topics))}</span>
                                                 </span>
                                                 <span class="flex items-center gap-1">
-                                                    <span class="font-semibold text-foreground">{total_replies}</span>
-                                                    " replies"
+                                                    <span class="font-semibold text-foreground">{overview_locale.with_value(|locale| count_message(locale.as_deref(), "forum.categories.overviewReplyCount", "Replies: {count}", total_replies))}</span>
                                                 </span>
                                             </div>
                                             <span class="text-[11px] text-muted-foreground">
-                                                {format!("lang: {content_lang}")}
+                                                {overview_locale.with_value(|locale| t(locale.as_deref(), "forum.categories.overviewLanguage", "Language"))} ": " <bdi>{content_lang}</bdi>
                                             </span>
                                         </div>
                                     </div>

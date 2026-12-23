@@ -27,6 +27,7 @@ server = [
     "dep:rustok-product",
     "dep:rustok-region",
     "dep:rustok-translation-targets",
+    "rustok-translation-targets/native-runtime",
     "dep:serde",
     "dep:serde_json",
     "dep:thiserror",

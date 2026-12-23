@@ -6,10 +6,8 @@ use rustok_inventory_ports::{
     MAX_STOREFRONT_STOCK_VARIANTS, STOREFRONT_STOCK_READ_CLAIM, StorefrontStockReadPort,
     StorefrontStockRequest, StorefrontStockSnapshot, StorefrontVariantStock,
 };
-use rustok_product::{ProductVariantIdentitiesRequest, ProductVariantIdentityReadPort};
-use sea_orm::{
-    AccessMode, DatabaseConnection, DbBackend, IsolationLevel, TransactionTrait,
-};
+use rustok_product_ports::{ProductVariantIdentitiesRequest, ProductVariantIdentityReadPort};
+use sea_orm::{AccessMode, DatabaseConnection, DbBackend, IsolationLevel, TransactionTrait};
 use uuid::Uuid;
 
 use super::{load_stock_for_verified_skus, normalize_public_channel_slug};
@@ -179,7 +177,7 @@ impl StorefrontStockReadPort for InventoryStorefrontStockReader {
 mod tests {
     use super::*;
     use rustok_api::{PortActor, PortErrorKind};
-    use rustok_product::{ProductVariantIdentityListRequest, ProductVariantIdentitySnapshot};
+    use rustok_product_ports::{ProductVariantIdentityListRequest, ProductVariantIdentitySnapshot};
     use sea_orm::{ConnectionTrait, Database, Statement};
 
     const TENANT: Uuid = Uuid::from_u128(1);

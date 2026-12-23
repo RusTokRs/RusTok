@@ -809,15 +809,19 @@ pub(crate) async fn execute_module_toggle(
     )
     .await
     {
+        // As in explicit post-hook recovery, ownership or heartbeat
+        // persistence loss leaves the committed hook outcome unknown.
+        // Preserve CommittedHookPending for reconciliation, not a definitive
+        // post-hook failure that could justify another execution.
         let execution_error = match error {
             ClaimHeartbeatDispatchError::Hook(message) => {
                 ModuleLifecycleExecutionError::PostHook(message)
             }
             ClaimHeartbeatDispatchError::ClaimLost { module_slug } => {
-                ModuleLifecycleExecutionError::ClaimLost { module_slug }
+                return Err(ModuleLifecycleExecutionError::ClaimLost { module_slug });
             }
             ClaimHeartbeatDispatchError::Persistence(message) => {
-                ModuleLifecycleExecutionError::Persistence(message)
+                return Err(ModuleLifecycleExecutionError::Persistence(message));
             }
         };
         // The override state commit is already durable: record the distinct
@@ -1370,6 +1374,40 @@ mod tests {
     struct ReclaimDuringHook {
         calls: std::sync::Arc<AtomicUsize>,
         replacement: uuid::Uuid,
+        fail: bool,
+        post_only: bool,
+    }
+
+    impl ReclaimDuringHook {
+        async fn expire(
+            &self,
+            ctx: rustok_core::ModuleContext<'_>,
+            revision: u64,
+        ) -> rustok_core::Result<()> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            ctx.db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE module_static_tenant_lifecycle SET active_claimed_at = '2000-01-01T00:00:00Z' \
+                 WHERE tenant_id = ?1 AND module_slug = 'claim_test'",
+                vec![ctx.tenant_id.to_string().into()],
+            )).await.expect("expire old claim");
+            assert!(matches!(
+                StaticTenantLifecycleStore::claim(
+                    ctx.db,
+                    ctx.tenant_id,
+                    "claim_test",
+                    revision,
+                    self.replacement,
+                )
+                .await,
+                Err(StaticTenantLifecycleStoreError::OperationInProgress { .. })
+            ));
+            if self.fail {
+                Err(rustok_core::Error::External("hook failed".into()))
+            } else {
+                Ok(())
+            }
+        }
     }
 
     impl MigrationSource for ReclaimDuringHook {
@@ -1394,87 +1432,143 @@ mod tests {
         }
 
         async fn pre_enable(&self, ctx: rustok_core::ModuleContext<'_>) -> rustok_core::Result<()> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            ctx.db.execute_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
-                "UPDATE module_static_tenant_lifecycle SET active_claimed_at = '2000-01-01T00:00:00Z' \
-                 WHERE tenant_id = ?1 AND module_slug = 'claim_test'",
-                vec![ctx.tenant_id.to_string().into()],
-            )).await.expect("expire old claim");
-            assert!(matches!(
-                StaticTenantLifecycleStore::claim(
-                    ctx.db,
-                    ctx.tenant_id,
-                    "claim_test",
-                    0,
-                    self.replacement
-                )
-                .await,
-                Err(StaticTenantLifecycleStoreError::OperationInProgress { .. })
-            ));
-            Ok(())
+            if self.post_only {
+                Ok(())
+            } else {
+                self.expire(ctx, 0).await
+            }
+        }
+
+        async fn post_enable(
+            &self,
+            ctx: rustok_core::ModuleContext<'_>,
+        ) -> rustok_core::Result<()> {
+            if self.post_only {
+                self.expire(ctx, 1).await
+            } else {
+                Ok(())
+            }
         }
     }
 
     #[tokio::test]
     async fn lifecycle_hook_checks_claim_before_and_after_dispatch() {
-        let database = journal_and_state_database().await;
-        let tenant = uuid::Uuid::new_v4();
-        seed_tenant(&database, tenant).await;
-        let old = uuid::Uuid::new_v4();
-        let replacement = uuid::Uuid::new_v4();
+        for fail in [false, true] {
+            let database = journal_and_state_database().await;
+            let tenant = uuid::Uuid::new_v4();
+            seed_tenant(&database, tenant).await;
+            let old = uuid::Uuid::new_v4();
+            let replacement = uuid::Uuid::new_v4();
+            let calls = std::sync::Arc::new(AtomicUsize::new(0));
+            let registry = ModuleRegistry::new().register(ReclaimDuringHook {
+                calls: calls.clone(),
+                replacement,
+                fail,
+                post_only: false,
+            });
+            let catalog = ModuleDefinitionCatalog::from_static_registry(&registry).unwrap();
+            let dispatcher = ModuleExecutionDispatcher::new(&catalog, &registry);
+            StaticTenantLifecycleStore::claim(&database, tenant, "claim_test", 0, old)
+                .await
+                .unwrap();
+
+            // A hook that outlives its lease cannot be reported successful or
+            // have its fence stolen by another worker.
+            assert!(matches!(
+                dispatch_lifecycle_with_claim_heartbeat(
+                    &database,
+                    &dispatcher,
+                    tenant,
+                    "claim_test",
+                    &serde_json::json!({}),
+                    ModuleLifecycleHookPhase::PreEnable,
+                    0,
+                    old,
+                )
+                .await,
+                Err(ClaimHeartbeatDispatchError::ClaimLost { .. })
+            ));
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            assert_eq!(
+                StaticTenantLifecycleStore::snapshot(&database, tenant, "claim_test")
+                    .await
+                    .unwrap()
+                    .active_idempotency_key,
+                Some(old)
+            );
+
+            // A stale holder must not start another hook at all.
+            assert!(matches!(
+                dispatch_lifecycle_with_claim_heartbeat(
+                    &database,
+                    &dispatcher,
+                    tenant,
+                    "claim_test",
+                    &serde_json::json!({}),
+                    ModuleLifecycleHookPhase::PreEnable,
+                    0,
+                    old,
+                )
+                .await,
+                Err(ClaimHeartbeatDispatchError::ClaimLost { .. })
+            ));
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn lost_post_hook_claim_keeps_committed_outcome_pending() {
+        let db = journal_and_state_database().await;
+        let tenant_id = uuid::Uuid::new_v4();
+        seed_tenant(&db, tenant_id).await;
         let calls = std::sync::Arc::new(AtomicUsize::new(0));
         let registry = ModuleRegistry::new().register(ReclaimDuringHook {
             calls: calls.clone(),
-            replacement,
+            replacement: uuid::Uuid::new_v4(),
+            fail: true,
+            post_only: true,
         });
         let catalog = ModuleDefinitionCatalog::from_static_registry(&registry).unwrap();
         let dispatcher = ModuleExecutionDispatcher::new(&catalog, &registry);
-        StaticTenantLifecycleStore::claim(&database, tenant, "claim_test", 0, old)
+        let key = uuid::Uuid::new_v4();
+        let request = ModuleLifecycleToggleRequest {
+            tenant_id,
+            module_slug: "claim_test".into(),
+            enabled: true,
+            context: command_context(tenant_id, key),
+            expected_revision: 0,
+            recovery_source_id: None,
+            effective_enabled_modules: HashSet::new(),
+            ordering_enabled_modules: HashSet::new(),
+            previous_override_enabled: None,
+            requested_override_enabled: Some(true),
+            current_settings: serde_json::json!({}),
+            policy_transition: None,
+            static_settings_schema: None,
+        };
+        assert!(matches!(
+            execute_module_toggle(&db, &dispatcher, None, request).await,
+            Err(ModuleLifecycleExecutionError::ClaimLost { .. })
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT status FROM module_operations WHERE idempotency_key=?1",
+                vec![key.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.try_get::<String>("", "status").unwrap(),
+            "committed_hook_pending"
+        );
+        let aggregate = StaticTenantLifecycleStore::snapshot(&db, tenant_id, "claim_test")
             .await
             .unwrap();
-
-        // A hook that outlives its lease cannot be reported successful or
-        // have its fence stolen by another worker.
-        assert!(matches!(
-            dispatch_lifecycle_with_claim_heartbeat(
-                &database,
-                &dispatcher,
-                tenant,
-                "claim_test",
-                &serde_json::json!({}),
-                ModuleLifecycleHookPhase::PreEnable,
-                0,
-                old,
-            )
-            .await,
-            Err(ClaimHeartbeatDispatchError::ClaimLost { .. })
-        ));
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            StaticTenantLifecycleStore::snapshot(&database, tenant, "claim_test")
-                .await
-                .unwrap()
-                .active_idempotency_key,
-            Some(old)
-        );
-
-        // A stale holder must not start another hook at all.
-        assert!(matches!(
-            dispatch_lifecycle_with_claim_heartbeat(
-                &database,
-                &dispatcher,
-                tenant,
-                "claim_test",
-                &serde_json::json!({}),
-                ModuleLifecycleHookPhase::PreEnable,
-                0,
-                old,
-            )
-            .await,
-            Err(ClaimHeartbeatDispatchError::ClaimLost { .. })
-        ));
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(aggregate.revision, 1);
+        assert_eq!(aggregate.active_idempotency_key, Some(key));
     }
 
     async fn operation_count(

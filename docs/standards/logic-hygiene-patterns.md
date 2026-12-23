@@ -3819,6 +3819,26 @@ admin-only composition; the storefront continues to provide it exactly once
 when that surface is present. The regression exercises both the frame document
 and stable adapter path through the admin-only composition helper.
 
+## P-ADMIN-MOUNT — Preserve the host mount in rendered module links
+
+**Category:** Leptos navigation. **Logic dimension:** Side-effect completeness.
+
+Workflow and Automation rendered logical module paths directly in anchors.
+A root-mounted test host accepted them. Under `/admin`, opening a journal
+or editor sent the browser to `/modules/…` and returned 404.
+
+Keep view models mount-independent. Resolve the path once in the render
+context with `leptos_ui_routing::mounted_href`. The router already resolves
+logical paths for programmatic navigation with default options.
+
+```rust
+let href = mounted_href(&item.detail_href);
+view! { <A href=href>{item.name}</A> }
+```
+
+Find candidates with `rg '<A href=' crates/modules/*/admin/src`. Follow
+the link and return to the list under the embedded mount after login.
+
 ## P-RUNTIME-PORT-PROPAGATION — Pass the selected port to nested services
 
 **Category:** Runtime composition. **Logic dimension:** Branch completeness.

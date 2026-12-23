@@ -1,9 +1,7 @@
-use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
-use uuid::Uuid;
 use validator::Validate;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Validate, ToSchema)]
@@ -53,35 +51,6 @@ pub struct RegionCountryTaxPolicyInput {
     pub tax_included: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct RegionResponse {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub name: String,
-    pub currency_code: String,
-    pub tax_provider_id: Option<String>,
-    pub tax_rate: Decimal,
-    pub tax_included: bool,
-    pub country_tax_policies: Vec<RegionCountryTaxPolicyResponse>,
-    pub countries: Vec<String>,
-    pub metadata: Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub requested_locale: Option<String>,
-    pub effective_locale: Option<String>,
-    pub available_locales: Vec<String>,
-    pub translations: Vec<RegionTranslationResponse>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct RegionTranslationResponse {
-    pub locale: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct RegionCountryTaxPolicyResponse {
-    pub country_code: String,
-    pub tax_rate: Decimal,
-    pub tax_included: bool,
-}
+pub use rustok_region_ports::{
+    RegionCountryTaxPolicyResponse, RegionResponse, RegionTranslationResponse,
+};

@@ -88,6 +88,22 @@ pub fn variant_axis_index_terms(
         .collect())
 }
 
+/// Reads Product-owned revisions and retained deletion identities for Index replay.
+#[async_trait]
+pub trait ProductVariantReplayPort: Send + Sync {
+    async fn scan_variant_replay(
+        &self,
+        context: PortContext,
+        request: ProductVariantReplayScan,
+    ) -> Result<ProductVariantReplayPage, PortError>;
+
+    async fn load_variant_replay(
+        &self,
+        context: PortContext,
+        variant_ids: Vec<Uuid>,
+    ) -> Result<Vec<ProductVariantReplayEntry>, PortError>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,20 +133,4 @@ mod tests {
         assert!(variant_axis_index_terms(&over_limit).is_err());
         assert!(variant_axis_index_terms(&[]).unwrap().is_empty());
     }
-}
-
-/// Reads Product-owned revisions and retained deletion identities for Index replay.
-#[async_trait]
-pub trait ProductVariantReplayPort: Send + Sync {
-    async fn scan_variant_replay(
-        &self,
-        context: PortContext,
-        request: ProductVariantReplayScan,
-    ) -> Result<ProductVariantReplayPage, PortError>;
-
-    async fn load_variant_replay(
-        &self,
-        context: PortContext,
-        variant_ids: Vec<Uuid>,
-    ) -> Result<Vec<ProductVariantReplayEntry>, PortError>;
 }

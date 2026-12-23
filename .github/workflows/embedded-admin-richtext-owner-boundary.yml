@@ -1,0 +1,150 @@
+name: Embedded Admin richtext owner boundary
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/server/Cargo.toml"
+      - "apps/admin/Cargo.toml"
+      - "apps/admin/Trunk.toml"
+      - "crates/modules/rustok-seo/admin/**"
+      - "apps/server/src/services/app_router.rs"
+      - "crates/libs/rustok-web/**"
+      - "crates/libs/rustok-manifest/src/native_build.rs"
+      - "crates/modules/rustok-content/Cargo.toml"
+      - "packages/richtext/dist/**"
+      - ".github/workflows/embedded-admin-richtext-owner-boundary.yml"
+  pull_request:
+    paths:
+      - "apps/server/Cargo.toml"
+      - "apps/admin/Cargo.toml"
+      - "apps/admin/Trunk.toml"
+      - "crates/modules/rustok-seo/admin/**"
+      - "apps/server/src/services/app_router.rs"
+      - "crates/libs/rustok-web/**"
+      - "crates/libs/rustok-manifest/src/native_build.rs"
+      - "crates/modules/rustok-content/Cargo.toml"
+      - "packages/richtext/dist/**"
+      - ".github/workflows/embedded-admin-richtext-owner-boundary.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  selector:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Verify named profile module selection through the real feature graph
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-manifest --lib native_build::tests::embedded_admin_richtext_assets_do_not_select_content_runtime -- --exact | tee "$RUNNER_TEMP/richtext-selector.log"
+          grep -F 'test native_build::tests::embedded_admin_richtext_assets_do_not_select_content_runtime ... ok' "$RUNNER_TEMP/richtext-selector.log"
+          cargo test --locked -p rustok-manifest --lib native_build::tests::optional_admin_packages_ | tee "$RUNNER_TEMP/admin-selector.log"
+          grep -F 'test native_build::tests::optional_admin_packages_follow_owners_without_admitting_live_membership ... ok' "$RUNNER_TEMP/admin-selector.log"
+          grep -F 'test native_build::tests::optional_admin_packages_preserve_defaults_without_implicit_activation ... ok' "$RUNNER_TEMP/admin-selector.log"
+      - name: Verify standalone Admin graphs without and with SEO
+        shell: bash
+        run: |
+          for mode in ssr csr hydrate; do
+            args=()
+            if [[ "$mode" != ssr ]]; then
+              args=(--target wasm32-unknown-unknown)
+            fi
+            cargo tree --locked -p rustok-admin --no-default-features --features "$mode" --edges normal,build --prefix none "${args[@]}" > "$RUNNER_TEMP/admin-without-seo-$mode.log"
+            if grep -q '^rustok-seo-admin v' "$RUNNER_TEMP/admin-without-seo-$mode.log"; then
+              echo "SEO Admin unexpectedly included in $mode" >&2
+              exit 1
+            fi
+            cargo tree --locked -p rustok-admin --no-default-features --features "$mode,ui-seo" --edges normal,build --prefix none "${args[@]}" > "$RUNNER_TEMP/admin-with-seo-$mode.log"
+            grep -q '^rustok-seo-admin v' "$RUNNER_TEMP/admin-with-seo-$mode.log"
+          done
+
+  admin-router:
+    name: ${{ matrix.profile }} embedded admin editor
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: Core
+            features: "embed-admin,mod-translation"
+            expected_content: "0"
+            expected_seo: "0"
+          - profile: CRM
+            features: "embed-admin,mod-translation,mod-party,mod-customer,mod-deal,mod-tasks,mod-calendar,mod-media"
+            expected_content: "0"
+            expected_seo: "0"
+          - profile: Blog
+            features: "embed-admin,mod-translation,mod-blog"
+            expected_content: "1"
+            expected_seo: "0"
+          - profile: SEO
+            features: "embed-admin,mod-translation,mod-seo"
+            expected_content: "1"
+            expected_seo: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: ${{ matrix.profile }}
+      - name: Verify transitive SEO and Content runtime features independently of owner selection
+        shell: bash
+        env:
+          PROFILE_FEATURES: ${{ matrix.features }}
+          EXPECT_CONTENT: ${{ matrix.expected_content }}
+          EXPECT_SEO: ${{ matrix.expected_seo }}
+        run: |
+          cargo tree --locked -p rustok-server --no-default-features --features "$PROFILE_FEATURES" --edges normal,build --prefix none --format '{p} [{f}]' > "$RUNNER_TEMP/server-features.log"
+          python3 - <<'PYTHON'
+          import os, re
+          from pathlib import Path
+
+          rows = (Path(os.environ["RUNNER_TEMP"]) / "server-features.log").read_text().splitlines()
+          def feature_rows(package):
+              return [row for row in rows if row.startswith(package + " v")]
+          def server_feature(package):
+              return any("server" in match.group(1).split(",")
+                         for row in feature_rows(package)
+                         if (match := re.search(r"\[([^]]*)\]", row)))
+          for package, expected in (("rustok-content", os.environ["EXPECT_CONTENT"]),
+                                    ("rustok-seo", os.environ["EXPECT_SEO"])):
+              print(package, feature_rows(package))
+              assert server_feature(package) == (expected == "1"), package
+          assert bool(feature_rows("rustok-seo-admin")) == (os.environ["EXPECT_SEO"] == "1")
+          # Preserve historical migration contributions even where runtime owners are absent.
+          for package in ("rustok-content", "rustok-seo"):
+              assert any("migrations" in match.group(1).split(",")
+                         for row in feature_rows(package)
+                         if (match := re.search(r"\[([^]]*)\]", row))), package
+          PYTHON
+      - name: Verify actual registered owner and exact mounted assets
+        shell: bash
+        env:
+          PROFILE_FEATURES: ${{ matrix.features }}
+          RUSTOK_EXPECT_CONTENT_OWNER: ${{ matrix.expected_content }}
+          RUSTOK_EXPECT_SEO_OWNER: ${{ matrix.expected_seo }}
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features "$PROFILE_FEATURES" --lib services::app_router::tests::admin_only_profile_serves_root_richtext_frame_assets -- --exact | tee "$RUNNER_TEMP/admin-richtext.log"
+          grep -F 'test services::app_router::tests::admin_only_profile_serves_root_richtext_frame_assets ... ok' "$RUNNER_TEMP/admin-richtext.log"

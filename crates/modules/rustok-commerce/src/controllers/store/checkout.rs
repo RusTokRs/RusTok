@@ -384,19 +384,20 @@ pub async fn complete_cart_checkout(
         create_fulfillment: input.create_fulfillment,
         metadata: input.metadata,
     };
-    let storefront_runtime = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::with_shipping_option_read_port(
-        runtime.db_clone(),
-        runtime.event_bus(),
-        runtime.cart_shipping_runtime().reader(),
-    )
-    .with_customer_read_port(runtime.customer_read_port.clone())
-    .with_product_catalog_read_runtime(runtime.product_catalog_read_runtime())
-    .with_pricing_read_port(runtime.pricing_read_port.clone())
-    .with_region_read_port(runtime.region_read_port.clone())
-    .with_checkout_inventory(runtime.checkout_inventory.clone())
-    .with_order_compensation_port(runtime.selected_order_compensation_port())
-    .with_payment_compensation_port(runtime.selected_payment_compensation_port())
-    .with_stored_channel_admission(runtime.stored_channel_admission.clone());
+    let storefront_runtime =
+        crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::with_cart_runtime(
+            runtime.db_clone(),
+            runtime.event_bus(),
+            runtime.cart_shipping_runtime(),
+        )
+        .with_customer_read_port(runtime.customer_read_port.clone())
+        .with_product_catalog_read_runtime(runtime.product_catalog_read_runtime())
+        .with_pricing_read_port(runtime.pricing_read_port.clone())
+        .with_region_read_port(runtime.region_read_port.clone())
+        .with_checkout_inventory(runtime.checkout_inventory.clone())
+        .with_order_compensation_port(runtime.selected_order_compensation_port())
+        .with_payment_compensation_port(runtime.selected_payment_compensation_port())
+        .with_stored_channel_admission(runtime.stored_channel_admission.clone());
     let response = crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input_with_product_runtime(
         &storefront_runtime,
         runtime.payment_provider_registry(),

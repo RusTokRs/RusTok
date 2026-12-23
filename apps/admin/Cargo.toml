@@ -23,13 +23,14 @@ bench = false
 doc = false
 
 [features]
-default = ["ssr", "ui-blog", "ui-forum", "ui-forms", "ui-ai", "ui-order", "ui-commerce", "ui-automation"]
+default = ["ssr", "ui-blog", "ui-forum", "ui-forms", "ui-ai", "ui-order", "ui-commerce", "ui-seo", "ui-automation"]
 ui-automation = ["dep:rustok-automation-admin"]
 ui-ai = ["dep:rustok-ai-admin"]
 ui-blog = ["dep:rustok-blog-admin", "rustok-ai-admin?/blog-drafts"]
 ui-forum = ["dep:rustok-forum-admin"]
 ui-order = ["dep:rustok-order-admin"]
 ui-commerce = ["dep:rustok-commerce-admin"]
+ui-seo = ["dep:rustok-seo-admin"]
 ui-forms = ["dep:rustok-forms-admin", "rustok-page-builder-admin/forms-intake"]
 ui-digital-key = ["dep:rustok-digital-key-admin"]
 pages-inline-edit-launch = ["rustok-pages-admin/inline-edit-launch"]
@@ -93,7 +94,7 @@ hydrate = [
   "rustok-page-builder-admin/hydrate",
   "rustok-pages-admin/hydrate",
   "rustok-forms-admin?/hydrate",
-  "rustok-seo-admin/hydrate",
+  "rustok-seo-admin?/hydrate",
   "rustok-fulfillment-admin/hydrate",
   "rustok-forum-admin?/hydrate",
   "rustok-inventory-admin/hydrate",
@@ -135,7 +136,6 @@ ssr = [
   "rustok-comments/server",
   "dep:rustok-core",
   "dep:rustok-modules",
-  "dep:rustok-seo",
   "dep:rustok-rbac",
   "dep:rustok-search",
   "dep:rustok-storage",
@@ -162,7 +162,7 @@ ssr = [
   "rustok-page-builder-admin/browser-js",
   "rustok-pages-admin/ssr",
   "rustok-forms-admin?/ssr",
-  "rustok-seo-admin/ssr",
+  "rustok-seo-admin?/ssr",
   "rustok-fulfillment-admin/ssr",
   "rustok-forum-admin?/ssr",
   "rustok-inventory-admin/ssr",
@@ -232,7 +232,6 @@ rustok-build = { workspace = true, optional = true }
 rustok-comments = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-modules = { workspace = true, optional = true }
-rustok-seo = { workspace = true, optional = true, features = ["server"] }
 rustok-rbac = { workspace = true, optional = true }
 rustok-search = { workspace = true, optional = true }
 rustok-storage = { workspace = true, optional = true }
@@ -279,7 +278,7 @@ rustok-product-bundles-admin = { path = "../../crates/modules/rustok-product-bun
 rustok-region-admin = { path = "../../crates/modules/rustok-region/admin", default-features = false }
 rustok-rbac-admin = { path = "../../crates/modules/rustok-rbac/admin", default-features = false }
 rustok-search-admin = { path = "../../crates/modules/rustok-search/admin", default-features = false }
-rustok-seo-admin = { path = "../../crates/modules/rustok-seo/admin", default-features = false }
+rustok-seo-admin = { path = "../../crates/modules/rustok-seo/admin", default-features = false, optional = true }
 rustok-tenant-admin = { path = "../../crates/modules/rustok-tenant/admin", default-features = false }
 rustok-translation-admin = { path = "../../crates/modules/rustok-translation/admin", default-features = false }
 rustok-automation-admin = { path = "../../crates/modules/rustok-automation/admin", default-features = false, optional = true }
@@ -302,10 +301,10 @@ site-root = "target/site"
 site-pkg-dir = "pkg"
 site-addr = "127.0.0.1:3001"
 reload-port = 3002
-bin-features = ["ssr", "ui-blog", "ui-forum", "ui-ai", "ui-order", "ui-commerce", "ui-automation"]
+bin-features = ["ssr", "ui-blog", "ui-forum", "ui-ai", "ui-order", "ui-commerce", "ui-seo", "ui-automation"]
 bin-default-features = false
 bin-cargo-args = ["--locked"]
-lib-features = ["hydrate", "ui-blog", "ui-forum", "ui-ai", "ui-order", "ui-commerce", "ui-automation"]
+lib-features = ["hydrate", "ui-blog", "ui-forum", "ui-ai", "ui-order", "ui-commerce", "ui-seo", "ui-automation"]
 lib-default-features = false
 lib-cargo-args = ["--locked"]
 
@@ -338,7 +337,6 @@ normal = [
   "rustok-notifications-admin",
   "rustok-page-builder-admin",
   "rustok-pages-admin",
-  "rustok-seo",
   "rustok-seo-admin",
   "rustok-order-admin",
   "rustok-region-admin",
@@ -395,7 +393,6 @@ ignored = [
   "rustok-rbac",
   "rustok-rbac-admin",
   "rustok-region-admin",
-  "rustok-seo",
   "rustok-seo-admin",
   "rustok-storage",
   "rustok-tenant",

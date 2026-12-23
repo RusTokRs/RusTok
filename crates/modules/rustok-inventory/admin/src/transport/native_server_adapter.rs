@@ -352,8 +352,8 @@ fn inventory_service_from_context(
             );
             ServerFnError::new("Inventory runtime is temporarily unavailable")
         })?;
-    Ok(rustok_inventory::InventoryService::new(
-        runtime_ctx.db_clone(),
+    Ok(rustok_inventory::InventoryService::from_host(
+        &runtime_ctx,
         event_bus,
     ))
 }

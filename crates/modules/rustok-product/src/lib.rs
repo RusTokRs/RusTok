@@ -82,6 +82,10 @@ mod translation_target;
 #[cfg(feature = "server")]
 mod variant_identity_read_port;
 #[cfg(feature = "server")]
+mod variant_inventory_reference_read_port;
+#[cfg(feature = "server")]
+pub use variant_inventory_reference_read_port::in_process_product_variant_inventory_reference_read_port;
+#[cfg(feature = "server")]
 mod variant_replay_port;
 #[cfg(feature = "server")]
 pub use variant_replay_port::PostgresProductVariantReplay;

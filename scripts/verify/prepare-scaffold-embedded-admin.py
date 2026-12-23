@@ -2,8 +2,8 @@
 """Stage unoptimized browser-fixture assets from a compiled, generated Admin.
 
 This is not the release asset pipeline (Trunk, fingerprinting and wasm-opt).
-It uses the canonical Admin document and CSS hook, replacing only the Trunk
-Rust marker with the exact-lockfile wasm-bindgen browser loader. The output
+It uses the canonical Admin document and CSS hook, staging the Trunk icon
+and using the exact-lockfile wasm-bindgen browser loader. The output
 must live in a disposable generated workspace for the embedded host test.
 """
 from __future__ import annotations
@@ -39,7 +39,9 @@ def main():
     document = (app / "index.html").read_text()
     marker = '<link data-trunk rel="rust" data-target-name="rustok-admin" data-no-demangle />'
     style = 'href="output.css"'
-    if document.count(marker) != 1 or document.count(style) != 1:
+    icon = workspace / "assets/rustok-logo-32x32.png"
+    icon_tag = f'<link data-trunk rel="icon" href="../../assets/{icon.name}" />'
+    if any(document.count(tag) != 1 for tag in (marker, style, icon_tag)):
         raise ValueError("Canonical Admin document changed; review its fixture loader")
     document = document.replace(style, 'href="/admin/output.css"').replace(
         marker, '<script type="module">import init from "/admin/rustok-admin.js"; await init();</script>'
@@ -57,6 +59,8 @@ def main():
             if "export function hydrate" not in (bindgen_output / "rustok-admin.js").read_text():
                 raise ValueError("Hydration bundle must export hydrate")
         else:
+            shutil.copyfile(icon, stage / icon.name)
+            document = document.replace(icon_tag, f'<link rel="icon" href="/admin/{icon.name}" />')
             (stage / "index.html").write_text(document)
         # All files in dist are build artifacts in the disposable workspace.
         dist = app / "dist"

@@ -25,6 +25,7 @@ server = [
     "dep:rustok-channel-ports",
     "dep:rustok-outbox-storage",
     "dep:rustok-translation-targets",
+    "rustok-translation-targets/native-runtime",
     "dep:rustok-web",
     "dep:serde",
     "dep:thiserror",

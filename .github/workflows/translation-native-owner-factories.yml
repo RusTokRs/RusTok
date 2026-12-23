@@ -1,0 +1,93 @@
+name: Translation native owner factories
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/libs/rustok-translation-targets/**"
+      - "crates/modules/rustok-region/src/module.rs"
+      - "crates/modules/rustok-inventory/src/module.rs"
+      - "crates/modules/rustok-pricing/src/module.rs"
+      - "crates/modules/rustok-fulfillment/src/module.rs"
+      - "crates/modules/rustok-navigation/src/module.rs"
+      - "crates/modules/rustok-pages/src/module.rs"
+      - "crates/modules/rustok-commerce/src/module.rs"
+      - "crates/modules/rustok-marketplace-seller/src/module.rs"
+      - "crates/modules/rustok-seo/src/module.rs"
+      - "apps/server/Cargo.toml"
+      - "apps/server/src/services/module_event_dispatcher.rs"
+      - "apps/server/src/services/mod.rs"
+      - ".github/workflows/translation-native-owner-factories.yml"
+  pull_request:
+    paths:
+      - "crates/libs/rustok-translation-targets/**"
+      - "crates/modules/rustok-region/src/module.rs"
+      - "crates/modules/rustok-inventory/src/module.rs"
+      - "crates/modules/rustok-pricing/src/module.rs"
+      - "crates/modules/rustok-fulfillment/src/module.rs"
+      - "crates/modules/rustok-navigation/src/module.rs"
+      - "crates/modules/rustok-pages/src/module.rs"
+      - "crates/modules/rustok-commerce/src/module.rs"
+      - "crates/modules/rustok-marketplace-seller/src/module.rs"
+      - "crates/modules/rustok-seo/src/module.rs"
+      - "apps/server/Cargo.toml"
+      - "apps/server/src/services/module_event_dispatcher.rs"
+      - "apps/server/src/services/mod.rs"
+      - ".github/workflows/translation-native-owner-factories.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  owner-factories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Verify native declaration identity and atomicity
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-translation-targets --features native-runtime --lib tests::native_factory_registration_is_owner_bound_and_materialization_is_atomic -- --exact | tee "$RUNNER_TEMP/translation-native-contract.log"
+          grep -F 'test tests::native_factory_registration_is_owner_bound_and_materialization_is_atomic ... ok' "$RUNNER_TEMP/translation-native-contract.log"
+      - name: Verify selected real owner composition and absent owners
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-region,mod-inventory,mod-pricing,mod-fulfillment --lib services::module_event_dispatcher_base::tests::native_translation_factories_follow_selected_owner_registry -- --exact | tee "$RUNNER_TEMP/translation-native-host.log"
+          grep -F 'test services::module_event_dispatcher_base::tests::native_translation_factories_follow_selected_owner_registry ... ok' "$RUNNER_TEMP/translation-native-host.log"
+          cargo test --locked -p rustok-server --no-default-features --features mod-region,mod-inventory,mod-pricing,mod-fulfillment --lib services::module_event_dispatcher_base::tests::host_runtime_extensions_register_admin_mutation_providers -- --exact | tee "$RUNNER_TEMP/translation-absent-owner.log"
+          grep -F 'test services::module_event_dispatcher_base::tests::host_runtime_extensions_register_admin_mutation_providers ... ok' "$RUNNER_TEMP/translation-absent-owner.log"
+
+  content-and-commerce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Verify all five selected content and commerce owner factories
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-navigation,mod-pages,mod-commerce,mod-marketplace_seller,mod-seo --lib services::module_event_dispatcher::native_content_translation_selection_tests::native_content_and_commerce_translation_providers_follow_owner_selection -- --exact | tee "$RUNNER_TEMP/translation-content-owner.log"
+          grep -F 'test services::module_event_dispatcher::native_content_translation_selection_tests::native_content_and_commerce_translation_providers_follow_owner_selection ... ok' "$RUNNER_TEMP/translation-content-owner.log"

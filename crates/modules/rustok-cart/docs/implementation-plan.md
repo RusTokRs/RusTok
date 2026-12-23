@@ -193,8 +193,8 @@ remote/provider execution remain unverified. No historical migration or stored s
 
 ## Current state
 
-Tax recalculation consumes `RegionTaxPolicy` through
-`RegionService::read_tax_policy_in_tx` in the active Cart transaction. Region
+Tax recalculation consumes `RegionTaxPolicyProjection` through the host-selected
+`CartRegionTaxPolicyRuntime` in the active Cart transaction. Region
 owns the mappings and channel-provider selection. The owner query reads base
 policy and country rules in one statement. Cart and Commerce fixtures use
 Region migrations and commands. The
@@ -283,8 +283,8 @@ fails closed only when an option is required. Foreign tenant/option projections,
 negative amounts, inactive options and mismatched currency cannot commit a Cart
 write. A stalled reader is bounded by one two-second budget across selected
 options. The owner remains responsible for the shipping catalogue; Cart does not
-query its tables or instantiate its runtime. Region and Tax remain separate
-native runtime dependencies and strict FBA is not yet claimed.
+query its tables or instantiate its runtime. At that point Region and Tax remained
+native runtime dependencies; the follow-up below removes Region.
 
 Verification: all 106 Cart library and integration tests passed, including the
 stalled-provider deadline and transaction rollback. Both server host tests
@@ -303,6 +303,77 @@ the remediation gate passed, including Cart all-targets Clippy with warnings den
 The broader Commerce-domain smoke still reports unrelated Inventory invocation
 trace drift, and the admin checkout-operation error-context guard has the same
 19 baseline violations as the preceding commit.
+
+**2026-12-23 Region public-contract follow-up:** `rustok-region-ports` now owns
+Region read and tax-policy projection DTOs and portable read ports. Cart retains
+its write snapshot by selecting `CartRegionTaxPolicyRuntime` at host composition.
+The owner adapter borrows the existing transaction, never opens another, and
+returns a typed tenant/region/channel projection validated before tax calculation.
+The selected adapter is retained through guarded Cart, promotion, marketplace,
+checkout and recovery services. Native buyer region lookup also uses the selected
+portable Region read port rather than constructing a Region service.
+Unscoped Cart never asks for Region; missing, invalid or stalled providers refuse
+regional mutation and roll it back. The only remaining normal owner-runtime edge
+in Cart is Tax.
+
+Verification: 109 Cart and 21 Region tests passed (130 total), including Region's
+real PostgreSQL 18.7 owner/read snapshot test. The Cart regression observes an
+uncommitted line through its selected reader, without Region tables; absent,
+foreign or stalled projections fail closed with transaction rollback. The
+normal/build Cargo trees exclude Region/Fulfillment runtimes from Cart, and the
+Region ports tree excludes SeaORM/SQLx and its owner. FBA inventory reports 65
+runtime imports and 51 ports imports; Region passes strict layout lint (16/25
+checked packages, excluding Automation/Workflow). Cart's only strict layout
+blocker is Tax. The server commerce library and five SSR libraries compiled.
+Both actual server host tests passed: a selected transaction reader works without
+Region tables, and an absent owner cannot be revived by a stale configured reader
+(132 tests total). Strict all-targets Clippy passed for Cart, Region and Region ports.
+Three affected Commerce integration test targets (`checkout_service_test`,
+`fulfillment_read_port_failure_contract`, `graphql_runtime_parity_test`) compiled;
+the complete Commerce runtime suites were not executed. The existing unrelated
+Inventory invocation-trace and Admin checkout-operation source guard failures
+remain outside this slice. The affected Cart and Region source guards pass.
+The local CodeGraph index was stale for changed symbols, so call sites and
+impact were reviewed via source/dependency inspection rather than claiming
+complete graph coverage.
+
+**2026-12-23 Tax public-contract follow-up:** `rustok-tax-ports` publishes the
+existing calculation DTOs and port plus shared request admission and provider result validation.
+Cart no longer imports the Tax runtime in normal/build graphs. The host selects
+a Tax reader for the existing Cart dependency bundle and all storefront,
+marketplace, promotion, atomic checkout and recovery paths reuse that exact
+selection. Native embedded Commerce compatibility explicitly composes the
+owner's canonical adapter at its composition helper; mounted hosts never
+construct a fallback. Tax calculations are bounded to two seconds and the
+request is checked for currency, policy rates, country rule uniqueness and
+nonnegative taxable amounts before invoking the provider. The result is checked
+for target/currency identity, exemption, line/total agreement,
+canonical currency precision and payable bounds before the transaction can
+commit. A missing provider fails closed for regional Cart, while unscoped Cart
+remains independent. Cart now has zero normal owner-runtime imports and passes
+strict FBA layout lint. Tax also passes strict FBA layout lint. The global
+inventory remains at 65 runtime edges because the explicit embedded Commerce
+composition adds the native Tax edge removed from the Cart owner; portable
+imports increase to 53. Eighteen of 26 inspected ports packages pass strict FBA
+layout (Automation/Workflow excluded). This is native composition and portable
+contract evidence, not a claim of standalone remote provider deployment.
+
+Verification: all 114 Cart tests and 17 Tax owner tests passed, plus both actual
+server host tests (133 total). The host retains the explicitly selected Tax port
+and does not revive a stale provider when Tax is absent. The Cart regressions
+cover missing provider, mismatched totals/targets/currency, negative amounts,
+precision, exempt customers, invalid input admission and bounded wait, retaining
+prior line and tax snapshots on failure. The portable Tax normal/build tree has
+no SeaORM/SQLx or owner runtime; the entire Cart normal/build tree contains no
+registered owner package except Cart itself. Strict all-targets Clippy and the
+affected Cart/Tax source guards passed. The Commerce server feature and five
+SSR libraries (Commerce Admin, Cart, Order, Payment and Fulfillment storefront)
+compiled on the final source. Three Commerce integration test targets
+compiled (`checkout_service_test`, `fulfillment_read_port_failure_contract`,
+`graphql_runtime_parity_test`); complete Commerce runtime suites were not run.
+The unrelated existing Inventory invocation-trace and Admin checkout-operation
+guard failures remain outside this slice. CodeGraph was stale for modified
+symbols, so the complete call sites and dependency impact were reviewed directly.
 
 ## FFA/FBA boundary
 

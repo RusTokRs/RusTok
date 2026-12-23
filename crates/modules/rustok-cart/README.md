@@ -13,7 +13,7 @@ The native Cart module declares Tax, Region and Fulfillment as ordinary required
 - Persist typed cart adjustments as language-neutral promotion/discount snapshots.
 - Persist first-class `shipping_total` so selected shipping options contribute to
   cart totals instead of remaining an implicit checkout-only side input.
-- Delegate tax calculation through `rustok-tax::TaxCalculationPort` and snapshot typed tax-line
+- Delegate tax calculation through `rustok-tax-ports::TaxCalculationPort` and snapshot typed tax-line
   `provider_id` instead of hardcoding region tax math directly inside the cart
   module.
 - Keep cart snapshots independent from catalog ownership.
@@ -55,11 +55,13 @@ The native Cart module declares Tax, Region and Fulfillment as ordinary required
 - Computes totals as `subtotal - adjustments + shipping_total (+ tax when the
   region is tax-exclusive)`, giving checkout and payment collection a stable
   total contract before shipping promotions are introduced.
-- Keeps tax provider identity explicit in cart tax-line snapshots, so future
-  external tax engines can replace the default runtime without breaking the
-  downstream cart/order contract.
-- Reads native Region tax policy through the Region owner service in the Cart
-  write transaction, preserving rollback of line and tax snapshot changes.
+- Keeps tax provider identity explicit in cart tax-line snapshots. The host
+  selects Tax through the portable port, validates the result contract before
+  adopting it, and refuses missing, malformed or timed-out providers atomically.
+  Cart itself no longer has any direct owner-runtime import.
+- Consumes `rustok-region-ports` through the selected `CartRegionTaxPolicyRuntime`
+  in the same Cart write transaction, preserving rollback of line and tax snapshots.
+  Cart never instantiates the Region runtime; native composition binds the owner adapter.
 - Carts without a selected Region recalculate without accessing Region storage.
   A configured missing or foreign Region refuses the mutation atomically.
 - Persists discounted add-to-cart snapshots atomically, so a storefront line item is

@@ -592,6 +592,22 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
+    #[cfg(feature = "mod-inventory")]
+    let host = {
+        let provider = if host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .is_some_and(|registry| !registry.contains("product"))
+        {
+            None
+        } else {
+            host.shared_get::<rustok_product::ProductCatalogReadRuntime>()
+                .and_then(|runtime| runtime.variant_inventory_reference_read_port())
+        };
+        let selected = rustok_inventory::InventoryProductAvailabilityRuntime::new(provider);
+        server.shared_insert(selected.clone());
+        host.with_shared_value(selected)
+    };
+
     #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
     let host = {
         // The durable owner ID still denotes the embedded Inventory. Resolve a
@@ -603,20 +619,38 @@ pub fn attach_commerce_provider_registries(
                 composition_unavailable("TransactionalEventBus", "InventoryCheckoutRuntime")
             })?;
         let inventory = server.shared_get_or_insert_with(|| {
-            rustok_inventory::InventoryCheckoutRuntime::in_process(server.db_clone(), events)
+            rustok_inventory::InventoryCheckoutRuntime::with_product_availability(
+                server.db_clone(),
+                events,
+                host.shared_get::<rustok_inventory::InventoryProductAvailabilityRuntime>()
+                    .unwrap_or_default(),
+            )
         });
         host.with_shared_value(inventory)
     };
 
     #[cfg(feature = "mod-region")]
-    let host = {
+    let host = if host
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .is_some_and(|registry| !registry.contains("region"))
+    {
+        host
+    } else {
         type Region = std::sync::Arc<dyn rustok_region::RegionReadPort>;
         let port = host
             .shared_get::<Region>()
             .or_else(|| server.shared_get::<Region>())
             .unwrap_or_else(|| rustok_region::in_process_region_read_port(server.db_clone()));
         server.shared_insert(port.clone());
-        host.with_shared_value(port)
+        type RegionTaxPolicy = std::sync::Arc<dyn rustok_region::RegionTaxPolicyReadPort>;
+        let policy = host
+            .shared_get::<RegionTaxPolicy>()
+            .or_else(|| server.shared_get::<RegionTaxPolicy>())
+            .unwrap_or_else(|| {
+                rustok_region::in_process_region_tax_policy_read_port(server.db_clone())
+            });
+        server.shared_insert(policy.clone());
+        host.with_shared_value(port).with_shared_value(policy)
     };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-pricing"))]

@@ -295,6 +295,23 @@ impl PagesMetadataTranslationTargetProvider {
     }
 }
 
+/// The owning module describes this capability; only the host-selected
+/// runtime context is used to construct its provider.
+pub(crate) fn declare_translation_target_factory(
+    extensions: &mut rustok_core::ModuleRuntimeExtensions,
+) -> rustok_core::Result<()> {
+    rustok_translation_targets::register_native_event_translation_target_factory(
+        extensions,
+        PagesMetadataTranslationTargetProvider::descriptor_value(),
+        |host, events| {
+            Arc::new(PagesMetadataTranslationTargetProvider::new(Arc::new(
+                PageService::new(host.db_clone(), events),
+            )))
+        },
+    )
+    .map_err(|error| rustok_core::Error::Validation(error.to_string()))
+}
+
 #[async_trait]
 impl TranslationTargetProvider for PagesMetadataTranslationTargetProvider {
     fn descriptor(&self) -> TranslationTargetProviderDescriptor {

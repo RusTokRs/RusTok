@@ -12,6 +12,9 @@ adapters.
 - Host reusable web-boundary helpers that are not domain logic.
 - Protect outgoing cookie fields using the HTTP host's explicit HTTPS decision.
 - Serve release-qualified content-addressed browser assets with immutable caching, strong ETag validation, strict 404s, and dual N/N+1 retention.
+- With the opt-in `richtext-assets` feature, serve the shared editor frame,
+  manifest-selected script, stylesheet and stable Leptos adapter without
+  depending on the Content module.
 
 ## Entry Points
 

@@ -1,10 +1,11 @@
 use async_trait::async_trait;
+#[cfg(test)]
 use rust_decimal::Decimal;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use std::{collections::HashSet, sync::Arc};
 use uuid::Uuid;
 
-use crate::{CalculatedTaxLine, TaxCalculationInput, TaxCalculationResult, TaxError};
+use crate::{TaxCalculationInput, TaxCalculationResult, TaxError};
 
 const TAX_CALCULATION_PORT_BOUNDARY: &str = "tax_calculation_port";
 
@@ -26,15 +27,7 @@ struct TaxCalculationContextFacts {
     deadline_ms: Option<u64>,
 }
 
-/// Transport-neutral owner boundary for tax calculation.
-#[async_trait]
-pub trait TaxCalculationPort: Send + Sync {
-    async fn calculate_tax(
-        &self,
-        context: PortContext,
-        request: TaxCalculationInput,
-    ) -> Result<TaxCalculationResult, PortError>;
-}
+pub use rustok_tax_ports::TaxCalculationPort;
 
 /// Builds the owner-managed in-process provider for consumers that do not
 /// supply a separately composed tax runtime.
@@ -205,66 +198,9 @@ fn validate_tax_request(
     owner_operation: &'static str,
     request: &TaxCalculationInput,
 ) -> Result<String, PortError> {
-    let currency_code = normalize_currency_code(&request.currency_code).ok_or_else(|| {
-        tax_request_error(
-            context,
-            owner_operation,
-            "tax.currency_code_invalid",
-            "request currency_code is not a three-letter alphabetic code",
-        )
-    })?;
-    if request.policy.tax_rate < Decimal::ZERO {
-        return Err(tax_request_error(
-            context,
-            owner_operation,
-            "tax.negative_policy_rate",
-            "tax policy rate is negative",
-        ));
-    }
-
-    let mut country_codes = HashSet::new();
-    for rule in &request.policy.country_rules {
-        let country_code = rule.country_code.trim().to_ascii_uppercase();
-        if country_code.len() != 2 || !country_code.chars().all(|ch| ch.is_ascii_alphabetic()) {
-            return Err(tax_request_error(
-                context,
-                owner_operation,
-                "tax.country_code_invalid",
-                "tax country rule contains an invalid country code",
-            ));
-        }
-        if rule.tax_rate < Decimal::ZERO {
-            return Err(tax_request_error(
-                context,
-                owner_operation,
-                "tax.negative_country_rate",
-                "tax country rule rate is negative",
-            ));
-        }
-        if !country_codes.insert(country_code.clone()) {
-            return Err(tax_request_error(
-                context,
-                owner_operation,
-                "tax.duplicate_country_rule",
-                "duplicate tax country rule",
-            ));
-        }
-    }
-
-    if request
-        .taxable_amounts
-        .iter()
-        .any(|amount| amount.amount < Decimal::ZERO)
-    {
-        return Err(tax_request_error(
-            context,
-            owner_operation,
-            "tax.negative_taxable_amount",
-            "taxable amount is negative",
-        ));
-    }
-
-    Ok(currency_code)
+    rustok_tax_ports::validate_calculation_request(request).map_err(|violation| {
+        tax_request_error(context, owner_operation, violation.code, violation.detail)
+    })
 }
 
 fn validate_tax_result(
@@ -275,108 +211,15 @@ fn validate_tax_result(
     taxable_targets: &HashSet<(Option<Uuid>, Option<Uuid>)>,
     result: &TaxCalculationResult,
 ) -> Result<(), PortError> {
-    if result.tax_total < Decimal::ZERO {
-        return Err(tax_result_error(
-            context,
-            owner_operation,
-            "tax.negative_total",
-            "tax provider returned a negative tax total",
-        ));
-    }
-    if customer_tax_exempt && (result.tax_total != Decimal::ZERO || !result.lines.is_empty()) {
-        return Err(tax_result_error(
-            context,
-            owner_operation,
-            "tax.exempt_customer_charged",
-            "tax provider returned charges for a tax-exempt customer",
-        ));
-    }
-
-    let mut calculated_total = Decimal::ZERO;
-    for line in &result.lines {
-        validate_tax_line(
-            context,
-            owner_operation,
-            expected_currency,
-            taxable_targets,
-            line,
-        )?;
-        calculated_total = calculated_total.checked_add(line.amount).ok_or_else(|| {
-            tax_result_error(
-                context,
-                owner_operation,
-                "tax.total_overflow",
-                "tax provider line total overflowed Decimal",
-            )
-        })?;
-    }
-
-    if calculated_total != result.tax_total {
-        return Err(tax_result_error(
-            context,
-            owner_operation,
-            "tax.total_mismatch",
-            "tax provider total does not match the calculated line total",
-        ));
-    }
-
-    Ok(())
-}
-
-fn validate_tax_line(
-    context: &PortContext,
-    owner_operation: &'static str,
-    expected_currency: &str,
-    taxable_targets: &HashSet<(Option<Uuid>, Option<Uuid>)>,
-    line: &CalculatedTaxLine,
-) -> Result<(), PortError> {
-    if line.provider_id.trim().is_empty() || line.provider_id.len() > 64 {
-        return Err(tax_result_error(
-            context,
-            owner_operation,
-            "tax.provider_id_invalid",
-            "tax provider returned an invalid provider id",
-        ));
-    }
-    if line.rate < Decimal::ZERO || line.amount < Decimal::ZERO {
-        return Err(tax_result_error(
-            context,
-            owner_operation,
-            "tax.negative_line",
-            "tax provider returned a negative line rate or amount",
-        ));
-    }
-    let line_currency = normalize_currency_code(&line.currency_code).ok_or_else(|| {
-        tax_result_error(
-            context,
-            owner_operation,
-            "tax.currency_code_invalid",
-            "tax provider returned an invalid currency code",
-        )
-    })?;
-    if line_currency != expected_currency {
-        return Err(tax_result_error(
-            context,
-            owner_operation,
-            "tax.currency_mismatch",
-            "tax provider returned a currency that does not match the request currency",
-        ));
-    }
-    if !taxable_targets.contains(&(line.line_item_id, line.shipping_option_id)) {
-        return Err(tax_result_error(
-            context,
-            owner_operation,
-            "tax.unknown_taxable_target",
-            "tax provider returned an unknown taxable target",
-        ));
-    }
-    Ok(())
-}
-
-fn normalize_currency_code(value: &str) -> Option<String> {
-    let normalized = value.trim().to_ascii_uppercase();
-    (normalized.len() == 3 && normalized.chars().all(|ch| ch.is_ascii_alphabetic()))
-        .then_some(normalized)
+    rustok_tax_ports::validate_calculation_result(
+        expected_currency,
+        customer_tax_exempt,
+        taxable_targets,
+        result,
+    )
+    .map_err(|violation| {
+        tax_result_error(context, owner_operation, violation.code, violation.detail)
+    })
 }
 
 fn tax_request_error(

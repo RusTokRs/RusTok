@@ -29,6 +29,18 @@ impl InProcessInventoryReservationPort {
             inner: Arc::new(crate::InventoryService::new(db, event_bus)),
         }
     }
+
+    pub fn with_product_availability(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        product: crate::InventoryProductAvailabilityRuntime,
+    ) -> Self {
+        Self {
+            inner: Arc::new(crate::InventoryService::with_product_availability(
+                db, event_bus, product,
+            )),
+        }
+    }
 }
 
 pub fn in_process_inventory_reservation_port(
@@ -50,6 +62,23 @@ impl InventoryCheckoutRuntime {
     pub fn in_process(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
         Self {
             availability: in_process_inventory_reservation_port(db.clone(), events.clone()),
+            reservations: crate::in_process_inventory_reservation_identity_port(db, events),
+        }
+    }
+
+    pub fn with_product_availability(
+        db: DatabaseConnection,
+        events: TransactionalEventBus,
+        product: crate::InventoryProductAvailabilityRuntime,
+    ) -> Self {
+        Self {
+            availability: Arc::new(
+                InProcessInventoryReservationPort::with_product_availability(
+                    db.clone(),
+                    events.clone(),
+                    product,
+                ),
+            ),
             reservations: crate::in_process_inventory_reservation_identity_port(db, events),
         }
     }

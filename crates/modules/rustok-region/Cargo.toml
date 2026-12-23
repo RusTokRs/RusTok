@@ -18,8 +18,10 @@ server = [
     "dep:chrono",
     "dep:rust_decimal",
     "dep:rustok-api",
+    "dep:rustok-region-ports",
     "dep:rustok-outbox-storage",
     "dep:rustok-translation-targets",
+    "rustok-translation-targets/native-runtime",
     "dep:serde",
     "dep:serde_json",
     "dep:thiserror",
@@ -29,6 +31,7 @@ server = [
 ]
 
 [dependencies]
+rustok-region-ports = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 rust_decimal = { workspace = true, optional = true }

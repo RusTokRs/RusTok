@@ -14,9 +14,26 @@
       "deadline_required": true,
       "idempotency_required": false,
       "semantics": "read_only"
+    },
+    {
+      "name": "RegionTaxPolicyReadPort",
+      "owner": "region",
+      "operations": ["read_tax_policy"],
+      "context": "rustok_api::ports::PortContext",
+      "error": "rustok_api::ports::PortError",
+      "deadline_required": true,
+      "idempotency_required": false,
+      "semantics": "read_only",
+      "implementation_source": "crates/modules/rustok-region/src/services/region/read_port.rs",
+      "implementation_service": "RegionService"
     }
   ],
   "consumers": [
+    {
+      "module": "cart",
+      "profiles": ["native_transaction_tax_policy", "storefront_region_resolution"],
+      "degraded_modes": ["typed_retry", "unscoped_cart_read"]
+    },
     {
       "module": "commerce",
       "profiles": ["region_tax_provider_lookup", "region_country_resolution"],
@@ -72,6 +89,11 @@
           "tenant_scope_preserved",
           "locale_fallback_preserved"
         ],
+        "write_idempotency_required": false
+      },
+      {
+        "operation": "read_tax_policy",
+        "assertions": ["typed_port_error_mapping", "context_deadline_preserved", "tenant_scope_preserved", "channel_policy_preserved", "native_transaction_snapshot_preserved"],
         "write_idempotency_required": false
       }
     ],

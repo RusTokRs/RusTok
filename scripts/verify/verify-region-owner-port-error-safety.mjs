@@ -13,7 +13,7 @@ const failures = [];
 
 const paths = {
   ports: 'crates/modules/rustok-region/src/services/region/read_port.rs',
-  contract: 'crates/modules/rustok-region/src/ports/read.rs',
+  contract: 'crates/modules/rustok-region/ports/src/lib.rs',
   error: 'crates/modules/rustok-region/src/error.rs',
   evidence:
     'crates/modules/rustok-region/contracts/evidence/region-owner-port-error-safety-source.json',

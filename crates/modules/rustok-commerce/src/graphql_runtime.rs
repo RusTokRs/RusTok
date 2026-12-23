@@ -81,6 +81,14 @@ impl CommerceShippingOptionReadRuntime {
 /// Fulfillment implementation. Cart never constructs that implementation.
 pub fn native_cart_shipping_runtime(db: DatabaseConnection) -> rustok_cart::CartShippingRuntime {
     rustok_cart::CartShippingRuntime::new(in_process_shipping_option_read_port(db))
+        .with_region_tax_policy(native_cart_region_tax_policy())
+        .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port())
+}
+
+pub(crate) fn native_cart_region_tax_policy() -> rustok_cart::CartRegionTaxPolicyRuntime {
+    rustok_cart::CartRegionTaxPolicyRuntime::new(
+        rustok_region::read_region_tax_policy_projection_in_tx,
+    )
 }
 
 /// A mounted host supplies the selected Cart/Fulfillment binding. Missing
@@ -88,16 +96,25 @@ pub fn native_cart_shipping_runtime(db: DatabaseConnection) -> rustok_cart::Cart
 pub fn cart_shipping_runtime_from_host(
     host: &rustok_api::HostRuntimeContext,
 ) -> rustok_cart::CartShippingRuntime {
-    host.shared_get::<rustok_cart::CartShippingRuntime>()
-        .or_else(|| {
-            host.shared_get::<rustok_fulfillment_ports::ShippingOptionReadBinding>()
-                .map(|binding| rustok_cart::CartShippingRuntime::new(binding.storefront))
-        })
+    if let Some(runtime) = host.shared_get::<rustok_cart::CartShippingRuntime>() {
+        return runtime;
+    }
+    let runtime = host
+        .shared_get::<rustok_fulfillment_ports::ShippingOptionReadBinding>()
+        .map(|binding| rustok_cart::CartShippingRuntime::new(binding.storefront))
         .or_else(|| {
             host.shared_get::<CommerceShippingOptionReadRuntime>()
                 .map(|runtime| runtime.cart_shipping_runtime())
         })
         .unwrap_or_default()
+        .with_region_tax_policy(
+            host.shared_get::<rustok_cart::CartRegionTaxPolicyRuntime>()
+                .unwrap_or_default(),
+        );
+    match host.shared_get::<Arc<dyn rustok_tax_ports::TaxCalculationPort>>() {
+        Some(tax) => runtime.with_tax_calculation_port(tax),
+        None => runtime,
+    }
 }
 
 pub(crate) fn cart_shipping_runtime_from_graphql_context(
@@ -108,12 +125,13 @@ pub(crate) fn cart_shipping_runtime_from_graphql_context(
         return cart_shipping_runtime_from_host(inputs.host());
     }
     if let Some(runtime) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
-        return runtime
-            .shipping_option_read_runtime()
-            .cart_shipping_runtime();
+        return runtime.cart_shipping_runtime.clone();
     }
     // Explicit legacy embedded schema without mounted runtime inputs.
-    shipping_option_read_runtime_for_current_graphql_scope(db).cart_shipping_runtime()
+    shipping_option_read_runtime_for_current_graphql_scope(db)
+        .cart_shipping_runtime()
+        .with_region_tax_policy(native_cart_region_tax_policy())
+        .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port())
 }
 
 /// Host-selected fulfillment lifecycle projection read port.
@@ -460,6 +478,7 @@ pub(crate) fn product_catalog_command_runtime_for_current_graphql_scope(
 /// explicit owner-owned in-process adapter when that capability is not composed.
 #[derive(Clone)]
 pub struct CommerceGraphqlRuntimeData {
+    cart_shipping_runtime: rustok_cart::CartShippingRuntime,
     cart_storefront_port: Arc<dyn CartStorefrontPort>,
     customer_read_port: Option<Arc<dyn rustok_customer_ports::CustomerReadPort>>,
     payment_provider_registry: PaymentProviderRegistry,
@@ -597,6 +616,7 @@ pub fn attach_schema_data(
         .unwrap_or_else(|| CommerceFulfillmentLifecycleReadRuntime::in_process(inputs.db_clone()));
 
     Ok(CommerceGraphqlRuntimeData {
+        cart_shipping_runtime: cart_shipping_runtime_from_host(inputs.host()),
         cart_storefront_port,
         customer_read_port: inputs.shared_get::<Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
         payment_provider_registry,

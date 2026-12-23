@@ -31,7 +31,7 @@ use crate::{
     ControlPlaneInfrastructure, ModuleArtifactDescriptor, ModuleRuntimeBinding,
     ModuleRuntimeBindingKind, SharedArtifactBindingExecutor, SharedArtifactDeliveryTenantSource,
     artifact::{event_topic_matches, valid_event_topic},
-    data::{configure_tenant_scope, retry_available_at_expression, uuid_from_row},
+    data::{configure_tenant_scope, uuid_from_row},
 };
 
 const MAX_EVENT_TYPE_BYTES: usize = 128;
@@ -712,6 +712,22 @@ impl ModuleWorkHandler for ArtifactEventDeliveryWorkAdapter {
                 "artifact event execution identity does not match its payload".to_string(),
             ));
         }
+        if !crate::delivery_lease::is_live(
+            &self.queue.db,
+            crate::delivery_lease::DeliveryQueue::Event,
+            payload.tenant_id,
+            payload.delivery_id,
+            &self.worker_id,
+            payload.claim_token,
+            payload.attempt,
+        )
+        .await
+        .map_err(|error| ModuleWorkError::Handler(error.to_string()))?
+        {
+            return Err(ModuleWorkError::Handler(
+                "artifact event execution claim is no longer live".to_string(),
+            ));
+        }
         match self
             .executor
             .dispatch_binding(ArtifactBindingDispatch {
@@ -797,7 +813,9 @@ impl SeaOrmArtifactEventDeliveryQueue {
     ) -> Result<ArtifactEventDeliveryReceipt, ArtifactEventDeliveryError> {
         validate_delivery_request(&request)?;
         let source_digest = source_digest(&request.source);
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id)
             .await
             .map_err(storage_error)?;
@@ -918,21 +936,25 @@ impl SeaOrmArtifactEventDeliveryQueue {
         worker_id: &str,
     ) -> Result<Option<ArtifactEventDeliveryWorkItem>, ArtifactEventDeliveryError> {
         validate_worker_id(worker_id)?;
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id)
             .await
             .map_err(storage_error)?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-        expire_claims(
+        crate::delivery_lease::expire_claims(
             &transaction,
             backend,
+            crate::delivery_lease::DeliveryQueue::Event,
             tenant_id,
             self.config.max_attempts,
             self.config.retry_base_seconds,
             self.config.retry_max_seconds,
         )
-        .await?;
+        .await
+        .map_err(storage_error)?;
         let lock = if backend == SupportedBackend::Postgres {
             " FOR UPDATE SKIP LOCKED"
         } else {
@@ -1085,6 +1107,20 @@ impl SeaOrmArtifactEventDeliveryQueue {
                     return Err(error);
                 }
             };
+            if !crate::delivery_lease::record_retry_authority(
+                &transaction,
+                backend,
+                crate::delivery_lease::DeliveryQueue::Event,
+                tenant_id,
+                delivery_id,
+                claim_token,
+                item.binding.idempotency,
+            )
+            .await
+            .map_err(storage_error)?
+            {
+                return Err(ArtifactEventDeliveryError::ClaimLost);
+            }
             transaction.commit().await.map_err(storage_error)?;
             return Ok(Some(item));
         }
@@ -1114,7 +1150,9 @@ impl SeaOrmArtifactEventDeliveryQueue {
         {
             validate_error_code(error_code)?;
         }
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id)
             .await
             .map_err(storage_error)?;
@@ -1213,48 +1251,6 @@ fn delivery_descriptor_error(
             ArtifactEventDeliveryError::Storage(message)
         }
     }
-}
-
-async fn expire_claims<C: ConnectionTrait>(
-    connection: &C,
-    backend: SupportedBackend,
-    tenant_id: Uuid,
-    max_attempts: u32,
-    retry_base_seconds: u32,
-    retry_max_seconds: u32,
-) -> Result<(), ArtifactEventDeliveryError> {
-    connection
-        .execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "UPDATE module_artifact_event_deliveries \
-                 SET status = CASE WHEN attempt >= {} THEN 'dead_letter' ELSE 'pending' END, \
-                     available_at = {}, claimed_by = NULL, claimed_until = NULL, \
-                     last_error_code = 'lease_expired', \
-                     dead_lettered_at = CASE WHEN attempt >= {} THEN {} ELSE NULL END \
-                 WHERE tenant_id = {} AND status = 'running' AND claimed_until <= {}",
-                backend.placeholder(1),
-                retry_available_at_expression(backend, 4, 5),
-                backend.placeholder(2),
-                backend.now_sql(),
-                backend.placeholder(3),
-                backend.lease_now_sql(),
-            ),
-            vec![
-                i32::try_from(max_attempts)
-                    .map_err(|_| ArtifactEventDeliveryError::InvalidConfiguration)?
-                    .into(),
-                i32::try_from(max_attempts)
-                    .map_err(|_| ArtifactEventDeliveryError::InvalidConfiguration)?
-                    .into(),
-                backend.uuid_value(tenant_id),
-                i64::from(retry_base_seconds).into(),
-                i64::from(retry_max_seconds).into(),
-            ],
-        ))
-        .await
-        .map_err(storage_error)?;
-    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -1695,7 +1691,7 @@ mod contract_projection_tests {
     fn postgres_event_lease_and_retry_use_wall_clock() {
         assert!(lease_expression(SupportedBackend::Postgres, 1).contains("clock_timestamp()"));
         assert!(
-            retry_available_at_expression(SupportedBackend::Postgres, 1, 2)
+            crate::data::retry_available_at_expression(SupportedBackend::Postgres, 1, 2)
                 .contains("clock_timestamp()")
         );
     }
@@ -1725,7 +1721,7 @@ mod contract_projection_tests {
                 DbBackend::Postgres,
                 format!(
                     "SELECT {} > clock_timestamp() AS delayed FROM (SELECT 1 AS attempt) candidate",
-                    retry_available_at_expression(SupportedBackend::Postgres, 1, 2)
+                    crate::data::retry_available_at_expression(SupportedBackend::Postgres, 1, 2)
                 ),
                 vec![1_i64.into(), 1_i64.into()],
             ))
@@ -1752,8 +1748,8 @@ mod contract_projection_tests {
         for sql in [
             "CREATE TABLE module_artifact_work_generations (installation_id TEXT, retired INTEGER)",
             "CREATE TABLE module_artifact_security_states (module_slug TEXT, module_version TEXT, payload_digest TEXT, status TEXT)",
-            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
-            "CREATE TABLE module_artifact_schedule_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, schedule_digest TEXT NOT NULL, scheduled_for TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, last_error_code TEXT, completed_at TEXT, cancelled_at TEXT, dead_lettered_at TEXT, UNIQUE (tenant_id, installation_id, binding_id, scheduled_for))",
+            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, lease_retry_allowed BOOLEAN NOT NULL DEFAULT FALSE, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
+            "CREATE TABLE module_artifact_schedule_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, schedule_digest TEXT NOT NULL, scheduled_for TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, lease_retry_allowed BOOLEAN NOT NULL DEFAULT FALSE, last_error_code TEXT, completed_at TEXT, cancelled_at TEXT, dead_lettered_at TEXT, UNIQUE (tenant_id, installation_id, binding_id, scheduled_for))",
             "CREATE TABLE module_artifact_schedule_cursors (tenant_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, schedule_digest TEXT NOT NULL, materialized_through TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (tenant_id, installation_id, binding_id))",
         ] {
             fixture.db.execute_unprepared(sql).await.unwrap();
@@ -1837,6 +1833,7 @@ mod contract_projection_tests {
         async fn exercise(
             adapter: &dyn ModuleWorkSource,
             clone: &dyn ModuleWorkSource,
+            handler: &dyn ModuleWorkHandler,
             worker: &str,
             a: Uuid,
             b: Uuid,
@@ -1854,6 +1851,15 @@ mod contract_projection_tests {
                     .complete(&item, ModuleWorkOutcome::Completed)
                     .await
                     .unwrap();
+                // The test executor panics if a settled slot can be dispatched.
+                assert!(
+                    handler
+                        .execute(item)
+                        .await
+                        .unwrap_err()
+                        .to_string()
+                        .contains("claim is no longer live")
+                );
             }
             let error = adapter
                 .claim(worker)
@@ -1865,6 +1871,7 @@ mod contract_projection_tests {
         exercise(
             &event,
             &event_clone,
+            &event,
             ARTIFACT_EVENT_DELIVERY_WORKER,
             healthy_a,
             healthy_b,
@@ -1874,6 +1881,7 @@ mod contract_projection_tests {
         exercise(
             &schedule,
             &schedule_clone,
+            &schedule,
             ARTIFACT_SCHEDULE_DELIVERY_WORKER,
             healthy_a,
             healthy_b,
@@ -2242,7 +2250,7 @@ mod contract_projection_tests {
         for sql in [
             "CREATE TABLE module_artifact_work_generations (installation_id TEXT, retired INTEGER)",
             "CREATE TABLE module_artifact_security_states (module_slug TEXT, module_version TEXT, payload_digest TEXT, status TEXT)",
-            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
+            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, lease_retry_allowed BOOLEAN NOT NULL DEFAULT FALSE, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
         ] {
             fixture.db.execute_unprepared(sql).await.unwrap();
         }
@@ -2325,8 +2333,8 @@ mod contract_projection_tests {
         for sql in [
             "CREATE TABLE module_artifact_work_generations (installation_id TEXT, retired INTEGER)",
             "CREATE TABLE module_artifact_security_states (module_slug TEXT, module_version TEXT, payload_digest TEXT, status TEXT)",
-            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
-            "CREATE TABLE module_artifact_schedule_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, schedule_digest TEXT NOT NULL, scheduled_for TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, last_error_code TEXT, completed_at TEXT, cancelled_at TEXT, dead_lettered_at TEXT, UNIQUE (tenant_id, installation_id, binding_id, scheduled_for))",
+            "CREATE TABLE module_artifact_event_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, source_event_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, event_type TEXT NOT NULL, schema_version INTEGER NOT NULL, payload JSON NOT NULL, source_digest TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, lease_retry_allowed BOOLEAN NOT NULL DEFAULT FALSE, last_error_code TEXT, completed_at TEXT, dead_lettered_at TEXT, UNIQUE (source_event_id, installation_id, binding_id))",
+            "CREATE TABLE module_artifact_schedule_deliveries (delivery_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, installation_id TEXT NOT NULL, binding_id TEXT NOT NULL, schedule_digest TEXT NOT NULL, scheduled_for TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL, available_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_by TEXT, claimed_until TEXT, claim_token TEXT, lease_retry_allowed BOOLEAN NOT NULL DEFAULT FALSE, last_error_code TEXT, completed_at TEXT, cancelled_at TEXT, dead_lettered_at TEXT, UNIQUE (tenant_id, installation_id, binding_id, scheduled_for))",
         ] {
             fixture.db.execute_unprepared(sql).await.unwrap();
         }

@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 use leptos_router::components::A;
-use leptos_ui_routing::use_route_query_value;
+use leptos_ui_routing::{mounted_href, use_route_query_value};
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_grid_leptos::{GridExportColumn, prelude::*};
 use rustok_ui_core::UiRouteContext;
@@ -225,7 +225,7 @@ fn WorkflowList(workflows: Vec<WorkflowSummary>, layout_key: Option<String>) -> 
         match col_id.as_str() {
             "name" => {
                 let name = item.name.clone();
-                let detail_href = item.detail_href.clone();
+                let detail_href = mounted_href(&item.detail_href);
                 view! {
                     <A href=detail_href>
                         <span class="font-medium text-foreground hover:text-primary hover:underline">
@@ -266,7 +266,7 @@ fn WorkflowList(workflows: Vec<WorkflowSummary>, layout_key: Option<String>) -> 
                 .into_any()
             }
             "actions" => {
-                let detail_href = item.detail_href.clone();
+                let detail_href = mounted_href(&item.detail_href);
                 let label = cell_details_label.clone();
                 view! {
                     <div class="flex items-center justify-end">
@@ -355,7 +355,7 @@ fn Journal(id: String) -> impl IntoView {
     let missing = t(locale.as_deref(), "workflow.missing", "Process not found");
     view! {
      <section class="rounded-xl border p-4 space-y-3">
-      <A href="/modules/workflow">{t(locale.as_deref(),"workflow.openOverview","Open overview")}</A>
+      <A href=mounted_href("/modules/workflow")>{t(locale.as_deref(),"workflow.openOverview","Open overview")}</A>
       <Suspense fallback=||view!{<p>"…"</p>}>
        {move||entry.get().map(|result|{
          let journal=match result{Ok(value)=>value,Err(error)=>return view!{<p role="alert">{error}</p>}.into_any()};

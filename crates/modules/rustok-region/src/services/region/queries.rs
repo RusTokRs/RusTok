@@ -15,7 +15,7 @@ use super::repository::{load_region, load_regions_with_translations, load_tax_po
 
 impl RegionService {
     /// Keep the base row and its batched locale/country projections on one snapshot.
-    async fn begin_projection_read(&self) -> Result<DatabaseTransaction, DbErr> {
+    pub(super) async fn begin_projection_read(&self) -> Result<DatabaseTransaction, DbErr> {
         match self.db.get_database_backend() {
             DbBackend::Postgres => {
                 self.db

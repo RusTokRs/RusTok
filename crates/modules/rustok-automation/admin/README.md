@@ -10,7 +10,7 @@ Create tenant scenarios from scratch or from templates, edit triggers and webhoo
 
 ## Entry points
 
-`AutomationAdmin` at `/modules/automation`. The editor opens with ?workflow_id=<uuid>, a new scenario with ?mode=new and the gallery at /modules/automation/templates.
+`AutomationAdmin` uses the logical route `/modules/automation`. The embedded host mounts it at `/admin/modules/automation`. The editor opens with ?workflow_id=<uuid>, a new scenario with ?mode=new and the gallery at /modules/automation/templates.
 
 ## Interactions
 

@@ -167,7 +167,10 @@ receives 30 seconds. Both paths preserve the execution attempt count, clear leas
 fields, persist stable error metadata, and remove the row from the bounded queue head.
 An already exhausted attempt budget is settled terminally, not deferred again.
 The host loop is default-off behind
-`RUSTOK_NOTIFICATIONS_FANOUT_WORKER_ENABLED`.
+`RUSTOK_NOTIFICATIONS_FANOUT_WORKER_ENABLED`. Explicitly enabling it on a
+worker-capable host requires the selected Notifications owner and a nonempty
+materialized source registry. Missing either prerequisite rejects startup,
+rather than reporting a successfully started worker that does not exist.
 
 A producer may return a sparse page with zero recipients after scanning one
 bounded source page. Such a page must carry a cursor different from the claimed

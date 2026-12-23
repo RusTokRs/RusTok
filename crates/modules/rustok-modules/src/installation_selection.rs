@@ -290,6 +290,24 @@ pub(crate) mod test_support {
     }
 
     impl ProjectionFixture {
+        pub(crate) async fn install_delivery_schema(&self) {
+            use sea_orm_migration::SchemaManager;
+            for statement in [
+                "CREATE TABLE module_artifact_work_generations (installation_id TEXT, retired INTEGER)",
+                "CREATE TABLE module_artifact_security_states (module_slug TEXT, module_version TEXT, payload_digest TEXT, status TEXT)",
+            ] {
+                self.db.execute_unprepared(statement).await.unwrap();
+            }
+            let manager = SchemaManager::new(&self.db);
+            for migration in crate::migrations::migrations() {
+                if ["000018", "000019", "000020", "000092", "000341"]
+                    .contains(&migration.name().split('_').nth(1).unwrap_or_default())
+                {
+                    migration.up(&manager).await.unwrap();
+                }
+            }
+        }
+
         pub(crate) async fn new() -> Self {
             let db = Database::connect("sqlite::memory:").await.unwrap();
             for sql in [

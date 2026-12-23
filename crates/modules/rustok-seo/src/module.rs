@@ -55,6 +55,13 @@ impl RusToKModule for SeoModule {
         &["content"]
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        crate::services::declare_translation_target_factory(extensions)
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::SEO_READ,

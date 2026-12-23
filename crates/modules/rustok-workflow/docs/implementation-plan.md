@@ -131,10 +131,34 @@ with the expected JSON signal and two cancelled executions. The first
 Leptos run exposed a nonreactive confirmation label. The successful repeat
 required the visible confirmation before submitting the mutation.
 
+## Local host verification on 2026-12-23
+
+The full Rust server ran with Automation, the Workflow scheduler and a
+separate PostgreSQL 16 database. Both modules were enabled for the demo
+tenant. The development host used that tenant as the fallback for direct
+browser navigation. Chrome opened a protected journal without a session in
+each client and reached the respective sign-in form. The checks used a local
+superadmin account through those forms.
+
+The first embedded Leptos list click dropped the admin mount and returned
+404. With the links resolved in the host context, both the process name
+and the details action opened the same journal. The overview link cleared
+the selection without leaving the mount.
+
+In Next.js and Leptos CSR, inspect a pending wait, submit `approve` with
+`{"approved":true}`, then confirm cancellation of a separate waiting run.
+Both clients showed the same four final states after a fresh login and a
+page reload. PostgreSQL contained two completed runs with that signal,
+two cancelled runs without a signal and one step record per run.
+
+A manual run persisted a 45-second delay. The server stopped and restarted
+before the deadline. PostgreSQL recorded completion 402 ms after the stored
+deadline. The Next.js journal showed the completed run.
+
 ## Open results
 
-Production data, actual remote side effects, full host startup, deployed
-authentication, routing and SSR hydration were outside this local exercise.
+Production data, remote side effects, deployed authentication policies
+and SSR hydration remain outside this local verification.
 Before release, repeat the cutover against a representative backup and
 verify the deployed worker and admin profiles.
 

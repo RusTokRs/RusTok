@@ -75,6 +75,33 @@ test or performance measurement. The candidate still requires normal PR
 integration and acceptance evidence on its actual final revision. No Product
 edits/scans and no manually dispatched full CI.
 
+### PR #4924 freshness and focused acceptance — 2026-12-23
+
+[PR #4924](https://github.com/RusTokRs/RusTok/pull/4924) opened at
+`bb1e7b1e99476a403c952b65f45c22aaca6f6fd0`. On that head, both required
+repository checks (Migration harness approval and Repository ruleset contract)
+passed, while the Doctor package job was still queued. Concurrent main
+`66d5db0db1c229760cb21d8e8d77ce2c0de2a26e` was merged locally without
+conflict. Its Cargo manifest/lock updates affect other workspace owners;
+the four changed Doctor Rust files and their exact dependency versions
+are unchanged. The merged catalog preserves the concurrent owner pattern:
+831 total (220 native, 10 compiler, 601 owner review), 70 contract-review
+native IDs. No new executable ID.
+
+Twenty-two focused tests on the reconciled, locked Rust 1.100.1 checkout
+passed (nine hygiene, thirteen CLI), including the previously missing
+positive/negative canonical settings-owner and test/vendor exemptions,
+staged-manifest vs working-tree separation, malformed baseline failure,
+generated/vendor hotspots boundaries, and a 24-file Unicode/CRLF patch
+with at least 1,536 suggestions, identical output at one/four workers
+and a successful index-only patch applicability check. Strict diff against
+the refreshed main checked four Rust files, zero new findings, zero AST
+failures, one existing finding omitted; identical JSON at one/four workers.
+No Product edits or manually dispatched full CI. Full package and final
+integrated-revision acceptance remain separate; do not infer them from
+the focused results. Previous unrelated workspace CI failures do not
+constitute Doctor regressions or permission to modify other owners.
+
 ### Plan status and release boundary
 
 | Phase | Current status |

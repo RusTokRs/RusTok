@@ -2356,6 +2356,47 @@ resource identity; descriptor validity is an admission-time invariant
 and is no longer re-proven for every active installation inside the
 activation transaction.
 
+### Bounded schedule materialization and uncertain delivery recovery
+
+Skip advances the watermark only through examined misfire/slot pages. A
+page-limited grace window resumes at the last examined slot rather than
+losing the rest; large old-misfire scans resume at the last examined UTC
+instant. The owner inspects at most 10,000 UTC minutes per time page, even for
+a sparse cron, and advances empty pages. Matching the local cron against
+monotonic UTC instants preserves both repeated-hour occurrences, skips
+nonexistent local times and respects historical second offsets. A backwards
+clock never moves the watermark backwards. RunOnce selects the latest slot
+in a bounded time page (not the latest of an unbounded backlog). Forbid materializes at most one slot from a page with no
+active durable delivery and skips the remainder; with active work it skips
+the entire selected page. The transaction revalidates the selected exact
+admission and schedule digest before even initializing a cursor. An inactive,
+retired, or security-blocked winner is omitted without falling back to a
+lower scope; queue enqueue independently revalidates admission. A materializer
+failure is observable but does not prevent separately gated, previously durable
+slots from being claimed. This does not establish a shared projection/dispatch
+snapshot, distinguish Queue and Allow at claim time across replicas, or prove
+physical execution has stopped.
+
+The migration registration guard pins the three existing dated identities
+sharing ordinal `000001` (artifact installations, native build leases and
+native lease renewals) and rejects all new ordinal collisions. Their full
+migration names are durable applied keys; this change does not rename or
+reapply those migrations.
+
+Migration `000341` captures the exact claimed event/schedule binding's
+idempotency declaration inside its claim transaction. Stop old delivery workers
+before migration. An expired claim whose declaration was None or is unknown
+(including pre-migration claims) becomes dead-letter evidence with
+`lease_expired_execution_uncertain`; it does not auto-retry. Required and
+BestEffort may retry under the existing bounded attempt budget and backoff.
+The token is cleared on expiry; an expired or settled work item fails the
+tenant-scoped live-claim check before dispatch. The live check is not a lock
+over an external effect. An exact lifecycle-hook heartbeat must also remain
+live after either a success or an error; lost ownership or heartbeat
+persistence after the committed state leaves the post-hook outcome pending for
+reconciliation. These changes do not prove guest effects stopped or make
+uncertain execution safe to repeat.
+
 ### Schedule digest upgrade note (R3-41)
 
 Schedule binding digests are computed over the canonical six-field cron

@@ -9,6 +9,22 @@ For product options, start with the [catalog vocabulary](../README.md#attributes
 and follow [Variant axis delivery](#variant-axis-delivery). The dated reviews below
 record separate work with their own scope and evidence.
 
+## Inventory availability reference — 2026-12-23
+
+`rustok-product-ports::ProductVariantInventoryReferenceReadPort` publishes a
+bounded, nonlocking SKU policy observation: exact tenant, parent Product,
+variant identity and current backorder policy. It does not expose SKU text,
+Product tables, merchandising visibility, or a reservation guarantee.
+`ProductCatalogReadRuntime` retains the selected capability; the native owner
+adapter requires a service claim/deadline and proves tenant/parent identity using
+Product's owner-local reference query. External profiles have no implicit local
+fallback. Inventory consumer tests exercise the actual Product adapter's
+claim, foreign tenant/parent refusal and policy refresh, plus selected
+provider failure and stock reads without Product tables. No gRPC transport is
+claimed; transaction-aware Product reference and stock write boundaries remain
+separate work.
+
+
 ## Current state
 
 ### Catalog functional review (2026-12-15)

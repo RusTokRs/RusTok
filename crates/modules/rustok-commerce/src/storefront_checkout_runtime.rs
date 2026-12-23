@@ -37,7 +37,7 @@ pub struct StorefrontCheckoutRuntime {
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
     stored_channel_admission: Option<Arc<dyn StoredChannelAdmissionPort>>,
     event_bus: TransactionalEventBus,
-    shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
+    cart_shipping_runtime: rustok_cart::CartShippingRuntime,
     product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
 }
 
@@ -54,21 +54,35 @@ impl StorefrontCheckoutRuntime {
         host: &rustok_api::HostRuntimeContext,
         event_bus: TransactionalEventBus,
     ) -> Self {
-        Self::with_shipping_option_read_port(
+        Self::with_cart_runtime(
             host.db_clone(),
             event_bus,
-            crate::graphql_runtime::cart_shipping_runtime_from_host(host).reader(),
+            crate::graphql_runtime::cart_shipping_runtime_from_host(host),
         )
     }
 
     pub(crate) fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
-        rustok_cart::CartShippingRuntime::new(self.shipping_option_read_port.clone())
+        self.cart_shipping_runtime.clone()
     }
 
     pub fn with_shipping_option_read_port(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
+    ) -> Self {
+        Self::with_cart_runtime(
+            db,
+            event_bus,
+            rustok_cart::CartShippingRuntime::new(shipping_option_read_port)
+                .with_region_tax_policy(crate::graphql_runtime::native_cart_region_tax_policy())
+                .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port()),
+        )
+    }
+
+    pub fn with_cart_runtime(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        cart: rustok_cart::CartShippingRuntime,
     ) -> Self {
         let product_catalog_read_runtime =
             rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
@@ -89,7 +103,7 @@ impl StorefrontCheckoutRuntime {
             ),
             db,
             event_bus,
-            shipping_option_read_port,
+            cart_shipping_runtime: cart,
             product_catalog_read_runtime,
         }
     }
@@ -323,7 +337,7 @@ impl StorefrontCheckoutRuntime {
     }
 
     fn shipping_option_read_port(&self) -> &dyn ShippingOptionReadPort {
-        self.shipping_option_read_port.as_ref()
+        self.cart_shipping_runtime.reader_ref()
     }
 }
 

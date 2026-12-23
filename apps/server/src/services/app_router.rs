@@ -471,7 +471,7 @@ pub fn build_admin_router() -> AxumRouter {
 pub fn build_storefront_router(runtime: HostRuntimeContext) -> AxumRouter {
     let router = rustok_storefront::router(runtime);
     #[cfg(feature = "richtext-assets")]
-    let router = router.merge(rustok_content::richtext_assets::router());
+    let router = router.merge(rustok_web::richtext_assets::router());
     router
 }
 
@@ -492,10 +492,10 @@ fn mount_admin_only_richtext_assets(
     embed_storefront: bool,
 ) -> AxumRouter {
     // The embedded admin shell references the shared frame path from the site
-    // root. When there is no storefront router to contribute the content-owned
-    // frame routes, mount them here exactly once.
+    // root. When there is no storefront router to contribute the shared
+    // editor frame routes, mount them here exactly once.
     if embed_admin && !embed_storefront {
-        router.merge(rustok_content::richtext_assets::router())
+        router.merge(rustok_web::richtext_assets::router())
     } else {
         router
     }
@@ -1107,7 +1107,29 @@ mod tests {
     #[cfg(feature = "richtext-assets")]
     #[tokio::test]
     async fn admin_only_profile_serves_root_richtext_frame_assets() {
-        use axum::http::header::CACHE_CONTROL;
+        use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+
+        // The CI profile declares expected membership independently of the
+        // compiled feature closure, so a hidden dependency cannot pass.
+        let registry = crate::modules::build_registry();
+        if let Ok(expected) = std::env::var("RUSTOK_EXPECT_CONTENT_OWNER") {
+            assert!(matches!(expected.as_str(), "0" | "1"));
+            assert_eq!(registry.contains("content"), expected == "1");
+        }
+        assert_eq!(registry.contains("content"), cfg!(feature = "mod-content"));
+
+        #[cfg(feature = "embed-admin")]
+        if let Ok(expected) = std::env::var("RUSTOK_EXPECT_SEO_OWNER") {
+            assert!(matches!(expected.as_str(), "0" | "1"));
+            assert_eq!(registry.contains("seo"), expected == "1");
+            assert_eq!(
+                rustok_admin::app::modules::module_navigation_entries()
+                    .iter()
+                    .any(|entry| entry.module_slug == "seo"),
+                expected == "1",
+                "embedded Admin must expose SEO only in its selected composition"
+            );
+        }
 
         let app = mount_admin_only_richtext_assets(AxumRouter::new(), true, false);
         let frame = app
@@ -1128,24 +1150,90 @@ mod tests {
                 .and_then(|value| value.to_str().ok()),
             Some("no-store")
         );
-
-        let adapter = app
-            .oneshot(
-                Request::builder()
-                    .uri("/richtext/frame/leptos-adapter.mjs")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+        let frame_bytes = axum::body::to_bytes(frame.into_body(), 1024 * 1024)
             .await
             .unwrap();
-        assert_eq!(adapter.status(), StatusCode::OK);
-        assert_eq!(
-            adapter
-                .headers()
-                .get(CACHE_CONTROL)
-                .and_then(|value| value.to_str().ok()),
-            Some("public, max-age=0, must-revalidate")
-        );
+        let html = std::str::from_utf8(&frame_bytes).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../packages/richtext/dist/asset-manifest.json"
+        ))
+        .unwrap();
+        for (name, mime, policy) in [
+            (
+                "leptos_adapter",
+                "text/javascript; charset=utf-8",
+                "public, max-age=0, must-revalidate",
+            ),
+            (
+                "script",
+                "text/javascript; charset=utf-8",
+                "public, max-age=31536000, immutable",
+            ),
+            (
+                "style",
+                "text/css; charset=utf-8",
+                "public, max-age=31536000, immutable",
+            ),
+        ] {
+            let path = format!("/richtext/frame/{}", manifest[name].as_str().unwrap());
+            if name != "leptos_adapter" {
+                assert!(
+                    html.contains(&path),
+                    "editor frame must reference the mounted asset"
+                );
+            }
+            let asset = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path.as_str())
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(asset.status(), StatusCode::OK);
+            assert_eq!(
+                asset
+                    .headers()
+                    .get(CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok()),
+                Some(mime)
+            );
+            assert_eq!(
+                asset
+                    .headers()
+                    .get(CACHE_CONTROL)
+                    .and_then(|value| value.to_str().ok()),
+                Some(policy)
+            );
+            let etag = asset.headers().get(ETAG).unwrap().clone();
+            assert!(
+                !axum::body::to_bytes(asset.into_body(), 16 * 1024 * 1024)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            let unchanged = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path.as_str())
+                        .header(IF_NONE_MATCH, etag)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
+            assert_eq!(
+                unchanged
+                    .headers()
+                    .get(CACHE_CONTROL)
+                    .and_then(|value| value.to_str().ok()),
+                Some(policy)
+            );
+        }
     }
 
     #[tokio::test]

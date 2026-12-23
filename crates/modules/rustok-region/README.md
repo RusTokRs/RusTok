@@ -28,8 +28,8 @@ See [CRATE_API.md](CRATE_API.md) for the verified public crate API specification
 - `rustok-tax` reads the typed region tax policy snapshot, including
   `tax_provider_id`, through commerce/cart runtime;
 - `rustok-pricing` validates quote region ownership and currency through `RegionReadPort`; it does not own region lifecycle or compute region taxes;
-- native Cart reads `RegionTaxPolicy` through `RegionService::read_tax_policy_in_tx`
-  in its current write transaction. Region owns the private mappings and reads
+- native Cart consumes `rustok-region-ports` through the selected transaction adapter
+  `read_region_tax_policy_projection_in_tx` in its current write transaction. Region owns the private mappings and reads
   the base policy and country rules in one statement;
 - platform tenant locale tables remain platform-owned and are only read by the umbrella policy layer.
 

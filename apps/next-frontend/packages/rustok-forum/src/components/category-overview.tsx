@@ -72,37 +72,41 @@ export function CategoryOverview({
   return (
     <div className={`space-y-6 ${className}`}>
       {/* Top Controls & Search Bar */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-border bg-card p-4 shadow-sm">
+      <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between rounded-2xl border border-border bg-card p-4 shadow-sm">
         <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-muted-foreground">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 font-semibold text-primary">
             <span className="h-2 w-2 rounded-full bg-primary" />
-            {hierarchy.length} Root Categories
+            {forum('categoryRootCount', { count: hierarchy.length })}
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-muted-foreground">
+            {forum('categoryTotalCount', { count: total })}
           </span>
           {totalSubcategories > 0 && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-muted-foreground">
-              {totalSubcategories} Subcategories
+              {forum('categorySubcategoryCount', { count: totalSubcategories })}
             </span>
           )}
           <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-muted-foreground" title={forum('categoryTotalsHint')}>
-            {aggregateTopics} {forum('totalTopics')}
+            {forum('categoryTopicCount', { count: aggregateTopics })}
           </span>
           <span className="text-xs text-muted-foreground">{forum('categoryTotalsHint')}</span>
         </div>
 
         {/* Realtime Search Input */}
-        <div className="relative min-w-64 max-w-sm">
+        <div className="relative w-full min-w-0 max-w-sm sm:flex-1 sm:basis-48 flex items-center gap-2">
           <input
             type="search"
             placeholder={forum('filterPlaceholder')}
+            aria-label={forum('filterPlaceholder')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
+            className="min-w-0 flex-1 rounded-xl border border-border bg-background px-3.5 py-2 text-sm outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground hover:text-foreground"
+              className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
             >
               {forum('clear')}
             </button>
@@ -131,7 +135,7 @@ export function CategoryOverview({
             return (
               <div
                 key={category.id}
-                className="group relative flex flex-col justify-between overflow-hidden rounded-[1.75rem] border border-border bg-card p-6 shadow-sm transition hover:border-primary/40 hover:shadow-md"
+                className="group relative flex min-w-0 flex-col justify-between overflow-hidden rounded-[1.75rem] border border-border bg-card p-4 shadow-sm transition hover:border-primary/40 hover:shadow-md sm:p-6"
               >
                 {/* Left Accent Bar */}
                 <span
@@ -141,20 +145,20 @@ export function CategoryOverview({
                 <div className="pl-3">
                   <ForumCategoryCover url={category.coverUrl} />
                   {/* Category Header */}
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex items-start gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 grow basis-40 items-start gap-3">
                       <ForumCategoryImage url={category.imageUrl}
                         className={`h-11 w-11 rounded-2xl text-lg font-bold shadow-sm ${colorToBgClass(accentColor)}/15 ${colorToTextClass(accentColor)}`}
                         fallback={category.icon || category.name.slice(0, 2).toUpperCase()} />
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <Link
                           href={forumCategoryLink(category, indexHref, tagId, search, tab)}
-                          className="text-left text-lg font-semibold text-card-foreground transition hover:text-primary"
+                          className="text-start text-lg font-semibold text-card-foreground transition hover:text-primary [overflow-wrap:anywhere]"
                         >
                           {category.name}
                         </Link>
                         <div className="mt-0.5 flex items-center gap-2">
-                          <span className="font-mono text-xs text-muted-foreground">
+                          <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
                             /{category.slug}
                           </span>
                         </div>
@@ -164,14 +168,14 @@ export function CategoryOverview({
                     {/* Quick Browse Button */}
                     <Link
                       href={forumCategoryLink(category, indexHref, tagId, search, tab)}
-                      className="shrink-0 rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted"
+                      className="ms-auto max-w-full rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted [overflow-wrap:anywhere]"
                     >
                       {forum('browse')} →
                     </Link>
                   </div>
 
                   {/* Description */}
-                  <p className="mt-3 text-sm leading-6 text-muted-foreground line-clamp-2">
+                  <p className="mt-3 text-sm leading-6 text-muted-foreground line-clamp-2 [overflow-wrap:anywhere]">
                     {category.description || forum('noSectionDescription')}
                   </p>
 
@@ -188,12 +192,12 @@ export function CategoryOverview({
                             <Link
                               key={sub.id}
                               href={forumCategoryLink(sub, indexHref, tagId, search, tab)}
-                              className="group/sub inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
+                              className="group/sub inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
                             >
                               <ForumCategoryImage url={sub.imageUrl} fallback={sub.icon || sub.name.slice(0, 1).toUpperCase()}
                                 className={`h-5 w-5 rounded-full text-[10px] text-primary-foreground ${colorToBgClass(subColor)}`} />
-                              <span>{sub.displayName}</span>
-                              <span className="text-[10px] text-muted-foreground" title={forum('categoryTopicsTotal')} aria-label={`${sub.topicCount} ${forum('categoryTopicsTotal')}`}>
+                              <span className="min-w-0 [overflow-wrap:anywhere]">{sub.displayName}</span>
+                              <span className="shrink-0 text-[10px] text-muted-foreground" title={forum('categoryTopicsTotal')} aria-label={`${sub.topicCount} ${forum('categoryTopicsTotal')}`}>
                                 {sub.topicCount}
                               </span>
                             </Link>
@@ -205,17 +209,17 @@ export function CategoryOverview({
                 </div>
 
                 {/* Footer Metrics */}
-                <div className="mt-6 flex items-center justify-between border-t border-border/40 pl-3 pt-4 text-xs font-medium text-muted-foreground">
-                  <div className="flex items-center gap-4">
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pl-3 pt-4 text-xs font-medium text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <span className="flex items-center gap-1">
-                      <span className="font-semibold text-foreground">{totalTopicCount}</span> <span title={forum('categoryTopicsTotal')}>{forum('categoryTopicsLabel')}</span>
+                      <span className="font-semibold text-foreground" title={forum('categoryTopicsTotal')}>{forum('categoryTopicCount', { count: totalTopicCount })}</span>
                     </span>
                     <span className="flex items-center gap-1">
-                      <span className="font-semibold text-foreground">{totalReplyCount}</span> <span title={forum('categoryRepliesTotal')}>{forum('repliesCount')}</span>
+                      <span className="font-semibold text-foreground" title={forum('categoryRepliesTotal')}>{forum('categoryReplyCount', { count: totalReplyCount })}</span>
                     </span>
                   </div>
                   <span className="text-[11px] text-muted-foreground">
-                    lang: {category.effectiveLocale}
+                    {forum('categoryLanguage')}: <bdi>{category.effectiveLocale}</bdi>
                   </span>
                 </div>
               </div>

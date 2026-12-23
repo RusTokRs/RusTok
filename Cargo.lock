@@ -12732,7 +12732,6 @@ dependencies = [
  "rustok-region-admin",
  "rustok-search",
  "rustok-search-admin",
- "rustok-seo",
  "rustok-seo-admin",
  "rustok-storage",
  "rustok-tasks-admin",
@@ -13709,7 +13708,9 @@ dependencies = [
  "rustok-fulfillment",
  "rustok-fulfillment-ports",
  "rustok-region",
+ "rustok-region-ports",
  "rustok-tax",
+ "rustok-tax-ports",
  "rustok-tenant",
  "rustok-test-utils",
  "sea-orm",
@@ -13754,7 +13755,7 @@ dependencies = [
  "rustok-pricing",
  "rustok-pricing-storefront",
  "rustok-product",
- "rustok-region",
+ "rustok-region-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-leptos",
@@ -14028,6 +14029,8 @@ dependencies = [
  "rustok-product-ports",
  "rustok-product-relations",
  "rustok-region",
+ "rustok-tax",
+ "rustok-tax-ports",
  "rustok-taxonomy",
  "rustok-telemetry",
  "rustok-tenant",
@@ -14129,7 +14132,6 @@ version = "0.1.0"
 dependencies = [
  "async-graphql",
  "async-trait",
- "axum",
  "chrono",
  "proptest",
  "rustok-api",
@@ -15343,6 +15345,7 @@ dependencies = [
  "rustok-inventory-ports",
  "rustok-outbox-storage",
  "rustok-product",
+ "rustok-product-ports",
  "rustok-translation-targets",
  "sea-orm",
  "sea-orm-migration",
@@ -17241,6 +17244,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-outbox-storage",
+ "rustok-region-ports",
  "rustok-test-utils",
  "rustok-translation-targets",
  "sea-orm",
@@ -17270,6 +17274,20 @@ dependencies = [
  "rustok-ui-i18n",
  "serde",
  "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-region-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rust_decimal",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "utoipa",
  "uuid",
 ]
 
@@ -17789,6 +17807,7 @@ dependencies = [
  "rustok-storefront",
  "rustok-tasks",
  "rustok-tax",
+ "rustok-tax-ports",
  "rustok-taxonomy",
  "rustok-telemetry",
  "rustok-tenant",
@@ -18066,12 +18085,25 @@ dependencies = [
  "rust_decimal",
  "rustok-api",
  "rustok-core",
+ "rustok-tax-ports",
  "sea-orm-migration",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-tax-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rust_decimal",
+ "rustok-api",
+ "serde",
+ "serde_json",
  "uuid",
 ]
 

@@ -2,9 +2,11 @@
 
 ## Current state
 
-`rustok-tax` owns tax calculation policy and the neutral `TaxCalculationPort`.
-Cart and order receive typed `provider_id` tax snapshots; cart calls
-`TaxCalculationPort` rather than implementing region tax logic locally. The default
+`rustok-tax` owns tax calculation policy; the neutral `TaxCalculationPort`,
+request/response DTOs and request/result invariants live in the portable `rustok-tax-ports`
+package without database or owner-runtime dependencies. Cart and order retain
+typed `provider_id` tax snapshots; Cart receives a host-selected port and checks
+the same result invariants before persisting its retained snapshot. The default
 `region_default` provider preserves current region-based behavior.
 
 This module has no module-owned UI. `calculate_tax` is a read-like port with a
@@ -47,6 +49,28 @@ envelopes, provider behavior, and validation order remain unchanged.
   `scripts/verify/verify-tax-calculation-local-context.mjs` lock bounded owner policy,
   owner mapper, and post-delegation context retention without promoting runtime
   evidence.
+
+## Public contract extraction (2026-12-23)
+
+The Tax owner retains compatibility exports and the canonical in-process adapter.
+The new public package is storage-free and strict FBA-layout compatible. Native
+server composition selects the provider only if Tax is installed, while explicit
+embedded Commerce compatibility binds the same owner factory. Cart's normal
+graph has no Tax/Region/Fulfillment runtime imports; an unavailable Tax provider
+refuses regional Cart writes without manufacturing a tax-free total. Cart bounds
+provider wait and reuses the portable result validation (including target and
+currency scope, exemption, summed total and Decimal bounds); the retained tax
+lines use canonical monetary currency precision. The full Cart write transaction
+rolls back on invalid requests, replies and timeouts. The owner and Cart use
+the same portable request admission before any selected provider is invoked.
+Remote transport and adoption remain separate rollout gates.
+
+Verification: 17 Tax owner tests, 114 Cart tests and both server-selected provider
+tests passed. Strict FBA layout and the all-targets Clippy checks for Tax, Tax
+ports and Cart passed. The Tax ports normal/build tree excludes the Tax owner
+runtime and database packages. The Cart normal/build tree contains no other
+registered owner runtime; source guards confirm explicit provider choice and
+request/result adoption. The existing remote adapter profile remains untested.
 
 ## Open results
 

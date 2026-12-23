@@ -164,9 +164,13 @@ impl CommerceHttpRuntime {
         let marketplace_financial_runtime =
             crate::MarketplaceFinancialRuntime::in_process(db.clone());
 
+        let cart_shipping_runtime = shipping_option_read_runtime
+            .cart_shipping_runtime()
+            .with_region_tax_policy(crate::graphql_runtime::native_cart_region_tax_policy())
+            .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port());
         Self {
-            cart_storefront_port: shipping_option_read_runtime.cart_shipping_runtime().storefront_port(db.clone()),
-            cart_shipping_runtime: shipping_option_read_runtime.cart_shipping_runtime(),
+            cart_storefront_port: cart_shipping_runtime.storefront_port(db.clone()),
+            cart_shipping_runtime,
             customer_read_port: Some(rustok_customer::in_process_customer_read_port(db.clone())),
             region_read_port: Some(rustok_region::in_process_region_read_port(db.clone())),
             checkout_inventory: Some(rustok_inventory::InventoryCheckoutRuntime::in_process(

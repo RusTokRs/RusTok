@@ -4,6 +4,7 @@
 
 pub mod attached_values;
 pub mod dto;
+pub mod inventory_reference;
 pub mod locale_replay;
 pub mod ports;
 pub mod storefront_filters;
@@ -16,6 +17,7 @@ pub mod grpc;
 
 pub use attached_values::{ProductAttachedValuesReadPort, ProductAttachedValuesWritePort};
 pub use dto::*;
+pub use inventory_reference::*;
 pub use locale_replay::*;
 pub use ports::*;
 pub use storefront_filters::*;

@@ -36,7 +36,7 @@ export function verifyTaxFba({ root = defaultRoot } = {}) {
   const contextSource = read(root, 'crates/modules/rustok-tax/src/ports/in_process.rs');
   const portSource = read(root, 'crates/modules/rustok-tax/src/ports/calculation.rs');
   const servicesSource = read(root, 'crates/modules/rustok-tax/src/services/calculation.rs');
-  const dtoSource = read(root, 'crates/modules/rustok-tax/src/dto/calculation.rs');
+  const dtoSource = read(root, 'crates/modules/rustok-tax/ports/src/lib.rs');
 
   if (registry.schema_version !== 1) fail('tax registry schema_version must be 1');
   if (registry.module !== 'tax') fail('tax registry module drift');
@@ -72,7 +72,9 @@ export function verifyTaxFba({ root = defaultRoot } = {}) {
   if (!contextSource.includes('self.inner.calculate_tax(context, request).await')) {
     fail('tax canonical wrapper must delegate through the owner port');
   }
-  if (!portSource.includes('trait TaxCalculationPort')) fail('tax port source lacks trait');
+  if (!dtoSource.includes('trait TaxCalculationPort')) fail('portable tax port source lacks trait');
+  if (!dtoSource.includes('pub fn validate_calculation_request(') || !portSource.includes('rustok_tax_ports::validate_calculation_request(')) fail('shared tax request invariant drift');
+  if (!dtoSource.includes('pub fn validate_calculation_result(') || !portSource.includes('rustok_tax_ports::validate_calculation_result(')) fail('shared tax result invariant drift');
   if (!portSource.includes('impl TaxCalculationPort for crate::TaxService')) fail('tax port source lacks in-process TaxService impl');
   if (!portSource.includes('require_tax_calculation_policy(&context, owner_operation)?;')) {
     fail('tax calculate_tax must enforce shared read/deadline semantics');

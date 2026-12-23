@@ -4,7 +4,7 @@ use chrono::Utc;
 use rust_decimal::Decimal;
 use rustok_core::{generate_id, money};
 use rustok_fulfillment_ports::ShippingOptionReadPort;
-use rustok_tax::{TaxCalculationPort, in_process_tax_calculation_port};
+use rustok_tax_ports::TaxCalculationPort;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set,
     TransactionTrait,
@@ -33,16 +33,23 @@ pub struct CartMarketplaceSnapshotService {
     db: DatabaseConnection,
     tax_calculation_port: Arc<dyn TaxCalculationPort>,
     shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
+    region_tax_policy: crate::CartRegionTaxPolicyRuntime,
 }
 
 impl CartMarketplaceSnapshotService {
-    /// Creates an unbound service, without an implicit Fulfillment owner.
+    /// Creates an unbound service, without implicit Fulfillment, Region or Tax owners.
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
             shipping_option_read_port: crate::CartShippingRuntime::default().reader(),
+            region_tax_policy: crate::CartRegionTaxPolicyRuntime::default(),
             db,
-            tax_calculation_port: in_process_tax_calculation_port(),
+            tax_calculation_port: crate::CartShippingRuntime::default().tax_calculation_port(),
         }
+    }
+
+    pub fn with_region_tax_policy(mut self, region: crate::CartRegionTaxPolicyRuntime) -> Self {
+        self.region_tax_policy = region;
+        self
     }
 
     pub fn with_shipping_option_read_port(
@@ -160,6 +167,7 @@ impl CartMarketplaceSnapshotService {
             &transaction,
             self.tax_calculation_port.as_ref(),
             self.shipping_option_read_port.as_ref(),
+            &self.region_tax_policy,
             cart,
         )
         .await?;
