@@ -2,6 +2,8 @@ forum-badge = forum
 forum-categories-label = Categories
 forum-categories-noDescription = No description yet.
 forum-categories-title = Community map
+forum-categories-allTopics = All topics
+forum-categories-allTopicsHint = View discussions across all categories
 forum-categories-total =
     { $count ->
         [one] { $count } section published from the forum module.

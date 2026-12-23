@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { ForumCategoryImage } from './category-media';
-import { forumCategoryLink } from './category-route';
+import { forumCategoryLink, forumFeedHref } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
 import type { ForumCategoryListItem } from '../api/forum';
 import { useTranslations } from '@rustok/next-fluent';
@@ -76,20 +76,20 @@ export function CategoryRail({
       <div className="space-y-2">
         {/* All Categories Option */}
         <Link
-          href={indexHref}
+          href={forumFeedHref(indexHref, tagId, search, tab)}
           aria-current={!selectedCategoryId ? 'page' : undefined}
-          className={`relative block w-full text-left overflow-hidden rounded-[1.35rem] border p-4 transition ${
+          className={`relative block w-full text-start overflow-hidden rounded-[1.35rem] border p-4 transition ${
             !selectedCategoryId
               ? 'border-primary/50 bg-primary/5 shadow-xs'
               : 'border-border bg-background/50 hover:border-border/80 hover:bg-muted/50'
           }`}
         >
           <span
-            className={`absolute inset-y-0 left-0 w-1.5 ${
+            className={`absolute inset-y-0 start-0 w-1.5 ${
               !selectedCategoryId ? 'bg-primary' : 'bg-transparent'
             }`}
           />
-          <div className="pl-3">
+          <div className="ps-3">
             <h4 className="text-sm font-semibold text-foreground">{forum('allTopics')}</h4>
             <p className="mt-1 text-xs text-muted-foreground">{forum('allTopicsHint')}</p>
           </div>
@@ -104,8 +104,8 @@ export function CategoryRail({
               key={category.id}
               href={forumCategoryLink(category, indexHref, tagId, search, tab)}
               aria-current={isSelected ? 'page' : undefined}
-              className={`relative block w-full text-left overflow-hidden rounded-[1.35rem] border p-4 transition ${
-                isSubcategory ? 'ml-3 w-[calc(100%-0.75rem)] border-dashed' : ''
+              className={`relative block w-full text-start overflow-hidden rounded-[1.35rem] border p-4 transition ${
+                isSubcategory ? 'ms-3 w-[calc(100%-0.75rem)] border-dashed' : ''
               } ${
                 isSelected
                   ? 'border-primary/50 bg-primary/5 shadow-xs'
@@ -113,9 +113,9 @@ export function CategoryRail({
               }`}
             >
               <span
-                className={`absolute inset-y-0 left-0 w-1.5 ${colorToBgClass(category.color)}`}
+                className={`absolute inset-y-0 start-0 w-1.5 ${colorToBgClass(category.color)}`}
               />
-              <div className="pl-3">
+              <div className="ps-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <h4 className="text-sm font-semibold text-foreground flex items-center gap-1.5">

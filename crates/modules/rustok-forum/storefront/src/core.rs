@@ -726,6 +726,11 @@ mod tests {
             forum_storefront_feed_href(path, None, None, Some("latest")),
             path
         );
+        let index = "/ru/modules/forum";
+        assert_eq!(
+            forum_storefront_feed_href(index, Some(tag), Some(" R&D "), Some("unread")),
+            format!("{index}?tag={tag}&search=R%26D&tab=unread")
+        );
     }
 
     #[test]
