@@ -180,6 +180,9 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     // immutable host composition. Publish it after extension composition so
     // no extension can substitute a competing availability authority.
     let host = host.with_shared_value(policy_reader);
+    #[cfg(feature = "mod-product")]
+    let host = rustok_product::category_image_admin::attach_product_category_image_admin_port(host);
+
     #[cfg(feature = "mod-blog")]
     let host = if !registry.contains("blog")
         || host

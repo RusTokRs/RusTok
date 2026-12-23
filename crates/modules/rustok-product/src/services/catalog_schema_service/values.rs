@@ -194,7 +194,7 @@ struct AttributeTranslationValidationRow {
 
 pub(crate) async fn validate_localized_attribute_translation_in<C>(
     conn: &C,
-    taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+    taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
     tenant_id: Uuid,
     primary_category_id: Option<Uuid>,
     attribute_id: Uuid,
@@ -448,7 +448,7 @@ impl ProductCatalogSchemaService {
 
     pub(super) async fn load_product_attribute_values_in<C>(
         conn: &C,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
         tenant_id: Uuid,
         product_id: Uuid,
         locale: &str,
@@ -546,7 +546,7 @@ impl ProductCatalogSchemaService {
 
     pub(crate) async fn validate_product_publish_requirements_in<C>(
         conn: &C,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
         tenant_id: Uuid,
         product_id: Uuid,
     ) -> CommerceResult<()>
@@ -743,7 +743,7 @@ impl ProductCatalogSchemaService {
     /// them inside the same transaction that inserts the product.
     pub(crate) async fn validate_new_product_publish_requirements_in<C>(
         db: &C,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
         tenant_id: Uuid,
         primary_category_id: Option<Uuid>,
     ) -> CommerceResult<()>

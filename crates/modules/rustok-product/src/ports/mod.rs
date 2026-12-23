@@ -22,10 +22,10 @@ pub use pricing::{
     NativeProductVariantPricingReferencePort, PricingConnection, ProductPricingPort,
 };
 pub use taxonomy::{
-    AsTaxonomyConnection, NoopProductTaxonomyPort, ProductTaxonomyCategoryCopy,
-    ProductTaxonomyCategoryCopySnapshot, ProductTaxonomyCategorySnapshot,
-    ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort, ProductTaxonomyPortFactory,
-    SharedProductTaxonomyPort, TaxonomyConnection,
+    AsTaxonomyConnection, NativeProductTaxonomyPort, NoopProductTaxonomyPort,
+    ProductTaxonomyCategoryCopy, ProductTaxonomyCategoryCopySnapshot,
+    ProductTaxonomyCategorySnapshot, ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort,
+    ProductTaxonomyPortFactory, SharedProductTaxonomyPort, TaxonomyConnection,
 };
 pub use types::{
     AdminCatalogFacetsRequest, AdminProductsRequest, FilteredPublishedProductsRequest,

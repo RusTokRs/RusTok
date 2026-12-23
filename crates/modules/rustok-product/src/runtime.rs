@@ -160,7 +160,7 @@ impl ProductCatalogReadRuntime {
         event_bus: TransactionalEventBus,
         pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
         inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
-        taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
+        taxonomy_port: Option<Arc<crate::ports::NativeProductTaxonomyPort>>,
     ) -> Self {
         Self::in_process_with_flex_schema(
             db,
@@ -177,7 +177,7 @@ impl ProductCatalogReadRuntime {
         event_bus: TransactionalEventBus,
         pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
         inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
-        taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
+        taxonomy_port: Option<Arc<crate::ports::NativeProductTaxonomyPort>>,
         flex_schema: Option<Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>,
     ) -> Self {
         let search_projection_ready =
@@ -597,7 +597,7 @@ impl ProductCatalogCommandRuntime {
         event_bus: TransactionalEventBus,
         pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
         inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
-        taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
+        taxonomy_port: Option<Arc<crate::ports::NativeProductTaxonomyPort>>,
     ) -> Self {
         let mut catalog = CatalogService::new(db.clone(), event_bus.clone());
         catalog.pricing_port = pricing_port;
@@ -667,7 +667,7 @@ impl ProductCatalogCommandRuntime {
 
     pub fn with_taxonomy_port(
         mut self,
-        port: Arc<dyn crate::ports::ProductTaxonomyPort>,
+        port: Arc<crate::ports::NativeProductTaxonomyPort>,
     ) -> Result<Self, PortError> {
         let catalog = self
             .embedded_catalog
@@ -709,6 +709,15 @@ impl ProductCatalogCommandRuntime {
 
     pub fn schema_write_port(&self) -> Option<Arc<dyn ProductCatalogSchemaWritePort>> {
         self.schema_write_port.clone()
+    }
+
+    /// The selected co-located Taxonomy participant, without a default/no-op
+    /// substitution. Category image admission uses the same owner as the
+    /// native Product command runtime.
+    pub(crate) fn selected_native_taxonomy_port(
+        &self,
+    ) -> Option<crate::ports::SharedProductTaxonomyPort> {
+        self.embedded_catalog.as_ref()?.taxonomy_port.clone()
     }
 
     /// Present only when the host selects this runtime's actual embedded Product owner.
@@ -917,7 +926,7 @@ impl ProductCatalogCommandRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ports::{NoopProductTaxonomyPort, ProductTaxonomyPort};
+    use crate::ports::{NativeProductTaxonomyPort, NoopProductTaxonomyPort};
     use rustok_test_utils::mock_transactional_event_bus;
     use sea_orm::Database;
 
@@ -964,7 +973,7 @@ mod tests {
         let database = Database::connect("sqlite::memory:")
             .await
             .expect("database should connect");
-        let taxonomy: Arc<dyn ProductTaxonomyPort> = Arc::new(NoopProductTaxonomyPort);
+        let taxonomy: Arc<NativeProductTaxonomyPort> = Arc::new(NoopProductTaxonomyPort);
 
         let runtime =
             ProductCatalogCommandRuntime::in_process(database, mock_transactional_event_bus())

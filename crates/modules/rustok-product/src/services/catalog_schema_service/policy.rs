@@ -205,7 +205,7 @@ fn validate_axis_attribute(value_type: &str, scope: &str) -> CommerceResult<()> 
 impl ProductCatalogSchemaService {
     pub(super) async fn schema_policy_snapshot_in(
         txn: &DatabaseTransaction,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
         tenant_id: Uuid,
     ) -> CommerceResult<SchemaPolicySnapshot> {
         Ok(SchemaPolicySnapshot {
@@ -223,7 +223,7 @@ impl ProductCatalogSchemaService {
     /// exclusive schema fence and the same transaction that wrote the new binding.
     pub(super) async fn validate_schema_policy_change_in(
         txn: &DatabaseTransaction,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
         tenant_id: Uuid,
         previous: SchemaPolicySnapshot,
     ) -> CommerceResult<()> {
@@ -246,7 +246,7 @@ impl ProductCatalogSchemaService {
 
     async fn publish_requirement_snapshot_in(
         txn: &DatabaseTransaction,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
         tenant_id: Uuid,
     ) -> CommerceResult<PublishRequirementSnapshot> {
         let categories = Self::load_category_schema_map(txn, taxonomy_port, tenant_id).await?;
@@ -389,7 +389,7 @@ impl ProductCatalogSchemaService {
 
     pub(super) async fn axis_policy_snapshot_in(
         txn: &DatabaseTransaction,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
         tenant_id: Uuid,
     ) -> CommerceResult<AxisPolicySnapshot> {
         Self::axis_policy_snapshot_with_visibility_in(txn, taxonomy_port, tenant_id, false).await
@@ -399,7 +399,7 @@ impl ProductCatalogSchemaService {
     /// The caller owns the Product read snapshot and selected Taxonomy capability.
     pub(crate) async fn catalog_axis_category_admission_in(
         txn: &DatabaseTransaction,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
         tenant_id: Uuid,
     ) -> CommerceResult<CatalogAxisCategoryAdmission> {
         let limit = rustok_taxonomy_ports::MAX_PRODUCT_CATEGORY_PARENT_IDS;
@@ -434,7 +434,7 @@ impl ProductCatalogSchemaService {
 
     async fn axis_policy_snapshot_with_visibility_in(
         txn: &DatabaseTransaction,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
         tenant_id: Uuid,
         filterable_only: bool,
     ) -> CommerceResult<AxisPolicySnapshot> {

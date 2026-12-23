@@ -4,10 +4,11 @@ use async_graphql::{Context, Error, ErrorExtensions, Result, SimpleObject};
 use rustok_api::{
     Permission, PortError, PortErrorKind, TenantContext, graphql::GraphqlRuntimeInputs,
 };
-use rustok_product::category_image_admin::{
-    CategoryImageSnapshot, CategoryImageWrite, category_image_unavailable,
-    parse_category_image_revision, read_category_image, write_category_image,
+use rustok_product_ports::{
+    CategoryImageAdminContext, CategoryImageSnapshot, CategoryImageWrite,
+    ProductCategoryImageAdminPort, category_image_unavailable, parse_category_image_revision,
 };
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(SimpleObject)]
@@ -42,7 +43,8 @@ pub(super) async fn read(
     let runtime = ctx
         .data_opt::<GraphqlRuntimeInputs>()
         .ok_or_else(|| image_error(category_image_unavailable()))?;
-    read_category_image(runtime.host(), tenant, &auth, locale, category_id)
+    selected_port(runtime.host())?
+        .read_category_image(trusted_context(tenant, &auth, locale), category_id)
         .await
         .map(Into::into)
         .map_err(image_error)
@@ -76,20 +78,43 @@ pub(super) async fn write(
     };
     let expected_revision =
         parse_category_image_revision(expected_revision).map_err(image_error)?;
-    write_category_image(
-        runtime.host(),
-        tenant,
-        &auth,
-        locale,
-        category_id,
-        CategoryImageWrite {
-            expected_revision,
-            image_media_id,
-        },
-    )
-    .await
-    .map(Into::into)
-    .map_err(image_error)
+    selected_port(runtime.host())?
+        .write_category_image(
+            trusted_context(tenant, &auth, locale),
+            category_id,
+            CategoryImageWrite {
+                expected_revision,
+                image_media_id,
+            },
+        )
+        .await
+        .map(Into::into)
+        .map_err(image_error)
+}
+
+fn selected_port(
+    host: &rustok_api::HostRuntimeContext,
+) -> Result<Arc<dyn ProductCategoryImageAdminPort>> {
+    host.shared_get::<Option<Arc<dyn ProductCategoryImageAdminPort>>>()
+        .flatten()
+        .ok_or_else(|| image_error(category_image_unavailable()))
+}
+
+fn trusted_context(
+    tenant: &TenantContext,
+    auth: &rustok_api::AuthContext,
+    locale: &str,
+) -> CategoryImageAdminContext {
+    CategoryImageAdminContext {
+        tenant_id: tenant.id,
+        authenticated_tenant_id: auth.tenant_id,
+        actor_id: auth.user_id,
+        grant_type: auth.grant_type.clone(),
+        client_id: auth.client_id,
+        session_id: auth.session_id,
+        permissions: auth.permissions.clone(),
+        locale: locale.to_owned(),
+    }
 }
 
 fn image_error(error: PortError) -> Error {

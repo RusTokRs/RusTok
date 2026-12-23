@@ -1,10 +1,11 @@
 use super::*;
-use crate::ports::{AsTaxonomyConnection, ProductTaxonomyCategorySnapshot, ProductTaxonomyPort};
+use crate::ports::NativeProductTaxonomyPort;
+use crate::ports::{AsTaxonomyConnection, ProductTaxonomyCategorySnapshot};
 
 /// Select the hierarchy read without giving a remote adapter transactional write authority.
 #[derive(Clone, Copy)]
 pub(crate) enum ProductFormHierarchy<'a> {
-    Embedded(&'a dyn ProductTaxonomyPort),
+    Embedded(&'a NativeProductTaxonomyPort),
     Published {
         port: &'a dyn rustok_taxonomy_ports::ProductCategoryParentsReadPort,
         context: Option<&'a rustok_api::PortContext>,
@@ -179,7 +180,7 @@ fn resolve_checked_category_form(
 impl ProductCatalogSchemaService {
     pub(crate) async fn search_category_forms_in<'tx>(
         txn: &'tx DatabaseTransaction,
-        taxonomy_port: &dyn ProductTaxonomyPort,
+        taxonomy_port: &NativeProductTaxonomyPort,
         tenant_id: Uuid,
     ) -> CommerceResult<SearchCategoryForms<'tx>> {
         Ok(SearchCategoryForms {
@@ -212,7 +213,7 @@ impl ProductCatalogSchemaService {
     /// visibility overrides (and the same display order) the admin form uses.
     pub(crate) async fn load_effective_form_for_product_in<C>(
         db: &C,
-        taxonomy_port: &dyn ProductTaxonomyPort,
+        taxonomy_port: &NativeProductTaxonomyPort,
         tenant_id: Uuid,
         product_id: Uuid,
     ) -> CommerceResult<Option<EffectiveProductForm>>
@@ -290,7 +291,7 @@ impl ProductCatalogSchemaService {
 
     pub(crate) async fn load_effective_form_for_category_in<C>(
         db: &C,
-        taxonomy_port: &dyn ProductTaxonomyPort,
+        taxonomy_port: &NativeProductTaxonomyPort,
         tenant_id: Uuid,
         category_id: Uuid,
         existing_value_attribute_ids: &[Uuid],
@@ -422,7 +423,7 @@ impl ProductCatalogSchemaService {
 
     pub(super) async fn load_category_schema_map<C>(
         db: &C,
-        taxonomy_port: &dyn ProductTaxonomyPort,
+        taxonomy_port: &NativeProductTaxonomyPort,
         tenant_id: Uuid,
     ) -> CommerceResult<HashMap<Uuid, CatalogCategorySchema>>
     where
@@ -729,7 +730,7 @@ where
 /// Taxonomy snapshot from the transaction that is about to commit.
 pub(crate) async fn load_taxonomy_category_parent_map<C>(
     connection: &C,
-    taxonomy_port: &dyn ProductTaxonomyPort,
+    taxonomy_port: &NativeProductTaxonomyPort,
     tenant_id: Uuid,
     expected_category_ids: &[Uuid],
     locale: &str,

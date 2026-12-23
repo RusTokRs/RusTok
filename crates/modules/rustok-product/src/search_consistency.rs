@@ -1,3 +1,4 @@
+use crate::ports::NativeProductTaxonomyPort;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use async_trait::async_trait;
@@ -9,7 +10,6 @@ use rustok_taxonomy_ports::{MAX_PRODUCT_CATEGORY_PARENT_IDS, MAX_TAXONOMY_CATEGO
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, FromQueryResult, Statement};
 use uuid::Uuid;
 
-use crate::ports::ProductTaxonomyPort;
 use crate::{CommerceError, CommerceResult, VariantAxisValueResponse};
 
 /// Product-owned localized source inputs, not yet a document-storage or
@@ -197,7 +197,7 @@ pub(crate) async fn load_search_direct_category_ids_batch<C: ConnectionTrait>(
 /// consulted only for the Product-owned active/deleted/kind admission flags.
 pub(crate) async fn load_search_category_ids_in(
     txn: &DatabaseTransaction,
-    taxonomy: &dyn ProductTaxonomyPort,
+    taxonomy: &NativeProductTaxonomyPort,
     tenant_id: Uuid,
     direct_category_ids: &[Uuid],
 ) -> CommerceResult<Vec<Uuid>> {

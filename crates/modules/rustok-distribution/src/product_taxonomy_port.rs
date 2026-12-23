@@ -18,18 +18,17 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
-use rustok_product::ports::{
-    ProductTaxonomyCategoryCopy, ProductTaxonomyCategoryCopySnapshot,
-    ProductTaxonomyCategorySnapshot, ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort,
-    TaxonomyConnection,
-};
+use rustok_product::ports::{NativeProductTaxonomyPort, TaxonomyConnection};
 use rustok_product::{
     CommerceError,
-    category_image_admin::{
-        CategoryImageScope, CategoryImageSnapshot, CategoryImageWrite, category_image_unavailable,
-    },
+    category_image_admin::CategoryImageScope,
     media_presentation::{MediaPublicImageProvider, resolve_product_image_url},
     services::product_category_image_owner_key,
+};
+use rustok_product_ports::{
+    CategoryImageSnapshot, CategoryImageWrite, ProductTaxonomyCategoryCopy,
+    ProductTaxonomyCategoryCopySnapshot, ProductTaxonomyCategorySnapshot,
+    ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort, category_image_unavailable,
 };
 use rustok_taxonomy::{
     EmbeddedTaxonomyOwnerPort, SetTaxonomyModuleCategoryImageInput, SyncModuleCategoryInput,
@@ -118,7 +117,12 @@ impl TaxonomyProductTaxonomyPortAdapter {
                     "Category image access denied",
                 )
             })?;
-        let key = image_owner_key((&self.db).into(), tenant_id, category_id).await?;
+        let key = image_owner_key(
+            TaxonomyConnection::Connection(&self.db),
+            tenant_id,
+            category_id,
+        )
+        .await?;
         // Clear deliberately does not depend on a public-image provider or a
         // synchronous Media call. A nonempty write must use the selected pair.
         let (context, validator) = match scope.media {
@@ -167,7 +171,12 @@ impl TaxonomyProductTaxonomyPortAdapter {
             .begin()
             .await
             .map_err(category_image_database_error)?;
-        let locked_key = image_owner_key((&txn).into(), tenant_id, category_id).await?;
+        let locked_key = image_owner_key(
+            TaxonomyConnection::Transaction(&txn),
+            tenant_id,
+            category_id,
+        )
+        .await?;
         if locked_key != key {
             return Err(PortError::conflict(
                 "product.conflict",
@@ -253,7 +262,9 @@ impl TaxonomyTermNamesReadPort for TaxonomyProductTaxonomyPortAdapter {
 }
 
 #[async_trait]
-impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
+impl ProductTaxonomyPort<DatabaseConnection, DatabaseTransaction, CommerceError, CategoryImageScope>
+    for TaxonomyProductTaxonomyPortAdapter
+{
     async fn load_product_category_parents_in_tx(
         &self,
         txn: &DatabaseTransaction,
@@ -274,7 +285,12 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
         scope: CategoryImageScope,
         category_id: Uuid,
     ) -> Result<CategoryImageSnapshot, PortError> {
-        let key = image_owner_key((&self.db).into(), scope.tenant_id, category_id).await?;
+        let key = image_owner_key(
+            TaxonomyConnection::Connection(&self.db),
+            scope.tenant_id,
+            category_id,
+        )
+        .await?;
         let target = image_owner_target(category_id, &key);
         self.owner
             .read_module_category_image(scope.tenant_id, &scope.security, target)
@@ -296,7 +312,12 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
                 .await;
         }
         let tenant_id = scope.tenant_id;
-        let key = image_owner_key((&self.db).into(), tenant_id, category_id).await?;
+        let key = image_owner_key(
+            TaxonomyConnection::Connection(&self.db),
+            tenant_id,
+            category_id,
+        )
+        .await?;
         let validator = scope
             .media
             .map(|(provider, context)| product_category_image_media_validator(provider, context));
@@ -324,7 +345,12 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
             .begin()
             .await
             .map_err(category_image_database_error)?;
-        let locked_key = image_owner_key((&txn).into(), tenant_id, category_id).await?;
+        let locked_key = image_owner_key(
+            TaxonomyConnection::Transaction(&txn),
+            tenant_id,
+            category_id,
+        )
+        .await?;
         if locked_key != key {
             return Err(PortError::conflict(
                 "product.conflict",
@@ -765,7 +791,7 @@ impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort for ProductCategoryFlexC
 }
 
 /// Constructs an in-process `ProductTaxonomyPort` adapter backed by the native Taxonomy module.
-pub fn in_process_product_taxonomy_port(db: DatabaseConnection) -> Arc<dyn ProductTaxonomyPort> {
+pub fn in_process_product_taxonomy_port(db: DatabaseConnection) -> Arc<NativeProductTaxonomyPort> {
     Arc::new(TaxonomyProductTaxonomyPortAdapter {
         owner: in_process_taxonomy_owner(db.clone(), None),
         db,
@@ -782,7 +808,7 @@ pub fn in_process_retained_product_taxonomy_port(
     db: DatabaseConnection,
     runtime: crate::TaxonomyCategoryMediaRuntime,
     events: rustok_core::events::TransactionalEventBus,
-) -> Result<Arc<dyn ProductTaxonomyPort>, PortError> {
+) -> Result<Arc<NativeProductTaxonomyPort>, PortError> {
     use rustok_core::events::ReliabilityLevel;
     if !matches!(
         events.reliability_level(),

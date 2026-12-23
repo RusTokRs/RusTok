@@ -3191,7 +3191,7 @@ fn resolved_axis_position(requested_position: i32, index: usize) -> CommerceResu
 
 async fn validate_variant_axis_configuration_in<C>(
     conn: &C,
-    taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+    taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
     tenant_id: Uuid,
     primary_category_id: Option<Uuid>,
     axes: &[VariantAxisInput],
@@ -3422,7 +3422,7 @@ fn validate_axis_selection_rules(
 /// previously saved axis dictionary (schema rules can change independently).
 async fn validate_variant_axis_assignment_rules_in<C>(
     conn: &C,
-    taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+    taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
     tenant_id: Uuid,
     primary_category_id: Option<Uuid>,
     axis_values: &[VariantAxisValueInput],
@@ -3497,7 +3497,7 @@ async fn ensure_variant_combination_available<C: ConnectionTrait>(
 
 async fn validate_existing_variant_axes_for_category_in<C>(
     conn: &C,
-    taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+    taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
     tenant_id: Uuid,
     product_id: Uuid,
     primary_category_id: Option<Uuid>,
