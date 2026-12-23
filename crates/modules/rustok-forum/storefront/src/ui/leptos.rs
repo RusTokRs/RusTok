@@ -100,6 +100,7 @@ pub struct ForumBlockLayout {
     pub outline: bool,
     pub tags: bool,
     pub composer: bool,
+    pub breadcrumbs: bool,
 }
 
 #[component]
@@ -181,6 +182,7 @@ fn ScopedForumView(
     let composer_signal: ComposerSignal = RwSignal::new(ComposerState::default());
     provide_context(composer_signal);
     let (inline_reply_target, set_inline_reply_target) = signal(None::<(String, String)>);
+    let (breadcrumb_trail, set_breadcrumb_trail) = signal(None::<ForumBreadcrumbTrail>);
 
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     // Category chosen from the community overview. The selected category is a route
@@ -354,6 +356,7 @@ fn ScopedForumView(
                                             reset_filters_href
                                             full_topic
                                             block_layout
+                                            set_breadcrumb_trail
                                             data
                                             selection
                                             on_mark_topic_read
@@ -364,6 +367,9 @@ fn ScopedForumView(
                                     }.into_any()
                                 },
                                 Err(err) => {
+                                    if block_layout.breadcrumbs {
+                                        set_breadcrumb_trail.set(None);
+                                    }
                                     if block_layout.composer {
                                         set_inline_reply_target.set(None);
                                     }
@@ -377,6 +383,14 @@ fn ScopedForumView(
                         })
                     }}
                 </Suspense>
+                {block_layout.breadcrumbs.then(|| view! {
+                    // The movable source outlives refreshes of the authorized result.
+                    <div data-rustok-forum-part-source="breadcrumbs-v1" lang=route_context.locale.clone()>
+                        {move || breadcrumb_trail.get().map(|trail| view! {
+                            <ForumBreadcrumbs trail />
+                        })}
+                    </div>
+                })}
                 {block_layout.composer.then(|| view! {
                     // Outside the refreshed resource subtree: one stable owner
                     // root survives reply submission and read-state refresh.
@@ -396,6 +410,7 @@ fn ForumShowcase(
     reset_filters_href: Memo<Option<String>>,
     full_topic: bool,
     block_layout: ForumBlockLayout,
+    set_breadcrumb_trail: WriteSignal<Option<ForumBreadcrumbTrail>>,
     data: StorefrontForumData,
     selection: RwSignal<crate::model::ForumTopicSelection>,
     on_post_submitted: Callback<String>,
@@ -514,6 +529,68 @@ fn ForumShowcase(
     } else {
         (tag_id, search, feed_tab)
     };
+    let filtered_index_href = breadcrumb_search.with_value(|query| {
+        forum_storefront_feed_href(
+            &index_href,
+            breadcrumb_tag,
+            query.as_deref(),
+            breadcrumb_tab,
+        )
+    });
+    let index_current = !full_topic && selected_category_id.is_none();
+    let mut breadcrumb_items = vec![ForumBreadcrumbItem {
+        label: t(showcase_locale.as_deref(), "forum.badge", "Forum"),
+        lang: showcase_locale.clone(),
+        href: (!index_current).then_some(filtered_index_href),
+        current: index_current,
+    }];
+    if let Some(links) = category_links.as_ref() {
+        breadcrumb_items.extend(links.ancestors.iter().filter_map(|category| {
+            let href = category_href(&category.effective_locale, &category.slug)?;
+            let href = breadcrumb_search.with_value(|query| {
+                forum_storefront_feed_href(
+                    &href,
+                    breadcrumb_tag,
+                    query.as_deref(),
+                    breadcrumb_tab,
+                )
+            });
+            Some(ForumBreadcrumbItem {
+                label: category.name.clone(),
+                lang: Some(category.effective_locale.clone()),
+                href: Some(href),
+                current: false,
+            })
+        }));
+    }
+    if let Some(category) = category_header.as_ref() {
+        breadcrumb_items.push(ForumBreadcrumbItem {
+            label: category.name.clone(),
+            lang: Some(category.effective_locale.clone()),
+            href: None,
+            current: true,
+        });
+    }
+    if full_topic && let Some(topic) = selected_topic.as_ref() {
+        breadcrumb_items.push(ForumBreadcrumbItem {
+            label: topic.title.clone(),
+            lang: Some(topic.effective_locale.clone()),
+            href: None,
+            current: true,
+        });
+    }
+    let trail = ForumBreadcrumbTrail {
+        label: t(
+            showcase_locale.as_deref(),
+            "forum.categories.label",
+            "Categories",
+        ),
+        back: discussion_href.clone().map(|href| (href, back_label)),
+        items: breadcrumb_items,
+    };
+    if block_layout.breadcrumbs {
+        set_breadcrumb_trail.set(Some(trail.clone()));
+    }
     let category_href = category_header
         .as_ref()
         .and_then(|category| category_href(&category.effective_locale, &category.slug));
@@ -865,11 +942,9 @@ fn ForumShowcase(
 
     view! {
         <div class="space-y-6">
-            {discussion_href.map(|href| view! {
-                <a href=href class="inline-flex text-sm text-primary underline">{back_label}</a>
-            })}
+            {(!block_layout.breadcrumbs).then(|| view! { <ForumBreadcrumbs trail /> })}
             <ForumCategoryContext
-                header=category_header links=category_links index_href
+                header=category_header links=category_links
                 tag_id=breadcrumb_tag search=breadcrumb_search feed_tab=breadcrumb_tab
                 locale=category_locale
             />
@@ -1019,28 +1094,67 @@ struct ForumCategoryLinks {
     children: Vec<ForumCategoryListItem>,
 }
 
+#[derive(Clone)]
+struct ForumBreadcrumbItem {
+    label: String,
+    lang: Option<String>,
+    href: Option<String>,
+    current: bool,
+}
+
+#[derive(Clone)]
+struct ForumBreadcrumbTrail {
+    label: String,
+    back: Option<(String, String)>,
+    items: Vec<ForumBreadcrumbItem>,
+}
+
+#[component]
+fn ForumBreadcrumbs(trail: ForumBreadcrumbTrail) -> impl IntoView {
+    let ForumBreadcrumbTrail { label, back, items } = trail;
+    let has_back = back.is_some();
+    view! {
+        <nav aria-label=label class="flex min-w-0 flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            {back.map(|(href, label)| view! {
+                <a href=href class="inline-flex items-center gap-1.5 font-medium text-primary hover:underline">
+                    <span aria-hidden="true">"←"</span>{label}
+                </a>
+            })}
+            <ol class="flex min-w-0 flex-wrap items-center gap-2">
+                {items.into_iter().enumerate().map(|(index, item)| view! {
+                    <li class="flex min-w-0 items-baseline gap-2">
+                        {(has_back || index > 0).then(|| view! { <span aria-hidden="true">"/"</span> })}
+                        {if let Some(href) = item.href {
+                            view! {
+                                <a href=href class="min-w-0 hover:underline">
+                                    <bdi lang=item.lang dir="auto" class="[overflow-wrap:anywhere]">{item.label}</bdi>
+                                </a>
+                            }.into_any()
+                        } else {
+                            view! {
+                                <bdi lang=item.lang dir="auto" aria-current=item.current.then_some("page")
+                                    class="min-w-0 font-semibold text-foreground [overflow-wrap:anywhere]">{item.label}</bdi>
+                            }.into_any()
+                        }}
+                    </li>
+                }).collect_view()}
+            </ol>
+        </nav>
+    }
+}
+
 #[component]
 fn ForumCategoryContext(
     header: Option<ForumCategoryListItem>,
     links: Option<ForumCategoryLinks>,
-    index_href: String,
     tag_id: Option<uuid::Uuid>,
     search: StoredValue<Option<String>>,
     feed_tab: Option<&'static str>,
     locale: Option<String>,
 ) -> impl IntoView {
-    let Some(ForumCategoryLinks {
-        ancestors,
-        children,
-    }) = links
-    else {
+    let Some(ForumCategoryLinks { children, .. }) = links else {
         return ().into_any();
     };
-    let categories_label = t(locale.as_deref(), "forum.categories.label", "Categories");
-    let index_label = t(locale.as_deref(), "forum.badge", "Forum");
-    let filtered_index_href = search.with_value(|query| {
-        forum_storefront_feed_href(&index_href, tag_id, query.as_deref(), feed_tab)
-    });
     let children_label = t(
         locale.as_deref(),
         "forum.categories.subcategories",
@@ -1048,17 +1162,6 @@ fn ForumCategoryContext(
     );
     view! {
         <div class="space-y-4">
-            <nav aria-label=categories_label class="flex flex-wrap gap-2 text-sm text-muted-foreground">
-                <a href=filtered_index_href class="hover:underline">{index_label}</a>
-                {ancestors.into_iter().filter_map(|category| {
-                    let href = category_href(&category.effective_locale, &category.slug)?;
-                    let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref(), feed_tab));
-                    Some(view! {
-                        <span aria-hidden="true">"/"</span>
-                        <a href=href lang=category.effective_locale dir="auto" class="hover:underline">{category.name}</a>
-                    })
-                }).collect_view()}
-            </nav>
             {header.map(|category| view! {
                 <div lang=category.effective_locale dir="auto">
                     <ForumCategoryCover url=category.cover_url.clone() />

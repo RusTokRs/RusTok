@@ -155,3 +155,48 @@ export function forumCategoryLink(
     `${indexHref}?category=${encodeURIComponent(category.id)}`;
   return forumFeedHref(href, tagId, search, tab);
 }
+
+
+export type ForumBreadcrumbItem = {
+  id: string;
+  label: string;
+  lang?: string;
+  href?: string;
+  current?: boolean;
+};
+
+/** Only admitted categories form the trail. Feed state is reused, never topic identity. */
+export function forumBreadcrumbTrail(
+  indexHref: string,
+  indexLabel: string,
+  categories: ForumCategoryListItem[],
+  categoryId: string | null,
+  filters: ForumFeedContext,
+  topic?: { id: string; title: string; effectiveLocale: string },
+): ForumBreadcrumbItem[] {
+  const tag = normalizeForumTagId(filters.tag);
+  const search = normalizeForumSearch(filters.search);
+  const tab = normalizeForumFeedTab(filters.tab);
+  const { ancestors, current } = forumCategoryContext(categories, categoryId);
+  const indexCurrent = !categoryId && !topic;
+  const items: ForumBreadcrumbItem[] = [{
+    id: 'forum',
+    label: indexLabel,
+    href: indexCurrent ? undefined : forumFeedHref(indexHref, tag, search, tab),
+    current: indexCurrent,
+  }];
+  for (const category of [...ancestors, ...(current ? [current] : [])]) {
+    const isCurrent = !topic && category.id === current?.id;
+    items.push({
+      id: category.id,
+      label: category.name,
+      lang: category.effectiveLocale,
+      href: isCurrent ? undefined : forumCategoryLink(category, indexHref, tag, search, tab),
+      current: isCurrent,
+    });
+  }
+  if (topic) {
+    items.push({ id: topic.id, label: topic.title, lang: topic.effectiveLocale, current: true });
+  }
+  return items;
+}

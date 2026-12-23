@@ -709,7 +709,7 @@ test("category and topic markers are independent of the workspace marker", () =>
   assert.deepEqual(readForumWorkspacePlan(
     '<div data-rustok-forum-workspace="categories-v1"></div>' +
     '<div data-rustok-forum-workspace="topics-v1"></div>'
-  ), { workspace: false, categories: true, topics: true, opening: false, replies: false, outline: false, tags: false, composer: false });
+  ), { workspace: false, categories: true, topics: true, opening: false, replies: false, outline: false, tags: false, composer: false, breadcrumbs: false });
 });
 
 test("topic opening, replies and outline markers work without a workspace marker", () => {
@@ -718,7 +718,7 @@ test("topic opening, replies and outline markers work without a workspace marker
     '<div data-rustok-forum-workspace="replies-v1"></div>' +
     '<div data-rustok-forum-workspace="outline-v1"></div>' +
     '<div data-rustok-forum-workspace="tags-v1"></div>'
-  ), { workspace: false, categories: false, topics: false, opening: true, replies: true, outline: true, tags: true, composer: false });
+  ), { workspace: false, categories: false, topics: false, opening: true, replies: true, outline: true, tags: true, composer: false, breadcrumbs: false });
 });
 
 test("a tag-only assignment retains the route-owned workspace", () => {
@@ -732,4 +732,11 @@ test("composer-only assignment admits just the route-owned reply form", () => {
   assert.equal(plan.composer, true);
   assert.equal(plan.workspace, false);
   assert.equal(readForumWorkspacePlan('<div data-rustok-forum-workspace="composer-v1">occupied</div>').composer, false);
+});
+
+test("breadcrumbs-only layout is admitted without a workspace marker", () => {
+  const plan = readForumWorkspacePlan('<div data-rustok-forum-workspace="breadcrumbs-v1"></div>');
+  assert.equal(plan.breadcrumbs, true);
+  assert.equal(plan.workspace, false);
+  assert.equal(readForumWorkspacePlan('<div data-rustok-forum-workspace="breadcrumbs-v1">occupied</div>').breadcrumbs, false);
 });

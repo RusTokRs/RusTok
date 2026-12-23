@@ -450,6 +450,7 @@ pages-builder-forum-replies = Forum replies
 pages-builder-forum-outline = Forum topic contents and timeline
 pages-builder-forum-tags = Forum topic tags
 pages-builder-forum-composer = Forum reply composer
+pages-builder-forum-breadcrumbs = Forum breadcrumbs
 pages-builder-forum-placement-all = Any Forum page
 pages-builder-forum-placement-listing = Forum home / category
 pages-builder-forum-placement-topic = Topic page

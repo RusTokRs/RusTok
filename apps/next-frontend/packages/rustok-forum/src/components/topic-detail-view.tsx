@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ForumBreadcrumbs } from './forum-breadcrumbs';
 import { useForumLayoutSlots } from '@/shared/ui/forum-layout-slots';
 import Link from '@/shared/locale/shopper-navigation';
 import { useStorefrontAuth } from '@/shared/lib/auth-session';
@@ -12,7 +13,7 @@ import { TopicSolutionLink } from './topic-solution-link';
 import { ThreadParentLink } from './thread-parent-link';
 import { AcceptedAnswerBadge } from './accepted-answer-badge';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
-import { forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumReplyHref, forumTopicShareHref } from './category-route';
+import { forumBreadcrumbTrail, forumDiscussionReturnHref, forumReplyHref, forumTopicShareHref } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
 import { forumThreadActiveAnchor, forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
 import {
@@ -414,10 +415,6 @@ function TopicDetailContent({
   const discussionHref = forumDiscussionReturnHref(
     indexHref, categories, { ...categoryFilters, category: feedCategory }, returnHref,
   );
-  const { current: category, ancestors } = forumCategoryContext(categories, topic?.categoryId ?? null);
-  const categoryLink = (target: ForumCategoryListItem) => forumCategoryLink(
-    target, indexHref, categoryFilters?.tag, categoryFilters?.search, categoryFilters?.tab,
-  );
 
   if (!topic && (auth === null || loading)) {
     return (
@@ -461,6 +458,11 @@ function TopicDetailContent({
     );
   }
 
+  const breadcrumbTrail = (
+    <ForumBreadcrumbs label={forum('categories')}
+      back={{ href: discussionHref, label: forum('backToDiscussions') }}
+      items={forumBreadcrumbTrail(indexHref, forum('forumIndex'), categories, topic.categoryId, categoryFilters ?? {}, topic)} />
+  );
   const canReply = canReplyToTopic(topic);
   const replyComposer = (
     <Composer
@@ -766,36 +768,7 @@ function TopicDetailContent({
         )}
         {/* Discourse/NodeBB Breadcrumbs & Header Navigation */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/60 pb-4">
-          <nav aria-label={forum('categories')} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <Link
-              href={discussionHref}
-              className="inline-flex items-center gap-1.5 font-medium transition hover:text-foreground"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              {forum('backToDiscussions')}
-            </Link>
-            <span>/</span>
-            {ancestors.map(parent => (
-              <React.Fragment key={parent.id}>
-                <Link href={categoryLink(parent)} className="hover:underline">{parent.name}</Link>
-                <span aria-hidden="true">/</span>
-              </React.Fragment>
-            ))}
-            {category ? (
-              <Link
-                href={categoryLink(category)}
-                className="font-medium text-foreground transition hover:underline"
-              >
-                {category.name}
-              </Link>
-            ) : (
-              <span>{forum('discussions')}</span>
-            )}
-            <span>/</span>
-            <span className="max-w-xs truncate font-semibold text-foreground sm:max-w-md">
-              {topic.title}
-            </span>
-          </nav>
+          {slots.breadcrumbs ? createPortal(<div lang={locale}>{breadcrumbTrail}</div>, slots.breadcrumbs) : breadcrumbTrail}
 
           <div className="flex items-center gap-2">
             <button

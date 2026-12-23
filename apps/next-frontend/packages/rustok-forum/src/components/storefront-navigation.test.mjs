@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { revealScrollportItem, tocScrollDelta } from '../../../../src/shared/ui/table-of-contents-scroll.ts';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
-import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { forumBreadcrumbTrail, forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadActiveAnchor, forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
 
@@ -252,9 +252,35 @@ test('topic breadcrumbs switch categories without discarding the originating fil
   const host = readFileSync(new URL('../../../../src/app/[locale]/forum/t/[...slug]/page.tsx', import.meta.url), 'utf8');
   assert.match(host, /<TopicDetailView[\s\S]*?categoryFilters=\{categoryFilters\}/);
   const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
-  assert.match(detail, /forumCategoryLink\(\s*target, indexHref, categoryFilters\?\.tag, categoryFilters\?\.search, categoryFilters\?\.tab,/);
-  assert.match(detail, /href=\{categoryLink\(parent\)\}/);
-  assert.match(detail, /href=\{categoryLink\(category\)\}/);
+  const root = { id: 'root', effectiveLocale: 'ar', slug: 'community', name: 'مجتمع' };
+  const leaf = { ...category, name: 'Релизы', parentId: root.id };
+  const filters = { tag, search: 'release & notes', tab: 'solved' };
+  const topic = { id: 'topic', title: 'Discussion', effectiveLocale: 'en' };
+  const trail = forumBreadcrumbTrail(base, 'Forum', [leaf, root], leaf.id, filters, topic);
+  assert.deepEqual(trail.map(item => item.label), ['Forum', 'مجتمع', 'Релизы', 'Discussion']);
+  assert.equal(trail[1].lang, 'ar');
+  assert.equal(trail[1].href, '/ar/forum/c/community?tag=' + tag + '&search=release+%26+notes&tab=solved');
+  assert.equal(trail[2].href, path + '?tag=' + tag + '&search=release+%26+notes&tab=solved');
+  assert.equal(trail[3].current, true);
+  assert.equal(trail[3].href, undefined);
+  const listing = forumBreadcrumbTrail(base, 'Forum', [leaf, root], leaf.id, filters);
+  assert.equal(listing.at(-1).current, true);
+  assert.equal(listing.at(-1).href, undefined);
+  assert.deepEqual(forumBreadcrumbTrail(base, 'Forum', [leaf], leaf.id, filters, topic).map(item => item.label),
+    ['Forum', 'Релизы', 'Discussion']);
+  assert.match(detail, /forumBreadcrumbTrail\(indexHref,[\s\S]*?categoryFilters \?\? \{\}, topic\)/);
+  assert.match(detail, /back=\{\{ href: discussionHref/);
+  assert.match(detail, /slots\.breadcrumbs \? createPortal/);
+  const section = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  assert.match(section, /slots\.breadcrumbs \? createPortal/);
+  const breadcrumb = readFileSync(new URL('./forum-breadcrumbs.tsx', import.meta.url), 'utf8');
+  assert.match(breadcrumb, /aria-current=\{item\.current \? 'page' : undefined\}/);
+  assert.match(breadcrumb, /<bdi lang=\{item\.lang\} dir="auto"/);
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  assert.match(leptos, /back: discussion_href\.clone\(\)\.map/);
+  assert.match(leptos, /<\/Suspense>[\s\S]*?data-rustok-forum-part-source="breadcrumbs-v1"/);
+  assert.match(leptos, /\(!block_layout\.breadcrumbs\)\.then\(\|\| view! \{ <ForumBreadcrumbs trail/);
+  assert.match(leptos, /aria-current=item\.current\.then_some\("page"\)/);
 });
 
 test('a tag URL carries a taxonomy UUID rather than the displayed label', () => {

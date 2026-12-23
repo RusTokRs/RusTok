@@ -3,9 +3,10 @@
 import { ForumCategoryCover, ForumCategoryImage } from './category-media';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { ForumBreadcrumbs } from './forum-breadcrumbs';
 import { useForumLayoutSlots } from '@/shared/ui/forum-layout-slots';
 import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
-import { forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
+import { forumBreadcrumbTrail, forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
 import {
   fetchAllStorefrontCategories,
   fetchStorefrontTopics,
@@ -89,7 +90,7 @@ export function ForumSection({
     key: string; items: ForumCategoryListItem[]; total: number;
   } | null>(null);
   const categories = categoryPage?.key === viewerKey ? categoryPage.items : [];
-  const { current: category, ancestors, children } = forumCategoryContext(categories, selectedCategoryId);
+  const { current: category, children } = forumCategoryContext(categories, selectedCategoryId);
   const categoryHref = category
     ? forumCategoryLink(category, indexHref)
     : forumFeedReturnHref(indexHref, { category: selectedCategoryId }) ?? indexHref;
@@ -431,6 +432,10 @@ export function ForumSection({
       locale={locale}
     />
   );
+  const breadcrumbTrail = (
+    <ForumBreadcrumbs label={forum('categories')} items={forumBreadcrumbTrail(indexHref, forum('forumIndex'),
+      categories, selectedCategoryId, { tag: tagId, search: normalizedSearchQuery, tab: activeTab })} />
+  );
   const feedGrid = slots.categories
     ? slots.topics ? 'grid gap-6' : 'grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]'
     : slots.topics ? 'grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)]' : 'grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]';
@@ -446,19 +451,7 @@ export function ForumSection({
           {/* Header & View Switcher */}
           <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
             <div className="min-w-0 max-w-3xl space-y-3">
-              <span className="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
-                <span className="h-2 w-2 rounded-full bg-amber-500" />
-                <Link href={searchIndexHref}>{forum('forumIndex')}</Link>
-              </span>
-              {category && ancestors.length > 0 && (
-                <nav aria-label={forum('categories')} className="flex flex-wrap gap-2 text-sm text-muted-foreground">
-                  {ancestors.map(parent => (
-                    <Link key={parent.id} href={forumCategoryLink(parent, indexHref, tagId, normalizedSearchQuery, activeTab)} className="hover:underline">
-                      {parent.name} <span aria-hidden="true">/</span>
-                    </Link>
-                  ))}
-                </nav>
-              )}
+              {slots.breadcrumbs ? createPortal(<div lang={locale}>{breadcrumbTrail}</div>, slots.breadcrumbs) : breadcrumbTrail}
               {category ? (
                 <h1 className="text-3xl font-semibold text-card-foreground" lang={category.effectiveLocale} dir="auto">
                   <span className="flex items-center gap-3">

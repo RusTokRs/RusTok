@@ -15,6 +15,7 @@ pub struct ForumWorkspacePlan {
     pub outline: bool,
     pub tags: bool,
     pub composer: bool,
+    pub breadcrumbs: bool,
 }
 
 impl ForumWorkspacePlan {
@@ -27,6 +28,7 @@ impl ForumWorkspacePlan {
             || self.outline
             || self.tags
             || self.composer
+            || self.breadcrumbs
     }
 }
 
@@ -41,6 +43,7 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Outline => self.outline,
             ForumWorkspaceSlot::Tags => self.tags,
             ForumWorkspaceSlot::Composer => self.composer,
+            ForumWorkspaceSlot::Breadcrumbs => self.breadcrumbs,
         }
     }
 
@@ -54,6 +57,7 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Outline => self.outline = true,
             ForumWorkspaceSlot::Tags => self.tags = true,
             ForumWorkspaceSlot::Composer => self.composer = true,
+            ForumWorkspaceSlot::Breadcrumbs => self.breadcrumbs = true,
         }
     }
 }
@@ -193,6 +197,8 @@ mod tests {
         );
         assert!(validate_forum_layout(&markup("replies-v1"), Surface::Topic).is_ok());
         assert!(validate_forum_layout(&markup("composer-v1"), Surface::Topic).is_ok());
+        assert!(validate_forum_layout(&markup("breadcrumbs-v1"), Surface::Listing).is_ok());
+        assert!(validate_forum_layout(&markup("breadcrumbs-v1"), Surface::Topic).is_ok());
         assert_eq!(
             validate_forum_layout(&markup("composer-v1"), Surface::Listing),
             Err(Issue::WrongSurface(ForumWorkspaceSlot::Composer))
@@ -248,6 +254,12 @@ mod tests {
             r#"<div data-rustok-forum-workspace="composer-v1"></div>"#,
         );
         assert!(composer_only.composer && !composer_only.workspace && composer_only.any());
+        let breadcrumbs_only = discover_forum_workspace_slots(
+            r#"<div data-rustok-forum-workspace="breadcrumbs-v1"></div>"#,
+        );
+        assert!(
+            breadcrumbs_only.breadcrumbs && !breadcrumbs_only.workspace && breadcrumbs_only.any()
+        );
         assert_eq!(
             discover_forum_workspace_slots(
                 r#"<div data-rustok-forum-workspace="opening-v1"></div>

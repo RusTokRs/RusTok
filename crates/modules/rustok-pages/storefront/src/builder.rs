@@ -23,6 +23,7 @@ pub fn PublishedLandingBody(
     #[prop(default = false)] forum_outline_enabled: bool,
     #[prop(default = false)] forum_tags_enabled: bool,
     #[prop(default = false)] forum_composer_enabled: bool,
+    #[prop(default = false)] forum_breadcrumbs_enabled: bool,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| PUBLISHED_LANDING_CLASS.to_string());
     view! {
@@ -41,6 +42,7 @@ pub fn PublishedLandingBody(
             forum_outline_enabled
             forum_tags_enabled
             forum_composer_enabled
+            forum_breadcrumbs_enabled
         />
     }
 }
@@ -158,7 +160,8 @@ pub fn PublishedStorefrontSectionHome(
                                 <PublishedLandingBody landing shop_catalog blog_editorial forum_workspace
                                     forum_categories_enabled=plan.categories forum_topics_enabled=plan.topics
                                     forum_opening_enabled=plan.opening forum_replies_enabled=plan.replies forum_outline_enabled=plan.outline
-                                    forum_tags_enabled=plan.tags forum_composer_enabled=plan.composer />
+                                    forum_tags_enabled=plan.tags forum_composer_enabled=plan.composer
+                                    forum_breadcrumbs_enabled=plan.breadcrumbs />
                                 {archive}
                             }.into_any()
                         }

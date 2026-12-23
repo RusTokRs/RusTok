@@ -385,6 +385,7 @@ fn build_forum_home_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
     wrap_page_document(
         title,
         vec![
+            forum_slot_node(Slot::Breadcrumbs),
             forum_slot_node(Slot::Categories),
             json!({
                 "id": "forum-discussions", "type": "container",
@@ -414,6 +415,7 @@ fn build_forum_category_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
     wrap_page_document(
         title,
         vec![
+            forum_slot_node(Slot::Breadcrumbs),
             forum_slot_node(Slot::Workspace),
             forum_slot_node(Slot::Topics),
         ],
@@ -426,6 +428,7 @@ fn build_forum_topic_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
     wrap_page_document(
         title,
         vec![
+            forum_slot_node(Slot::Breadcrumbs),
             forum_slot_node(Slot::Workspace),
             json!({
                 "id": "forum-topic-layout", "type": "container",
@@ -922,12 +925,16 @@ mod tests {
         for (key, expected) in [
             (
                 "forum_home",
-                &[Slot::Categories, Slot::Topics, Slot::Workspace][..],
+                &[Slot::Breadcrumbs, Slot::Categories, Slot::Topics, Slot::Workspace][..],
             ),
-            ("forum_category", &[Slot::Workspace, Slot::Topics][..]),
+            (
+                "forum_category",
+                &[Slot::Breadcrumbs, Slot::Workspace, Slot::Topics][..],
+            ),
             (
                 "forum_topic",
                 &[
+                    Slot::Breadcrumbs,
                     Slot::Workspace,
                     Slot::Outline,
                     Slot::Opening,

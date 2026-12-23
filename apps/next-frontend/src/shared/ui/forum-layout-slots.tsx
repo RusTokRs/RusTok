@@ -11,6 +11,7 @@ export type ForumLayoutTargets = {
   outline?: HTMLDivElement;
   tags?: HTMLDivElement;
   composer?: HTMLDivElement;
+  breadcrumbs?: HTMLDivElement;
 };
 
 export const ForumLayoutSlots = createContext<ForumLayoutTargets>({});

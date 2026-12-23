@@ -308,6 +308,7 @@ page_builder-forumPreview-replies = Ответы темы форума
 page_builder-forumPreview-outline = Оглавление и навигация темы
 page_builder-forumPreview-tags = Теги темы форума
 page_builder-forumPreview-composer = Форма ответа в теме
+page_builder-forumPreview-breadcrumbs = Навигационная цепочка форума
 page_builder-forumPreview-anyForumPage = Любая страница форума
 page_builder-forumPreview-listing = Главная / категория форума
 page_builder-forumPreview-topic = Страница темы

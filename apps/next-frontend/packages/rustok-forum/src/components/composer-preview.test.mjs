@@ -249,7 +249,7 @@ test('a placed reply composer uses the existing editor, session and submission o
   assert.equal(composer.match(/<RichTextEditor\s/g)?.length, 1);
 });
 
-test('native builder moves only an admitted single reply composer source', async () => {
+test('native builder moves only an admitted single reply composer or breadcrumbs source', async () => {
   const { runInNewContext } = await import('node:vm');
   const bridge = readFileSync('crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', 'utf8');
   const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
@@ -259,7 +259,7 @@ test('native builder moves only an admitted single reply composer source', async
   const end = bridge.indexOf('\n  function cartAvailable', start);
   assert.ok(start >= 0 && end > start);
 
-  function scenario(enabled, occupied, duplicate) {
+  function scenario(kind, enabled, occupied, duplicate) {
     const sourceRoot = { parentElement: { matches: () => false } };
     const body = {};
     const host = {
@@ -275,10 +275,10 @@ test('native builder moves only an admitted single reply composer source', async
       closest: () => host,
       appendChild(node) { this.children.push(node); node.parentElement = this; },
     };
-    body.querySelectorAll = (selector) => selector.includes("'composer-v1'") ? [slot] : [];
+    body.querySelectorAll = (selector) => selector.includes(`'${kind}-v1'`) ? [slot] : [];
     const source = {
-      getAttribute: (name) => enabled && name === 'data-rustok-forum-composer-enabled' ? 'true' : null,
-      querySelectorAll: (selector) => selector.includes("'composer-v1'")
+      getAttribute: (name) => enabled && name === `data-rustok-forum-${kind}-enabled` ? 'true' : null,
+      querySelectorAll: (selector) => selector.includes(`'${kind}-v1'`)
         ? (duplicate ? [sourceRoot, {}] : [sourceRoot]) : [],
     };
     const script = { nonce: 'test', matches: () => true, parentElement: host };
@@ -287,8 +287,10 @@ test('native builder moves only an admitted single reply composer source', async
     });
     return slot.children.includes(sourceRoot);
   }
-  assert.equal(scenario(true, false, false), true);
-  assert.equal(scenario(false, false, false), false);
-  assert.equal(scenario(true, true, false), false);
-  assert.equal(scenario(true, false, true), false);
+  for (const kind of ['composer', 'breadcrumbs']) {
+    assert.equal(scenario(kind, true, false, false), true);
+    assert.equal(scenario(kind, false, false, false), false);
+    assert.equal(scenario(kind, true, true, false), false);
+    assert.equal(scenario(kind, true, false, true), false);
+  }
 });

@@ -74,7 +74,7 @@ export async function PublishedSectionHome({
     const plan = workspace ? readForumWorkspacePlan(landing.html) : null;
     const allowForumParts = section === "FORUM" || section === "FORUM_CATEGORY";
     const allowForumThreadParts = section === "FORUM_TOPIC";
-    const placedForum = plan && (plan.workspace || (allowForumParts && (plan.categories || plan.topics)) ||
+    const placedForum = plan && (plan.workspace || ((allowForumParts || allowForumThreadParts) && plan.breadcrumbs) || (allowForumParts && (plan.categories || plan.topics)) ||
       (allowForumThreadParts && (plan.opening || plan.replies || plan.outline || plan.tags || plan.composer))) ? workspace : null;
     const content = (
       <PageBuilderContent
