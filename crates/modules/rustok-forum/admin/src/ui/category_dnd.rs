@@ -163,6 +163,7 @@ pub(super) fn CategoryDndGrid(
                     category_card_content_lang(locale.as_deref().unwrap_or_default())
                 };
                 let item_id = item.id.clone();
+                let delete_label = delete_label.clone();
                 let before_target = item.id.clone();
                 let inside_target = item.id.clone();
                 let drag_item_id = item.id.clone();
