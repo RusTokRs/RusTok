@@ -601,6 +601,9 @@ impl ChannelWriteReferencePort for EmbeddedChannelWriteReference {
 }
 
 /// Transport-neutral owner boundary for channel read projections.
+/// Only trusted host-admitted contexts may invoke these internal projections.
+/// The complete detail includes owner configuration; callers must not expose it
+/// as a public directory. Reads require a nonzero deadline up to 30 seconds.
 #[async_trait]
 pub trait ChannelReadPort: Send + Sync {
     async fn read_channel(
@@ -620,6 +623,7 @@ pub trait ChannelReadPort: Send + Sync {
     ) -> Result<Option<ChannelReadProjection>, PortError> {
         context.require_policy(PortCallPolicy::read())?;
         let tenant_id = parse_tenant_id(&context)?;
+        let budget = projection_deadline_budget(&context)?;
         if tenant_id.is_nil() || channel_id.is_some_and(|id| id.is_nil()) {
             return Err(PortError::validation(
                 "channel.selector_invalid",
@@ -636,7 +640,6 @@ pub trait ChannelReadPort: Send + Sync {
         let Some(selector) = selector else {
             return Ok(None);
         };
-        let budget = deadline_budget(&context);
         let mut projection = tokio::time::timeout(
             budget,
             self.read_channel(
@@ -703,7 +706,7 @@ impl ChannelReadPort for crate::ChannelService {
         request: ChannelReadRequest,
     ) -> Result<Option<ChannelReadProjection>, PortError> {
         context.require_policy(PortCallPolicy::read())?;
-        let budget = deadline_budget(&context);
+        let budget = projection_deadline_budget(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
         let service = match rustok_api::RuntimeLocale::new(&context.locale) {
             Ok(locale) => self.clone().with_effective_locale(locale),
@@ -760,7 +763,7 @@ impl ChannelReadPort for crate::ChannelService {
         request: ChannelListRequest,
     ) -> Result<ChannelListProjectionPage, PortError> {
         context.require_policy(PortCallPolicy::read())?;
-        let budget = deadline_budget(&context);
+        let budget = projection_deadline_budget(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
         let service = match rustok_api::RuntimeLocale::new(&context.locale) {
             Ok(locale) => self.clone().with_effective_locale(locale),
@@ -778,6 +781,15 @@ impl ChannelReadPort for crate::ChannelService {
             ),
         )
         .await?;
+        for detail in &items {
+            ensure_tenant_scope(tenant_id, detail)?;
+            if !request.include_inactive && !detail.channel.is_active {
+                return Err(PortError::invariant_violation(
+                    "channel.projection_invalid",
+                    "The Channel owner returned an inactive row for an active-only list",
+                ));
+            }
+        }
         Ok(ChannelListProjectionPage {
             items: items
                 .into_iter()
@@ -796,6 +808,17 @@ impl ChannelReadPort for crate::ChannelService {
 /// a presence check.
 fn deadline_budget(context: &PortContext) -> std::time::Duration {
     std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default())
+}
+
+fn projection_deadline_budget(context: &PortContext) -> Result<std::time::Duration, PortError> {
+    let budget = deadline_budget(context);
+    if budget > std::time::Duration::from_secs(30) {
+        return Err(PortError::validation(
+            "channel.projection_deadline_invalid",
+            "Channel projection deadline exceeds 30 seconds",
+        ));
+    }
+    Ok(budget)
 }
 
 async fn within_deadline<T, F>(budget: std::time::Duration, future: F) -> Result<T, PortError>
@@ -883,6 +906,38 @@ fn ensure_tenant_scope(tenant_id: Uuid, detail: &ChannelDetailResponse) -> Resul
             "channel read projection was not found for this tenant",
             false,
         ));
+    }
+    let channel_id = detail.channel.id;
+    if channel_id.is_nil()
+        || detail.channel.status.is_active() != detail.channel.is_active
+        || detail
+            .targets
+            .iter()
+            .any(|target| target.channel_id != channel_id || target.id.is_nil())
+        || detail
+            .module_bindings
+            .iter()
+            .any(|binding| binding.channel_id != channel_id || binding.id.is_nil())
+        || detail.oauth_apps.iter().any(|binding| {
+            binding.channel_id != channel_id || binding.id.is_nil() || binding.oauth_app_id.is_nil()
+        })
+    {
+        return Err(PortError::invariant_violation(
+            "channel.projection_invalid",
+            "The Channel projection contains an invalid identity or unrelated child",
+        ));
+    }
+    if let Some(resource) = &detail.translation_resource {
+        let expected = crate::translation_target::name_translation_resource(
+            crate::translation_journal::NameKind::Channel,
+            channel_id,
+        )?;
+        if resource != &expected {
+            return Err(PortError::invariant_violation(
+                "channel.projection_invalid",
+                "The Channel projection contains an unrelated translation identity",
+            ));
+        }
     }
     Ok(())
 }

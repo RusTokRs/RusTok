@@ -204,6 +204,63 @@ async fn selected_owner_cannot_outlive_the_read_budget() {
 }
 
 #[tokio::test]
+async fn selected_owner_rejects_unbounded_deadline_before_dispatch() {
+    let (mut context, provider, id) = fixture();
+    context.deadline_ms = Some(u64::MAX);
+    let error = provider
+        .read_selected_channel(context, Some(id), None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::Validation);
+    assert_eq!(error.code, "channel.projection_deadline_invalid");
+    assert!(provider.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn selected_owner_rejects_unrelated_child_and_translation_resource() {
+    let (context, mut provider, id) = fixture();
+    let projection = provider.projection.as_mut().unwrap();
+    projection
+        .detail
+        .targets
+        .push(crate::ChannelTargetResponse {
+            id: Uuid::new_v4(),
+            channel_id: Uuid::new_v4(),
+            target_type: "web_domain".into(),
+            value: "foreign.example.test".into(),
+            is_primary: true,
+            settings: serde_json::json!({}),
+            created_at: projection.detail.channel.created_at,
+            updated_at: projection.detail.channel.updated_at,
+        });
+    assert_eq!(
+        provider
+            .read_selected_channel(context.clone(), Some(id), None)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::InvariantViolation,
+    );
+    let detail = &mut provider.projection.as_mut().unwrap().detail;
+    detail.targets.clear();
+    detail.translation_resource = Some(
+        crate::translation_target::name_translation_resource(
+            crate::translation_journal::NameKind::Channel,
+            Uuid::new_v4(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        provider
+            .read_selected_channel(context, Some(id), None)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::InvariantViolation,
+    );
+}
+
+#[tokio::test]
 async fn selected_owner_rejects_a_contradictory_publication_status() {
     let (context, mut provider, id) = fixture();
     provider.projection.as_mut().unwrap().detail.channel.status = crate::ChannelStatus::Inactive;
@@ -508,6 +565,33 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
             .unwrap(),
         vec!["pages".to_owned()]
     );
+    // Module slugs are canonicalized on binding writes and singular reads.
+    // The batch intersection must not overlook a deny due to caller spelling.
+    assert_eq!(
+        batch
+            .admit_storefront_modules(
+                context(),
+                request_for(&web_channel),
+                Some(&web),
+                vec![" BLOG ".to_owned(), "blog".to_owned(), "pages".to_owned()],
+            )
+            .await
+            .unwrap(),
+        vec!["pages".to_owned()],
+    );
+    assert_eq!(
+        batch
+            .admit_storefront_modules(
+                context(),
+                request_for(&web_channel),
+                Some(&web),
+                vec!["\0".to_owned()],
+            )
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation,
+    );
     assert_eq!(
         batch
             .admit_storefront_modules(
@@ -616,6 +700,36 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
         "port-read-test",
     )
     .with_deadline(std::time::Duration::from_secs(5));
+
+    let mut excessive = context.clone();
+    excessive.deadline_ms = Some(u64::MAX);
+    assert_eq!(
+        port.read_channel(
+            excessive.clone(),
+            ChannelReadRequest {
+                selector: ChannelReadSelector::Default,
+                include_inactive: false,
+            }
+        )
+        .await
+        .unwrap_err()
+        .kind,
+        PortErrorKind::Validation,
+    );
+    assert_eq!(
+        port.list_channels_for_tenant(
+            excessive,
+            ChannelListRequest {
+                page: 1,
+                per_page: 10,
+                include_inactive: false,
+            }
+        )
+        .await
+        .unwrap_err()
+        .kind,
+        PortErrorKind::Validation,
+    );
 
     // Read by Default
     let read_default = port

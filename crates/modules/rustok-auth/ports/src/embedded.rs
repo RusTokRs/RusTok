@@ -48,6 +48,57 @@ pub async fn lock_active_oauth_application(
         .is_some())
 }
 
+/// Resolve only the internal application ID for trusted, already admitted
+/// Auth client evidence. No OAuth credentials or presentation data are read.
+pub async fn read_active_oauth_application_id_by_client(
+    db: &impl ConnectionTrait,
+    namespace_id: Uuid,
+    client_id: Uuid,
+) -> Result<Option<Uuid>, DbErr> {
+    if namespace_id.is_nil() || client_id.is_nil() {
+        return Ok(None);
+    }
+    let backend = db.get_database_backend();
+    let sql = match backend {
+        DbBackend::Postgres => {
+            "SELECT id FROM oauth_apps WHERE tenant_id = $1 AND client_id = $2 AND is_active = TRUE AND revoked_at IS NULL LIMIT 2"
+        }
+        DbBackend::Sqlite => {
+            "SELECT id FROM oauth_apps WHERE tenant_id = ?1 AND client_id = ?2 AND is_active = TRUE AND revoked_at IS NULL LIMIT 2"
+        }
+        DbBackend::MySql => {
+            "SELECT id FROM oauth_apps WHERE tenant_id = ? AND client_id = ? AND is_active = TRUE AND revoked_at IS NULL LIMIT 2"
+        }
+        _ => {
+            return Err(DbErr::Custom(
+                "OAuth identity lookup backend unsupported".into(),
+            ));
+        }
+    };
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            [namespace_id.into(), client_id.into()],
+        ))
+        .await?;
+    match rows.as_slice() {
+        [] => Ok(None),
+        [row] => {
+            let id = row.try_get::<Uuid>("", "id")?;
+            if id.is_nil() {
+                return Err(DbErr::Custom(
+                    "OAuth identity lookup returned a nil ID".into(),
+                ));
+            }
+            Ok(Some(id))
+        }
+        _ => Err(DbErr::Custom(
+            "OAuth identity lookup returned ambiguous IDs".into(),
+        )),
+    }
+}
+
 /// Pin existing application identities before a consumer's cascading child
 /// deletion. Inactive/revoked applications remain removable. Deduplicate and
 /// lock UUIDs in global order, using bounded SQL batches. A missing identity
@@ -212,7 +263,7 @@ mod tests {
         use sea_orm::{Database, TransactionTrait};
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
-            "CREATE TABLE oauth_apps (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, slug TEXT NOT NULL, app_type TEXT NOT NULL, is_active BOOLEAN NOT NULL, revoked_at TEXT NULL)",
+            "CREATE TABLE oauth_apps (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, slug TEXT NOT NULL, app_type TEXT NOT NULL, is_active BOOLEAN NOT NULL, revoked_at TEXT NULL, client_id TEXT NOT NULL)",
         ).await.unwrap();
         db.execute_unprepared(
             "CREATE TABLE oauth_app_translations (tenant_id TEXT NOT NULL, app_id TEXT NOT NULL, locale TEXT NOT NULL, name TEXT NOT NULL)",
@@ -233,7 +284,7 @@ mod tests {
         ] {
             db.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
-                "INSERT INTO oauth_apps VALUES (?1, ?2, ?3, 'machine', ?4, ?5)",
+                "INSERT INTO oauth_apps VALUES (?1, ?2, ?3, 'machine', ?4, ?5, ?1)",
                 [
                     id.into(),
                     owner.into(),
@@ -275,6 +326,26 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        assert_eq!(
+            read_active_oauth_application_id_by_client(&db, ns, active)
+                .await
+                .unwrap(),
+            Some(active)
+        );
+        for id in [revoked, inactive, foreign, Uuid::nil(), Uuid::new_v4()] {
+            assert_eq!(
+                read_active_oauth_application_id_by_client(&db, ns, id)
+                    .await
+                    .unwrap(),
+                None
+            );
+        }
+        assert_eq!(
+            read_active_oauth_application_id_by_client(&db, foreign_ns, active)
+                .await
+                .unwrap(),
+            None
+        );
         let txn = db.begin().await.unwrap();
         assert!(
             lock_active_oauth_application(&txn, ns, active)
@@ -290,6 +361,19 @@ mod tests {
                 .unwrap()
         );
         txn.rollback().await.unwrap();
+        // A damaged or incomplete schema must not choose an arbitrary match.
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE oauth_apps SET client_id = ?1 WHERE id = ?2",
+            [active.into(), unlocalized.into()],
+        ))
+        .await
+        .unwrap();
+        assert!(
+            read_active_oauth_application_id_by_client(&db, ns, active)
+                .await
+                .is_err()
+        );
     }
 
     #[test]

@@ -77,6 +77,8 @@ pub struct StorefrontModuleRequestChannel<'a> {
 
 /// Intersects the tenant's effective module set with the resolved Channel's
 /// bindings in one read snapshot. A binding can only remove candidates.
+/// Denials match canonical module identities even if a candidate uses different
+/// casing or surrounding whitespace; retained entries keep their original order.
 /// A request without Channel selectors or context keeps its tenant-wide set;
 /// partial, conflicting, foreign or inactive Channel contexts fail closed.
 #[async_trait]

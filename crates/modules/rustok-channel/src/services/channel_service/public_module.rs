@@ -35,10 +35,16 @@ impl ChannelService {
                 "storefront module tenant mismatch".into(),
             ));
         }
+        // Match the same canonical identity that binding writes use. Retain
+        // the caller's spelling/order (the intersection must never add values).
+        for slug in &enabled {
+            normalize_module_slug(slug)?;
+        }
         let (id, slug) = match (request.id, request.slug, selected) {
             (None, None, None) => return Ok(enabled),
             (Some(id), Some(slug), Some(context))
-                if context.id == id
+                if !id.is_nil()
+                    && context.id == id
                     && context.slug == slug
                     && context.tenant_id == tenant_id
                     && context.is_active =>
@@ -68,7 +74,7 @@ impl ChannelService {
             .into_iter()
             .collect();
         txn.commit().await?;
-        enabled.retain(|slug| !disabled.contains(slug));
+        enabled.retain(|slug| !disabled.contains(&slug.trim().to_ascii_lowercase()));
         Ok(enabled)
     }
 }
