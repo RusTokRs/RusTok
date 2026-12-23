@@ -105,3 +105,20 @@ export function TimelineScroller({
     </aside>
   );
 }
+
+/** The reading pane exposes the same bounded end jump where the loaded replies stop. */
+export function ThreadEndContinuation({ busy, onResume }: {
+  busy: boolean;
+  onResume: () => void;
+}) {
+  const forum = useTranslations('Forum');
+  return (
+    <div className="space-y-2">
+      <p role="status" className="text-xs text-muted-foreground">{forum('morePostsToEnd')}</p>
+      <button type="button" onClick={onResume} disabled={busy}
+        className="rounded-xl border border-border px-3 py-1.5 text-xs font-semibold text-primary hover:bg-muted disabled:opacity-50">
+        {forum('jumpToEnd')}
+      </button>
+    </div>
+  );
+}

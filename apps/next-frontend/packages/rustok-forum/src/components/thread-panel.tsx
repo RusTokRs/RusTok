@@ -5,7 +5,7 @@ import { RichTextHtml } from '@rustok/richtext/view';
 import { CheckCheck, MessageSquare, Reply as ReplyIcon, Pin, Lock } from 'lucide-react';
 import type { ForumTopicDetail, ForumReplyDetail } from '../api/forum';
 import { AuthorBadge, MemberCardContext } from './member-card';
-import { TimelineScroller } from './timeline-scroller';
+import { ThreadEndContinuation, TimelineScroller } from './timeline-scroller';
 import { useComposer } from '../context/composer-context';
 import { TopicStatusLabel } from './topic-status-label';
 import { canReplyToTopic } from './topic-reply-availability';
@@ -289,7 +289,8 @@ export function ThreadPanel({
             </div>
           )}
           {navigation.navigationIncomplete && (
-            <p role="status" className="text-xs text-muted-foreground">{forum('morePostsToEnd')}</p>
+            <ThreadEndContinuation busy={navigation.isNavigating || isLoadingReplies}
+              onResume={() => void navigation.jumpToPost('last')} />
           )}
           {hasMoreReplies && onLoadMoreReplies && (
             <button

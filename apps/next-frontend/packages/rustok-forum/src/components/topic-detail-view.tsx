@@ -39,7 +39,7 @@ import {
   markForumTopicRead,
 } from '../api/forum';
 import { AuthorBadge, MemberCardProvider } from './member-card';
-import { TimelineScroller } from './timeline-scroller';
+import { ThreadEndContinuation, TimelineScroller } from './timeline-scroller';
 import { Composer } from './composer';
 import { QuoteTooltip } from './quote-tooltip';
 import { ComposerProvider, useComposer } from '../context/composer-context';
@@ -282,7 +282,7 @@ function TopicDetailContent({
     try {
       const next = await loadThreadReplyPages({
         items: replies, nextCursor: repliesCursor, target, replyId, isCurrent,
-        onError: replyId ? () => {
+        onError: replyId || target !== undefined ? () => {
           pageFailed = true;
           setContentError(forum('errorLoad'));
         } : undefined,
@@ -321,7 +321,7 @@ function TopicDetailContent({
           });
         }
       }
-      return target === undefined ? null : threadJumpResult(next, target);
+      return target === undefined ? null : threadJumpResult(next, target, pageFailed);
     } catch {
       if (request === replyRequest.current && contentKeyRef.current === contentKey) setContentError(forum('errorLoad'));
       return null;
@@ -754,7 +754,8 @@ function TopicDetailContent({
             )}
 
             {navigation.navigationIncomplete && (
-              <p role="status" className="text-sm text-muted-foreground">{forum('morePostsToEnd')}</p>
+              <ThreadEndContinuation busy={navigation.isNavigating || loadingReplies}
+                onResume={() => void navigation.jumpToPost('last')} />
             )}
             {repliesCursor && (
               <button

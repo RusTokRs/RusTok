@@ -791,8 +791,11 @@ fn ForumShowcase(
                 }
             } else if found {
                 focus_reply.set(reply_target.map(|(id, _)| id));
-            } else if succeeded && target == ForumReplyNavigation::End {
+            } else if target == ForumReplyNavigation::End {
                 set_jump_incomplete.set(cursor.is_some());
+                if !succeeded {
+                    return;
+                }
                 request_animation_frame(move || {
                     if scope.current()
                         && forum_page_is_current(resource_key, &requested_key)

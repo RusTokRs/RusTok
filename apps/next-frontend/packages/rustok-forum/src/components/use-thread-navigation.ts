@@ -130,6 +130,8 @@ export function useThreadNavigation({
         }
         if (!isCurrent() || !result) return;
         if (!result.complete) setIncomplete({ key: scopeKey, target });
+        // Keep the user's reading position on a failed walk, even when some pages arrived.
+        if (result.failed) return;
         if (typeof target === 'number' && target > result.post) {
           if (result.complete) setMissingKey(scopeKey);
           return;
