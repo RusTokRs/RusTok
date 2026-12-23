@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import Link from '@/shared/locale/shopper-navigation';
+import { ForumCategoryImage, ForumCategoryCover } from './category-media';
 import { forumCategoryLink } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
 import type { ForumCategoryListItem } from '../api/forum';
@@ -138,14 +139,13 @@ export function CategoryOverview({
                 />
 
                 <div className="pl-3">
+                  <ForumCategoryCover url={category.coverUrl} />
                   {/* Category Header */}
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex items-start gap-3">
-                      <div
-                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-lg font-bold shadow-sm ${colorToBgClass(accentColor)}/15 ${colorToTextClass(accentColor)}`}
-                      >
-                        {category.icon ? category.icon : category.name.slice(0, 2).toUpperCase()}
-                      </div>
+                      <ForumCategoryImage url={category.imageUrl}
+                        className={`h-11 w-11 rounded-2xl text-lg font-bold shadow-sm ${colorToBgClass(accentColor)}/15 ${colorToTextClass(accentColor)}`}
+                        fallback={category.icon || category.name.slice(0, 2).toUpperCase()} />
                       <div>
                         <Link
                           href={forumCategoryLink(category, indexHref, tagId, search, tab)}
@@ -190,9 +190,8 @@ export function CategoryOverview({
                               href={forumCategoryLink(sub, indexHref, tagId, search, tab)}
                               className="group/sub inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
                             >
-                              <span
-                                className={`h-2 w-2 rounded-full transition-transform group-hover/sub:scale-125 ${colorToBgClass(subColor)}`}
-                              />
+                              <ForumCategoryImage url={sub.imageUrl} fallback={sub.icon || sub.name.slice(0, 1).toUpperCase()}
+                                className={`h-5 w-5 rounded-full text-[10px] text-primary-foreground ${colorToBgClass(subColor)}`} />
                               <span>{sub.displayName}</span>
                               <span className="text-[10px] text-muted-foreground" title={forum('categoryTopicsTotal')} aria-label={`${sub.topicCount} ${forum('categoryTopicsTotal')}`}>
                                 {sub.topicCount}

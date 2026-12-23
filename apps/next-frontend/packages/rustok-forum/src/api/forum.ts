@@ -10,6 +10,8 @@ export interface ForumCategoryListItem {
   description: string | null;
   icon: string | null;
   color: string | null;
+  imageUrl?: string | null;
+  coverUrl?: string | null;
   parentId?: string | null;
   topicCount: number;
   replyCount: number;
@@ -154,7 +156,7 @@ const STOREFRONT_CATEGORIES_QUERY = `
     forumStorefrontCategories(tenantId: $tenantId, locale: $locale, pagination: $pagination) {
       pageInfo { totalCount }
       items {
-        id effectiveLocale name slug description icon color parentId topicCount replyCount
+        id effectiveLocale name slug description icon color imageUrl coverUrl parentId topicCount replyCount
       }
     }
   }

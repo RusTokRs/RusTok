@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -22,6 +23,7 @@ use crate::{
     ForumCategoryReadTransport, MAX_FORUM_CATEGORY_TREE_NODES, category_read_audience_port_context,
 };
 
+use crate::category_images::ForumCategoryImages;
 use super::ForumGraphqlRuntimeData;
 
 const MODULE_SLUG: &str = "forum";
@@ -190,6 +192,8 @@ pub struct GqlForumCategoryTreeNode {
     pub description: Option<String>,
     pub icon: Option<String>,
     pub color: Option<String>,
+    pub image_url: Option<String>,
+    pub cover_url: Option<String>,
     pub moderated: bool,
     pub allows_topics: bool,
     pub archived_at: Option<String>,
@@ -235,6 +239,8 @@ impl From<CategoryTreeNode> for GqlForumCategoryTreeNode {
             description: value.description,
             icon: value.icon,
             color: value.color,
+            image_url: None,
+            cover_url: None,
             moderated: value.moderated,
             allows_topics: value.allows_topics,
             archived_at: value.archived_at,
@@ -247,6 +253,28 @@ impl From<CategoryTreeNode> for GqlForumCategoryTreeNode {
             breadcrumbs: value.breadcrumbs.into_iter().map(Into::into).collect(),
             children: value.children.into_iter().map(Into::into).collect(),
         }
+    }
+}
+
+impl GqlForumCategoryTree {
+    pub(crate) fn with_images(
+        mut self,
+        mut images: HashMap<Uuid, ForumCategoryImages>,
+    ) -> Self {
+        fn apply(
+            nodes: &mut [GqlForumCategoryTreeNode],
+            images: &mut HashMap<Uuid, ForumCategoryImages>,
+        ) {
+            for node in nodes {
+                if let Some(presentation) = images.remove(&node.id) {
+                    node.image_url = presentation.image_url;
+                    node.cover_url = presentation.cover_url;
+                }
+                apply(&mut node.children, images);
+            }
+        }
+        apply(&mut self.roots, &mut images);
+        self
     }
 }
 

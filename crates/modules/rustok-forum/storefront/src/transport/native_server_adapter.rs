@@ -284,7 +284,15 @@ async fn storefront_forum_native(
         };
         let categories_total = u64::from(category_tree.total_nodes);
         let mut categories = Vec::with_capacity(categories_total as usize);
-        flatten_category_tree(category_tree.roots, &mut categories);
+        let mut images = rustok_forum::category_images::resolve_tree_images_from_host(
+            &runtime_ctx,
+            tenant.id,
+            &effective_locale,
+            channel_slug,
+            &category_tree.roots,
+        )
+        .await;
+        flatten_category_tree(category_tree.roots, &mut categories, &mut images);
         if categories.len() != categories_total as usize {
             return Err(ServerFnError::new(
                 "Forum category tree response is incomplete",
@@ -2587,6 +2595,7 @@ async fn storefront_change_topic_solution_native(
 fn flatten_category_tree(
     nodes: Vec<rustok_forum::CategoryTreeNode>,
     output: &mut Vec<ForumCategoryListItem>,
+    images: &mut std::collections::HashMap<uuid::Uuid, rustok_forum::category_images::ForumCategoryImages>,
 ) {
     for node in nodes {
         let rustok_forum::CategoryTreeNode {
@@ -2603,8 +2612,11 @@ fn flatten_category_tree(
             children,
             ..
         } = node;
+        let presentation = images.remove(&id).unwrap_or_default();
         output.push(ForumCategoryListItem {
             id: id.to_string(),
+            image_url: presentation.image_url,
+            cover_url: presentation.cover_url,
             effective_locale,
             name,
             slug,
@@ -2615,6 +2627,6 @@ fn flatten_category_tree(
             topic_count,
             reply_count,
         });
-        flatten_category_tree(children, output);
+        flatten_category_tree(children, output, images);
     }
 }

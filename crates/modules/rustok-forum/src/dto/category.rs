@@ -62,6 +62,10 @@ pub struct CategoryListItem {
     pub description: Option<String>,
     pub icon: Option<String>,
     pub color: Option<String>,
+    #[serde(skip)]
+    pub image_media_id: Option<Uuid>,
+    #[serde(skip)]
+    pub cover_media_id: Option<Uuid>,
     pub parent_id: Option<Uuid>,
     /// Forum-owned global category totals, not viewer-visible list counts.
     pub topic_count: i32,

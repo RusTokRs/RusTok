@@ -18,6 +18,8 @@ pub struct GqlForumCategory {
     pub description: Option<String>,
     pub icon: Option<String>,
     pub color: Option<String>,
+    pub image_url: Option<String>,
+    pub cover_url: Option<String>,
     pub parent_id: Option<Uuid>,
     pub position: i32,
     pub topic_count: i32,

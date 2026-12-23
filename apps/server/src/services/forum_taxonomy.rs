@@ -288,6 +288,8 @@ fn snapshot(c: TaxonomyOwnerCategory) -> ForumTaxonomyCategorySnapshot {
         description: c.description,
         icon_key: c.icon_key,
         color: c.color,
+        image_media_id: c.image_media_id.map(Into::into),
+        cover_media_id: c.cover_media_id.map(Into::into),
         available_locales: c.available_locales,
         requested_locale: c.requested_locale,
         effective_locale: c.effective_locale,

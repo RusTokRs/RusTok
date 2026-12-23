@@ -1,5 +1,6 @@
 'use client';
 
+import { ForumCategoryCover, ForumCategoryImage } from './category-media';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
 import { forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
@@ -393,6 +394,7 @@ export function ForumSection({
         {activeView === 'topics' && activeTab === 'latest' && !normalizedSearchQuery &&
          !selectedCategoryId && !selectedTopicId && !tagId && sectionHome}
         <section className="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-6 sm:p-8 shadow-sm">
+          <ForumCategoryCover url={category?.coverUrl} />
           {/* Header & View Switcher */}
           <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
             <div className="max-w-3xl space-y-3">
@@ -411,7 +413,10 @@ export function ForumSection({
               )}
               {category ? (
                 <h1 className="text-3xl font-semibold text-card-foreground" lang={category.effectiveLocale} dir="auto">
-                  {category.name}
+                  <span className="flex items-center gap-3">
+                    <ForumCategoryImage url={category.imageUrl} fallback={category.icon || category.name.slice(0, 2).toUpperCase()} className="h-12 w-12 rounded-xl bg-primary/10 text-primary" />
+                    {category.name}
+                  </span>
                 </h1>
               ) : (
                 <h2 className="text-3xl font-semibold text-card-foreground">{forum('sectionSubtitle')}</h2>
@@ -457,7 +462,10 @@ export function ForumSection({
                 {children.map(child => (
                   <Link key={child.id} href={forumCategoryLink(child, indexHref, tagId, normalizedSearchQuery, activeTab)} lang={child.effectiveLocale} dir="auto"
                     className="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
-                    <span className="text-sm font-semibold">{child.name}</span>
+                    <span className="flex items-center gap-2 text-sm font-semibold">
+                      <ForumCategoryImage url={child.imageUrl} fallback={child.icon || child.name.slice(0, 2).toUpperCase()} className="h-8 w-8 rounded-lg bg-primary/10 text-xs text-primary" />
+                      {child.name}
+                    </span>
                     {child.description && <p className="mt-1 text-xs text-muted-foreground">{child.description}</p>}
                   </Link>
                 ))}

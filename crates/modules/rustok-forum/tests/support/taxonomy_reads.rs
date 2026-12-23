@@ -179,6 +179,8 @@ impl ForumTaxonomyPort for TestTaxonomy {
                 description: None,
                 icon_key: None,
                 color: None,
+                image_media_id: None,
+                cover_media_id: None,
                 available_locales: vec![locale.into()],
                 requested_locale: locale.into(),
                 effective_locale: locale.into(),

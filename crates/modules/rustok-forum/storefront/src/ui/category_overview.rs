@@ -1,3 +1,4 @@
+use super::category_media::{ForumCategoryCover, ForumCategoryImage};
 use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
@@ -295,11 +296,11 @@ pub fn CategoryOverview(
                                         <span class=format!("absolute inset-y-0 left-0 w-1.5 transition-all group-hover:w-2 {accent_class}")></span>
 
                                         <div class="pl-3">
+                                            <ForumCategoryCover url=category.cover_url.clone() />
                                             <div class="flex items-start justify-between gap-4">
                                                 <div class="flex items-start gap-3">
-                                                    <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-lg font-bold text-primary shadow-sm">
-                                                        {icon_display}
-                                                    </div>
+                                                    <ForumCategoryImage url=category.image_url.clone() fallback=icon_display
+                                                        class="h-11 w-11 rounded-2xl bg-primary/10 text-lg font-bold text-primary shadow-sm".to_string() />
                                                     <div>
                                                         <CategoryOverviewLink
                                                             href=href.clone()
@@ -353,7 +354,9 @@ pub fn CategoryOverview(
                                                                         on_select=on_select_category
                                                                         class="group/sub inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
                                                                     >
-                                                                        <span class=format!("h-2 w-2 rounded-full transition-transform group-hover/sub:scale-125 {sub_accent}")></span>
+                                                                        <ForumCategoryImage url=category.image_url.clone()
+                                                                            fallback=category.icon.clone().unwrap_or_else(|| category.name.chars().take(1).collect::<String>().to_uppercase())
+                                                                            class=format!("h-5 w-5 rounded-full text-[10px] text-primary-foreground {sub_accent}") />
                                                                         <span>{display_name}</span>
                                                                         <span class="text-[10px] text-muted-foreground">
                                                                             {category.topic_count}
@@ -415,6 +418,8 @@ mod tests {
             description: None,
             icon: None,
             color: None,
+            image_url: None,
+            cover_url: None,
             parent_id: parent_id.map(ToOwned::to_owned),
             topic_count,
             reply_count,

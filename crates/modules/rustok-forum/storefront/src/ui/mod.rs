@@ -1,3 +1,4 @@
+mod category_media;
 pub mod category_overview;
 pub mod composer;
 pub mod leptos;

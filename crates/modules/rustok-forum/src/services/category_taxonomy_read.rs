@@ -233,6 +233,8 @@ impl CategoryTaxonomyReadService {
                 description: projection.description.clone(),
                 icon: projection.icon_key.clone(),
                 color: projection.color.clone(),
+                image_media_id: projection.image_media_id,
+                cover_media_id: projection.cover_media_id,
                 parent_id: projection.parent_id,
                 topic_count: category.topic_count,
                 reply_count: category.reply_count,

@@ -10,6 +10,8 @@ pub mod attachment_relation;
 #[cfg(feature = "server")]
 pub mod audience;
 #[cfg(feature = "server")]
+pub mod category_images;
+#[cfg(feature = "server")]
 pub mod category_read_transport;
 #[cfg(feature = "server")]
 mod channel_availability;

@@ -121,6 +121,10 @@ impl ForumGraphqlRuntimeData {
         self.profile_summary_reader.as_deref()
     }
 
+    pub(crate) fn public_image_provider(&self) -> Option<MediaPublicImageProvider> {
+        self.public_images.clone()
+    }
+
     pub(crate) fn member_card_service(
         &self,
         db: DatabaseConnection,
