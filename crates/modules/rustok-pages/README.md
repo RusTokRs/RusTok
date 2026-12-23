@@ -98,9 +98,10 @@ data. Existing assignments without the block keep the live view after their
 published content. Duplicate markers never duplicate the workspace. The category directory and topic feed can also be inserted as separate blocks
 on the Forum homepage/category layout; they use the same authorized route and
 selection state as the workspace. Unplaced thread preview/composer remain in the
-workspace. On the topic layout, opening post, replies, outline/timeline and topic tags are independent
-blocks. They retain the one route-owned thread, reply cursor, numbering and
-composer; unplaced parts remain in the workspace. The Forum Homepage, Forum Category
+workspace. On the topic layout, opening post, replies, outline/timeline, topic tags and reply composer are independent
+blocks. They retain the one route-owned thread, reply cursor, numbering and draft;
+the reply composer is inline at its slot, otherwise it remains the floating drawer.
+Unplaced parts remain in the workspace. The Forum Homepage, Forum Category
 and Forum Topic starters provide editable layouts using these same slots; publish
 a page and assign it under Pages → Homepages for the desired channel and language.
 The localized block palette and isolated authoring canvas show which page family

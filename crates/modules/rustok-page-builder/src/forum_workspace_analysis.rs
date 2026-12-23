@@ -14,6 +14,7 @@ pub struct ForumWorkspacePlan {
     pub replies: bool,
     pub outline: bool,
     pub tags: bool,
+    pub composer: bool,
 }
 
 impl ForumWorkspacePlan {
@@ -25,6 +26,7 @@ impl ForumWorkspacePlan {
             || self.replies
             || self.outline
             || self.tags
+            || self.composer
     }
 }
 
@@ -38,6 +40,7 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Replies => self.replies,
             ForumWorkspaceSlot::Outline => self.outline,
             ForumWorkspaceSlot::Tags => self.tags,
+            ForumWorkspaceSlot::Composer => self.composer,
         }
     }
 
@@ -50,6 +53,7 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Replies => self.replies = true,
             ForumWorkspaceSlot::Outline => self.outline = true,
             ForumWorkspaceSlot::Tags => self.tags = true,
+            ForumWorkspaceSlot::Composer => self.composer = true,
         }
     }
 }
@@ -188,6 +192,11 @@ mod tests {
             Err(Issue::WrongSurface(ForumWorkspaceSlot::Replies))
         );
         assert!(validate_forum_layout(&markup("replies-v1"), Surface::Topic).is_ok());
+        assert!(validate_forum_layout(&markup("composer-v1"), Surface::Topic).is_ok());
+        assert_eq!(
+            validate_forum_layout(&markup("composer-v1"), Surface::Listing),
+            Err(Issue::WrongSurface(ForumWorkspaceSlot::Composer))
+        );
         let duplicate = format!("{}{}", markup("topics-v1"), markup("topics-v1"));
         assert_eq!(
             validate_forum_layout(&duplicate, Surface::Listing),
@@ -235,18 +244,24 @@ mod tests {
             r#"<div data-rustok-forum-workspace="tags-v1"></div>"#,
         );
         assert!(tags_only.tags && !tags_only.workspace && tags_only.any());
+        let composer_only = discover_forum_workspace_slots(
+            r#"<div data-rustok-forum-workspace="composer-v1"></div>"#,
+        );
+        assert!(composer_only.composer && !composer_only.workspace && composer_only.any());
         assert_eq!(
             discover_forum_workspace_slots(
                 r#"<div data-rustok-forum-workspace="opening-v1"></div>
                    <div data-rustok-forum-workspace="replies-v1"></div>
                    <div data-rustok-forum-workspace="outline-v1"></div>
-                   <div data-rustok-forum-workspace="tags-v1"></div>"#
+                   <div data-rustok-forum-workspace="tags-v1"></div>
+                   <div data-rustok-forum-workspace="composer-v1"></div>"#
             ),
             ForumWorkspacePlan {
                 opening: true,
                 replies: true,
                 outline: true,
                 tags: true,
+                composer: true,
                 ..Default::default()
             }
         );

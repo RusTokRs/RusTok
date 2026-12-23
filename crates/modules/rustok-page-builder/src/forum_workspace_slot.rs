@@ -19,10 +19,11 @@ pub enum ForumWorkspaceSlot {
     Replies,
     Outline,
     Tags,
+    Composer,
 }
 
 impl ForumWorkspaceSlot {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Workspace,
         Self::Categories,
         Self::Topics,
@@ -30,13 +31,16 @@ impl ForumWorkspaceSlot {
         Self::Replies,
         Self::Outline,
         Self::Tags,
+        Self::Composer,
     ];
 
     pub const fn placement(self) -> ForumSlotPlacement {
         match self {
             Self::Workspace => ForumSlotPlacement::AnyForumPage,
             Self::Categories | Self::Topics => ForumSlotPlacement::Listing,
-            Self::Opening | Self::Replies | Self::Outline | Self::Tags => ForumSlotPlacement::Topic,
+            Self::Opening | Self::Replies | Self::Outline | Self::Tags | Self::Composer => {
+                ForumSlotPlacement::Topic
+            }
         }
     }
 
@@ -49,6 +53,7 @@ impl ForumWorkspaceSlot {
             Self::Replies => "replies-v1",
             Self::Outline => "outline-v1",
             Self::Tags => "tags-v1",
+            Self::Composer => "composer-v1",
         }
     }
 
@@ -65,6 +70,7 @@ impl ForumWorkspaceSlot {
             Self::Replies => "Forum replies",
             Self::Outline => "Forum topic contents",
             Self::Tags => "Forum topic tags",
+            Self::Composer => "Forum reply composer",
         }
     }
 
@@ -118,7 +124,13 @@ mod tests {
         for slot in [Slot::Categories, Slot::Topics] {
             assert_eq!(slot.placement(), Placement::Listing);
         }
-        for slot in [Slot::Opening, Slot::Replies, Slot::Outline, Slot::Tags] {
+        for slot in [
+            Slot::Opening,
+            Slot::Replies,
+            Slot::Outline,
+            Slot::Tags,
+            Slot::Composer,
+        ] {
             assert_eq!(slot.placement(), Placement::Topic);
         }
     }

@@ -10,6 +10,7 @@ export type ForumLayoutTargets = {
   replies?: HTMLDivElement;
   outline?: HTMLDivElement;
   tags?: HTMLDivElement;
+  composer?: HTMLDivElement;
 };
 
 export const ForumLayoutSlots = createContext<ForumLayoutTargets>({});

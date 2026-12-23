@@ -445,6 +445,7 @@ pages-builder-forum-opening = Содержимое темы форума
 pages-builder-forum-replies = Ответы темы форума
 pages-builder-forum-outline = Оглавление и навигация темы
 pages-builder-forum-tags = Теги темы форума
+pages-builder-forum-composer = Форма ответа в теме
 pages-builder-forum-placement-all = Любая страница форума
 pages-builder-forum-placement-listing = Главная / категория форума
 pages-builder-forum-placement-topic = Страница темы

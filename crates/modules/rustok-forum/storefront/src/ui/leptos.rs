@@ -99,6 +99,7 @@ pub struct ForumBlockLayout {
     pub replies: bool,
     pub outline: bool,
     pub tags: bool,
+    pub composer: bool,
 }
 
 #[component]
@@ -149,6 +150,7 @@ fn ScopedForumView(
         block_layout.replies = false;
         block_layout.outline = false;
         block_layout.tags = false;
+        block_layout.composer = false;
     }
     let locale = route_context.locale.clone();
     let mutation_locale = route_context.locale.clone();
@@ -178,6 +180,7 @@ fn ScopedForumView(
     // category/search refresh must not discard an open or pending submission.
     let composer_signal: ComposerSignal = RwSignal::new(ComposerState::default());
     provide_context(composer_signal);
+    let (inline_reply_target, set_inline_reply_target) = signal(None::<(String, String)>);
 
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     // Category chosen from the community overview. The selected category is a route
@@ -339,6 +342,11 @@ fn ScopedForumView(
                                         return ().into_any();
                                     }
                                     set_read_state_available.set(scope.can_write() && data.read_state_available);
+                                    if block_layout.composer {
+                                        set_inline_reply_target.set(data.selected_topic.as_ref()
+                                            .filter(|topic| forum_storefront_topic_accepts_reply(topic.status.as_str(), topic.is_locked))
+                                            .map(|topic| (topic.id.clone(), topic.title.clone())));
+                                    }
                                     view! {
                                         <ForumShowcase
                                             resource_key
@@ -355,15 +363,27 @@ fn ScopedForumView(
                                         />
                                     }.into_any()
                                 },
-                                Err(err) => view! {
-                                    <div class="rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-                                        {format!("{}: {err}", load_error_label)}
-                                    </div>
-                                }.into_any(),
+                                Err(err) => {
+                                    if block_layout.composer {
+                                        set_inline_reply_target.set(None);
+                                    }
+                                    view! {
+                                        <div class="rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                                            {format!("{}: {err}", load_error_label)}
+                                        </div>
+                                    }.into_any()
+                                },
                             }
                         })
                     }}
                 </Suspense>
+                {block_layout.composer.then(|| view! {
+                    // Outside the refreshed resource subtree: one stable owner
+                    // root survives reply submission and read-state refresh.
+                    <div data-rustok-forum-part-source="composer-v1" class="min-w-0" lang=route_context.locale.clone() dir="auto">
+                        <ForumComposer inline_reply_target on_submitted=on_post_submitted />
+                    </div>
+                })}
             </div>
         </section>
     }
@@ -985,10 +1005,12 @@ fn ForumShowcase(
             }}
         </div>
 
-        <ForumComposer
-            categories=composer_categories
-            on_submitted=on_post_submitted
-        />
+        {(!block_layout.composer).then(|| view! {
+            <ForumComposer
+                categories=composer_categories
+                on_submitted=on_post_submitted
+            />
+        })}
     }
 }
 

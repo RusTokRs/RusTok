@@ -15,6 +15,7 @@ pub type ComposerSignal = RwSignal<ComposerState>;
 pub fn ForumComposer(
     #[prop(default = Vec::new())] categories: Vec<ForumCategoryListItem>,
     #[prop(optional)] on_submitted: Option<Callback<String>>,
+    #[prop(optional)] inline_reply_target: Option<ReadSignal<Option<(String, String)>>>,
 ) -> AnyView {
     let composer = use_context::<ComposerSignal>();
     let Some(scope) = use_context::<ForumAuth>().filter(|scope| scope.can_write()) else {
@@ -25,6 +26,15 @@ pub fn ForumComposer(
         return view! { <div class="hidden"></div> }.into_any();
     };
 
+    let inline = inline_reply_target.is_some();
+    let inline_root = NodeRef::<leptos::html::Div>::new();
+    let expanded = Memo::new(move |_| composer.with(|state| state.is_open && !state.is_minimized));
+    Effect::new(move |_| {
+        if inline && expanded.get() && let Some(root) = inline_root.get_untracked() {
+            root.scroll_into_view();
+            let _ = root.focus();
+        }
+    });
     let (active_tab, set_active_tab) = signal("write");
     let route_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
 
@@ -136,11 +146,27 @@ pub fn ForumComposer(
     });
 
     view! {
+        <div node_ref=inline_root tabindex=inline.then_some("-1") class=if inline { "min-w-0 scroll-mt-24" } else { "contents" }>
         {move || {
             let (is_open, is_minimized, mode, topic_title, draft_title, quotes, error, is_submitting) =
                 drawer.get();
             if !is_open {
-                return view! { <div class="hidden"></div> }.into_any();
+                return inline_reply_target
+                    .and_then(|target| target.get())
+                    .map(|(topic_id, title)| {
+                        let label = reply_label.clone();
+                        view! {
+                            <button type="button"
+                                class="inline-flex items-center rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+                                on:click=move |_| {
+                                    if scope.can_write() {
+                                        composer.update(|state| state.open_reply(topic_id.clone(), title.clone(), None));
+                                    }
+                                }
+                            >{label}</button>
+                        }.into_any()
+                    })
+                    .unwrap_or_else(|| ().into_any());
             }
 
             if is_minimized {
@@ -157,7 +183,7 @@ pub fn ForumComposer(
                 };
 
                 return view! {
-                    <div class="fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2.5 shadow-xl transition-all hover:bg-muted/80">
+                    <div class=if inline { "relative flex w-fit items-center gap-2 rounded-full border border-border bg-card px-4 py-2.5 shadow-xl" } else { "fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2.5 shadow-xl transition-all hover:bg-muted/80" }>
                         <span class="h-2 w-2 rounded-full bg-primary animate-pulse" />
                         <button
                             type="button"
@@ -198,8 +224,8 @@ pub fn ForumComposer(
             let categories_clone = categories.clone();
 
             view! {
-                <div class="fixed inset-x-0 bottom-0 z-50 flex justify-center p-2 sm:p-4 pointer-events-none">
-                    <div class="pointer-events-auto flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-border bg-card shadow-2xl transition-all">
+                <div class=if inline { "min-w-0" } else { "fixed inset-x-0 bottom-0 z-50 flex justify-center p-2 sm:p-4 pointer-events-none" }>
+                    <div class=if inline { "flex w-full flex-col overflow-hidden rounded-2xl border border-border bg-card" } else { "pointer-events-auto flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-border bg-card shadow-2xl transition-all" }>
                         // Header bar
                         <div class="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-3">
                             <div class="flex items-center gap-2">
@@ -470,6 +496,7 @@ pub fn ForumComposer(
                 </div>
             }.into_any()
         }}
+        </div>
     }
     .into_any()
 }

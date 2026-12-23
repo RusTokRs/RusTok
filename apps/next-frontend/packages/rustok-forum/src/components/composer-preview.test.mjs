@@ -236,3 +236,59 @@ for (const mode of ['reply', 'topic']) {
     assert.equal(h.resets.length, 1);
   });
 }
+
+test('a placed reply composer uses the existing editor, session and submission owner', () => {
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  assert.equal(detail.match(/<Composer\s/g)?.length, 1);
+  assert.match(detail, /slots\.composer \? createPortal\(<div lang=\{locale\}>\{replyComposer\}<\/div>, slots\.composer\) : replyComposer/);
+  assert.match(detail, /inlineReplyTopic=\{slots\.composer \? \(canReply && token/);
+  assert.match(composer, /const inline = inlineReplyTopic !== undefined/);
+  assert.match(composer, /inlineReplyTopic && \(/);
+  assert.match(composer, /inlineEditor\.current\?\.scrollIntoView/);
+  assert.match(composer, /inline \? "min-w-0 scroll-mt-24" : "fixed inset-x-0 bottom-0/);
+  assert.equal(composer.match(/<RichTextEditor\s/g)?.length, 1);
+});
+
+test('native builder moves only an admitted single reply composer source', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const bridge = readFileSync('crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', 'utf8');
+  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
+  assert.match(native, /<\/Suspense>[\s\S]*?data-rustok-forum-part-source="composer-v1"[\s\S]*?<ForumComposer inline_reply_target/);
+  assert.match(native, /\(!block_layout\.composer\)\.then\(\|\| view!/);
+  const start = bridge.indexOf('  function placeForumWorkspace(script)');
+  const end = bridge.indexOf('\n  function cartAvailable', start);
+  assert.ok(start >= 0 && end > start);
+
+  function scenario(enabled, occupied, duplicate) {
+    const sourceRoot = { parentElement: { matches: () => false } };
+    const body = {};
+    const host = {
+      matches: () => true,
+      querySelectorAll(selector) {
+        return selector.includes('data-fly-page-body') ? [body] : [source];
+      },
+    };
+    const slot = {
+      children: occupied ? [{}] : [],
+      textContent: '',
+      namespaceURI: 'http://www.w3.org/1999/xhtml',
+      closest: () => host,
+      appendChild(node) { this.children.push(node); node.parentElement = this; },
+    };
+    body.querySelectorAll = (selector) => selector.includes("'composer-v1'") ? [slot] : [];
+    const source = {
+      getAttribute: (name) => enabled && name === 'data-rustok-forum-composer-enabled' ? 'true' : null,
+      querySelectorAll: (selector) => selector.includes("'composer-v1'")
+        ? (duplicate ? [sourceRoot, {}] : [sourceRoot]) : [],
+    };
+    const script = { nonce: 'test', matches: () => true, parentElement: host };
+    runInNewContext(bridge.slice(start, end) + '\nplaceForumWorkspace(script);', {
+      script, enabledModules: () => new Set(['pages', 'forum']), landingRoot: () => body,
+    });
+    return slot.children.includes(sourceRoot);
+  }
+  assert.equal(scenario(true, false, false), true);
+  assert.equal(scenario(false, false, false), false);
+  assert.equal(scenario(true, true, false), false);
+  assert.equal(scenario(true, false, true), false);
+});

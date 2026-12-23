@@ -462,6 +462,16 @@ function TopicDetailContent({
   }
 
   const canReply = canReplyToTopic(topic);
+  const replyComposer = (
+    <Composer
+      tenantId={tenantId ?? undefined}
+      tenantSlug={tenantSlug ?? undefined}
+      locale={locale}
+      categories={categories}
+      onSubmitted={loadData}
+      inlineReplyTopic={slots.composer ? (canReply && token ? { id: topic.id, title: topic.title } : null) : undefined}
+    />
+  );
   const canManageSolution = Boolean(token && topic.canManageSolution);
   const solutionOverride = currentSolutionChange?.solutionId;
   const solutionReplyId = solutionOverride === undefined ? topic.solutionReplyId : solutionOverride;
@@ -820,14 +830,8 @@ function TopicDetailContent({
           </div>
         </div>
 
-        {/* Global Floating Composer Drawer and Tooltip */}
-        <Composer
-          tenantId={tenantId ?? undefined}
-          tenantSlug={tenantSlug ?? undefined}
-          locale={locale}
-          categories={categories}
-          onSubmitted={loadData}
-        />
+        {/* Move the one route-owned composer, not its state or submission path. */}
+        {slots.composer ? createPortal(<div lang={locale}>{replyComposer}</div>, slots.composer) : replyComposer}
         <QuoteTooltip key={JSON.stringify([topic.id, locale])} tenantId={tenantId ?? undefined} tenantSlug={tenantSlug ?? undefined}
           replyTopic={canReply ? { id: topic.id, title: topic.title } : null} />
       </div>

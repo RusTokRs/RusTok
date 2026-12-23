@@ -29,6 +29,7 @@ export function PublishedForumWorkspacePortal({ children, allowParts = false, al
       if (allowThreadParts && marker === "replies-v1") next.replies ??= slot;
       if (allowThreadParts && marker === "outline-v1") next.outline ??= slot;
       if (allowThreadParts && marker === "tags-v1") next.tags ??= slot;
+      if (allowThreadParts && marker === "composer-v1") next.composer ??= slot;
     }
     setTargets(next);
   }, [allowParts, allowThreadParts]);

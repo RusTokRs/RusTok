@@ -59,7 +59,7 @@ fn page_starters() -> Vec<PageStarterDescriptor> {
         PageStarterDescriptor {
             id: "forum_topic".to_string(),
             title: "Forum Topic".to_string(),
-            description: "Topic opening post, tags, replies and a separate reading timeline.".to_string(),
+            description: "Topic opening post, tags, replies, reply composer and reading timeline.".to_string(),
             category: "forum".to_string(),
             template_key: "default".to_string(),
         },
@@ -442,7 +442,8 @@ fn build_forum_topic_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
                         "components": [
                             forum_slot_node(Slot::Opening),
                             forum_slot_node(Slot::Tags),
-                            forum_slot_node(Slot::Replies)
+                            forum_slot_node(Slot::Replies),
+                            forum_slot_node(Slot::Composer)
                         ]
                     }
                 ]
@@ -932,6 +933,7 @@ mod tests {
                     Slot::Opening,
                     Slot::Tags,
                     Slot::Replies,
+                    Slot::Composer,
                 ][..],
             ),
         ] {
