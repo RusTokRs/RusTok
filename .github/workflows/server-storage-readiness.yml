@@ -23,7 +23,10 @@ on:
       - "crates/utils/rustok-secrets/src/contract_tests.rs"
       - "crates/utils/rustok-secrets/Cargo.toml"
       - "apps/server/src/services/product_catalog_deployment.rs"
+      - "apps/server/src/services/product_catalog_deployment/**"
       - "apps/server/src/services/profile_media_public_image_deployment.rs"
+      - "apps/server/tests/product_remote_storefront_http.rs"
+      - "apps/server/tests/platform_composition_guard.rs"
       - "apps/server/src/services/effective_module_policy.rs"
       - "apps/server/src/services/rbac_module_availability.rs"
       - "apps/server/src/services/mcp_host.rs"
@@ -58,7 +61,10 @@ on:
       - "crates/utils/rustok-secrets/src/contract_tests.rs"
       - "crates/utils/rustok-secrets/Cargo.toml"
       - "apps/server/src/services/product_catalog_deployment.rs"
+      - "apps/server/src/services/product_catalog_deployment/**"
       - "apps/server/src/services/profile_media_public_image_deployment.rs"
+      - "apps/server/tests/product_remote_storefront_http.rs"
+      - "apps/server/tests/platform_composition_guard.rs"
       - "apps/server/src/services/effective_module_policy.rs"
       - "apps/server/src/services/rbac_module_availability.rs"
       - "apps/server/src/services/mcp_host.rs"
@@ -132,9 +138,12 @@ jobs:
       - name: Test live module authorization against a stale local cache
         run: cargo test --locked -p rustok-server --no-default-features --lib 'services::effective_module_policy::tests::document_policy_observes_durable_continuity_even_when_enabled_set_returns'
       - name: Test provider deployment admission
+        shell: bash
         run: |
-          cargo test --locked -p rustok-server --no-default-features --lib 'services::product_catalog_deployment::tests'
-          cargo test --locked -p rustok-server --no-default-features --lib 'services::profile_media_public_image_deployment::tests'
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::product_catalog_deployment::tests' | tee "$RUNNER_TEMP/product-lean.log"
+          grep -F 'test services::product_catalog_deployment::tests::remote_deployment_requires_selected_compiled_owner_before_connecting ... ok' "$RUNNER_TEMP/product-lean.log"
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::profile_media_public_image_deployment::tests' | tee "$RUNNER_TEMP/media-lean.log"
+          grep -F 'test services::profile_media_public_image_deployment::tests::remote_deployment_requires_selected_compiled_owner_before_connecting ... ok' "$RUNNER_TEMP/media-lean.log"
       - name: Test Index continuation key rotation admission
         shell: bash
         run: |
@@ -179,3 +188,24 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --no-default-features --features mod-blog,mod-order --lib graphql::queries::tests::dashboard_user_selection_does_not_read_unselected_owner_tables -- --exact | tee "$RUNNER_TEMP/dashboard-owner.log"
           grep -F 'test graphql::queries::tests::dashboard_user_selection_does_not_read_unselected_owner_tables ... ok' "$RUNNER_TEMP/dashboard-owner.log"
+
+
+  remote-provider-owner-admission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Verify transport-enabled deployments reject absent owners before connections
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-product,mod-inventory,media-grpc --lib remote_deployment_requires_selected_compiled_owner_before_connecting | tee "$RUNNER_TEMP/remote-owner.log"
+          grep -F 'test services::product_catalog_deployment::tests::remote_deployment_requires_selected_compiled_owner_before_connecting ... ok' "$RUNNER_TEMP/remote-owner.log"
+          grep -F 'test services::profile_media_public_image_deployment::tests::remote_deployment_requires_selected_compiled_owner_before_connecting ... ok' "$RUNNER_TEMP/remote-owner.log"

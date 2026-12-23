@@ -330,10 +330,44 @@ impl ServerRuntimeContext {
         Ok(snapshot.0)
     }
 
-    /// Explicitly enabled owner workers must not create broker subscriptions,
-    /// retention obligations, or process historical rows without that owner.
     /// The module registry is the validated deployment selection, not a list of
     /// crates that happen to be linked into the binary.
+    fn require_selected_owner(
+        &self,
+        module_slug: &str,
+        operation: &str,
+    ) -> crate::error::Result<rustok_core::ModuleRegistry> {
+        use crate::error::Error;
+        let registry = self
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .ok_or_else(|| Error::Message("module registry is unavailable".into()))?;
+        if !registry.contains(module_slug) {
+            return Err(Error::BadRequest(format!(
+                "{operation} requires the selected {module_slug} module"
+            )));
+        }
+        Ok(registry)
+    }
+
+    /// Explicit external configuration is not permission to connect on behalf
+    /// of an absent owner, even if its crate happens to be compiled.
+    pub(crate) fn require_remote_provider_owner(
+        &self,
+        module_slug: &str,
+        provider: &str,
+        transport_compiled: bool,
+        build_requirement: &str,
+    ) -> crate::error::Result<rustok_core::ModuleRegistry> {
+        if !transport_compiled {
+            return Err(crate::error::Error::BadRequest(format!(
+                "{provider} requires a build with {build_requirement}"
+            )));
+        }
+        self.require_selected_owner(module_slug, provider)
+    }
+
+    /// Explicitly enabled owner workers must not create broker subscriptions,
+    /// retention obligations, or process historical rows without that owner.
     #[cfg(any(
         test,
         feature = "mod-forum",
@@ -346,16 +380,7 @@ impl ServerRuntimeContext {
         module_slug: &str,
         worker: &str,
     ) -> crate::error::Result<rustok_core::ModuleRegistry> {
-        use crate::error::Error;
-        let registry = self
-            .shared_get::<rustok_core::ModuleRegistry>()
-            .ok_or_else(|| Error::Message("module registry is unavailable".into()))?;
-        if !registry.contains(module_slug) {
-            return Err(Error::BadRequest(format!(
-                "{worker} requires the selected {module_slug} module"
-            )));
-        }
-        Ok(registry)
+        self.require_selected_owner(module_slug, worker)
     }
 
     pub(crate) fn require_runtime_worker<T: 'static>(&self) {
