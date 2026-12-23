@@ -26,7 +26,7 @@ use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, TransactionTrait};
 use uuid::Uuid;
 
 type InventoryFailure = ProductInventoryFailure<DbErr>;
-type NativeInventoryConnection<'a> =
+pub(crate) type NativeInventoryConnection<'a> =
     InventoryConnection<'a, DatabaseConnection, DatabaseTransaction>;
 
 use crate::services::bootstrap::{
@@ -36,7 +36,7 @@ use crate::services::public_channel::load_stock_for_verified_skus;
 use crate::{QuantityWriteBlocker, QuantityWriteError};
 
 #[derive(Clone, Copy)]
-enum StockProjectionScope<'a> {
+pub(crate) enum StockProjectionScope<'a> {
     AllLocations,
     PublicChannel(Option<&'a str>),
 }
@@ -49,12 +49,12 @@ pub struct InventoryProductInventoryPortAdapter {
 }
 
 impl InventoryProductInventoryPortAdapter {
-    pub fn new(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
-        Self::with_product_reference(
-            db,
-            events,
-            crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
-        )
+    pub fn new(
+        product: crate::InventoryProductAvailabilityRuntime,
+        db: DatabaseConnection,
+        events: TransactionalEventBus,
+    ) -> Self {
+        Self::with_product_reference(db, events, product)
     }
 
     pub fn with_product_reference(
@@ -68,64 +68,60 @@ impl InventoryProductInventoryPortAdapter {
             product,
         }
     }
-    async fn read_quantities_in_tx(
-        &self,
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-        variant_ids: &[Uuid],
-        scope: StockProjectionScope<'_>,
-    ) -> Result<HashMap<Uuid, i32>, DbErr> {
-        self.product
-            .require_owned_variants_in_tx(txn, tenant_id, variant_ids)
-            .await?;
-        match scope {
-            StockProjectionScope::PublicChannel(slug) => {
-                load_stock_for_verified_skus(txn, tenant_id, variant_ids, slug).await
-            }
-            StockProjectionScope::AllLocations => {
-                BootstrapService::load_available_quantities_for_verified_skus(
-                    txn,
-                    tenant_id,
-                    variant_ids,
-                )
-                .await
-            }
+}
+
+async fn read_quantities_in_tx(
+    product: &crate::InventoryProductAvailabilityRuntime,
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    variant_ids: &[Uuid],
+    scope: StockProjectionScope<'_>,
+) -> Result<HashMap<Uuid, i32>, DbErr> {
+    product
+        .require_owned_variants_in_tx(txn, tenant_id, variant_ids)
+        .await?;
+    match scope {
+        StockProjectionScope::PublicChannel(slug) => {
+            load_stock_for_verified_skus(txn, tenant_id, variant_ids, slug).await
+        }
+        StockProjectionScope::AllLocations => {
+            BootstrapService::load_available_quantities_for_verified_skus(
+                txn,
+                tenant_id,
+                variant_ids,
+            )
+            .await
         }
     }
+}
 
-    async fn read_quantities(
-        &self,
-        conn: NativeInventoryConnection<'_>,
-        tenant_id: Uuid,
-        variant_ids: &[Uuid],
-        scope: StockProjectionScope<'_>,
-    ) -> Result<HashMap<Uuid, i32>, InventoryFailure> {
-        if tenant_id.is_nil() || variant_ids.iter().any(Uuid::is_nil) {
-            return Err(InventoryFailure::Database(DbErr::Custom(
-                "Inventory variant identities are invalid".into(),
-            )));
+pub(crate) async fn read_product_scoped_quantities(
+    product: &crate::InventoryProductAvailabilityRuntime,
+    conn: NativeInventoryConnection<'_>,
+    tenant_id: Uuid,
+    variant_ids: &[Uuid],
+    scope: StockProjectionScope<'_>,
+) -> Result<HashMap<Uuid, i32>, DbErr> {
+    if tenant_id.is_nil() || variant_ids.iter().any(Uuid::is_nil) {
+        return Err(DbErr::Custom(
+            "Inventory variant identities are invalid".into(),
+        ));
+    }
+    if variant_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    product.require_native_reference()?;
+    match conn {
+        InventoryConnection::Transaction(txn) => {
+            read_quantities_in_tx(product, txn, tenant_id, variant_ids, scope).await
         }
-        if variant_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        self.product.require_native_reference()?;
-        match conn {
-            InventoryConnection::Transaction(txn) => self
-                .read_quantities_in_tx(txn, tenant_id, variant_ids, scope)
-                .await
-                .map_err(Into::into),
-            InventoryConnection::Connection(db) => {
-                // A pool read uses a short read-only scope. A borrowed caller
-                // transaction above is never replaced or independently finished.
-                let txn = db.begin().await?;
-                let result = self
-                    .read_quantities_in_tx(&txn, tenant_id, variant_ids, scope)
-                    .await;
-                let rollback = txn.rollback().await;
-                let quantities = result?;
-                rollback?;
-                Ok(quantities)
-            }
+        InventoryConnection::Connection(db) => {
+            let txn = db.begin().await?;
+            let result = read_quantities_in_tx(product, &txn, tenant_id, variant_ids, scope).await;
+            let rollback = txn.rollback().await;
+            let quantities = result?;
+            rollback?;
+            Ok(quantities)
         }
     }
 }
@@ -196,13 +192,15 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
         tenant_id: Uuid,
         variant_ids: &[Uuid],
     ) -> Result<HashMap<Uuid, i32>, InventoryFailure> {
-        self.read_quantities(
+        read_product_scoped_quantities(
+            &self.product,
             conn,
             tenant_id,
             variant_ids,
             StockProjectionScope::AllLocations,
         )
         .await
+        .map_err(Into::into)
     }
 
     async fn load_available_inventory_by_variant_for_public_channel(
@@ -212,13 +210,15 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
         public_channel_slug: Option<&str>,
         variant_ids: &[Uuid],
     ) -> Result<HashMap<Uuid, i32>, InventoryFailure> {
-        self.read_quantities(
+        read_product_scoped_quantities(
+            &self.product,
             conn,
             tenant_id,
             variant_ids,
             StockProjectionScope::PublicChannel(public_channel_slug),
         )
         .await
+        .map_err(Into::into)
     }
 
     async fn bootstrap_variants_in_tx(
@@ -346,6 +346,7 @@ impl ProductInventoryPort for InventoryProductInventoryPortAdapter {
 
 /// Creates an in-process adapter implementing `ProductInventoryPort`.
 pub fn in_process_product_inventory_port(
+    product: crate::InventoryProductAvailabilityRuntime,
     db: DatabaseConnection,
     events: TransactionalEventBus,
 ) -> Arc<
@@ -355,7 +356,9 @@ pub fn in_process_product_inventory_port(
             DatabaseError = DbErr,
         >,
 > {
-    Arc::new(InventoryProductInventoryPortAdapter::new(db, events))
+    Arc::new(InventoryProductInventoryPortAdapter::new(
+        product, db, events,
+    ))
 }
 
 /// Selected native lifecycle collaboration. No Product provider is constructed
@@ -431,6 +434,7 @@ mod lifecycle_contract_tests {
         let item = Uuid::new_v4();
         let location = Uuid::new_v4();
         let port = in_process_product_inventory_port(
+            crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
             db.clone(),
             TransactionalEventBus::new(Arc::new(rustok_outbox_storage::OutboxTransport::new(
                 db.clone(),

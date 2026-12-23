@@ -38,8 +38,11 @@ pub struct PersistentInventoryReservationIdentityPort {
 }
 
 impl PersistentInventoryReservationIdentityPort {
-    pub fn new(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
-        let product = crate::InventoryProductAvailabilityRuntime::embedded_native(db.clone());
+    pub fn new(
+        product: crate::InventoryProductAvailabilityRuntime,
+        db: DatabaseConnection,
+        events: TransactionalEventBus,
+    ) -> Self {
         Self::with_product_availability(db, events, product)
     }
 
@@ -971,16 +974,14 @@ fn require_tenant_variant(
 }
 
 pub(super) async fn load_tenant_variants(
+    product: &crate::InventoryProductAvailabilityRuntime,
     context: &PortContext,
     owner_operation: &'static str,
     conn: &DatabaseTransaction,
     tenant_id: Uuid,
     variant_ids: &[Uuid],
 ) -> Result<BTreeMap<Uuid, crate::product_port::InventoryProductVariantInfo>, PortError> {
-    // Explicit native compatibility for legacy shipment/restock/cancellation
-    // callers. Selected checkout and source-history writers carry their own
-    // capability; the remaining factories are tracked separately.
-    crate::InventoryProductAvailabilityRuntime::embedded_transaction()
+    product
         .read_variant_references_in_tx(conn, tenant_id, variant_ids)
         .await
         .inspect_err(|error| {

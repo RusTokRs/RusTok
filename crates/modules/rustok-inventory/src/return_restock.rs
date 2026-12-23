@@ -61,6 +61,7 @@ pub mod ledger {
 struct EmbeddedReturnRestock {
     db: DatabaseConnection,
     events: rustok_core::events::TransactionalEventBus,
+    product: crate::InventoryProductAvailabilityRuntime,
 }
 
 #[async_trait]
@@ -70,16 +71,21 @@ impl InventoryReturnRestockPort for EmbeddedReturnRestock {
         context: PortContext,
         lines: &[ReturnRestockLine],
     ) -> Result<ReturnRestockOutcome, PortError> {
-        restock_returned_items(&self.db, &self.events, context, lines).await
+        restock_returned_items(&self.db, &self.events, context, lines, &self.product).await
     }
 }
 
 /// Bind the contract to the same embedded stock ledger used by native shipment writes.
 pub fn in_process_return_restock_port(
+    product: crate::InventoryProductAvailabilityRuntime,
     db: DatabaseConnection,
     events: rustok_core::events::TransactionalEventBus,
 ) -> Arc<dyn InventoryReturnRestockPort> {
-    Arc::new(EmbeddedReturnRestock { db, events })
+    Arc::new(EmbeddedReturnRestock {
+        db,
+        events,
+        product,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -104,6 +110,7 @@ pub async fn restock_returned_items(
     events: &rustok_core::events::TransactionalEventBus,
     context: PortContext,
     lines: &[ReturnRestockLine],
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<ReturnRestockOutcome, PortError> {
     context.require_policy(PortCallPolicy::write())?;
     let tenant_id = parse_port_tenant_id(&context, RESTOCK_OPERATION)?;
@@ -119,6 +126,7 @@ pub async fn restock_returned_items(
         .collect::<BTreeSet<_>>();
     let variant_ids_vec = variant_ids.iter().copied().collect::<Vec<_>>();
     let variants_map = load_tenant_variants(
+        product,
         &context,
         RESTOCK_OPERATION,
         &txn,
@@ -307,7 +315,7 @@ pub async fn restock_returned_items(
         })?;
     }
     stock_events
-        .publish(&txn, events, &context, RESTOCK_OPERATION)
+        .publish(&txn, events, &context, RESTOCK_OPERATION, product)
         .await?;
     txn.commit()
         .await

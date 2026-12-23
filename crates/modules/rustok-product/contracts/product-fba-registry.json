@@ -125,12 +125,10 @@
       "inventory_selected_source_history",
       "inventory_reverse_lifecycle_and_stock_projection"
     ],
-    "remaining_native_references": [
-      "ordinary_read_helpers",
-      "legacy_embedded_factories",
-      "physical_shipment_return_cancellation_compatibility",
-      "source_channel_compatibility"
-    ],
+    "remaining_inventory_owner_runtime_references": [],
+    "native_reference_composition": "explicit_host_selected_capability",
+    "dev_owner_fixture": "rustok-product",
+    "normal_inventory_product_runtime_dependency": false,
     "external_transport": "not_applicable_native_transaction"
   },
   "external_transport": {

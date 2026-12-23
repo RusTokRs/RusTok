@@ -1,5 +1,45 @@
 # Implementation plan for `rustok-inventory`
 
+## Product runtime dependency cutover — 2026-12-23
+
+Inventory's production crate depends on `rustok-product-ports` only. The real
+embedded Product runtime is retained in dev-dependencies to test the actual
+owner implementation; it does not participate in normal/build resolution.
+Composition roots explicitly provide read and native transaction capabilities.
+Product exposes an optional native reference pair with host-supplied handle
+and error types in the portable contract crate; only Product's own runtime
+constructs the embedded adapters. Inventory's service, checkout, physical
+shipment, return restock, cancellation, source history, stock projections and
+reverse lifecycle entries accept selected capabilities rather than creating
+Product. Mounted cart HTTP/GraphQL/SSR uses the selected checkout or Product
+authority. Native compatibility paths at Commerce/Distribution/server roots
+are explicit, not an Inventory fallback.
+
+The unused Inventory-specific generic database fallback API was removed;
+ordinary channel availability uses the selected Product policy read port and
+Inventory-only quantity read. Native pool or borrowed-transaction projections
+use the same verified Product structural-proof contract before reading stock.
+A pool scope rolls back; a borrowed transaction is never replaced or committed
+by the projection. Transactional shipment/restock/cancellation and retained
+source events propagate the original selected native capability through all
+owner proofs and locks. Missing authority is not permission to query a local
+Product schema. The native transaction contract intentionally does not promise
+remote cross-database atomicity.
+
+Normal/build Cargo tree and a separate Inventory library check contain no
+Product runtime; Inventory ports remain ORM-free. The explicit co-located
+fixtures and host test definitions still exercise real Product ownership.
+144 Inventory and 26 Product ports library tests passed, along with 46
+source-contract cases and the manifest/table parity check. The official
+`xtask module lint inventory --fba` passed. The Commerce server profile,
+Inventory Admin SSR and Cart Storefront SSR compile with the explicit
+bindings; Commerce and Distribution unit and integration test targets and
+the two selected migration smoke test targets also type-check. The
+embedded browser/PostgreSQL host test and full workspace/deployment suite
+remain separate maintainer/CI checks. Strict layout is independently
+verified, not a deployment claim. Scoped Inventory and Product ports
+Clippy (`--lib --tests -- -D warnings`) passed.
+
 ## Selected native deletion, history and reverse stock reads — 2026-12-23
 
 The Product native reference declaration now also exposes a nonlocking

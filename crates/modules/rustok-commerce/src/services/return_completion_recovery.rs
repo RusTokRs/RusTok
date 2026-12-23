@@ -85,7 +85,11 @@ impl ReturnCompletionOrchestrationService {
     ) -> Self {
         // Restock and native shipment share the embedded Inventory ledger.
         // Do not let recovery choose a different owner mid-operation.
-        let return_restock_port = in_process_return_restock_port(db.clone(), events);
+        let return_restock_port = in_process_return_restock_port(
+            crate::services::context::embedded_inventory_transaction_reference(),
+            db.clone(),
+            events,
+        );
         Self {
             db,
             return_restock_port,

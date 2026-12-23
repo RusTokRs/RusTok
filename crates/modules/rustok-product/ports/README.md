@@ -14,7 +14,10 @@ Publishes:
   or remote transaction promise. Product owns variant/parent proof; Inventory
   owns stock lifecycle and returns typed refusals. The native reference
   interface also provides the sorted complete deletion lock, nonlocking
-  parent/SKU subset proof and bounded tenant cursor.
+  parent/SKU subset proof and bounded tenant cursor. The generic
+  `ProductInventoryNativePorts<T, E>` pair lets a composition root pass the
+  selected read and transaction capability together without a Product runtime
+  dependency in the consuming owner.
 - `ProductVariantReplayPort`: Versioned live variants and deletion identities for Index.
 - `ProductLocaleReplayPort`: Versioned localized Product cards and deletion identities for Index.
 - `ProductCatalogCommandPort`: Mutating lifecycle and catalog commands.

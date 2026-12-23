@@ -499,7 +499,11 @@ async fn complete_checkout_rejects_channel_hidden_inventory_on_deny_policy() {
         .clone();
 
     // Give the variant enough inventory from the commerce InventoryService side
-    let inventory = InventoryService::new(db.clone(), mock_transactional_event_bus());
+    let inventory = InventoryService::new(
+        rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+        db.clone(),
+        mock_transactional_event_bus(),
+    );
     inventory
         .set_inventory(tenant_id, actor_id, variant.id, 10)
         .await
@@ -838,7 +842,11 @@ async fn complete_checkout_accepts_variant_when_stock_location_visible_for_cart_
         .clone();
 
     // Give sufficient inventory
-    let inventory = InventoryService::new(db.clone(), mock_transactional_event_bus());
+    let inventory = InventoryService::new(
+        rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+        db.clone(),
+        mock_transactional_event_bus(),
+    );
     inventory
         .set_inventory(tenant_id, actor_id, variant.id, 20)
         .await

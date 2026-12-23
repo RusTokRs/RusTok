@@ -19,17 +19,20 @@ quantity operations separately require the selected Product transaction
 capability; Inventory uses the caller transaction and checks response scope.
 The reverse Product stock lifecycle declaration is also in the ORM-free Product
 ports crate. Deletion and source history now use the selected native interface, including
-parent/cursor/whole-batch proof. Ordinary legacy reference reads and explicit
-embedded factories still require Product runtime; strict Inventory FBA remains
-open.
+parent/cursor/whole-batch proof. Native commands, ordinary projections and
+physical stock operations now accept explicit Product capabilities from their
+composition roots. The normal/build graph declares only Product ports; real
+Product owner tests remain a dev dependency.
 
 ## Known Limitations / Pending Implementation
 
-- `InventoryProductPort` currently has a local database adapter. Quantity changes and
-  Product/variant deletion require tenant identity checks and database-appropriate locks in
-  the same transaction as Inventory writes: row locks on PostgreSQL/MySQL and a SQLite writer
-  reservation before owner reads. Checkout reservation SQL also reads Product variants.
-  Starting Product as a separate process does not remove these shared-schema dependencies.
+- Native quantity changes and Product/variant deletion require the selected
+  Product transaction capability to prove tenant identity and hold
+  database-appropriate locks in the caller's transaction: row locks on
+  PostgreSQL/MySQL and a SQLite writer reservation before owner reads.
+  Product owns its SQL behind the public contract; the Inventory runtime does
+  not instantiate Product. Starting Product as a separate process does not
+  provide a native transaction capability across databases.
   Zero-quantity reserve and release prove tenant and SKU identity without locking Product or
   Inventory rows. They report zero availability for SKUs without Inventory records. Verify Inventory backfill before moving catalog consumers off the shared schema.
   See the [Product deployment plan](../rustok-product/docs/implementation-plan.md#fba-deployment-scope-review-2026-11-06).

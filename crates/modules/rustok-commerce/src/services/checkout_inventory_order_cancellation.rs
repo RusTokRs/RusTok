@@ -509,9 +509,13 @@ async fn recover_adoption_checkpoints_in_tx(
         items,
     };
     let pairs = request.items.clone();
-    let verified =
-        verify_checkout_adoptions_in_tx(txn, &context.clone().with_deadline(budget), request)
-            .await?;
+    let verified = verify_checkout_adoptions_in_tx(
+        txn,
+        &context.clone().with_deadline(budget),
+        request,
+        &crate::services::context::embedded_inventory_transaction_reference(),
+    )
+    .await?;
 
     let mut cart_bound = BTreeSet::new();
     for (row, item) in rows.iter_mut().zip(&pairs) {
@@ -693,9 +697,24 @@ async fn release_and_checkpoint_in_tx(
         };
         let context = context.clone().with_deadline(budget);
         if let Some(cart_bound) = cart_bound {
-            release_compensating_checkout_in_tx(txn, events, &context, request, cart_bound).await?;
+            release_compensating_checkout_in_tx(
+                txn,
+                events,
+                &context,
+                request,
+                cart_bound,
+                &crate::services::context::embedded_inventory_transaction_reference(),
+            )
+            .await?;
         } else {
-            release_adopted_checkout_in_tx(txn, events, &context, request).await?;
+            release_adopted_checkout_in_tx(
+                txn,
+                events,
+                &context,
+                request,
+                &crate::services::context::embedded_inventory_transaction_reference(),
+            )
+            .await?;
         }
     }
     let all_line_ids = order.lines.iter().map(|line| line.id).collect::<Vec<_>>();

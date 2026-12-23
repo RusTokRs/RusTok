@@ -24,9 +24,13 @@ pub struct InProcessInventoryReservationPort {
 }
 
 impl InProcessInventoryReservationPort {
-    pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+    pub fn new(
+        product: crate::InventoryProductAvailabilityRuntime,
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+    ) -> Self {
         Self {
-            inner: Arc::new(crate::InventoryService::new(db, event_bus)),
+            inner: Arc::new(crate::InventoryService::new(product, db, event_bus)),
         }
     }
 
@@ -44,10 +48,13 @@ impl InProcessInventoryReservationPort {
 }
 
 pub fn in_process_inventory_reservation_port(
+    product: crate::InventoryProductAvailabilityRuntime,
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
 ) -> Arc<dyn InventoryReservationPort> {
-    Arc::new(InProcessInventoryReservationPort::new(db, event_bus))
+    Arc::new(InProcessInventoryReservationPort::new(
+        product, db, event_bus,
+    ))
 }
 
 /// The two Inventory capabilities used by one checkout must refer to the same
@@ -59,11 +66,12 @@ pub struct InventoryCheckoutRuntime {
 }
 
 impl InventoryCheckoutRuntime {
-    pub fn in_process(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
-        Self {
-            availability: in_process_inventory_reservation_port(db.clone(), events.clone()),
-            reservations: crate::in_process_inventory_reservation_identity_port(db, events),
-        }
+    pub fn in_process(
+        product: crate::InventoryProductAvailabilityRuntime,
+        db: DatabaseConnection,
+        events: TransactionalEventBus,
+    ) -> Self {
+        Self::with_product_availability(db, events, product)
     }
 
     pub fn with_product_availability(

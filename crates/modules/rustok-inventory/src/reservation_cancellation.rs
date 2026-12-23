@@ -38,8 +38,9 @@ pub async fn release_adopted_checkout_in_tx(
     events: &TransactionalEventBus,
     context: &PortContext,
     adoption: InventoryIdentityReservationAdoptionRequest,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<(), PortError> {
-    release_checkout_in_tx(txn, events, context, adoption, &BTreeSet::new()).await
+    release_checkout_in_tx(txn, events, context, adoption, &BTreeSet::new(), product).await
 }
 
 /// Close an incomplete checkout's exact active allocations under the Order
@@ -52,8 +53,9 @@ pub async fn release_compensating_checkout_in_tx(
     context: &PortContext,
     adoption: InventoryIdentityReservationAdoptionRequest,
     cart_bound: &BTreeSet<Uuid>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<(), PortError> {
-    release_checkout_in_tx(txn, events, context, adoption, cart_bound).await
+    release_checkout_in_tx(txn, events, context, adoption, cart_bound, product).await
 }
 
 async fn release_checkout_in_tx(
@@ -62,6 +64,7 @@ async fn release_checkout_in_tx(
     context: &PortContext,
     mut adoption: InventoryIdentityReservationAdoptionRequest,
     cart_bound: &BTreeSet<Uuid>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<(), PortError> {
     let started = Instant::now();
     context.require_policy(PortCallPolicy::write())?;
@@ -103,7 +106,8 @@ async fn release_checkout_in_tx(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    let variants = load_tenant_variants(context, OPERATION, txn, tenant_id, &variant_ids).await?;
+    let variants =
+        load_tenant_variants(product, context, OPERATION, txn, tenant_id, &variant_ids).await?;
     let mut items = BTreeMap::new();
     let mut event_plans = Vec::new();
     // Same Variant order as adoption and shipment. Hold all item locks before touching allocations.
@@ -233,13 +237,9 @@ async fn release_checkout_in_tx(
     }
     for plan in event_plans {
         check_budget()?;
-        plan.publish(
-            txn,
-            events,
-            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
-        )
-        .await
-        .map_err(|error| inventory_error_to_port_error(context, OPERATION, error))?;
+        plan.publish(txn, events, product)
+            .await
+            .map_err(|error| inventory_error_to_port_error(context, OPERATION, error))?;
     }
     check_budget()
 }
@@ -251,6 +251,7 @@ pub async fn verify_checkout_adoptions_in_tx(
     txn: &DatabaseTransaction,
     context: &PortContext,
     mut adoption: InventoryIdentityReservationAdoptionRequest,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<BTreeSet<Uuid>, PortError> {
     let started = Instant::now();
     context.require_policy(PortCallPolicy::write())?;
@@ -284,7 +285,7 @@ pub async fn verify_checkout_adoptions_in_tx(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    load_tenant_variants(context, OPERATION, txn, tenant_id, &variants).await?;
+    load_tenant_variants(product, context, OPERATION, txn, tenant_id, &variants).await?;
     let mut items = BTreeMap::new();
     for variant in variants {
         check_budget()?;

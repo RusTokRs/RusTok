@@ -257,7 +257,7 @@ pub(super) async fn refresh_batch(
                     // The native page scan already verified its owner and baseline.
                     Vec::new()
                 } else {
-                    load_channel_stock_in_transaction(&tx, &scoped_context, baseline_id, variants)
+                    load_channel_stock_in_transaction(&tx, &scoped_context, baseline_id, variants, &rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(rustok_product::in_process_product_variant_inventory_transaction_port()))
                         .await?
                 };
                 let current = tx
@@ -636,6 +636,9 @@ impl<'a> SeparateStockScope<'a> {
             &self.request.context,
             self.request.baseline_id,
             &self.request.variants,
+            &rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+                rustok_product::in_process_product_variant_inventory_transaction_port(),
+            ),
         )
         .await?;
         let selected = transaction

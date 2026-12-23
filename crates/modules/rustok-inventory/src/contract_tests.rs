@@ -59,7 +59,11 @@ async fn checkout_runtime_keeps_both_owner_admission_boundaries() {
     let events = rustok_core::events::TransactionalEventBus::new(Arc::new(
         rustok_outbox_storage::OutboxTransport::new(db.clone()),
     ));
-    let runtime = crate::InventoryCheckoutRuntime::in_process(db, events);
+    let runtime = crate::InventoryCheckoutRuntime::in_process(
+        crate::InventoryProductAvailabilityRuntime::embedded_native(db.clone()),
+        db,
+        events,
+    );
     assert!(Arc::ptr_eq(
         &runtime.availability_port(),
         &runtime.clone().availability_port()
@@ -115,14 +119,27 @@ async fn identity_adoption_public_boundary_rejects_bad_admission_before_persiste
         rustok_outbox_storage::OutboxTransport::new(db.clone()),
     ));
     let ports: [std::sync::Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort>; 4] = [
-        in_process_inventory_reservation_identity_port(db.clone(), events.clone()),
-        crate::ports::in_process_inventory_reservation_identity_port(db.clone(), events.clone()),
+        in_process_inventory_reservation_identity_port(
+            crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+            db.clone(),
+            events.clone(),
+        ),
+        crate::ports::in_process_inventory_reservation_identity_port(
+            crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+            db.clone(),
+            events.clone(),
+        ),
         std::sync::Arc::new(crate::PersistentInventoryReservationIdentityPort::new(
+            crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
             db.clone(),
             events.clone(),
         )),
         std::sync::Arc::new(
-            crate::ports::PersistentInventoryReservationIdentityPort::new(db, events),
+            crate::ports::PersistentInventoryReservationIdentityPort::new(
+                crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+                db,
+                events,
+            ),
         ),
     ];
     let request = InventoryIdentityReservationAdoptionRequest {

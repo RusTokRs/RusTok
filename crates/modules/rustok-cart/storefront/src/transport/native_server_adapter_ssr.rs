@@ -285,6 +285,23 @@ pub(super) async fn storefront_cart_decrement_line_item(
                     events.clone(),
                 )
             });
+        let inventory_product = if scope
+            .host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .is_some_and(|registry| !registry.contains("product"))
+        {
+            rustok_inventory::InventoryProductAvailabilityRuntime::default()
+        } else {
+            scope
+                .host
+                .shared_get::<rustok_inventory::InventoryProductAvailabilityRuntime>()
+                .unwrap_or_else(|| {
+                    rustok_inventory::InventoryProductAvailabilityRuntime::new(
+                        product.variant_inventory_reference_read_port(),
+                    )
+                    .with_native_reference(product.variant_inventory_transaction_port())
+                })
+        };
         let workflow = rustok_commerce::storefront_cart_runtime::StorefrontCartRuntime::new(
             product.read_port(),
             rustok_pricing::in_process_pricing_read_port(
@@ -296,7 +313,11 @@ pub(super) async fn storefront_cart_decrement_line_item(
                     .shared_get::<rustok_pricing::PricingChannelRuntime>(),
             ),
             port,
-            rustok_inventory::in_process_inventory_reservation_port(scope.host.db_clone(), events),
+            rustok_inventory::in_process_inventory_reservation_port(
+                inventory_product,
+                scope.host.db_clone(),
+                events,
+            ),
         );
         workflow
             .update_line_item_quantity(

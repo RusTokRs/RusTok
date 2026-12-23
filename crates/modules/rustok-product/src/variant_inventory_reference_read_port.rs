@@ -260,3 +260,14 @@ impl rustok_product_ports::ProductVariantInventoryTransactionPort
         .await
     }
 }
+
+/// Explicit compatibility composition for hosts selecting the embedded Product
+/// owner. Both capabilities are created by Product, never by its consumers.
+pub fn in_process_product_inventory_reference_ports(
+    db: &DatabaseConnection,
+) -> rustok_product_ports::ProductInventoryNativePorts<sea_orm::DatabaseTransaction, DbErr> {
+    (
+        in_process_product_variant_inventory_reference_read_port(db.clone()),
+        in_process_product_variant_inventory_transaction_port(),
+    )
+}

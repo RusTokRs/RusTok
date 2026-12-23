@@ -124,14 +124,10 @@ impl BootstrapService {
         location: &entities::stock_location::Model,
         actor_id: Uuid,
         input: InitialInventory,
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> Result<(), sea_orm::DbErr> {
         Self::create_initial_records_with_product_in_tx(
-            conn,
-            events,
-            location,
-            actor_id,
-            input,
-            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+            conn, events, location, actor_id, input, product,
         )
         .await
     }
@@ -249,14 +245,10 @@ impl BootstrapService {
         actor_id: Uuid,
         variant_id: Uuid,
         sku: Option<String>,
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> Result<(), super::QuantityWriteError> {
         Self::sync_variant_sku_with_product_in_tx(
-            txn,
-            tenant_id,
-            actor_id,
-            variant_id,
-            sku,
-            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+            txn, tenant_id, actor_id, variant_id, sku, product,
         )
         .await
     }
@@ -310,6 +302,7 @@ impl BootstrapService {
         variant_id: Uuid,
         quantity: i32,
         expected_quantity: i32,
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> Result<(), super::QuantityWriteError> {
         Self::update_initial_quantity_with_product_in_tx(
             txn,
@@ -319,7 +312,7 @@ impl BootstrapService {
             variant_id,
             quantity,
             expected_quantity,
-            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+            product,
         )
         .await
     }
@@ -353,33 +346,32 @@ impl BootstrapService {
         Ok(())
     }
 
-    pub async fn load_available_quantities<C>(
+    pub async fn load_available_quantities<
+        C: super::public_channel::AsInventoryProjectionConnection,
+    >(
         conn: &C,
         tenant_id: Uuid,
         variant_ids: &[Uuid],
-    ) -> Result<HashMap<Uuid, i32>, sea_orm::DbErr>
-    where
-        C: ConnectionTrait,
-    {
+        product: &crate::InventoryProductAvailabilityRuntime,
+    ) -> Result<HashMap<Uuid, i32>, sea_orm::DbErr> {
         if tenant_id.is_nil() {
             return Err(sea_orm::DbErr::Custom(
-                "tenant_id must not be a nil UUID".to_string(),
+                "tenant_id must not be a nil UUID".into(),
             ));
         }
-        if variant_ids.iter().any(|id| id.is_nil()) {
+        if variant_ids.iter().any(Uuid::is_nil) {
             return Err(sea_orm::DbErr::Custom(
-                "variant_ids must not contain a nil UUID".to_string(),
+                "variant_ids must not contain a nil UUID".into(),
             ));
         }
-        if variant_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-
-        // INVARIANT: Inventory item/level rows are tenant-less. Prove the complete
-        // Variant and parent Product set before resolving any stock identity.
-        super::public_channel::require_tenant_variant_identities(conn, tenant_id, variant_ids)
-            .await?;
-        Self::load_available_quantities_for_verified_skus(conn, tenant_id, variant_ids).await
+        crate::product_inventory_port::read_product_scoped_quantities(
+            product,
+            conn.as_inventory_projection_connection(),
+            tenant_id,
+            variant_ids,
+            crate::product_inventory_port::StockProjectionScope::AllLocations,
+        )
+        .await
     }
 
     /// Stock-only owner projection. The caller has proved the exact Product scope.
@@ -411,6 +403,7 @@ impl BootstrapService {
         tenant_id: Uuid,
         actor_id: Uuid,
         variant_ids: &[Uuid],
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> Result<(), CatalogDeletionError> {
         Self::delete_records_for_variants_with_product_in_tx(
             txn,
@@ -418,7 +411,7 @@ impl BootstrapService {
             tenant_id,
             actor_id,
             variant_ids,
-            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+            product,
         )
         .await
     }
@@ -508,6 +501,7 @@ mod tests {
             &loc,
             Uuid::new_v4(),
             input,
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
         )
         .await
         .expect_err("nil location.id must be rejected");
@@ -544,6 +538,7 @@ mod tests {
             &loc,
             Uuid::new_v4(),
             nil_variant_input,
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
         )
         .await
         .expect_err("nil variant_id must be rejected");
@@ -560,6 +555,7 @@ mod tests {
             &loc,
             Uuid::new_v4(),
             negative_qty_input,
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
         )
         .await
         .expect_err("negative available_quantity must be rejected");
@@ -600,6 +596,7 @@ mod tests {
                 sku: None,
                 available_quantity: 0,
             },
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
         )
         .await
         .unwrap_err();
@@ -616,7 +613,14 @@ mod tests {
         let actor = Uuid::new_v4();
         for (variant, quantity) in [(Uuid::nil(), 5), (Uuid::new_v4(), -1)] {
             let error = BootstrapService::update_initial_quantity_in_tx(
-                &txn, &events, tenant, actor, variant, quantity, 0,
+                &txn,
+                &events,
+                tenant,
+                actor,
+                variant,
+                quantity,
+                0,
+                &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
             )
             .await
             .expect_err("invalid quantity input must fail before querying missing tables");
@@ -633,17 +637,27 @@ mod tests {
     #[tokio::test]
     async fn test_bootstrap_service_nil_slice_guards() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        let err = BootstrapService::load_available_quantities(&db, Uuid::new_v4(), &[Uuid::nil()])
-            .await
-            .expect_err("nil variant_id in slice must be rejected");
+        let err = BootstrapService::load_available_quantities(
+            &db,
+            Uuid::new_v4(),
+            &[Uuid::nil()],
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+        )
+        .await
+        .expect_err("nil variant_id in slice must be rejected");
         assert!(
             err.to_string()
                 .contains("variant_ids must not contain a nil UUID")
         );
 
-        let tenant_error = BootstrapService::load_available_quantities(&db, Uuid::nil(), &[])
-            .await
-            .expect_err("nil tenant must be rejected even for an empty projection");
+        let tenant_error = BootstrapService::load_available_quantities(
+            &db,
+            Uuid::nil(),
+            &[],
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+        )
+        .await
+        .expect_err("nil tenant must be rejected even for an empty projection");
         assert!(
             tenant_error
                 .to_string()
@@ -658,6 +672,7 @@ mod tests {
             Uuid::new_v4(),
             Uuid::new_v4(),
             &[Uuid::new_v4(), Uuid::nil()],
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
         )
         .await
         .expect_err("nil variant_id in delete slice must be rejected");

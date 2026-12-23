@@ -369,21 +369,21 @@ Never regenerate over an existing owner to bring its code up to date.
 
 ### Public contract migration by module
 
-**Current contract inventory, 2026-12-23 (source revision `ccd7835e96` plus the Inventory native history/deletion continuation).**
+**Current contract inventory, 2026-12-23 (source revision `a30a34d8d1` plus the Inventory runtime cutover).**
 The full metadata inventory contains 70 native owners, 27 nested ports packages,
-54 portable import pairs, and 65 runtime import pairs. The active review below
+54 portable import pairs, and 64 runtime import pairs. The active review below
 excludes Automation and Workflow, which are separate work: 68 owners, 26 nested
-ports packages, 53 portable and 64 runtime import pairs by in-scope consumer.
+ports packages, 53 portable and 63 runtime import pairs by in-scope consumer.
 The existing Workflow row is retained only as historical context; it is not
 reviewed or included in these counts. Automation is not reviewed here. The
 original reviewed 69-owner baseline at `d122cbaf6b` had 21 nested ports,
 44 portable and 76 runtime imports. The union of stock, Digital Case,
 Marketplace and unselected packages is an inventory, never a deployment recipe.
 
-**Status:** structural layout passes for 18 of 26 published packages; eight
+**Status:** structural layout passes for 19 of 26 published packages; seven
 have a first layout blocker, and 42 in-scope owners have no nested package.
 A missing package can be appropriate when no actual external consumer exists;
-classify its operations before adding one. Cart, Blog and Profiles have zero
+classify its operations before adding one. Cart, Blog, Profiles and Inventory have zero
 direct foreign owner-runtime imports. A layout pass is NOT completion of all
 consumer operations, remote transports, independent packaging or cluster testing.
 
@@ -398,10 +398,10 @@ It does not change delivery order, module selection or FBA readiness.
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 6 | 0 | 1 | 5 |
-| Stock Optional | 45 | 20 | 43 | 50 | 46 |
+| Stock Optional | 45 | 20 | 43 | 50 | 45 |
 | Additional profile owners | 9 | 0 | 17 | 1 | 13 |
 | Outside reviewed profiles | 1 | 0 | 1 | 1 | 0 |
-| **Total** | **68** | **26** | **61** | **53** | **64** |
+| **Total** | **68** | **26** | **61** | **53** | **63** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -509,7 +509,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`forum`](../../crates/modules/rustok-forum/docs/implementation-plan.md) | [`ForumModerationReportPort`](../../crates/modules/rustok-forum/src/moderation_report.rs) | content, events, media, taxonomy | **P** channel, media, profiles, reactions, search / **R** flex, moderation, notifications | No package | Partial | Profiles mention contract, portable richtext/content and Reactions cutovers verified; Flex, Moderation and Notifications remain runtime imports. Reversible deletion and visibility verified; remote evidence open. |
 | [`fulfillment`](../../crates/modules/rustok-fulfillment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-fulfillment/ports/Cargo.toml) | [`ShippingOptionReadPort`](../../crates/modules/rustok-fulfillment/ports/src/lib.rs) | — | — | Pass | Partial | Cart consumes a selected shipping reader through the public contract; 108 scoped tests include missing owner, wrong scope/currency, timeout and rollback. Other Fulfillment consumers remain reviewable. |
 | [`groups`](../../crates/modules/rustok-groups/docs/implementation-plan.md) | [`GroupTaxonomyPort`](../../crates/modules/rustok-groups/src/ports/taxonomy.rs) | — | **R** moderation, notifications | No package | Queued | Category scope and direct tag-port rollback verified on SQLite; no group-level tag mutation claim. |
-| [`inventory`](../../crates/modules/rustok-inventory/docs/implementation-plan.md) [ports](../../crates/modules/rustok-inventory/ports/Cargo.toml) | [`ProductVariantInventoryReferenceReadPort`](../../crates/modules/rustok-product/ports/src/inventory_reference.rs) | events, product | **P** product / **R** product | Blocked | Partial | Selected public availability read and storefront identity port; nonlocking policy reads verify scope without Product tables. Selected native SKU lock for reservation/quantity and reverse stock lifecycle use public declarations. Deletion lock, baseline cursor, source parent proof and reverse stock reads now traverse the native reference contract; 170 scoped Rust tests, 46 source-contract cases and Commerce server/Inventory Admin SSR checks passed. Ordinary legacy reads and embedded factories still import Product runtime. No strict Inventory layout or remote reservation claim. |
+| [`inventory`](../../crates/modules/rustok-inventory/docs/implementation-plan.md) [ports](../../crates/modules/rustok-inventory/ports/Cargo.toml) | [`ProductVariantInventoryReferenceReadPort`](../../crates/modules/rustok-product/ports/src/inventory_reference.rs) | events, product | **P** product | Pass | Partial | Selected public availability read and storefront identity port; nonlocking policy reads verify scope without Product tables. Selected native SKU lock for reservation/quantity and reverse stock lifecycle use public declarations. Deletion lock, baseline cursor, source parent proof and reverse stock reads now traverse the native reference contract; 170 scoped Rust tests, 46 source-contract cases and Commerce server/Inventory Admin SSR checks passed. Normal/build Cargo graph is now free of Product runtime; dev tests keep the real owner. Official strict owner layout passes; selected Commerce server, Inventory Admin SSR and Cart Storefront SSR compile, and Commerce and Distribution test targets and the two migration smoke targets type-check. No remote reservation claim. |
 | [`media`](../../crates/modules/rustok-media/docs/implementation-plan.md) [ports](../../crates/modules/rustok-media/ports/Cargo.toml) | [`LocalizedMediaImportPort`](../../crates/modules/rustok-media/ports/src/localized_import.rs) | — | — | Pass | Queued | Revoke AI intent before import and retry a committed import by identity. |
 | [`messenger`](../../crates/modules/rustok-messenger/docs/implementation-plan.md) | [`MessengerPort`](../../crates/modules/rustok-messenger/src/ports/messenger_port.rs) | — | **R** notifications | No package | Review | Check channel membership before message reads and notification delivery. |
 | [`moderation`](../../crates/modules/rustok-moderation/docs/implementation-plan.md) | [`ModerationCommandPort`](../../crates/modules/rustok-moderation/src/ports.rs) | — | — | No package | Review | Replay a case decision and verify exactly one authorized owner effect. |
@@ -562,13 +562,13 @@ counting and paging. Include a missing eligible row in the comparison.
 
 #### Contract package layout checks
 
-**Current strict check (2026-12-23, `d39ec876a1`, ignoring Automation/Workflow):**
-18/26 pass, 8/26 blocked. The first blocker is not a whole-owner review.
+**Current strict check (2026-12-23, `a30a34d8d1` plus Inventory cutover, ignoring Automation/Workflow):**
+19/26 pass, 7/26 blocked. The first blocker is not a whole-owner review.
 
 | Current result | Owners | Next action |
 | --- | --- | --- |
-| Pass (18) | accounting, blog, cache, cart, comments, customer, email, flex, fulfillment, index, media, payment, profiles, rbac, reactions, region, tax, taxonomy | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
-| Foreign runtime (5) | Inventory → Product; Order → Flex; Pricing → Channel; Product → Flex; Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. |
+| Pass (19) | accounting, blog, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, media, payment, profiles, rbac, reactions, region, tax, taxonomy | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
+| Foreign runtime (4) | Order → Flex; Pricing → Channel; Product → Flex; Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. |
 | Storage in ports manifest (2) | Channel; Search | Separate embedded storage adapters from portable contract packages. |
 | Runtime API feature in ports (1) | Newsletter | Separate embedded registration from the portable campaign contract. |
 | No package (42) | See module rows | Check actual consumers before publishing; no empty contract packages. |
@@ -719,7 +719,7 @@ present in the checkout (including newly generated source). The totals count
 unique consumer/provider pairs per package kind; qualifiers preserve optional,
 build and target-specific declarations. It rejects duplicate or unmatched
 native identities and missing canonical ports workspace members. It does not
-infer runtime readiness, selected feature graphs or enforcement. The current full snapshot is 70/27/54/65; the
+infer runtime readiness, selected feature graphs or enforcement. The current full snapshot is 70/27/54/64; the
 68-owner reviewed snapshot and strict layout counts are above. The December
 22 run reproduced the 69-owner, 21-port, 44 portable-edge and 76 runtime-edge
 baseline. In the actual freshly generated localized dual-owner workspace it

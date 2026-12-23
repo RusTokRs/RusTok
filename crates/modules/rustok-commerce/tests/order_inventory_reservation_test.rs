@@ -81,6 +81,7 @@ async fn setup() -> (
         db.clone(),
         CatalogService::new(db.clone(), event_bus.clone())
             .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+                rustok_commerce::services::context::embedded_inventory_transaction_reference(),
                 db.clone(),
                 support::outbox_event_bus(&db),
             ))
@@ -91,7 +92,11 @@ async fn setup() -> (
                     rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
                 )),
             )),
-        InventoryService::new(db.clone(), support::outbox_event_bus(&db)),
+        InventoryService::new(
+            rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+            db.clone(),
+            support::outbox_event_bus(&db),
+        ),
         OrderService::new(db, event_bus),
     )
 }
@@ -938,6 +943,7 @@ async fn return_restock_adds_stock_once_and_skips_untracked_lines() {
         &support::outbox_event_bus(&db),
         return_restock_context(tenant_id, line.return_id),
         &[line, untracked],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("restock should succeed");
@@ -954,6 +960,7 @@ async fn return_restock_adds_stock_once_and_skips_untracked_lines() {
         &support::outbox_event_bus(&db),
         return_restock_context(tenant_id, line.return_id),
         &[line],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("replay should succeed");
@@ -975,7 +982,8 @@ async fn return_restock_adds_stock_once_and_skips_untracked_lines() {
             &db,
             &support::outbox_event_bus(&db),
             return_restock_context(tenant_id, line.return_id),
-            &[invalid]
+            &[invalid],
+            &rustok_commerce::services::context::embedded_inventory_transaction_reference()
         )
         .await
         .is_err(),
@@ -1053,9 +1061,15 @@ async fn return_restock_refuses_foreign_tenant_and_does_not_reclassify_missing_t
     let f = shipped_return_stock_fixture().await;
     let foreign = return_restock_context(Uuid::new_v4(), f.line.return_id);
     assert!(
-        restock_returned_items(&f.db, &support::outbox_event_bus(&f.db), foreign, &[f.line])
-            .await
-            .is_err()
+        restock_returned_items(
+            &f.db,
+            &support::outbox_event_bus(&f.db),
+            foreign,
+            &[f.line],
+            &rustok_commerce::services::context::embedded_inventory_transaction_reference()
+        )
+        .await
+        .is_err()
     );
     let missing = ReturnRestockLine {
         order_line_item_id: Uuid::new_v4(),
@@ -1066,6 +1080,7 @@ async fn return_restock_refuses_foreign_tenant_and_does_not_reclassify_missing_t
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[missing],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect_err("a tracked missing allocation is not SKU-less");
@@ -1095,6 +1110,7 @@ async fn return_restock_refuses_ambiguous_consumed_allocations_instead_of_taking
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[f.line],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect_err("allocation ambiguity refuses");
@@ -1112,6 +1128,7 @@ async fn return_restock_changed_replay_refuses_and_preserves_the_original_receip
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[f.line],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("initial restock");
@@ -1139,7 +1156,8 @@ async fn return_restock_changed_replay_refuses_and_preserves_the_original_receip
                 &f.db,
                 &support::outbox_event_bus(&f.db),
                 return_restock_context(f.tenant_id, changed.return_id),
-                &[changed]
+                &[changed],
+                &rustok_commerce::services::context::embedded_inventory_transaction_reference()
             )
             .await
             .is_err()
@@ -1160,6 +1178,7 @@ async fn return_restock_exact_replay_uses_saved_receipt_without_reselecting_a_le
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[f.line],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("initial restock");
@@ -1193,6 +1212,7 @@ async fn return_restock_exact_replay_uses_saved_receipt_without_reselecting_a_le
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[f.line],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("exact saved receipt");
@@ -1220,6 +1240,7 @@ async fn return_restock_overflow_rolls_back_every_new_receipt_and_stock_addition
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[first, second],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect_err("checked grouped addition overflows after receipt admissions");
@@ -1231,6 +1252,7 @@ async fn return_restock_overflow_rolls_back_every_new_receipt_and_stock_addition
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[first],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect_err("checked on-hand addition also rolls back its receipt");
@@ -1253,7 +1275,8 @@ async fn return_restock_rejects_a_later_invalid_line_without_partial_batch_effec
             &f.db,
             &support::outbox_event_bus(&f.db),
             return_restock_context(f.tenant_id, f.line.return_id),
-            &[f.line, invalid]
+            &[f.line, invalid],
+            &rustok_commerce::services::context::embedded_inventory_transaction_reference()
         )
         .await
         .is_err()
@@ -1297,6 +1320,7 @@ async fn return_restock_global_primary_key_collision_never_adopts_a_foreign_tena
         &support::outbox_event_bus(&db),
         return_restock_context(tenant_a, line.return_id),
         &[line],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("tenant A restock");
@@ -1311,6 +1335,7 @@ async fn return_restock_global_primary_key_collision_never_adopts_a_foreign_tena
         &support::outbox_event_bus(&db),
         return_restock_context(tenant_b, conflicting.return_id),
         &[conflicting],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect_err("foreign key claim refuses");
@@ -1368,18 +1393,21 @@ async fn concurrent_return_restock_keeps_one_receipt_and_one_stock_addition() {
     let f = shipped_return_stock_fixture().await;
     let lines = [f.line];
     let events = support::outbox_event_bus(&f.db);
+    let product = rustok_commerce::services::context::embedded_inventory_transaction_reference();
     let (left, right) = tokio::join!(
         restock_returned_items(
             &f.db,
             &events,
             return_restock_context(f.tenant_id, f.line.return_id),
-            &lines
+            &lines,
+            &product
         ),
         restock_returned_items(
             &f.db,
             &events,
             return_restock_context(f.tenant_id, f.line.return_id),
-            &lines
+            &lines,
+            &product
         ),
     );
     assert!(left.is_ok() || right.is_ok());
@@ -1396,6 +1424,7 @@ async fn concurrent_return_restock_keeps_one_receipt_and_one_stock_addition() {
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &lines,
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("same-identity replay");
@@ -1439,6 +1468,7 @@ async fn archived_return_location_replays_exactly_but_refuses_new_or_mixed_stock
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id).with_channel("public-shop"),
         &[f.line],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("saved active location does not require fresh channel visibility");
@@ -1472,6 +1502,7 @@ async fn archived_return_location_replays_exactly_but_refuses_new_or_mixed_stock
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant_id, f.line.return_id),
         &[f.line],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("exact archived receipt still proves an earlier movement");
@@ -1488,6 +1519,7 @@ async fn archived_return_location_replays_exactly_but_refuses_new_or_mixed_stock
             &support::outbox_event_bus(&f.db),
             return_restock_context(f.tenant_id, f.line.return_id),
             &lines,
+            &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
         )
         .await
         .expect_err("fresh archived-location movement requires reconciliation");

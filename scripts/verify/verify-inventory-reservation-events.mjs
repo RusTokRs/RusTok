@@ -159,12 +159,11 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
   const locked = body(refs, "lock_variant_reference_with_parent_proof_in_tx");
   require(locked, "product_in_tenant(tenant_id, variant.product_id)", "lock path proves the original parent");
   before(locked, "if parent_id != Some(variant.product_id)", "Ok(VariantLockLookup::Found(variant))", "do not admit a missing or foreign parent");
-  require(body(sources.productPort, "find_variant_info_for_reservation"), "embedded_transaction()", "legacy native lock selects its explicit Product binding");
+  require(body(sources.selectedReference, "read_variant_reference_in_tx"), "require_native_reference()?", "native readers require selected Product authority");
+  require(body(sources.productReferenceAdapter, "read_variant_reference_in_tx"), "find_variant_reference_in_conn( txn, tenant_id, variant_id, )", "native Product owner still performs the actual nonlocking query");
   require(body(sources.selectedReference, "find_variant_info_for_reservation"), "lock_variant_reference_in_tx(txn, tenant_id, variant_id)", "Inventory locks through the selected Product contract");
   require(body(sources.selectedReference, "lock_variant_reference_in_tx"), "verify_native_reference(tenant_id, variant_id, variant)?", "selected Variant scope is verified");
   require(body(sources.productReferenceAdapter, "lock_variant_reference_in_tx"), "lock_variant_reference_with_parent_proof_in_tx( txn, tenant_id, variant_id, )", "Inventory locks through Product owner");
-  require(body(sources.productPort, "find_variant_info_from_conn"), "find_variant_reference_in_conn(conn, tenant_id, variant_id)", "Inventory reads through Product owner");
-  require(body(sources.productPort, "get_variant_info_from_conn"), "find_variant_info_from_conn(conn, tenant_id, variant_id)", "native Inventory reads use the same proof");
 
   const service = runtime(sources.service);
   require(body(service, "load_variant"), "read_variant_reference_in_tx(conn, tenant_id, variant_id)", "native release reads selected Product proof in transaction");

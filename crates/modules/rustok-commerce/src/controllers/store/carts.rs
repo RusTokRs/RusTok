@@ -391,10 +391,7 @@ pub async fn add_cart_line_item(
             runtime.pricing_channel_runtime(),
         ),
         runtime.cart_storefront_port(),
-        rustok_inventory::in_process_inventory_reservation_port(
-            runtime.db_clone(),
-            runtime.event_bus(),
-        ),
+        runtime.checkout_inventory()?.availability_port(),
     );
     let write_context = super::storefront_cart_port_context(
         tenant.id,
@@ -524,10 +521,7 @@ pub async fn update_cart_line_item(
             runtime.pricing_channel_runtime(),
         ),
         storefront_port,
-        rustok_inventory::in_process_inventory_reservation_port(
-            runtime.db_clone(),
-            runtime.event_bus(),
-        ),
+        runtime.checkout_inventory()?.availability_port(),
     );
     let write_context = super::storefront_cart_port_context(
         tenant.id,

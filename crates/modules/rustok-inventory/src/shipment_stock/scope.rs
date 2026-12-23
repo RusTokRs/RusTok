@@ -135,6 +135,7 @@ pub(super) async fn lock_items(
     context: &PortContext,
     tenant_id: Uuid,
     batch: &ShipmentStockBatch,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<LockedItems, PortError> {
     let variants = batch
         .lines
@@ -142,8 +143,15 @@ pub(super) async fn lock_items(
         .filter_map(|line| line.variant_id)
         .collect::<BTreeSet<_>>();
     let variant_ids_vec = variants.iter().copied().collect::<Vec<_>>();
-    let variants_map =
-        load_tenant_variants(context, OPERATION, txn, tenant_id, &variant_ids_vec).await?;
+    let variants_map = load_tenant_variants(
+        product,
+        context,
+        OPERATION,
+        txn,
+        tenant_id,
+        &variant_ids_vec,
+    )
+    .await?;
     let mut items = BTreeMap::new();
     let mut products = BTreeMap::new();
     for variant_id in &variants {

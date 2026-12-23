@@ -76,6 +76,7 @@ fn catalog_fixture(db: &DatabaseConnection, event_bus: TransactionalEventBus) ->
             )),
         ))
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
             db.clone(),
             event_bus,
         ))
@@ -136,6 +137,9 @@ async fn setup_checkout() -> (
                     .cart_service(db.clone()),
             ),
             std::sync::Arc::new(rustok_inventory::InventoryService::new(
+                rustok_commerce::services::context::embedded_inventory_product_reference(
+                    &db.clone(),
+                ),
                 db.clone(),
                 event_bus.clone(),
             )),
@@ -563,6 +567,7 @@ fn build_schema_with_region(
         .with_shared_value(cart_shipping.storefront_port(db.clone()))
         .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()))
         .with_shared_value(rustok_inventory::InventoryCheckoutRuntime::in_process(
+            rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
             db.clone(),
             event_bus.clone(),
         ))

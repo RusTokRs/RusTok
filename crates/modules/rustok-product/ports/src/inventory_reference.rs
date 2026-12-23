@@ -2,6 +2,7 @@
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub const VARIANT_INVENTORY_REFERENCE_READ_CLAIM: &str = "product.variant_inventory_reference.read";
@@ -124,3 +125,10 @@ pub trait ProductVariantInventoryTransactionPort: Send + Sync {
         variant_id: Uuid,
     ) -> Result<VariantLockLookup, Self::StorageError>;
 }
+
+/// A host-selected Product read capability paired with its native transaction
+/// capability. The tuple does not contain an ORM dependency or select an owner.
+pub type ProductInventoryNativePorts<T, E> = (
+    Arc<dyn ProductVariantInventoryReferenceReadPort>,
+    Arc<dyn ProductVariantInventoryTransactionPort<Transaction = T, StorageError = E>>,
+);

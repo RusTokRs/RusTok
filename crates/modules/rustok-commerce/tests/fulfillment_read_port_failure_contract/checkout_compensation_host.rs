@@ -372,6 +372,7 @@ async fn build_fixture_on_db(
     let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
         .with_shared_value(events.clone())
         .with_shared_value(rustok_inventory::InventoryCheckoutRuntime::in_process(
+            rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
             db.clone(),
             events,
         ));

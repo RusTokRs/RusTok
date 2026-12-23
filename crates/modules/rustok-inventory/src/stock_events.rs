@@ -86,6 +86,7 @@ impl StockEventPlan {
         events: &TransactionalEventBus,
         context: &PortContext,
         operation: &'static str,
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> Result<(), PortError> {
         if self.changes.is_empty() {
             return Ok(());
@@ -108,7 +109,7 @@ impl StockEventPlan {
                 self.tenant_id,
                 variant_id,
                 self.actor_id,
-                &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+                product,
             )
             .await
             .map_err(|error| {

@@ -190,6 +190,7 @@ pub(crate) fn test_catalog_service(db: sea_orm::DatabaseConnection) -> CatalogSe
             )),
         ))
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+            crate::services::context::embedded_inventory_transaction_reference(),
             db,
             event_bus.clone(),
         ))

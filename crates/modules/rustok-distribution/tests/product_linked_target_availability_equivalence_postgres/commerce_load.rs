@@ -395,7 +395,7 @@ async fn journey(
                             tx,
                             TENANT_ID,
                             &matching_variants,
-                            Some(CHANNEL),
+                            Some(CHANNEL), &rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(rustok_product::in_process_product_variant_inventory_transaction_port()),
                         )
                         .await?;
                         let query = composed_query_with_ceiling(

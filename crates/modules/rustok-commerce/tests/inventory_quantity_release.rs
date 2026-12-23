@@ -134,6 +134,7 @@ async fn anonymous(
 async fn keyed(stock: &Stock) -> entities::reservation_item::Model {
     let id = Uuid::new_v4();
     in_process_inventory_reservation_identity_port(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
         stock.db.clone(),
         support::outbox_event_bus(&stock.db),
     )
@@ -504,7 +505,11 @@ async fn quantity_selectors_refuse_before_owner_lookup_through_both_public_entry
     let (db, service, _) = setup().await;
     let tenant = Uuid::new_v4();
     let variant = Uuid::new_v4(); // Intentionally absent: selector refusal must precede DB lookup.
-    let wrapper = in_process_inventory_reservation_port(db.clone(), mock_transactional_event_bus());
+    let wrapper = in_process_inventory_reservation_port(
+        rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+        db.clone(),
+        mock_transactional_event_bus(),
+    );
     for port in [&service as &dyn InventoryReservationPort, wrapper.as_ref()] {
         for quantity in [0, 2] {
             for (parent, line) in [(Some(Uuid::new_v4()), None), (None, Some(Uuid::new_v4()))] {

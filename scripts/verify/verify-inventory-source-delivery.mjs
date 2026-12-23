@@ -260,7 +260,7 @@ export function verifyInventorySourceDelivery({ root = repository } = {}) {
     ],
     [
       "physical",
-      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*variant_id,\s*self\.actor_id,\s*&crate::InventoryProductAvailabilityRuntime::embedded_transaction\(\),?\s*\)/,
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*variant_id,\s*self\.actor_id,\s*product,?\s*\)/,
     ],
     [
       "bootstrap",

@@ -354,3 +354,30 @@ fn normalize_currency(value: &str) -> StoreContextResult<String> {
         ))
     }
 }
+
+/// Explicit compatibility composition for a native Commerce host. Product owns
+/// both reference implementations; Inventory only receives the capabilities.
+pub fn embedded_inventory_product_reference(
+    db: &sea_orm::DatabaseConnection,
+) -> rustok_inventory::InventoryProductAvailabilityRuntime {
+    rustok_inventory::InventoryProductAvailabilityRuntime::from_native_ports(
+        rustok_product::in_process_product_inventory_reference_ports(db),
+    )
+}
+
+/// A co-located write participant must use the caller's transaction.
+pub fn embedded_inventory_transaction_reference()
+-> rustok_inventory::InventoryProductAvailabilityRuntime {
+    rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+        rustok_product::in_process_product_variant_inventory_transaction_port(),
+    )
+}
+
+pub(crate) fn inventory_product_reference_from_catalog(
+    runtime: &rustok_product::ProductCatalogReadRuntime,
+) -> rustok_inventory::InventoryProductAvailabilityRuntime {
+    rustok_inventory::InventoryProductAvailabilityRuntime::new(
+        runtime.variant_inventory_reference_read_port(),
+    )
+    .with_native_reference(runtime.variant_inventory_transaction_port())
+}

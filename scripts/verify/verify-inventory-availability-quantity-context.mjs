@@ -95,7 +95,7 @@ for (const marker of [
   'const RELEASE_OPERATION: &str = "release_inventory_reservation";',
   'pub struct InProcessInventoryReservationPort {',
   'inner: Arc<dyn InventoryReservationPort>',
-  'Arc::new(crate::InventoryService::new(db, event_bus))',
+  'Arc::new(crate::InventoryService::new(product, db, event_bus))',
   'pub fn in_process_inventory_reservation_port(',
 ]) requireText(wrapper, marker, `${paths.wrapper}: canonical adapter`);
 
@@ -245,6 +245,16 @@ const inventoryService = read('crates/modules/rustok-inventory/src/services/inve
 const inventoryPortImpl = read('crates/modules/rustok-inventory/src/ports.rs');
 const productContract = read('crates/modules/rustok-product/ports/src/inventory_reference.rs');
 const composition = read('apps/server/src/services/commerce_provider_runtime.rs');
+for (const [source, name] of [
+  [selectedPolicy, 'Inventory selected runtime'],
+  [read('crates/modules/rustok-inventory/src/product_port.rs'), 'Inventory identity validation'],
+  [read('crates/modules/rustok-inventory/src/product_inventory_port.rs'), 'Inventory reverse lifecycle'],
+  [read('crates/modules/rustok-inventory/src/services/public_channel.rs'), 'Inventory projection'],
+]) {
+  const production = source.split('#[cfg(test)]')[0];
+  forbidText(production, 'rustok_product::', name + ': no owner runtime import');
+  forbidText(production, 'embedded_transaction()', name + ': no implicit native owner');
+}
 const selectedRead = functionBody(selectedPolicy, 'read');
 const availabilityRead = functionBody(inventoryService, 'check_variant_availability_for_channel_in_context');
 for (const marker of ['ProductVariantInventoryReferenceReadPort', 'ProductVariantInventoryReferenceRequest', 'VARIANT_INVENTORY_REFERENCE_READ_CLAIM']) requireText(productContract, marker, 'portable Product stock policy');
@@ -259,8 +269,8 @@ const productNativeAdapter = read('crates/modules/rustok-product/src/variant_inv
 requireOrder(functionBody(reverseLifecycle, 'read_quantities_in_tx'), ['require_owned_variants_in_tx(', 'load_stock_for_verified_skus('], 'selected Product proof before reverse stock reads');
 requireText(functionBody(selectedPolicy, 'require_owned_variants_in_tx'), 'actual.as_slice() != batch', 'complete bounded subset must equal requested scope');
 requireText(functionBody(productNativeAdapter, 'list_owned_variant_ids_in_tx'), 'list_owned_variant_ids_in_conn(', 'Product owns the original minimal identity query');
-requireOrder(functionBody(reverseLifecycle, 'read_quantities'), ['require_native_reference()', 'db.begin()', 'read_quantities_in_tx(&txn', 'txn.rollback()'], 'pool read uses selected provider and does not independently commit');
-forbidText(functionBody(reverseLifecycle, 'read_quantities'), '.commit()', 'native borrowed or pool projection cannot commit');
+requireOrder(functionBody(reverseLifecycle, 'read_product_scoped_quantities'), ['require_native_reference()', 'db.begin()', 'read_quantities_in_tx(product, &txn', 'txn.rollback()'], 'pool read uses selected provider and does not independently commit');
+forbidText(functionBody(reverseLifecycle, 'read_product_scoped_quantities'), '.commit()', 'native borrowed or pool projection cannot commit');
 
 
 requireText(productContract, 'ProductVariantInventoryTransactionPort', 'portable native transaction interface');

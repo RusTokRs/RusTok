@@ -31,11 +31,20 @@ const OPERATION: &str = "shipment_stock";
 pub struct InventoryShipmentRuntime {
     db: DatabaseConnection,
     events: TransactionalEventBus,
+    product: crate::InventoryProductAvailabilityRuntime,
 }
 
 impl InventoryShipmentRuntime {
-    pub fn in_process(db: DatabaseConnection, events: TransactionalEventBus) -> Self {
-        Self { db, events }
+    pub fn in_process(
+        product: crate::InventoryProductAvailabilityRuntime,
+        db: DatabaseConnection,
+        events: TransactionalEventBus,
+    ) -> Self {
+        Self {
+            db,
+            events,
+            product,
+        }
     }
 
     /// Apply physical stock, provenance and Events in Fulfillment's transaction on the
@@ -57,6 +66,7 @@ impl InventoryShipmentRuntime {
             action,
             Application::Move(&self.events),
             started,
+            &self.product,
         )
         .await
     }
@@ -70,7 +80,7 @@ impl InventoryShipmentPreparationPort for InventoryShipmentRuntime {
         batch: &ShipmentStockBatch,
         action: ShipmentStockAction,
     ) -> Result<(), PortError> {
-        validate_shipment_stock_preparation(&self.db, context, batch, action).await
+        validate_shipment_stock_preparation(&self.db, context, batch, action, &self.product).await
     }
 }
 
@@ -82,12 +92,22 @@ async fn validate_shipment_stock_preparation(
     context: &PortContext,
     batch: &ShipmentStockBatch,
     action: ShipmentStockAction,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<(), PortError> {
     let started = std::time::Instant::now();
     let bounded = admitted_context(context)?;
     scope::validate_batch(batch)?;
     let txn = db.begin().await.map_err(|error| storage(&bounded, error))?;
-    let result = apply(&txn, &bounded, batch, action, Application::Prepare, started).await;
+    let result = apply(
+        &txn,
+        &bounded,
+        batch,
+        action,
+        Application::Prepare,
+        started,
+        product,
+    )
+    .await;
     let rollback = txn.rollback().await;
     if let Err(cause) = result {
         if rollback.is_err() {
@@ -133,6 +153,7 @@ async fn apply(
     action: ShipmentStockAction,
     application: Application<'_>,
     started: std::time::Instant,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<(), PortError> {
     context.require_policy(PortCallPolicy::write())?;
     scope::validate_batch(batch)?;
@@ -144,7 +165,7 @@ async fn apply(
     require_remaining_budget(context, started)?;
     // Lock all proved SKU items before tenant-less allocations and before provenance/level work.
     let scope::LockedItems { items, products } =
-        scope::lock_items(txn, context, tenant_id, batch).await?;
+        scope::lock_items(txn, context, tenant_id, batch, product).await?;
     require_remaining_budget(context, started)?;
     let saved = scope::lock_proofs(txn, context, tenant_id, batch).await?;
     require_remaining_budget(context, started)?;
@@ -369,7 +390,7 @@ async fn apply(
     }
     require_remaining_budget(context, started)?;
     stock_events
-        .publish(txn, events, context, OPERATION)
+        .publish(txn, events, context, OPERATION, product)
         .await?;
     require_remaining_budget(context, started)
 }

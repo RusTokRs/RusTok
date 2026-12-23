@@ -173,7 +173,10 @@ async fn verify_stock_publication(outbox: bool) {
     .with_claim(Permission::INVENTORY_MANAGE.to_string())
     .with_deadline(Duration::from_secs(10))
     .with_idempotency_key("diagnostic-only");
-    let history = InventorySourceHistory::new(db.clone());
+    let history = InventorySourceHistory::new(
+        crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+        db.clone(),
+    );
     let baseline = Uuid::new_v4();
     history.start_baseline(&context, baseline).await.unwrap();
     let page = InventoryBaselinePageRequest {
@@ -351,6 +354,12 @@ async fn move_stock(
         .await
         .unwrap();
     }
-    plan.publish(txn, events, context, "source_physical_test")
-        .await
+    plan.publish(
+        txn,
+        events,
+        context,
+        "source_physical_test",
+        &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
+    )
+    .await
 }

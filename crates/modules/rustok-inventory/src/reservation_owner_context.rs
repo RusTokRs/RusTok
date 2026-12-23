@@ -147,10 +147,16 @@ pub struct PersistentInventoryReservationIdentityPort {
 }
 
 impl PersistentInventoryReservationIdentityPort {
-    pub fn new(db: DatabaseConnection, events: rustok_core::events::TransactionalEventBus) -> Self {
+    pub fn new(
+        product: crate::InventoryProductAvailabilityRuntime,
+        db: DatabaseConnection,
+        events: rustok_core::events::TransactionalEventBus,
+    ) -> Self {
         Self {
             inner: Arc::new(
-                crate::ports_impl::PersistentInventoryReservationIdentityPort::new(db, events),
+                crate::ports_impl::PersistentInventoryReservationIdentityPort::new(
+                    product, db, events,
+                ),
             ),
         }
     }
@@ -164,10 +170,13 @@ impl PersistentInventoryReservationIdentityPort {
 }
 
 pub fn in_process_inventory_reservation_identity_port(
+    product: crate::InventoryProductAvailabilityRuntime,
     db: DatabaseConnection,
     events: rustok_core::events::TransactionalEventBus,
 ) -> Arc<dyn InventoryReservationIdentityPort> {
-    Arc::new(PersistentInventoryReservationIdentityPort::new(db, events))
+    Arc::new(PersistentInventoryReservationIdentityPort::new(
+        product, db, events,
+    ))
 }
 
 #[async_trait]

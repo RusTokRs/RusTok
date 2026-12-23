@@ -108,23 +108,38 @@ pub fn is_metadata_visible_for_public_channel(
         .is_some_and(|slug| seen.contains(slug.as_str()))
 }
 
-pub(super) async fn require_tenant_variant_identities<C: ConnectionTrait>(
-    conn: &C,
-    tenant_id: Uuid,
-    variant_ids: &[Uuid],
-) -> Result<(), sea_orm::DbErr> {
-    let requested = variant_ids.iter().copied().collect::<BTreeSet<_>>();
-    let expected = requested.iter().copied().collect::<Vec<_>>();
-    let actual = rustok_product::services::catalog_references::list_owned_variant_ids_in_conn(
-        conn, tenant_id, &expected,
-    )
-    .await?;
-    if actual != expected {
-        return Err(sea_orm::DbErr::Custom(
-            "Inventory variant identities are not all owned by the requested tenant".into(),
-        ));
+/// Only native pool/transaction handles can participate in the selected
+/// Product transaction proof. No generic owner SQL fallback exists here.
+pub trait AsInventoryProjectionConnection: ConnectionTrait {
+    fn as_inventory_projection_connection(
+        &self,
+    ) -> rustok_product_ports::InventoryConnection<
+        '_,
+        DatabaseConnection,
+        sea_orm::DatabaseTransaction,
+    >;
+}
+impl AsInventoryProjectionConnection for DatabaseConnection {
+    fn as_inventory_projection_connection(
+        &self,
+    ) -> rustok_product_ports::InventoryConnection<
+        '_,
+        DatabaseConnection,
+        sea_orm::DatabaseTransaction,
+    > {
+        rustok_product_ports::InventoryConnection::Connection(self)
     }
-    Ok(())
+}
+impl AsInventoryProjectionConnection for sea_orm::DatabaseTransaction {
+    fn as_inventory_projection_connection(
+        &self,
+    ) -> rustok_product_ports::InventoryConnection<
+        '_,
+        DatabaseConnection,
+        sea_orm::DatabaseTransaction,
+    > {
+        rustok_product_ports::InventoryConnection::Transaction(self)
+    }
 }
 
 /// Minimal location data needed by Inventory quantity projections. Avoid loading
@@ -230,6 +245,7 @@ pub async fn check_variant_availability_for_public_channel(
     variant: PublicChannelInventoryVariantProjectionInput<'_>,
     requested_quantity: i32,
     public_channel_slug: Option<&str>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> CommerceResult<bool> {
     // The projection input is retained for source compatibility, not authority.
     // Its policy can be stale or supplied by an untrusted caller.
@@ -239,6 +255,7 @@ pub async fn check_variant_availability_for_public_channel(
         variant.variant_id,
         requested_quantity,
         public_channel_slug,
+        product,
     )
     .await
 }
@@ -249,6 +266,7 @@ pub(super) async fn check_current_variant_availability_for_public_channel(
     variant_id: Uuid,
     requested_quantity: i32,
     public_channel_slug: Option<&str>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> CommerceResult<bool> {
     if tenant_id.is_nil() {
         return Err(CommerceError::Validation(
@@ -262,22 +280,19 @@ pub(super) async fn check_current_variant_availability_for_public_channel(
     }
     // Validate quantity before any lookup, regardless of the saved policy.
     check_public_channel_inventory_request("deny", requested_quantity)?;
-    let variant = crate::product_port::find_variant_info_from_conn(db, tenant_id, variant_id)
-        .await?
-        .ok_or(CommerceError::VariantNotFound(variant_id))?;
+    let context =
+        super::inventory::availability_context(tenant_id, variant_id, public_channel_slug);
+    let variant = product
+        .read(&context, variant_id)
+        .await
+        .map_err(|error| super::inventory::product_availability_error(variant_id, error))?;
     if check_public_channel_inventory_request(&variant.inventory_policy, requested_quantity)? {
         return Ok(true);
     }
 
-    let available_inventory = load_available_inventory_for_variant_in_public_channel(
-        db,
-        tenant_id,
-        variant_id,
-        public_channel_slug,
-    )
-    .await?;
-
-    Ok(available_inventory >= requested_quantity)
+    let stock =
+        load_stock_for_verified_skus(db, tenant_id, &[variant_id], public_channel_slug).await?;
+    Ok(stock.get(&variant_id).copied().unwrap_or(0) >= requested_quantity)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -308,6 +323,7 @@ pub async fn load_inventory_projection_by_variant_for_public_channel(
     tenant_id: Uuid,
     variants: &[PublicChannelInventoryVariantProjectionInput<'_>],
     public_channel_slug: Option<&str>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<HashMap<Uuid, PublicChannelInventoryProjection>, sea_orm::DbErr> {
     let variant_ids = variants
         .iter()
@@ -318,6 +334,7 @@ pub async fn load_inventory_projection_by_variant_for_public_channel(
         tenant_id,
         &variant_ids,
         public_channel_slug,
+        product,
     )
     .await?;
 
@@ -346,34 +363,29 @@ fn public_channel_inventory_projection_map(
         .collect()
 }
 
-pub async fn load_available_inventory_by_variant_for_public_channel<C>(
+pub async fn load_available_inventory_by_variant_for_public_channel<
+    C: AsInventoryProjectionConnection,
+>(
     db: &C,
     tenant_id: Uuid,
     variant_ids: &[Uuid],
     public_channel_slug: Option<&str>,
-) -> Result<HashMap<Uuid, i32>, sea_orm::DbErr>
-where
-    C: ConnectionTrait,
-{
+    product: &crate::InventoryProductAvailabilityRuntime,
+) -> Result<HashMap<Uuid, i32>, sea_orm::DbErr> {
     if tenant_id.is_nil() {
-        return Err(sea_orm::DbErr::Custom(
-            "tenant_id cannot be nil".to_string(),
-        ));
+        return Err(sea_orm::DbErr::Custom("tenant_id cannot be nil".into()));
     }
-    if variant_ids.iter().any(|id| id.is_nil()) {
-        return Err(sea_orm::DbErr::Custom(
-            "variant_id cannot be nil".to_string(),
-        ));
+    if variant_ids.iter().any(Uuid::is_nil) {
+        return Err(sea_orm::DbErr::Custom("variant_id cannot be nil".into()));
     }
-    if variant_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    // INVARIANT: prove every Product Variant belongs to this tenant before querying
-    // tenant-less Inventory items or levels. A foreign/stale ID is not empty stock.
-    require_tenant_variant_identities(db, tenant_id, variant_ids).await?;
-
-    load_stock_for_verified_skus(db, tenant_id, variant_ids, public_channel_slug).await
+    crate::product_inventory_port::read_product_scoped_quantities(
+        product,
+        db.as_inventory_projection_connection(),
+        tenant_id,
+        variant_ids,
+        crate::product_inventory_port::StockProjectionScope::PublicChannel(public_channel_slug),
+    )
+    .await
 }
 
 /// Called only after the selected Product authority has proved every SKU.
@@ -416,6 +428,7 @@ pub async fn load_available_inventory_for_variant_in_public_channel(
     tenant_id: Uuid,
     variant_id: Uuid,
     public_channel_slug: Option<&str>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<i32, sea_orm::DbErr> {
     if tenant_id.is_nil() {
         return Err(sea_orm::DbErr::Custom(
@@ -432,6 +445,7 @@ pub async fn load_available_inventory_for_variant_in_public_channel(
         tenant_id,
         &[variant_id],
         public_channel_slug,
+        product,
     )
     .await?
     .get(&variant_id)
@@ -691,6 +705,7 @@ mod tests {
             tenant_id,
             &[foreign_variant_id],
             Some("web"),
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
         )
         .await
         .expect_err("foreign Variant must fail before tenantless Inventory lookup");
@@ -705,6 +720,7 @@ mod tests {
                 &db,
                 tenant_id,
                 &[foreign_variant_id],
+                &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
             )
             .await
             .expect_err("admin projection must prove the Variant parent tenant too");

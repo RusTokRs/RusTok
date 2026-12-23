@@ -76,7 +76,12 @@ async fn exercise(fixture: &Fixture, schema: &str) -> TestResult<()> {
     )).await?;
 
     let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let history = InventorySourceHistory::new(db.clone());
+    let history = InventorySourceHistory::new(
+        rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+            rustok_product::in_process_product_variant_inventory_transaction_port(),
+        ),
+        db.clone(),
+    );
     let owner = PortContext::new(
         TENANT.to_string(),
         PortActor::user(SERVICE.to_string()),
@@ -86,7 +91,13 @@ async fn exercise(fixture: &Fixture, schema: &str) -> TestResult<()> {
     .with_claim(Permission::INVENTORY_MANAGE.to_string())
     .with_idempotency_key("m8-inventory-baseline")
     .with_deadline(Duration::from_secs(10));
-    let inventory = InventoryService::new(db.clone(), events.clone());
+    let inventory = InventoryService::new(
+        rustok_inventory::InventoryProductAvailabilityRuntime::from_native_ports(
+            rustok_product::in_process_product_inventory_reference_ports(&db),
+        ),
+        db.clone(),
+        events.clone(),
+    );
     assert_zero_quantity_reads_do_not_wait(db, schema, &inventory, &owner).await?;
     assert!(!history.start_baseline(&owner, BASELINE).await?.active);
     let saved = history
@@ -236,12 +247,17 @@ async fn exercise(fixture: &Fixture, schema: &str) -> TestResult<()> {
         expected_channels: vec![],
         allowed_channels: vec!["beta".to_owned()],
     };
+    let inventory_product =
+        rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+            rustok_product::in_process_product_variant_inventory_transaction_port(),
+        );
     let local_quantity = |channel: &'static str| {
         load_available_inventory_by_variant_for_public_channel(
             db,
             TENANT,
             &[VARIANT],
             Some(channel),
+            &inventory_product,
         )
     };
     assert_eq!(
@@ -343,8 +359,17 @@ async fn exercise(fixture: &Fixture, schema: &str) -> TestResult<()> {
     assert_eq!(fixture.inbox_count().await, initial_inbox_count + 3);
 
     let tx = db.begin().await?;
-    BootstrapService::delete_records_for_variants_in_tx(&tx, &events, TENANT, SERVICE, &[SECOND])
-        .await?;
+    BootstrapService::delete_records_for_variants_in_tx(
+        &tx,
+        &events,
+        TENANT,
+        SERVICE,
+        &[SECOND],
+        &rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+            rustok_product::in_process_product_variant_inventory_transaction_port(),
+        ),
+    )
+    .await?;
     tx.commit().await?;
     let mut current = history.load(&owner, BASELINE, &[SECOND]).await?;
     let tombstone = current.pop().ok_or("missing retained owner tombstone")?;

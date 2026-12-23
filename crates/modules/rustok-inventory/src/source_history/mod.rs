@@ -129,11 +129,11 @@ pub struct InventorySourceHistory {
 }
 
 impl InventorySourceHistory {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self::with_product_reference(
-            db,
-            crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
-        )
+    pub fn new(
+        product: crate::InventoryProductAvailabilityRuntime,
+        db: DatabaseConnection,
+    ) -> Self {
+        Self::with_product_reference(db, product)
     }
 
     pub fn with_product_reference(

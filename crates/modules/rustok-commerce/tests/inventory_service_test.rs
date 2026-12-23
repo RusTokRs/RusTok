@@ -25,11 +25,17 @@ async fn setup() -> (DatabaseConnection, InventoryService, CatalogService) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema_with_outbox(&db).await;
     let events = support::outbox_event_bus(&db);
-    let inventory_service = InventoryService::new(db.clone(), events.clone());
-    let catalog_service =
-        CatalogService::new(db.clone(), mock_transactional_event_bus()).with_inventory_port(
-            rustok_inventory::in_process_product_inventory_port(db.clone(), events),
-        );
+    let inventory_service = InventoryService::new(
+        rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+        db.clone(),
+        events.clone(),
+    );
+    let catalog_service = CatalogService::new(db.clone(), mock_transactional_event_bus())
+        .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            db.clone(),
+            events,
+        ));
     (db, inventory_service, catalog_service)
 }
 
@@ -123,8 +129,11 @@ async fn inventory_reservation_port_executes_checkout_reservation_lifecycle_agai
 
     let reservation_id = Uuid::new_v4();
     let external_id = format!("checkout-reservation:{reservation_id}");
-    let reservation_port =
-        in_process_inventory_reservation_identity_port(db.clone(), support::outbox_event_bus(&db));
+    let reservation_port = in_process_inventory_reservation_identity_port(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        db.clone(),
+        support::outbox_event_bus(&db),
+    );
     let reservation = reservation_port
         .reserve_inventory_by_identity(
             inventory_port_context(tenant_id, "inventory-port-reserve", true),
@@ -406,8 +415,12 @@ async fn test_custom_threshold() {
     let (_product_id, variant_id) = create_test_product(&catalog, tenant_id).await;
 
     let event_bus = mock_transactional_event_bus();
-    let service_with_custom_threshold =
-        InventoryService::new(db.clone(), event_bus).with_threshold(10);
+    let service_with_custom_threshold = InventoryService::new(
+        rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+        db.clone(),
+        event_bus,
+    )
+    .with_threshold(10);
 
     service_with_custom_threshold
         .set_inventory(tenant_id, actor_id, variant_id, 12)
@@ -940,6 +953,7 @@ async fn identity_retirement_is_semantic_and_tenant_scoped_on_sqlite() {
         .await
         .unwrap();
     let port = rustok_inventory::in_process_inventory_reservation_identity_port(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
         db.clone(),
         support::outbox_event_bus(&db),
     );

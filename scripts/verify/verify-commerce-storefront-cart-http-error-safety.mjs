@@ -260,7 +260,7 @@ for (const [value, label] of [
     "shared add workflow",
   ],
   [
-    "rustok_inventory::in_process_inventory_reservation_port(",
+    "runtime.checkout_inventory()?.availability_port()",
     "explicit Inventory owner",
   ],
   [

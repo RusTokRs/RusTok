@@ -128,7 +128,7 @@ export function verifyCommerceCheckoutInventoryAdoption({
   require(body(
     sources.admitted,
     "new",
-  ), "crate::ports_impl::PersistentInventoryReservationIdentityPort::new(db, events)", "only admitted wrapper constructs the persistent implementation");
+  ), /crate::ports_impl::PersistentInventoryReservationIdentityPort::new\(\s*product,\s*db,\s*events,?\s*\)/, "only admitted wrapper constructs the persistent implementation");
   before(
     body(sources.admitted, "require_inventory_reservation_write_admission"),
     ".require_policy(PortCallPolicy::write())",

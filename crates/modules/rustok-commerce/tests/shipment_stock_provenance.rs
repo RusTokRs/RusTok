@@ -420,6 +420,7 @@ async fn shipment_return_restock_fact_blocks_cancellation_without_double_credit(
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant, line.return_id),
         &[line],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("return delivered unit");
@@ -464,7 +465,11 @@ async fn shipment_outstanding_restoration_blocks_fresh_return_restock_without_a_
     assert_eq!(proof.restored, 2);
     let event_count = stock_events::stock_events(&f).await.len();
     let line = f.returned_line();
-    let port = in_process_return_restock_port(f.db.clone(), support::outbox_event_bus(&f.db));
+    let port = in_process_return_restock_port(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        f.db.clone(),
+        support::outbox_event_bus(&f.db),
+    );
     let context = return_restock_context(f.tenant, line.return_id);
     let refusal = port
         .restock(context.clone(), &[line])
@@ -611,6 +616,7 @@ async fn shipment_existing_return_receipt_replay_does_not_depend_on_shipment_pro
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant, line.return_id),
         &[line],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("restock");
@@ -632,6 +638,7 @@ async fn shipment_existing_return_receipt_replay_does_not_depend_on_shipment_pro
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant, line.return_id),
         &[line],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .expect("receipt-only return replay");

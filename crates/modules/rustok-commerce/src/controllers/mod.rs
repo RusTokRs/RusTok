@@ -173,7 +173,7 @@ impl CommerceHttpRuntime {
             cart_shipping_runtime,
             customer_read_port: Some(rustok_customer::in_process_customer_read_port(db.clone())),
             region_read_port: Some(rustok_region::in_process_region_read_port(db.clone())),
-            checkout_inventory: Some(rustok_inventory::InventoryCheckoutRuntime::in_process(
+            checkout_inventory: Some(rustok_inventory::InventoryCheckoutRuntime::in_process(crate::services::context::inventory_product_reference_from_catalog(&product_catalog_read_runtime),
                 db.clone(),
                 event_bus.clone(),
             )),

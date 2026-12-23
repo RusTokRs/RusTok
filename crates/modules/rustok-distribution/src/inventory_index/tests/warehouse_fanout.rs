@@ -51,7 +51,12 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
     .with_idempotency_key("m8-warehouse-fanout")
     .with_deadline(Duration::from_secs(30));
     let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let history = InventorySourceHistory::new(db.clone());
+    let history = InventorySourceHistory::new(
+        rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+            rustok_product::in_process_product_variant_inventory_transaction_port(),
+        ),
+        db.clone(),
+    );
     let mut baseline = history.start_baseline(&owner, BASELINE).await?;
     for page in 0..total.div_ceil(MAX_SOURCE_PAGE) {
         baseline = history
