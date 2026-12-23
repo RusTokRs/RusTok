@@ -22,6 +22,24 @@ pub struct AlloyQuery;
 
 #[Object]
 impl AlloyQuery {
+    async fn alloy_cron_claims(
+        &self,
+        ctx: &Context<'_>,
+        after_script_id: Option<Uuid>,
+        limit: Option<i32>,
+    ) -> Result<Vec<crate::scheduler::AlloyCronClaim>> {
+        let auth = require_admin(ctx).await?;
+        let db = ctx.data::<sea_orm::DatabaseConnection>()?.clone();
+        crate::scheduler::AlloyCronControl::new(db)
+            .pending(
+                &auth,
+                after_script_id,
+                limit.unwrap_or(50).clamp(1, 100) as u64,
+            )
+            .await
+            .map_err(super::cron_review_error)
+    }
+
     async fn script_reviews(
         &self,
         ctx: &Context<'_>,

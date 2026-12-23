@@ -29,7 +29,7 @@ const ALLOY_CRON_WORKER: &str = "alloy_cron";
 const PAGE_SIZE: u64 = 64;
 const RETENTION_INTERVAL: Duration = Duration::minutes(1);
 
-mod cursor {
+pub(super) mod cursor {
     use chrono::{DateTime, Utc};
     use sea_orm::entity::prelude::*;
 
@@ -301,7 +301,7 @@ impl ModuleWorkPoller for AlloyCronPoller {
     async fn drain(&self) {}
 }
 
-async fn has_terminal_log(
+pub(super) async fn has_terminal_log(
     db: &impl ConnectionTrait,
     tenant: Uuid,
     script: Uuid,
@@ -365,7 +365,7 @@ async fn lock_script(tx: &DatabaseTransaction, script: &Script) -> Result<bool, 
     }))
 }
 
-async fn claim(
+pub(super) async fn claim(
     db: &DatabaseConnection,
     script: &Script,
     slot: DateTime<Utc>,

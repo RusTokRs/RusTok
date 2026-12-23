@@ -880,17 +880,77 @@ pub async fn pause_script(
     Ok(Json(saved.into()))
 }
 
+#[derive(serde::Deserialize)]
+struct AlloyCronClaimsQuery {
+    after_script_id: Option<Uuid>,
+    limit: Option<u64>,
+}
+
+fn cron_review_error(error: crate::scheduler::AlloyCronReviewError) -> HttpError {
+    use crate::scheduler::AlloyCronReviewError;
+    match error {
+        AlloyCronReviewError::Forbidden => HttpError::forbidden("forbidden", error.to_string()),
+        AlloyCronReviewError::Invalid => {
+            HttpError::bad_request("invalid_alloy_cron_review", error.to_string())
+        }
+        AlloyCronReviewError::Conflict => HttpError::new(
+            StatusCode::CONFLICT,
+            "alloy_cron_review_conflict",
+            error.to_string(),
+        ),
+        AlloyCronReviewError::Storage(_) => {
+            HttpError::internal("Alloy cron review storage is unavailable")
+        }
+    }
+}
+
+async fn pending_cron_claims(
+    State(control): State<crate::scheduler::AlloyCronControl>,
+    tenant: TenantContext,
+    auth: Option<Extension<AuthContextExtension>>,
+    Query(query): Query<AlloyCronClaimsQuery>,
+) -> HttpResult<Json<Vec<crate::scheduler::AlloyCronClaim>>> {
+    let auth = scripts_manage_auth(auth, &tenant, "Alloy cron claim review")?;
+    control
+        .pending(&auth.0, query.after_script_id, query.limit.unwrap_or(50))
+        .await
+        .map(Json)
+        .map_err(cron_review_error)
+}
+
+async fn close_cron_claim(
+    State(control): State<crate::scheduler::AlloyCronControl>,
+    tenant: TenantContext,
+    auth: Option<Extension<AuthContextExtension>>,
+    Json(command): Json<crate::scheduler::CloseAlloyCronClaim>,
+) -> HttpResult<Json<crate::scheduler::AlloyCronReview>> {
+    let auth = scripts_manage_auth(auth, &tenant, "Alloy cron claim closing")?;
+    control
+        .close(&auth.0, command)
+        .await
+        .map(Json)
+        .map_err(cron_review_error)
+}
+
 pub fn axum_router(runtime: &HostRuntimeContext) -> Result<axum::Router, AlloyHttpRuntimeError> {
+    // Recovery requires the owner's database, not a working sandbox or
+    // published-release provider. Keep this control mounted if those fail.
+    let cron_control = axum::Router::new()
+        .route("/api/alloy/cron/claims", get(pending_cron_claims))
+        .route("/api/alloy/cron/claims/close", post(close_cron_claim))
+        .with_state(crate::scheduler::AlloyCronControl::new(runtime.db_clone()));
     let state = match AlloyHttpRuntime::from_host(runtime) {
         Ok(state) => state,
         Err(err) => {
             tracing::warn!("Alloy runtime not available ({err}); mounting disabled router");
-            return Ok(axum::Router::new().fallback(|| async {
-                (
-                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                    "Alloy runtime is not available",
-                )
-            }));
+            return Ok(axum::Router::new()
+                .fallback(|| async {
+                    (
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                        "Alloy runtime is not available",
+                    )
+                })
+                .merge(cron_control));
         }
     };
     Ok(axum::Router::new()
@@ -927,7 +987,8 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<axum::Router, AlloyHt
         )
         .route("/api/alloy/scripts/{id}/activate", post(activate_script))
         .route("/api/alloy/scripts/{id}/pause", post(pause_script))
-        .with_state(state))
+        .with_state(state)
+        .merge(cron_control))
 }
 
 #[cfg(test)]
