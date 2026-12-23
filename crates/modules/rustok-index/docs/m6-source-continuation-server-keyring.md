@@ -40,7 +40,8 @@ Composition validates configuration shape, bounds, active-key presence, uniquene
 lifetime, and resolver policy synchronously.
 
 Sealed server adapters resolve every reference asynchronously after authorization but before token
-parsing or source scan. The decoded map constructs one short-lived
+parsing or source scan, bypassing the resolver TTL cache so raw material is not retained and a changed
+or invalidated secret cannot keep authenticating continuations until cache expiry. The decoded map constructs one short-lived
 `IndexSourceContinuationCodec`, which opens the incoming token and seals the outgoing cursor before
 the map and codec are dropped.
 

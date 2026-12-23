@@ -123,3 +123,4 @@ jobs:
           cargo test --locked -p rustok-server --no-default-features --lib 'services::index_replay_runtime_composition::source_continuation_runtime::tests' | tee "$RUNNER_TEMP/index-continuation-test.log"
           grep -F 'test services::index_replay_runtime_composition::source_continuation_runtime::tests::keyring_config_rejects_duplicate_json_ids_and_unknown_fields ... ok' "$RUNNER_TEMP/index-continuation-test.log"
           grep -F 'test services::index_replay_runtime_composition::source_continuation_runtime::tests::different_key_references_must_not_resolve_to_the_same_material ... ok' "$RUNNER_TEMP/index-continuation-test.log"
+          grep -F 'test services::index_replay_runtime_composition::source_continuation_runtime::tests::continuation_key_material_is_not_cached_across_resolutions ... ok' "$RUNNER_TEMP/index-continuation-test.log"

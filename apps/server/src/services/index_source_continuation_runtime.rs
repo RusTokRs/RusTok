@@ -175,7 +175,9 @@ impl IndexSourceContinuationKeyringRuntime {
         for (key_id, reference) in self.keys.iter() {
             let secret = self
                 .secrets
-                .resolve_for_tenant(DEPLOYMENT_SECRET_SCOPE, reference)
+                // Continuation encryption/decryption is credential admission.
+                // Never retain secret material in the registry TTL cache.
+                .resolve_fresh_for_tenant(DEPLOYMENT_SECRET_SCOPE, reference)
                 .await
                 .map_err(|_| IndexSourceContinuationKeyringError::SecretUnavailable)?;
             let encoded = secret.expose_secret().trim();
@@ -441,6 +443,45 @@ mod tests {
         assert!(matches!(
             parse_keyring_config(raw),
             Err(IndexSourceContinuationKeyringError::InvalidConfiguration)
+        ));
+    }
+
+    #[tokio::test]
+    async fn continuation_key_material_is_not_cached_across_resolutions() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct ChangingResolver(Arc<AtomicBool>);
+        #[async_trait]
+        impl SecretResolver for ChangingResolver {
+            async fn resolve(&self, _key: &str) -> Result<SecretString, SecretError> {
+                let value = if self.0.load(Ordering::SeqCst) {
+                    // An invalidated/misconfigured mounted key must fail now,
+                    // not after the default resolver TTL expires.
+                    "invalid".to_owned()
+                } else {
+                    URL_SAFE_NO_PAD.encode([7; KEY_BYTES])
+                };
+                Ok(SecretString::from(value))
+            }
+        }
+        let changed = Arc::new(AtomicBool::new(false));
+        let secrets = SecretResolverRegistry::builder()
+            .resolver(
+                "test",
+                ChangingResolver(Arc::clone(&changed)),
+                SecretAccessPolicy::Exact(vec!["current-key".into()]),
+            )
+            .build();
+        let runtime = IndexSourceContinuationKeyringRuntime::from_config(
+            config("current", &[("current", "current-key")]),
+            secrets,
+        )
+        .unwrap();
+        assert!(runtime.resolve_codec().await.is_ok());
+        changed.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            runtime.resolve_codec().await,
+            Err(IndexSourceContinuationKeyringError::InvalidKeyMaterial)
         ));
     }
 

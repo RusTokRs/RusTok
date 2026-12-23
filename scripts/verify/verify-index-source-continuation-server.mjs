@@ -41,7 +41,7 @@ requireMarkers("keyring", [
   "const MAX_SECRET_REFERENCE_BYTES: usize = 256;",
   "if raw.len() > MAX_CONFIG_BYTES",
   "SecretAccessPolicy::Exact",
-  "resolve_for_tenant(DEPLOYMENT_SECRET_SCOPE, reference)",
+  "resolve_fresh_for_tenant(DEPLOYMENT_SECRET_SCOPE, reference)",
   "if encoded.len() != ENCODED_KEY_BYTES",
   "<[u8; KEY_BYTES]>::try_from(decoded.as_slice())",
   "IndexSourceContinuationCodec::new",

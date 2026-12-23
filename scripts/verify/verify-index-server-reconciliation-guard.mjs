@@ -117,7 +117,7 @@ const keyringSource = requireMarkers(keyringPath, [
   'const MAX_KEYS: usize = 16;',
   'const MAX_SECRET_REFERENCE_BYTES: usize = 256;',
   'SecretAccessPolicy::Exact',
-  'resolve_for_tenant(DEPLOYMENT_SECRET_SCOPE, reference)',
+  'resolve_fresh_for_tenant(DEPLOYMENT_SECRET_SCOPE, reference)',
   'IndexSourceContinuationCodec::new',
 ]);
 const keyringProduction = keyringSource.split('\n#[cfg(test)]')[0];
