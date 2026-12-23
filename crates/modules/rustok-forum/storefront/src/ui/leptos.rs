@@ -103,6 +103,7 @@ pub struct ForumBlockLayout {
     pub breadcrumbs: bool,
     pub actions: bool,
     pub new_topic: bool,
+    pub listing_header: bool,
 }
 
 #[component]
@@ -149,6 +150,7 @@ fn ScopedForumView(
         block_layout.categories = false;
         block_layout.topics = false;
         block_layout.new_topic = false;
+        block_layout.listing_header = false;
     } else {
         block_layout.opening = false;
         block_layout.replies = false;
@@ -159,17 +161,6 @@ fn ScopedForumView(
     }
     let locale = route_context.locale.clone();
     let mutation_locale = route_context.locale.clone();
-    let badge_label = t(locale.as_deref(), "forum.badge", "forum");
-    let title_label = t(
-        locale.as_deref(),
-        "forum.title",
-        "Community threads from the module package",
-    );
-    let subtitle_label = t(
-        locale.as_deref(),
-        "forum.subtitle",
-        "A NodeBB-inspired storefront surface that reads categories, topic feed, and thread replies through the forum module's public GraphQL contract.",
-    );
     let load_error_label = t(
         locale.as_deref(),
         "forum.error.loadStorefront",
@@ -316,18 +307,9 @@ fn ScopedForumView(
 
     view! {
         <section data-rustok-forum-scope-root="true" class="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-8 shadow-sm">
-            <div class:hidden=full_topic class="max-w-4xl space-y-3">
-                <span class="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
-                    <span class="h-2 w-2 rounded-full bg-amber-500"></span>
-                    {badge_label}
-                </span>
-                <h2 class="text-3xl font-semibold text-card-foreground">
-                    {title_label}
-                </h2>
-                <p class="text-sm leading-6 text-muted-foreground">
-                    {subtitle_label}
-                </p>
-            </div>
+            {(!full_topic && !block_layout.listing_header).then(|| view! {
+                <ForumListingIntro locale=route_context.locale.clone() />
+            })}
 
             <div class="mt-8 space-y-4">
                 {move || mutation_error.get().map(|error| view! {
@@ -449,6 +431,35 @@ fn ScopedForumView(
                 })}
             </div>
         </section>
+    }
+}
+
+#[component]
+fn ForumListingIntro(locale: Option<String>) -> impl IntoView {
+    let badge_label = t(locale.as_deref(), "forum.badge", "forum");
+    let title_label = t(
+        locale.as_deref(),
+        "forum.title",
+        "Community threads from the module package",
+    );
+    let subtitle_label = t(
+        locale.as_deref(),
+        "forum.subtitle",
+        "A NodeBB-inspired storefront surface that reads categories, topic feed, and thread replies through the forum module's public GraphQL contract.",
+    );
+    view! {
+        <div class="max-w-4xl space-y-3">
+            <span class="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
+                <span class="h-2 w-2 rounded-full bg-amber-500"></span>
+                {badge_label}
+            </span>
+            <h2 class="text-3xl font-semibold text-card-foreground">
+                {title_label}
+            </h2>
+            <p class="text-sm leading-6 text-muted-foreground">
+                {subtitle_label}
+            </p>
+        </div>
     }
 }
 
@@ -751,6 +762,12 @@ fn ForumShowcase(
     let thread_locale = showcase_locale.clone();
     // Identity travels with the fetched page. A retained/late result must not
     // acquire the identity of a newer request while its subtree is mounted.
+    // A topic preview on the forum index must not turn the placed header into
+    // a category header. Only the listing route owns that choice.
+    let placed_index = block_layout.listing_header && page_key.0.is_none();
+    let show_listing_intro =
+        block_layout.listing_header && (placed_index || category_header.is_none());
+
     let topic_page_key = page_key;
     let reply_page_key = topic_page_key.clone();
     let paging_selection = topic_selection.clone();
@@ -992,48 +1009,53 @@ fn ForumShowcase(
     view! {
         <div data-rustok-forum-result-root="true" class="space-y-6">
             {(!block_layout.breadcrumbs).then(|| view! { <ForumBreadcrumbs trail /> })}
-            <ForumCategoryContext
-                header=category_header links=category_links
-                tag_id=breadcrumb_tag search=breadcrumb_search feed_tab=breadcrumb_tab
-                locale=category_locale
-            />
-            {tag_filter}
-            {search_link}
-            // View Mode Switcher
-            <div class:hidden={full_topic || split_layout} class="flex items-center justify-end">
-                <div class="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
-                    <button
-                        type="button"
-                        class=move || format!(
-                            "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition {}",
-                            if view_mode.get() == ForumViewMode::Topics {
-                                "bg-primary text-primary-foreground shadow-xs"
-                            } else {
-                                "text-muted-foreground hover:text-foreground"
-                            }
-                        )
-                        on:click=move |_| set_view_mode.set(ForumViewMode::Topics)
-                    >
-                        <span>"💬"</span>
-                        <span>{discussions_label}</span>
-                    </button>
-                    <button
-                        type="button"
-                        class=move || format!(
-                            "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition {}",
-                            if view_mode.get() == ForumViewMode::Categories {
-                                "bg-primary text-primary-foreground shadow-xs"
-                            } else {
-                                "text-muted-foreground hover:text-foreground"
-                            }
-                        )
-                        on:click=move |_| set_view_mode.set(ForumViewMode::Categories)
-                    >
-                        <span>"📁"</span>
-                        <span>{categories_switch_label}</span>
-                    </button>
+            <div class:hidden=full_topic class="space-y-4 min-w-0" lang=overview_locale.get_value() dir="auto"
+                data-rustok-forum-part-source=block_layout.listing_header.then_some("listing-header-v1")>
+                {show_listing_intro.then(|| view! { <ForumListingIntro locale=overview_locale.get_value() /> })}
+                <ForumCategoryContext
+                    header={if placed_index { None } else { category_header }}
+                    links={if placed_index { None } else { category_links }}
+                    tag_id=breadcrumb_tag search=breadcrumb_search feed_tab=breadcrumb_tab
+                    locale=category_locale
+                />
+                // View Mode Switcher
+                <div class:hidden={full_topic || split_layout} class="flex items-center justify-end">
+                    <div class="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
+                        <button
+                            type="button"
+                            class=move || format!(
+                                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition {}",
+                                if view_mode.get() == ForumViewMode::Topics {
+                                    "bg-primary text-primary-foreground shadow-xs"
+                                } else {
+                                    "text-muted-foreground hover:text-foreground"
+                                }
+                            )
+                            on:click=move |_| set_view_mode.set(ForumViewMode::Topics)
+                        >
+                            <span>"💬"</span>
+                            <span>{discussions_label}</span>
+                        </button>
+                        <button
+                            type="button"
+                            class=move || format!(
+                                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition {}",
+                                if view_mode.get() == ForumViewMode::Categories {
+                                    "bg-primary text-primary-foreground shadow-xs"
+                                } else {
+                                    "text-muted-foreground hover:text-foreground"
+                                }
+                            )
+                            on:click=move |_| set_view_mode.set(ForumViewMode::Categories)
+                        >
+                            <span>"📁"</span>
+                            <span>{categories_switch_label}</span>
+                        </button>
+                    </div>
                 </div>
             </div>
+            {tag_filter}
+            {search_link}
 
             {block_layout.categories.then(|| view! {
                 <div lang=overview_locale.get_value() dir="auto" data-rustok-forum-part-source="categories-v1">

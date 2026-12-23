@@ -345,7 +345,7 @@ test('native builder moves only an admitted single forum part source', async () 
     if (kind === 'workspace') return slot.children.includes(source);
     return slot.children.includes(sourceRoot) && (kind !== 'topics' || slot.children.includes(controls));
   }
-  for (const kind of ['categories', 'topics', 'opening', 'replies', 'outline', 'tags', 'composer', 'breadcrumbs', 'actions', 'new-topic']) {
+  for (const kind of ['categories', 'topics', 'opening', 'replies', 'outline', 'tags', 'composer', 'breadcrumbs', 'actions', 'new-topic', 'listing-header']) {
     assert.equal(scenario(kind, true, false, false), true, kind);
     assert.equal(scenario(kind, false, false, false), false, kind);
     assert.equal(scenario(kind, true, true, false), false, kind);
@@ -524,13 +524,14 @@ test('native placement refreshes only the authoritative resources and retains st
   const makeFeed = () => {
     const feed = part('topics');
     const categories = part('categories');
+    const header = part('listing-header');
     const grid = el({ 'data-rustok-forum-feed-grid': 'true' }, [feed]);
-    return { feed, categories, result: el({ 'data-rustok-forum-result-root': 'true' }, [grid, categories]) };
+    return { feed, categories, header, result: el({ 'data-rustok-forum-result-root': 'true' }, [header, grid, categories]) };
   };
   const oldFeed = makeFeed();
   const controls = el({ 'data-rustok-forum-feed-controls-source': 'true' });
   const scope = el({ 'data-rustok-forum-scope-root': 'true' }, [controls, oldFeed.result]);
-  const listing = fixture(['categories', 'topics'], scope);
+  const listing = fixture(['categories', 'topics', 'listing-header'], scope);
   const feedState = mount(listing.script);
   const newFeed = makeFeed();
   oldFeed.result.remove();
@@ -539,6 +540,8 @@ test('native placement refreshes only the authoritative resources and retains st
   assert.deepEqual(listing.slots['topics-v1'].children, [controls, newFeed.feed]);
   assert.deepEqual(listing.slots['categories-v1'].children, [newFeed.categories]);
   assert.equal(oldFeed.feed.parentElement, null);
+  assert.deepEqual(listing.slots['listing-header-v1'].children, [newFeed.header]);
+  assert.equal(oldFeed.header.parentElement, null);
 
   assert.match(bridge, /changedForumHosts\.add\(forumHost\)/);
   assert.match(bridge, /placeForumWorkspace\(placement\.script, placement\)/);
@@ -562,4 +565,17 @@ test('listing composer is placed once and uses the visible category without a se
   assert.match(native, /ForumNewTopicTarget::from_listing\(\s*page_key.0.as_deref\(\),\s*&data.categories.items/);
   assert.match(nativeComposer, /current.is_some_and\(\|target\| target.category_id == category_id\)[\s\S]*?state.open_topic\(category_id.clone\(\)\)/);
   assert.match(nativeComposer, /is_topic && selected_category.get_untracked\(\).is_empty\(\)/);
+});
+
+test('listing header moves the existing category presentation without duplicating it', () => {
+  const listing = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
+  assert.equal(listing.match(/<ForumCategoryCover\s/g)?.length, 1);
+  assert.match(listing, /slots\.listingHeader \? createPortal\(<div lang=\{locale\} className="min-w-0">\{listingHeader\}<\/div>, slots\.listingHeader\) : listingHeader/);
+  assert.match(listing, /const listingHeader = \([\s\S]*?children.map\(child =>/);
+  assert.equal(native.match(/<ForumCategoryContext\s/g)?.length, 1);
+  assert.match(native, /!full_topic && !block_layout.listing_header/);
+  assert.match(native, /data-rustok-forum-part-source=block_layout.listing_header.then_some\("listing-header-v1"\)/);
+  assert.match(native, /placed_index = block_layout.listing_header && page_key.0.is_none\(\)/);
+  assert.match(native, /block_layout.listing_header = false;/);
 });

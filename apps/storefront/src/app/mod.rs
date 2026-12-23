@@ -326,6 +326,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                                 breadcrumbs: plan.breadcrumbs,
                                 actions: plan.actions,
                                 new_topic: plan.new_topic,
+                                listing_header: plan.listing_header,
                             });
                             page_render()
                         });

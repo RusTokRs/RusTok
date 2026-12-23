@@ -107,6 +107,9 @@ The new topic composer block places the single listing editor on the Forum home
 or category layout, with the admitted category preselected when available. A reply
 from a preview still uses the floating drawer, and layouts without a new topic
 marker retain the existing feed action.
+The listing header block places the current category cover, icon, localized title,
+description and direct subcategories (or the forum introduction on the index)
+without moving the topic feed. The topic page cannot host this listing block.
 The topic actions block places the existing share/reply controls (and available native
 read-state/report controls) without changing their permission checks or duplicating the handler. In the native
 storefront, the admitted workspace tracks moved parts by their resource/viewer owner:

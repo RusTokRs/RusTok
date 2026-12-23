@@ -18,6 +18,7 @@ pub struct ForumWorkspacePlan {
     pub breadcrumbs: bool,
     pub actions: bool,
     pub new_topic: bool,
+    pub listing_header: bool,
 }
 
 impl ForumWorkspacePlan {
@@ -33,6 +34,7 @@ impl ForumWorkspacePlan {
             || self.breadcrumbs
             || self.actions
             || self.new_topic
+            || self.listing_header
     }
 }
 
@@ -50,6 +52,7 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Breadcrumbs => self.breadcrumbs,
             ForumWorkspaceSlot::Actions => self.actions,
             ForumWorkspaceSlot::NewTopic => self.new_topic,
+            ForumWorkspaceSlot::ListingHeader => self.listing_header,
         }
     }
 
@@ -66,6 +69,7 @@ impl ForumWorkspacePlan {
             ForumWorkspaceSlot::Breadcrumbs => self.breadcrumbs = true,
             ForumWorkspaceSlot::Actions => self.actions = true,
             ForumWorkspaceSlot::NewTopic => self.new_topic = true,
+            ForumWorkspaceSlot::ListingHeader => self.listing_header = true,
         }
     }
 }
@@ -212,6 +216,7 @@ mod tests {
             (Slot::Breadcrumbs, true, true),
             (Slot::Actions, false, true),
             (Slot::NewTopic, true, false),
+            (Slot::ListingHeader, true, false),
         ];
         // Explicit matrix, not derived from placement(), so a changed rule
         // must be deliberately reflected in the independent contract.
@@ -236,6 +241,7 @@ mod tests {
                 plan.breadcrumbs,
                 plan.actions,
                 plan.new_topic,
+                plan.listing_header,
             ];
             assert_eq!(bits.iter().filter(|&&set| set).count(), 1, "{name}");
             assert!(bits[index], "{name}");

@@ -163,7 +163,7 @@
       // Capture only empty authored targets before moving the owner workspace.
       // A live Forum post cannot introduce new targets on a later refresh.
       ["v1", "categories-v1", "topics-v1", "tags-v1", "opening-v1", "replies-v1",
-        "outline-v1", "composer-v1", "breadcrumbs-v1", "actions-v1", "new-topic-v1"].forEach(function (kind) {
+        "outline-v1", "composer-v1", "breadcrumbs-v1", "actions-v1", "new-topic-v1", "listing-header-v1"].forEach(function (kind) {
         for (var slot of body.querySelectorAll("div[data-rustok-forum-workspace='" + kind + "']")) {
           if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host ||
               slot.namespaceURI !== "http://www.w3.org/1999/xhtml" || source.contains?.(slot) ||
@@ -261,7 +261,7 @@
     }
 
     // Extract nested tags before relocating their containing opening block.
-    ["tags", "opening", "replies", "outline", "composer", "breadcrumbs", "actions", "new-topic"].forEach(function (kind) {
+    ["tags", "opening", "replies", "outline", "composer", "breadcrumbs", "actions", "new-topic", "listing-header"].forEach(function (kind) {
       if (source.getAttribute("data-rustok-forum-" + kind + "-enabled") !== "true") return;
       var parts = source.querySelectorAll("div[data-rustok-forum-part-source='" + kind + "-v1']");
       if (parts.length !== 1) return;

@@ -311,6 +311,7 @@ page_builder-forumPreview-composer = Forum reply composer
 page_builder-forumPreview-breadcrumbs = Forum breadcrumbs
 page_builder-forumPreview-actions = Forum topic actions
 page_builder-forumPreview-newTopic = Forum new topic composer
+page_builder-forumPreview-listingHeader = Forum listing header
 page_builder-forumPreview-anyForumPage = Any Forum page
 page_builder-forumPreview-listing = Forum home / category
 page_builder-forumPreview-topic = Topic page

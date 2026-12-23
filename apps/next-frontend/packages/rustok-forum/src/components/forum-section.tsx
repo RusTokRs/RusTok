@@ -447,6 +447,77 @@ export function ForumSection({
       inlineNewTopic={slots.newTopic ? (token ? forumNewTopicTarget(categories, selectedCategoryId) : null) : undefined}
     />
   );
+  const breadcrumbPlacement = slots.breadcrumbs ? createPortal(<div lang={locale}>{breadcrumbTrail}</div>, slots.breadcrumbs) : breadcrumbTrail;
+  const listingHeader = (
+    <>
+      <ForumCategoryCover url={category?.coverUrl} />
+      {/* Header & View Switcher */}
+      <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0 max-w-3xl space-y-3">
+          {!slots.listingHeader && breadcrumbPlacement}
+          {category ? (
+            <h1 className="text-3xl font-semibold text-card-foreground" lang={category.effectiveLocale} dir="auto">
+              <span className="flex items-center gap-3">
+                <ForumCategoryImage url={category.imageUrl} fallback={category.icon || category.name.slice(0, 2).toUpperCase()} className="h-12 w-12 rounded-xl bg-primary/10 text-primary" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{category.name}</span>
+              </span>
+            </h1>
+          ) : (
+            <h2 className="text-3xl font-semibold text-card-foreground">{forum('sectionSubtitle')}</h2>
+          )}
+          <p className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]" lang={category?.effectiveLocale} dir="auto">
+            {category ? category.description : forum('sectionDescription')}
+          </p>
+        </div>
+
+        {/* View Mode Switcher (Topics vs Categories) */}
+        {!splitLayout && <div className="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setActiveView('topics')}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              activeView === 'topics'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <span>💬</span>
+            <span>{forum('discussions')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView('categories')}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              activeView === 'categories'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <span>📁</span>
+            <span>{forum('categories')}</span>
+          </button>
+        </div>}
+      </div>
+
+      {category && activeView === 'topics' && children.length > 0 && (
+        <section aria-labelledby="forum-subcategories" className="mt-6 space-y-3">
+          <h2 id="forum-subcategories" className="text-sm font-semibold text-foreground">{forum('subcategories')}</h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {children.map(child => (
+              <Link key={child.id} href={forumCategoryLink(child, indexHref, tagId, normalizedSearchQuery, activeTab)} lang={child.effectiveLocale} dir="auto"
+                className="min-w-0 rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
+                <span className="flex items-center gap-2 text-sm font-semibold">
+                  <ForumCategoryImage url={child.imageUrl} fallback={child.icon || child.name.slice(0, 2).toUpperCase()} className="h-8 w-8 rounded-lg bg-primary/10 text-xs text-primary" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{child.name}</span>
+                </span>
+                {child.description && <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{child.description}</p>}
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+    </>
+  );
   const feedGrid = slots.categories
     ? slots.topics ? 'grid gap-6' : 'grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]'
     : slots.topics ? 'grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)]' : 'grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]';
@@ -458,72 +529,8 @@ export function ForumSection({
         {activeView === 'topics' && activeTab === 'latest' && !normalizedSearchQuery &&
          !selectedCategoryId && !selectedTopicId && !tagId && sectionHome}
         <section className="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-6 sm:p-8 shadow-sm">
-          <ForumCategoryCover url={category?.coverUrl} />
-          {/* Header & View Switcher */}
-          <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-            <div className="min-w-0 max-w-3xl space-y-3">
-              {slots.breadcrumbs ? createPortal(<div lang={locale}>{breadcrumbTrail}</div>, slots.breadcrumbs) : breadcrumbTrail}
-              {category ? (
-                <h1 className="text-3xl font-semibold text-card-foreground" lang={category.effectiveLocale} dir="auto">
-                  <span className="flex items-center gap-3">
-                    <ForumCategoryImage url={category.imageUrl} fallback={category.icon || category.name.slice(0, 2).toUpperCase()} className="h-12 w-12 rounded-xl bg-primary/10 text-primary" />
-                    <span className="min-w-0 [overflow-wrap:anywhere]">{category.name}</span>
-                  </span>
-                </h1>
-              ) : (
-                <h2 className="text-3xl font-semibold text-card-foreground">{forum('sectionSubtitle')}</h2>
-              )}
-              <p className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]" lang={category?.effectiveLocale} dir="auto">
-                {category ? category.description : forum('sectionDescription')}
-              </p>
-            </div>
-
-            {/* View Mode Switcher (Topics vs Categories) */}
-            {!splitLayout && <div className="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
-              <button
-                type="button"
-                onClick={() => setActiveView('topics')}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                  activeView === 'topics'
-                    ? 'bg-primary text-primary-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <span>💬</span>
-                <span>{forum('discussions')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveView('categories')}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                  activeView === 'categories'
-                    ? 'bg-primary text-primary-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <span>📁</span>
-                <span>{forum('categories')}</span>
-              </button>
-            </div>}
-          </div>
-
-          {category && activeView === 'topics' && children.length > 0 && (
-            <section aria-labelledby="forum-subcategories" className="mt-6 space-y-3">
-              <h2 id="forum-subcategories" className="text-sm font-semibold text-foreground">{forum('subcategories')}</h2>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {children.map(child => (
-                  <Link key={child.id} href={forumCategoryLink(child, indexHref, tagId, normalizedSearchQuery, activeTab)} lang={child.effectiveLocale} dir="auto"
-                    className="min-w-0 rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
-                    <span className="flex items-center gap-2 text-sm font-semibold">
-                      <ForumCategoryImage url={child.imageUrl} fallback={child.icon || child.name.slice(0, 2).toUpperCase()} className="h-8 w-8 rounded-lg bg-primary/10 text-xs text-primary" />
-                      <span className="min-w-0 [overflow-wrap:anywhere]">{child.name}</span>
-                    </span>
-                    {child.description && <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{child.description}</p>}
-                  </Link>
-                ))}
-              </div>
-            </section>
-          )}
+          {slots.listingHeader && breadcrumbPlacement}
+          {slots.listingHeader ? createPortal(<div lang={locale} className="min-w-0">{listingHeader}</div>, slots.listingHeader) : listingHeader}
 
           {clearTagHref && (
             <p className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
