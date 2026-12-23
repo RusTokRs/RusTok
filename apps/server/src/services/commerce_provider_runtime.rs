@@ -896,7 +896,9 @@ pub fn attach_commerce_provider_registries(
         } else if custom {
             read_override
         } else {
-            Some(Arc::new(rustok_product_bundles::BundleService::new(server.db_clone())) as Read)
+            Some(Arc::new(rustok_product_bundles::BundleService::new(
+                server.db_clone(),
+            )) as Read)
         };
         let write = if !enabled {
             None

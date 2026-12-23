@@ -34,7 +34,9 @@ pub use services::{
 };
 
 #[cfg(feature = "server")]
-pub use rustok_product_bundles_ports::{BUNDLE_CALLER_IDEMPOTENCY_NAMESPACE, scoped_caller_idempotency_key};
+pub use rustok_product_bundles_ports::{
+    BUNDLE_CALLER_IDEMPOTENCY_NAMESPACE, scoped_caller_idempotency_key,
+};
 
 #[cfg(feature = "server")]
 pub mod module;

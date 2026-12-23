@@ -451,15 +451,11 @@ pub(crate) fn selected_relations_write_port(ctx: &Context<'_>) -> Option<Relatio
 type BundlesRead = Arc<dyn rustok_product_bundles_ports::ProductBundlesReadPort>;
 type BundlesWrite = Arc<dyn rustok_product_bundles_ports::ProductBundlesWritePort>;
 
-fn selected_bundles_read_from_host(
-    host: &rustok_api::HostRuntimeContext,
-) -> Option<BundlesRead> {
+fn selected_bundles_read_from_host(host: &rustok_api::HostRuntimeContext) -> Option<BundlesRead> {
     host.shared_get::<Option<BundlesRead>>()
         .unwrap_or_else(|| host.shared_get::<BundlesRead>())
 }
-fn selected_bundles_write_from_host(
-    host: &rustok_api::HostRuntimeContext,
-) -> Option<BundlesWrite> {
+fn selected_bundles_write_from_host(host: &rustok_api::HostRuntimeContext) -> Option<BundlesWrite> {
     host.shared_get::<Option<BundlesWrite>>()
         .unwrap_or_else(|| host.shared_get::<BundlesWrite>())
 }

@@ -34,4 +34,3 @@ pub fn scoped_caller_idempotency_key(
         hex::encode(digest.finalize())
     )
 }
-

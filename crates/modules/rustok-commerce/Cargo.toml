@@ -282,3 +282,8 @@ required-features = ["server"]
 name = "relations_public_contract_test"
 path = "tests/relations_public_contract_test.rs"
 required-features = ["server"]
+
+[[test]]
+name = "bundles_public_contract_test"
+path = "tests/bundles_public_contract_test.rs"
+required-features = ["server"]
