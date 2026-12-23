@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   findThreadPostIndex,
+  forumReadingLine,
   forumThreadPostSelector,
   type ThreadJump,
   type ThreadPostTarget,
 } from './thread-navigation';
+import { revealForumPostStart } from './reply-anchor';
 
 /** DOM positioning is scoped to this mounted thread, never the whole forum document. */
 export function useThreadNavigation({
@@ -55,10 +57,15 @@ export function useThreadNavigation({
     let disposed = false;
     const measure = () => {
       frame = null;
+      const margin = posts[0]
+        ? Number.parseFloat(window.getComputedStyle?.(posts[0])?.scrollMarginTop ?? '')
+        : NaN;
+      const line = forumReadingLine(window.innerHeight, margin);
+      if (line === undefined) return;
       const index = findThreadPostIndex(
         posts.length,
         (i) => posts[i].getBoundingClientRect().top,
-        window.innerHeight * 0.25,
+        line,
       );
       if (index >= 0) {
         const post = Number(posts[index].dataset.threadPostNumber);
@@ -96,11 +103,7 @@ export function useThreadNavigation({
       forumThreadPostSelector(jump.post),
     );
     if (target) {
-      target.focus({ preventScroll: true });
-      target.scrollIntoView({
-        behavior: 'smooth',
-        block: jump.post === 1 ? 'start' : 'center',
-      });
+      revealForumPostStart(target);
       appliedJumpRef.current = jump;
     }
   }, [jump, scopeKey, replies]);

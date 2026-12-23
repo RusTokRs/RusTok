@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import {
   findThreadPostIndex,
+  forumReadingLine,
   forumThreadPostSelector,
   FORUM_REPLY_POST_SELECTOR,
   loadThreadReplyPages,
@@ -401,7 +402,7 @@ test('post selection only addresses owner-rendered opening and direct reply root
   const hook = readFileSync(new URL('./use-thread-navigation.ts', import.meta.url), 'utf8');
   assert.match(hook, /querySelectorAll<HTMLElement>\(\s*forumThreadPostSelector\(\)/);
   assert.match(hook, /querySelector<HTMLElement>\(\s*forumThreadPostSelector\(jump.post\)/);
-  assert.match(hook, /target.focus\(\{ preventScroll: true \}\);\s*target.scrollIntoView/);
+  assert.match(hook, /revealForumPostStart\(target\)/);
   const deepLink = readFileSync(new URL('./reply-anchor.ts', import.meta.url), 'utf8');
   assert.ok(deepLink.includes(replies + '[data-forum-post]'));
 });
@@ -416,4 +417,19 @@ test('native reader observes its own reading column and parent layout with expli
   assert.match(native, /observer.observe\(&parent\)/);
   assert.match(native, /impl Drop for LayoutObservation[\s\S]+self.observer.disconnect\(\)/);
   assert.match(native, /observation.try_set_value\(None\)/);
+});
+
+test('reading position follows the anchor inset rather than skipping to a short later reply', () => {
+  assert.equal(forumReadingLine(800, 96), 97);
+  assert.equal(forumReadingLine(800, NaN), 200);
+  assert.equal(forumReadingLine(75, 96), 74);
+  assert.equal(forumReadingLine(0, 96), undefined);
+  assert.equal(findThreadPostIndex(3, (i) => [96, 170, 250][i], 97), 0);
+  const anchor = readFileSync(new URL('./reply-anchor.ts', import.meta.url), 'utf8');
+  assert.match(anchor, /target.focus\(\{ preventScroll: true \}\);\s*target.scrollIntoView/);
+  assert.match(anchor, /reducedMotion \? 'instant' : 'smooth', block: 'start'/);
+  assert.match(anchor, /revealForumPostStart\(target\);/);
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/timeline.rs', import.meta.url), 'utf8');
+  assert.match(native, /get_property_value\("scroll-margin-top"\)/);
+  assert.match(native, /thread_reading_line\(height, margin\)/);
 });

@@ -17,6 +17,15 @@ export function isForumReplyId(value: string | null | undefined): value is strin
   return typeof value === 'string' && value.length === 36 && value !== NIL_UUID && FORUM_REPLY_ID_PATTERN.test(value);
 }
 
+/** Align the beginning of a post below its scroll margin, including tall posts. */
+export function revealForumPostStart(
+  target: HTMLElement,
+  reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true,
+) {
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'start' });
+}
+
 /**
  * Focuses and highlights a rendered reply in this thread only.
  */
@@ -30,8 +39,7 @@ export function focusForumReplyPost(replyId: string, root: HTMLElement | null): 
   if (!target) {
     return false;
   }
-  target.focus({ preventScroll: true });
-  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  revealForumPostStart(target);
   target.dataset.focused = 'true';
   window.setTimeout(() => {
     delete target.dataset.focused;

@@ -17,7 +17,7 @@ pub(crate) fn thread_reading_position(
     let (current, set_current) = signal(1_u64);
     #[cfg(target_arch = "wasm32")]
     {
-        use crate::core::thread_post_at_offset;
+        use crate::core::{thread_post_at_offset, thread_reading_line};
         use leptos::ev;
         use leptos::leptos_dom::helpers::{request_animation_frame, window_event_listener};
         use leptos::wasm_bindgen::{JsCast, closure::Closure};
@@ -50,11 +50,24 @@ pub(crate) fn thread_reading_position(
                 let Some(root) = posts_root.get_untracked() else {
                     return;
                 };
-                let Some(line) = web_sys::window()
-                    .and_then(|window| window.inner_height().ok())
+                let Some(window) = web_sys::window() else {
+                    return;
+                };
+                let Some(height) = window
+                    .inner_height()
+                    .ok()
                     .and_then(|height| height.as_f64())
-                    .map(|height| height * 0.25)
                 else {
+                    return;
+                };
+                let margin = root
+                    .query_selector(":scope > [data-thread-post-number=\"1\"]")
+                    .ok()
+                    .flatten()
+                    .and_then(|opening| window.get_computed_style(&opening).ok().flatten())
+                    .and_then(|style| style.get_property_value("scroll-margin-top").ok())
+                    .and_then(|value| value.trim().strip_suffix("px")?.parse::<f64>().ok());
+                let Some(line) = thread_reading_line(height, margin) else {
                     return;
                 };
                 let loaded = replies.with_untracked(|page| page.items.len().saturating_add(1));
