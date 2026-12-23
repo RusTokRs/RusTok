@@ -85,18 +85,18 @@ fn main() {
             ]),
         "Pages Editorial Blog blocks must declare featured, categories, latest, search, RSS, tags and archive in order"
     );
-    let forum_workspace = normalized
-        .role("forum_workspace_block")
-        .unwrap_or_else(|| panic!("contribution_manifest must declare role='forum_workspace_block'"));
+    let forum_workspace = normalized.role("forum_workspace_block").unwrap_or_else(|| {
+        panic!("contribution_manifest must declare role='forum_workspace_block'")
+    });
     assert!(
         forum_workspace.surface == "admin"
             && forum_workspace.provider == normalized.owner_provider
-            && forum_workspace
-                .blocks
-                .iter()
-                .map(String::as_str)
-                .eq(["rustok.pages.forum_workspace"]),
-        "Pages Forum workspace must declare its single route-bound block"
+            && forum_workspace.blocks.iter().map(String::as_str).eq([
+                "rustok.pages.forum_workspace",
+                "rustok.pages.forum_categories",
+                "rustok.pages.forum_topics",
+            ]),
+        "Pages Forum workspace must declare workspace, category and topic feed blocks in order"
     );
     if landing.surface != "admin" || metadata.surface != "admin" {
         panic!(

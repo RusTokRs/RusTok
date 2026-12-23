@@ -95,8 +95,10 @@ topic layout. Each uses the same channel, target and language rules. Insert the 
 Its position in the published document determines where the current route’s
 Forum workspace appears; the block stores no category/topic identity or viewer
 data. Existing assignments without the block keep the live view after their
-published content. Duplicate markers never duplicate the workspace. Independent
-category, feed, topic, replies and outline blocks remain a separate refinement. Shop, Blog, Forum and category decoration appear only if the required modules are
+published content. Duplicate markers never duplicate the workspace. The category directory and topic feed can also be inserted as separate blocks
+on the Forum homepage/category layout; they use the same authorized route and
+selection state as the workspace. Unplaced thread preview/composer remain in the
+workspace. Independent detail, replies and outline blocks remain a refinement. Shop, Blog, Forum and category decoration appear only if the required modules are
 enabled in the selected channel. These assignments do not change Product,
 navigation, checkout or existing URLs. Channel owns the stored configuration and
 the revision used for updates; Pages owns the published artifact and rechecks its

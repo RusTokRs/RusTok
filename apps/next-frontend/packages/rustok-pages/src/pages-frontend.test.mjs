@@ -19,7 +19,7 @@ import {
   readStorefrontHomePage,
   readStorefrontPage,
 } from "./api/page-query.ts";
-import { hasForumWorkspaceSlot } from "./components/forum-workspace-marker.ts";
+import { hasForumWorkspaceSlot, readForumWorkspacePlan } from "./components/forum-workspace-marker.ts";
 import { readBlogEditorialPlan } from "./components/blog-editorial-marker-plan.ts";
 import { scopeLandingCss } from "./components/css-scope.ts";
 import { buyerHandoffHref, safeNavigationHref } from "./components/landing-bridge.ts";
@@ -703,4 +703,11 @@ test("route-bound Forum slot excludes occupied, nested and inert marker lookalik
   `;
   assert.equal(hasForumWorkspaceSlot(invalid), false);
   assert.equal(hasForumWorkspaceSlot(invalid + '<div data-rustok-forum-workspace="v1"> </div>'), true);
+});
+
+test("category and topic markers are independent of the workspace marker", () => {
+  assert.deepEqual(readForumWorkspacePlan(
+    '<div data-rustok-forum-workspace="categories-v1"></div>' +
+    '<div data-rustok-forum-workspace="topics-v1"></div>'
+  ), { workspace: false, categories: true, topics: true });
 });

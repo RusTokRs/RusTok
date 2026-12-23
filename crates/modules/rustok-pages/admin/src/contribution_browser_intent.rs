@@ -2,8 +2,8 @@ use crate::browser_intent::{self, PagesBrowserIntentError, PagesBrowserIntentRes
 use crate::builder::PagesBuilderSaveSnapshot;
 use crate::contributions::{
     PAGES_BLOG_EDITORIAL_BLOCK_IDS, PAGES_FORUM_WORKSPACE_BLOCK_IDS, PAGES_SHOP_CATALOG_BLOCK_IDS,
-    PagesSectionBlockAdmission,
-    build_pages_admin_contribution_registry_with_sections, pages_admin_contribution_policy,
+    PagesSectionBlockAdmission, build_pages_admin_contribution_registry_with_sections,
+    pages_admin_contribution_policy,
 };
 use fly_browser::BrowserIntentEnvelope;
 use fly_ui::{CapabilityState, PaletteBlockAccess};
@@ -188,20 +188,19 @@ mod tests {
 
     #[test]
     fn forum_workspace_requires_forum_admission() {
-        let intent = envelope(
-            "insert_block",
-            json!({ "block_id": PAGES_FORUM_WORKSPACE_BLOCK_IDS[0] }),
-        );
-        assert!(pages_intent_uses_forum_workspace(&intent));
-        assert!(preflight_pages_intent(intent.clone(), CapabilityState::full()).is_err());
-        assert!(
-            preflight_pages_intent_with_sections(
-                intent,
-                CapabilityState::full(),
-                PagesSectionBlockAdmission::from_enabled_modules(["pages", "forum"]),
-            )
-            .is_ok()
-        );
+        for &block_id in PAGES_FORUM_WORKSPACE_BLOCK_IDS {
+            let intent = envelope("insert_block", json!({ "block_id": block_id }));
+            assert!(pages_intent_uses_forum_workspace(&intent));
+            assert!(preflight_pages_intent(intent.clone(), CapabilityState::full()).is_err());
+            assert!(
+                preflight_pages_intent_with_sections(
+                    intent,
+                    CapabilityState::full(),
+                    PagesSectionBlockAdmission::from_enabled_modules(["pages", "forum"]),
+                )
+                .is_ok()
+            );
+        }
     }
 
     #[test]

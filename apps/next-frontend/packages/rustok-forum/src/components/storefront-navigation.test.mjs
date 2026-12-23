@@ -505,3 +505,18 @@ test('forum category and topic routes mount independent Pages publications', () 
   assert.match(binding, /StorefrontSection::ForumTopic/);
   assert.match(binding, /enabled\(section.module_slug\(\)\)/);
 });
+
+test('published category and topic feed slots reuse the same route workspace', () => {
+  const next = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const portal = readFileSync(new URL('../../../rustok-pages/src/components/published-forum-workspace-portal.tsx', import.meta.url), 'utf8');
+  assert.match(next, /useForumLayoutSlots\(\)/);
+  assert.match(next, /createPortal\(<div lang=\{locale\}>\{categoryDirectory\}<\/div>, slots.categories\)/);
+  assert.match(next, /createPortal\(<div lang=\{locale\}>\{topicFeed\}<\/div>, slots.topics\)/);
+  assert.match(portal, /<ForumLayoutSlots.Provider value=\{targets\}>/);
+  assert.match(portal, /allowParts && marker === "categories-v1"/);
+  assert.match(portal, /allowParts && marker === "topics-v1"/);
+  assert.match(native, /block_layout.categories.then\(\|\| view!/);
+  assert.match(native, /data-rustok-forum-part-source=block_layout.topics.then_some\("topics-v1"\)/);
+  assert.match(native, /topics=topics_page/);
+});

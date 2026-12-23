@@ -135,13 +135,33 @@
     var sources = host.querySelectorAll(":scope > div[data-rustok-forum-workspace-source='true']");
     if (bodies.length !== 1 || sources.length !== 1) return;
     var body = bodies[0];
-    for (var slot of body.querySelectorAll("div[data-rustok-forum-workspace='v1']")) {
-      if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host ||
-          slot.namespaceURI !== "http://www.w3.org/1999/xhtml" || slot.children.length || slot.textContent.trim()) continue;
-      // Move only the one already-authorized host source, never clone or read a topic id from markup.
-      slot.appendChild(sources[0]);
-      break;
+    var source = sources[0];
+    function target(kind) {
+      for (var slot of body.querySelectorAll("div[data-rustok-forum-workspace='" + kind + "']")) {
+        if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host ||
+            slot.namespaceURI !== "http://www.w3.org/1999/xhtml" || slot.children.length || slot.textContent.trim()) continue;
+        return slot;
+      }
+      return null;
     }
+    var workspace = target("v1");
+    var categories = target("categories-v1");
+    var topics = target("topics-v1");
+    var categoryParts = source.querySelectorAll("div[data-rustok-forum-part-source='categories-v1']");
+    if (source.getAttribute("data-rustok-forum-categories-enabled") === "true" && categories && categoryParts.length === 1) categories.appendChild(categoryParts[0]);
+    var topicParts = source.querySelectorAll("div[data-rustok-forum-part-source='topics-v1']");
+    var controls = source.querySelectorAll("div[data-rustok-forum-feed-controls-source='true']");
+    if (source.getAttribute("data-rustok-forum-topics-enabled") === "true" && topics && topicParts.length === 1 && controls.length === 1) {
+      var grid = topicParts[0].parentElement;
+      if (grid?.matches("[data-rustok-forum-feed-grid='true']")) {
+        topics.appendChild(controls[0]);
+        topics.appendChild(topicParts[0]);
+        grid.classList.remove("xl:grid-cols-[16rem_minmax(0,1fr)_24rem]", "xl:grid-cols-[minmax(0,1fr)_24rem]");
+        if (grid.getAttribute("data-rustok-forum-has-rail") === "true") grid.classList.add("xl:grid-cols-[16rem_minmax(0,1fr)]");
+      }
+    }
+    // A workspace marker remains optional: unplaced content stays visible below the artifact.
+    if (workspace) workspace.appendChild(source);
   }
 
   function cartAvailable(modules) {

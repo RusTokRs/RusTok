@@ -1,11 +1,29 @@
 //! Locate only empty, artifact-local HTML markers.
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
-use rustok_page_builder::forum_workspace_slot::{FORUM_WORKSPACE_ATTRIBUTE, FORUM_WORKSPACE_MARKER};
+use rustok_page_builder::forum_workspace_slot::{FORUM_WORKSPACE_ATTRIBUTE, ForumWorkspaceSlot};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ForumWorkspacePlan {
+    pub workspace: bool,
+    pub categories: bool,
+    pub topics: bool,
+}
+
+impl ForumWorkspacePlan {
+    pub fn any(self) -> bool {
+        self.workspace || self.categories || self.topics
+    }
+}
 
 pub fn has_forum_workspace_slot(markup: &str) -> bool {
+    discover_forum_workspace_slots(markup).workspace
+}
+
+pub fn discover_forum_workspace_slots(markup: &str) -> ForumWorkspacePlan {
+    let mut plan = ForumWorkspacePlan::default();
     if !markup.to_ascii_lowercase().contains(FORUM_WORKSPACE_ATTRIBUTE) {
-        return false;
+        return plan;
     }
     let dom = parse_fragment(
         RcDom::default(),
@@ -36,20 +54,42 @@ pub fn has_forum_workspace_slot(markup: &str) -> bool {
             }
             if name.ns == ns!(html)
                 && name.local == local_name!("div")
-                && attr(FORUM_WORKSPACE_ATTRIBUTE) == Some(FORUM_WORKSPACE_MARKER)
+                && let Some(slot) =
+                    attr(FORUM_WORKSPACE_ATTRIBUTE).and_then(ForumWorkspaceSlot::from_marker)
                 && super::published_slot::empty_slot(&node)
             {
-                return true;
+                match slot {
+                    ForumWorkspaceSlot::Workspace => plan.workspace = true,
+                    ForumWorkspaceSlot::Categories => plan.categories = true,
+                    ForumWorkspaceSlot::Topics => plan.topics = true,
+                }
             }
         }
         pending.extend(node.children.borrow().iter().rev().cloned());
     }
-    false
+    plan
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn separate_slots_are_detected_without_a_workspace_marker() {
+        let plan = discover_forum_workspace_slots(
+            r#"<div data-rustok-forum-workspace="categories-v1"></div>
+               <div data-rustok-forum-workspace="topics-v1"></div>
+               <div data-rustok-forum-workspace="topics-v1">occupied</div>"#,
+        );
+        assert_eq!(
+            plan,
+            ForumWorkspacePlan {
+                workspace: false,
+                categories: true,
+                topics: true,
+            }
+        );
+    }
 
     #[test]
     fn workspace_ignores_inert_nested_and_occupied_markers() {

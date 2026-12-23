@@ -4,8 +4,7 @@ use crate::builder::{self, PagesBuilderFacade, PagesBuilderSaveSnapshot};
 use crate::contributions::{
     PagesSectionBlockAdmission, build_pages_admin_contribution_registry_with_sections,
     install_pages_blog_editorial_blocks, install_pages_forum_workspace_block,
-    install_pages_shop_catalog_blocks,
-    pages_admin_contribution_policy,
+    install_pages_shop_catalog_blocks, pages_admin_contribution_policy,
 };
 use crate::core;
 use crate::core::pages_admin_section_for_subpath;

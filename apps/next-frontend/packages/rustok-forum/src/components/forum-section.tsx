@@ -2,6 +2,8 @@
 
 import { ForumCategoryCover, ForumCategoryImage } from './category-media';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { useForumLayoutSlots } from '@/shared/ui/forum-layout-slots';
 import Link, { useStorefrontRouter } from '@/shared/locale/shopper-navigation';
 import { forumCategoryContext, forumCategoryLink, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumSearchHref, forumTagHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route';
 import {
@@ -69,7 +71,10 @@ export function ForumSection({
   const token = auth && (!tenantSlug || auth.tenant === tenantSlug) ? auth.token : '';
   // The key is kept in component memory only. It never becomes an HTML attribute or cache key.
   const viewerKey = `${tenantId ?? ''}:${tenantSlug ?? ''}:${locale}:${token}`;
-  const [activeView, setActiveView] = useState<'topics' | 'categories'>(initialView);
+  const [requestedView, setActiveView] = useState<'topics' | 'categories'>(initialView);
+  const slots = useForumLayoutSlots();
+  const splitLayout = Boolean(slots.categories || slots.topics);
+  const activeView = splitLayout ? 'topics' : requestedView;
   const [activeTab, setActiveTab] = useState<TopicFilterTab>(() => normalizeForumFeedTab(initialTab));
   const [searchQuery, setSearchQuery] = useState(() => normalizeForumSearch(initialSearch) ?? '');
   const normalizedSearchQuery = searchQuery.trim();
@@ -388,9 +393,52 @@ export function ForumSection({
     else setSelectedTopicId(targetTopicId);
   }, [selectedTopicId, loadTopics, loadTopicDetails]);
 
+  const categoryDirectory = (
+    <CategoryOverview
+      categories={categories}
+      total={categoriesTotal}
+      indexHref={indexHref}
+      tagId={tagId}
+      search={normalizedSearchQuery}
+      tab={activeTab}
+    />
+  );
+  const topicFeed = (
+    <TopicFeed
+      isLoading={loadingTopics || (auth !== null && topicPage?.key !== feedKey && !topicsError)}
+      hasError={Boolean(topicsError)}
+      topics={topics}
+      total={topics.length}
+      activeTab={activeTab}
+      searchQuery={searchQuery}
+      searchHref={searchHref}
+      feedHref={categoryHref}
+      clearSearchHref={clearSearchHref}
+      clearTagHref={clearTagHref}
+      resetFiltersHref={resetFiltersHref}
+      tagId={tagId}
+      onSearchChange={setSearchQuery}
+      onTabChange={setActiveTab}
+      isAuthenticated={Boolean(token)}
+      hasMore={Boolean(topicsCursor)}
+      onLoadMore={() => { if (topicsCursor) void loadTopics(topicsCursor); }}
+      selectedTopicId={selectedTopicId}
+      onSelectTopic={(tId) => {
+        setSelectedTopicId(tId);
+        setReplyAnchor(null);
+      }}
+      selectedCategoryId={selectedCategoryId}
+      locale={locale}
+    />
+  );
+  const feedGrid = slots.categories
+    ? slots.topics ? 'grid gap-6' : 'grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]'
+    : slots.topics ? 'grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)]' : 'grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]';
+
   return (
     <ComposerProvider tenantId={tenantId} tenantSlug={tenantSlug}>
       <MemberCardProvider cards={memberCards}>
+        {slots.categories && createPortal(<div lang={locale}>{categoryDirectory}</div>, slots.categories)}
         {activeView === 'topics' && activeTab === 'latest' && !normalizedSearchQuery &&
          !selectedCategoryId && !selectedTopicId && !tagId && sectionHome}
         <section className="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-6 sm:p-8 shadow-sm">
@@ -427,7 +475,7 @@ export function ForumSection({
             </div>
 
             {/* View Mode Switcher (Topics vs Categories) */}
-            <div className="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
+            {!splitLayout && <div className="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
               <button
                 type="button"
                 onClick={() => setActiveView('topics')}
@@ -452,7 +500,7 @@ export function ForumSection({
                 <span>📁</span>
                 <span>{forum('categories')}</span>
               </button>
-            </div>
+            </div>}
           </div>
 
           {category && activeView === 'topics' && children.length > 0 && (
@@ -497,18 +545,11 @@ export function ForumSection({
           {/* Body: Categories Overview vs 3-Column Feed */}
           {activeView === 'categories' ? (
             <div className="mt-8">
-              <CategoryOverview
-                categories={categories}
-                total={categoriesTotal}
-                indexHref={indexHref}
-                tagId={tagId}
-                search={normalizedSearchQuery}
-                tab={activeTab}
-              />
+              {categoryDirectory}
             </div>
           ) : (
-            <div className="mt-8 grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]">
-              <CategoryRail
+            <div className={`mt-8 ${feedGrid}`}>
+              {!slots.categories && <CategoryRail
                 categories={categories}
                 total={categoriesTotal}
                 selectedCategoryId={selectedCategoryId}
@@ -516,35 +557,10 @@ export function ForumSection({
                 tagId={tagId}
                 search={normalizedSearchQuery}
                 tab={activeTab}
-                onSwitchToOverview={() => setActiveView('categories')}
-              />
+                onSwitchToOverview={splitLayout ? undefined : () => setActiveView('categories')}
+              />}
 
-              <TopicFeed
-                isLoading={loadingTopics || (auth !== null && topicPage?.key !== feedKey && !topicsError)}
-                hasError={Boolean(topicsError)}
-                topics={topics}
-                total={topics.length}
-                activeTab={activeTab}
-                searchQuery={searchQuery}
-                searchHref={searchHref}
-                feedHref={categoryHref}
-                clearSearchHref={clearSearchHref}
-                clearTagHref={clearTagHref}
-                resetFiltersHref={resetFiltersHref}
-                tagId={tagId}
-                onSearchChange={setSearchQuery}
-                onTabChange={setActiveTab}
-                isAuthenticated={Boolean(token)}
-                hasMore={Boolean(topicsCursor)}
-                onLoadMore={() => { if (topicsCursor) void loadTopics(topicsCursor); }}
-                selectedTopicId={selectedTopicId}
-                onSelectTopic={(tId) => {
-                  setSelectedTopicId(tId);
-                  setReplyAnchor(null);
-                }}
-                selectedCategoryId={selectedCategoryId}
-                locale={locale}
-              />
+              {slots.topics ? createPortal(<div lang={locale}>{topicFeed}</div>, slots.topics) : topicFeed}
 
               <ThreadPanel
                 feedHref={forumFeedHref(categoryHref, tagId, normalizedSearchQuery, activeTab)}

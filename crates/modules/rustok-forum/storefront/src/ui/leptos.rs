@@ -90,6 +90,13 @@ fn forum_resource_source(
     }
 }
 
+/// Host-admitted presentation only; the Forum continues to own data, selection and auth.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ForumBlockLayout {
+    pub categories: bool,
+    pub topics: bool,
+}
+
 #[component]
 pub fn ForumView() -> impl IntoView {
     let auth = use_context::<AuthContext>();
@@ -129,6 +136,11 @@ fn ScopedForumView(
     let selected_category_id = read_route_query_value(&route_context, "category");
     let selected_topic_id = read_route_query_value(&route_context, "topic");
     let full_topic = selected_topic_id.is_some() && selected_category_id.is_none();
+    let block_layout = if full_topic {
+        ForumBlockLayout::default()
+    } else {
+        use_context::<ForumBlockLayout>().unwrap_or_default()
+    };
     let locale = route_context.locale.clone();
     let mutation_locale = route_context.locale.clone();
     let badge_label = t(locale.as_deref(), "forum.badge", "forum");
@@ -291,7 +303,11 @@ fn ScopedForumView(
                         {format!("{}: {error}", mutation_error_label)}
                     </div>
                 })}
-                {(!full_topic).then(|| view! { <ForumFeedControls selection read_state_available reset_filters_href /> })}
+                {(!full_topic).then(|| view! {
+                    <div lang=route_context.locale.clone() data-rustok-forum-feed-controls-source=block_layout.topics.then_some("true")>
+                        <ForumFeedControls selection read_state_available reset_filters_href />
+                    </div>
+                })}
                 <Suspense fallback=|| view! {
                     <div class="grid gap-4 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]">
                         <div class="h-80 animate-pulse rounded-[1.5rem] bg-muted"></div>
@@ -320,6 +336,7 @@ fn ScopedForumView(
                                             page_key
                                             reset_filters_href
                                             full_topic
+                                            block_layout
                                             data
                                             selection
                                             on_mark_topic_read
@@ -349,6 +366,7 @@ fn ForumShowcase(
     page_key: ForumResourceKey,
     reset_filters_href: Memo<Option<String>>,
     full_topic: bool,
+    block_layout: ForumBlockLayout,
     data: StorefrontForumData,
     selection: RwSignal<crate::model::ForumTopicSelection>,
     on_post_submitted: Callback<String>,
@@ -550,6 +568,7 @@ fn ForumShowcase(
     let overview_total = categories.total;
     let overview_locale = StoredValue::new(showcase_locale.clone());
     let (view_mode, set_view_mode) = signal(ForumViewMode::Topics);
+    let split_layout = block_layout.categories || block_layout.topics;
 
     // Cursor paging state. The owner returns `nextCursor` with every list page, so the widget can
     // extend the page it already rendered instead of stopping at one page. `ForumShowcase` is
@@ -828,7 +847,7 @@ fn ForumShowcase(
             {tag_filter}
             {search_link}
             // View Mode Switcher
-            <div class:hidden=full_topic class="flex items-center justify-end">
+            <div class:hidden={full_topic || split_layout} class="flex items-center justify-end">
                 <div class="flex items-center rounded-2xl border border-border bg-background p-1 shadow-xs">
                     <button
                         type="button"
@@ -863,7 +882,20 @@ fn ForumShowcase(
                 </div>
             </div>
 
-            {move || match view_mode.get() {
+            {block_layout.categories.then(|| view! {
+                <div lang=overview_locale.get_value() dir="auto" data-rustok-forum-part-source="categories-v1">
+                    <CategoryOverview
+                        items=overview_categories.clone()
+                        total=overview_total
+                        locale=overview_locale.get_value()
+                        tag_id
+                        search
+                        feed_tab
+                        on_select_category=on_select_category
+                    />
+                </div>
+            })}
+            {move || match if split_layout { ForumViewMode::Topics } else { view_mode.get() } {
                 ForumViewMode::Categories => {
                     let overview_categories = overview_categories.clone();
                     view! {
@@ -883,16 +915,21 @@ fn ForumShowcase(
                 }
                 ForumViewMode::Topics => {
                     view! {
-                        <div class=if full_topic { "mx-auto max-w-5xl" } else { "grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]" }>
-                            {(!full_topic).then(|| view! { <ForumCategoryRail
+                        <div data-rustok-forum-feed-grid=(!full_topic).then_some("true")
+                            data-rustok-forum-has-rail=(!block_layout.categories && !full_topic).then_some("true")
+                            class=if full_topic { "mx-auto max-w-5xl" } else if block_layout.categories && block_layout.topics { "grid gap-6" } else if block_layout.categories { "grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]" } else if block_layout.topics { "grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)]" } else { "grid gap-6 xl:grid-cols-[16rem_minmax(0,1fr)_24rem]" }>
+                            {(!full_topic && !block_layout.categories).then(|| view! { <ForumCategoryRail
                                 items=categories.items.clone()
                                 total=categories.total
                                 tag_id
                                 search
                                 feed_tab
                                 selected_category_id=selected_category_id.clone()
+                                hide_grid=split_layout
                                 on_switch_to_overview=Callback::new(move |_| set_view_mode.set(ForumViewMode::Categories))
-                            />
+                            /> })}
+                            {(!full_topic).then(|| view! {
+                            <div class="min-w-0" lang=overview_locale.get_value() dir="auto" data-rustok-forum-part-source=block_layout.topics.then_some("topics-v1")>
                             <ForumTopicFeed
                                 topics=topics_page
                                 selection
@@ -906,7 +943,8 @@ fn ForumShowcase(
                                 paging_busy=topics_busy
                                 paging_error=topics_error
                                 on_load_more=load_more_topics
-                            /> })}
+                            />
+                            </div> })}
                             <ForumThreadPanel
                                 full_topic
                                 tag_feed_href=tag_feed_href.clone()
@@ -1036,6 +1074,7 @@ fn ForumCategoryRail(
     search: StoredValue<Option<String>>,
     feed_tab: Option<&'static str>,
     on_switch_to_overview: Callback<()>,
+    #[prop(default = false)] hide_grid: bool,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
@@ -1158,6 +1197,7 @@ fn ForumCategoryRail(
                 <button
                     type="button"
                     title=grid_title
+                    class:hidden=hide_grid
                     class="shrink-0 rounded-full border border-border bg-background p-2 text-xs font-medium text-muted-foreground transition hover:border-primary hover:text-foreground"
                     on:click=move |_| on_switch_to_overview.run(())
                 >

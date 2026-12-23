@@ -157,7 +157,11 @@ role = "forum_workspace_block"
 id = "rustok.pages.forum-workspace-block"
 provider = "rustok.pages"
 required_capabilities = ["tree", "properties"]
-blocks = ["rustok.pages.forum_workspace"]
+blocks = [
+  "rustok.pages.forum_workspace",
+  "rustok.pages.forum_categories",
+  "rustok.pages.forum_topics",
+]
 
 [fba.builder_consumer.contribution_manifest.admin.messages]
 "pages.builder.contributions.forumWorkspace" = "Live Forum workspace"
