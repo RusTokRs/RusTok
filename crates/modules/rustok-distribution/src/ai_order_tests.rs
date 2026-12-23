@@ -70,7 +70,7 @@ async fn insert_actor(db: &DatabaseConnection, tenant: Uuid, slug: &str) -> Port
             vec![role.into(), permission.into()],
         ),
         (
-            "INSERT INTO users VALUES (?, ?)",
+            "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
             vec![user.into(), tenant.into()],
         ),
         (
@@ -102,7 +102,8 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
         "CREATE TABLE orders (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, status TEXT NOT NULL,
          paid_at TEXT, shipped_at TEXT, delivered_at TEXT, total_amount DECIMAL NOT NULL,
          private_metadata TEXT NOT NULL);
-         CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL);
+         CREATE TABLE tenants (id UUID PRIMARY KEY, is_active BOOLEAN NOT NULL DEFAULT TRUE);
+         CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, status TEXT NOT NULL DEFAULT 'active');
          CREATE TABLE roles (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, slug TEXT NOT NULL);
          CREATE TABLE user_roles (user_id UUID NOT NULL, role_id UUID NOT NULL);
          CREATE TABLE role_permissions (role_id UUID, permission_id UUID);
@@ -134,6 +135,13 @@ async fn registered_reader_requires_policy_and_returns_only_tenant_status() {
     let foreign_tenant = Uuid::new_v4();
     let foreign_actor = insert_actor(&db, foreign_tenant, "manager").await;
     for id in [tenant, foreign_tenant] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenants (id) VALUES (?)",
+            [id.into()],
+        ))
+        .await
+        .unwrap();
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO tenant_identity_keys VALUES (?)",

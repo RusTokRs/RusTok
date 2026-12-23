@@ -90,8 +90,8 @@ for (const forbidden of [
 for (const marker of [
   "resolve_persisted_permissions_on<C: ConnectionTrait>",
   "ConnectionRelationPermissionStore",
-  "subject.tenant_id = role.tenant_id",
-  "role.tenant_id = permission.tenant_id",
+  "role.tenant_id = subject.tenant_id",
+  "permission.tenant_id = role.tenant_id",
 ]) requireText(sources.relationReader, marker, `${files.relationReader}: canonical relation truth`);
 
 for (const marker of [
@@ -105,7 +105,7 @@ for (const marker of [
   "read_rbac_invalidation_generation",
   '"generation_advanced"',
   "invalidate_all_user_permissions_cache().await",
-  "state.observe_applied(generation)",
+  "state.record_full_cache_recovery(generation)",
 ]) requireText(sources.generation, marker, `${files.generation}: durable recovery`);
 
 for (const marker of [

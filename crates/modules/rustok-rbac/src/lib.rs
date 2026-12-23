@@ -7,6 +7,11 @@
 
 mod artifact_permission_assignment;
 mod artifact_permission_catalog;
+/// Static permission wire names are bounded before parsing or logging.
+pub const MAX_STATIC_PERMISSION_NAME_BYTES: usize = 128;
+/// Role patches may contain the complete platform vocabulary plus aliases.
+pub const MAX_ROLE_PERMISSION_INPUTS: usize = 2048;
+
 pub mod bootstrap;
 pub mod catalog;
 pub mod consistency;

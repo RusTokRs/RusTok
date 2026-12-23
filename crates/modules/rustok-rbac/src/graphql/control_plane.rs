@@ -37,7 +37,12 @@ pub(super) async fn availability_snapshot(
             .permission_availability(&tenant_id)
             .await
             .map(Some)
-            .map_err(|error| <FieldError as GraphQLError>::internal_error(&error.to_string())),
+            .map_err(|error| {
+                tracing::warn!(%error, "RBAC module availability failed");
+                <FieldError as GraphQLError>::internal_error(
+                    "RBAC module availability is temporarily unavailable",
+                )
+            }),
         None => Ok(None),
     }
 }

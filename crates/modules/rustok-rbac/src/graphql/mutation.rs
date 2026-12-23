@@ -224,12 +224,22 @@ async fn abort_tx(tx: sea_orm::DatabaseTransaction, err: FieldError) -> FieldErr
 /// Parse role permissions against the canonical permission vocabulary.
 /// Malformed strings are a client error, never silently skipped.
 fn parse_role_permissions(raw_permissions: &[String]) -> Result<Vec<Permission>> {
+    if raw_permissions.len() > crate::MAX_ROLE_PERMISSION_INPUTS {
+        return Err(<FieldError as GraphQLError>::bad_user_input(
+            "Too many role permissions",
+        ));
+    }
     let mut permissions: Vec<Permission> = Vec::with_capacity(raw_permissions.len());
     for raw in raw_permissions {
+        if raw.len() > crate::MAX_STATIC_PERMISSION_NAME_BYTES {
+            return Err(<FieldError as GraphQLError>::bad_user_input(
+                "Permission name is too long",
+            ));
+        }
         let permission: Permission = raw.trim().parse().map_err(|_| {
-            <FieldError as GraphQLError>::bad_user_input(&format!(
-                "Invalid permission '{raw}': expected a canonical '<resource>:<action>' permission"
-            ))
+            <FieldError as GraphQLError>::bad_user_input(
+                "Invalid permission: expected a canonical '<resource>:<action>' permission",
+            )
         })?;
         if !permissions.contains(&permission) {
             permissions.push(permission);
@@ -1570,8 +1580,27 @@ impl RbacMutation {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_and_authorize_role_permissions;
+    use super::{parse_and_authorize_role_permissions, parse_role_permissions};
     use rustok_api::{Permission, graphql::ErrorCode};
+
+    #[test]
+    fn role_permission_input_is_bounded_before_parsing() {
+        assert!(
+            parse_role_permissions(&["x".repeat(crate::MAX_STATIC_PERMISSION_NAME_BYTES + 1)])
+                .is_err()
+        );
+        assert!(
+            parse_role_permissions(&vec![
+                "users:read".into();
+                crate::MAX_ROLE_PERMISSION_INPUTS + 1
+            ])
+            .is_err()
+        );
+        assert_eq!(
+            parse_role_permissions(&["users:read".into(), "users:read".into()]).unwrap(),
+            vec![rustok_api::Permission::USERS_READ]
+        );
+    }
 
     #[test]
     fn owner_errors_keep_public_codes_and_redact_internal_diagnostics() {

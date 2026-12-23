@@ -13,8 +13,10 @@
   - `RbacPermissionDecisionProvider` wrapping authoritative `PermissionResolver`.
 - **Persisted user authority**: `DatabasePersistedUserAuthorityReader::shared`
   binds the owner reader for trusted background callers. It reads uncached
-  grants for one exact tenant and user; if role is requested, both facts
-  come from a single read snapshot. It is not a replacement for an
+  grants for one exact active tenant and active user; identity, grants,
+  and the optional role come from a single read snapshot. Inactive and
+  missing identities are denied. Administrative relation inspection is
+  unchanged. It is not a replacement for an
   authenticated principal or a transaction-bound write authorization.
 - **Permission Resolution & Evaluation**:
   - `PermissionResolver`, `RuntimePermissionResolver`, `RelationPermissionStore`

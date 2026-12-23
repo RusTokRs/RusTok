@@ -86,7 +86,7 @@ async fn binding_checks_owner_policy_and_persists_a_localized_asset() {
     .unwrap();
     let db = Database::connect("sqlite::memory:").await.unwrap();
     db.execute_unprepared(
-        "PRAGMA foreign_keys = ON; CREATE TABLE tenants (id UUID PRIMARY KEY); CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL)",
+        "PRAGMA foreign_keys = ON; CREATE TABLE tenants (id UUID PRIMARY KEY, is_active BOOLEAN NOT NULL DEFAULT TRUE); CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, status TEXT NOT NULL DEFAULT 'active')",
     ).await.unwrap();
     let manager = SchemaManager::new(&db);
     SysEventsMigration.up(&manager).await.unwrap();
@@ -102,7 +102,7 @@ async fn binding_checks_owner_policy_and_persists_a_localized_asset() {
     fixtures::prepare(&db, "media", "ai.media_images").await;
     fixtures::execute(
         &db,
-        "INSERT INTO tenants VALUES (?)",
+        "INSERT INTO tenants (id) VALUES (?)",
         [operator.tenant_id.into()],
     )
     .await;
