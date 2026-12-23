@@ -157,7 +157,24 @@ registration and materialization remain in a narrow support package using
 the existing host context. Blog and Forum import both seams directly, not
 `rustok-reactions`; the owner's old paths re-export the same contract and
 registry types. The selection policy, revision/tenant checks, lifecycle cleanup
-and receipt behavior remain unchanged. gRPC/service delivery is not claimed.
+and receipt behavior remain unchanged. Blog publishes terminal post deletion
+bindings; Forum uses reversible topic/reply deletion and hides unavailable
+subjects without a terminal purge binding. gRPC/service delivery is not claimed.
+
+Local cutover evidence (2026-12-23, port extraction `af6dea34f4`):
+the portable graph contains neither owner runtime nor ORM; Blog and Forum
+normal graphs do not contain the Reactions owner. Blog and Reactions pass
+strict FBA layout and Blog has zero direct foreign owner-runtime imports.
+617 scoped Rust tests passed (including four portable, two native factory,
+242 Blog, 347 Forum, 21 Reactions unit tests and the isolated PostgreSQL
+apply/replay/repair/cleanup test); one Blog opt-in test was not run.
+On merged main `77ea18e8f9`, all four selected-owner host profile tests pass,
+including joint registration and terminal-versus-reversible deletion bindings.
+The server profile without Reactions, four Blog/Forum SSR packages and Blog
+CLI compile without linking the Reactions owner. Both new packages pass
+Clippy with warnings denied. Ten targeted source contract guards pass.
+No external module repository, standalone deployment or full workspace run
+is claimed.
 
 ## Neutral-contract review
 

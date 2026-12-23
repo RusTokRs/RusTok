@@ -132,11 +132,13 @@ async fn blog_and_forum_share_one_selected_reactions_registry() {
             .iter()
             .any(|binding| binding.source.as_str() == "blog" && binding.target_type == "blog_post")
     );
+    // Forum soft-deletes and restores its subjects. Authorization hides an
+    // inactive row, but no terminal TargetDeleted binding may purge its state.
+    assert!(forum.deletion_bindings().is_empty());
     assert!(
-        bindings
+        !bindings
             .iter()
-            .any(|binding| binding.source.as_str() == "forum"
-                && binding.target_type == "forum_topic")
+            .any(|binding| binding.source.as_str() == "forum")
     );
 }
 
