@@ -9,7 +9,7 @@ use rustok_events_module::{
     NeutralPoisonError, NeutralPoisonPolicy, consumer_idle_poll, establish_neutral_poison_result,
     finish_iggy_consumer, lookup_neutral_poison_receipt,
 };
-use rustok_iggy_connector::migrations::{
+use rustok_events_module::{
     ConsumerPoisonIdentity, ConsumerPoisonReceipt, ConsumerPoisonReceiptState,
     ConsumerPoisonReceiptStore,
 };

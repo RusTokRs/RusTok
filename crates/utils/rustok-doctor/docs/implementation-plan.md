@@ -5,6 +5,215 @@ maintainer on 2026-12-15. This is the single living implementation plan.
 The [owner contract](README.md) describes shipped behavior; this plan describes
 target work and evidence, not functionality that already exists.
 
+## Current delivery roadmap — 2026-12-23
+
+This is the current decision point; older implementation-slice and environment
+blocker records below are historical evidence, not the live stage. There are
+two separate milestones: a production-ready **internal code-quality tool**
+and the full proposed D00–D09 shared-analysis/security redesign. The broad
+redesign is not a prerequisite for shipping the already working quality tool.
+
+### Verified state
+
+- The first internal release was accepted on 2026-12-20 at `f2fb4367`.
+  The standalone CLI, library and xtask share the default scanner. Git
+  snapshot selection, new-finding baselines, report formats and deterministic
+  worker behavior have focused acceptance evidence. PR gates distinguish
+  high-confidence new findings from advisory or incomplete results. Doctor
+  reports evidence and suggested review actions, never rewrites source.
+- Historical main reference `5a9883dff48a77b0044180c8b49bb6dfdef66928`:
+  actual coverage of its catalog reports **824 entries** (220 native source,
+  10 compiler imports, 594 owner review). Seventy source IDs are deferred
+  contract review, so 150 source IDs are eligible in ordinary quality
+  reports. Compiler imports require appropriate evidence. Counts are
+  inventory, not independent validation; owner-review entries are not a
+  backlog of additional automated rules.
+- [PR #4922](https://github.com/RusTokRs/RusTok/pull/4922) was manually
+  integrated as `a36cedc1`; its Doctor job was 569 passed / 0 failed /
+  6 ignored. [PR #4923](https://github.com/RusTokRs/RusTok/pull/4923),
+  protecting Cargo.lock and Git metadata from report output, was
+  merged normally as `5207d3a725d654b2a521cc0c9c14518e2ffaf563`. The
+  [Doctor job on its prior head](https://github.com/RusTokRs/RusTok/actions/runs/51294060194/job/158452265297)
+  passed **572 / 0 / 6**, including 108 named dataflow unit tests, and
+  strict PR review found zero new findings. This is Doctor evidence,
+  not overall repository CI or a new release decision.
+- The next sequential batch is saved on the prepared branch at
+  `d16824c518979dc179bdf9de74f729ea46c77f3b`: three existing-rule
+  maintenance changes, nine actual source-review observations
+  (three metadata-only reads, four blocking helper calls, two
+  quadratic Vec dedup paths), with typed negative/Clippy controls.
+  Combined targeted run on that exact executable source passed five
+  fixtures. Strict comparison against `3e8b2c71` checked four Rust
+  files, omitted one existing finding, found zero new findings and
+  parse failures, and returned identical JSON at one and four workers.
+  Candidate catalog coverage: 220 source, 10 compiler, 592 owner review
+  (older base). No new executable IDs, Product edits or manual full
+  CI dispatch; do not claim this packet is in main yet.
+
+### Reconciled PR candidate — 2026-12-23
+
+Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
+without conflicts into the prepared batch at `538ff31e71e472f5ae660bfa0b86a045c481e57b`.
+The six-file candidate delta contains only Doctor source/tests/plan and
+the canonical hygiene catalog; the four changed Rust files match the
+prepared branch exactly. The merged catalog preserves concurrent entries:
+830 total (220 native, 10 compiler, 600 owner review), 70 contract-review
+native IDs, 150 native IDs in the ordinary quality scope. No executable
+rule IDs were added.
+
+On this reconciled source, locked offline Rust 1.100.1: five focused
+hygiene regressions and nine report-destination/Git-snapshot CLI tests
+passed, strict Doctor-only Clippy and formatting passed. Strict ordinary
+quality comparison against the refreshed main scanned four Rust files,
+omitted one matching baseline finding, found zero new findings and zero
+AST failures, exited 0, and emitted identical JSON at one and four workers.
+Scoped remediation diff and architecture dependency checks passed.
+The prior integrated performance and parity rehearsal below remains
+revision-specific evidence (the pinned Cargo inputs, Doctor/xtask executable
+sources and measured corpus inputs match); this is not a new full package
+test or performance measurement. The candidate still requires normal PR
+integration and acceptance evidence on its actual final revision. No Product
+edits/scans and no manually dispatched full CI.
+
+### PR #4924 freshness and focused acceptance — 2026-12-23
+
+[PR #4924](https://github.com/RusTokRs/RusTok/pull/4924) opened at
+`bb1e7b1e99476a403c952b65f45c22aaca6f6fd0`. On that head, both required
+repository checks (Migration harness approval and Repository ruleset contract)
+passed, while the Doctor package job was still queued. Concurrent main
+`66d5db0db1c229760cb21d8e8d77ce2c0de2a26e` was merged locally without
+conflict. Its Cargo manifest/lock updates affect other workspace owners;
+the four changed Doctor Rust files and their exact dependency versions
+are unchanged. The merged catalog preserves the concurrent owner pattern:
+831 total (220 native, 10 compiler, 601 owner review), 70 contract-review
+native IDs. No new executable ID.
+
+Twenty-two focused tests on the reconciled, locked Rust 1.100.1 checkout
+passed (nine hygiene, thirteen CLI), including the previously missing
+positive/negative canonical settings-owner and test/vendor exemptions,
+staged-manifest vs working-tree separation, malformed baseline failure,
+generated/vendor hotspots boundaries, and a 24-file Unicode/CRLF patch
+with at least 1,536 suggestions, identical output at one/four workers
+and a successful index-only patch applicability check. Strict diff against
+the refreshed main checked four Rust files, zero new findings, zero AST
+failures, one existing finding omitted; identical JSON at one/four workers.
+No Product edits or manually dispatched full CI. Full package and final
+integrated-revision acceptance remain separate; do not infer them from
+the focused results. Previous unrelated workspace CI failures do not
+constitute Doctor regressions or permission to modify other owners.
+
+### Plan status and release boundary
+
+| Phase | Current status |
+| --- | --- |
+| D00 | D00.1, D00.2, D00.4 recorded. D00.3 has substantial parity and performance evidence, but lacks one reconciled current-revision acceptance packet. |
+| D01 / D02 | Binding and execution-root identity, source provenance, bounded CFG and reachability implementation slices exist and have package-test evidence. Complete phase/real-consumer acceptance is not recorded. |
+| D03 | Local definitions, May/Must facts, transfer, bounded fixpoint and evidence slices exist; package tests run, but general production replacement and the two-real-consumer exit are not accepted. |
+| D04 | SQL/validation previews and comparisons exist; recorded corpus found no confirmed new defect. Park the migrations rather than replaying the same inputs or switching producers without evidence. |
+| D05 | Existing source-quality checks maintained in production; broader semantic migration and event/cache/authority experiments deferred pending real owner evidence and stabilized contracts. |
+| D06–D08 | Separate Code Security classification, family coverage and taint analysis initiative; not enabled as a new production scanner. |
+| D09 | Substantial scoped performance, report safety and reliability improvements shipped. Remaining unified quality-release acceptance and broader future-redesign stress/security checks are distinct. |
+
+### Next actions, in order
+
+1. With #4923 integrated, deliver the three verified maintenance changes
+   in one subsequent ordinary PR from refreshed main. Preserve concurrent catalog,
+   source and dependency changes. Reuse verification only where the relevant
+   exact inputs match; no forced merges, additional parallel PR workflows,
+   Product scans or full manual workspace CI.
+2. Freeze the active quality rule set for an acceptance revision. Collect
+   one named, reproducible packet: catalog and compiler overlap accounting;
+   scoped maintainer package tests, format/Clippy and remediation gate;
+   standalone/xtask/library and Git selector parity; JSON/CSV/Markdown/
+   annotations/advisory-patch behavior, PR 0/1/2 outcomes, positive/negative
+   controls, malformed and large-source cases. Use a representative
+   non-Product corpus; record release wall time, peak RSS and worker counts
+   1/2/4 on the same profile and machine. Reuse existing fixtures, not the
+   parked discovery sweeps. Report actual outstanding gaps.
+3. Decide D00.3 and the quality-scope portion of D09 on that evidence,
+   not by the number of new rules or a fabricated percentage of the full
+   redesign. Stay in ordinary maintenance: only confirmed misses, false
+   positives, reliability and measured performance cases; no duplicated
+   rustc/Clippy/formatting checks or unproven domain assumptions.
+4. Resume D01–D03 common flow acceptance and specific D04/D05 migrations
+   only for concrete high-value cases the shipped scanner cannot handle,
+   with two real consumers, equivalent behavior/precision evidence and
+   controlled cutover. Code Security D06–D08 remains a separately scoped
+   decision. Do not mark the full redesign complete based on the quality
+   release.
+
+### Provisional combined quality-scope acceptance — 2026-12-23
+
+This is a local integration rehearsal, **not a merge, a full CI run or a
+new release decision**. Main input `edab06929eda3a6185ad9772582aee7c7db10660`,
+#4923 head `5897b643b59ec21fe122802fcaf5523577774820` and prepared batch head
+`8db2e49af592a2e2d5333431239c2c25f57a7e5e` merged locally without conflicts
+into trial tree `efe5a8da3934447f17e55cf28a4b211f6a5e4050` (local commit
+`853401436d5df927ea27b5f719b3bafbf8bbb849`). Only nine Doctor-owned/catalog
+files differ from the base; the tested executable source/test changes from
+both branches and the latest main Cargo inputs, AGENTS and workflow are
+retained exactly. No Product code or remote ref was edited for the trial.
+
+Pinned Rust/Cargo 1.100.1, locked offline release builds of only
+`rustok-doctor --bin rustok-doctor` on baseline and trial (same build profile,
+cloud executor with nine visible CPUs). Alternating before/after on the same
+real non-Product inputs, three repetitions per combination; the median elapsed
+milliseconds and peak RSS KiB (process wait4) were:
+
+| Scope / workers | Main ms / KiB | Trial ms / KiB |
+| --- | ---: | ---: |
+| Blog 289 files / 1 | 3808.9 / 25572 | 3154.8 / 25668 |
+| Blog / 2 | 3209.4 / 30036 | 2755.0 / 29968 |
+| Blog / 4 | 3326.4 / 37928 | 2837.8 / 38192 |
+| Module Build Worker 9 files / 1 | 277.0 / 17180 | 353.8 / 17328 |
+| Worker / 2 | 329.9 / 17252 | 609.1 / 17352 |
+| Worker / 4 | 433.8 / 17252 | 434.0 / 17348 |
+
+The short Worker timings varied substantially, so deliberately repeated seven
+alternating runs per combination: wall ms main/trial 385.8/308.9 (1),
+383.9/253.9 (2), 259.0/304.6 (4); corresponding median CPU ms
+381.2/300.7, 369.4/244.8, 255.5/301.5. RSS remained within about 1%.
+This does not establish a stable throughput regression or prove a general
+speedup. The larger Blog sample showed no observed regression on this run.
+Do not create a hard performance gate from these noisy, machine-specific
+numbers. All repeated JSON reports were byte-identical within each binary
+across worker counts. Blog findings 32→33, Worker 2→9, zero removed findings
+and zero AST failures: exactly the previously documented eight additions.
+The Core utility separately reproduced the ninth (0→1, no parse failures).
+
+The exact trial release strict diff against the captured main checked six
+Rust files and omitted six existing findings; zero new findings, zero parse
+failures, exit 0, byte-identical JSON at 1/4 workers. Coverage: 220 source,
+10 compiler, 594 owner-review, 70 source contract-review IDs. In an isolated
+Git fixture, both binaries passed clean/positive/malformed PR outcomes 0/1/2;
+JSON, CSV, Markdown and advisory patch bytes agreed across 1/4 workers,
+annotations included the exact finding, staged findings were unchanged
+by a different working-tree source, and a 3,501-line source retained
+its last-line finding. No patch was applied or application source modified.
+
+The actual locked debug xtask also built successfully on the same trial
+source; its Doctor subcommand returned byte-identical JSON/exit outcomes
+for the malformed, staged and large fixtures, and identical coverage and
+strict combined-diff JSON to the release standalone executable. This checks
+the actual entry point, not a substitute implementation.
+
+Ten focused CLI regressions passed on the same trial source: eight
+report-destination controls (unscanned Rust, manifests, Cargo.lock, Git
+metadata, symlink/hardlink/dangling alias handling), failed compiler
+diagnostics fail-closed, and Git snapshot report/baseline parity.
+The full package suite remains the maintainer's check on the actual
+integrated revision. No manual full CI dispatch.
+
+At this checkpoint #4923 still has the successful Doctor job but fails
+the independent migration-compatibility job (three pre-existing missing
+backfill plan entries); do not bypass checks or edit another owner's
+migrations. Keep this rehearsal as evidence, not an accepted main
+revision. Integrate normally or have the maintainer resolve that
+integration blocker, refresh main and recheck actual relevant inputs.
+D00.3 and quality-scope D09 final acceptance remain open pending that
+integrated revision, the maintainer's package result, and any fresh
+owner-exemption/stress evidence needed by the agreed release scope.
+
 ## First internal release: code quality only
 
 The shipped scanner and the long-term redesign have separate exit criteria.
@@ -324,6 +533,154 @@ without new evidence. Two focused regressions (new shape and existing stream
 checks), scoped strict Clippy, formatting and remediation diff/dependency
 checks passed on the recorded input. No Product scan or application edits,
 no new blocking rule or Code Security expansion.
+
+### Maintenance: metadata preflight before a qualified whole-file read
+
+Input main: `3e8b2c7136ad8b8a1b559b75c8c128475c820d3a`. In the current
+`crates/workers/rustok-module-build-worker/src/runner.rs`, three independent
+read paths enforce a metadata size ceiling but subsequently read to EOF:
+isolation attestation (919, 16 KiB, fresh local standard file plus UFCS
+read), OCI receipt (955, 8 KiB, qualified Tokio read), and scenario (1016,
+512 KiB, qualified Tokio read). These are concrete source-review leads, not claims of a
+currently reachable race or runtime failure under owner isolation. The
+scanner rebuilt from the exact input source reports zero for this file;
+the new observation reports exactly those three lines with no parse
+failures. The new targeted regression fails against the exact input
+scanner (zero instead of four expected fixture observations).
+
+A reduced typed standard-file replay reproduces the distinction without
+depending on a race schedule: after checking a one-byte file against a
+1 KiB ceiling, grow it to 2 MiB, then read it. The whole-file helper reads
+2,097,152 bytes; a reader limited to ceiling plus one consumes 1,025 bytes
+and rejects the extra byte. Pinned default Clippy produced no diagnostics,
+and expanded all/pedantic/nursery Clippy produced only two unrelated Result
+documentation warnings. No latency or production exploit claim is made.
+
+Reuse `P-RUST-FULL-STREAM-BUFFER` as an advisory: the same simple path
+binding, qualified std/Tokio metadata and whole-file read (or exact
+standard File::open / empty Vec / UFCS read_to_end), immediate error
+propagation and one to three adjacent returning metadata guards with
+a visible size ceiling. Bound the condition walk to 16 nodes across
+guards. Unknown/intervening operations, distinct paths, non-returning
+conditions, arbitrary stored readers and bounded take adapters are not
+promoted. Direct helper calls without an explicit preflight are not
+newly reported. No new rule, automatic fix or gate change.
+
+On the current input, the complete build-worker scope (9 Rust files)
+yielded precisely the three observations above; the Secrets scope (4 files,
+including the bounded reader introduced by `5f81e9ab`) yielded none.
+Both scopes parsed without failures. Record that negative result; do not
+reopen the other whole-file helper calls without a new witness. No Product
+scan or application code changes. The new fixture checks both sync and
+async forms, including a taken reader, different path, unknown operation,
+absent limit and opaque condition as controls. The prior manual-loop
+regression remains green. Scoped formatting and strict Doctor Clippy
+passed, as did the staged remediation diff/dependency guard. The strict
+new-findings scan of the three touched Rust files returned zero findings
+and zero parse failures.
+
+### Maintenance: review blocking I/O hidden one call away
+
+Input prepared branch: `1f7d868cfb39dd0a2272d73f8ddc5f2a1205be3c`
+(main input `3e8b2c71`, refreshed main `350d4e56`). The current
+Module Build Worker calls synchronous private helpers from asynchronous
+methods and a destructor. The new observations are at these actual call sites:
+
+- `materializer.rs:75`: `prepare_empty_cache` performs synchronous file creation.
+- `materializer.rs:168`: `validate_materialized_cache` walks a directory tree,
+  checks metadata of up to 65,536 entries, then returns to the async worker.
+- `policy.rs:137`: `inspect_metadata_document` performs synchronous filesystem
+  checks while inspecting Cargo metadata.
+- `source.rs:95`: `remove_owned_job_directory` may recursively remove a
+  workspace from Drop; the owning thread and cleanup cost need review.
+
+These are source-level review leads, not a claim that any particular worker
+has stalled in production. In a reduced typed replay on pinned Rust, one
+poll of an async function synchronously traversed 4,096 temporary file
+entries before yielding control (about 70 ms in that single isolated run,
+not a production latency or general multiplier). Default Clippy emitted
+nothing; expanded all/pedantic/nursery Clippy emitted only an unrelated Result
+documentation warning. No new rule: extend `P-BLOCKING-IO-IN-ASYNC` and
+`P-RUST-DROP-BLOCKING` with the same heuristic AST confidence.
+
+Restrict the analysis to a direct, unqualified invocation of one private
+synchronous root-file helper, with matching argument count and an explicit
+standard filesystem call (qualified std::fs or a visible root std::fs import).
+Exclude local items/imports, potential binding shadows, conditional
+statements, unresolved import paths, nested/deferred closures or async
+blocks, and transitive calls. Limit each scope to 4,096 visits and skip
+files without a filesystem spelling. The message identifies the helper
+without embedding unstable source line numbers. No general call graph,
+receiver type or business contract inference.
+
+The exact input scanner produces zero findings on Module Build Worker
+(9 Rust files), and fails the new fixture (no async helper observations).
+The amended scanner yields exactly the four observations above, all
+heuristic AST. Three negative controls:
+Secrets (4 files, corrected mounted-secret blocking boundary),
+artifact-runtime source (1 file, corrected fingerprint blocking boundary)
+and Content Portability (12 files, tokio::fs import) produce none for
+the two rules. All files parsed. Do not repeat these clean checks without
+new evidence. Two new focused regressions and three existing async/Drop
+controls passed, and the strict new-findings scan of three touched Rust
+files returned zero new findings and parse failures. Scoped strict Clippy, fmt and staged
+remediation diff/dependency checks passed. Main advanced to `5fa79b77`
+with catalog additions and a Cargo.lock change; the worker evidence and
+Doctor executable sources remain unchanged. Reconcile and verify those
+inputs when the sequential integration branch is refreshed. Product
+untouched; no automatic fixes, rule IDs or gate thresholds added.
+
+### Maintenance: review quadratic ordered Vec deduplication
+
+Input prepared branch: `0f38d2ae6ee153da65fe40e81ffd677d0efa7edc`;
+current source reference `82edc81718e35b43b7560c08a7bde546ff9dc12a`.
+Two real code paths use linear membership over a growing Vec:
+`crates/libs/rustok-core/src/utils/mod.rs:252` (generic ordered dedup
+also clones accepted values into a second Vec) and
+`crates/modules/rustok-blog/admin/src/core/commands.rs:31` (ordered tag
+dedup after CSV parsing). The Blog admin caller parses the tag string
+before sending it to the owner. The generic helper's Eq + Clone
+contract does not guarantee Hash; do not blindly change its public
+bounds or Clone semantics. No current hot-path caller of that generic
+helper was established in the inspected references.
+
+A pinned optimized typed replay of the actual Blog CSV normalization
+(trim, skip empty, first occurrence order) compared the original loop
+and a borrowed string membership index, asserting equal ordered outputs
+including empty, repeated and Unicode inputs. Median of nine runs on
+distinct synthetic tags: 10 tags, 610 ns vs 824 ns (index slower);
+1,000 tags, 12.01 ms vs 0.153 ms (~78x);
+8,000 tags, 284.25 ms vs 7.16 ms (~40x). The original performs up to
+499,500 and 31,996,000 equality checks respectively. These are local
+replays of equal outputs, not a production latency or typical tag-list
+claim. Default pinned Clippy was silent; expanded all/pedantic/nursery
+Clippy produced only three unrelated must-use suggestions.
+
+Extend the existing `P-RUST-SLICE-MEMBERSHIP-IN-LOOP` advisory. Admit only
+an adjacent fresh mutable Vec and a direct for loop over a local input
+or simple call result, with exactly the negated membership guard and
+the push of that same item. Also admit the witnessed two fresh Vecs
+with a clone into the membership Vec and move into ordered output.
+Exclude fixed arrays/ranges, conventional constant names, indexed
+collections, different operands, additional loop work or a visible
+running bound. Do not infer input cardinality or mandate hashing.
+The separate slice and captured-lookup shapes are unchanged.
+
+The exact input scanner reports zero on both witness files and fails the
+new regression (zero rather than two expected observations). Core utils
+(1 Rust file) and Blog admin (45 files) each produced exactly one new
+heuristic AST observation. Profiles (37 files), RBAC GraphQL
+(7 files) and Modules governance (42 files) produced none, with no
+parse failures; examples with bounded handle/permission/stage
+normalization and fixed fallback input were not expanded. This is a
+negative scoped result, not a reason to repeat those searches. The new
+fixture and two existing algorithm/lookup controls passed; scoped
+strict Clippy, fmt and staged remediation diff/dependency checks passed. Strict new-findings over two changed Rust
+files returned zero new findings and no parse failures. Main advanced
+to `3fade78d` without changes to the relevant source, evidence, catalog
+or toolchain/dependency files since `82edc817`; recheck on integration.
+No Product scan or application code edits, no new rule, gate or
+automatic rewrite.
 
 ### Maintenance: distinguish an encoding failure from an empty JSON entry
 
@@ -3954,6 +4311,12 @@ without comparable runs. All claims of tests, Clippy, gate or benchmarks must
 be grounded in actual command output.
 
 ## Live evidence and blockers
+
+**Historical authoring checkpoint.** The initial unavailable-toolchain and
+untested-slice statuses in this table describe that original session. Use
+the [current delivery roadmap](#current-delivery-roadmap--2026-12-23) and
+later dated verification checkpoints for current execution evidence; do not
+interpret this as a current environment or package-test blocker.
 
 | Scope | Status | Evidence / next action |
 | --- | --- | --- |

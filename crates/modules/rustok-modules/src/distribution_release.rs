@@ -4,10 +4,7 @@
 //! It never mutates the running process or the active module runtime projection.
 
 use async_trait::async_trait;
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, QueryResult, Statement,
-    TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, QueryResult, Statement};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -127,13 +124,32 @@ pub struct ModuleStaticDistributionRevocationCommand {
 
 #[async_trait]
 pub trait ModuleStaticDistributionReleaseAuthorizer: Send + Sync {
+    /// Acquire platform actor/policy authority on the supplied owner
+    /// transaction before release/build locks or receipt reads. Admission
+    /// calls this before external verification and again on the write transaction.
     async fn authorize_admission(
         &self,
+        transaction: &DatabaseTransaction,
         command: &ModuleStaticDistributionAdmissionCommand,
     ) -> Result<(), ModuleStaticDistributionReleaseError>;
 
     async fn authorize_revocation(
         &self,
+        transaction: &DatabaseTransaction,
+        command: &ModuleStaticDistributionRevocationCommand,
+    ) -> Result<(), ModuleStaticDistributionReleaseError>;
+
+    /// Recheck time-bounded authority after lock waits and writes on the
+    /// exact transaction, including a replay that would not mutate state.
+    async fn ensure_admission_authority_at_commit(
+        &self,
+        transaction: &DatabaseTransaction,
+        command: &ModuleStaticDistributionAdmissionCommand,
+    ) -> Result<(), ModuleStaticDistributionReleaseError>;
+
+    async fn ensure_revocation_authority_at_commit(
+        &self,
+        transaction: &DatabaseTransaction,
         command: &ModuleStaticDistributionRevocationCommand,
     ) -> Result<(), ModuleStaticDistributionReleaseError>;
 }
@@ -193,7 +209,9 @@ pub async fn resolve_static_distribution_install_binding(
     if distribution_release_id.is_nil() {
         return Err(ModuleStaticDistributionReleaseError::InvalidCommand);
     }
-    let transaction = db.begin().await.map_err(store_error)?;
+    let transaction = crate::backend::begin_fenced_transaction(db)
+        .await
+        .map_err(store_error)?;
     crate::backend::set_platform_scope(&transaction)
         .await
         .map_err(store_error)?;
@@ -270,36 +288,70 @@ where
     ) -> Result<ModuleStaticDistributionAdmissionReceipt, ModuleStaticDistributionReleaseError>
     {
         validate_admission_command(&command)?;
-        self.authorizer.authorize_admission(&command).await?;
         let request_digest =
             crate::idempotency::semantic_request_digest(&command).map_err(promotion_error)?;
-        validate_release_idempotency_key(&self.db, "admit", &command.context, &request_digest)
+        // Preflight identity/authority and exact historical replay before
+        // spending external verifier work. Do not retain locks across I/O.
+        let preflight = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        crate::backend::set_platform_scope(&preflight)
+            .await
+            .map_err(store_error)?;
+        self.authorizer
+            .authorize_admission(&preflight, &command)
             .await?;
         if let Some(receipt) =
-            load_admission_operation(&self.db, &command.context, &request_digest).await?
+            load_admission_operation(&preflight, &command.context, &request_digest).await?
         {
+            self.authorizer
+                .ensure_admission_authority_at_commit(&preflight, &command)
+                .await?;
+            preflight.commit().await.map_err(store_error)?;
             return Ok(receipt);
         }
-        let observed_release_state = load_release_state(&self.db, false).await?;
+        let observed_release_state = load_release_state(&preflight, false).await?;
         if observed_release_state.revision != command.expected_release_revision {
+            // The same command may have committed between the receipt and
+            // state reads in this READ COMMITTED preflight.
+            if let Some(receipt) =
+                load_admission_operation(&preflight, &command.context, &request_digest).await?
+            {
+                self.authorizer
+                    .ensure_admission_authority_at_commit(&preflight, &command)
+                    .await?;
+                preflight.commit().await.map_err(store_error)?;
+                return Ok(receipt);
+            }
             return Err(ModuleStaticDistributionReleaseError::RevisionConflict {
                 expected: command.expected_release_revision,
                 current: observed_release_state.revision,
             });
         }
-        let observed_distribution_state = load_distribution_state(&self.db, false)
+        let observed_distribution_state = load_distribution_state(&preflight, false)
             .await
             .map_err(distribution_error)?;
         if observed_distribution_state.current_build_id != Some(command.distribution_build_id) {
             return Err(ModuleStaticDistributionReleaseError::BuildIsNotCurrent);
         }
-        let verified_build = load_build(&self.db, command.distribution_build_id)
+        let verified_build = load_build(&preflight, command.distribution_build_id)
             .await
             .map_err(distribution_error)?;
         ensure_build_ready(&verified_build)?;
+        if verified_build.preparation_source
+            != crate::ModuleStaticDistributionPreparationSource::Built
+        {
+            // Signed fresh-target preparations are admitted atomically by
+            // the bootstrap owner, never by the normal build admission path.
+            return Err(ModuleStaticDistributionReleaseError::BuildNotSucceeded);
+        }
         if observed_distribution_state.revision != verified_build.composition_revision {
             return Err(ModuleStaticDistributionReleaseError::BuildIsNotCurrent);
         }
+        self.authorizer
+            .ensure_admission_authority_at_commit(&preflight, &command)
+            .await?;
+        preflight.commit().await.map_err(store_error)?;
         let verification_request = ModuleStaticDistributionReleaseVerificationRequest {
             build: verified_build.clone(),
             policy_revision: command.verification_policy_revision.clone(),
@@ -311,13 +363,21 @@ where
             .map_err(ModuleStaticDistributionReleaseError::VerificationFailed)?;
         validate_admission(&admission, &command.verification_policy_revision)?;
 
-        let transaction = self.db.begin().await.map_err(store_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_admission(&transaction, &command)
+            .await?;
         if let Some(receipt) =
             reserve_admission_operation(&transaction, &command.context, &request_digest).await?
         {
+            self.authorizer
+                .ensure_admission_authority_at_commit(&transaction, &command)
+                .await?;
             transaction.commit().await.map_err(store_error)?;
             return Ok(receipt);
         }
@@ -416,6 +476,9 @@ where
             )
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .ensure_admission_authority_at_commit(&transaction, &command)
+            .await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(ModuleStaticDistributionAdmissionReceipt {
             distribution_release_id,
@@ -430,23 +493,23 @@ where
     ) -> Result<ModuleStaticDistributionRevocationReceipt, ModuleStaticDistributionReleaseError>
     {
         validate_revocation_command(&command)?;
-        self.authorizer.authorize_revocation(&command).await?;
         let request_digest =
             crate::idempotency::semantic_request_digest(&command).map_err(promotion_error)?;
-        validate_release_idempotency_key(&self.db, "revoke", &command.context, &request_digest)
-            .await?;
-        if let Some(receipt) =
-            load_revocation_operation(&self.db, &command.context, &request_digest).await?
-        {
-            return Ok(receipt);
-        }
-        let transaction = self.db.begin().await.map_err(store_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_revocation(&transaction, &command)
+            .await?;
         if let Some(receipt) =
             reserve_revocation_operation(&transaction, &command.context, &request_digest).await?
         {
+            self.authorizer
+                .ensure_revocation_authority_at_commit(&transaction, &command)
+                .await?;
             transaction.commit().await.map_err(store_error)?;
             return Ok(receipt);
         }
@@ -516,12 +579,15 @@ where
                         distribution_build_id: release.distribution_build_id,
                         release_state_revision,
                         was_active,
-                        policy_revision: command.policy_revision,
+                        policy_revision: command.policy_revision.clone(),
                     },
                 ),
             )
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .ensure_revocation_authority_at_commit(&transaction, &command)
+            .await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(ModuleStaticDistributionRevocationReceipt {
             distribution_release_id: command.distribution_release_id,
@@ -534,7 +600,15 @@ where
     pub async fn current_state(
         &self,
     ) -> Result<ModuleStaticDistributionReleaseState, ModuleStaticDistributionReleaseError> {
-        load_release_state(&self.db, false).await
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        crate::backend::set_platform_scope(&tx)
+            .await
+            .map_err(store_error)?;
+        let state = load_release_state(&tx, false).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(state)
     }
 
     pub async fn load_release(
@@ -544,7 +618,15 @@ where
         if distribution_release_id.is_nil() {
             return Err(ModuleStaticDistributionReleaseError::InvalidCommand);
         }
-        load_release_record(&self.db, distribution_release_id, false).await
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        crate::backend::set_platform_scope(&tx)
+            .await
+            .map_err(store_error)?;
+        let release = load_release_record(&tx, distribution_release_id, false).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(release)
     }
 }
 
@@ -646,22 +728,36 @@ async fn ensure_no_static_transition_in_progress(
     let row = transaction
         .query_one_raw(Statement::from_string(
             backend.db_backend(),
-            "SELECT rollout.status
-             FROM module_static_distribution_rollout_state AS state
-             JOIN module_static_distribution_rollouts AS rollout
-               ON rollout.rollout_id = state.desired_rollout_id
-             WHERE state.state_id = 'current'"
+            "SELECT state.desired_rollout_id, rollout.rollout_id, rollout.status
+         FROM module_static_distribution_rollout_state AS state
+         LEFT JOIN module_static_distribution_rollouts AS rollout
+           ON rollout.rollout_id = state.desired_rollout_id
+         WHERE state.state_id = 'current'"
                 .to_string(),
         ))
         .await
-        .map_err(store_error)?;
-    if row.is_some_and(|row| {
-        row.try_get::<String>("", "status")
-            .is_ok_and(|status| matches!(status.as_str(), "preparing" | "activating"))
-    }) {
-        return Err(ModuleStaticDistributionReleaseError::TransitionInProgress);
+        .map_err(store_error)?
+        .ok_or_else(|| store_error("static rollout state is missing"))?;
+    let desired = optional_uuid_from_row(&row, "desired_rollout_id", backend)?;
+    let actual = optional_uuid_from_row(&row, "rollout_id", backend)?;
+    let status: Option<String> = row.try_get("", "status").map_err(store_error)?;
+    match (desired, actual, status.as_deref()) {
+        (None, None, None) => Ok(()),
+        (Some(desired), Some(actual), Some(status)) if desired == actual && !desired.is_nil() => {
+            match status {
+                "preparing" | "activating" => {
+                    Err(ModuleStaticDistributionReleaseError::TransitionInProgress)
+                }
+                "converged" | "failed" | "degraded" | "superseded" => Ok(()),
+                _ => Err(store_error(
+                    "static rollout state has invalid desired status",
+                )),
+            }
+        }
+        _ => Err(store_error(
+            "static rollout state has invalid desired identity",
+        )),
     }
-    Ok(())
 }
 
 fn valid_reason(value: &str) -> bool {
@@ -676,6 +772,7 @@ pub(crate) fn validate_admission(
     expected_policy_revision: &str,
 ) -> Result<(), ModuleStaticDistributionReleaseError> {
     if admission.policy_revision != expected_policy_revision
+        || !valid_policy_revision(&admission.policy_revision)
         || admission.verifier_identity.trim().is_empty()
         || admission.verifier_identity.trim() != admission.verifier_identity
         || admission.verifier_identity.len() > MAX_VERIFIER_IDENTITY_BYTES
@@ -1267,40 +1364,97 @@ pub(crate) async fn advance_release_state_optional(
     Ok(())
 }
 
-async fn validate_release_idempotency_key<C: ConnectionTrait>(
-    connection: &C,
-    operation_kind: &str,
-    context: &ModuleCommandContext,
-    request_digest: &str,
-) -> Result<(), ModuleStaticDistributionReleaseError> {
-    let backend = SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
-    let row = connection
-        .query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT operation_kind, request_digest, actor_id, trace_id, correlation_id
-                 FROM module_static_distribution_release_idempotency_keys
-                 WHERE idempotency_key = {}",
-                backend.placeholder(1),
-            ),
-            vec![backend.uuid_value(context.idempotency_key)],
-        ))
-        .await
-        .map_err(store_error)?;
-    if let Some(row) = row {
-        let stored_kind: String = row.try_get("", "operation_kind").map_err(store_error)?;
-        let stored_digest: String = row.try_get("", "request_digest").map_err(store_error)?;
-        let stored_context =
-            stored_release_command_context(&row, backend, context.idempotency_key)?;
-        if stored_kind != operation_kind
-            || stored_digest != request_digest
-            || !valid_platform_command_context(&stored_context)
-            || stored_context.actor_id != context.actor_id
-        {
-            return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
+#[derive(Clone, Copy)]
+enum ReleaseReceiptKind {
+    Admit,
+    Revoke,
+}
+
+impl ReleaseReceiptKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Admit => "admit",
+            Self::Revoke => "revoke",
         }
     }
-    Ok(())
+}
+
+/// Common key and operation-specific receipt are one atomic owner record.
+/// Read both in one statement; an orphan in either direction is corruption,
+/// never a reason to synthesize a replacement receipt or repeat a mutation.
+async fn load_release_operation<C: ConnectionTrait>(
+    connection: &C,
+    kind: ReleaseReceiptKind,
+    context: &ModuleCommandContext,
+    request_digest: &str,
+) -> Result<Option<QueryResult>, ModuleStaticDistributionReleaseError> {
+    let backend = SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
+    let (table, other_table, revision, active) = match kind {
+        ReleaseReceiptKind::Admit => (
+            "module_static_distribution_admission_operations",
+            "module_static_distribution_revocation_operations",
+            "operation.release_revision",
+            "NULL",
+        ),
+        ReleaseReceiptKind::Revoke => (
+            "module_static_distribution_revocation_operations",
+            "module_static_distribution_admission_operations",
+            "operation.release_state_revision",
+            "operation.was_active",
+        ),
+    };
+    let key = backend.placeholder(1);
+    let row = connection.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(), format!(
+            "SELECT (common.idempotency_key IS NOT NULL) AS key_exists,
+                    (operation.idempotency_key IS NOT NULL) AS operation_exists,
+                    EXISTS (SELECT 1 FROM {other_table} other WHERE other.idempotency_key = {key}) AS conflicting_operation,
+                    common.operation_kind, common.request_digest, common.actor_id, common.trace_id, common.correlation_id,
+                    operation.request_digest AS operation_digest, operation.actor_id AS operation_actor,
+                    operation.distribution_release_id, {revision} AS release_revision,
+                    {active} AS was_active, (operation.completed_at IS NOT NULL) AS completed
+             FROM (SELECT 1) AS sentinel
+             LEFT JOIN module_static_distribution_release_idempotency_keys common ON common.idempotency_key = {key}
+             LEFT JOIN {table} operation ON operation.idempotency_key = {key}"
+        ), vec![backend.uuid_value(context.idempotency_key)],
+    )).await.map_err(store_error)?.ok_or_else(|| store_error("release operation lookup returned no row"))?;
+    let common_exists = backend
+        .bool_from_row(&row, "key_exists")
+        .map_err(store_error)?;
+    let operation_exists = backend
+        .bool_from_row(&row, "operation_exists")
+        .map_err(store_error)?;
+    if backend
+        .bool_from_row(&row, "conflicting_operation")
+        .map_err(store_error)?
+    {
+        return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
+    }
+    match (common_exists, operation_exists) {
+        (false, false) => return Ok(None),
+        (true, true) => {}
+        _ => return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict),
+    }
+    let stored_context = stored_release_command_context(&row, backend, context.idempotency_key)?;
+    if row
+        .try_get::<String>("", "operation_kind")
+        .map_err(store_error)?
+        != kind.name()
+        || row
+            .try_get::<String>("", "request_digest")
+            .map_err(store_error)?
+            != request_digest
+        || row
+            .try_get::<String>("", "operation_digest")
+            .map_err(store_error)?
+            != request_digest
+        || !valid_platform_command_context(&stored_context)
+        || stored_context.actor_id != context.actor_id
+        || uuid_from_row(&row, "operation_actor", backend).map_err(store_error)? != context.actor_id
+    {
+        return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
+    }
+    Ok(Some(row))
 }
 
 pub(crate) async fn try_reserve_release_idempotency_key(
@@ -1336,46 +1490,27 @@ pub(crate) async fn try_reserve_release_idempotency_key(
         ))
         .await
         .map_err(store_error)?;
-    Ok(inserted.rows_affected() == 1)
-}
-
-async fn reserve_release_idempotency_key(
-    transaction: &DatabaseTransaction,
-    operation_kind: &str,
-    context: &ModuleCommandContext,
-    request_digest: &str,
-) -> Result<(), ModuleStaticDistributionReleaseError> {
-    if try_reserve_release_idempotency_key(transaction, operation_kind, context, request_digest)
-        .await?
-    {
-        return Ok(());
+    if inserted.rows_affected() != 1 {
+        return Ok(false);
     }
-    let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
-    let row = transaction
-        .query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT operation_kind, request_digest, actor_id, trace_id, correlation_id
-                 FROM module_static_distribution_release_idempotency_keys
-                 WHERE idempotency_key = {}",
-                backend.placeholder(1),
-            ),
-            vec![backend.uuid_value(context.idempotency_key)],
-        ))
-        .await
-        .map_err(store_error)?
-        .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict)?;
-    let stored_kind: String = row.try_get("", "operation_kind").map_err(store_error)?;
-    let stored_digest: String = row.try_get("", "request_digest").map_err(store_error)?;
-    let stored_context = stored_release_command_context(&row, backend, context.idempotency_key)?;
-    if stored_kind != operation_kind
-        || stored_digest != request_digest
-        || !valid_platform_command_context(&stored_context)
-        || stored_context.actor_id != context.actor_id
-    {
+    // Never create a common key around a detached receipt of either kind.
+    // This also covers bootstrap imports, which have no subtype row.
+    if has_release_operation_subtype(transaction, context.idempotency_key).await? {
         return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }
-    Ok(())
+    Ok(true)
+}
+
+pub(crate) async fn has_release_operation_subtype<C: ConnectionTrait>(
+    connection: &C,
+    key: Uuid,
+) -> Result<bool, ModuleStaticDistributionReleaseError> {
+    let backend = SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
+    let param = backend.placeholder(1);
+    let row=connection.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),format!(
+        "SELECT (EXISTS (SELECT 1 FROM module_static_distribution_admission_operations WHERE idempotency_key={param}) OR EXISTS (SELECT 1 FROM module_static_distribution_revocation_operations WHERE idempotency_key={param})) AS present"
+    ),vec![backend.uuid_value(key)])).await.map_err(store_error)?.ok_or_else(||store_error("release receipt subtype lookup returned no row"))?;
+    backend.bool_from_row(&row, "present").map_err(store_error)
 }
 
 fn stored_release_command_context(
@@ -1399,7 +1534,12 @@ async fn reserve_admission_operation(
 ) -> Result<Option<ModuleStaticDistributionAdmissionReceipt>, ModuleStaticDistributionReleaseError>
 {
     let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
-    reserve_release_idempotency_key(transaction, "admit", context, request_digest).await?;
+    if !try_reserve_release_idempotency_key(transaction, "admit", context, request_digest).await? {
+        return load_admission_operation(transaction, context, request_digest)
+            .await?
+            .map(Some)
+            .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict);
+    }
     let inserted = transaction
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
@@ -1420,30 +1560,10 @@ async fn reserve_admission_operation(
         ))
         .await
         .map_err(store_error)?;
-    if inserted.rows_affected() == 1 {
-        return Ok(None);
-    }
-    let row = transaction
-        .query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT request_digest, actor_id, distribution_release_id,
-                        release_revision,
-                        (completed_at IS NOT NULL) AS completed
-                 FROM module_static_distribution_admission_operations WHERE idempotency_key = {}",
-                backend.placeholder(1),
-            ),
-            vec![backend.uuid_value(context.idempotency_key)],
-        ))
-        .await
-        .map_err(store_error)?
-        .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict)?;
-    let stored_digest: String = row.try_get("", "request_digest").map_err(store_error)?;
-    let stored_actor = uuid_from_row(&row, "actor_id", backend).map_err(store_error)?;
-    if stored_digest != request_digest || stored_actor != context.actor_id {
+    if inserted.rows_affected() != 1 {
         return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }
-    replay_admission_receipt(&row, backend).map(Some)
+    Ok(None)
 }
 
 async fn load_admission_operation<C: ConnectionTrait>(
@@ -1453,29 +1573,15 @@ async fn load_admission_operation<C: ConnectionTrait>(
 ) -> Result<Option<ModuleStaticDistributionAdmissionReceipt>, ModuleStaticDistributionReleaseError>
 {
     let backend = SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
-    let Some(row) = connection
-        .query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT request_digest, actor_id, distribution_release_id,
-                        release_revision,
-                        (completed_at IS NOT NULL) AS completed
-                 FROM module_static_distribution_admission_operations WHERE idempotency_key = {}",
-                backend.placeholder(1),
-            ),
-            vec![backend.uuid_value(context.idempotency_key)],
-        ))
-        .await
-        .map_err(store_error)?
-    else {
-        return Ok(None);
-    };
-    let stored_digest: String = row.try_get("", "request_digest").map_err(store_error)?;
-    let stored_actor = uuid_from_row(&row, "actor_id", backend).map_err(store_error)?;
-    if stored_digest != request_digest || stored_actor != context.actor_id {
-        return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
-    }
-    replay_admission_receipt(&row, backend).map(Some)
+    load_release_operation(
+        connection,
+        ReleaseReceiptKind::Admit,
+        context,
+        request_digest,
+    )
+    .await?
+    .map(|row| replay_admission_receipt(&row, backend))
+    .transpose()
 }
 
 async fn complete_admission_operation(
@@ -1576,7 +1682,12 @@ async fn reserve_revocation_operation(
 ) -> Result<Option<ModuleStaticDistributionRevocationReceipt>, ModuleStaticDistributionReleaseError>
 {
     let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
-    reserve_release_idempotency_key(transaction, "revoke", context, request_digest).await?;
+    if !try_reserve_release_idempotency_key(transaction, "revoke", context, request_digest).await? {
+        return load_revocation_operation(transaction, context, request_digest)
+            .await?
+            .map(Some)
+            .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict);
+    }
     let inserted = transaction
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
@@ -1597,10 +1708,10 @@ async fn reserve_revocation_operation(
         ))
         .await
         .map_err(store_error)?;
-    if inserted.rows_affected() == 1 {
-        return Ok(None);
+    if inserted.rows_affected() != 1 {
+        return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }
-    query_revocation_operation(transaction, context, request_digest).await
+    Ok(None)
 }
 
 async fn load_revocation_operation<C: ConnectionTrait>(
@@ -1609,39 +1720,17 @@ async fn load_revocation_operation<C: ConnectionTrait>(
     request_digest: &str,
 ) -> Result<Option<ModuleStaticDistributionRevocationReceipt>, ModuleStaticDistributionReleaseError>
 {
-    query_revocation_operation(connection, context, request_digest).await
-}
-
-async fn query_revocation_operation<C: ConnectionTrait>(
-    connection: &C,
-    context: &ModuleCommandContext,
-    request_digest: &str,
-) -> Result<Option<ModuleStaticDistributionRevocationReceipt>, ModuleStaticDistributionReleaseError>
-{
     let backend = SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
-    let Some(row) = connection
-        .query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT request_digest, actor_id, distribution_release_id,
-                        release_state_revision, was_active,
-                        (completed_at IS NOT NULL) AS completed
-                 FROM module_static_distribution_revocation_operations
-                 WHERE idempotency_key = {}",
-                backend.placeholder(1),
-            ),
-            vec![backend.uuid_value(context.idempotency_key)],
-        ))
-        .await
-        .map_err(store_error)?
+    let Some(row) = load_release_operation(
+        connection,
+        ReleaseReceiptKind::Revoke,
+        context,
+        request_digest,
+    )
+    .await?
     else {
         return Ok(None);
     };
-    let stored_digest: String = row.try_get("", "request_digest").map_err(store_error)?;
-    let stored_actor = uuid_from_row(&row, "actor_id", backend).map_err(store_error)?;
-    if stored_digest != request_digest || stored_actor != context.actor_id {
-        return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
-    }
     let completed = backend
         .bool_from_row(&row, "completed")
         .map_err(store_error)?;
@@ -1651,7 +1740,7 @@ async fn query_revocation_operation<C: ConnectionTrait>(
     Ok(Some(ModuleStaticDistributionRevocationReceipt {
         distribution_release_id: optional_uuid_from_row(&row, "distribution_release_id", backend)?
             .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict)?,
-        release_state_revision: optional_revision_from_row(&row, "release_state_revision")?
+        release_state_revision: optional_revision_from_row(&row, "release_revision")?
             .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict)?,
         was_active: optional_bool_from_row(&row, "was_active", backend)?
             .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict)?,
@@ -1807,6 +1896,7 @@ pub(crate) async fn load_release_record<C: ConnectionTrait>(
         },
         items: Vec::new(),
     };
+    validate_admission(&release.admission, &release.admission.policy_revision)?;
     let build = load_build(connection, release.distribution_build_id)
         .await
         .map_err(distribution_error)?;
@@ -1943,11 +2033,186 @@ fn store_error(error: impl std::fmt::Display) -> ModuleStaticDistributionRelease
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_core::MigrationSource;
-    use sea_orm::{Database, DbBackend, Statement, TransactionTrait};
-    use sea_orm_migration::{MigrationTrait, SchemaManager};
+    use crate::distribution_bootstrap::tests::{
+        admission, context, digest, evidence, setup_owner_schema,
+    };
+    use sea_orm::{Database, DbBackend, Statement};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+    };
 
-    use crate::ModulesModule;
+    #[derive(Clone)]
+    struct Authority {
+        allowed: Arc<AtomicBool>,
+        commit_allowed: Arc<AtomicBool>,
+    }
+    impl Authority {
+        fn new() -> Self {
+            Self {
+                allowed: Arc::new(AtomicBool::new(true)),
+                commit_allowed: Arc::new(AtomicBool::new(true)),
+            }
+        }
+        fn check(&self) -> Result<(), ModuleStaticDistributionReleaseError> {
+            if self.allowed.load(Ordering::SeqCst) {
+                Ok(())
+            } else {
+                Err(ModuleStaticDistributionReleaseError::AuthorizationDenied)
+            }
+        }
+        fn check_commit(&self) -> Result<(), ModuleStaticDistributionReleaseError> {
+            self.check()?;
+            if self.commit_allowed.load(Ordering::SeqCst) {
+                Ok(())
+            } else {
+                Err(ModuleStaticDistributionReleaseError::AuthorizationDenied)
+            }
+        }
+    }
+    #[async_trait]
+    impl ModuleStaticDistributionReleaseAuthorizer for Authority {
+        async fn authorize_admission(
+            &self,
+            _: &DatabaseTransaction,
+            _: &ModuleStaticDistributionAdmissionCommand,
+        ) -> Result<(), ModuleStaticDistributionReleaseError> {
+            self.check()
+        }
+        async fn authorize_revocation(
+            &self,
+            _: &DatabaseTransaction,
+            _: &ModuleStaticDistributionRevocationCommand,
+        ) -> Result<(), ModuleStaticDistributionReleaseError> {
+            self.check()
+        }
+        async fn ensure_admission_authority_at_commit(
+            &self,
+            _: &DatabaseTransaction,
+            _: &ModuleStaticDistributionAdmissionCommand,
+        ) -> Result<(), ModuleStaticDistributionReleaseError> {
+            self.check_commit()
+        }
+        async fn ensure_revocation_authority_at_commit(
+            &self,
+            _: &DatabaseTransaction,
+            _: &ModuleStaticDistributionRevocationCommand,
+        ) -> Result<(), ModuleStaticDistributionReleaseError> {
+            self.check_commit()
+        }
+    }
+
+    #[derive(Clone)]
+    struct Verifier {
+        authority: Authority,
+        mode: Arc<AtomicU8>,
+        barrier: Option<Arc<tokio::sync::Barrier>>,
+    }
+    #[async_trait]
+    impl ModuleStaticDistributionReleaseVerifier for Verifier {
+        async fn verify(
+            &self,
+            request: ModuleStaticDistributionReleaseVerificationRequest,
+        ) -> Result<
+            ModuleStaticDistributionReleaseAdmission,
+            ModuleStaticDistributionReleaseVerifyError,
+        > {
+            assert_eq!(request.policy_revision, admission().policy_revision);
+            if let Some(barrier) = &self.barrier {
+                barrier.wait().await;
+            }
+            match self.mode.load(Ordering::SeqCst) {
+                1 => self.authority.allowed.store(false, Ordering::SeqCst),
+                2 => self.authority.commit_allowed.store(false, Ordering::SeqCst),
+                _ => {}
+            }
+            Ok(admission())
+        }
+    }
+
+    struct Worker;
+    #[async_trait]
+    impl crate::ModuleStaticDistributionWorkerAuthorizer for Worker {
+        async fn authorize_claim(
+            &self,
+            _: &crate::ModuleStaticDistributionClaimCommand,
+        ) -> Result<(), crate::ModuleStaticDistributionError> {
+            Ok(())
+        }
+        async fn authorize_heartbeat(
+            &self,
+            _: &crate::ModuleStaticDistributionHeartbeatCommand,
+        ) -> Result<(), crate::ModuleStaticDistributionError> {
+            Ok(())
+        }
+        async fn authorize_completion(
+            &self,
+            _: &ModuleStaticDistributionCompletionCommand,
+        ) -> Result<(), crate::ModuleStaticDistributionError> {
+            Ok(())
+        }
+    }
+
+    async fn seed_completed_build(db: &DatabaseConnection) -> Uuid {
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        let build = Uuid::new_v4();
+        let source = digest('a');
+        let reference = format!("cas://{source}");
+        let toolchain = digest('b');
+        let target = "x86_64-unknown-linux-gnu";
+        let composition_digest = module_static_distribution_composition_digest(
+            &reference,
+            &source,
+            &toolchain,
+            target,
+            &[],
+        )
+        .unwrap();
+        db.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
+            format!("INSERT INTO module_static_distribution_builds (distribution_build_id, composition_revision, composition_digest, platform_source_reference, platform_source_digest, toolchain_digest, build_target, status, requested_by) VALUES ({},1,{},{},{},{},{},'queued',{})",
+                backend.placeholder(1),backend.placeholder(2),backend.placeholder(3),backend.placeholder(4),backend.placeholder(5),backend.placeholder(6),backend.placeholder(7)),
+            vec![backend.uuid_value(build),composition_digest.clone().into(),reference.into(),source.into(),toolchain.into(),target.to_string().into(),backend.uuid_value(Uuid::new_v4())],
+        )).await.unwrap();
+        let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
+        crate::distribution::advance_distribution_state(&tx, 0, 1, build)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let worker = crate::ModuleControlPlane::new(db.clone()).static_distribution_worker(Worker);
+        let work = worker
+            .claim_next(crate::ModuleStaticDistributionClaimCommand {
+                runner_id: "worker".into(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(work.build.distribution_build_id, build);
+        worker
+            .complete(ModuleStaticDistributionCompletionCommand {
+                claim_id: work.claim_id,
+                runner_id: "worker".into(),
+                distribution_build_id: build,
+                composition_revision: 1,
+                composition_digest,
+                outcome: ModuleStaticDistributionCompletionOutcome::Succeeded {
+                    evidence: Box::new(evidence()),
+                },
+            })
+            .await
+            .unwrap();
+        build
+    }
+
+    fn release_service(
+        db: DatabaseConnection,
+        authority: Authority,
+        verifier: Verifier,
+    ) -> SeaOrmModuleStaticDistributionReleaseService<Authority, Verifier> {
+        let infra = ControlPlaneInfrastructure::for_database(db.clone());
+        SeaOrmModuleStaticDistributionReleaseService::with_infrastructure(
+            db, authority, verifier, infra,
+        )
+    }
 
     #[test]
     fn admission_requires_every_independent_verification_fact() {
@@ -1968,98 +2233,247 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn release_idempotency_receipt_persists_and_replays_full_platform_context() {
-        let database = Database::connect("sqlite::memory:")
-            .await
-            .expect("sqlite database");
-        rustok_outbox::SysEventsMigration
-            .up(&SchemaManager::new(&database))
-            .await
-            .expect("outbox migration");
-        // `registry_module_releases` is created by migration 000061 with
-        // the full column set the later data migrations read; a minimal
-        // hand-made pre-create would shadow it (`IF NOT EXISTS`) and break
-        // the chain (000069 backfill).
-        for migration in ModulesModule.migrations() {
-            migration
-                .up(&SchemaManager::new(&database))
-                .await
-                .expect("module migration");
-        }
-
-        let context = ModuleCommandContext {
-            actor_id: Uuid::new_v4(),
-            tenant_id: None,
-            trace_id: "test:static-distribution-release".to_string(),
-            correlation_id: Uuid::new_v4(),
-            idempotency_key: Uuid::new_v4(),
+    async fn release_admission_and_revocation_recheck_authority_at_commit_including_replay() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        setup_owner_schema(&db).await;
+        let build = seed_completed_build(&db).await;
+        let authority = Authority::new();
+        let mode = Arc::new(AtomicU8::new(1));
+        let service = release_service(
+            db.clone(),
+            authority.clone(),
+            Verifier {
+                authority: authority.clone(),
+                mode: mode.clone(),
+                barrier: None,
+            },
+        );
+        let command = ModuleStaticDistributionAdmissionCommand {
+            distribution_build_id: build,
+            expected_release_revision: 0,
+            verification_policy_revision: admission().policy_revision,
+            context: context(),
         };
-        let request_digest = format!("sha256:{}", "a".repeat(64));
-        let transaction = database.begin().await.expect("transaction");
-        reserve_release_idempotency_key(&transaction, "admit", &context, &request_digest)
-            .await
-            .expect("reserve admission receipt");
-        transaction.commit().await.expect("commit receipt");
-
-        validate_release_idempotency_key(&database, "admit", &context, &request_digest)
-            .await
-            .expect("exact context replay");
-        let mut changed_observability_context = context.clone();
-        changed_observability_context.trace_id =
-            "test:static-distribution-release:other".to_string();
-        changed_observability_context.correlation_id = Uuid::new_v4();
-        validate_release_idempotency_key(
-            &database,
-            "admit",
-            &changed_observability_context,
-            &request_digest,
-        )
-        .await
-        .expect("changed observability context replays release admission");
-
-        let mut conflicting_context = context.clone();
-        conflicting_context.actor_id = Uuid::new_v4();
+        // The first successful preflight is not authorization to publish an
+        // externally verified result after the actor has lost authority.
         assert!(matches!(
-            validate_release_idempotency_key(
-                &database,
-                "admit",
-                &conflicting_context,
-                &request_digest,
+            service.admit(command.clone()).await,
+            Err(ModuleStaticDistributionReleaseError::AuthorizationDenied)
+        ));
+        authority.allowed.store(true, Ordering::SeqCst);
+        mode.store(2, Ordering::SeqCst);
+        // This denial occurs only after verification on the final commit
+        // boundary. Receipt, state, release and event must roll back.
+        assert!(matches!(
+            service.admit(command.clone()).await,
+            Err(ModuleStaticDistributionReleaseError::AuthorizationDenied)
+        ));
+        assert_eq!(service.current_state().await.unwrap().revision, 0);
+        assert!(
+            load_admission_operation(
+                &db,
+                &command.context,
+                &crate::idempotency::semantic_request_digest(&command).unwrap()
             )
-            .await,
-            Err(ModuleStaticDistributionReleaseError::IdempotencyConflict)
+            .await
+            .unwrap()
+            .is_none()
+        );
+        authority.commit_allowed.store(true, Ordering::SeqCst);
+        mode.store(0, Ordering::SeqCst);
+        let first = service.admit(command.clone()).await.unwrap();
+        assert!(first.created);
+        let mut replay = command.clone();
+        replay.context.trace_id = "test:retry".into();
+        replay.context.correlation_id = Uuid::new_v4();
+        assert_eq!(
+            service.admit(replay).await.unwrap(),
+            ModuleStaticDistributionAdmissionReceipt {
+                created: false,
+                ..first.clone()
+            }
+        );
+        authority.commit_allowed.store(false, Ordering::SeqCst);
+        assert!(matches!(
+            service.admit(command).await,
+            Err(ModuleStaticDistributionReleaseError::AuthorizationDenied)
         ));
 
-        let receipt = database
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
-                "SELECT operation_kind, actor_id, trace_id, correlation_id
-                 FROM module_static_distribution_release_idempotency_keys
-                 WHERE idempotency_key = ?1",
-                vec![context.idempotency_key.to_string().into()],
-            ))
-            .await
-            .expect("receipt query")
-            .expect("receipt row");
+        let revoke = ModuleStaticDistributionRevocationCommand {
+            distribution_release_id: first.distribution_release_id,
+            expected_release_revision: 1,
+            policy_revision: "policy-current".into(),
+            reason: "test revocation".into(),
+            context: context(),
+        };
+        assert!(matches!(
+            service.revoke(revoke.clone()).await,
+            Err(ModuleStaticDistributionReleaseError::AuthorizationDenied)
+        ));
         assert_eq!(
-            receipt
-                .try_get::<String>("", "operation_kind")
-                .expect("operation kind"),
+            service
+                .load_release(first.distribution_release_id)
+                .await
+                .unwrap()
+                .status,
+            ModuleStaticDistributionReleaseStatus::Admitted
+        );
+        authority.commit_allowed.store(true, Ordering::SeqCst);
+        let revoked = service.revoke(revoke.clone()).await.unwrap();
+        assert!(revoked.created);
+        assert_eq!(
+            service.revoke(revoke.clone()).await.unwrap(),
+            ModuleStaticDistributionRevocationReceipt {
+                created: false,
+                ..revoked
+            }
+        );
+        authority.commit_allowed.store(false, Ordering::SeqCst);
+        assert!(matches!(
+            service.revoke(revoke).await,
+            Err(ModuleStaticDistributionReleaseError::AuthorizationDenied)
+        ));
+    }
+
+    #[tokio::test]
+    async fn release_idempotency_receipt_persists_and_replays_full_platform_context() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        setup_owner_schema(&db).await;
+        let request_digest = digest('a');
+        let context = context();
+        // A committed orphan common key is corruption, not proof the
+        // release operation should be reconstructed on retry.
+        let tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
+        assert!(
+            try_reserve_release_idempotency_key(&tx, "admit", &context, &request_digest)
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+        assert!(matches!(
+            load_admission_operation(&db, &context, &request_digest).await,
+            Err(ModuleStaticDistributionReleaseError::IdempotencyConflict)
+        ));
+        let tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
+        assert!(matches!(
+            reserve_admission_operation(&tx, &context, &request_digest).await,
+            Err(ModuleStaticDistributionReleaseError::IdempotencyConflict)
+        ));
+        tx.rollback().await.unwrap();
+
+        // The opposite split must not synthesize a missing common key.
+        let orphan_id = Uuid::new_v4();
+        let mut orphan = context.clone();
+        orphan.idempotency_key = orphan_id;
+        db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            "INSERT INTO module_static_distribution_revocation_operations (idempotency_key,request_digest,actor_id) VALUES (?1,?2,?3)",
+            vec![orphan_id.to_string().into(),request_digest.clone().into(),context.actor_id.to_string().into()],
+        )).await.unwrap();
+        assert!(matches!(
+            load_revocation_operation(&db, &orphan, &request_digest).await,
+            Err(ModuleStaticDistributionReleaseError::IdempotencyConflict)
+        ));
+        let tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
+        assert!(matches!(
+            reserve_revocation_operation(&tx, &orphan, &request_digest).await,
+            Err(ModuleStaticDistributionReleaseError::IdempotencyConflict)
+        ));
+        tx.rollback().await.unwrap();
+        let row=db.query_one_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            "SELECT operation_kind,actor_id,trace_id,correlation_id FROM module_static_distribution_release_idempotency_keys WHERE idempotency_key=?1",
+            vec![context.idempotency_key.to_string().into()])).await.unwrap().unwrap();
+        assert_eq!(
+            row.try_get::<String>("", "operation_kind").unwrap(),
             "admit"
         );
         assert_eq!(
-            receipt.try_get::<String>("", "actor_id").expect("actor"),
+            row.try_get::<String>("", "actor_id").unwrap(),
             context.actor_id.to_string()
         );
         assert_eq!(
-            receipt.try_get::<String>("", "trace_id").expect("trace"),
+            row.try_get::<String>("", "trace_id").unwrap(),
             context.trace_id
         );
         assert_eq!(
-            receipt
-                .try_get::<String>("", "correlation_id")
-                .expect("correlation"),
+            row.try_get::<String>("", "correlation_id").unwrap(),
             context.correlation_id.to_string()
         );
+    }
+
+    #[tokio::test]
+    async fn missing_rollout_singleton_does_not_admit_release() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        setup_owner_schema(&db).await;
+        let tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
+        ensure_no_static_transition_in_progress(&tx).await.unwrap();
+        tx.execute_unprepared("DELETE FROM module_static_distribution_rollout_state")
+            .await
+            .unwrap();
+        assert!(matches!(
+            ensure_no_static_transition_in_progress(&tx).await,
+            Err(ModuleStaticDistributionReleaseError::Store(_))
+        ));
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
+    async fn postgres_concurrent_release_admission_replays_exact_common_and_operation_receipt() {
+        use sea_orm::ConnectOptions;
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+        async fn connection(url: &str) -> DatabaseConnection {
+            let mut opts = ConnectOptions::new(url);
+            opts.max_connections(1)
+                .min_connections(1)
+                .sqlx_logging(false);
+            Database::connect(opts).await.unwrap()
+        }
+        let admin = connection(&url).await;
+        let a = connection(&url).await;
+        let b = connection(&url).await;
+        let schema = format!("release_receipt_{}", Uuid::new_v4().simple());
+        admin
+            .execute_unprepared(&format!(
+                "CREATE SCHEMA {schema}; SET search_path TO {schema}"
+            ))
+            .await
+            .unwrap();
+        for replica in [&a, &b] {
+            replica
+                .execute_unprepared(&format!("SET search_path TO {schema}"))
+                .await
+                .unwrap();
+        }
+        setup_owner_schema(&admin).await;
+        let build = seed_completed_build(&admin).await;
+        let authority = Authority::new();
+        let verifier = Verifier {
+            authority: authority.clone(),
+            mode: Arc::new(AtomicU8::new(0)),
+            barrier: Some(Arc::new(tokio::sync::Barrier::new(2))),
+        };
+        let left = release_service(a, authority.clone(), verifier.clone());
+        let right = release_service(b, authority, verifier);
+        let cmd = ModuleStaticDistributionAdmissionCommand {
+            distribution_build_id: build,
+            expected_release_revision: 0,
+            verification_policy_revision: admission().policy_revision,
+            context: context(),
+        };
+        let (one, two) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(left.admit(cmd.clone()), right.admit(cmd.clone()))
+        })
+        .await
+        .expect("both preflights must reach verifier without holding owner locks");
+        let one = one.unwrap();
+        let two = two.unwrap();
+        assert_ne!(one.created, two.created);
+        assert_eq!(one.distribution_release_id, two.distribution_release_id);
+        assert_eq!(one.release_revision, two.release_revision);
+        assert_eq!(load_release_state(&admin, false).await.unwrap().revision, 1);
+        admin
+            .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

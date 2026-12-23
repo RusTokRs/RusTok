@@ -51,7 +51,13 @@ impl ServerSharedValues {
         // Publish the replacement atomically, but destroy the displaced
         // service only after the registry write guard has been released.
         // Its destructor may consult the runtime or acquire another lock.
-        let previous = self.write_lock().insert(TypeId::of::<T>(), Arc::new(value));
+        self.insert_erased(Arc::new(value));
+    }
+
+    fn insert_erased(&self, value: Arc<dyn Any + Send + Sync>) {
+        // Use the concrete value's TypeId, never a caller-supplied key.
+        let type_id = value.as_ref().type_id();
+        let previous = self.write_lock().insert(type_id, value);
         drop(previous);
     }
 
@@ -419,6 +425,15 @@ impl ServerRuntimeContext {
         T: 'static + Send + Sync,
     {
         self.inner.shared_values.insert(value);
+    }
+
+    /// Register a typed resource prepared by an owner behind its public
+    /// runtime contract. The caller must hold the host publication fence.
+    pub(crate) fn shared_insert_event_resource(
+        &self,
+        value: rustok_events_module::RuntimeResource,
+    ) {
+        self.inner.shared_values.insert_erased(value);
     }
 
     /// Atomically insert a typed runtime value only when no value of that type exists.

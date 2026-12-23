@@ -439,6 +439,13 @@ production readiness. The documented implementation and operational gaps include
   but no production host composition of its worker authorizer and dispatch
   loop is registered. The lease owner tests do not establish deployable
   execution authority or production rollout readiness.
+- Static release admission/revocation require transaction-bound host authority
+  and a final authority check, including idempotent replay. Bootstrap
+  admission uses exact signed evidence and a database-clock validity window.
+  Production authorizer composition is not established by owner tests.
+- Release lineage is still captured at admission; reconciling it with the
+  directly observed serving predecessor at rollout and defining revocation
+  of an in-flight recovery source remain open safety work.
 - Release-safety closure still needs the release-admission installer and update
   coordinator, admission/recovery reconcilers and executor prefetch/readiness,
   authenticated outside-candidate deployment/process supervision, singular

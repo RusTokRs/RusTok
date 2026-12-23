@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use rustok_api::{Action, PortContext, PortError, Resource, TenantLocale};
 use rustok_auth::OAuthAppTranslationLifecycle;
 use rustok_core::{PermissionScope, SecurityContext};
-use rustok_outbox::idempotency::{self, Admission};
+use rustok_events_module::owner_operation_receipts::{self as idempotency, Admission};
 use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, OpaqueCursor, OpaqueRevision, OwnerSlug,
     ReadTranslationResourceRequest, ResourceId, ResourceKind, TranslationApplicationReceipt,

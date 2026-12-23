@@ -148,8 +148,8 @@ fn active_sessions_query(
 /// An initialized EventRuntime with no Iggy connector is explicitly inactive.
 /// Only before runtime initialization do we fall back to the deployment setting.
 fn resolved_iggy_mode(
-    runtime_mode: Option<Option<&rustok_iggy::config::IggyMode>>,
-    configured_mode: &rustok_iggy::config::IggyMode,
+    runtime_mode: Option<Option<&rustok_events_module::IggyMode>>,
+    configured_mode: &rustok_events_module::IggyMode,
 ) -> String {
     match runtime_mode {
         Some(Some(mode)) => mode.to_string(),
@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn events_status_distinguishes_active_and_configured_iggy_modes() {
-        use rustok_iggy::config::IggyMode;
+        use rustok_events_module::IggyMode;
 
         let configured = IggyMode::Bundled;
         let active = IggyMode::External;

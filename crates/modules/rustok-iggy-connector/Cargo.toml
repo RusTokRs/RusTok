@@ -17,6 +17,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+chrono = { workspace = true, optional = true }
 rustok-core.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
@@ -35,7 +36,7 @@ sea-orm-migration.workspace = true
 default = []
 # Enable Iggy SDK support (for full functionality)
 iggy = ["dep:iggy"]
-migrations = ["dep:sea-orm"]
+migrations = ["dep:sea-orm", "dep:chrono"]
 
 [dependencies.iggy]
 version = "0.12.0"

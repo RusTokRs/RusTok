@@ -86,7 +86,7 @@ struct HistoricalSubscriptionManifest {
 #[async_trait]
 impl OfflineSubscriptionSettlement for ModuleBuildOfflineRouteSettlement {
     fn subscription_topic(&self) -> &str {
-        rustok_iggy::MODULE_BUILD_TOPIC
+        rustok_events_module::MODULE_BUILD_TOPIC
     }
 
     fn group(&self) -> &str {
@@ -112,7 +112,7 @@ impl OfflineSubscriptionSettlement for ModuleBuildOfflineRouteSettlement {
 #[async_trait]
 impl OfflineOwnerRouteSettlement for ModuleBuildOfflineRouteSettlement {
     fn topic(&self) -> &str {
-        rustok_iggy::MODULE_BUILD_TOPIC
+        rustok_events_module::MODULE_BUILD_TOPIC
     }
 
     fn predecessor_group(&self) -> &str {

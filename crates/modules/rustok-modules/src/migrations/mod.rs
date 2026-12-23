@@ -168,6 +168,7 @@ mod m20261223_000339_artifact_security_state_integrity;
 mod m20261223_000340_artifact_queue_drain_receipts;
 mod m20261223_000341_delivery_lease_retry_authority;
 mod m20261223_000342_schedule_running_binding_index;
+pub(crate) mod m20261223_000343_native_intake_rowid_guard;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -343,6 +344,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261223_000340_artifact_queue_drain_receipts::Migration),
         Box::new(m20261223_000341_delivery_lease_retry_authority::Migration),
         Box::new(m20261223_000342_schedule_running_binding_index::Migration),
+        Box::new(m20261223_000343_native_intake_rowid_guard::Migration),
     ]
 }
 

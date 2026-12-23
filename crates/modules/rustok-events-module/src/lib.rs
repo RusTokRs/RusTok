@@ -7,7 +7,27 @@
 //! consumes those contracts; keeping the runtime implementation in a separate
 //! crate preserves the dependency direction and avoids a cycle.
 
+#[cfg(feature = "connector-settings")]
+mod connector_settings;
 pub mod module;
+#[cfg(feature = "profile-control")]
+mod runtime_preparation;
+#[cfg(feature = "connector-settings")]
+pub use connector_settings::{
+    IggyConnectorSettingsContext, IggyConnectorSettingsError, IggyConnectorSettingsService,
+};
+#[cfg(feature = "profile-control")]
+pub use runtime_preparation::{
+    DeliveryEffectContext, DeliveryEffects, MAX_EVENT_CHANNEL_CAPACITY, PreparedEventGraph,
+    RuntimePreparation, RuntimePreparationError, RuntimeResource, prepare_event_graph,
+};
+#[cfg(feature = "connector-settings")]
+pub use rustok_iggy::config::{IggyConfig, IggyMode};
+#[cfg(feature = "connector-settings")]
+pub use rustok_iggy_connector::{
+    IggyConnectorConfigurationSnapshot, IggyConnectorControl, IggyConnectorControlError,
+    IggyConnectorSettingsInput, IggyConnectorUpdateOutcome, SharedIggyConnectorControl,
+};
 mod profile;
 pub use profile::EventDeliveryProfile;
 mod journal_settings;
@@ -43,8 +63,9 @@ pub use contract_consumer::{
 };
 #[cfg(feature = "iggy-worker")]
 pub use rustok_iggy_connector::migrations::{
-    ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonReceiptError,
-    ConsumerPoisonReceiptStore, fence_owner_poison_claim,
+    ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonReceipt,
+    ConsumerPoisonReceiptError, ConsumerPoisonReceiptInspector, ConsumerPoisonReceiptState,
+    ConsumerPoisonReceiptStore, ConsumerPoisonReceiptSummary, fence_owner_poison_claim,
 };
 #[cfg(feature = "iggy-worker")]
 mod consumer_retry;
@@ -79,6 +100,12 @@ pub use event_runtime::EventRuntime;
 pub use event_runtime::IggyConsumerRuntime;
 #[cfg(feature = "profile-control")]
 pub use event_runtime::legacy_iggy_relay;
+/// Verified owner retirement evidence consumed by the profile-control API.
+#[cfg(feature = "profile-control")]
+pub type IggyRetirementPlan = (
+    rustok_iggy::postgres_journal::PostgresJournalTransport,
+    rustok_iggy::postgres_journal::JournalRetirement,
+);
 #[cfg(feature = "iggy-worker")]
 pub use event_runtime::{
     ConsumerLoopExit, ConsumerOpenError, IggyTransportOpenError, close_iggy_transport,
@@ -92,13 +119,20 @@ pub use event_runtime::{
 };
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 pub use rustok_iggy::IggyConfig as OfflineIggyConfig;
-#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
-pub use rustok_iggy::IggyCutoverBoundary as OfflineContractBoundary;
 #[cfg(feature = "iggy-worker")]
 pub use rustok_iggy::{
-    IggyTransport as IggyTransportHandle,
+    DlqDuplicateAlertLevel, DlqDuplicateAlertRuntimeSnapshot, IggyTransport as IggyTransportHandle,
     postgres_journal::ReplicationConfig as IggyJournalReplicationConfig,
 };
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+pub use rustok_iggy::{IggyCutoverBoundary as OfflineContractBoundary, MODULE_BUILD_TOPIC};
+/// Shared operation receipts are used regardless of the active delivery route.
+#[cfg(feature = "receipt-retention")]
+pub mod owner_operation_receipts {
+    pub use rustok_outbox_storage::idempotency::{
+        Admission, Lease, OwnerOperationScope, admit, complete, fail, scoped_caller_idempotency_key,
+    };
+}
 #[cfg(feature = "receipt-retention")]
 mod outbox_settings;
 #[cfg(feature = "receipt-retention")]

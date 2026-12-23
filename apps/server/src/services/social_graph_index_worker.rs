@@ -9,7 +9,7 @@ use rustok_events_module::{
     NeutralPoisonError, NeutralPoisonPolicy, consumer_idle_poll, establish_neutral_poison_result,
     finish_iggy_consumer, lookup_neutral_poison_receipt,
 };
-use rustok_iggy_connector::migrations::{ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore};
+use rustok_events_module::{ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore};
 use rustok_index::MutationApplyOutcome;
 use rustok_social_graph::index_consumer::{
     SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE, SOCIAL_GRAPH_INDEX_TOPIC,

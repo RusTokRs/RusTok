@@ -2,7 +2,7 @@ use std::env;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use rustok_iggy::{DlqDuplicateAlertLevel, DlqDuplicateAlertRuntimeSnapshot};
+use rustok_events_module::{DlqDuplicateAlertLevel, DlqDuplicateAlertRuntimeSnapshot};
 use rustok_telemetry::dlq_duplicate_alert_metrics::{
     self, DlqDuplicateAlertDeployment as MetricDeployment,
     DlqDuplicateAlertHealthState as MetricHealthState, DlqDuplicateAlertMetricLevel as MetricLevel,

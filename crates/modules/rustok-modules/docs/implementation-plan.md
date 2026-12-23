@@ -1381,7 +1381,16 @@ Static distribution bootstrap import, admission, and revocation now use the
 same platform-scoped context in their shared release idempotency ledger. That
 ledger persists actor, trace, correlation, and idempotency facts, rejects any
 replay with changed evidence, and the admission/revocation outbox events retain
-the original command identity.
+the original command identity. Follow-up admission hardening requires
+common and subtype receipts to agree atomically; expired signed bootstrap
+material is rejected under the database clock, and exact concurrent import
+replays the original receipt. Release authorization is checked in the owner
+transaction and again at commit, with independent verification outside the
+transaction. Migration 000343 protects native intake against SQLite rowid
+replacement. Claim/renewal cannot commit after its lease deadline. Release
+revocation clears terminal rollout head references without rewriting their
+status history. Production authority composition, transition-time serving
+predecessor lineage and recovery-source revocation remain open.
 Platform composition now uses the same platform-scoped context. Its receipt is
 isolated in the shared ledger's explicit `platform` namespace, keeps the full
 context in the request fingerprint, and rejects a tenant-scoped command before

@@ -16,7 +16,7 @@ use rustok_api::PortError;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition};
 use rustok_events::DomainEvent;
-use rustok_outbox::idempotency;
+use rustok_events_module::owner_operation_receipts as idempotency;
 use sea_orm::{
     AccessMode, ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, EntityTrait, FromQueryResult, IsolationLevel, QueryFilter, QueryOrder,

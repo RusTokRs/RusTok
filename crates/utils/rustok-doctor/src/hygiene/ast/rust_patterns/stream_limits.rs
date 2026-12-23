@@ -1,7 +1,8 @@
 //! Narrow manual buffering evidence: a metadata preflight is not a limit on
 //! bytes accumulated later. Deliberately leave other reader/loop shapes open.
 use super::{conditional_statement, path_matches, strip_parens};
-use syn::{BinOp, Block, Expr, ExprMethodCall, Ident, Pat, RangeLimits, Stmt};
+use syn::spanned::Spanned;
+use syn::{BinOp, Block, Expr, ExprCall, ExprMethodCall, Ident, Pat, RangeLimits, Stmt, UnOp};
 
 fn local(statement: &Stmt) -> Option<(&Ident, &Expr)> {
     let Stmt::Local(local) = statement else {
@@ -248,4 +249,219 @@ pub(super) fn metadata_only_buffering(block: &Block, index: usize) -> Option<usi
         return Some(append.method.span().start().line);
     }
     None
+}
+
+// A qualified filesystem call with immediate error propagation, optionally
+// mapped to the owner's error. Only Tokio calls consume an await.
+fn propagated_call(expression: &Expr) -> Option<(&ExprCall, bool)> {
+    let Expr::Try(value) = strip_parens(expression) else {
+        return None;
+    };
+    let mut value = strip_parens(&value.expr);
+    if let Some(map) = method(value)
+        && map.method == "map_err"
+        && map.args.len() == 1
+    {
+        value = strip_parens(&map.receiver);
+    }
+    let (value, awaited) = match value {
+        Expr::Await(value) => (strip_parens(&value.base), true),
+        value => (value, false),
+    };
+    let Expr::Call(call) = value else { return None };
+    Some((call, awaited))
+}
+
+fn qualified_call(call: &ExprCall, paths: &[&str]) -> bool {
+    matches!(strip_parens(&call.func), Expr::Path(path)
+        if path.qself.is_none() && path_matches(&path.path, paths))
+}
+
+fn path_argument(expression: &Expr) -> Option<&Ident> {
+    match strip_parens(expression) {
+        Expr::Reference(reference) if reference.mutability.is_none() => ident(&reference.expr),
+        expression => ident(expression),
+    }
+}
+
+fn mutable_argument(expression: &Expr) -> Option<&Ident> {
+    let Expr::Reference(reference) = strip_parens(expression) else {
+        return None;
+    };
+    reference.mutability?;
+    ident(&reference.expr)
+}
+
+// Allow only the visible pure metadata predicates from the real owner
+// guards, not arbitrary calls/conditions that could mutate the path or file.
+// An OR tree carries an upper bound if one of its alternatives does.
+fn preflight_condition(expression: &Expr, metadata: &Ident, budget: &mut usize) -> Option<bool> {
+    *budget = budget.checked_sub(1)?;
+    match strip_parens(expression) {
+        Expr::Binary(test) if matches!(test.op, BinOp::Or(_)) => {
+            let left = preflight_condition(&test.left, metadata, budget)?;
+            let right = preflight_condition(&test.right, metadata, budget)?;
+            Some(left || right)
+        }
+        Expr::Binary(test) if len_of(&test.left, metadata) => {
+            let limit = strip_parens(&test.right);
+            if matches!(test.op, BinOp::Gt(_) | BinOp::Ge(_))
+                && matches!(
+                    limit,
+                    Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Int(_),
+                        ..
+                    }) | Expr::Path(_)
+                )
+            {
+                Some(true)
+            } else if matches!(test.op, BinOp::Eq(_))
+                && matches!(limit, Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(value), .. }) if value.base10_parse::<u64>().ok() == Some(0))
+            {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        Expr::Unary(test) if matches!(test.op, UnOp::Not(_)) => {
+            let call = method(&test.expr)?;
+            (call.method == "is_file"
+                && call.args.is_empty()
+                && ident(&call.receiver) == Some(metadata))
+            .then_some(false)
+        }
+        Expr::MethodCall(call) if call.method == "is_symlink" && call.args.is_empty() => {
+            let kind = method(&call.receiver)?;
+            (kind.method == "file_type"
+                && kind.args.is_empty()
+                && ident(&kind.receiver) == Some(metadata))
+            .then_some(false)
+        }
+        _ => None,
+    }
+}
+
+fn checked_file_preflight(statements: &[Stmt], path: &Ident, awaited: bool) -> bool {
+    // At most one metadata statement and three adjacent returning guards.
+    for start in statements.len().saturating_sub(4)..statements.len() {
+        let [metadata, guards @ ..] = &statements[start..] else {
+            continue;
+        };
+        if guards.is_empty() || statements[start..].iter().any(conditional_statement) {
+            continue;
+        }
+        let Some((metadata, init)) = local(metadata) else {
+            continue;
+        };
+        let Some((call, metadata_awaited)) = propagated_call(init) else {
+            continue;
+        };
+        if metadata == path
+            || call.args.len() != 1
+            || metadata_awaited != awaited
+            || path_argument(&call.args[0]) != Some(path)
+            || !qualified_call(
+                call,
+                if awaited {
+                    &["tokio::fs::metadata", "tokio::fs::symlink_metadata"]
+                } else {
+                    &["std::fs::metadata", "std::fs::symlink_metadata"]
+                },
+            )
+        {
+            continue;
+        }
+        let mut bounded = false;
+        let mut budget = 16;
+        let all_guards = guards.iter().all(|statement| {
+            let Some(Expr::If(guard)) = expr(statement) else {
+                return false;
+            };
+            if guard.else_branch.is_some()
+                || !matches!(
+                    guard.then_branch.stmts.as_slice(),
+                    [Stmt::Expr(Expr::Return(_), _)]
+                )
+            {
+                return false;
+            }
+            let Some(has_limit) = preflight_condition(&guard.cond, metadata, &mut budget) else {
+                return false;
+            };
+            bounded |= has_limit;
+            true
+        });
+        if all_guards && bounded {
+            return true;
+        }
+    }
+    false
+}
+
+// Metadata alone cannot bound the subsequently read bytes. Recognize only
+// the adjacent qualified whole-file helpers and the witnessed fresh standard
+// reader/empty Vec/UFCS call, not arbitrary stored readers or indirect calls.
+pub(super) fn metadata_only_full_read(block: &Block, index: usize) -> Option<usize> {
+    let statement = block.stmts.get(index)?;
+    if conditional_statement(statement) {
+        return None;
+    }
+    if let Some((_, init)) = local(statement) {
+        let (call, awaited) = propagated_call(init)?;
+        if call.args.len() != 1
+            || !qualified_call(
+                call,
+                if awaited {
+                    &["tokio::fs::read", "tokio::fs::read_to_string"]
+                } else {
+                    &["std::fs::read", "std::fs::read_to_string"]
+                },
+            )
+        {
+            return None;
+        }
+        let path = path_argument(&call.args[0])?;
+        return checked_file_preflight(&block.stmts[..index], path, awaited)
+            .then(|| call.span().start().line);
+    }
+    let (read, awaited) = propagated_call(expr(statement)?)?;
+    if awaited || read.args.len() != 2 || !qualified_call(read, &["std::io::Read::read_to_end"]) {
+        return None;
+    }
+    let reader = mutable_argument(&read.args[0])?;
+    let buffer = mutable_argument(&read.args[1])?;
+    let before = index.checked_sub(2)?;
+    let [open, allocation] = &block.stmts[before..index] else {
+        return None;
+    };
+    if [open, allocation]
+        .iter()
+        .any(|stmt| conditional_statement(stmt))
+    {
+        return None;
+    }
+    let (opened, init) = local(open)?;
+    let (allocated, Expr::Call(new)) = local(allocation)? else {
+        return None;
+    };
+    let (open, awaited) = propagated_call(init)?;
+    if reader != opened
+        || buffer != allocated
+        || reader == buffer
+        || awaited
+        || open.args.len() != 1
+        || !qualified_call(open, &["std::fs::File::open"])
+        || !new.args.is_empty()
+        || !qualified_call(
+            new,
+            &["Vec::new", "std::vec::Vec::new", "alloc::vec::Vec::new"],
+        )
+    {
+        return None;
+    }
+    let path = path_argument(&open.args[0])?;
+    if [reader, buffer].contains(&path) {
+        return None;
+    }
+    checked_file_preflight(&block.stmts[..before], path, false).then(|| read.span().start().line)
 }
