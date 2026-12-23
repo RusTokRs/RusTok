@@ -1,12 +1,9 @@
 #[cfg(feature = "mod-product")]
 use std::time::Duration;
 
-#[cfg(feature = "mod-product")]
-use crate::error::Error;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
-#[cfg(any(test, feature = "mod-product"))]
 use product_config::*;
 
 #[cfg(feature = "mod-inventory")]
@@ -16,8 +13,43 @@ mod storefront_stock;
 ///
 /// The default is the embedded owner service. When `grpc` is selected, invalid configuration,
 /// credential format, or connection failure aborts startup; the server never silently falls back to
-/// embedded execution.
+/// embedded execution. A build without Product transport, or a deployment without
+/// the selected Product owner, rejects explicit remote configuration before connecting.
 pub async fn configure_product_catalog_deployment(ctx: &ServerRuntimeContext) -> Result<()> {
+    let config = deployment_from_environment().map_err(Error::Message)?;
+    configure_product_catalog_deployment_from_config(ctx, config).await
+}
+
+fn remote_product_registry(
+    ctx: &ServerRuntimeContext,
+    config: &ProductDeploymentConfig,
+) -> Result<Option<rustok_core::ModuleRegistry>> {
+    if config.read == ProductCatalogDeployment::Embedded
+        && config.command == ProductCatalogDeployment::Embedded
+    {
+        return Ok(None);
+    }
+
+    ctx.require_remote_provider_owner(
+        "product",
+        "remote Product catalog deployment",
+        cfg!(feature = "mod-product"),
+        "mod-product",
+    )
+    .map(Some)
+}
+
+async fn configure_product_catalog_deployment_from_config(
+    ctx: &ServerRuntimeContext,
+    config: ProductDeploymentConfig,
+) -> Result<()> {
+    let Some(registry) = remote_product_registry(ctx, &config)? else {
+        return Ok(());
+    };
+
+    #[cfg(not(all(feature = "mod-product", feature = "mod-inventory")))]
+    let _ = registry;
+
     #[cfg(feature = "mod-product")]
     {
         use std::sync::Arc;
@@ -26,13 +58,6 @@ pub async fn configure_product_catalog_deployment(ctx: &ServerRuntimeContext) ->
         use rustok_product_ports::grpc::{
             GrpcProductCatalogReadConnectionConfig, ProductCatalogGrpcBearerToken,
         };
-
-        let config = deployment_from_environment().map_err(Error::Message)?;
-        if config.read == ProductCatalogDeployment::Embedded
-            && config.command == ProductCatalogDeployment::Embedded
-        {
-            return Ok(());
-        }
 
         if let ProductCatalogDeployment::Grpc(remote) = config.read {
             let authentication = ProductCatalogGrpcBearerToken::new(remote.bearer_token.expose())
@@ -92,15 +117,21 @@ pub async fn configure_product_catalog_deployment(ctx: &ServerRuntimeContext) ->
                 runtime = runtime.with_attached_values_read_port(provider);
             }
             #[cfg(feature = "mod-inventory")]
-            let runtime = {
+            let runtime = if registry.contains("inventory") {
                 let identities = runtime.variant_identity_read_port().ok_or_else(|| {
                     Error::Message(
                         "remote Product storefront stock needs selected SKU identities".to_owned(),
                     )
                 })?;
                 runtime.with_storefront_stock_hydrator(Arc::new(
-                    storefront_stock::InventoryStorefrontHydrator::new(ctx.db_clone(), identities),
+                    storefront_stock::InventoryStorefrontHydrator::new(
+                        ctx.db_clone(),
+                        identities,
+                        registry.clone(),
+                    ),
                 ))
+            } else {
+                runtime
             };
             ctx.shared_insert(runtime);
 
@@ -159,12 +190,12 @@ pub async fn configure_product_catalog_deployment(ctx: &ServerRuntimeContext) ->
 
     #[cfg(not(feature = "mod-product"))]
     {
-        let _ = ctx;
-        Ok(())
+        Err(Error::BadRequest(
+            "remote Product catalog deployment requires a build with mod-product".into(),
+        ))
     }
 }
 
-#[cfg(any(test, feature = "mod-product"))]
 mod product_config {
     use std::fmt;
 
@@ -214,6 +245,7 @@ mod product_config {
             Self(value.into())
         }
 
+        #[cfg(feature = "mod-product")]
         pub(super) fn expose(&self) -> &str {
             self.0.as_str()
         }
@@ -538,6 +570,105 @@ mod tests {
             },
         )
         .map(|config| config.read)
+    }
+
+    #[tokio::test]
+    async fn remote_deployment_requires_selected_compiled_owner_before_connecting() {
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let embedded =
+            parse_product_deployment_config(None, None, None, ProductGrpcEnvironment::default())
+                .unwrap();
+        super::configure_product_catalog_deployment_from_config(&ctx, embedded)
+            .await
+            .unwrap();
+
+        for (read, command) in [(true, false), (false, true), (true, true)] {
+            let config = parse_product_deployment_config(
+                None,
+                read.then_some("grpc"),
+                command.then_some("grpc"),
+                ProductGrpcEnvironment {
+                    // Invalid transport endpoint ensures the test must fail at
+                    // owner admission, not connection validation.
+                    endpoint: Some("not-a-url"),
+                    bearer_token: read.then_some("read-secret"),
+                    command_bearer_token: command.then_some("command-secret"),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            ctx.shared_remove::<rustok_core::ModuleRegistry>();
+            let error =
+                super::configure_product_catalog_deployment_from_config(&ctx, config.clone())
+                    .await
+                    .expect_err("remote provider requires a selected owner");
+            if cfg!(feature = "mod-product") {
+                assert!(error.to_string().contains("module registry is unavailable"));
+            } else {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("requires a build with mod-product")
+                );
+            }
+
+            ctx.shared_insert(rustok_core::ModuleRegistry::new());
+            let error =
+                super::configure_product_catalog_deployment_from_config(&ctx, config.clone())
+                    .await
+                    .expect_err("unselected Product must never connect");
+            if cfg!(feature = "mod-product") {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("requires the selected product module")
+                );
+            } else {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("requires a build with mod-product")
+                );
+            }
+            assert!(!error.to_string().contains("read-secret"));
+            assert!(!error.to_string().contains("command-secret"));
+
+            #[cfg(feature = "mod-product")]
+            {
+                assert!(
+                    ctx.shared_get::<rustok_product::ProductCatalogReadRuntime>()
+                        .is_none()
+                );
+                assert!(
+                    ctx.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
+                        .is_none()
+                );
+                ctx.shared_insert(
+                    rustok_core::ModuleRegistry::new().register(rustok_product::ProductModule),
+                );
+                assert!(
+                    super::remote_product_registry(&ctx, &config)
+                        .unwrap()
+                        .unwrap()
+                        .contains("product")
+                );
+                let error = super::configure_product_catalog_deployment_from_config(&ctx, config)
+                    .await
+                    .expect_err("selected owner must still validate the transport");
+                assert!(error.to_string().contains("provider initialization failed"));
+                assert!(
+                    ctx.shared_get::<rustok_product::ProductCatalogReadRuntime>()
+                        .is_none()
+                );
+                assert!(
+                    ctx.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
+                        .is_none()
+                );
+            }
+        }
     }
 
     #[test]

@@ -134,6 +134,10 @@ fn application_bootstrap_finalizes_one_provider_generation() {
         events < build,
         "select the publisher before providers capture it"
     );
+    let selected_registry = inner
+        .find("runtime_ctx.shared_insert(registry.clone())")
+        .expect("validated module registry publication");
+    assert!(manifest < selected_registry);
     for provider in [
         "configure_product_catalog_deployment(",
         "configure_profile_media_public_image_deployment(",
@@ -141,7 +145,7 @@ fn application_bootstrap_finalizes_one_provider_generation() {
         assert!(!standalone.contains(provider));
         assert!(!router.contains(provider));
         let select = inner.find(provider).expect("common deployment selection");
-        assert!(manifest < select && select < build);
+        assert!(selected_registry < select && select < build);
     }
 
     let builder = extract_function_block(

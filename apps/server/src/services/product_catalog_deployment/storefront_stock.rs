@@ -21,11 +21,12 @@ impl InventoryStorefrontHydrator {
     pub(super) fn new(
         db: DatabaseConnection,
         identity: Arc<dyn ProductVariantIdentityReadPort>,
+        registry: rustok_core::ModuleRegistry,
     ) -> Self {
         let policy =
             crate::services::effective_module_policy::ServerEffectiveModulePolicyReader::shared(
                 db.clone(),
-                crate::modules::build_registry(),
+                registry,
             );
         Self {
             stock: in_process_storefront_stock_read_port(db, identity),

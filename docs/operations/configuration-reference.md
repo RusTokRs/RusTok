@@ -103,7 +103,12 @@ capabilities, not complete module placement.
 
 Both connection configurations support their documented TLS-domain, bounded connect-timeout
 and explicit insecure-loopback options. Remote-only variables are rejected in embedded
-mode; invalid remote configuration or connection aborts startup. There is no silent local
+mode, including builds without the optional transport. Explicit remote Product
+selection requires `mod-product` and Product in the validated module registry.
+Media public-image remote selection requires `media-grpc` or `mod-profiles` and
+Media in the registry; Profiles need not be selected for this Media capability.
+Unsupported or unselected deployments fail before connecting; invalid remote
+configuration or connection aborts startup. There is no silent local
 failover. The narrow Media selector does not configure provider authentication or client
 certificates; these remain deployment gates.
 

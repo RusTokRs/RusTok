@@ -1,14 +1,7 @@
-#![cfg_attr(
-    not(any(feature = "mod-profiles", feature = "media-grpc")),
-    allow(dead_code)
-)]
-
 #[cfg(any(feature = "mod-profiles", feature = "media-grpc"))]
 use std::time::Duration;
 
-#[cfg(any(feature = "mod-profiles", feature = "media-grpc"))]
-use crate::error::Error;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 const PROVIDER_ENV: &str = "RUSTOK_PROFILE_MEDIA_PROVIDER";
@@ -37,6 +30,37 @@ struct ProfileMediaPublicImageGrpcDeployment {
 pub async fn configure_profile_media_public_image_deployment(
     ctx: &ServerRuntimeContext,
 ) -> Result<()> {
+    let deployment = deployment_from_environment().map_err(Error::Message)?;
+    configure_profile_media_public_image_deployment_from_config(ctx, deployment).await
+}
+
+fn remote_media_registry(
+    ctx: &ServerRuntimeContext,
+    deployment: &ProfileMediaPublicImageDeployment,
+) -> Result<Option<rustok_core::ModuleRegistry>> {
+    if *deployment == ProfileMediaPublicImageDeployment::Embedded {
+        return Ok(None);
+    }
+
+    // The transport is for a Media-owned presentation capability, not
+    // authority to activate Profiles or other consuming modules.
+    ctx.require_remote_provider_owner(
+        "media",
+        "remote Media public-image deployment",
+        cfg!(any(feature = "mod-profiles", feature = "media-grpc")),
+        "mod-profiles or media-grpc",
+    )
+    .map(Some)
+}
+
+async fn configure_profile_media_public_image_deployment_from_config(
+    ctx: &ServerRuntimeContext,
+    deployment: ProfileMediaPublicImageDeployment,
+) -> Result<()> {
+    if remote_media_registry(ctx, &deployment)?.is_none() {
+        return Ok(());
+    }
+
     #[cfg(any(feature = "mod-profiles", feature = "media-grpc"))]
     {
         use std::sync::Arc;
@@ -44,7 +68,6 @@ pub async fn configure_profile_media_public_image_deployment(
         use rustok_media::{MediaPublicImageProvider, MediaPublicImageReadPort};
         use rustok_media_ports::grpc::GrpcMediaPublicImageConnectionConfig;
 
-        let deployment = deployment_from_environment().map_err(Error::Message)?;
         let ProfileMediaPublicImageDeployment::Grpc(remote) = deployment else {
             return Ok(());
         };
@@ -73,8 +96,10 @@ pub async fn configure_profile_media_public_image_deployment(
 
     #[cfg(not(any(feature = "mod-profiles", feature = "media-grpc")))]
     {
-        let _ = ctx;
-        Ok(())
+        Err(Error::BadRequest(
+            "remote Media public-image deployment requires a build with mod-profiles or media-grpc"
+                .into(),
+        ))
     }
 }
 
@@ -212,6 +237,86 @@ mod tests {
             })
             .expect_err("unreadable deployment variable must not become absence");
             assert_eq!(error, format!("{variable} must be valid UTF-8"));
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_deployment_requires_selected_compiled_owner_before_connecting() {
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        super::configure_profile_media_public_image_deployment_from_config(
+            &ctx,
+            ProfileMediaPublicImageDeployment::Embedded,
+        )
+        .await
+        .unwrap();
+        let deployment =
+            parse_deployment(Some("grpc"), Some("not-a-url"), None, None, None, None).unwrap();
+
+        let transport_compiled = cfg!(any(feature = "mod-profiles", feature = "media-grpc"));
+        let error = super::configure_profile_media_public_image_deployment_from_config(
+            &ctx,
+            deployment.clone(),
+        )
+        .await
+        .expect_err("remote provider requires a selected owner");
+        if transport_compiled {
+            assert!(error.to_string().contains("module registry is unavailable"));
+        } else {
+            assert!(
+                error
+                    .to_string()
+                    .contains("requires a build with mod-profiles or media-grpc")
+            );
+        }
+
+        ctx.shared_insert(rustok_core::ModuleRegistry::new());
+        let error = super::configure_profile_media_public_image_deployment_from_config(
+            &ctx,
+            deployment.clone(),
+        )
+        .await
+        .expect_err("unselected Media must never connect");
+        if transport_compiled {
+            assert!(
+                error
+                    .to_string()
+                    .contains("requires the selected media module")
+            );
+        } else {
+            assert!(
+                error
+                    .to_string()
+                    .contains("requires a build with mod-profiles or media-grpc")
+            );
+        }
+
+        #[cfg(any(feature = "mod-profiles", feature = "media-grpc"))]
+        {
+            assert!(
+                ctx.shared_get::<rustok_media::MediaPublicImageProvider>()
+                    .is_none()
+            );
+            ctx.shared_insert(
+                rustok_core::ModuleRegistry::new().register(rustok_media::MediaModule),
+            );
+            let registry = super::remote_media_registry(&ctx, &deployment)
+                .unwrap()
+                .unwrap();
+            assert!(registry.contains("media"));
+            assert!(!registry.contains("profiles"));
+            let error = super::configure_profile_media_public_image_deployment_from_config(
+                &ctx, deployment,
+            )
+            .await
+            .expect_err("selected Media must still validate the transport");
+            assert!(error.to_string().contains("provider initialization failed"));
+            assert!(
+                ctx.shared_get::<rustok_media::MediaPublicImageProvider>()
+                    .is_none()
+            );
         }
     }
 
