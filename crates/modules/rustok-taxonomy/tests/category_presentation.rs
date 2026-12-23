@@ -10,10 +10,11 @@ use rustok_events::{
 use rustok_outbox_storage::{OutboxTransport, SysEvents, SysEventsMigration};
 use rustok_taxonomy::{
     CreateTaxonomyTermInput, SetTaxonomyCategoryPresentationInput,
-    SetTaxonomyModuleCategoryImageInput, SetTaxonomyModuleCategoryVisualsInput, SyncModuleCategoryInput, TaxonomyCategoryMediaId,
-    TaxonomyCategoryMediaReferenceValidator, TaxonomyError, TaxonomyModule,
-    TaxonomyModuleCategoryImageTarget, TaxonomyResult, TaxonomyScopeType, TaxonomyService,
-    TaxonomyTermKind, entities::taxonomy_category_presentation, sync_module_category_copy_in_tx,
+    SetTaxonomyModuleCategoryImageInput, SetTaxonomyModuleCategoryVisualsInput,
+    SyncModuleCategoryInput, TaxonomyCategoryMediaId, TaxonomyCategoryMediaReferenceValidator,
+    TaxonomyError, TaxonomyModule, TaxonomyModuleCategoryImageTarget, TaxonomyResult,
+    TaxonomyScopeType, TaxonomyService, TaxonomyTermKind, entities::taxonomy_category_presentation,
+    sync_module_category_copy_in_tx,
 };
 use rustok_taxonomy::{
     TaxonomyCategoryMediaRetentionPort, apply_prepared_category_media_assignments_in_tx,
@@ -626,7 +627,10 @@ async fn module_category_image_cas_keeps_the_unavailable_cover_and_other_present
         .set_module_category_visuals(
             tenant_id,
             &auth,
-            TaxonomyModuleCategoryImageTarget { module_slug: "forum", ..target },
+            TaxonomyModuleCategoryImageTarget {
+                module_slug: "forum",
+                ..target
+            },
             SetTaxonomyModuleCategoryVisualsInput {
                 expected_revision: both.revision,
                 image_media_id: None,

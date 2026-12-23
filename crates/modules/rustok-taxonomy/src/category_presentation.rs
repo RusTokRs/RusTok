@@ -18,9 +18,8 @@ use crate::category_media_assignments::{
 };
 use crate::dto::{
     SetTaxonomyCategoryPresentationInput, SetTaxonomyModuleCategoryImageInput,
-    SetTaxonomyModuleCategoryVisualsInput,
-    TaxonomyCategoryMediaId, TaxonomyCategoryPresentation, TaxonomyModuleCategoryImageTarget,
-    TaxonomyScopeType, TaxonomyTermKind,
+    SetTaxonomyModuleCategoryVisualsInput, TaxonomyCategoryMediaId, TaxonomyCategoryPresentation,
+    TaxonomyModuleCategoryImageTarget, TaxonomyScopeType, TaxonomyTermKind,
 };
 use crate::entities::{taxonomy_category_presentation, taxonomy_term};
 use crate::error::{TaxonomyError, TaxonomyResult};
@@ -467,14 +466,19 @@ impl TaxonomyService {
         target: TaxonomyModuleCategoryImageTarget<'_>,
         input: SetTaxonomyModuleCategoryVisualsInput,
         media_validator: Option<&dyn TaxonomyCategoryMediaReferenceValidator>,
-        retained: Option<(PortContext, &dyn TaxonomyCategoryMediaRetentionPort, &TransactionalEventBus)>,
+        retained: Option<(
+            PortContext,
+            &dyn TaxonomyCategoryMediaRetentionPort,
+            &TransactionalEventBus,
+        )>,
     ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
         enforce_module_category_presentation_scope(security, Action::Update)?;
         if let Some((context, _, events)) = retained.as_ref() {
             require_retention_context(tenant_id, context)?;
             require_durable_category_media_events(events)?;
         }
-        let owner = load_module_category_for_image(self.database(), tenant_id, target, None).await?;
+        let owner =
+            load_module_category_for_image(self.database(), tenant_id, target, None).await?;
         let row = category_presentation_row(self.database(), tenant_id, target.term_id).await?;
         require_preparation_revision(row.as_ref(), input.expected_revision)?;
         validate_changed_media_references(
@@ -506,7 +510,11 @@ impl TaxonomyService {
             let txn = self.database().begin().await?;
             load_module_category_for_image(&txn, tenant_id, target, Some(LockType::Update)).await?;
             let saved = apply_prepared_category_media_assignments_in_tx(
-                &txn, tenant_id, target.term_id, prepared, events,
+                &txn,
+                tenant_id,
+                target.term_id,
+                prepared,
+                events,
             )
             .await?;
             txn.commit().await?;
@@ -514,7 +522,8 @@ impl TaxonomyService {
         }
 
         let txn = self.database().begin().await?;
-        let locked = load_module_category_for_image(&txn, tenant_id, target, Some(LockType::Update)).await?;
+        let locked =
+            load_module_category_for_image(&txn, tenant_id, target, Some(LockType::Update)).await?;
         if locked.created_at != owner.created_at {
             return Err(TaxonomyError::conflict("Category identity changed"));
         }

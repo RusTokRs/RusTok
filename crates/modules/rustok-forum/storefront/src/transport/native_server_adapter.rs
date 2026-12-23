@@ -509,11 +509,12 @@ async fn storefront_forum_native(
             empty_replies()
         };
         let selected_topic = selected_topic.map(|topic| {
-            let can_manage_solution = rustok_forum::ModerationService::can_manage_solution_as_author(
-                tenant.id,
-                &topic,
-                auth.as_ref(),
-            );
+            let can_manage_solution =
+                rustok_forum::ModerationService::can_manage_solution_as_author(
+                    tenant.id,
+                    &topic,
+                    auth.as_ref(),
+                );
             let can_manage_cover =
                 rustok_forum::ForumAttachmentRelationService::can_manage_cover_as_author(
                     tenant.id,
@@ -2564,7 +2565,8 @@ async fn storefront_change_topic_solution_native(
         use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
         use rustok_core::{SecurityContext, events::TransactionalEventBus};
         use rustok_forum::{
-            ModerationService, SharedForumAudienceFactsPort, native_moderation_audience_port_context,
+            ModerationService, SharedForumAudienceFactsPort,
+            native_moderation_audience_port_context,
         };
 
         let runtime = expect_context::<HostRuntimeContext>();
@@ -2643,7 +2645,10 @@ async fn storefront_change_topic_solution_native(
 fn flatten_category_tree(
     nodes: Vec<rustok_forum::CategoryTreeNode>,
     output: &mut Vec<ForumCategoryListItem>,
-    images: &mut std::collections::HashMap<uuid::Uuid, rustok_forum::category_images::ForumCategoryImages>,
+    images: &mut std::collections::HashMap<
+        uuid::Uuid,
+        rustok_forum::category_images::ForumCategoryImages,
+    >,
 ) {
     for node in nodes {
         let rustok_forum::CategoryTreeNode {

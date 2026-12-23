@@ -119,7 +119,8 @@ pub use attachment_hold_reconciliation::{
     ForumAttachmentHoldReconciliationService, MAX_FORUM_ATTACHMENT_HOLD_RECONCILIATION_LIMIT,
 };
 pub use attachment_relation::{
-    ForumAttachmentRelationService, ForumTopicCoverEdit, ForumTopicCoverScope, ForumTopicCoverSnapshot,
+    ForumAttachmentRelationService, ForumTopicCoverEdit, ForumTopicCoverScope,
+    ForumTopicCoverSnapshot,
 };
 pub use category_audience::{
     ForumCategoryAudiencePolicy, ForumCategoryAudiencePolicyLayer,

@@ -6,8 +6,8 @@ use super::composer::ComposerSignal;
 use super::member_card::ForumAuthorBadge;
 use crate::core::ForumTopicFeedMode;
 use crate::core::{
-    FORUM_THREAD_REPLIES_ANCHOR, forum_storefront_feed_href, forum_storefront_topic_card_view_model,
-    forum_storefront_linked_reply_href, forum_storefront_topic_feed_href,
+    FORUM_THREAD_REPLIES_ANCHOR, forum_storefront_feed_href, forum_storefront_linked_reply_href,
+    forum_storefront_topic_card_view_model, forum_storefront_topic_feed_href,
 };
 use crate::i18n::{count_message, slug_message, t};
 use crate::model::{ForumTopicPage, ForumTopicSelection};
@@ -73,7 +73,11 @@ pub fn ForumTopicFeed(
     let pinned_label = t(locale.as_deref(), "forum.topic.pinned", "Pinned");
     let locked_label = t(locale.as_deref(), "forum.topic.locked", "Locked");
     let solved_label = t(locale.as_deref(), "forum.topic.solved", "Solved");
-    let solution_label = t(locale.as_deref(), "forum.topic.jumpToSolution", "Go to accepted answer");
+    let solution_label = t(
+        locale.as_deref(),
+        "forum.topic.jumpToSolution",
+        "Go to accepted answer",
+    );
     let updated_unread_label = t(locale.as_deref(), "forum.topic.updatedUnread", "Updated");
     let replies_label = t(locale.as_deref(), "forum.topic.replies", "Replies");
     let load_more_label = t(locale.as_deref(), "forum.feed.loadMore", "Load more topics");

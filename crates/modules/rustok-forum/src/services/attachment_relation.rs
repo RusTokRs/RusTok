@@ -18,8 +18,7 @@ use uuid::Uuid;
 
 use crate::attachment_relation::{
     ForumAttachmentRelationAdmissionError, ForumAttachmentRelationAdmissionRequest,
-    ForumAttachmentRelationInput,
-    ForumAttachmentRelationPreparer, ForumAttachmentRelationRecord,
+    ForumAttachmentRelationInput, ForumAttachmentRelationPreparer, ForumAttachmentRelationRecord,
     ForumAttachmentRelationRevision, ForumAttachmentRelationSet, ForumAttachmentUsage,
     ForumContentTarget, ForumContentTargetKind,
 };
@@ -839,7 +838,10 @@ impl ForumAttachmentRelationService {
     }
 }
 
-fn cover_snapshot(set: &ForumAttachmentRelationSet, source_revision: u64) -> ForumTopicCoverSnapshot {
+fn cover_snapshot(
+    set: &ForumAttachmentRelationSet,
+    source_revision: u64,
+) -> ForumTopicCoverSnapshot {
     ForumTopicCoverSnapshot {
         media_id: set
             .attachments
@@ -995,19 +997,21 @@ async fn insert_relations_for_head<C: ConnectionTrait>(
     let rows = attachments
         .iter()
         .zip(references.iter())
-        .map(|(relation, (_, reference_id))| forum_attachment_relation::ActiveModel {
-            reference_id: Set(*reference_id),
-            tenant_id: Set(tenant_id),
-            target_kind: Set(target_kind_value(target.kind()).to_string()),
-            target_id: Set(target.id()),
-            locale: Set(locale.to_string()),
-            position: Set(i32::from(relation.position)),
-            media_id: Set(relation.media_id),
-            usage: Set(usage_value(relation.usage).to_string()),
-            is_topic_cover: Set(relation.usage == ForumAttachmentUsage::TopicCover),
-            caption: Set(relation.caption.clone()),
-            created_at: sea_orm::ActiveValue::NotSet,
-        })
+        .map(
+            |(relation, (_, reference_id))| forum_attachment_relation::ActiveModel {
+                reference_id: Set(*reference_id),
+                tenant_id: Set(tenant_id),
+                target_kind: Set(target_kind_value(target.kind()).to_string()),
+                target_id: Set(target.id()),
+                locale: Set(locale.to_string()),
+                position: Set(i32::from(relation.position)),
+                media_id: Set(relation.media_id),
+                usage: Set(usage_value(relation.usage).to_string()),
+                is_topic_cover: Set(relation.usage == ForumAttachmentUsage::TopicCover),
+                caption: Set(relation.caption.clone()),
+                created_at: sea_orm::ActiveValue::NotSet,
+            },
+        )
         .collect::<Vec<_>>();
 
     forum_attachment_relation::Entity::insert_many(rows)

@@ -1047,7 +1047,12 @@ pub async fn category_visuals(
     };
     let response: Response = request(query, variables, token, tenant_slug).await?;
     if response.value.category_id != category_id
-        || response.value.revision.parse::<i64>().ok().is_none_or(|r| r < 0)
+        || response
+            .value
+            .revision
+            .parse::<i64>()
+            .ok()
+            .is_none_or(|r| r < 0)
     {
         return Err("Invalid category presentation receipt".into());
     }

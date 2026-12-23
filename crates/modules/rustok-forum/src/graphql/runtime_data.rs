@@ -153,7 +153,10 @@ impl ForumGraphqlRuntimeData {
         db: DatabaseConnection,
         security: rustok_core::SecurityContext,
         context: rustok_api::PortContext,
-    ) -> Option<(crate::ForumAttachmentRelationService, crate::ForumTopicCoverScope)> {
+    ) -> Option<(
+        crate::ForumAttachmentRelationService,
+        crate::ForumTopicCoverScope,
+    )> {
         let media = self.cover_media.as_ref()?;
         Some((
             crate::ForumAttachmentRelationService::new(db, media.write())

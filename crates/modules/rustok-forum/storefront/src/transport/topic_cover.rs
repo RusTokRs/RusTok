@@ -2,9 +2,9 @@
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{ForumAudience, ForumAuth, TransportError, graphql_adapter};
 #[cfg(feature = "ssr")]
 use super::native_server_adapter;
+use super::{ForumAudience, ForumAuth, TransportError, graphql_adapter};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,8 +32,13 @@ pub(crate) struct TopicCoverEditorState {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 enum CoverCommand {
     Read,
-    Set { snapshot: TopicCover, media_id: String },
-    Clear { snapshot: TopicCover },
+    Set {
+        snapshot: TopicCover,
+        media_id: String,
+    },
+    Clear {
+        snapshot: TopicCover,
+    },
 }
 
 pub(crate) async fn load_cover_editor(
@@ -128,9 +133,8 @@ async fn native_cover_editor(
             &locale,
         )
         .map_err(native_server_adapter::server_error)?;
-        let security = security_context_from_access_token(
-            auth.user_id, &auth.grant_type, &auth.permissions,
-        );
+        let security =
+            security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions);
         let (service, scope) = ForumAttachmentRelationService::topic_cover_editor_from_host(
             &host,
             security,
@@ -141,15 +145,22 @@ async fn native_cover_editor(
 
         let (snapshot, choices) = match command {
             CoverCommand::Read => {
-                let snapshot = service.topic_cover_snapshot(&scope, id, &locale)
-                    .await.map_err(native_server_adapter::server_error)?;
+                let snapshot = service
+                    .topic_cover_snapshot(&scope, id, &locale)
+                    .await
+                    .map_err(native_server_adapter::server_error)?;
                 let choices = if let Some(provider) = scope.own_images.as_ref() {
-                    provider.0.list_own_ready_images(scope.context.clone())
-                        .await.map_err(|_| ServerFnError::new("Own images unavailable"))?
-                        .into_iter().map(|image| TopicCoverChoice {
+                    provider
+                        .0
+                        .list_own_ready_images(scope.context.clone())
+                        .await
+                        .map_err(|_| ServerFnError::new("Own images unavailable"))?
+                        .into_iter()
+                        .map(|image| TopicCoverChoice {
                             id: image.id.to_string(),
                             original_name: image.original_name,
-                        }).collect()
+                        })
+                        .collect()
                 } else {
                     Vec::new()
                 };
@@ -159,24 +170,38 @@ async fn native_cover_editor(
                 let (snapshot, media_id) = match command {
                     CoverCommand::Set { snapshot, media_id } => (
                         snapshot,
-                        Some(Uuid::parse_str(&media_id).map_err(native_server_adapter::server_error)?),
+                        Some(
+                            Uuid::parse_str(&media_id)
+                                .map_err(native_server_adapter::server_error)?,
+                        ),
                     ),
                     CoverCommand::Clear { snapshot } => (snapshot, None),
                     CoverCommand::Read => unreachable!(),
                 };
-                let source_revision = snapshot.source_revision.parse()
+                let source_revision = snapshot
+                    .source_revision
+                    .parse()
                     .map_err(native_server_adapter::server_error)?;
                 let relation_revision = ForumAttachmentRelationRevision::new(
-                    snapshot.relation_revision.parse().map_err(native_server_adapter::server_error)?,
-                ).map_err(native_server_adapter::server_error)?;
-                let snapshot = service.set_topic_cover(
-                    &scope, id, &locale,
-                    ForumTopicCoverEdit {
-                        media_id,
-                        expected_source_revision: source_revision,
-                        expected_relation_revision: relation_revision,
-                    },
-                ).await.map_err(native_server_adapter::server_error)?;
+                    snapshot
+                        .relation_revision
+                        .parse()
+                        .map_err(native_server_adapter::server_error)?,
+                )
+                .map_err(native_server_adapter::server_error)?;
+                let snapshot = service
+                    .set_topic_cover(
+                        &scope,
+                        id,
+                        &locale,
+                        ForumTopicCoverEdit {
+                            media_id,
+                            expected_source_revision: source_revision,
+                            expected_relation_revision: relation_revision,
+                        },
+                    )
+                    .await
+                    .map_err(native_server_adapter::server_error)?;
                 (snapshot, Vec::new())
             }
         };

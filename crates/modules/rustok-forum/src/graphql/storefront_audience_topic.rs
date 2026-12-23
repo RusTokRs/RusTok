@@ -37,11 +37,12 @@ impl ForumStorefrontAudienceTopicQuery {
                 &topic,
                 ctx.data_opt::<AuthContext>(),
             );
-            let can_manage_cover = crate::ForumAttachmentRelationService::can_manage_cover_as_author(
-                tenant_id,
-                &topic,
-                ctx.data_opt::<AuthContext>(),
-            );
+            let can_manage_cover =
+                crate::ForumAttachmentRelationService::can_manage_cover_as_author(
+                    tenant_id,
+                    &topic,
+                    ctx.data_opt::<AuthContext>(),
+                );
             map_topic_response(topic, can_manage_solution, can_manage_cover)
         }))
     }

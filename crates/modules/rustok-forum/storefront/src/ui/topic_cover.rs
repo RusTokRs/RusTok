@@ -23,9 +23,14 @@ pub(super) fn TopicCoverEditor(
     let edit_label = t(locale.as_deref(), "forum.cover.edit", "Edit topic cover");
     let image_label = StoredValue::new(t(locale.as_deref(), "forum.cover.image", "Image"));
     let none_label = StoredValue::new(t(locale.as_deref(), "forum.cover.none", "No cover"));
-    let current_label = StoredValue::new(t(locale.as_deref(), "forum.cover.current", "Current cover"));
+    let current_label =
+        StoredValue::new(t(locale.as_deref(), "forum.cover.current", "Current cover"));
     let save_label = StoredValue::new(t(locale.as_deref(), "forum.cover.save", "Save cover"));
-    let reload_label = StoredValue::new(t(locale.as_deref(), "forum.cover.reload", "Reload cover editor"));
+    let reload_label = StoredValue::new(t(
+        locale.as_deref(),
+        "forum.cover.reload",
+        "Reload cover editor",
+    ));
     let loading_label = StoredValue::new(t(locale.as_deref(), "forum.cover.loading", "Loading…"));
     let issue_label = StoredValue::new(t(
         locale.as_deref(),

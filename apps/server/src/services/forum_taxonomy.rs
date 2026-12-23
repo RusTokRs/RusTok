@@ -3,13 +3,13 @@
 use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
+use rustok_forum::category_images::{
+    ForumCategoryVisualScope, ForumCategoryVisualSnapshot, ForumCategoryVisualWrite,
+};
 use rustok_forum::{
     FORUM_MODULE_SLUG, ForumError, ForumTaxonomyCategoryLocaleCopy, ForumTaxonomyCategorySnapshot,
     ForumTaxonomyConnection, ForumTaxonomyPlacement, ForumTaxonomyPort, ForumTaxonomyRouteMatch,
     ForumTaxonomySyncCategoryInput,
-};
-use rustok_forum::category_images::{
-    ForumCategoryVisualScope, ForumCategoryVisualSnapshot, ForumCategoryVisualWrite,
 };
 use rustok_taxonomy::{
     SetTaxonomyModuleCategoryVisualsInput, SyncModuleCategoryInput, TaxonomyCategoryMediaId,
@@ -68,7 +68,9 @@ impl TaxonomyCategoryMediaReferenceValidator for ForumCategoryMediaValidator<'_>
         if self.0.confirms_media(tenant_id, media_id.into_uuid()).await {
             Ok(())
         } else {
-            Err(TaxonomyError::validation("Media did not confirm a public category image"))
+            Err(TaxonomyError::validation(
+                "Media did not confirm a public category image",
+            ))
         }
     }
 }
@@ -139,23 +141,52 @@ impl ForumTaxonomyPort for ServerForumTaxonomyPort {
             expected_revision: input.expected_revision,
         };
         let validator = ForumCategoryMediaValidator(&scope);
-        let validator = scope.media.as_ref().map(|_| &validator as &dyn TaxonomyCategoryMediaReferenceValidator);
+        let validator = scope
+            .media
+            .as_ref()
+            .map(|_| &validator as &dyn TaxonomyCategoryMediaReferenceValidator);
         #[cfg(feature = "mod-media")]
         if let Some(retained) = self.retained.as_ref() {
-            if scope.media.as_ref().is_some_and(|provider| !retained.matches_public(provider)) {
-                return Err(ForumError::capability_unavailable("media", "FORUM_CATEGORY_MEDIA_SCOPE_MISMATCH"));
+            if scope
+                .media
+                .as_ref()
+                .is_some_and(|provider| !retained.matches_public(provider))
+            {
+                return Err(ForumError::capability_unavailable(
+                    "media",
+                    "FORUM_CATEGORY_MEDIA_SCOPE_MISMATCH",
+                ));
             }
             let events = scope.events.as_ref().ok_or_else(|| {
-                ForumError::capability_unavailable("events", "FORUM_CATEGORY_MEDIA_EVENTS_UNAVAILABLE")
+                ForumError::capability_unavailable(
+                    "events",
+                    "FORUM_CATEGORY_MEDIA_EVENTS_UNAVAILABLE",
+                )
             })?;
             let retention = retained.retention();
-            return self.taxonomy.set_module_category_visuals(
-                scope.tenant_id, &scope.security, target, input, validator,
-                Some((scope.context.clone(), retention.as_ref(), events)),
-            ).await.map(visual_snapshot).map_err(map_error);
+            return self
+                .taxonomy
+                .set_module_category_visuals(
+                    scope.tenant_id,
+                    &scope.security,
+                    target,
+                    input,
+                    validator,
+                    Some((scope.context.clone(), retention.as_ref(), events)),
+                )
+                .await
+                .map(visual_snapshot)
+                .map_err(map_error);
         }
         self.taxonomy
-            .set_module_category_visuals(scope.tenant_id, &scope.security, target, input, validator, None)
+            .set_module_category_visuals(
+                scope.tenant_id,
+                &scope.security,
+                target,
+                input,
+                validator,
+                None,
+            )
             .await
             .map(visual_snapshot)
             .map_err(map_error)

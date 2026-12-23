@@ -23,7 +23,10 @@ pub(super) fn CategoryVisualEditor(
     let reload = StoredValue::new(label("forum.visuals.reload", "Reload"));
     let pending = StoredValue::new(label("forum.visuals.loading", "Loading images…"));
     let saved_label = StoredValue::new(label("forum.visuals.saved", "Images saved."));
-    let failed_label = StoredValue::new(label("forum.visuals.failed", "Could not confirm images. Reload before trying again."));
+    let failed_label = StoredValue::new(label(
+        "forum.visuals.failed",
+        "Could not confirm images. Reload before trying again.",
+    ));
     let none = StoredValue::new(label("forum.visuals.none", "No image"));
     let category_id = StoredValue::new(category_id);
     let busy = RwSignal::new(false);
@@ -43,7 +46,11 @@ pub(super) fn CategoryVisualEditor(
             if failed.get_untracked() {
                 return;
             }
-            Some((snapshot.revision, image.get_untracked(), cover.get_untracked()))
+            Some((
+                snapshot.revision,
+                image.get_untracked(),
+                cover.get_untracked(),
+            ))
         } else {
             current.set(None);
             None
@@ -72,18 +79,27 @@ pub(super) fn CategoryVisualEditor(
         });
     });
     Effect::new(move |_| {
-        if category_busy.get().is_none() && current.get_untracked().is_none() && !failed.get_untracked() {
+        if category_busy.get().is_none()
+            && current.get_untracked().is_none()
+            && !failed.get_untracked()
+        {
             execute.run(false);
         }
     });
     let picker_disabled = Signal::derive(move || {
-        busy.get() || failed.get() || current.get().is_none_or(|snapshot| !snapshot.can_edit) || category_busy.get().is_some()
+        busy.get()
+            || failed.get()
+            || current.get().is_none_or(|snapshot| !snapshot.can_edit)
+            || category_busy.get().is_some()
     });
-    let choose_disabled = Signal::derive(move || picker_disabled.get() || current.get().is_none_or(|snapshot| !snapshot.can_choose));
+    let choose_disabled = Signal::derive(move || {
+        picker_disabled.get() || current.get().is_none_or(|snapshot| !snapshot.can_choose)
+    });
     let save_disabled = Signal::derive(move || {
-        picker_disabled.get() || current.get().is_none_or(|snapshot| {
-            snapshot.image_media_id == image.get() && snapshot.cover_media_id == cover.get()
-        })
+        picker_disabled.get()
+            || current.get().is_none_or(|snapshot| {
+                snapshot.image_media_id == image.get() && snapshot.cover_media_id == cover.get()
+            })
     });
     view! {
         <section class="mt-6 space-y-3 rounded-xl border border-border p-3">
@@ -162,16 +178,22 @@ fn CategoryVisualPreview(tenant_id: String, media_id: String) -> impl IntoView {
         let token = token.get_untracked();
         let tenant = tenant.get_untracked();
         scope.spawn(async move {
-            let preview = rustok_media_admin::fetch_media_image_preview(media_id, tenant_id, token, tenant).await.ok().flatten();
+            let preview =
+                rustok_media_admin::fetch_media_image_preview(media_id, tenant_id, token, tenant)
+                    .await
+                    .ok()
+                    .flatten();
             if scope.current() && result.try_get_untracked().is_some() {
                 result.set(preview);
             }
         });
     });
-    move || result.get().filter(|_| !failed.get()).map(|preview| view! {
+    move || {
+        result.get().filter(|_| !failed.get()).map(|preview| view! {
         <div class="flex min-w-0 items-center gap-2">
             <img src=preview.url alt="" class="h-14 w-20 rounded-lg object-cover" on:error=move |_| failed.set(true) />
             <span class="break-all text-xs text-muted-foreground">{preview.filename}</span>
         </div>
     })
+    }
 }

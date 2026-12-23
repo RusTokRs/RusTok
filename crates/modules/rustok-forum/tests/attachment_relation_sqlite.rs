@@ -487,7 +487,9 @@ async fn sqlite_attachment_relation_service_coordinates_media_retention_and_cas(
 
     let cleared = forum
         .replace_attachment_relations(
-            context.clone().with_idempotency_key("forum-attachment-clear"),
+            context
+                .clone()
+                .with_idempotency_key("forum-attachment-clear"),
             ForumAttachmentRelationAdmissionRequest {
                 tenant_id,
                 target: ForumContentTarget::topic(topic_id),
@@ -530,8 +532,7 @@ async fn sqlite_attachment_relation_service_coordinates_media_retention_and_cas(
         )
         .await?;
     assert_ne!(
-        reselected.attachments[0].reference_id,
-        first.attachments[0].reference_id,
+        reselected.attachments[0].reference_id, first.attachments[0].reference_id,
         "reselection must never revive a retired cover hold identity"
     );
     assert_eq!(

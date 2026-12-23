@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use crate::{
     ForumAttachmentRelationRevision, ForumAttachmentRelationService, ForumTopicCoverEdit,
-    ForumTopicCoverScope, ForumTopicCoverSnapshot, ForumTopicReadOperation, ForumTopicReadTransport,
-    topic_read_audience_port_context,
+    ForumTopicCoverScope, ForumTopicCoverSnapshot, ForumTopicReadOperation,
+    ForumTopicReadTransport, topic_read_audience_port_context,
 };
 
 #[derive(SimpleObject)]
@@ -55,7 +55,11 @@ impl SetForumTopicCoverInput {
         let media_id = match self.media_id {
             MaybeUndefined::Value(id) if !id.is_nil() => Some(id),
             MaybeUndefined::Null => None,
-            _ => return Err(async_graphql::Error::new("Specify an image or explicit null")),
+            _ => {
+                return Err(async_graphql::Error::new(
+                    "Specify an image or explicit null",
+                ));
+            }
         };
         let source_revision = self
             .expected_source_revision

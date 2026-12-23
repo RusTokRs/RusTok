@@ -1068,7 +1068,11 @@ pub(super) async fn change_storefront_topic_solution_graphql(
 
     let response: Outcome = request(
         Some(scope),
-        if clear { CLEAR_FORUM_SOLUTION } else { MARK_FORUM_SOLUTION },
+        if clear {
+            CLEAR_FORUM_SOLUTION
+        } else {
+            MARK_FORUM_SOLUTION
+        },
         serde_json::json!({ "topicId": topic_id, "replyId": reply_id }),
     )
     .await?;
