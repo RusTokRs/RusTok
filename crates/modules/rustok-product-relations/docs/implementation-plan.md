@@ -57,7 +57,9 @@ ownership cutover does not certify browser parity.
   absence despite a bare override. Together 24 scoped Rust tests passed.
   Final removal of the explicit detached native factory/root dependency
   leaves mounted behavior unchanged; Commerce normal/build tree now
-  excludes Relations runtime. Final default server check pending.
+  excludes Relations runtime. Final locked offline default server/native SSR
+  check passed (3m 54s), including Commerce and Relations owner composition.
+  No remote, PostgreSQL or browser execution claim.
 
 ## Scope
 
