@@ -122,8 +122,8 @@ test("rejects a create that skips the source Product lock", () => {
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,
-      "lock_product_for_update(txn, tenant_id, product_id).await?;\n    if !product_exists_in_tx",
-      "if !product_exists_in_tx",
+      "lock_product_for_update(product_reference, txn, tenant_id, product_id).await?;\n    let provider",
+      "let provider",
     ),
   });
   const result = runVerifier(fixtureRoot);

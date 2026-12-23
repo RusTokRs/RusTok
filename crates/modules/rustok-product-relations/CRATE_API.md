@@ -43,7 +43,7 @@ Deliberate public modules and exports:
 ## Multi-Database and Storage Invariants
 
 1. **Dual database support**: All migrations support both PostgreSQL and SQLite. Foreign keys cascade deletions cleanly on both database backends.
-2. **Schema sovereignty**: The module does not alter or touch tables owned by other domain modules (such as `products`). Foreign keys reference canonical tenant consistency keys (`uq_products_tenant_id`) without duplicating schema definitions.
+2. **Schema sovereignty**: Relations consumes selected ProductStructuralReferencePort (source lock and nonlocking target proof) over the owner transaction, not direct Product SQL or runtime. The module does not alter tables owned by other domain modules (such as `products`). Foreign keys reference canonical tenant consistency keys (`uq_products_tenant_id`) without duplicating schema definitions.
 
 ## Ordering and reordering contract
 

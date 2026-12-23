@@ -105,3 +105,11 @@ mod tests {
         );
     }
 }
+
+/// Concrete handle types for a host-selected, co-located Product reference proof.
+#[cfg(feature = "server")]
+pub type NativeProductStructuralReferencePort =
+    dyn rustok_product_ports::ProductStructuralReferencePort<
+            Transaction = sea_orm::DatabaseTransaction,
+            StorageError = sea_orm::DbErr,
+        >;

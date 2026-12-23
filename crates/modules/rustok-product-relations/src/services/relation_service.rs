@@ -1,14 +1,14 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::NativeProductStructuralReferencePort;
 use async_trait::async_trait;
 use chrono::Utc;
-use rustok_product::services::catalog_references::{
-    lock_product_reference_in_tx, product_exists_in_tx,
-};
+use sea_orm::DbErr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, Order,
     QueryFilter, QueryOrder, Set, TransactionTrait,
 };
+use std::sync::Arc;
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -25,6 +25,7 @@ use crate::ports::ProductRelationsPort;
 #[derive(Clone)]
 pub struct ProductRelationService {
     db: DatabaseConnection,
+    product_reference: Option<Arc<NativeProductStructuralReferencePort>>,
 }
 
 async fn relation_group_in_tx(
@@ -46,11 +47,39 @@ async fn relation_group_in_tx(
 
 /// Takes the catalog owner's source-Product lock before reading or changing its relation group.
 async fn lock_product_for_update(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     product_id: Uuid,
 ) -> ProductRelationResult<()> {
-    if !lock_product_reference_in_tx(txn, tenant_id, product_id).await? {
+    let provider = product_reference.ok_or_else(product_reference_unavailable)?;
+    let proof = provider
+        .lock_product_in_tx(txn, tenant_id, product_id)
+        .await?;
+    validate_product_proof(proof, tenant_id, product_id)?;
+    Ok(())
+}
+
+fn product_reference_unavailable() -> ProductRelationError {
+    ProductRelationError::Database(DbErr::Custom(
+        "Selected Product reference authority is unavailable".into(),
+    ))
+}
+
+fn validate_product_proof(
+    proof: Option<rustok_product_ports::ProductStructuralReference>,
+    tenant_id: Uuid,
+    product_id: Uuid,
+) -> ProductRelationResult<()> {
+    if proof.as_ref().is_some_and(|proof| {
+        proof.tenant_id != tenant_id
+            || proof.product_id != product_id
+            || tenant_id.is_nil()
+            || product_id.is_nil()
+    }) {
+        return Err(product_reference_unavailable());
+    }
+    if proof.is_none() {
         return Err(ProductRelationError::ProductNotFound(product_id));
     }
     Ok(())
@@ -63,6 +92,7 @@ async fn lock_product_for_update(
 /// that Product lock, in which case callers receive the stable not-found result rather than
 /// updating or deleting a stale model.
 async fn lock_relation_for_mutation(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     relation_id: Uuid,
@@ -72,7 +102,7 @@ async fn lock_relation_for_mutation(
         .one(txn)
         .await?
         .ok_or(ProductRelationError::RelationNotFound(relation_id))?;
-    lock_product_for_update(txn, tenant_id, relation.product_id).await?;
+    lock_product_for_update(product_reference, txn, tenant_id, relation.product_id).await?;
     ProductRelation::find_by_id(relation_id)
         .filter(Column::TenantId.eq(tenant_id))
         .one(txn)
@@ -188,7 +218,22 @@ async fn normalize_relation_group_in_tx(
 
 impl ProductRelationService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self {
+            db,
+            product_reference: None,
+        }
+    }
+
+    pub fn with_product_reference_port(
+        mut self,
+        port: Option<Arc<NativeProductStructuralReferencePort>>,
+    ) -> Self {
+        self.product_reference = port;
+        self
+    }
+
+    pub(crate) fn product_reference_port(&self) -> Option<&NativeProductStructuralReferencePort> {
+        self.product_reference.as_deref()
     }
 
     pub(crate) fn database(&self) -> &DatabaseConnection {
@@ -200,8 +245,9 @@ impl ProductRelationService {
 ///
 /// Both the plain owner port method and the receipt-bound owner command use this exact body, so an
 /// idempotent retry can never diverge from the non-idempotent write path.
-#[instrument(skip(txn, input), fields(tenant_id = %tenant_id, product_id = %input.product_id, related_product_id = %input.related_product_id))]
+#[instrument(skip(product_reference, txn, input), fields(tenant_id = %tenant_id, product_id = %input.product_id, related_product_id = %input.related_product_id))]
 pub(crate) async fn create_relation_in_tx(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     input: CreateProductRelationInput,
@@ -220,10 +266,15 @@ pub(crate) async fn create_relation_in_tx(
     let rel_type_str = relation_type.storage_key()?;
     let metadata = metadata.unwrap_or_else(|| serde_json::json!({}));
     validate_relation_metadata(&metadata)?;
-    lock_product_for_update(txn, tenant_id, product_id).await?;
-    if !product_exists_in_tx(txn, tenant_id, related_product_id).await? {
-        return Err(ProductRelationError::ProductNotFound(related_product_id));
-    }
+    lock_product_for_update(product_reference, txn, tenant_id, product_id).await?;
+    let provider = product_reference.ok_or_else(product_reference_unavailable)?;
+    validate_product_proof(
+        provider
+            .read_product_in_tx(txn, tenant_id, related_product_id)
+            .await?,
+        tenant_id,
+        related_product_id,
+    )?;
 
     let exists = ProductRelation::find()
         .filter(Column::TenantId.eq(tenant_id))
@@ -285,14 +336,16 @@ pub(crate) async fn create_relation_in_tx(
 ///
 /// The caller owns transaction completion and may therefore pair this mutation with a durable
 /// idempotency receipt without exposing a post-commit response race.
-#[instrument(skip(txn, input), fields(tenant_id = %tenant_id, relation_id = %relation_id))]
+#[instrument(skip(product_reference, txn, input), fields(tenant_id = %tenant_id, relation_id = %relation_id))]
 pub(crate) async fn update_relation_in_tx(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     relation_id: Uuid,
     input: UpdateProductRelationInput,
 ) -> ProductRelationResult<ProductRelationDto> {
-    let relation = lock_relation_for_mutation(txn, tenant_id, relation_id).await?;
+    let relation =
+        lock_relation_for_mutation(product_reference, txn, tenant_id, relation_id).await?;
     let UpdateProductRelationInput {
         position: requested_position,
         metadata,
@@ -350,15 +403,16 @@ pub(crate) async fn update_relation_in_tx(
 }
 
 /// Deletes one relation and closes its ordered group inside the caller transaction.
-#[instrument(skip(txn), fields(tenant_id = %tenant_id, relation_id = %relation_id))]
+#[instrument(skip(product_reference, txn), fields(tenant_id = %tenant_id, relation_id = %relation_id))]
 pub(crate) async fn delete_relation_in_tx(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     relation_id: Uuid,
 ) -> ProductRelationResult<()> {
     // Resolve, lock, and reload so a concurrent deletion that won the source-Product lock is
     // reported as not found rather than becoming a successful zero-row delete.
-    let model = lock_relation_for_mutation(txn, tenant_id, relation_id).await?;
+    let model = lock_relation_for_mutation(product_reference, txn, tenant_id, relation_id).await?;
     let delete = ProductRelation::delete_by_id(model.id).exec(txn).await?;
     if delete.rows_affected != 1 {
         return Err(ProductRelationError::RelationNotFound(relation_id));
@@ -384,6 +438,7 @@ pub(crate) async fn delete_relation_in_tx(
 
 /// Reorders a complete relation group inside the caller transaction.
 pub(crate) async fn reorder_relations_in_tx(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     input: ReorderProductRelationsInput,
@@ -395,7 +450,7 @@ pub(crate) async fn reorder_relations_in_tx(
     } = input;
     let rel_type_str = relation_type.storage_key()?;
 
-    lock_product_for_update(txn, tenant_id, product_id).await?;
+    lock_product_for_update(product_reference, txn, tenant_id, product_id).await?;
     let existing = relation_group_in_tx(txn, tenant_id, product_id, rel_type_str.as_str()).await?;
 
     let expected_ids: HashSet<Uuid> = existing.iter().map(|model| model.id).collect();
@@ -529,7 +584,8 @@ impl ProductRelationsPort for ProductRelationService {
         input: CreateProductRelationInput,
     ) -> ProductRelationResult<ProductRelationDto> {
         let txn = self.db.begin().await?;
-        let relation = create_relation_in_tx(&txn, tenant_id, input).await?;
+        let relation =
+            create_relation_in_tx(self.product_reference_port(), &txn, tenant_id, input).await?;
         txn.commit().await?;
         Ok(relation)
     }
@@ -542,7 +598,14 @@ impl ProductRelationsPort for ProductRelationService {
         input: UpdateProductRelationInput,
     ) -> ProductRelationResult<ProductRelationDto> {
         let txn = self.db.begin().await?;
-        let relation = update_relation_in_tx(&txn, tenant_id, relation_id, input).await?;
+        let relation = update_relation_in_tx(
+            self.product_reference_port(),
+            &txn,
+            tenant_id,
+            relation_id,
+            input,
+        )
+        .await?;
         txn.commit().await?;
         Ok(relation)
     }
@@ -554,7 +617,7 @@ impl ProductRelationsPort for ProductRelationService {
         relation_id: Uuid,
     ) -> ProductRelationResult<()> {
         let txn = self.db.begin().await?;
-        delete_relation_in_tx(&txn, tenant_id, relation_id).await?;
+        delete_relation_in_tx(self.product_reference_port(), &txn, tenant_id, relation_id).await?;
         txn.commit().await?;
         Ok(())
     }
@@ -566,7 +629,8 @@ impl ProductRelationsPort for ProductRelationService {
         input: ReorderProductRelationsInput,
     ) -> ProductRelationResult<Vec<ProductRelationDto>> {
         let txn = self.db.begin().await?;
-        let relations = reorder_relations_in_tx(&txn, tenant_id, input).await?;
+        let relations =
+            reorder_relations_in_tx(self.product_reference_port(), &txn, tenant_id, input).await?;
         txn.commit().await?;
         Ok(relations)
     }

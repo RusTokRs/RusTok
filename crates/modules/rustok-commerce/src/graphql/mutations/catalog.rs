@@ -959,7 +959,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_relation_caller_key(tenant_id, user_id, operation, None, caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_relations::services::ProductRelationService::new(db.clone());
+        let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         let domain_input = rustok_product_relations::dto::CreateProductRelationInput {
             product_id: input.product_id,
             related_product_id: input.related_product_id,
@@ -1003,7 +1006,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_relation_caller_key(tenant_id, user_id, operation, Some(id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_relations::services::ProductRelationService::new(db.clone());
+        let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         service
             .delete_relation_idempotent(
                 rustok_product_relations::ProductRelationCommandContext::new(
@@ -1038,7 +1044,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_relation_caller_key(tenant_id, user_id, operation, Some(product_id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_relations::services::ProductRelationService::new(db.clone());
+        let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         let domain_input = rustok_product_relations::dto::ReorderProductRelationsInput {
             product_id,
             // GraphQL accepts only the canonical enum variants, so this ingress conversion is
@@ -1183,7 +1192,10 @@ impl CommerceCatalogMutation {
         let operation = "create_bundle";
         let scoped_key = scoped_bundle_caller_key(tenant_id, user_id, operation, None, caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
+        let service = rustok_product_bundles::BundleService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         let bundle = service
             .create_bundle_idempotent(
                 rustok_product_bundles::BundleCommandContext::new(
@@ -1232,7 +1244,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
+        let service = rustok_product_bundles::BundleService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         let translations = bundle_translation_updates(
             input.name,
             input.description,
@@ -1280,7 +1295,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
+        let service = rustok_product_bundles::BundleService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         service
             .delete_bundle_idempotent(
                 rustok_product_bundles::BundleCommandContext::new(
@@ -1314,7 +1332,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(bundle_id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
+        let service = rustok_product_bundles::BundleService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         let created_item = service
             .add_bundle_item_idempotent(
                 rustok_product_bundles::BundleCommandContext::new(
@@ -1356,7 +1377,10 @@ impl CommerceCatalogMutation {
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(bundle_id), caller_key);
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
+        let service = rustok_product_bundles::BundleService::new(db.clone())
+            .with_product_reference_port(
+                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+            );
         service
             .remove_bundle_item_idempotent(
                 rustok_product_bundles::BundleCommandContext::new(

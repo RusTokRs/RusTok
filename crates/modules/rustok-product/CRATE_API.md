@@ -105,6 +105,8 @@ moves them into `rustok-product-ports` with a runtime-independent build.
 
 ## Minimum Contract Set
 
+- `ProductStructuralReferencePort`: Storage-neutral exact Product/tenant and SKU-parent reference plus source-group lock. Selected native owner binding shares the Bundle or Relations caller transaction; nonlocking references retain declared native foreign-key enforcement. No remote transaction promise. Listing uses the separate portable exact SKU identity read and validator.
+
 - `ProductCatalogCommandPort`: Core mutating command execution (create, update, publish, archive, delete products and variants) and selected-owner axis planning.
 - `ProductCatalogReadPort`: Read projections for admin and storefront consumers (`read_product_projection`, `read_variant_product_projection`, `list_published_products`).
 - `ProductCatalogReadPort::load_storefront_product_card_details`: bounded post-page read for

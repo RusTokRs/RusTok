@@ -25,7 +25,7 @@ server = [
     "dep:rustok-api",
     "dep:rustok-events",
     "dep:rustok-outbox-storage",
-    "dep:rustok-product",
+    "dep:rustok-product-ports",
     "dep:rustok-pricing",
     "dep:serde",
     "dep:serde_json",
@@ -44,7 +44,7 @@ rustok-api = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
-rustok-product = { path = "../rustok-product", optional = true }
+rustok-product-ports = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
@@ -57,5 +57,6 @@ tokio = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-product.workspace = true
 rustok-outbox.workspace = true
 tokio.workspace = true

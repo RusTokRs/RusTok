@@ -102,6 +102,7 @@ pub struct ProductCatalogReadRuntime {
     variant_inventory_transaction_port:
         Option<Arc<crate::NativeProductVariantInventoryTransactionPort>>,
     variant_pricing_reference_port: Option<Arc<crate::NativeProductVariantPricingReferencePort>>,
+    structural_reference_port: Option<Arc<crate::NativeProductStructuralReferencePort>>,
     catalog_price_revision_port: Option<Arc<crate::NativeProductCatalogPriceRevisionPort>>,
     schema_read_port: Option<Arc<dyn ProductCatalogSchemaReadPort>>,
     storefront_attribute_filter_read_port:
@@ -127,6 +128,7 @@ impl ProductCatalogReadRuntime {
             variant_inventory_reference_read_port: None,
             variant_inventory_transaction_port: None,
             variant_pricing_reference_port: None,
+            structural_reference_port: None,
             catalog_price_revision_port: None,
             schema_read_port: None,
             storefront_attribute_filter_read_port: None,
@@ -215,6 +217,7 @@ impl ProductCatalogReadRuntime {
             .with_variant_pricing_reference_port(
                 crate::in_process_product_variant_pricing_reference_port(),
             )
+            .with_structural_reference_port(crate::in_process_product_structural_reference_port())
             .with_catalog_price_revision_port(
                 crate::in_process_product_catalog_price_revision_port(),
             )
@@ -270,6 +273,22 @@ impl ProductCatalogReadRuntime {
         &self,
     ) -> Option<Arc<crate::NativeProductVariantInventoryTransactionPort>> {
         self.variant_inventory_transaction_port.clone()
+    }
+
+    /// Native structural proof belongs to the same deployment-selected Product.
+    /// An external read owner has no implicit shared-transaction capability.
+    pub fn with_structural_reference_port(
+        mut self,
+        port: Arc<crate::NativeProductStructuralReferencePort>,
+    ) -> Self {
+        self.structural_reference_port = Some(port);
+        self
+    }
+
+    pub fn structural_reference_port(
+        &self,
+    ) -> Option<Arc<crate::NativeProductStructuralReferencePort>> {
+        self.structural_reference_port.clone()
     }
 
     pub fn with_variant_pricing_reference_port(

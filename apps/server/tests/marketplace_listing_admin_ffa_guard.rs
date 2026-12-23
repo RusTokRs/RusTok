@@ -180,8 +180,8 @@ fn marketplace_listing_admin_ffa_is_module_owned_and_transport_explicit() {
         "MarketplaceListingRuntime",
         "MarketplaceSellerRuntime",
         "shared_read_port",
-        "ProductCatalogReadPort",
-        "server.shared_insert(runtime.clone())",
+        "variant_identity_read_port()",
+        "MarketplaceListingRuntime::new(ports)",
     ] {
         assert!(
             server_runtime.contains(marker),

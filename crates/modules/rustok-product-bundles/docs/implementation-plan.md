@@ -77,3 +77,14 @@ does not prove transport or runtime parity.
 - `cargo test -p rustok-product-bundles-admin --features ssr`: UI package tests.
 - `cargo xtask validate-manifest`: Workspace manifest and central registry consistency.
 - `cargo xtask module validate product_bundles`: Module contract validation.
+
+
+### Product structural reference cutover (2026-12-23)
+
+Plain and receipt-bound writes share the selected Product structural contract
+for new owner/component references, rather than Product runtime SQL helpers.
+The proof is borrowed in the Bundle transaction, and the existing native
+composite FKs continue to reject concurrent deletion or wrong SKU parent.
+Bundle read/delete/remove needs no Product proof when it creates no links.
+Completed receipts replay without the owner. Legacy FK-cascade projection/
+aggregate lifecycle reconciliation remains separate.

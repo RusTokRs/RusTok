@@ -1,17 +1,18 @@
 use std::collections::HashSet;
 
+use crate::NativeProductStructuralReferencePort;
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, build_locale_candidates, locale_tags_match, normalize_locale_tag,
 };
-use rustok_product::services::catalog_references::{product_exists_in_tx, variant_parent_in_tx};
 use sea_orm::prelude::Decimal;
 use sea_orm::{
     AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, IsolationLevel, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement, TransactionTrait,
 };
+use std::sync::Arc;
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -57,12 +58,31 @@ async fn lock_bundle_for_update(
     bundle.ok_or(BundleError::NotFound(bundle_id))
 }
 
+fn product_reference_unavailable() -> BundleError {
+    BundleError::Database(DbErr::Custom(
+        "Selected Product reference authority is unavailable".into(),
+    ))
+}
+
 async fn validate_product_ref_in_tx(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     product_id: Uuid,
 ) -> BundleResult<()> {
-    if !product_exists_in_tx(txn, tenant_id, product_id).await? {
+    let provider = product_reference.ok_or_else(product_reference_unavailable)?;
+    let reference = provider
+        .read_product_in_tx(txn, tenant_id, product_id)
+        .await?;
+    if reference.as_ref().is_some_and(|proof| {
+        proof.tenant_id != tenant_id
+            || proof.product_id != product_id
+            || product_id.is_nil()
+            || tenant_id.is_nil()
+    }) {
+        return Err(product_reference_unavailable());
+    }
+    if reference.is_none() {
         return Err(BundleError::InvalidInput(
             "Bundle item product does not belong to the current tenant".into(),
         ));
@@ -71,19 +91,31 @@ async fn validate_product_ref_in_tx(
 }
 
 async fn validate_variant_ref_in_tx(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     product_id: Uuid,
     variant_id: Uuid,
 ) -> BundleResult<()> {
-    let variant_parent = variant_parent_in_tx(txn, tenant_id, variant_id)
+    let provider = product_reference.ok_or_else(product_reference_unavailable)?;
+    let variant = provider
+        .read_variant_parent_in_tx(txn, tenant_id, variant_id)
         .await?
         .ok_or_else(|| {
             BundleError::InvalidInput(
                 "Bundle item variant does not belong to the current tenant".into(),
             )
         })?;
-    if variant_parent != product_id {
+    if variant.tenant_id != tenant_id
+        || variant.variant_id != variant_id
+        || variant.product_id.is_nil()
+        || product_id.is_nil()
+        || variant_id.is_nil()
+        || tenant_id.is_nil()
+    {
+        return Err(product_reference_unavailable());
+    }
+    if variant.product_id != product_id {
         return Err(BundleError::InvalidInput(
             "Bundle item variant does not belong to the selected product".into(),
         ));
@@ -92,25 +124,28 @@ async fn validate_variant_ref_in_tx(
 }
 
 async fn validate_bundle_product_ref_in_tx(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     bundle_product_id: Option<Uuid>,
 ) -> BundleResult<()> {
     if let Some(product_id) = bundle_product_id {
-        validate_product_ref_in_tx(txn, tenant_id, product_id).await?;
+        validate_product_ref_in_tx(product_reference, txn, tenant_id, product_id).await?;
     }
     Ok(())
 }
 
 async fn validate_bundle_item_refs_in_tx(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     product_id: Uuid,
     variant_id: Option<Uuid>,
 ) -> BundleResult<()> {
-    validate_product_ref_in_tx(txn, tenant_id, product_id).await?;
+    validate_product_ref_in_tx(product_reference, txn, tenant_id, product_id).await?;
     if let Some(variant_id) = variant_id {
-        validate_variant_ref_in_tx(txn, tenant_id, product_id, variant_id).await?;
+        validate_variant_ref_in_tx(product_reference, txn, tenant_id, product_id, variant_id)
+            .await?;
     }
     Ok(())
 }
@@ -423,11 +458,27 @@ async fn ensure_owner_product_is_available_in_tx(
 #[derive(Clone)]
 pub struct BundleService {
     db: DatabaseConnection,
+    product_reference: Option<Arc<NativeProductStructuralReferencePort>>,
 }
 
 impl BundleService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self {
+            db,
+            product_reference: None,
+        }
+    }
+
+    pub fn with_product_reference_port(
+        mut self,
+        port: Option<Arc<NativeProductStructuralReferencePort>>,
+    ) -> Self {
+        self.product_reference = port;
+        self
+    }
+
+    pub(crate) fn product_reference_port(&self) -> Option<&NativeProductStructuralReferencePort> {
+        self.product_reference.as_deref()
     }
 
     pub(crate) fn database(&self) -> &DatabaseConnection {
@@ -516,8 +567,9 @@ impl BundleService {
 /// The receipt-bound owner command and the plain owner port method share this body, so an
 /// idempotent retry can never diverge from the non-idempotent write path. Slug uniqueness is
 /// checked inside the transaction instead of a pre-transaction read.
-#[instrument(skip(txn, input), fields(tenant_id = %tenant_id, slug = %input.slug))]
+#[instrument(skip(product_reference, txn, input), fields(tenant_id = %tenant_id, slug = %input.slug))]
 pub(crate) async fn create_bundle_in_tx(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     input: CreateBundleInput,
@@ -550,12 +602,19 @@ pub(crate) async fn create_bundle_in_tx(
         return Err(BundleError::SlugAlreadyExists(slug));
     }
 
-    validate_bundle_product_ref_in_tx(txn, tenant_id, bundle_product_id).await?;
+    validate_bundle_product_ref_in_tx(product_reference, txn, tenant_id, bundle_product_id).await?;
     ensure_owner_product_is_available_in_tx(txn, tenant_id, bundle_product_id, None).await?;
     let mut positions = HashSet::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
         validate_bundle_item_input(item)?;
-        validate_bundle_item_refs_in_tx(txn, tenant_id, item.product_id, item.variant_id).await?;
+        validate_bundle_item_refs_in_tx(
+            product_reference,
+            txn,
+            tenant_id,
+            item.product_id,
+            item.variant_id,
+        )
+        .await?;
         let default_position = i32::try_from(index)
             .map_err(|_| BundleError::InvalidInput("Bundle contains too many items".to_owned()))?;
         let position = item.position.unwrap_or(default_position);
@@ -639,6 +698,7 @@ pub(crate) async fn create_bundle_in_tx(
 
 /// Adds one item to an existing bundle inside the caller transaction.
 pub(crate) async fn add_bundle_item_in_tx(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     bundle_id: Uuid,
@@ -646,7 +706,14 @@ pub(crate) async fn add_bundle_item_in_tx(
 ) -> BundleResult<BundleItemDto> {
     let _bundle = lock_bundle_for_update(txn, tenant_id, bundle_id).await?;
     validate_bundle_item_input(&item)?;
-    validate_bundle_item_refs_in_tx(txn, tenant_id, item.product_id, item.variant_id).await?;
+    validate_bundle_item_refs_in_tx(
+        product_reference,
+        txn,
+        tenant_id,
+        item.product_id,
+        item.variant_id,
+    )
+    .await?;
 
     let position = match item.position {
         Some(position) => position,
@@ -709,8 +776,9 @@ pub(crate) async fn add_bundle_item_in_tx(
 }
 
 /// Updates one bundle inside the caller transaction.
-#[instrument(skip(txn, input), fields(tenant_id = %tenant_id, id = %id))]
+#[instrument(skip(product_reference, txn, input), fields(tenant_id = %tenant_id, id = %id))]
 pub(crate) async fn update_bundle_in_tx(
+    product_reference: Option<&NativeProductStructuralReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     id: Uuid,
@@ -768,7 +836,8 @@ pub(crate) async fn update_bundle_in_tx(
     }
 
     if let Some(bundle_product_id) = bundle_product_id {
-        validate_bundle_product_ref_in_tx(txn, tenant_id, bundle_product_id).await?;
+        validate_bundle_product_ref_in_tx(product_reference, txn, tenant_id, bundle_product_id)
+            .await?;
         ensure_owner_product_is_available_in_tx(txn, tenant_id, bundle_product_id, Some(id))
             .await?;
         active.bundle_product_id = Set(bundle_product_id);
@@ -1081,7 +1150,8 @@ impl BundlePort for BundleService {
         input: CreateBundleInput,
     ) -> BundleResult<BundleDto> {
         let txn = self.db.begin().await?;
-        let bundle = create_bundle_in_tx(&txn, tenant_id, input).await?;
+        let bundle =
+            create_bundle_in_tx(self.product_reference_port(), &txn, tenant_id, input).await?;
         txn.commit().await?;
         Ok(bundle)
     }
@@ -1093,7 +1163,8 @@ impl BundlePort for BundleService {
         input: UpdateBundleInput,
     ) -> BundleResult<BundleDto> {
         let txn = self.db.begin().await?;
-        let bundle = update_bundle_in_tx(&txn, tenant_id, id, input).await?;
+        let bundle =
+            update_bundle_in_tx(self.product_reference_port(), &txn, tenant_id, id, input).await?;
         txn.commit().await?;
         Ok(bundle)
     }
@@ -1112,7 +1183,14 @@ impl BundlePort for BundleService {
         item: BundleItemInput,
     ) -> BundleResult<BundleItemDto> {
         let txn = self.db.begin().await?;
-        let created_item = add_bundle_item_in_tx(&txn, tenant_id, bundle_id, item).await?;
+        let created_item = add_bundle_item_in_tx(
+            self.product_reference_port(),
+            &txn,
+            tenant_id,
+            bundle_id,
+            item,
+        )
+        .await?;
         txn.commit().await?;
         Ok(created_item)
     }

@@ -626,12 +626,21 @@ pub fn attach_commerce_provider_registries(
                     .is_none_or(|registry| registry.contains("product"));
                 let read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>> =
                     selected.then(|| runtime.read_port());
+                let structural_port: Option<
+                    Arc<rustok_product::NativeProductStructuralReferencePort>,
+                > = selected
+                    .then(|| runtime.structural_reference_port())
+                    .flatten();
                 host.with_shared_value(runtime)
                     .with_shared_value(list)
                     .with_shared_value(read_port)
+                    .with_shared_value(structural_port)
             }
             None => host
-                .with_shared_value(None::<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>),
+                .with_shared_value(None::<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>)
+                .with_shared_value(
+                    None::<Arc<rustok_product::NativeProductStructuralReferencePort>>,
+                ),
         }
     };
 
@@ -843,21 +852,25 @@ pub fn attach_commerce_provider_registries(
                         "MarketplaceListingRuntime",
                     )?
                     .shared_read_port();
-                let product_reader = require_shared::<rustok_product::ProductCatalogReadRuntime>(
-                    server,
-                    "ProductCatalogReadRuntime",
-                    "MarketplaceListingRuntime",
-                )?
-                .read_port();
+                let product_reader = if host
+                    .shared_get::<rustok_core::ModuleRegistry>()
+                    .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+                    .is_some_and(|registry| !registry.contains("product"))
+                {
+                    None
+                } else {
+                    host.shared_get::<rustok_product::ProductCatalogReadRuntime>()
+                        .and_then(|runtime| runtime.variant_identity_read_port())
+                };
                 let ports = Arc::new(rustok_marketplace_listing::MarketplaceListingService::new(
                     server.db_clone(),
                     event_bus,
                     seller_reader,
                     product_reader,
                 ));
-                let runtime = rustok_marketplace_listing::MarketplaceListingRuntime::new(ports);
-                server.shared_insert(runtime.clone());
-                runtime
+                // The synthesized adapter captures selected owner capabilities;
+                // do not cache it as an explicit server-wide owner override.
+                rustok_marketplace_listing::MarketplaceListingRuntime::new(ports)
             }
         };
         host.with_shared_value(runtime)
@@ -1129,6 +1142,17 @@ mod product_catalog_read_port_tests {
             host.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
                 .is_some()
         );
+        let native = host
+            .shared_get::<rustok_product::ProductCatalogReadRuntime>()
+            .unwrap();
+        let structural = host
+            .shared_get::<Option<Arc<rustok_product::NativeProductStructuralReferencePort>>>()
+            .flatten()
+            .unwrap();
+        assert!(Arc::ptr_eq(
+            &structural,
+            &native.structural_reference_port().unwrap()
+        ));
     }
 
     #[cfg(feature = "mod-brand")]
@@ -1298,6 +1322,13 @@ mod product_catalog_read_port_tests {
             .flatten()
             .expect("pure Product read binding must be present");
         assert!(Arc::ptr_eq(&selected, &runtime.read_port()));
+        assert!(
+            attached
+                .shared_get::<Option<Arc<rustok_product::NativeProductStructuralReferencePort>>>()
+                .flatten()
+                .is_none(),
+            "external Product owner must not inherit the native transaction proof"
+        );
         let without_product = attached.with_shared_value(rustok_core::ModuleRegistry::new());
         let deselected = attach_commerce_provider_registries(without_product, &server).unwrap();
         assert!(

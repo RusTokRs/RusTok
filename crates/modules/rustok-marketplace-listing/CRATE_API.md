@@ -79,7 +79,7 @@ a substitute for Product visibility, Pricing or Inventory.
 ## Domain Collaborations
 
 - **`rustok-marketplace-seller`**: Consumes `MarketplaceSellerReadPort` to ensure sellers exist and are active prior to listing creation or activation.
-- **`rustok-product`**: Consumes `ProductCatalogReadPort` to validate product and variant references.
+- **`rustok-product-ports`**: Consumes selected exact SKU identity proof and validates tenant, SKU and nonnil parent before create. Fresh publish/reactivate must match the saved Product/SKU pair. Replay precedes owner IO; missing proof refuses new publication rather than querying local Product. Seller runtime remains separate.
 - **`rustok-marketplace`**: Provides eligibility projections and listing details for multi-seller order workflows.
 - **Events** publishes listing domain events atomically with persistence mutations.
 

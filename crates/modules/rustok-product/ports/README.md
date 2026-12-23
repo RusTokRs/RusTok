@@ -6,7 +6,8 @@ Publishes:
 - `ProductCatalogReadPort`: Storefront, administrative, and checkout catalog projection reads. Native host composition exposes the selected `Option<Arc<dyn ProductCatalogReadPort>>` in `HostRuntimeContext`; absence means unavailable, not permission to construct a local Product owner. Inventory Admin uses only this port package; Product Admin list/facets use the same selected binding.
 - `ProductStorefrontHttpReadPort`: Published catalog list used by Commerce REST.
 - `ProductStorefrontAttributeFilterReadPort`: Storefront attribute terms for Index comparison.
-- `ProductVariantIdentityReadPort`: Tenant-scoped variant identity lookup and enumeration.
+- `ProductVariantIdentityReadPort`: Tenant-scoped variant identity lookup and enumeration. Marketplace Listing uses the exact response validator on create/publish/reactivate.
+- [`ProductStructuralReferencePort`](src/structural_reference.rs): Generic borrowed native transaction proof for Bundle owner/parts/SKU and Relations source/target. Nonlocking proofs preserve composite FK admission; separate source lock retains NO KEY UPDATE compatibility with reciprocal target checks. No ORM or remote transaction claim.
 - `ProductVariantInventoryReferenceReadPort`: Bounded nonlocking backorder policy observation.
 - `ProductVariantInventoryTransactionPort` and `ProductInventoryPort`: Native
   transaction collaboration declarations. The caller selects concrete borrowed

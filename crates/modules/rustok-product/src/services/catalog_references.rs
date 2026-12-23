@@ -349,7 +349,7 @@ pub async fn verify_variant_with_parent_in_conn<C: ConnectionTrait>(
 }
 
 /// Checks a local Product reference without loading the aggregate or its lifecycle details.
-pub async fn product_exists_in_tx(
+async fn product_exists_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     product_id: Uuid,
@@ -366,27 +366,9 @@ pub async fn product_exists_in_tx(
         .is_some())
 }
 
-/// Returns the parent of a Variant in the caller's tenant and transaction.
-pub async fn variant_parent_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    variant_id: Uuid,
-) -> Result<Option<Uuid>, DbErr> {
-    if tenant_id.is_nil() || variant_id.is_nil() {
-        return Ok(None);
-    }
-    product_variant::Entity::find_by_id(variant_id)
-        .filter(product_variant::Column::TenantId.eq(tenant_id))
-        .select_only()
-        .column(product_variant::Column::ProductId)
-        .into_tuple::<Uuid>()
-        .one(txn)
-        .await
-}
-
 /// Serializes co-located extension writes on an existing Product until transaction completion.
 /// The boolean is false when the Product is absent from the tenant.
-pub async fn lock_product_reference_in_tx(
+async fn lock_product_reference_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     product_id: Uuid,
@@ -542,5 +524,74 @@ mod tests {
                 .to_string()
                 .contains("FOR UPDATE")
         );
+    }
+}
+
+pub type NativeProductStructuralReferencePort =
+    dyn rustok_product_ports::ProductStructuralReferencePort<
+            Transaction = DatabaseTransaction,
+            StorageError = DbErr,
+        >;
+
+struct NativeProductStructuralReference;
+
+pub fn in_process_product_structural_reference_port()
+-> std::sync::Arc<NativeProductStructuralReferencePort> {
+    std::sync::Arc::new(NativeProductStructuralReference)
+}
+
+#[async_trait::async_trait]
+impl rustok_product_ports::ProductStructuralReferencePort for NativeProductStructuralReference {
+    type Transaction = DatabaseTransaction;
+    type StorageError = DbErr;
+
+    async fn read_product_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        product_id: Uuid,
+    ) -> Result<Option<rustok_product_ports::ProductStructuralReference>, DbErr> {
+        Ok(product_exists_in_tx(txn, tenant_id, product_id)
+            .await?
+            .then_some(rustok_product_ports::ProductStructuralReference {
+                tenant_id,
+                product_id,
+            }))
+    }
+
+    async fn read_variant_parent_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<Option<rustok_product_ports::ProductVariantParentReference>, DbErr> {
+        Ok(
+            verify_variant_with_parent_in_conn(txn, tenant_id, variant_id)
+                .await?
+                .map(
+                    |product_id| rustok_product_ports::ProductVariantParentReference {
+                        tenant_id,
+                        variant_id,
+                        product_id,
+                    },
+                ),
+        )
+    }
+
+    async fn lock_product_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        product_id: Uuid,
+    ) -> Result<Option<rustok_product_ports::ProductStructuralReference>, DbErr> {
+        if tenant_id.is_nil() || product_id.is_nil() {
+            return Ok(None);
+        }
+        Ok(lock_product_reference_in_tx(txn, tenant_id, product_id)
+            .await?
+            .then_some(rustok_product_ports::ProductStructuralReference {
+                tenant_id,
+                product_id,
+            }))
     }
 }
