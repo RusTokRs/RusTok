@@ -7,6 +7,16 @@ export function threadReplyAnchor(id: string): string {
   return `forum-reply-${id}`;
 }
 
+/** Highlight only the opening post or a reply actually in the loaded thread. */
+export function forumThreadActiveAnchor(
+  replies: readonly Pick<ForumReplyDetail, 'id'>[],
+  postNumber: number,
+): string {
+  if (!Number.isSafeInteger(postNumber) || postNumber <= 1) return THREAD_START;
+  const reply = replies[postNumber - 2];
+  return reply ? threadReplyAnchor(reply.id) : THREAD_START;
+}
+
 /** Outline and parent links refer only to posts the owner has returned. */
 export function forumThreadPostNumbers(replies: readonly Pick<ForumReplyDetail, 'id'>[]) {
   return new Map(replies.map((reply, index) => [reply.id, index + 2]));

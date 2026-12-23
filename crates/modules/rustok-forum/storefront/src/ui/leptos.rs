@@ -1394,6 +1394,18 @@ fn ForumThreadPanel(
     );
     let posts_root = NodeRef::<leptos::html::Aside>::new();
     let current_post = thread_reading_position(posts_root, replies);
+    let active_outline_id = Memo::new(move |_| {
+        let index = current_post
+            .get()
+            .checked_sub(2)
+            .and_then(|index| usize::try_from(index).ok());
+        replies.with(|page| {
+            index
+                .and_then(|index| page.items.get(index))
+                .map(|reply| thread_reply_anchor(&reply.id))
+                .unwrap_or_else(|| "forum-thread-top".to_owned())
+        })
+    });
 
     view! {
         <div class=if full_topic { "grid gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "relative flex gap-3 xl:sticky xl:top-6 xl:self-start" }>
@@ -1723,7 +1735,7 @@ fn ForumThreadPanel(
                 } else {
                     "self-start space-y-3 lg:sticky lg:top-20"
                 }>
-                    {full_topic.then(|| view! { <TableOfContents items title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
+                    {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
                     <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump
                         on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
                         on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />

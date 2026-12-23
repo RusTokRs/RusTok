@@ -12,7 +12,7 @@ import { AcceptedAnswerBadge } from './accepted-answer-badge';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
 import { forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumReplyHref, forumTopicShareHref } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
-import { forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
+import { forumThreadActiveAnchor, forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -787,7 +787,7 @@ function TopicDetailContent({
           {showTimeline && (
             <div className="row-start-1 min-w-0 lg:col-start-2">
               <div className="space-y-3 lg:sticky lg:top-20">
-                <TableOfContents items={outline} sticky={false} title={forum('threadContents')} className="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]" />
+                <TableOfContents items={outline} activeItemId={forumThreadActiveAnchor(visibleReplies, navigation.currentPost)} sticky={false} title={forum('threadContents')} className="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]" />
                 <TimelineScroller
                   currentPost={navigation.currentPost}
                   totalPosts={threadPostTotal(replies.length, repliesTotal, Boolean(repliesCursor))}

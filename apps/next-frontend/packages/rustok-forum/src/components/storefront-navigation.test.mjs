@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
 import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
-import { forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
+import { forumThreadActiveAnchor, forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
 
 test('category links use the owner route and reject non-canonical segments', () => {
   assert.equal(forumCategoryHref('en-US', 'platform-news'), '/en-US/forum/c/platform-news');
@@ -26,6 +26,30 @@ test('category context uses only visible ancestors and direct children', () => {
   assert.deepEqual(forumCategoryContext(tree, 'leaf').ancestors, [root, branch]);
   assert.deepEqual(forumCategoryContext(tree, 'unlisted').children, []);
   assert.deepEqual(forumCategoryContext([{ id: 'self', parentId: 'self' }], 'self').children, []);
+});
+
+test('forum outline highlights the same visible post as the reading timeline', () => {
+  const loaded = [{ id: 'a' }, { id: 'b' }];
+  assert.equal(forumThreadActiveAnchor(loaded, 1), 'forum-thread-top');
+  assert.equal(forumThreadActiveAnchor(loaded, 2), threadReplyAnchor('a'));
+  assert.equal(forumThreadActiveAnchor(loaded, 3), threadReplyAnchor('b'));
+  assert.equal(forumThreadActiveAnchor(loaded, 4), 'forum-thread-top');
+  assert.equal(forumThreadActiveAnchor(loaded, 2.5), 'forum-thread-top');
+  assert.equal(forumThreadActiveAnchor([], 2), 'forum-thread-top');
+  assert.equal(forumThreadActiveAnchor([...loaded, { id: 'c' }], 3), threadReplyAnchor('b'));
+
+  const next = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const nextToc = readFileSync(new URL('../../../../src/shared/ui/table-of-contents.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const leptosToc = readFileSync(new URL('../../../../../../crates/ui/rustok-ui/leptos/src/toc.rs', import.meta.url), 'utf8');
+  assert.match(next, /activeItemId=\{forumThreadActiveAnchor\(visibleReplies, navigation.currentPost\)\}/);
+  assert.match(nextToc, /const activeId = activeItemId \?\? observedId/);
+  assert.match(nextToc, /if \(activeItemId !== undefined \|\| headings.length/);
+  assert.match(leptos, /active_item_id=Signal::from\(active_outline_id\)/);
+  assert.match(leptos, /let active_outline_id = Memo::new/);
+  assert.match(leptosToc, /active_item_id: Option<Signal<String>>/);
+  assert.match(leptosToc, /toc_item_classes\(level, is_active.get\(\)\)/);
+  assert.match(leptosToc, /aria-current=move \|\| is_active.get\(\).then_some\("location"\)/);
 });
 
 test('outline adds only loaded replies and keeps post links stable as pages append', () => {
