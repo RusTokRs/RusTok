@@ -2826,16 +2826,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     "Review whether one ownership layer can express the same contract. Preserve unsizing, address stability, recursive representation, and independently shared lifetimes.",
                 );
             }
-            if outer == Some("Mutex") && atomic_primitive(inner) {
-                self.add(
-                    item.span().start().line,
-                    RUST_LOCK_FOR_ATOMIC,
-                    "Mutex Protecting an Atomic-Capable Scalar",
-                    Severity::Medium,
-                    "A Mutex directly wraps a boolean or integer with a standard atomic counterpart on supported targets. A scalar payload alone does not prove that the critical section can be replaced by atomic operations.",
-                    "Consider an atomic only after proving the entire synchronization invariant, target atomic support, memory ordering, and compound update semantics. Keep the mutex for multi-step or coordinated protocols.",
-                );
-            }
             let inner_name = simple_type_name(inner);
             let redundant = (name == "Box"
                 && matches!(inner_name.as_deref(), Some("Vec" | "String")))
@@ -4755,7 +4745,6 @@ fn known_path(path: &Path, constructor: bool) -> Option<&'static str> {
         "Box" | "std::boxed::Box" | "alloc::boxed::Box" => Some("Box"),
         "Vec" | "std::vec::Vec" | "alloc::vec::Vec" => Some("Vec"),
         "String" | "std::string::String" | "alloc::string::String" => Some("String"),
-        "Mutex" | "std::sync::Mutex" | "tokio::sync::Mutex" | "parking_lot::Mutex" => Some("Mutex"),
         _ => None,
     }
 }
@@ -4870,14 +4859,6 @@ impl<'ast> Visit<'ast> for ReadUses<'_> {
     fn visit_expr_async(&mut self, _: &'ast syn::ExprAsync) {
         self.other = true;
     }
-}
-
-fn atomic_primitive(ty: &Type) -> bool {
-    matches!(ty, Type::Path(path) if path.qself.is_none()
-        && path.path.segments.len() == 1
-        && matches!(path.path.segments[0].ident.to_string().as_str(),
-            "bool" | "u8" | "u16" | "u32" | "u64" | "usize" |
-            "i8" | "i16" | "i32" | "i64" | "isize"))
 }
 
 fn primitive_width(name: &str) -> Option<u64> {

@@ -1240,6 +1240,62 @@ changes; 19 newly changed owner Rust files yielded four byte-identical
 findings without AST failures. Product and owner code untouched;
 full CI not manually dispatched. Broader D09 acceptance remains open.
 
+### Scalar mutex compiler ownership — 2026-12-24
+
+Start from integrated PR #4927, main `15de809e` (merge parents
+`11898715` and `ad73f928`). The previous Doctor delta produced a
+visible P-RUST-LOCK-FOR-ATOMIC advisory on its new admission counter.
+Inspection reproduces three current production type-only advisories:
+Doctor `src/cli.rs:596` and Core `events/bus.rs:21,29`. The former
+coordinates reservation with Condvar::wait_while and notification;
+the Core lock couples receiver ownership/subscription and the
+publication check with the send operation. Simply replacing these
+fields with atomic scalars would not preserve their invariants.
+No owner code change. A tracked-source search of conventional
+scalar Mutex declarations/constructors outside Product found
+test-oriented examples and these coordinated production fields;
+no confirmed actionable independent scalar-lock defect was
+established by the type-only check. Do not repeat this search
+without new evidence.
+
+Pinned Rust/Clippy 1.100.1 on the type-correct
+`tests/fixtures/clippy_scalar_mutex.rs` replay: the default scoped
+Cargo capture contains no relevant diagnostics; explicit
+`-W clippy::mutex_atomic -W clippy::mutex_integer` produces three
+typed observations at local constructions (bool/usize/u32,
+lines 55–57). Coordinated Condvar and check-and-send fields and a
+custom Mutex control produce none. Clippy intentionally does not
+cover all field/parameter or async/custom lock shapes; their
+synchronization remains owner review. The old native type matcher
+also warns about the three independent typed locals, duplicating
+the opt-in compiler observation; it cannot establish real
+synchronization semantics for the other types.
+
+Retire this native source-only matcher rather than build a second
+partial Mutex lint or suppress the valid locks with allow attributes.
+The existing ID remains compiler-owned with the two explicit Clippy
+codes, P2 heuristic only. Ordinary native scans no longer warn from
+Mutex type declarations; explicit rule selection requires a Cargo
+capture. A real Cargo JSON import returns exactly the three opt-in
+findings with original lint codes and columns, zero from the default
+capture, and strict exit 0. Compiler diagnostics are still review
+evidence, not an automatic invitation to replace a lock.
+
+Current catalog 832/218 native (148 ordinary; 70 contract review)/
+12 compiler imports/602 owner review; no IDs added or deleted.
+Nine bounded current-source replay selections (1,174 files) report
+280 before / 277 after, all other observations and metadata equal
+after removing only these three coordinated-lock advisories;
+the seven previously measured owner selections preserve all 274
+findings on 1,172 files, zero AST parse failures. The strict six-Rust
+file delta is byte-identical at worker counts 1/4, exit 0, no new
+findings or parse failures, one matching baseline omitted. Five focused CLI tests and two hygiene tests (including the established
+JSON snapshot) passed; strict Clippy, fmt, remediation and architecture
+passed. The compiler overlap register and fixture snapshots record the
+retirement. Main refreshed to `fead1b08`; no relevant Doctor, dependencies,
+toolchain, xtask, workflow or replayed owner inputs changed.
+No Product scan, owner edits or manually dispatched full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -5078,7 +5134,7 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-RUST-LINEAR-MEMBERSHIP-FILTER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-LINKEDLIST-LOCALITY` | `R::visit_expr_call`, `R::visit_type_path` | `examples::ast_rust_engineering_reports_redundant_collection_indirection_and_linked_lists` |
 | `P-RUST-LITERAL-OVERFLOW-POLICY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-LOCK-FOR-ATOMIC` | `R::visit_type_path` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation`; JSON 2 |
+| `P-RUST-LOCK-FOR-ATOMIC` | Cargo diagnostic adapter: clippy::mutex_atomic, clippy::mutex_integer | `cli::scalar_mutex_diagnostics_are_imported_without_type_only_warning`; typed fixture and real synchronization controls |
 | `P-RUST-NAN-COMPARISON` | `R::visit_expr_binary` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-OVERALIGNMENT` | `R::check_alignment` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-OVERGENERALIZED-GENERICS` | `R::visit_generics` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |

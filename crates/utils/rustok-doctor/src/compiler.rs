@@ -327,6 +327,14 @@ fn lint(code: &str, message: &Diagnostic) -> Option<Lint> {
             message: "Clippy identified a format! allocation appended to an existing String. The temporary value is copied into the destination.",
             fix: "Review direct formatting with std::fmt::Write or appending fragments. Preserve exact output and formatting error handling; keep the temporary when its owned value is independently required.",
         },
+        "clippy::mutex_atomic" | "clippy::mutex_integer" => Lint {
+            rule: RUST_LOCK_FOR_ATOMIC,
+            name: "Mutex Protecting an Atomic-Capable Scalar",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            message: "Clippy identified a scalar mutex construction that may be expressible with an atomic. A typed scalar payload does not prove independent operations or an unchanged synchronization contract.",
+            fix: "Consider an atomic only after proving the entire synchronization invariant, target atomic support, memory ordering, and compound update semantics. Keep the mutex for waiting or coordinated protocols.",
+        },
         "clippy::or_fun_call" => Lint {
             rule: RUST_EAGER_FALLBACK_ALLOCATION,
             name: "Eager work in a fallback",

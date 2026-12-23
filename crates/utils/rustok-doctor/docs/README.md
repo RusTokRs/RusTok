@@ -430,6 +430,13 @@ For temporary formatting before appending to a String, enable
 duplicates either push_str(&format!(...)) or String += &format!(...).
 Review the actual formatting semantics before replacing either form.
 
+For scalar mutex review, enable `-W clippy::mutex_atomic -W clippy::mutex_integer`
+in the scoped capture. Doctor imports `P-RUST-LOCK-FOR-ATOMIC` as a
+heuristic advisory. Type-only source matching is retired: do not
+replace a mutex that coordinates waiting, check-and-act operations,
+or multiple state transitions. Async/custom lock types and other
+shapes outside the lint's coverage remain owner-review decisions.
+
 For error-discard review, enable `-W clippy::map_err_ignore` in the
 scoped capture. Doctor reports it as `P-RUST-ERROR-CAUSE-DISCARDED`.
 Review deliberate redaction in context; discarding the internal error

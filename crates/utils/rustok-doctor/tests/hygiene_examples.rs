@@ -3741,10 +3741,7 @@ struct TestConditional(Arc<Box<u8>>);
             "P-RUST-UNNECESSARY-NESTED-INDIRECTION",
             &["type Nested", "struct Mixed"][..],
         ),
-        (
-            "P-RUST-LOCK-FOR-ATOMIC",
-            &["type Scalar", "type Counter"][..],
-        ),
+        ("P-RUST-LOCK-FOR-ATOMIC", &[][..]),
         ("P-RUST-OVERALIGNMENT", &["#[repr(align(64))]"][..]),
     ] {
         let expected_lines: Vec<_> = source

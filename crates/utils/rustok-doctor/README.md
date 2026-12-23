@@ -235,7 +235,9 @@ Pass `--cargo-diagnostics FILE` to include selected rustc and Clippy findings
 from a Cargo JSON capture of the working tree. Selecting any compiler rule
 with `--rule` requires that file. Doctor reads the capture without running
 a build. Temporary format! appends are compiler-owned via the opt-in
-`clippy::format_push_string` diagnostic. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
+`clippy::format_push_string` diagnostic. Scalar mutex review imports opt-in
+`clippy::mutex_atomic` and `clippy::mutex_integer`; type-only declarations
+are not a synchronization defect. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
 
 `hotspots` ranks Rust files by line count and labels test files. Generated
 and vendored files are counted separately in the exclusions. Use `--json`
