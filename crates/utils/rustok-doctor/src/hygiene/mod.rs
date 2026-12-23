@@ -1207,6 +1207,10 @@ fn scan_crate_source_observed(
             &lines,
             scan.test_file,
             !scan.test_file && !scan.build_file,
+            !scan.test_file
+                && scan.build_file
+                && name == "build.rs"
+                && !parts.iter().any(|part| part == "examples"),
             !scan.migration,
         );
         let map = map_ast_evidence

@@ -5541,6 +5541,107 @@ use std::{fs::{self as disk, File}, path::Path};"
 }
 
 #[test]
+fn file_read_defaults_preserve_error_review_for_explicit_std_imports() {
+    let source = r#"use std::{fs::{self as disk, File}, path::Path};
+use std::fs;
+fn build(path: &Path) -> Result<(), Error> {
+    if missing_destination {
+        let bytes = disk::read(path).unwrap_or_default(); // report
+        write(bytes)?;
+    }
+    let text = fs::read_to_string(path).unwrap_or_default(); // report
+    let qualified = std::fs::read(path).unwrap_or_default(); // report
+    let good = std::fs::read(path)?;
+    let checked = disk::read(path).unwrap_or_else(|error| panic!("{error}"));
+    let retained = disk::read(path);
+    let custom = custom::fs::read(path).unwrap_or_default();
+    let deferred = || disk::read(path).unwrap_or_default();
+    let later = async { disk::read(path).unwrap_or_default() };
+    Ok(())
+}
+impl Owner {
+    async fn load(&self, path: &Path) {
+        let bytes = disk::read(path).unwrap_or_default(); // report
+        let data = tokio::fs::read(path).await.unwrap_or_default();
+    }
+    fn locally_shadowed(&self, path: &Path) {
+        use custom::fs as disk;
+        let bytes = disk::read(path).unwrap_or_default();
+    }
+}
+fn generic_shadow<disk>() { let value = disk::read(path).unwrap_or_default(); }
+fn generic_std<std>() { let value = std::fs::read(path).unwrap_or_default(); }
+#[cfg(test)]
+fn fixture() { let bytes = disk::read(path).unwrap_or_default(); }
+"#;
+    let scan = |source: &str| {
+        syn::parse_file(source).expect("valid Rust syntax");
+        rustok_doctor::scan_source(Path::new("src/build.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-IO-ERROR-DISCARDED")
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                finding.line
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(scan(source), expected);
+    for (path, expected_count) in [
+        ("src/lib.rs", 4),
+        ("build.rs", 4),
+        ("examples/build.rs", 0),
+        ("tests/build.rs", 0),
+    ] {
+        assert_eq!(
+            rustok_doctor::scan_source(Path::new(path), source)
+                .iter()
+                .filter(|finding| finding.pattern_id == "P-RUST-IO-ERROR-DISCARDED")
+                .count(),
+            expected_count,
+            "{path}"
+        );
+    }
+    assert!(
+        !rustok_doctor::scan_source(
+            Path::new("build.rs"),
+            "fn main() { let data = loader().unwrap(); }"
+        )
+        .iter()
+        .any(|finding| finding.pattern_id == "P-ZERO-PANIC-PROD")
+    );
+    let repeated_sort = "fn main() { data.sort(); data.sort(); }";
+    assert!(
+        rustok_doctor::scan_source(Path::new("src/lib.rs"), repeated_sort)
+            .iter()
+            .any(|finding| finding.pattern_id == "P-RUST-REPEATED-SORT")
+    );
+    assert!(
+        !rustok_doctor::scan_source(Path::new("build.rs"), repeated_sort)
+            .iter()
+            .any(|finding| finding.pattern_id == "P-RUST-REPEATED-SORT")
+    );
+    assert!(scan(&format!("use custom as std;\n{source}")).is_empty());
+    assert!(scan(&format!("use custom::*;\n{source}")).is_empty());
+    assert_eq!(
+        scan("fn build() { let bytes = std::fs::read(path).unwrap_or_default(); }"),
+        [1]
+    );
+    assert!(
+        scan("use tokio::fs; fn build() { let bytes = fs::read(path).unwrap_or_default(); }")
+            .is_empty()
+    );
+    assert!(
+        scan("mod std {} fn build() { let bytes = std::fs::read(path).unwrap_or_default(); }")
+            .is_empty()
+    );
+}
+
+#[test]
 fn local_blocking_helpers_are_reviewed_at_async_and_drop_call_sites() {
     // Build worker materializer and job directory cleanup.
     let source = r#"use std::{fs, path::Path};

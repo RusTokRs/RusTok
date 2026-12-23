@@ -5033,7 +5033,7 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 
 ### P-RUST-IO-ERROR-DISCARDED — Preserve filesystem error classification
 
-- **Category:** Error semantics. **Failure:** converting an I/O Result directly with ok() erases permission, corruption, missing-file and other error distinctions.
+- **Category:** Error semantics. **Failure:** converting an I/O Result directly with ok() erases permission, corruption, missing-file and other error distinctions. Defaulting a standard filesystem read/read_to_string to empty data can also turn a failed input into a persisted empty artifact.
 - **Canonical review:** distinguish expected absence from other errors, or document the intentional best-effort boundary. Propagate required failures.
 
 ### P-RUST-EAGER-FALLBACK-ALLOCATION — Avoid eagerly allocating an unused fallback
@@ -5984,7 +5984,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-DROP-BLOCKING: detects qualified blocking calls in conventional Drop implementations; also reviews a direct unqualified call to a qualifying private synchronous root-file filesystem helper. No receiver type, blocking duration or transitive helper-call graph is resolved.
 - P-RUST-DROP-PANIC: detects explicit standard-spelling panic, assertion, unreachable, todo, unimplemented and qualified panic_any sites in Drop bodies; skips deferred closures, async blocks and nested items. Unwrap/expect are separately reviewed by P-ZERO-PANIC-PROD.
 - P-RUST-BLOCKING-TASK-CANCELLATION: detects direct qualified spawn_blocking handles immediately aborted or passed by value to qualified Tokio timeout/timeout_at. It does not prove task execution began or that cancellation ownership was lost.
-- P-RUST-IO-ERROR-DISCARDED: detects direct ok() conversion on qualified standard filesystem calls. It does not prove an error is required to propagate at that boundary.
+- P-RUST-IO-ERROR-DISCARDED: detects direct ok() conversion on qualified standard filesystem calls and immediate unwrap_or_default on standard fs::read/read_to_string, including unshadowed explicit root std::fs module imports in direct function/method bodies. The latter is also checked in actual build.rs files (not examples or tests); other production AST rules remain excluded from build scripts. Deferred bodies, custom modules, local items, glob/conditional and generic shadowing, and async I/O defaulting remain unassessed. It does not prove every error is required to propagate at that boundary.
 
 - P-RUST-CLONE-BEFORE-FILTER: detects direct iter().cloned().filter(...) chains. Does not flag copied() or infer Clone cost.
 - P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.

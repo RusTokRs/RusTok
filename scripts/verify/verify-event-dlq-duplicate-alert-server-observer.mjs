@@ -16,6 +16,8 @@ const serverSourcePath =
   "apps/server/src/services/event_dlq_duplicate_alert_observer.rs";
 const eventsSourcePath =
   "crates/modules/rustok-events-module/src/event_dlq_duplicate_alert_observer.rs";
+const connectorSourcePath = "crates/modules/rustok-iggy-connector/src/lib.rs";
+const connectorSessionPath = "crates/modules/rustok-iggy-connector/src/session.rs";
 const bootstrapPath = "apps/server/src/services/server_bootstrap.rs";
 const servicesPath = "apps/server/src/services/mod.rs";
 const libPath = "crates/modules/rustok-iggy/src/lib.rs";
@@ -38,6 +40,8 @@ const movingSource = readFileSync(resolve(repoRoot, movingSourcePath), "utf8");
 const hostSource = readFileSync(resolve(repoRoot, serverSourcePath), "utf8");
 const eventsSource = readFileSync(resolve(repoRoot, eventsSourcePath), "utf8");
 const serverSource = hostSource + "\n" + eventsSource;
+const connectorSource = readFileSync(resolve(repoRoot, connectorSourcePath), "utf8");
+const connectorSession = readFileSync(resolve(repoRoot, connectorSessionPath), "utf8");
 const bootstrap = readFileSync(resolve(repoRoot, bootstrapPath), "utf8");
 const services = readFileSync(resolve(repoRoot, servicesPath), "utf8");
 const lib = readFileSync(resolve(repoRoot, libPath), "utf8");
@@ -82,6 +86,8 @@ if (
   contract.moving_scan_contract !== movingContractPath ||
   contract.server_source !== serverSourcePath ||
   contract.events_source !== eventsSourcePath ||
+  contract.connector_source !== connectorSourcePath ||
+  contract.connector_session_source !== connectorSessionPath ||
   contract.bootstrap_source !== bootstrapPath ||
   contract.service_registry_source !== servicesPath ||
   contract.verifier !== verifierPath ||
@@ -235,8 +241,11 @@ if (
   fail("observer policy boundary drift");
 }
 
-const expectedIggyTests = [
+const expectedConnectorTests = [
   "bundled_mode_requires_matching_loopback_address",
+  "bundled_read_only_session_rejects_mismatched_address_before_connection",
+];
+const expectedIggyTests = [
   "all_configured_partitions_are_included_in_request",
   "global_fair_and_moving_scan_modes_remain_explicit",
   "moving_window_requires_complete_cycle_capacity",
@@ -265,6 +274,11 @@ const expectedServerTests = [
   "inactive_profiles_never_resolve_the_broker",
   "stopped_observer_clears_the_last_available_snapshot",
 ];
+if (!same(contract.required_connector_tests, expectedConnectorTests)) {
+  fail("connector observer admission test allowlist drift");
+}
+requireText("connector bundled address test", connectorSource, `fn ${expectedConnectorTests[0]}()`);
+requireText("read-only connector session test", connectorSession, `fn ${expectedConnectorTests[1]}()`);
 if (!same(contract.required_iggy_tests, expectedIggyTests)) {
   fail("Iggy observer source test allowlist drift");
 }
@@ -278,7 +292,7 @@ for (const testName of expectedServerTests) {
   requireText("server observer tests", serverSource, `fn ${testName}()`);
 }
 if (countText(iggySource, "#[test]") !== expectedIggyTests.length) {
-  fail("Iggy observer source must contain exactly six focused tests");
+  fail("Iggy observer source must contain the five declared scan tests");
 }
 if (countText(serverSource, "#[test]") + countText(serverSource, "#[tokio::test]") !== expectedServerTests.length) {
   fail("host and Events observer sources must contain the declared focused tests");
@@ -300,16 +314,32 @@ for (const marker of [
   "IggyDlqDuplicateMovingWindowState::new(",
   "pub const fn preserves_process_local_state_after_scan_error",
   "pub async fn summarize(",
-  "IggyDlqDuplicateMovingWindowScanner::new(client, stream_name)?",
+  "IggyDlqDuplicateMovingWindowScanner::new(session, stream_name)?",
   "scanner.scan_cycle(state).await?",
   "Ok(*snapshot.rolling().summary())",
-  "config.mode == IggyMode::Bundled",
-  "is_bundled_loopback_address(",
+  "BrokerSession::connect(&config.into())",
   "config.topology.domain_partitions > 128",
   '"iggy.dlq_duplicate.alert_observer_configuration_invalid"',
   '"iggy.dlq_duplicate.alert_observer_connection_unavailable"',
 ]) {
   requireText("Iggy DLQ duplicate alert observer", iggySource, marker);
+}
+
+const sessionConnect = connectorSession.split("pub async fn connect(config: &ConnectorConfig)")[1]?.split("pub fn topic_reader(")[0] ?? "";
+const validateBundled = sessionConnect.indexOf("BundledConnector::bundled_address(config)?");
+const connectExternal = sessionConnect.indexOf("ExternalConnector::create_and_connect(&config.external).await?");
+if (!sessionConnect.includes("config.mode == ConnectorMode::Bundled") || validateBundled < 0 || connectExternal <= validateBundled) {
+  fail("read-only session must validate bundled loopback/port before connecting");
+}
+const bundledAddress = connectorSource.split("fn bundled_address(config: &ConnectorConfig)")[1]?.split("fn start_process(")[0] ?? "";
+for (const marker of [
+  'config.external.protocol != "tcp"',
+  "config.external.tls_enabled",
+  "config.external.addresses.len() != 1",
+  'matches!(host, "127.0.0.1" | "localhost" | "::1")',
+  "port != config.bundled.tcp_port",
+]) {
+  requireText("connector owns bundled address validation", bundledAddress, marker);
 }
 
 for (const marker of [
@@ -351,10 +381,12 @@ for (const marker of [
   requireText("mode-aware Events observer", eventsSource, marker);
 }
 
+requireText("Events obtains existing observer config from admitted runtime", eventsSource, "iggy.observer_config().clone()");
+requireText("Events consumes the configured observer factory", eventsSource, "config: impl FnOnce() -> Option<IggyConfig>");
 const admissionSource = eventsSource.slice(eventsSource.indexOf("fn start_enabled("), eventsSource.indexOf("fn inactive("));
 const nonApplicableIndex = admissionSource.indexOf("EventDlqDuplicateAlertObserverMode::NotApplicableOutbox");
 const disabledIndex = admissionSource.indexOf("EventDlqDuplicateAlertObserverMode::Disabled");
-const sharedTransportIndex = admissionSource.indexOf("transport()");
+const sharedTransportIndex = admissionSource.indexOf("let Some(iggy_config) = config()");
 if (
   nonApplicableIndex < 0 ||
   disabledIndex < 0 ||
@@ -362,7 +394,7 @@ if (
   nonApplicableIndex > sharedTransportIndex ||
   disabledIndex > sharedTransportIndex
 ) {
-  fail("non-Iggy delivery profiles must exit before shared Iggy transport access");
+  fail("non-applicable delivery profiles must exit before resolving the shared observer configuration");
 }
 
 for (const marker of [
@@ -373,6 +405,8 @@ for (const marker of [
   ".store_consumer_offset(",
   ".acknowledge(",
   ".send_messages(",
+  ".publish_to_partition(",
+  ".publish_contract(",
   ".delete_stream(",
   ".delete_topic(",
   ".purge_topic(",
@@ -382,7 +416,7 @@ for (const marker of [
   ".notify(",
   ".page(",
 ]) {
-  forbidText("observer sources", `${iggySource}\n${serverSource}`, marker);
+  forbidText("observer and scanner sources", `${iggySource}\n${serverSource}\n${scannerSource}\n${movingSource}`, marker);
 }
 
 for (const marker of [

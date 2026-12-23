@@ -741,6 +741,59 @@ one matching baseline finding omitted, exit 0, byte-identical JSON at worker
 settings 1/4.
 No owner edits, Product scans, new native rules or manual full CI.
 
+### Build input read failure concealed by empty data — 2026-12-23
+
+Continued PR #4925 at `d03a7d73576735a15f18bffd09fb2f038b5a17a7`;
+refreshed main `f095c7a6` → `a72648e438bc2732633e06a78853fcef936f7a27`.
+Doctor, workflow, lock/toolchain and selected witness inputs are unchanged.
+A concrete witness is `crates/modules/rustok-pages/build.rs:22`:
+`fs::read(&src).unwrap_or_default()` writes the resulting bytes to
+the inline-edit bootstrap file. The ordinary source detector did not
+visit build.rs production AST and also did not recognize the read-error
+default. This is not a style finding.
+
+Compile and run the actual unchanged build.rs with Rust 1.100.1, the
+inline-edit-assets feature environment and an isolated checkout-shaped
+temporary directory. The tracked bootstrap is 706 bytes under
+`apps/storefront/public/assets`; the script's manifest-relative
+`../..` points to `crates`, so its computed source is absent and the
+build exits 0 while creating a zero-byte bootstrap under crates/target.
+Adding the source at the computed path and rerunning still exits 0
+and leaves the zero-byte artifact (the existence guard skips the read).
+A reduced control replacing only unwrap_or_default with ? exits 1
+with NotFound and creates no bootstrap. The actual owner script was
+not modified; the owner must review the path and asset contract,
+including its separate stub outputs. This demonstrates the concealed
+failure and persisted empty output, not a production deployment failure.
+Pinned Clippy all/pedantic/nursery found no warning in the actual script.
+
+Extend the existing `P-RUST-IO-ERROR-DISCARDED` without introducing
+a rule ID. Review immediate standard fs::read/read_to_string defaults
+with the same bounded 4,096-visit explicit module-import/root scope
+scan as imported blocking filesystem calls; exclude deferred bodies,
+local items, root glob/std and generic shadows, conditional syntax,
+custom/Tokio imports, and test/example paths. Add only this read-error
+review to actual build.rs files; do not enable unrelated production
+AST checks there. Existing qualified ok() observations remain unchanged.
+
+Selected non-Product replay of I/O discard, async blocking and Drop
+blocking across 14 files: 17 → 18 observations, one new Pages build
+warning; zero removals or parse failures. Thirteen other files have
+no additions, including Blog/Forum/Pages admin build scripts that
+fail explicitly on input errors, the Sandbox worker and Modules CLI
+existing findings, PageBuilder intentional metadata checks, the
+installer and Content Portability, three xtask canonicalization
+helpers, UI i18n and an artifact-agent test. Those different error
+policies are not proven by the new matcher; do not repeat this screen
+without new evidence. The old fixture reported zero of four expected
+observations. New tests include ordinary and build-script parity,
+example/test exclusions, local/qualified shadowing and unrelated
+production-rule exclusions. Six focused regressions, strict Doctor Clippy
+and fmt passed. Staged remediation and architecture guard passed; strict
+delta: five Rust files, four existing findings omitted, zero new findings
+or parse failures, exit 0 and byte-identical JSON at worker settings 1/4.
+No new IDs, owner edits, Product scans or manual CI.
+
 ### Plan status and release boundary
 
 | Phase | Current status |
@@ -3702,7 +3755,7 @@ Direct syntax or narrow safety contract; compiler/type/owner evidence needed for
 | `P-RUST-FORGOTTEN-FRESH-OWNER` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-FULL-STREAM-BUFFER` | `R::report_full_stream_buffer` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-HTTP-FULL-BODY-BUFFER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; +1 named references |
-| `P-RUST-IO-ERROR-DISCARDED` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_io_failure`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-IO-ERROR-DISCARDED` | `R::visit_expr_method_call`, bounded direct read-default review (including build.rs) | `examples::ast_rust_engineering_reviews_drop_cancellation_and_io_failure`; `examples::file_read_defaults_preserve_error_review_for_explicit_std_imports`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-LIFETIME-ESCAPE-HACK` | `R::visit_expr_call` | `examples::ast_rust_engineering_reports_box_leak_but_not_other_box_ownership_transfers` |
 | `P-RUST-MAYBEUNINIT-PROOF` | `R::report_immediate_assume_init`, `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization` |
 | `P-RUST-PIN-UNSAFE-PROJECTION` | `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_does_not_treat_slice_get_unchecked_mut_as_pin_projection` |

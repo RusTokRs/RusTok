@@ -46,6 +46,7 @@ pub(super) fn scan_observed(
     lines: &[crate::source::SourceLine<'_>],
     test_file: bool,
     scan_production: bool,
+    scan_build_io: bool,
     query_rules: bool,
 ) -> (
     Vec<AstFinding>,
@@ -58,6 +59,10 @@ pub(super) fn scan_observed(
         visitor.visit_file(file);
         findings.extend(visitor.findings);
         let (patterns, occurrences) = rust_patterns::scan_observed(file, lines, query_rules);
+        findings.extend(patterns);
+        observations = occurrences;
+    } else if scan_build_io {
+        let (patterns, occurrences) = rust_patterns::scan_build_io(file, lines);
         findings.extend(patterns);
         observations = occurrences;
     }

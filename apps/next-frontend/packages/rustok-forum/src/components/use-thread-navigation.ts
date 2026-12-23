@@ -52,6 +52,7 @@ export function useThreadNavigation({
       forumThreadPostSelector(),
     );
     let frame: number | null = null;
+    let disposed = false;
     const measure = () => {
       frame = null;
       const index = findThreadPostIndex(
@@ -69,17 +70,20 @@ export function useThreadNavigation({
       }
     };
     const schedule = () => {
-      if (frame === null) frame = window.requestAnimationFrame(measure);
+      if (!disposed && frame === null) frame = window.requestAnimationFrame(measure);
     };
     window.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
-    const resize = new ResizeObserver(schedule);
-    resize.observe(root);
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    resize?.observe(root);
+    // A mobile outline can move the whole reading column without resizing its posts.
+    if (root.parentElement) resize?.observe(root.parentElement);
     schedule();
     return () => {
+      disposed = true;
       window.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
-      resize.disconnect();
+      resize?.disconnect();
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
   }, [scopeKey, replies]);

@@ -8,8 +8,8 @@ use crate::core::thread_post_number;
 use crate::i18n::{count_message, t};
 use crate::model::ForumReplyPage;
 
-/// Track this mounted thread only. A page append or viewport change schedules
-/// one measurement on the next frame, after the visible reply DOM is committed.
+/// Track this mounted thread only. Page appends, resized posts and layout changes
+/// schedule one measurement on the next frame, after the DOM is committed.
 pub(crate) fn thread_reading_position(
     posts_root: NodeRef<leptos::html::Aside>,
     replies: RwSignal<ForumReplyPage>,
@@ -20,7 +20,20 @@ pub(crate) fn thread_reading_position(
         use crate::core::thread_post_at_offset;
         use leptos::ev;
         use leptos::leptos_dom::helpers::{request_animation_frame, window_event_listener};
+        use leptos::wasm_bindgen::{JsCast, closure::Closure};
 
+        // Keep the callback alive exactly as long as its observer. The local
+        // arena slot also drops this guard when the component is disposed.
+        struct LayoutObservation {
+            observer: web_sys::ResizeObserver,
+            _callback: Closure<dyn FnMut()>,
+        }
+        impl Drop for LayoutObservation {
+            fn drop(&mut self) {
+                self.observer.disconnect();
+            }
+        }
+        let observation = StoredValue::new_local(None::<LayoutObservation>);
         let pending = RwSignal::new(false);
         let schedule = move || {
             if pending.try_get_untracked() != Some(false) {
@@ -73,9 +86,29 @@ pub(crate) fn thread_reading_position(
         on_cleanup(move || {
             scroll.remove();
             resize.remove();
+            let _ = observation.try_set_value(None);
         });
         Effect::new(move |_| {
-            let _ = posts_root.get();
+            let root = posts_root.get();
+            let layout = root.and_then(|root| {
+                let callback = Closure::<dyn FnMut()>::new(move || schedule());
+                let observer =
+                    web_sys::ResizeObserver::new(callback.as_ref().unchecked_ref()).ok()?;
+                let element = root.unchecked_ref::<web_sys::Element>();
+                observer.observe(element);
+                // The mobile contents disclosure is a sibling of the reading column.
+                if let Some(parent) = element.parent_element() {
+                    observer.observe(&parent);
+                }
+                Some(LayoutObservation {
+                    observer,
+                    _callback: callback,
+                })
+            });
+            observation.set_value(layout);
+            schedule();
+        });
+        Effect::new(move |_| {
             let _ = replies.with(|page| page.items.len());
             schedule();
         });

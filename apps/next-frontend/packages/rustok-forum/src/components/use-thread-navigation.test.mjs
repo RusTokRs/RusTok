@@ -25,7 +25,8 @@ function harness(initial) {
   const frames = new Map(),
     listeners = new Map(),
     scrolled = [],
-    focused = [];
+    focused = [],
+    resizeObservers = new Set();
   let stateIndex = 0,
     refIndex = 0,
     effectIndex = 0,
@@ -50,7 +51,9 @@ function harness(initial) {
     },
     removeEventListener: (type, fn) => listeners.get(type)?.delete(fn),
   };
+  const parent = {};
   const root = {
+    parentElement: parent,
     querySelectorAll: (selector) => {
       assert.equal(selector, forumThreadPostSelector());
       return posts;
@@ -65,8 +68,16 @@ function harness(initial) {
     forumThreadPostSelector,
     window,
     ResizeObserver: class {
-      observe() {}
-      disconnect() {}
+      constructor(callback) {
+        this.callback = callback;
+        this.targets = new Set();
+        resizeObservers.add(this);
+      }
+      observe(target) { this.targets.add(target); }
+      disconnect() {
+        this.targets.clear();
+        resizeObservers.delete(this);
+      }
     },
     useRef: (value) => {
       const i = refIndex++;
@@ -103,6 +114,12 @@ function harness(initial) {
     focused,
     frames,
     listeners,
+    resizeObservers,
+    resizeLayout(target = 'posts') {
+      for (const observer of resizeObservers) {
+        if (observer.targets.has(target === 'parent' ? parent : root)) observer.callback();
+      }
+    },
     setPosts(tops) {
       posts = tops.map((top, i) => {
         const post = posts[i] ?? {
@@ -351,4 +368,29 @@ test('a numbered jump waits for the exact post and offers continuation at the pa
   await complete.jumpToPost(25);
   assert.equal(h.render().postUnavailable, true);
   assert.deepEqual(h.scrolled, [4]);
+});
+
+test('resized posts and the mobile layout update the reader without scroll events', () => {
+  const h = harness({ scopeKey: 'a', loadedReplies: 2, hasMore: false });
+  h.setPosts([0, 400, 800]);
+  h.render();
+  h.commit();
+  h.measure();
+  assert.equal(h.render().currentPost, 1);
+  h.setPosts([-900, 100, 500]);
+  h.resizeLayout();
+  h.resizeLayout();
+  assert.equal(h.frames.size, 1);
+  h.measure();
+  assert.equal(h.render().currentPost, 2);
+  h.setPosts([-900, -600, 100]);
+  h.resizeLayout('parent');
+  h.measure();
+  assert.equal(h.render().currentPost, 3);
+  assert.deepEqual(h.scrolled, []);
+  assert.deepEqual(h.focused, []);
+  h.unmount();
+  assert.equal(h.resizeObservers.size, 0);
+  h.resizeLayout('parent');
+  assert.equal(h.frames.size, 0);
 });

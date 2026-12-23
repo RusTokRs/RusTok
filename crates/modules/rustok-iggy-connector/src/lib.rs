@@ -3224,6 +3224,38 @@ mod tests {
     }
 
     #[test]
+    fn bundled_mode_requires_matching_loopback_address() {
+        let mut config = ConnectorConfig {
+            mode: ConnectorMode::Bundled,
+            bundled: BundledConnectorConfig {
+                tcp_port: 18090,
+                ..Default::default()
+            },
+            external: ExternalConnectorConfig {
+                addresses: vec!["127.0.0.1:18090".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            BundledConnector::bundled_address(&config).unwrap(),
+            "127.0.0.1:18090"
+        );
+        for invalid in ["192.0.2.1:18090", "127.0.0.1:18091", "[::1]:18091"] {
+            config.external.addresses = vec![invalid.into()];
+            assert!(matches!(
+                BundledConnector::bundled_address(&config),
+                Err(ConnectorError::Config(_))
+            ));
+        }
+        config.external.addresses = vec!["localhost:18090".into(), "127.0.0.1:18090".into()];
+        assert!(matches!(
+            BundledConnector::bundled_address(&config),
+            Err(ConnectorError::Config(_))
+        ));
+    }
+
+    #[test]
     fn test_local_connector_rejects_tls_or_non_tcp_configuration() {
         let mut config = ConnectorConfig::default();
         config.external.tls_enabled = true;

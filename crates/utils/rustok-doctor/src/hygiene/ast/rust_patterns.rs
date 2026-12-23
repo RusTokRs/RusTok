@@ -60,6 +60,7 @@ pub(super) fn scan_observed(
             "Review the executing thread and operation size; use tokio::fs or an appropriate blocking executor when needed. Preserve error, cleanup and cancellation semantics.",
         );
     }
+    report_defaulted_file_reads(&mut visitor, file, lines);
     for observation in blocking_helpers::scan(file, lines) {
         let (rule, name) = match observation.context {
             blocking_helpers::Context::Async => {
@@ -99,6 +100,41 @@ pub(super) fn scan_observed(
         );
     }
     (visitor.findings, visitor.observations)
+}
+
+// Build scripts deliberately do not receive the complete production rule
+// set. A failed input read transformed into a published empty asset is the
+// same I/O classification issue in either execution context.
+pub(super) fn scan_build_io(
+    file: &syn::File,
+    lines: &[crate::source::SourceLine<'_>],
+) -> (
+    Vec<AstFinding>,
+    Vec<(usize, &'static str, Option<EvidenceSpans>)>,
+) {
+    let mut visitor = RustPatternVisitor {
+        source_lines: lines,
+        ..RustPatternVisitor::default()
+    };
+    report_defaulted_file_reads(&mut visitor, file, lines);
+    (visitor.findings, visitor.observations)
+}
+
+fn report_defaulted_file_reads(
+    visitor: &mut RustPatternVisitor<'_>,
+    file: &syn::File,
+    lines: &[crate::source::SourceLine<'_>],
+) {
+    for line in blocking_helpers::defaulted_file_reads(file, lines) {
+        visitor.add(
+            line,
+            RUST_IO_ERROR_DISCARDED,
+            "Filesystem Read Error Replaced by Empty Data",
+            Severity::Medium,
+            "A standard filesystem read or read_to_string immediately uses unwrap_or_default(). Missing or unreadable input (and invalid UTF-8 in read_to_string) is indistinguishable from an empty file.",
+            "Review whether absence alone permits empty content. Propagate other I/O errors or explicitly handle the expected error kind; do not publish an empty derived artifact on a failed required read.",
+        );
+    }
 }
 
 #[derive(Default)]

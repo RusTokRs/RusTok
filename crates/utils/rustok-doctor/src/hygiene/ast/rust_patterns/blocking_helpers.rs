@@ -1,4 +1,4 @@
-//! Direct imported filesystem calls and one direct call to a private
+//! Direct imported filesystem calls, empty file-read fallbacks and one direct call to a private
 //! synchronous file-local helper. No call graph,
 //! alias guessing, nested items, deferred bodies or transitive inference.
 use super::{conditional_expression, is_test_item, path_matches};
@@ -118,15 +118,41 @@ fn blocking_fs(call: &ExprCall, aliases: &BTreeSet<String>) -> bool {
         )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DirectFsReview {
+    BlockingAlias,
+    EmptyReadFallback,
+}
+
+fn defaulted_file_read(call: &syn::ExprMethodCall, aliases: &BTreeSet<String>) -> bool {
+    if call.method != "unwrap_or_default"
+        || !call.attrs.is_empty()
+        || call.turbofish.is_some()
+        || !call.args.is_empty()
+    {
+        return false;
+    }
+    let Expr::Call(read) = super::strip_parens(&call.receiver) else {
+        return false;
+    };
+    if !read.attrs.is_empty() || read.args.len() != 1 || !blocking_fs(read, aliases) {
+        return false;
+    }
+    matches!(super::strip_parens(&read.func), Expr::Path(path)
+        if path.path.segments.last().is_some_and(|segment|
+           segment.ident == "read" || segment.ident == "read_to_string"))
+}
+
 struct ScopeScan<'a> {
     aliases: &'a BTreeSet<String>,
     helpers: Option<&'a BTreeMap<String, usize>>,
-    direct_aliases: bool,
+    direct_review: Option<DirectFsReview>,
     budget: usize,
     unsupported: bool,
     blocking: bool,
     shadowed: BTreeSet<String>,
     calls: Vec<(usize, String)>,
+    direct_lines: Vec<usize>,
 }
 
 impl<'a> ScopeScan<'a> {
@@ -134,12 +160,13 @@ impl<'a> ScopeScan<'a> {
         Self {
             aliases,
             helpers,
-            direct_aliases: false,
+            direct_review: None,
             budget: 4096,
             unsupported: false,
             blocking: false,
             shadowed: BTreeSet::new(),
             calls: Vec::new(),
+            direct_lines: Vec::new(),
         }
     }
     fn spend(&mut self) -> bool {
@@ -192,16 +219,23 @@ impl<'ast> Visit<'ast> for ScopeScan<'_> {
     }
     fn visit_expr_closure(&mut self, _closure: &'ast syn::ExprClosure) {}
     fn visit_expr_async(&mut self, _block: &'ast syn::ExprAsync) {}
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if self.direct_review == Some(DirectFsReview::EmptyReadFallback)
+            && defaulted_file_read(call, self.aliases)
+        {
+            self.direct_lines.push(call.method.span().start().line);
+        }
+        visit::visit_expr_method_call(self, call);
+    }
     fn visit_expr_call(&mut self, call: &'ast ExprCall) {
-        if self.direct_aliases {
+        if self.direct_review == Some(DirectFsReview::BlockingAlias) {
             if let Expr::Path(path) = super::strip_parens(&call.func)
                 && path.path.leading_colon.is_none()
                 && let Some(root) = path.path.segments.first()
                 && self.aliases.contains(&root.ident.to_string())
                 && blocking_fs(call, self.aliases)
             {
-                self.calls
-                    .push((call.span().start().line, root.ident.to_string()));
+                self.direct_lines.push(call.span().start().line);
             }
         } else if let Some(helpers) = self.helpers {
             if let Some(name) = super::local_path_name(&call.func) {
@@ -213,7 +247,8 @@ impl<'ast> Visit<'ast> for ScopeScan<'_> {
                     self.calls.push((call.span().start().line, name));
                 }
             }
-        } else if !self.blocking && blocking_fs(call, self.aliases) {
+        } else if self.direct_review.is_none() && !self.blocking && blocking_fs(call, self.aliases)
+        {
             self.blocking = true;
         }
         visit::visit_expr_call(self, call);
@@ -337,8 +372,12 @@ pub(super) fn scan(file: &File, lines: &[crate::source::SourceLine<'_>]) -> Vec<
 // walk that deliberately excludes closures, deferred async and local items.
 fn generics_shadow_fs(generics: &syn::Generics, aliases: &BTreeSet<String>) -> bool {
     generics.params.iter().any(|parameter| match parameter {
-        syn::GenericParam::Type(parameter) => aliases.contains(&parameter.ident.to_string()),
-        syn::GenericParam::Const(parameter) => aliases.contains(&parameter.ident.to_string()),
+        syn::GenericParam::Type(parameter) => {
+            parameter.ident == "std" || aliases.contains(&parameter.ident.to_string())
+        }
+        syn::GenericParam::Const(parameter) => {
+            parameter.ident == "std" || aliases.contains(&parameter.ident.to_string())
+        }
         syn::GenericParam::Lifetime(_) => false,
     })
 }
@@ -349,22 +388,24 @@ fn direct_alias_root(
     body: &syn::Block,
     aliases: &BTreeSet<String>,
     output: &mut Vec<usize>,
+    review: DirectFsReview,
 ) {
-    if signature.asyncness.is_none()
-        || is_test_item(attrs)
+    if is_test_item(attrs)
         || super::conditional_attributes(attrs)
         || generics_shadow_fs(&signature.generics, aliases)
         // An explicitly annotated runtime entrypoint need not execute its
         // own future on an executor worker. Do not infer the worker boundary.
-        || attrs.iter().any(|attr| path_matches(attr.path(), &["tokio::main", "async_std::main"]))
+        || (review == DirectFsReview::BlockingAlias
+            && (signature.asyncness.is_none()
+                || attrs.iter().any(|attr| path_matches(attr.path(), &["tokio::main", "async_std::main"]))))
     {
         return;
     }
     let mut scope = ScopeScan::new(aliases, None);
-    scope.direct_aliases = true;
+    scope.direct_review = Some(review);
     scope.visit_block(body);
     if !scope.unsupported {
-        output.extend(scope.calls.into_iter().map(|(line, _)| line));
+        output.extend(scope.direct_lines);
     }
 }
 
@@ -390,18 +431,42 @@ pub(super) fn direct_imported_calls(
     file: &File,
     lines: &[crate::source::SourceLine<'_>],
 ) -> Vec<usize> {
+    direct_fs_review(file, lines, DirectFsReview::BlockingAlias)
+}
+
+pub(super) fn defaulted_file_reads(
+    file: &File,
+    lines: &[crate::source::SourceLine<'_>],
+) -> Vec<usize> {
+    direct_fs_review(file, lines, DirectFsReview::EmptyReadFallback)
+}
+
+fn direct_fs_review(
+    file: &File,
+    lines: &[crate::source::SourceLine<'_>],
+    review: DirectFsReview,
+) -> Vec<usize> {
+    let prefilter = match review {
+        DirectFsReview::BlockingAlias => "async",
+        DirectFsReview::EmptyReadFallback => "unwrap_or_default",
+    };
     if is_test_item(&file.attrs)
         || !lines.iter().any(|line| line.syntax.contains("fs"))
-        || !lines.iter().any(|line| line.syntax.contains("async"))
+        || !lines.iter().any(|line| line.syntax.contains(prefilter))
     {
         return Vec::new();
     }
     let aliases = fs_aliases(file, true);
-    if aliases.is_empty()
+    if (aliases.is_empty() && review == DirectFsReview::BlockingAlias)
         || file.items.iter().any(|item| match item {
             Item::Mod(module) => {
                 module.ident == "std" || aliases.contains(&module.ident.to_string())
             }
+            Item::Struct(item) => item.ident == "std" || aliases.contains(&item.ident.to_string()),
+            Item::Enum(item) => item.ident == "std" || aliases.contains(&item.ident.to_string()),
+            Item::Union(item) => item.ident == "std" || aliases.contains(&item.ident.to_string()),
+            Item::Type(item) => item.ident == "std" || aliases.contains(&item.ident.to_string()),
+            Item::Trait(item) => item.ident == "std" || aliases.contains(&item.ident.to_string()),
             Item::ExternCrate(item) => item
                 .rename
                 .as_ref()
@@ -421,6 +486,7 @@ pub(super) fn direct_imported_calls(
                 &function.block,
                 &aliases,
                 &mut output,
+                review,
             ),
             Item::Impl(implementation)
                 if !is_test_item(&implementation.attrs)
@@ -435,6 +501,7 @@ pub(super) fn direct_imported_calls(
                             &method.block,
                             &aliases,
                             &mut output,
+                            review,
                         );
                     }
                 }

@@ -405,3 +405,15 @@ test('post selection only addresses owner-rendered opening and direct reply root
   const deepLink = readFileSync(new URL('./reply-anchor.ts', import.meta.url), 'utf8');
   assert.ok(deepLink.includes(replies + '[data-forum-post]'));
 });
+
+test('native reader observes its own reading column and parent layout with explicit cleanup', () => {
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/timeline.rs', import.meta.url), 'utf8');
+  const cargo = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/Cargo.toml', import.meta.url), 'utf8');
+  assert.match(cargo, /"ResizeObserver"/);
+  assert.match(native, /web_sys::ResizeObserver::new/);
+  assert.match(native, /observer.observe\(element\)/);
+  assert.match(native, /element.parent_element\(\)/);
+  assert.match(native, /observer.observe\(&parent\)/);
+  assert.match(native, /impl Drop for LayoutObservation[\s\S]+self.observer.disconnect\(\)/);
+  assert.match(native, /observation.try_set_value\(None\)/);
+});
