@@ -60,10 +60,10 @@ impl LocalIngress {
                             let Ok(Ok(mut upstream)) = timeout(IO_TIMEOUT, TcpStream::connect((Ipv4Addr::LOCALHOST, port))).await else { return; };
                             // The established socket cannot be retargeted. Verify
                             // both sides of connect before forwarding any bytes.
-                            if verify().await {
-                                if let Err(error) = copy_bidirectional(&mut client, &mut upstream).await {
-                                    tracing::debug!(kind = ?error.kind(), "local Core connection ended");
-                                }
+                            if verify().await
+                                && let Err(error) = copy_bidirectional(&mut client, &mut upstream).await
+                            {
+                                tracing::debug!(kind = ?error.kind(), "local Core connection ended");
                             }
                         });
                     }

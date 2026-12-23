@@ -39,6 +39,9 @@ pub enum SecurityError {
     #[error("Account locked due to consecutive failed attempts; retry after {remaining_secs}s")]
     AccountLocked { remaining_secs: u64 },
 
+    #[error("Security admission state unavailable; admission must be denied")]
+    AdmissionUnavailable { retry_after_secs: Option<u64> },
+
     #[error("Captcha verification failed: {0}")]
     CaptchaFailed(String),
 
@@ -50,4 +53,16 @@ pub enum SecurityError {
 
     #[error("Internal error: {0}")]
     Internal(String),
+}
+
+impl From<rustok_cache::LocalAdmissionStateError> for SecurityError {
+    fn from(error: rustok_cache::LocalAdmissionStateError) -> Self {
+        let retry_after_secs = match error {
+            rustok_cache::LocalAdmissionStateError::CapacityExhausted { retry_after_secs } => {
+                retry_after_secs
+            }
+            rustok_cache::LocalAdmissionStateError::DeadlineOverflow => None,
+        };
+        Self::AdmissionUnavailable { retry_after_secs }
+    }
 }

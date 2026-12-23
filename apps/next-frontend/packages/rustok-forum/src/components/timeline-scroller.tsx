@@ -36,7 +36,7 @@ export function TimelineScroller({
   );
 
   return (
-    <aside aria-busy={isNavigating} className={`flex items-center gap-2 rounded-2xl border border-border bg-card/80 p-2 shadow-sm backdrop-blur ${compact ? "justify-between" : "sticky top-20 flex-col"}`}>
+    <aside aria-busy={isNavigating} className={`flex min-w-0 items-center gap-2 rounded-2xl border border-border bg-card/80 p-2 shadow-sm backdrop-blur ${compact ? "flex-wrap justify-between" : "sticky top-20 flex-col"}`}>
       <button
         type="button"
         disabled={isNavigating || !onJumpToPost}
@@ -48,7 +48,7 @@ export function TimelineScroller({
         <ChevronUp className="h-4 w-4" />
       </button>
 
-      <div className={`flex items-center py-1 ${compact ? "gap-2" : "flex-col"}`}>
+      <div className={`flex shrink-0 items-center py-1 ${compact ? "gap-2" : "flex-col"}`}>
         <span className="text-xs font-bold text-foreground">{currentPost}</span>
         <div role="progressbar" aria-label={forum('postNumber')} aria-valuemin={1} aria-valuemax={totalPosts} aria-valuenow={currentPost} className={`my-1.5 h-16 w-1 overflow-hidden rounded-full bg-muted ${compact ? "sr-only" : ""}`}>
           <svg
@@ -80,7 +80,7 @@ export function TimelineScroller({
       >
         <ChevronDown className="h-4 w-4" />
       </button>
-      <form className="flex w-full max-w-36 flex-col gap-1" onSubmit={(event) => {
+      <form className={compact ? "grid w-full min-w-0 basis-full grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-1" : "flex w-full min-w-0 max-w-36 flex-col gap-1"} onSubmit={(event) => {
         event.preventDefault();
         if (!disabled && target !== undefined) onJumpToPost?.(target);
       }}>
@@ -91,16 +91,16 @@ export function TimelineScroller({
           disabled={disabled}
           className="w-full min-w-0 rounded-lg border border-border bg-background px-2 py-1 text-xs disabled:opacity-60" />
         <button type="submit" disabled={disabled || target === undefined}
-          className="rounded-lg border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-60">
+          className="min-w-0 rounded-lg border border-border px-2 py-1 text-xs [overflow-wrap:anywhere] hover:bg-muted disabled:opacity-60">
           {forum('jumpToPost')}
         </button>
         {pendingPost !== undefined && (
           <button type="button" disabled={disabled} onClick={() => onJumpToPost?.(pendingPost)}
-            className="rounded-lg px-2 text-xs text-primary hover:underline disabled:opacity-60">
+            className="col-span-2 min-w-0 rounded-lg px-2 text-xs text-primary [overflow-wrap:anywhere] hover:underline disabled:opacity-60">
             {forum('continueToPost')}
           </button>
         )}
-        {postUnavailable && <p role="status" className="text-center text-xs text-muted-foreground">{forum('postUnavailable')}</p>}
+        {postUnavailable && <p role="status" className="col-span-2 min-w-0 text-center text-xs text-muted-foreground [overflow-wrap:anywhere]">{forum('postUnavailable')}</p>}
       </form>
     </aside>
   );

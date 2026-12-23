@@ -14,8 +14,8 @@ pub mod brute_force;
 pub mod captcha;
 pub mod rate_limiter;
 
-pub use brute_force::MokaBruteForceTracker;
+pub use brute_force::{CacheBruteForceTracker, MokaBruteForceTracker};
 #[cfg(feature = "captcha-http")]
 pub use captcha::http_adapters::{RecaptchaVerifier, TurnstileVerifier};
 pub use captcha::{HoneypotVerifier, NoopCaptchaVerifier};
-pub use rate_limiter::MokaRateLimiter;
+pub use rate_limiter::{CacheRateLimiter, MokaRateLimiter};

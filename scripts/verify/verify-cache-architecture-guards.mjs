@@ -51,7 +51,11 @@ for (const rel of [
 
 assert(source('crates/modules/rustok-cache/src/local.rs').includes('.weigher(move |key, value| weigher(key, value).max(1))'), 'Cache weighted factory must have a byte weigher');
 assert(source('crates/modules/rustok-cache/src/local.rs').includes('.max_capacity(local_capacity(max_weight_bytes))'), 'Cache weighted factory must enforce capacity');
-assert(source('crates/modules/rustok-seo/src/services/mod.rs').includes('.weigher('), 'SEO redirect cache must retain weighting');
+const seoRedirectCache = source('crates/modules/rustok-seo/src/services/redirects.rs');
+assert(seoRedirectCache.includes('models: LocalCache::weighted('), 'SEO redirect models must retain weighting through Cache');
+assert(seoRedirectCache.includes('lookups: LocalCache::weighted('), 'SEO redirect lookup must retain weighting through Cache');
+assert(seoRedirectCache.includes('redirect_cache_entry_weight(&key.0, entry)'), 'SEO model weights must account for redirect strings');
+assert(seoRedirectCache.includes('redirect_lookup_cache_entry_weight(&key.0, lookup)'), 'SEO lookup weights must account for its route index');
 
 // 2. database_backed_hot_misses_are_coalesced
 for (const rel of [

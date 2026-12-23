@@ -147,7 +147,9 @@ trust anchor. It checks the existing instance marker and the signed primary
 PostgreSQL identity, admitted bundle, staged monolith hash, recovery archive
 and rehearsal attestation, and live operations controller. Modules rechecks
 the owner revisions, signed predecessor and live local lease before writing
-one idempotent Preparing rollout. The observed release remains unchanged.
+one idempotent Preparing rollout. The observed release remains unchanged. The rollout authorizer is transaction-bound and rechecks
+the exact signed validity window by the database wall clock before commit;
+slow topology resolution, lock waits and retries cannot extend the approval.
 This decision grants no maintenance, migration, launch, or serving authority.
 
 After the candidate reaches Prepared, the operator can inspect the

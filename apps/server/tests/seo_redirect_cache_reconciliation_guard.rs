@@ -172,3 +172,42 @@ fn seo_redirect_cache_reconciles_from_transactional_delivery_rows() {
     assert!(guardrails.contains(".map(|handle| handle.is_ready())"));
     assert!(guardrails.contains("RuntimeGuardrailStatus::Critical"));
 }
+
+#[test]
+fn redirect_cache_load_and_lookup_are_fenced_by_the_cache_owner() {
+    let redirects = include_str!("../../../crates/modules/rustok-seo/src/services/redirects.rs");
+    let manifest = include_str!("../../../crates/modules/rustok-seo/Cargo.toml");
+    assert!(!manifest.contains("dep:moka"));
+    assert!(!redirects.contains("moka::"));
+    assert!(redirects.contains("TenantCacheVersions::new(max_tenants)"));
+    assert!(redirects.contains("let key = (tenant_id, version)"));
+    let fence = redirects
+        .find("let receipt = self.versions.invalidate(tenant_id)")
+        .unwrap();
+    let eviction = redirects
+        .find("self.models.invalidate_all().await")
+        .unwrap();
+    assert!(fence < eviction);
+    let fill = redirects.find(".try_get_with(key, async").unwrap();
+    let check = redirects[fill..]
+        .find("if !self.is_current(key, &entry, ttl)")
+        .map(|offset| fill + offset)
+        .unwrap();
+    let insertion = redirects[check..]
+        .find("self.lookups.insert(key, Arc::clone(&lookup)).await")
+        .map(|offset| check + offset)
+        .unwrap();
+    let post_check = redirects[insertion..]
+        .find("if self.is_current(key, &entry, ttl)")
+        .map(|offset| insertion + offset)
+        .unwrap();
+    assert!(fill < check && check < insertion && insertion < post_check);
+    assert!(redirects.contains("redirect_cache_stale_coalesced_fill_cannot_survive_invalidation"));
+    assert!(
+        redirects.contains("redirect_cache_disabled_and_tenant_ttl_override_physical_capacity_ttl")
+    );
+    assert!(
+        redirects
+            .contains("redirect_cache_continuous_invalidation_falls_back_to_fresh_uncached_read")
+    );
+}

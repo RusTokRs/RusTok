@@ -19,7 +19,8 @@ use uuid::Uuid;
 /// Port for rate limiting requests across IP, tenant, or route boundaries.
 #[async_trait]
 pub trait RateLimiterPort: Send + Sync {
-    /// Checks and consumes one permit for the given key.
+    /// Checks and consumes one permit for the given key. Unavailable
+    /// admission authority must not be interpreted as permission.
     async fn check_rate_limit(
         &self,
         key: &str,
@@ -51,7 +52,9 @@ pub trait IpFilterPort: Send + Sync {
 /// Port for tracking failed login attempts and enforcing brute-force lockouts.
 #[async_trait]
 pub trait BruteForceTrackerPort: Send + Sync {
-    /// Checks if the given identity + IP is currently locked out.
+    /// Checks if the given identity + IP is currently locked out. An adapter
+    /// may reserve admission state before authentication; errors must deny
+    /// login rather than be interpreted as an unlocked identity.
     async fn check_lockout(
         &self,
         tenant_id: Uuid,

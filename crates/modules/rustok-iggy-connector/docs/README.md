@@ -3,7 +3,9 @@
 `rustok-iggy-connector` is the connection abstraction layer for the Iggy transport
 stack. It owns bundled/external mode switching, connection lifecycle and
 low-level message I/O. `connect_broker` selects and connects the broker for
-Events delivery. For dedicated I/O against an already-running broker,
+Events delivery. Install/migration-only consumers may omit the SDK:
+private broker connection and topology state is compiled only with the
+`iggy` feature, and the SDK-free connector rejects connection/publication. For dedicated I/O against an already-running broker,
 `BrokerSession` supports group positions, offset-based polling without commits,
 and direct publication to a specified partition. The Iggy transport chooses
 the partition and message identity for deterministic DLQ publication.

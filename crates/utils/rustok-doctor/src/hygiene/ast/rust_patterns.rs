@@ -5,6 +5,7 @@ mod json_digest;
 mod json_size;
 mod linear_lookup;
 mod logic;
+mod object_reads;
 mod stream_limits;
 use crate::catalog::rule::*;
 pub(super) use crate::syntax::{
@@ -76,6 +77,16 @@ pub(super) fn scan_observed(
     }
     for line in stream_limits::imported_file_preflights(file, lines) {
         visitor.report_metadata_full_read(line);
+    }
+    for line in object_reads::scan(file, lines) {
+        visitor.add(
+            line,
+            RUST_FULL_STREAM_BUFFER,
+            "Whole Object Store Body Materialized Without a Read Budget",
+            Severity::Medium,
+            "An explicitly typed RusToK StorageRuntime field performs an unrestricted ObjectStore get followed by GetResult::bytes. The entire returned object is materialized before the caller can reject its length or verify its digest.",
+            "Review an expected-size or independent maximum before consumption and enforce it while streaming chunks. Preserve the exact object version, integrity, allocation and storage error semantics; keep whole reads when an enforceable independent bound exists.",
+        );
     }
     (visitor.findings, visitor.observations)
 }

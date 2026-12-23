@@ -3496,40 +3496,48 @@ fn released_consumer_inventory_requires_exact_pristine_boundary() -> Result<()> 
         Some(&Some(42))
     );
     assert!(
-        require_matching_subscription_inventory(&[progressed.clone()], &[valid.clone()],).is_err()
+        require_matching_subscription_inventory(
+            std::slice::from_ref(&progressed),
+            std::slice::from_ref(&valid),
+        )
+        .is_err()
     );
     assert!(
         require_matching_subscription_inventory(
-            &[progressed.clone()],
+            std::slice::from_ref(&progressed),
             &[fixture(7, serde_json::json!({"1": 41}))?],
         )
         .is_err()
     );
     assert!(
         require_matching_subscription_inventory(
-            &[progressed.clone()],
+            std::slice::from_ref(&progressed),
             &[fixture(7, serde_json::json!({"1": 43}))?],
         )
         .is_ok()
     );
     assert!(
-        require_matching_subscription_inventory(&[valid.clone()], &[progressed.clone()],).is_ok()
+        require_matching_subscription_inventory(
+            std::slice::from_ref(&valid),
+            std::slice::from_ref(&progressed),
+        )
+        .is_ok()
     );
     assert!(
         require_matching_subscription_inventory(
-            &[valid.clone()],
+            std::slice::from_ref(&valid),
             &[fixture(8, serde_json::json!({"1": 42}))?],
         )
         .is_err()
     );
     assert!(
         require_matching_subscription_inventory(
-            &[valid.clone()],
+            std::slice::from_ref(&valid),
             &[progressed.clone(), progressed],
         )
         .is_err()
     );
-    assert!(validate_fresh_subscription_inventory(&route, &[valid.clone()]).is_err());
+    assert!(validate_fresh_subscription_inventory(&route, std::slice::from_ref(&valid)).is_err());
 
     assert!(
         select_pristine_consumer_boundary(vec![valid.clone()], &route, "other-group", "domain")

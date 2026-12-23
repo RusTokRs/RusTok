@@ -1389,8 +1389,19 @@ transaction and again at commit, with independent verification outside the
 transaction. Migration 000343 protects native intake against SQLite rowid
 replacement. Claim/renewal cannot commit after its lease deadline. Release
 revocation clears terminal rollout head references without rewriting their
-status history. Production authority composition, transition-time serving
-predecessor lineage and recovery-source revocation remain open.
+status history. Follow-up rollout requests, staging, recovery and agent
+operations authorize within the owner transaction and recheck authority
+at commit. Signed installer authority uses the database wall clock. The
+direct predecessor is frozen from locked observed serving state; recovery
+follows that exact rollout lineage rather than the admission-time hint.
+Revocation settles invalidated in-flight rollout snapshots, including source
+and unrelated release changes; rollout sequence allocation survives head
+clearance. Recovery of health on the already-active release may reconverge
+without a second activation; loss of the retained predecessor's health
+settles the staged candidate. Claim/report/heartbeat settlement rechecks
+lease expiry. Production
+release-authorizer composition, physical process quiescence, restart and
+sustained Recovery activation remain open.
 Platform composition now uses the same platform-scoped context. Its receipt is
 isolated in the shared ledger's explicit `platform` namespace, keeps the full
 context in the request fingerprint, and rejects a tenant-scoped command before

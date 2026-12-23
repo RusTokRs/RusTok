@@ -529,6 +529,55 @@ and a pinned object-store replay are still needed; do not infer ObjectStore
 identity from field/method names or repeat the same discovery sweep absent
 new evidence.
 
+### Typed ObjectStore whole-body consumption — 2026-12-23
+
+Continued PR #4925 at `269975a9da2689e9de4fb3ab596a8f83f04bc840`;
+refreshed main `32ee196f30fe177bfcc97aa3e7f8feb2859971db` with unchanged
+Doctor and witness sources and all resolved package lock records for Doctor
+(61), Storage (251) and Modules (841). Close the previous reconnaissance for file-root typed receivers: extend
+existing `P-RUST-FULL-STREAM-BUFFER` to an explicit StorageRuntime field
+on an inherent async method's owner struct (root `rustok_storage` direct
+import or qualified type, and direct `object_store::ObjectStoreExt` import).
+Recognize only a root local initializer with the exact
+`self.<field>.objects.get(key).await?.bytes().await?` chain, including
+the witnessed propagated map_err on each call. No arbitrary method-name
+inference, nested roots, local item shadows, conditional declarations,
+generic shadows, ranged get_opts or stream adapter inference. This is
+a review advisory, not a proof of missing external bounds.
+
+Actual selected-rule replay on ten non-Product files: old 0 → new 2
+observations, both in
+`crates/modules/rustok-modules/src/data_object_migration.rs:409/490`;
+source and target copies call verify_bytes only after materialization.
+Seven actual streaming controls remain clean (CAS, snapshot, governance
+upload, Media service and storage inventory, Translation interchange,
+Backup restoration, which hashes chunks without retaining the full body);
+storage contract tests are also clean. No AST failures.
+The third reconnaissance location, `data/upload.rs:578`, remains unassessed:
+its StorageRuntime and ObjectStoreExt provenance relies on parent glob
+imports and the read is nested in a loop. Do not interpret its zero as safe,
+and do not widen the detector based solely on names.
+
+Pinned Rust/Clippy 1.100.1, object_store 0.14.2 (archive matched the
+workspace lock checksum), Tokio 1.54.1, actual LocalFileSystem experiment:
+a 4,194,304-byte object returned via GetResult::bytes is materialized
+before the 1 MiB caller limit can reject it. The equivalent stream consumer
+retains 1,048,576 bytes, rejects the next chunk before appending, and
+returns byte-identical data for a 25,600-byte in-limit object. This measures
+materialized/retained bytes, not RSS or a production incident. Typed
+Clippy all/pedantic/nursery emitted no warning. Independent storage bounds
+and exact version/digest semantics remain owner review.
+
+The focused hygiene regression failed on the old scanner (0 of 2)
+and passes on the new scanner, including lookalike receiver, range,
+stream, nested context, conditional test, generic shadow and nonmatching
+imports. Three prior file metadata controls also passed. Strict Doctor Clippy,
+fmt and staged remediation/architecture dependency guard passed. Strict
+scoped delta against `269975a`: 3 Rust files, one existing finding omitted,
+zero new findings/AST failures, exit 0; equal JSON at worker settings 1/4.
+No new rule IDs, dependency changes, owner edits, Product scans or manual
+full CI.
+
 ### Plan status and release boundary
 
 | Phase | Current status |

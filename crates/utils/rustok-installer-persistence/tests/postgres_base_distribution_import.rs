@@ -452,7 +452,8 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 for table in tables {
                     assert_postgres_table_missing(&target_db, table).await?;
                 }
-                println!("PASS: {profile} rejected the other signed composition before target writes");
+                // The pilot verifier consumes these exact evidence lines from stdout.
+                writeln!(std::io::stdout().lock(), "PASS: {profile} rejected the other signed composition before target writes")?;
             }
 
             let mut command = apply_command(&root, &receipt_path, &base_key);
@@ -512,7 +513,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 assert_eq!(stored.input_checksum, deployment_receipt.receipt_checksum);
                 assert_eq!(stored.diagnostics["rollout_id"], serde_json::to_value(deployment.rollout_id)?);
                 assert_eq!(stored.diagnostics["observations"], serde_json::to_value(&deployment.observations)?);
-                println!("PASS: {profile} deployment receipt matches the signed bundle and Active role");
+                writeln!(std::io::stdout().lock(), "PASS: {profile} deployment receipt matches the signed bundle and Active role")?;
 
                 let snapshot = || async {
                     let row = fixture_db.query_one_raw(Statement::from_string(
@@ -535,7 +536,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 native_handoff::Fixture::verify_local_http(ingress).await?;
                 native_handoff::Fixture::verify_installed_login(ingress, &password).await
                     .map_err(|error| format!("after the refused apply: {error}"))?;
-                println!("PASS: repeat stock apply refused before writes; existing Active rollout still serves");
+                writeln!(std::io::stdout().lock(), "PASS: repeat stock apply refused before writes; existing Active rollout still serves")?;
                 native_handoff::Fixture::verify_installed_admin(ingress, &password, &profile).await
                     .map_err(|error| format!("Active module catalog: {error}"))?;
                 Ok(())
@@ -579,7 +580,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                     "m20250101_000000_bind_standard_scope_"
                 )).count(), 1, "Content must install one scoped Standard journal");
                 assert!(!versions.iter().any(|version| version == "m20250101_000000_bind_iggy_installation_schema"));
-                println!("Content Standard journal: {}", serde_json::to_string(&versions)?);
+                writeln!(std::io::stdout().lock(), "Content Standard journal: {}", serde_json::to_string(&versions)?)?;
             }
             process.kill().await?;
             wrong_db.close().await?;
@@ -1415,6 +1416,7 @@ fn fixture_scope(authorized: bool) -> Result<(), ModuleStaticDistributionRollout
 impl ModuleStaticDistributionRolloutAuthorizer for FixtureAuthority {
     async fn authorize_request(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         command: &ModuleStaticDistributionRolloutRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         fixture_scope(command.context.actor_id == self.0)
@@ -1422,6 +1424,7 @@ impl ModuleStaticDistributionRolloutAuthorizer for FixtureAuthority {
 
     async fn authorize_report(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         command: &ModuleStaticDistributionAssignmentReport,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         fixture_scope(command.node_id == FIXTURE_NODE && command.agent_id == FIXTURE_AGENT)
@@ -1429,6 +1432,7 @@ impl ModuleStaticDistributionRolloutAuthorizer for FixtureAuthority {
 
     async fn authorize_assignment_claim(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         command: &ModuleStaticDistributionAssignmentClaimCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         fixture_scope(command.node_id == FIXTURE_NODE && command.agent_id == FIXTURE_AGENT)
@@ -1436,6 +1440,7 @@ impl ModuleStaticDistributionRolloutAuthorizer for FixtureAuthority {
 
     async fn authorize_assignment_heartbeat(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionAssignmentHeartbeatCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         fixture_scope(false)
@@ -1443,6 +1448,7 @@ impl ModuleStaticDistributionRolloutAuthorizer for FixtureAuthority {
 
     async fn authorize_recovery(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionRecoveryRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         fixture_scope(false)

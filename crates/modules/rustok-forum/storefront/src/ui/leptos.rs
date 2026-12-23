@@ -1731,12 +1731,12 @@ fn ForumThreadPanel(
             }
             view! {
                 <div class=if full_topic {
-                    "row-start-1 self-start space-y-3 lg:sticky lg:top-20 lg:col-start-2"
+                    "row-start-1 min-w-0 self-start space-y-3 lg:sticky lg:top-20 lg:col-start-2"
                 } else {
                     "self-start space-y-3 lg:sticky lg:top-20"
                 }>
                     {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
-                    <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump
+                    <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump compact=full_topic
                         on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
                         on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />
                 </div>

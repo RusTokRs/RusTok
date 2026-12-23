@@ -310,15 +310,15 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
         _ => return Err("Recovery workers need distinct fresh absolute handoff and readiness paths".into()),
     };
 
-    if let Some(traffic) = &config.traffic_handoff_file {
-        if !workers.is_some_and(|(delivery, readiness)| {
+    if let Some(traffic) = &config.traffic_handoff_file
+        && !workers.is_some_and(|(delivery, readiness)| {
             traffic.is_absolute() && traffic != delivery && traffic != readiness
                 && !paths.contains(&traffic)
                 && traffic.parent().is_some_and(std::path::Path::is_dir)
                 && matches!(std::fs::symlink_metadata(traffic), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
-        }) {
-            return Err("Recovery traffic requires its own fresh absolute handoff path and configured workers".into());
-        }
+        })
+    {
+        return Err("Recovery traffic requires its own fresh absolute handoff path and configured workers".into());
     }
 
     if let Some(ingress) = &config.ingress {
@@ -979,7 +979,7 @@ mod tests {
         impl Drop for Scratch {
             fn drop(&mut self) {
                 if let Err(error) = std::fs::remove_dir_all(&self.0) {
-                    eprintln!("could not remove readiness test directory: {error}");
+                    tracing::warn!(%error, "could not remove readiness test directory");
                 }
             }
         }

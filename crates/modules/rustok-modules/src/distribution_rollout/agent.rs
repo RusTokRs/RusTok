@@ -204,6 +204,7 @@ struct AgentPortOnlyAuthorizer;
 impl ModuleStaticDistributionRolloutAuthorizer for AgentPortOnlyAuthorizer {
     async fn authorize_request(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _command: &ModuleStaticDistributionRolloutRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
@@ -213,6 +214,7 @@ impl ModuleStaticDistributionRolloutAuthorizer for AgentPortOnlyAuthorizer {
 
     async fn authorize_report(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _command: &ModuleStaticDistributionAssignmentReport,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Ok(())
@@ -220,6 +222,7 @@ impl ModuleStaticDistributionRolloutAuthorizer for AgentPortOnlyAuthorizer {
 
     async fn authorize_assignment_claim(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _command: &ModuleStaticDistributionAssignmentClaimCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Ok(())
@@ -227,6 +230,7 @@ impl ModuleStaticDistributionRolloutAuthorizer for AgentPortOnlyAuthorizer {
 
     async fn authorize_assignment_heartbeat(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _command: &ModuleStaticDistributionAssignmentHeartbeatCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Ok(())
@@ -234,6 +238,7 @@ impl ModuleStaticDistributionRolloutAuthorizer for AgentPortOnlyAuthorizer {
 
     async fn authorize_recovery(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _command: &ModuleStaticDistributionRecoveryRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(

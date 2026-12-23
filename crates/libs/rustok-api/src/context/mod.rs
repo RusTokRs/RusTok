@@ -3,7 +3,6 @@ mod auth;
 mod channel;
 #[cfg(feature = "server")]
 mod host_authority;
-#[cfg(feature = "server")]
 mod oauth_scope;
 #[cfg(feature = "server")]
 mod principal;
@@ -28,7 +27,6 @@ pub use host_authority::{
     HOST_AUTHORITY_REQUIRED, HostAuthority, HostAuthorityContext, authorizes_host_or_permission,
     current_host_authority, with_host_authority_scope,
 };
-#[cfg(feature = "server")]
 pub use oauth_scope::{is_oauth_scope_token, parse_oauth_scope_parameter, scope_matches};
 pub use principal_kind::AuthPrincipalKind;
 #[cfg(feature = "server")]

@@ -478,6 +478,96 @@ fn reports_metadata_preflight_without_stream_accumulation_bound() {
 }
 
 #[test]
+fn reports_whole_object_store_reads_from_typed_storage_fields() {
+    let source = r#"
+use rustok_storage::{ObjectKey, StorageRuntime};
+use object_store::{ObjectStoreExt, path::Path};
+struct Owner<A> { storage: StorageRuntime, authorizer: A }
+impl<A> Owner<A> {
+    async fn copy(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get(key).await.map_err(convert)?.bytes().await.map_err(convert)?; // report
+        verify_bytes(&bytes)?;
+        Ok(())
+    }
+    async fn verify(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get(key).await?.bytes().await?; // report
+        verify_bytes(&bytes)
+    }
+    async fn bounded(&self, key: &Path) -> Result<(), Error> {
+        let result = self.storage.objects.get(key).await?;
+        let mut stream = result.into_stream();
+        while let Some(chunk) = stream.try_next().await? {
+            if chunk.len() > LIMIT { return Err(Error::Large); }
+        }
+        Ok(())
+    }
+    async fn unrelated(&self, key: &Path, other: Other) -> Result<(), Error> {
+        let bytes = other.storage.objects.get(key).await?.bytes().await?;
+        verify_bytes(&bytes)
+    }
+    async fn ranged(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get_opts(key, bounded_options()).await?.bytes().await?;
+        verify_bytes(&bytes)
+    }
+    async fn nested(&self, key: &Path) -> Result<(), Error> {
+        let bytes = async { self.storage.objects.get(key).await?.bytes().await? }.await?;
+        verify_bytes(&bytes)
+    }
+    #[cfg(test)]
+    async fn fixture(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get(key).await?.bytes().await?;
+        verify_bytes(&bytes)
+    }
+}
+struct Lookalike { storage: custom::StorageRuntime }
+impl Lookalike {
+    async fn copy(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get(key).await?.bytes().await?;
+        verify_bytes(&bytes)
+    }
+}
+struct Generic<StorageRuntime> { storage: StorageRuntime }
+impl<StorageRuntime> Generic<StorageRuntime> {
+    async fn copy(&self, key: &Path) -> Result<(), Error> {
+        let bytes = self.storage.objects.get(key).await?.bytes().await?;
+        verify_bytes(&bytes)
+    }
+}
+"#;
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/storage.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), expected);
+    assert!(
+        scan(&source.replace(
+            "use rustok_storage::{ObjectKey, StorageRuntime};",
+            "use custom::{ObjectKey, StorageRuntime};"
+        ))
+        .is_empty()
+    );
+    assert!(
+        scan(&source.replace(
+            "use object_store::{ObjectStoreExt, path::Path};",
+            "use custom::ObjectStoreExt;"
+        ))
+        .is_empty()
+    );
+    assert!(
+        scan(&source.replace("struct Owner<A>", "mod rustok_storage {}\nstruct Owner<A>"))
+            .is_empty()
+    );
+}
+
+#[test]
 fn reports_imported_filesystem_preflight_without_enforced_read_budget() {
     let source = r#"
 use std::{fs::{self, OpenOptions}, io::Read};

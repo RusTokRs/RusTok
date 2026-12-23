@@ -1042,6 +1042,7 @@ struct TopicIncarnation {
     policy_fingerprint: String,
 }
 
+#[cfg(any(feature = "iggy", test))]
 impl TopicIncarnation {
     fn new(
         id: u32,
@@ -1072,12 +1073,19 @@ impl TopicIncarnation {
 pub struct ExternalConnector {
     #[cfg(feature = "iggy")]
     client: Arc<RwLock<Option<IggyClient>>>,
+    #[cfg(feature = "iggy")]
     config: Arc<RwLock<Option<ExternalConnectorConfig>>>,
+    #[cfg(feature = "iggy")]
     stream_name: Arc<RwLock<String>>,
+    #[cfg(feature = "iggy")]
     topic_name: Arc<RwLock<String>>,
+    #[cfg(feature = "iggy")]
     partitions: Arc<RwLock<u32>>,
+    #[cfg(feature = "iggy")]
     replication_factor: Arc<RwLock<u8>>,
+    #[cfg(feature = "iggy")]
     topic_options: Arc<RwLock<BTreeMap<String, TopicTopologyOptions>>>,
+    #[cfg(feature = "iggy")]
     admitted_topics: Arc<RwLock<BTreeMap<(String, String), TopicIncarnation>>>,
     #[cfg(feature = "iggy")]
     admitted_groups: RwLock<BTreeMap<(String, String, String), u32>>,
@@ -1096,12 +1104,19 @@ impl ExternalConnector {
         Self {
             #[cfg(feature = "iggy")]
             client: Arc::new(RwLock::new(None)),
+            #[cfg(feature = "iggy")]
             config: Arc::new(RwLock::new(None)),
+            #[cfg(feature = "iggy")]
             stream_name: Arc::new(RwLock::new("rustok".to_string())),
+            #[cfg(feature = "iggy")]
             topic_name: Arc::new(RwLock::new("domain".to_string())),
+            #[cfg(feature = "iggy")]
             partitions: Arc::new(RwLock::new(8)),
+            #[cfg(feature = "iggy")]
             replication_factor: Arc::new(RwLock::new(1)),
+            #[cfg(feature = "iggy")]
             topic_options: Arc::new(RwLock::new(BTreeMap::new())),
+            #[cfg(feature = "iggy")]
             admitted_topics: Arc::new(RwLock::new(BTreeMap::new())),
             #[cfg(feature = "iggy")]
             admitted_groups: RwLock::new(BTreeMap::new()),

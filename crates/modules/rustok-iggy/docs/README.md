@@ -288,7 +288,8 @@ DLQ replay attempt keys, map to a fixed namespaced UUIDv5; nil UUIDs and
 empty keys are rejected. The namespace and the existing partition routing
 must remain stable across retries. Explicit direct-mode publication awaits
 the broker reply rather than accepting background enqueue as delivery.
-No-SDK external connections and publications fail closed. The dedicated
+No-SDK external connections and publications fail closed. The private
+PostgreSQL journal drain helpers are compiled only with the SDK feature. The dedicated
 poison-DLQ path retains its existing identity and partition mapping.
 The strength of the broker response still depends on topic/server durability
 and the reviewed broker deduplication policy. Successful direct send is not
