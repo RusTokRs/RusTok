@@ -24,3 +24,14 @@ export function tocScrollDelta(
   }
   return 0;
 }
+
+/** Reveal an owner-rendered entry inside its list without moving page scroll or focus. */
+export function revealScrollportItem(list: HTMLElement, selector: string): void {
+  if (list.clientHeight === 0 || list.scrollHeight <= list.clientHeight) return;
+  const item = list.querySelector<HTMLElement>(selector);
+  if (!item) return;
+  const top = list.getBoundingClientRect().top + list.clientTop;
+  const rect = item.getBoundingClientRect();
+  const delta = tocScrollDelta(top, top + list.clientHeight, rect.top, rect.bottom);
+  if (delta !== 0) list.scrollTop += delta;
+}

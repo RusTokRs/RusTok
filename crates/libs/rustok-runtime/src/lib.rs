@@ -14,7 +14,7 @@
 //! - [`materialize_module_payload`], [`record_prepared_module`]: Content-addressed module payload cache.
 
 use sea_orm::DatabaseConnection;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -258,6 +258,21 @@ impl std::fmt::Debug for RegisteredModuleWork {
     }
 }
 
+/// A module-owned bounded poll of a durable schedule/recovery service.
+///
+/// The runtime owns the cadence, stop signal and supervision. The owner
+/// retains its durable claims and must drain admitted operations on stop.
+/// Polls must not overlap on one host; independent hosts still need durable
+/// fencing. Do not create a timer loop inside a poller.
+#[async_trait::async_trait]
+pub trait ModuleWorkPoller: Send + Sync {
+    fn worker_slug(&self) -> &'static str;
+
+    async fn poll(&self, stop: &tokio::sync::watch::Receiver<bool>) -> Result<(), ModuleWorkError>;
+
+    async fn drain(&self);
+}
+
 /// Generic runtime scheduler for tenant-scoped durable module work.
 ///
 /// Every worker slug owns its source/handler pair. This permits independent
@@ -266,6 +281,8 @@ impl std::fmt::Debug for RegisteredModuleWork {
 #[derive(Clone, Default)]
 pub struct ModuleWorkScheduler {
     workers: Arc<RwLock<BTreeMap<String, RegisteredModuleWork>>>,
+    pollers: Arc<RwLock<BTreeMap<String, Arc<dyn ModuleWorkPoller>>>>,
+    disabled_workers: Arc<BTreeSet<String>>,
 }
 
 impl std::fmt::Debug for ModuleWorkScheduler {
@@ -326,9 +343,23 @@ impl ModuleWorkRegistrations {
 
 impl ModuleWorkScheduler {
     pub fn new() -> Self {
-        Self {
-            workers: Arc::new(RwLock::new(BTreeMap::new())),
-        }
+        Self::default()
+    }
+
+    /// Deployment-specific opt-outs are keyed by generic worker slug.
+    /// Set them before registration; disabled owner initialization may be skipped.
+    pub fn with_disabled_workers(mut self, workers: impl IntoIterator<Item = String>) -> Self {
+        self.disabled_workers = Arc::new(workers.into_iter().collect());
+        self
+    }
+
+    pub fn worker_enabled(&self, slug: &str) -> bool {
+        !self.disabled_workers.contains(slug)
+    }
+
+    pub async fn is_empty(&self) -> bool {
+        let workers = self.workers.read().await;
+        workers.is_empty() && self.pollers.read().await.is_empty()
     }
 
     /// Registers one module-owned durable source with its matching handler.
@@ -344,19 +375,68 @@ impl ModuleWorkScheduler {
                 "worker slug cannot be empty or whitespace".to_string(),
             ));
         }
+        if !self.worker_enabled(&slug) {
+            return Ok(());
+        }
         let mut workers = self.workers.write().await;
-        if workers.contains_key(&slug) {
+        if workers.contains_key(&slug) || self.pollers.read().await.contains_key(&slug) {
             return Err(ModuleWorkError::DuplicateHandler(slug));
         }
         workers.insert(slug, RegisteredModuleWork { source, handler });
         Ok(())
     }
 
+    /// Register a bounded owner poll using the same worker slug namespace as
+    /// source/handler jobs. Compose all registrations before running.
+    pub async fn register_poller(
+        &self,
+        poller: Arc<dyn ModuleWorkPoller>,
+    ) -> Result<(), ModuleWorkError> {
+        let slug = poller.worker_slug().to_owned();
+        if slug.trim().is_empty() {
+            return Err(ModuleWorkError::Handler(
+                "worker slug cannot be empty or whitespace".to_string(),
+            ));
+        }
+        if !self.worker_enabled(&slug) {
+            return Ok(());
+        }
+        // Hold both registry locks in the same order as register().
+        let workers = self.workers.read().await;
+        let mut pollers = self.pollers.write().await;
+        if workers.contains_key(&slug) || pollers.contains_key(&slug) {
+            return Err(ModuleWorkError::DuplicateHandler(slug));
+        }
+        pollers.insert(slug, poller);
+        Ok(())
+    }
+
     pub async fn run_once(&self) -> Result<usize, ModuleWorkError> {
+        let (_keepalive, stop) = tokio::sync::watch::channel(false);
+        let mut result = self.run_sources_once(&stop).await;
+        let pollers = self.pollers.read().await.clone();
+        for (slug, poller) in pollers {
+            if let Err(error) = poller.poll(&stop).await {
+                tracing::error!(worker = %slug, %error, "module schedule poll failed");
+                if result.is_ok() {
+                    result = Err(error);
+                }
+            }
+        }
+        result
+    }
+
+    async fn run_sources_once(
+        &self,
+        stop: &tokio::sync::watch::Receiver<bool>,
+    ) -> Result<usize, ModuleWorkError> {
         let workers = self.workers.read().await.clone();
         let mut executed = 0;
         let mut first_error = None;
         for (slug, worker) in workers {
+            if *stop.borrow() {
+                break;
+            }
             let item = match worker.source.claim(&slug).await {
                 Ok(Some(item)) => item,
                 Ok(None) => continue,
@@ -402,21 +482,85 @@ impl ModuleWorkScheduler {
         }
         let poll_interval = poll_interval.max(Duration::from_millis(1));
         let mut interval = tokio::time::interval(poll_interval);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        // One runtime cadence, independent supervised lanes. An owner whose
+        // poll/claim is slow cannot postpone another owner's schedule.
+        let pollers = self.pollers.read().await.clone();
+        let (lane_stop, lane_stop_rx) = tokio::sync::watch::channel(false);
+        let mut busy = BTreeSet::<Option<String>>::new();
+        let mut work = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
+                biased;
                 changed = stop.changed() => {
                     if changed.is_err() || *stop.borrow() {
                         break;
+                    }
+                }
+                completed = work.join_next(), if !work.is_empty() => {
+                    match completed {
+                        Some(Ok(lane)) => { busy.remove(&lane); }
+                        Some(Err(error)) => {
+                            tracing::error!(%error, "module work lane terminated unexpectedly");
+                            // Fail readiness rather than silently losing a
+                            // worker. Drain other accepted work before exit.
+                            break;
+                        }
+                        None => {}
                     }
                 }
                 _ = interval.tick() => {
                     if *stop.borrow() {
                         break;
                     }
-                    if let Err(error) = self.run_once().await {
-                        tracing::error!(%error, "module work scheduler iteration failed");
+                    if busy.insert(None) {
+                        let scheduler = self.clone();
+                        let stop = lane_stop_rx.clone();
+                        work.spawn(async move {
+                            if let Err(error) = scheduler.run_sources_once(&stop).await {
+                                tracing::error!(%error, "module work scheduler iteration failed");
+                            }
+                            None
+                        });
+                    }
+                    for (slug, poller) in &pollers {
+                        if *stop.borrow() {
+                            break;
+                        }
+                        let lane = Some(slug.clone());
+                        if busy.insert(lane.clone()) {
+                            let poller = poller.clone();
+                            let stop = lane_stop_rx.clone();
+                            work.spawn(async move {
+                                if !*stop.borrow()
+                                    && let Err(error) = poller.poll(&stop).await
+                                {
+                                    tracing::error!(worker = ?lane, %error, "module schedule poll failed");
+                                }
+                                lane
+                            });
+                        }
                     }
                 }
+            }
+        }
+
+        lane_stop.send_replace(true);
+        // No new ticks. Complete every in-flight claim/poll, then let owners
+        // drain effects that their last accepted poll may have started.
+        while let Some(result) = work.join_next().await {
+            if let Err(error) = result {
+                tracing::error!(%error, "module work lane failed during shutdown");
+            }
+        }
+        let mut drains = tokio::task::JoinSet::new();
+        for (_, poller) in pollers {
+            drains.spawn(async move { poller.drain().await });
+        }
+        while let Some(result) = drains.join_next().await {
+            if let Err(error) = result {
+                tracing::error!(%error, "module work owner drain failed");
             }
         }
     }
@@ -647,6 +791,95 @@ mod tests {
             .run_until_stopped(stop_rx, std::time::Duration::from_millis(1))
             .await;
         assert!(source.item.lock().expect("queued item mutex").is_some());
+    }
+
+    struct TestPoller {
+        slug: &'static str,
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+        drained: tokio::sync::Notify,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl TestPoller {
+        fn new(slug: &'static str) -> Self {
+            Self {
+                slug,
+                entered: Default::default(),
+                release: Default::default(),
+                drained: Default::default(),
+                calls: Default::default(),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl super::ModuleWorkPoller for TestPoller {
+        fn worker_slug(&self) -> &'static str {
+            self.slug
+        }
+
+        async fn poll(
+            &self,
+            _stop: &tokio::sync::watch::Receiver<bool>,
+        ) -> Result<(), rustok_api::ModuleWorkError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.entered.notify_one();
+            self.release.notified().await;
+            Ok(())
+        }
+
+        async fn drain(&self) {
+            self.drained.notify_one();
+        }
+    }
+
+    #[tokio::test]
+    async fn periodic_workers_share_runtime_cadence_without_blocking_or_overlapping() {
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+        let scheduler = ModuleWorkScheduler::new();
+        let first = Arc::new(TestPoller::new("first"));
+        let second = Arc::new(TestPoller::new("second"));
+        scheduler.register_poller(first.clone()).await.unwrap();
+        scheduler.register_poller(second.clone()).await.unwrap();
+        assert!(matches!(
+            scheduler
+                .register(
+                    Arc::new(TestSource::default()),
+                    Arc::new(TestHandler("first"))
+                )
+                .await,
+            Err(rustok_api::ModuleWorkError::DuplicateHandler(_))
+        ));
+        let (stop, rx) = tokio::sync::watch::channel(false);
+        let handle = tokio::spawn(async move {
+            scheduler
+                .run_until_stopped(rx, Duration::from_millis(1))
+                .await;
+        });
+        tokio::time::timeout(Duration::from_secs(1), async {
+            first.entered.notified().await;
+            second.entered.notified().await;
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(first.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(second.calls.load(Ordering::SeqCst), 1);
+        stop.send(true).unwrap();
+        tokio::task::yield_now().await;
+        assert!(!handle.is_finished());
+        first.release.notify_one();
+        second.release.notify_one();
+        tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .unwrap()
+            .unwrap();
+        first.drained.notified().await;
+        second.drained.notified().await;
+        assert_eq!(first.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(second.calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

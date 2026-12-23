@@ -59,8 +59,10 @@
 
 ## Cron lifecycle ownership (2026-11-23)
 
-`WorkflowCronScheduler::start_with_stop` binds the Workflow owner's cron
-scheduler to a host-provided watch stop receiver. The scheduler tracks its
+Workflow registers its cron and continuation poll through
+`rustok-runtime::ModuleWorkRegistrations`. The generic host scheduler owns
+cadence and the stop receiver; standalone `WorkflowCronScheduler::start_with_stop`
+delegates to that same runtime. The scheduler tracks its
 spawned execution tasks, refuses new triggers on stop (including after async
 step loading), and joins accepted executions on cooperative shutdown. A forced
 host abort or process crash still interrupts those tasks and is **not**
@@ -79,9 +81,10 @@ inside the owner. The operator UI uses these same contracts.
 
 The module registry installs ProcessFactory and ScenarioFactory. The host
 supplies the database, ModuleRuntimeExtensions and transactional event writer.
-The supervised WorkflowCronScheduler checks durable storage at startup and
-drains accepted work at shutdown. Enable background workers and
-`workflow_cron_enabled` on at least one worker profile.
+The registered Workflow poll validates durable storage at startup and drains
+accepted work at shutdown. Enable background workers on at least one host
+and do not exclude the `workflow_cron` slug in `disabled_module_workers`.
+The legacy `workflow_cron_enabled: false` remains an opt-out.
 
 ## Domain Collaborations
 

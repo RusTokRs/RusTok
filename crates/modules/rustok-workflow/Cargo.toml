@@ -27,6 +27,7 @@ server = [
     "dep:hex",
     "dep:rustok-workflow-ports",
     "dep:rustok-api",
+    "dep:rustok-runtime",
     "dep:rustok-events",
     "dep:rustok-web",
     "dep:sea-orm",
@@ -50,6 +51,7 @@ rustok-web = { workspace = true, optional = true }
 rustok-workflow-ports = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
 rustok-core = { workspace = true, optional = true }
+rustok-runtime = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }

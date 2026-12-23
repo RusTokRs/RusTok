@@ -671,9 +671,22 @@ async fn scheduler_resumes_overdue_work_and_preserves_a_revoked_author() {
         .unwrap();
     make_due(&db, id).await;
     let (stop, rx) = tokio::sync::watch::channel(false);
-    let scheduler = crate::WorkflowCronScheduler::new(db.clone()).with_extensions(&extensions);
-    scheduler.validate_persistence().await.unwrap();
-    let worker = scheduler.start_with_stop(rx);
+    use rustok_runtime::{HostRuntimeContext, ModuleWorkRegistration, ModuleWorkScheduler};
+    let scheduler = ModuleWorkScheduler::new();
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(Arc::new(extensions))
+        .with_shared_value(rustok_core::events::TransactionalEventBus::new(Arc::new(
+            rustok_core::events::MemoryTransport::new(),
+        )));
+    super::super::WorkflowWorkRegistration
+        .register(&host, &scheduler)
+        .await
+        .unwrap();
+    let worker = tokio::spawn(async move {
+        scheduler
+            .run_until_stopped(rx, std::time::Duration::from_millis(10))
+            .await;
+    });
     tokio::time::timeout(std::time::Duration::from_secs(4), async {
         while execution(&db, id).await.status == ExecutionStatus::Running {
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;

@@ -30,6 +30,7 @@ server = [
     "dep:rustok-api",
     "dep:rustok-build-source",
     "dep:rustok-module-sdk",
+    "dep:rustok-runtime",
     "dep:rustok-module-template",
     "dep:rustok-modules",
     "dep:rustok-sandbox",
@@ -61,6 +62,7 @@ sea-orm-migration = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
 rustok-core = { workspace = true, optional = true }
+rustok-runtime = { workspace = true, optional = true }
 rustok-telemetry = { workspace = true, optional = true }
 rustok-sandbox = { workspace = true, features = ["rhai"], optional = true }
 rustok-build-source = { workspace = true, optional = true }

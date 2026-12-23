@@ -179,7 +179,266 @@ fn root_body(block: &Block, imported: bool) -> Option<usize> {
     (!block.stmts.iter().any(|stmt| matches!(stmt, Stmt::Item(_)))).then_some(found)
 }
 
-pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) -> Vec<usize> {
+// Rule-owned admission: only the witnessed stateful SHA-256 return suffix.
+// The shared flow query verifies the initializer identity and single use;
+// this adapter accounts for the otherwise opaque constructor/prefix effects
+// and excludes any independent post-sink or deferred consumer.
+struct StatefulCandidate<'a> {
+    root: &'a Block,
+    sink: &'a Expr,
+    constructor: &'a Expr,
+    prefix: Option<&'a Expr>,
+    origin: &'a Expr,
+}
+
+fn call_argument<'a>(expr: &'a Expr, names: &[&str]) -> Option<&'a Expr> {
+    let Expr::Call(call) = strip_parens(expr) else {
+        return None;
+    };
+    let Expr::Path(path) = strip_parens(&call.func) else {
+        return None;
+    };
+    (call.attrs.is_empty()
+        && call.args.len() == 1
+        && path.qself.is_none()
+        && path_matches(&path.path, names)
+        && path
+            .path
+            .segments
+            .iter()
+            .all(|part| matches!(part.arguments, PathArguments::None)))
+    .then(|| call.args.first())
+    .flatten()
+}
+
+fn finalized_tail(expr: &Expr, hasher: &Ident) -> bool {
+    let expr = match strip_parens(expr) {
+        Expr::Return(ret) if ret.attrs.is_empty() => {
+            let Some(expr) = ret.expr.as_deref() else {
+                return false;
+            };
+            expr
+        }
+        _ => expr,
+    };
+    let Some(mut encoded) = call_argument(expr, &["Ok", "Result::Ok"]) else {
+        return false;
+    };
+    // No format capture or extra argument is permitted after the buffer move.
+    let args;
+    if let Expr::Macro(mac) = strip_parens(encoded) {
+        if !mac.attrs.is_empty()
+            || !path_matches(&mac.mac.path, &["format", "std::format", "alloc::format"])
+            || !bounded_tokens(mac.mac.tokens.clone(), &mut 64)
+        {
+            return false;
+        }
+        let Ok(parsed) =
+            Punctuated::<Expr, Token![,]>::parse_terminated.parse2(mac.mac.tokens.clone())
+        else {
+            return false;
+        };
+        args = parsed;
+        if args.len() != 2
+            || !matches!(args.first(), Some(Expr::Lit(lit))
+                if lit.attrs.is_empty() && matches!(&lit.lit, Lit::Str(text) if text.value() == "sha256:{}"))
+        {
+            return false;
+        }
+        let Some(arg) = args.last() else {
+            return false;
+        };
+        encoded = arg;
+    }
+    let Some(finalized) = call_argument(encoded, &["hex::encode"]) else {
+        return false;
+    };
+    matches!(strip_parens(finalized), Expr::MethodCall(call)
+        if call.attrs.is_empty() && call.method == "finalize" && call.turbofish.is_none()
+            && call.args.is_empty() && local_path_name(&call.receiver) == Some(hasher))
+}
+
+fn update_argument<'a>(stmt: &'a Stmt, hasher: &Ident) -> Option<(&'a Expr, &'a Expr)> {
+    let Stmt::Expr(expr @ Expr::MethodCall(call), Some(_)) = stmt else {
+        return None;
+    };
+    if !call.attrs.is_empty()
+        || call.method != "update"
+        || call.turbofish.is_some()
+        || call.args.len() != 1
+        || local_path_name(&call.receiver) != Some(hasher)
+    {
+        return None;
+    }
+    Some((expr, call.args.first()?))
+}
+
+fn byte_prefix(
+    arg: &Expr,
+    file: &syn::File,
+    sig: &syn::Signature,
+    preceding: &[Stmt],
+    outer: Option<&Generics>,
+) -> bool {
+    if matches!(arg, Expr::Lit(lit) if lit.attrs.is_empty() && matches!(lit.lit, Lit::ByteStr(_))) {
+        return true;
+    }
+    let Some(name) = local_path_name(arg) else {
+        return false;
+    };
+    // A root constant is eligible only with no preceding local bindings,
+    // macro statements or parameter/generic spelling that could shadow it.
+    if preceding
+        .iter()
+        .any(|stmt| !matches!(stmt, Stmt::Expr(expr, _) if !matches!(expr, Expr::Macro(_))))
+        || sig.inputs.iter().any(|arg| match arg {
+            syn::FnArg::Receiver(_) => false,
+            syn::FnArg::Typed(arg) => plain_binding(&arg.pat).is_none_or(|param| param == name),
+        })
+        || std::iter::once(&sig.generics).chain(outer).any(|generics| {
+            generics
+                .params
+                .iter()
+                .any(|param| matches!(param, GenericParam::Const(param) if &param.ident == name))
+        })
+    {
+        return false;
+    }
+    file.items.iter().any(|item| matches!(item, Item::Const(constant)
+        if &constant.ident == name && constant.attrs.is_empty()
+        && matches!(&*constant.expr, Expr::Lit(lit) if lit.attrs.is_empty() && matches!(lit.lit, Lit::ByteStr(_)))))
+}
+
+fn stateful_candidate<'a>(
+    file: &'a syn::File,
+    sig: &syn::Signature,
+    block: &'a Block,
+    outer: Option<&Generics>,
+) -> Option<StatefulCandidate<'a>> {
+    // At most one constant domain-prefix update between construction and
+    // the selected byte update; no opaque statements after that update.
+    let Stmt::Expr(tail, semicolon) = block.stmts.last()? else {
+        return None;
+    };
+    if conditional_expression(tail)
+        || (semicolon.is_some() && !matches!(strip_parens(tail), Expr::Return(_)))
+        || block.stmts.iter().any(|stmt| matches!(stmt, Stmt::Item(_)))
+    {
+        return None;
+    }
+    for prefix_count in [0, 1] {
+        let Some(start) = block.stmts.len().checked_sub(4 + prefix_count) else {
+            continue;
+        };
+        let [Stmt::Local(buffer), Stmt::Local(hasher), rest @ ..] = &block.stmts[start..] else {
+            continue;
+        };
+        if !buffer.attrs.is_empty() || !hasher.attrs.is_empty() {
+            continue;
+        }
+        let Some(bytes) = plain_binding(&buffer.pat) else {
+            continue;
+        };
+        let syn::Pat::Ident(binding) = &hasher.pat else {
+            continue;
+        };
+        if binding.mutability.is_none()
+            || binding.by_ref.is_some()
+            || binding.subpat.is_some()
+            || !binding.attrs.is_empty()
+            || &binding.ident == bytes
+        {
+            continue;
+        }
+        let (Some(init), Some(constructor)) = (&buffer.init, &hasher.init) else {
+            continue;
+        };
+        if init.diverge.is_some()
+            || constructor.diverge.is_some()
+            || propagated_serializer(&init.expr).is_none()
+            || !matches!(&*constructor.expr, Expr::Call(call)
+                if call.attrs.is_empty() && call.args.is_empty()
+                    && matches!(&*call.func, Expr::Path(path)
+                        if path.qself.is_none() && path_matches(&path.path, &["Sha256::new"])
+                        && path.path.segments.iter().all(|part| matches!(part.arguments, PathArguments::None))))
+            || !finalized_tail(tail, &binding.ident)
+        {
+            continue;
+        }
+        let Some((sink, arg)) = update_argument(&rest[prefix_count], &binding.ident) else {
+            continue;
+        };
+        if local_path_name(arg) != Some(bytes) {
+            continue;
+        }
+        let prefix = if prefix_count == 1 {
+            let Some((call, arg)) = update_argument(&rest[0], &binding.ident) else {
+                continue;
+            };
+            if local_path_name(arg) == Some(bytes)
+                || local_path_name(arg) == Some(&binding.ident)
+                || !byte_prefix(arg, file, sig, &block.stmts[..start], outer)
+            {
+                continue;
+            }
+            Some(call)
+        } else {
+            None
+        };
+        return Some(StatefulCandidate {
+            root: block,
+            sink,
+            constructor: &constructor.expr,
+            prefix,
+            origin: strip_parens(&init.expr),
+        });
+    }
+    None
+}
+
+fn stateful_findings(file: &syn::File, candidates: &[StatefulCandidate<'_>]) -> Vec<usize> {
+    if candidates.is_empty() || candidates.len() > 64 {
+        return Vec::new();
+    }
+    let accounted: Vec<_> = candidates
+        .iter()
+        .flat_map(|candidate| std::iter::once(candidate.constructor).chain(candidate.prefix))
+        .collect();
+    let mut output = Vec::new();
+    let roots: Vec<_> = candidates.iter().map(|candidate| candidate.root).collect();
+    crate::dataflow::visit_single_use_call_origins(
+        file,
+        Some(&roots),
+        |expr| {
+            if !candidates
+                .iter()
+                .any(|candidate| std::ptr::eq(candidate.sink, expr))
+            {
+                return None;
+            }
+            let Expr::MethodCall(call) = expr else {
+                return None;
+            };
+            call.args.first()
+        },
+        |expr| propagated_serializer(expr).is_some(),
+        &accounted,
+        |sink, origin| {
+            if candidates.iter().any(|candidate| {
+                std::ptr::eq(candidate.sink, sink) && std::ptr::eq(candidate.origin, origin)
+            }) && let Some(serializer) = propagated_serializer(origin)
+            {
+                output.push(serializer.span().start().line);
+            }
+        },
+    );
+    output
+}
+
+pub(super) fn scan(
+    file: &syn::File,
+    lines: &[crate::source::SourceLine<'_>],
+) -> (Vec<usize>, Vec<usize>) {
     if is_test_item(&file.attrs)
         || file
             .items
@@ -188,10 +447,11 @@ pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) ->
         || !lines.iter().any(|line| line.syntax.contains("Sha256"))
         || !lines.iter().any(|line| line.syntax.contains("to_vec"))
     {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let imported = file.items.iter().any(|item| matches!(item, Item::Use(item) if item.attrs.is_empty() && sha256_import(&item.tree)));
     let mut output = Vec::new();
+    let mut candidates = Vec::new();
     let supported = |attrs: &[syn::Attribute], generics: &Generics| {
         !is_test_item(attrs) && !conditional_attributes(attrs) && !generic_shadow(generics)
     };
@@ -199,6 +459,12 @@ pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) ->
         match item {
             Item::Fn(function) if supported(&function.attrs, &function.sig.generics) => {
                 output.extend(root_body(&function.block, imported));
+                if imported
+                    && let Some(candidate) =
+                        stateful_candidate(file, &function.sig, &function.block, None)
+                {
+                    candidates.push(candidate);
+                }
             }
             Item::Impl(implementation)
                 if supported(&implementation.attrs, &implementation.generics) =>
@@ -208,13 +474,23 @@ pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) ->
                         && supported(&method.attrs, &method.sig.generics)
                     {
                         output.extend(root_body(&method.block, imported));
+                        if imported
+                            && let Some(candidate) = stateful_candidate(
+                                file,
+                                &method.sig,
+                                &method.block,
+                                Some(&implementation.generics),
+                            )
+                        {
+                            candidates.push(candidate);
+                        }
                     }
                 }
             }
             _ => {}
         }
     }
-    output
+    (output, stateful_findings(file, &candidates))
 }
 
 #[cfg(test)]
@@ -317,6 +593,7 @@ mod flow_preview {
         let mut pairs = Vec::new();
         let incomplete = dataflow::visit_single_use_call_origins(
             &file,
+            None,
             |expr| {
                 if !select(expr) {
                     return None;
@@ -354,6 +631,15 @@ mod flow_preview {
             assert_eq!(pairs.len(), 1, "{path}: {pairs:?}, incomplete {incomplete}");
             let (without, incomplete) = observe(&source, method, false);
             assert!(without.is_empty() && incomplete, "{path}: {without:?}");
+            let findings = crate::scan_source(Path::new(path), &source);
+            assert!(
+                findings.iter().any(
+                    |finding| finding.pattern_id == "P-RUST-INTERMEDIATE-COLLECT"
+                        && finding.line == pairs[0].0
+                        && finding.message.contains("stateful SHA-256")
+                ),
+                "{path}: {findings:?}"
+            );
         }
     }
 
@@ -384,6 +670,7 @@ fn digest(value: &Value) -> Result<String, Error> {
         let expr = local.init.as_ref().expect("constructor init").expr.as_ref();
         assert!(dataflow::visit_single_use_call_origins(
             &file,
+            None,
             |_| None,
             |_| true,
             &[expr; 129],

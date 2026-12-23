@@ -9,6 +9,7 @@ mod m20260726_000008_create_release_imports;
 mod m20260825_000009_create_component_candidates;
 mod m20260913_000010_add_script_presentations;
 mod m20260914_000011_add_script_presentation_translation_change_plane;
+mod m20261223_000012_add_alloy_cron_cursor;
 
 pub use crate::{ScriptExecutionsMigration, ScriptsMigration};
 
@@ -39,6 +40,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260825_000009_create_component_candidates::Migration),
         Box::new(m20260913_000010_add_script_presentations::Migration),
         Box::new(m20260914_000011_add_script_presentation_translation_change_plane::Migration),
+        Box::new(m20261223_000012_add_alloy_cron_cursor::Migration),
     ]
 }
 
@@ -60,6 +62,7 @@ mod tests {
             "m20260825_000009_create_component_candidates",
             "m20260913_000010_add_script_presentations",
             "m20260914_000011_add_script_presentation_translation_change_plane",
+            "m20261223_000012_add_alloy_cron_cursor",
         ];
         let migrations = AlloyMigrationSource.migrations();
         assert_eq!(

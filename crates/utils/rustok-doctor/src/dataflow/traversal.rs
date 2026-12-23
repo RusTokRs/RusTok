@@ -965,6 +965,28 @@ impl<'ast> FileAnalysis<'ast> {
     }
 
     fn bounded(file: &'ast syn::File, limits: Limits, work: usize) -> Self {
+        Self::bounded_selected(file, limits, work, |_| true)
+    }
+
+    // Preserve ordinary discovery (including enclosing cfg/test context),
+    // but spend binding work only on requested exact function bodies.
+    pub(super) fn selected_functions(
+        file: &'ast syn::File,
+        limits: Limits,
+        blocks: &[&syn::Block],
+    ) -> Self {
+        Self::bounded_selected(file, limits, MAX_FILE_WORK, |body| {
+            matches!(body, Body::Function(_, block)
+                if blocks.iter().any(|selected| std::ptr::eq(*selected, block)))
+        })
+    }
+
+    fn bounded_selected(
+        file: &'ast syn::File,
+        limits: Limits,
+        work: usize,
+        mut select: impl FnMut(Body<'ast>) -> bool,
+    ) -> Self {
         let mut discovery = Discovery {
             roots: Vec::new(),
             #[cfg(test)]
@@ -989,6 +1011,9 @@ impl<'ast> FileAnalysis<'ast> {
             incomplete: discovery.failure,
         };
         for spec in discovery.roots {
+            if !select(spec.body) {
+                continue;
+            }
             if remaining == 0 {
                 result.incomplete = Some(Limit::FileWork);
                 break;
@@ -1384,6 +1409,41 @@ trait Contract {
                 (RootKind::Closure, Some(2))
             ]
         );
+    }
+
+    #[test]
+    fn selected_function_analysis_preserves_cfg_context_and_identity() {
+        let file = syn::parse_file(
+            r#"fn ignored() { let x = a(); let deferred = || x; }
+#[cfg(feature = "extra")]
+impl Owner { fn selected(&self) { let bytes = a(); sink(bytes); } }
+#[cfg(test)]
+fn excluded() {}"#,
+        )
+        .unwrap();
+        let syn::Item::Impl(owner) = &file.items[1] else {
+            panic!("impl");
+        };
+        let syn::ImplItem::Fn(method) = &owner.items[0] else {
+            panic!("method");
+        };
+        let syn::Item::Fn(test) = &file.items[2] else {
+            panic!("test");
+        };
+        let clone = method.block.clone();
+        let analysis = FileAnalysis::selected_functions(
+            &file,
+            Limits::default(),
+            &[&method.block, &test.block, &clone],
+        );
+        assert_eq!(analysis.incomplete, None);
+        assert_eq!(analysis.roots.len(), 1);
+        let selected = &analysis.roots[0];
+        assert!(selected.optional);
+        assert!(
+            matches!(selected.body, Body::Function(_, body) if std::ptr::eq(body, &method.block))
+        );
+        assert!(selected.result.is_ok());
     }
 
     #[test]

@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use syn::spanned::Spanned;
 
 use super::{
-    Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget,
+    Analysis, DefinitionId, Error, FileFlow, NodeId, NodeKind, QueryBudget,
     transfer::{Mutation, Transfers, rhs},
 };
 #[cfg(test)]
 use super::{
-    NodeKind, UseLink,
+    UseLink,
     evidence::{Evidence, EvidenceError},
 };
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
@@ -2771,21 +2771,25 @@ pub(crate) fn visit_named_call_origins<P: Copy>(
 /// The query verifies one modeled root occurrence and checks hidden effects
 /// on the route to the selected sink; it is not global liveness or a proof
 /// about opaque effects after the sink or other execution roots.
-#[cfg(test)]
 pub(crate) fn visit_single_use_call_origins<'ast>(
     file: &'ast syn::File,
+    selected_roots: Option<&[&syn::Block]>,
     mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     mut classify: impl FnMut(&syn::Expr) -> bool,
     accounted_calls: &[&'ast syn::Expr],
     mut visit: impl FnMut(&syn::Expr, &syn::Expr),
 ) -> bool {
-    let flow = FileFlow::analyze(file);
+    if accounted_calls.len() > 128 || selected_roots.is_some_and(|roots| roots.len() > 64) {
+        return true;
+    }
+    let flow = match selected_roots {
+        Some([]) => return false,
+        Some(roots) => FileFlow::selected_functions(file, roots),
+        None => FileFlow::analyze(file),
+    };
     let solved = FileSolutions::<()>::solve(&flow);
     let mut incomplete = solved.incomplete;
     let mut work = QueryBudget::default();
-    if accounted_calls.len() > 128 {
-        return true;
-    }
     let allowed: BTreeSet<_> = accounted_calls
         .iter()
         .map(|call| std::ptr::from_ref(*call))

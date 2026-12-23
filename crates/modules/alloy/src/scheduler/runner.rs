@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use chrono::{Duration as ChronoDuration, Utc};
 use cron::Schedule;
-use tokio::sync::RwLock;
-use tokio::time::{Duration, interval};
+use rustok_runtime::{ModuleWorkError, ModuleWorkPoller, ModuleWorkScheduler};
+use std::time::Duration;
+use tokio::sync::{RwLock, watch};
 use tracing::{error, info, warn};
 
 use crate::context::{ExecutionContext, ExecutionPhase};
@@ -19,20 +20,53 @@ const EVIDENCE_RETENTION_SWEEP_LIMIT: u16 = 64;
 const EVIDENCE_RETENTION_SWEEP_INTERVAL: ChronoDuration = ChronoDuration::minutes(1);
 
 pub struct Scheduler<S: ScriptRegistry + 'static> {
-    executor: ScriptExecutor<S>,
+    executor: Arc<ScriptExecutor<S>>,
     registry: Arc<S>,
     jobs: Arc<RwLock<HashMap<ScriptId, ScheduledJob>>>,
-    running: Arc<RwLock<bool>>,
+    stop_signal: Arc<parking_lot::Mutex<Option<watch::Sender<bool>>>>,
     retention_next_run: Arc<RwLock<chrono::DateTime<Utc>>>,
+}
+
+impl<S: ScriptRegistry + 'static> Clone for Scheduler<S> {
+    fn clone(&self) -> Self {
+        Self {
+            executor: self.executor.clone(),
+            registry: self.registry.clone(),
+            jobs: self.jobs.clone(),
+            stop_signal: self.stop_signal.clone(),
+            retention_next_run: self.retention_next_run.clone(),
+        }
+    }
+}
+
+struct RunningGuard(Arc<parking_lot::Mutex<Option<watch::Sender<bool>>>>);
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        self.0.lock().take();
+    }
+}
+
+#[async_trait::async_trait]
+impl<S: ScriptRegistry + 'static> ModuleWorkPoller for Scheduler<S> {
+    fn worker_slug(&self) -> &'static str {
+        "alloy_embedded_cron"
+    }
+
+    async fn poll(&self, stop: &watch::Receiver<bool>) -> Result<(), ModuleWorkError> {
+        self.tick_with_stop(stop).await;
+        Ok(())
+    }
+
+    async fn drain(&self) {}
 }
 
 impl<S: ScriptRegistry + 'static> Scheduler<S> {
     pub fn new(executor: ScriptExecutor<S>, registry: Arc<S>) -> Self {
         Self {
-            executor,
+            executor: Arc::new(executor),
             registry,
             jobs: Arc::new(RwLock::new(HashMap::new())),
-            running: Arc::new(RwLock::new(false)),
+            stop_signal: Arc::new(parking_lot::Mutex::new(None)),
             retention_next_run: Arc::new(RwLock::new(Utc::now())),
         }
     }
@@ -59,35 +93,33 @@ impl<S: ScriptRegistry + 'static> Scheduler<S> {
         Ok(jobs.len())
     }
 
+    /// Standalone in-memory compatibility entry point. Production uses the
+    /// Alloy-owned durable poller instead, through module-work registration.
     pub async fn start(&self) {
-        {
-            let mut running = self.running.write().await;
-            if *running {
+        let (sender, receiver) = watch::channel(false);
+        let _running = {
+            let mut stop = self.stop_signal.lock();
+            if stop.is_some() {
                 warn!("Scheduler already running");
                 return;
             }
-            *running = true;
+            *stop = Some(sender);
+            RunningGuard(self.stop_signal.clone())
+        };
+        let scheduler = ModuleWorkScheduler::new();
+        if let Err(error) = scheduler.register_poller(Arc::new(self.clone())).await {
+            error!(%error, "Alloy embedded scheduler registration failed");
+            return;
         }
-
-        info!("Scheduler started");
-        let mut ticker = interval(Duration::from_secs(1));
-
-        loop {
-            ticker.tick().await;
-
-            if !*self.running.read().await {
-                info!("Scheduler stopped");
-                break;
-            }
-
-            self.tick().await;
-        }
+        scheduler
+            .run_until_stopped(receiver, Duration::from_secs(1))
+            .await;
     }
 
     pub async fn stop(&self) {
-        let mut running = self.running.write().await;
-        *running = false;
-        info!("Scheduler stop requested");
+        if let Some(stop) = self.stop_signal.lock().as_ref() {
+            stop.send_replace(true);
+        }
     }
 
     pub async fn status(&self) -> Vec<ScheduledJob> {
@@ -95,7 +127,16 @@ impl<S: ScriptRegistry + 'static> Scheduler<S> {
         jobs.values().cloned().collect()
     }
 
+    #[cfg(test)]
     async fn tick(&self) {
+        let (_keepalive, stop) = watch::channel(false);
+        self.tick_with_stop(&stop).await;
+    }
+
+    async fn tick_with_stop(&self, stop: &watch::Receiver<bool>) {
+        if *stop.borrow() {
+            return;
+        }
         let now = Utc::now();
         self.reap_expired_evidence(now).await;
         let mut jobs_to_run = Vec::new();
@@ -110,6 +151,9 @@ impl<S: ScriptRegistry + 'static> Scheduler<S> {
         }
 
         for script_id in jobs_to_run {
+            if *stop.borrow() {
+                break;
+            }
             self.execute_job(script_id).await;
         }
     }
@@ -150,6 +194,16 @@ impl<S: ScriptRegistry + 'static> Scheduler<S> {
                 return;
             }
         };
+
+        let still_scheduled = {
+            let jobs = self.jobs.read().await;
+            jobs.get(&script_id).is_some_and(|job| script.is_executable()
+                && matches!(&script.trigger, ScriptTrigger::Cron { expression } if expression == &job.cron_expression))
+        };
+        if !still_scheduled {
+            self.jobs.write().await.remove(&script_id);
+            return;
+        }
 
         info!("Executing scheduled script: {}", script.name);
 

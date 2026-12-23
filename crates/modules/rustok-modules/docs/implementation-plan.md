@@ -1544,7 +1544,15 @@ payload media type, admission, dependency graph and capability revisions, ABI,
 policy, reports, claims, desired/observed heads,
 idempotency receipts, and transactional events; rejects stale lifecycle
 identity; and alone activates a fully healthy set. Node agents can claim and
-report only one exact assignment. `SeaOrmArtifactNodeReadiness` now gates the
+report only one exact assignment. Forward phase work now precedes healthy or
+active observation claims on the same node. The owner binds exact DB-clock
+claim and heartbeat deadlines and validates the persisted assignment and
+payload locator, original lease deadline, complete report receipt and
+aggregate observations/heads after storage/outbox work. The authorizer
+receives the transaction and is rechecked before settlement; topology resolution
+stays outside owner locks. Stock active/healthy monitoring, safe replacement
+of stale in-flight desired reconciliation and physical node convergence are
+not established by these owner corrections. `SeaOrmArtifactNodeReadiness` now gates the
 server's non-lifecycle artifact executor against the observed head, comparing
 the selected installation, current admission, current canonical policy
 revision, and both desired/observed identities exactly, including payload kind

@@ -8,7 +8,7 @@ status: verified
 ---
 # Scheduled Operations
 
-RusToK does not run a scheduler inside `apps/server`. Schedule typed
+For deployment-managed operations, schedule typed
 `rustok-cli` commands with the deployment platform's
 cron or job runner. Each invocation must receive `RUSTOK_DATABASE_URL` (or
 `DATABASE_URL`) and any command-specific settings through
@@ -38,9 +38,20 @@ are idempotent where their owner contract requires retry-safe operation.
 
 ## Runtime schedulers
 
-`WorkflowCronScheduler` and the Alloy scheduler are capability-owned runtime
-services. They are started through their respective host runtime composition;
-they are not deployment cron jobs and are not configured in this guide.
+The host runs one generic `rustok-runtime::ModuleWorkScheduler` for registered
+module work. Workflow registers its cron and continuation poll through
+`ModuleWorkRegistrations`; its database claims, firings and reconciliation
+remain Workflow-owned. The standalone Workflow entry points delegate to
+the same runtime. Alloy registers `alloy_cron` through the same contract;
+its durable cursor owns per-tenant/script dispatch fencing and recovers
+from a matching terminal script execution log. Missing or uncertain
+completion evidence blocks new runs rather than replaying a script.
+
+A module registers a worker under a stable slug. The host owns lifecycle and
+cadence; it does not import the module's schedule types. Disable a registered
+worker with `runtime.background_workers.disabled_module_workers`, for example
+`[workflow_cron]`. A deployment can run multiple worker hosts because owners
+must fence durable effects across replicas.
 
 ## Related Documents
 

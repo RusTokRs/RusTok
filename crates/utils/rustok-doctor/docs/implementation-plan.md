@@ -222,6 +222,47 @@ and measure added analysis cost before enabling a rule-owned
 production adapter. Keep the current default scanner and all existing
 diagnostics unchanged until then.
 
+### D03: first selected-root production consumer — 2026-12-23
+
+Enable the existing code-quality advisory P-RUST-INTERMEDIATE-COLLECT
+for the witnessed stateful JSON SHA-256 suffix (no new IDs). The adapter
+requires an immutable propagated JSON buffer, fresh imported SHA-256
+constructor, at most one literal/root byte-string constant prefix, direct
+move into the same hasher and exact finalization/return wrappers. Unknown
+post-sink code, conditional/test roots, a borrowed or reused buffer,
+prefix shadowing, arbitrary prefix calls and hidden format capture do not
+qualify. It checks exact initializer/sink AST identities through the
+shared single-use origin query; ordinary unknown effects remain intact.
+No owner rewrite or automatic patch application.
+
+A prefilter admits at most 64 exact function/method bodies per file;
+the common discovery keeps enclosing cfg/test context, but bindings,
+CFG, reaching links and fixpoints are built only for selected bodies.
+The 128 exact-call and shared query budgets remain, and a file without
+a suffix candidate incurs no shared flow analysis. This is a narrowly
+integrated production consumer, not a global D03 migration or type
+proof. Direct inline digest-update expressions in migrations remain
+unassessed; do not duplicate the existing direct digest or JSON-size
+rules. Pages read-to-write remains a test-only shared-flow consumer;
+its existing native warning is unchanged.
+
+Six focused tests cover the two owner shapes through the public source
+scanner, existing direct digest parity, selected-root cfg/identity,
+hidden/extra use, shadowing, unknown effects and budget boundaries.
+Strict Doctor-only Clippy and fmt passed. The prior typed plain/domain
+digest replay (13,931,501 bytes, ~13.5 MiB avoided peak allocation)
+remains applicable because no owner byte or error contract changed.
+
+Exact previous PR head `93981b1` versus selected-root candidate,
+locked debug binaries, five interleaved runs per file, workers=1:
+Installer receipt 0→1 (line 160), Sandbox harness 1→2 (line 125);
+Migration schema_diff 0→0 and Pages build script 1→1. All previous
+findings are byte-identical as JSON objects, no AST failures. Median
+wall ms before→after: 148.6→125.4, 144.0→133.7, 184.7→161.1,
+52.5→46.5 respectively. These noisy small-file measurements show no
+measurable added latency, not a claimed scanner speedup or release
+performance gate. No Product scan, no owner edits, no manual full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

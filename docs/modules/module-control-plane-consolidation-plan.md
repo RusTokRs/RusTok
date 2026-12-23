@@ -3958,6 +3958,11 @@ workers, transports, and UI.
   receipts, status changes, and outbox events commit atomically. The owner, not
   an agent, converts an entirely healthy set to active and advances the
   observed head; post-convergence failure clears that head into `degraded`.
+  Forward assignment phases precede observation claims on the same node.
+  Claim/renew/report settlement reads exact durable facts and rechecks the
+  original lease after storage/outbox work, with transaction-bound host
+  authorization. Stale in-flight desired-set replacement and stock node
+  monitoring remain open, independently of physical process/traffic proof.
   The server's non-lifecycle artifact executor now consumes the read-only
   `SeaOrmArtifactNodeReadiness` gate before CAS/sandbox execution. It requires
   a configured stable node UUID and compares the selected installation, live

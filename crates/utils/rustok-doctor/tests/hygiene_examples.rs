@@ -2632,6 +2632,64 @@ mod tests {
 }
 
 #[test]
+fn stateful_json_digest_requires_single_use_and_finalization() {
+    let source = r#"
+use sha2::{Digest, Sha256};
+const DOMAIN: &[u8] = b"domain";
+fn digest(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    let mut hasher = Sha256::new();
+    hasher.update(DOMAIN);
+    hasher.update(bytes);
+    Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/stateful_digest.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [5]);
+    let no_prefix = source.replace("    hasher.update(DOMAIN);\n", "").replace(
+        "format!(\"sha256:{}\", hex::encode(hasher.finalize()))",
+        "hex::encode(hasher.finalize())",
+    );
+    assert_eq!(scan(&no_prefix), [5]);
+    for (before, after) in [
+        ("hasher.update(bytes);", "hasher.update(&bytes);"),
+        (
+            "hasher.update(bytes);",
+            "audit(&bytes); hasher.update(bytes);",
+        ),
+        (
+            "hasher.update(bytes);",
+            "hasher.update(bytes); observe!(bytes);",
+        ),
+        (
+            "hasher.update(bytes);",
+            "hasher.update(bytes); let deferred = || other();",
+        ),
+        ("hasher.update(DOMAIN);", "hasher.update(other());"),
+        ("hasher.update(DOMAIN);", "hasher.update(bytes.clone());"),
+        ("let bytes =", "let mut bytes ="),
+        ("let bytes =", "let DOMAIN = other(); let bytes ="),
+        ("value: &Value", "DOMAIN: &[u8], value: &Value"),
+        ("Sha256::new()", "custom::Sha256::new()"),
+        ("hasher.finalize()", "other.finalize()"),
+        ("sha256:{}", "sha256:{bytes:?}:{}"),
+        ("fn digest", "#[cfg(feature = \"extra\")] fn digest"),
+        ("let mut hasher", "use custom::Sha256; let mut hasher"),
+    ] {
+        assert!(
+            scan(&source.replace(before, after)).is_empty(),
+            "{before} -> {after}"
+        );
+    }
+}
+
+#[test]
 fn json_string_size_review_preserves_retained_bytes() {
     let source = r#"
 fn direct(value: &Value) -> Result<usize, Error> {

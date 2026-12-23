@@ -524,6 +524,7 @@ mod flow_preview {
         let mut pairs = Vec::new();
         let incomplete = dataflow::visit_single_use_call_origins(
             &file,
+            None,
             |expr| {
                 let Expr::Call(call) = expr else {
                     return None;
