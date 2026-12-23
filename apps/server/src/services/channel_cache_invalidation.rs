@@ -712,7 +712,11 @@ pub async fn start_channel_cache_invalidation_listener(
             run_local_worker(receiver, local_listener.clone())
         });
 
-    let redis_task = if cache.redis_client_initialized() {
+    let redis_task = if cache
+        .invalidations()
+        .subscription_plan()
+        .can_start_shared_worker()
+    {
         let redis_cache = cache.clone();
         let redis_listener = listener.clone();
         Some(spawn_supervised_worker(

@@ -150,11 +150,12 @@ pub use refresh::{
 pub use service::{
     CacheBackendOperationError, CacheBackendOptions, CacheHealthReport, CacheInvalidationError,
     CacheInvalidationMessage, CacheInvalidationMessageError, CacheInvalidationOutcome,
-    CacheInvalidationService, CacheInvalidationStats, CacheInvalidationTransportError,
-    CacheLoadResult, CacheLoadSource, CacheService, DEFAULT_MAX_IN_FLIGHT_CACHE_LOADS,
-    DEFAULT_MAX_SHARED_CACHE_BACKENDS, LocalCacheInvalidationSubscription,
-    MAX_CACHE_INVALIDATION_CHANNEL_BYTES, MAX_CACHE_INVALIDATION_KEY_BYTES,
-    MAX_CACHE_LOAD_KEY_BYTES, MIN_CACHE_BACKEND_TTL, format_cache_service_prometheus_metrics,
+    CacheInvalidationService, CacheInvalidationStats, CacheInvalidationSubscriptionPlan,
+    CacheInvalidationTransportError, CacheLoadResult, CacheLoadSource, CacheService,
+    DEFAULT_MAX_IN_FLIGHT_CACHE_LOADS, DEFAULT_MAX_SHARED_CACHE_BACKENDS,
+    LocalCacheInvalidationSubscription, MAX_CACHE_INVALIDATION_CHANNEL_BYTES,
+    MAX_CACHE_INVALIDATION_KEY_BYTES, MAX_CACHE_LOAD_KEY_BYTES, MIN_CACHE_BACKEND_TTL,
+    format_cache_service_prometheus_metrics, format_unavailable_cache_service_prometheus_metrics,
 };
 pub use tenant_generation_observability::{
     TenantGenerationListenerMetrics, format_tenant_generation_listener_prometheus_metrics,

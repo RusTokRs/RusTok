@@ -800,6 +800,8 @@ fn generation_and_invalidation_share_the_resolved_target() {
 
 #[test]
 fn durable_subscribers_require_successful_recovery_before_delivery() {
+    let generation = source("crates/modules/rustok-cache/src/backend_generation.rs");
+    assert!(generation.contains(".read_verified_shared(prefix)"));
     let service = source("crates/modules/rustok-cache/src/service.rs");
     let strict = service
         .split("pub async fn consume_subscription_with_recovery<")
@@ -823,7 +825,11 @@ fn durable_subscribers_require_successful_recovery_before_delivery() {
         let owner_source = source(&format!("apps/server/src/services/{owner}.rs"));
         assert!(owner_source.contains(".consume_subscription_with_recovery("));
         if owner.starts_with("tenant_") {
-            assert!(owner_source.contains(".read_verified_shared(TENANT_CACHE_BACKEND_PREFIX)"));
+            assert!(
+                owner_source.contains(
+                    ".read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)"
+                )
+            );
         }
     }
 }

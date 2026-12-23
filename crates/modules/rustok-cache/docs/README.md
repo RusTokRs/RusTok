@@ -112,7 +112,11 @@ In a non-Redis build, `subscribe_local()` is the baseline single-instance fan-ou
 channels cannot cause it to lag. Unused channel queues are removed when the last
 subscriber drops. The publication receipt counts matching and wildcard receivers,
 not applied invalidations. Local broadcast lag must be handled using the same
-fail-safe principle.
+fail-safe principle. Hosts use `subscription_plan()` to distinguish local-only,
+unavailable shared transport and an admitted shared subscription attempt. Client
+admission is not a health guarantee. Use `read_authoritative_backend_generation()`
+for domain-owned generation recovery: it reads the process-local backend state
+or verifies shared authority, never a shared fallback snapshot.
 
 ## Observability
 

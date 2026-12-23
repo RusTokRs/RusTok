@@ -150,12 +150,7 @@ async fn sync_rate_limit_metrics(ctx: &ServerRuntimeContext) {
 async fn render_cache_service_metrics(ctx: &ServerRuntimeContext) -> String {
     match ctx.shared_get::<CacheService>() {
         Some(cache) => cache.prometheus_metrics().await,
-        None => String::from(
-            "rustok_cache_redis_configured 0\n\
-rustok_cache_redis_healthy 0\n\
-rustok_cache_metrics_enabled 0\n\
-rustok_cache_in_flight_loads 0\n",
-        ),
+        None => rustok_cache::format_unavailable_cache_service_prometheus_metrics(),
     }
 }
 
