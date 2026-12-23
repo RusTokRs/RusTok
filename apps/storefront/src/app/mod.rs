@@ -323,6 +323,8 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                                 outline: plan.outline,
                                 tags: plan.tags,
                                 composer: plan.composer,
+                                breadcrumbs: plan.breadcrumbs,
+                                actions: plan.actions,
                             });
                             page_render()
                         });

@@ -4184,6 +4184,135 @@ fn pagination_review_rejects_deep_source_and_dto_without_aborting() {
 }
 
 #[test]
+fn recursive_punctuation_failure_preserves_lexical_findings_and_parallel_report() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let sources = [
+        (
+            "angle.rs",
+            format!(
+                "type Deep = {}u8{};",
+                "Option<".repeat(256),
+                ">".repeat(256)
+            ),
+        ),
+        (
+            "angle_comma.rs",
+            format!(
+                "type Deep = {}u8{};",
+                "Result<u8, ".repeat(512),
+                ">".repeat(512)
+            ),
+        ),
+        (
+            "postfix.rs",
+            format!(
+                "fn f() {{ let _ = 0_u64{}; }}",
+                ".wrapping_add(1)".repeat(512)
+            ),
+        ),
+        (
+            "unary.rs",
+            format!("fn f() {{ let _ = {}true; }}", "!".repeat(2048)),
+        ),
+        (
+            "binary.rs",
+            format!("fn f() {{ let _ = {}true; }}", "true && ".repeat(8192)),
+        ),
+    ];
+    for (name, source) in sources {
+        fs::write(
+            root.join(name),
+            format!("include!(\"local.rs\");\n{source}"),
+        )
+        .unwrap();
+    }
+    for index in 0..20 {
+        fs::write(root.join(format!("clean_{index}.rs")), "fn clean() {}").unwrap();
+    }
+    let serial = doctor(root, &["--path", ".", "--json", "--threads", "1"]);
+    assert!(serial.status.success(), "{serial:?}");
+    let parallel = doctor(
+        root,
+        &["--path", ".", "--json", "--threads", "4", "--strict"],
+    );
+    assert_eq!(parallel.status.code(), Some(2), "{parallel:?}");
+    assert_eq!(serial.stdout, parallel.stdout);
+    let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
+    let failures = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 5);
+    assert!(failures.iter().all(|failure| {
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains("line 2: AST recursive punctuation")
+    }));
+    assert_eq!(report["scanned_files"], 25);
+    assert_eq!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["pattern_id"] == "P-ZERO-INCLUDE")
+            .count(),
+        5
+    );
+}
+
+#[test]
+fn pagination_review_rejects_flat_recursive_source_and_dto() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("deep.rs"),
+        format!(
+            "type Deep = {}u8{};",
+            "Option<".repeat(256),
+            ">".repeat(256)
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("owner.rs"),
+        "struct Owner; impl Owner { fn page(&self) {} }",
+    )
+    .unwrap();
+    for (source, dto, expected) in [
+        (
+            "deep.rs",
+            "owner.rs",
+            "source AST recursive punctuation exceeds safety limit",
+        ),
+        (
+            "owner.rs",
+            "deep.rs",
+            "DTO AST recursive punctuation exceeds safety limit",
+        ),
+    ] {
+        let output = doctor(
+            root,
+            &[
+                "pagination-review",
+                "--path",
+                source,
+                "--owner",
+                "Owner::page",
+                "--input",
+                "input:Owner",
+                "--dto",
+                dto,
+                "--json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
 fn incomplete_baseline_ast_cannot_pass_a_new_findings_gate() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

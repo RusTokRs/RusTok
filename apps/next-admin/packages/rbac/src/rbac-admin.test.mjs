@@ -77,12 +77,18 @@ const navSource = readFileSync(new URL('./nav.ts', import.meta.url), 'utf8');
 const cleanNavSource = stripTypeScriptTypes(
   navSource
     .replace("import type { NavItem } from '@/types';", '')
+    .replace("import { RBAC_ROLES_PATH } from '@/shared/lib/rbac-history-route';", '')
     .replaceAll('export ', '')
 );
+const routeSource = readFileSync(
+  new URL('../../../src/shared/lib/rbac-history-route.ts', import.meta.url), 'utf8'
+);
+const rolesPath = /export const RBAC_ROLES_PATH = '([^']+)'/.exec(routeSource)?.[1];
+assert.ok(rolesPath, 'the shared role history route must publish the RBAC path');
 const navModule = {};
 compileFunction(`${cleanNavSource}\nnavModule.rbacNavItems = rbacNavItems;`, [
-  'navModule'
-])(navModule);
+  'navModule', 'RBAC_ROLES_PATH'
+])(navModule, rolesPath);
 const { rbacNavItems } = navModule;
 
 test('role dialogs show owner refusals but not private or unconfirmed errors', () => {
@@ -437,7 +443,8 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
         role: persistedRoleReceipt({
           id: vars.input.roleId,
           slug: vars.input.slug,
-          displayName: vars.input.name ?? ''
+          displayName: vars.input.name ?? '',
+          permissions: vars.input.permissions ?? []
         })
       }
     };
@@ -495,7 +502,8 @@ test('updateRole rejects blank name and preserves explicit null description clea
         role: persistedRoleReceipt({
           id: vars.input.roleId,
           slug: vars.input.slug,
-          displayName: vars.input.name ?? ''
+          displayName: vars.input.name ?? '',
+          permissions: vars.input.permissions ?? []
         })
       }
     };
@@ -822,7 +830,7 @@ test('role edit selection preserves dormant persisted grants until explicitly re
   );
   assert.match(
     editDialog,
-    /rolePermissionSelection\(role\.permissions, role\.inactivePermissions \?\? \[\]\)/
+    /rolePermissionSelection\(\s*role\.permissions,\s*role\.inactivePermissions\s*\?\?\s*\[\]\s*\)/
   );
   const rolesTable = readFileSync(
     new URL('./components/roles-table.tsx', import.meta.url),
@@ -1108,7 +1116,7 @@ test('definition dialogs block replay and refresh only the scoped read catalog',
     .split('function handleUnconfirmed()')[0];
   assert.match(
     refresh,
-    /loadRbacOverview\(\{ token, tenantSlug, tenantId, expectedSessionId \}\)/
+    /loadRbacOverview\(\{\s*token,\s*tenantSlug,\s*tenantId,\s*expectedSessionId\s*\}\)/
   );
   assert.match(refresh, /if \(!recovery.mounted.current\) return/);
   assert.doesNotMatch(
@@ -1127,4 +1135,36 @@ test('definition dialogs block replay and refresh only the scoped read catalog',
     assert.match(dialog, /if \(pending.current \|\| writeBlocked/);
     assert.match(dialog, /onUnconfirmed\(\)/);
   }
+});
+
+
+test('role mutations reject the correct identity with an incorrect committed grant set', async () => {
+  const role = persistedRoleReceipt({ permissions: ['users:read'] });
+  const api = createApiModule(async () => ({
+    createRole: { success: true, role },
+    updateRole: { success: true, role }
+  }));
+  await assert.rejects(() => api.createRole({
+    name: 'Editor', slug: 'editor', permissions: ['users:update']
+  }), /Role creation was not confirmed/);
+  await assert.rejects(() => api.updateRole({
+    slug: 'editor', roleId: role.id, permissions: [],
+    expectedGrantSnapshot: 'opened'
+  }), /Role update was not confirmed/);
+  const canonical = createApiModule(async () => ({
+    updateRole: { success: true, role: { ...role, permissions: ['users:manage', 'pages:read'] } }
+  }));
+  assert.equal((await canonical.updateRole({
+    slug: 'editor', roleId: role.id, permissions: [' pages:read ', 'users:*', 'users:manage'],
+    expectedGrantSnapshot: 'opened'
+  })).success, true);
+});
+
+test('unconfirmed catalog refresh withdraws history and assignment authority until reread', () => {
+  const view = readFileSync(new URL('./components/rbac-view.tsx', import.meta.url), 'utf8');
+  const refresh = view.split('function refreshCatalog()')[1].split('function handleUnconfirmed()')[0];
+  assert.match(refresh, /setHistoryAllowed\(false\)/);
+  assert.match(refresh, /setHistoryAllowed\(current\.rbacRoleAssignmentHistoryAllowed\)/);
+  assert.match(view, /historyAllowed && !catalogBlocked && \(/);
+  assert.match(view, /open=\{assignUserRoles && !catalogBlocked && assignDialogOpen\}/);
 });

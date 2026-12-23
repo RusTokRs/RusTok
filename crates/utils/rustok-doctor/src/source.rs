@@ -28,12 +28,62 @@ pub(crate) struct SourceViews<'a> {
     comments: String,
 }
 
-// This is a conservative physical-delimiter bound, not a guarantee
-// against every kind of recursion in Syn or a Rust validity check.
+// Conservative input bounds, not a general recursion guarantee or Rust
+// validity proof. Separate physical groups and recursive punctuation
+// preserve the existing physical 128-group boundary.
 const MAX_AST_DELIMITER_DEPTH: usize = 128;
+const MAX_AST_RECURSIVE_PUNCTUATION: usize = 128;
+
+#[derive(Clone, Copy, Default)]
+struct ParseFrame {
+    opening: u8,
+    opaque_macro: bool,
+    operators: usize,
+    angles: usize,
+}
+
+impl ParseFrame {
+    fn cost(self) -> usize {
+        self.operators + self.angles
+    }
+
+    fn reset(&mut self, total: &mut usize) {
+        *total -= self.cost();
+        self.operators = 0;
+        self.angles = 0;
+    }
+}
+
+fn identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 128
+}
+
+// A closing block immediately followed by an identifier or attribute
+// starts a separate item, statement or block match arm, except for
+// expression-continuing 'as' and 'else'. A following postfix/operator,
+// comma or closing delimiter is deliberately not a reset boundary.
+fn independent_after_brace(tail: &[u8]) -> bool {
+    let Some(start) = tail.iter().position(|byte| !byte.is_ascii_whitespace()) else {
+        return true;
+    };
+    let tail = &tail[start..];
+    let first = tail[0];
+    if first == b'#' {
+        return true;
+    }
+    if !identifier_byte(first) || first.is_ascii_digit() {
+        return false;
+    }
+    let len = tail
+        .iter()
+        .take_while(|&&byte| identifier_byte(byte))
+        .count();
+    !matches!(&tail[..len], b"as" | b"else")
+}
 
 pub(crate) enum RustParseError {
     DelimiterDepth { line: usize },
+    RecursivePunctuation { line: usize },
     Syntax(syn::Error),
 }
 
@@ -44,31 +94,54 @@ impl std::fmt::Display for RustParseError {
                 f,
                 "line {line}: AST delimiter nesting exceeds safety limit {MAX_AST_DELIMITER_DEPTH}"
             ),
+            Self::RecursivePunctuation { line } => write!(
+                f,
+                "line {line}: AST recursive punctuation exceeds safety limit {MAX_AST_RECURSIVE_PUNCTUATION}"
+            ),
             Self::Syntax(error) => write!(f, "line {}: {error}", error.span().start().line),
         }
     }
 }
 
 impl SourceViews<'_> {
-    /// Apply a bound before handing the original source to the recursive
-    /// parser. The existing syntax view masks comments, strings and chars.
-    /// The bounded delimiter stack is also independent of source size.
+    /// Bound physical groups and recursive punctuation before handing the
+    /// original source to the recursive parser. The syntax view masks
+    /// comments, strings and chars. Work and stack are linear and bounded.
     pub(crate) fn parse_rust(&self) -> Result<syn::File, RustParseError> {
-        let mut stack = [0_u8; MAX_AST_DELIMITER_DEPTH];
+        let mut frames = [ParseFrame::default(); MAX_AST_DELIMITER_DEPTH + 1];
         let mut depth = 0;
-        for (offset, byte) in self.syntax.bytes().enumerate() {
+        let mut total = 0;
+        let bytes = self.syntax.as_bytes();
+        let line_at = |offset: usize| {
+            bytes[..offset]
+                .iter()
+                .filter(|&&byte| byte == b'\n')
+                .count()
+                + 1
+        };
+        let mut previous = None;
+        for (offset, &byte) in bytes.iter().enumerate() {
             match byte {
                 b'(' | b'[' | b'{' => {
-                    let Some(slot) = stack.get_mut(depth) else {
-                        let line = self.syntax.as_bytes()[..offset]
-                            .iter()
-                            .filter(|&&byte| byte == b'\n')
-                            .count()
-                            + 1;
-                        return Err(RustParseError::DelimiterDepth { line });
-                    };
-                    *slot = byte;
+                    if depth == MAX_AST_DELIMITER_DEPTH {
+                        return Err(RustParseError::DelimiterDepth {
+                            line: line_at(offset),
+                        });
+                    }
+                    // Syn retains macro arguments as token trees without
+                    // parsing their flat punctuation as Rust expressions.
+                    // Recognize an attached identifier! before the group;
+                    // physical nesting remains bounded inside every macro.
+                    let opaque_macro = frames[depth].opaque_macro
+                        || previous.is_some_and(|bang: usize| {
+                            bytes[bang] == b'!' && bang > 0 && identifier_byte(bytes[bang - 1])
+                        });
                     depth += 1;
+                    frames[depth] = ParseFrame {
+                        opening: byte,
+                        opaque_macro,
+                        ..ParseFrame::default()
+                    };
                 }
                 b')' | b']' | b'}' if depth > 0 => {
                     let opener = match byte {
@@ -76,11 +149,55 @@ impl SourceViews<'_> {
                         b']' => b'[',
                         _ => b'{',
                     };
-                    if stack[depth - 1] == opener {
+                    if frames[depth].opening == opener {
+                        frames[depth].reset(&mut total);
                         depth -= 1;
+                        // Adjacent block statements/items do not form
+                        // one recursive expression. Postfix, operators,
+                        // and else/as retain the enclosing frame's cost.
+                        if byte == b'}'
+                            && !frames[depth].opaque_macro
+                            && independent_after_brace(&bytes[offset + 1..])
+                        {
+                            frames[depth].reset(&mut total);
+                        }
                     }
                 }
+                _ if frames[depth].opaque_macro => {}
+                b';' => frames[depth].reset(&mut total),
+                b',' => {
+                    // Commas separate sibling operands, but may also be
+                    // inside a nested generic type. Retain unmatched '<'
+                    // candidates across commas rather than losing that bound.
+                    total -= frames[depth].operators;
+                    frames[depth].operators = 0;
+                }
+                b'-' if bytes.get(offset + 1) == Some(&b'>') => {}
+                b'>' if offset > 0 && matches!(bytes[offset - 1], b'-' | b'=') => {}
+                b'<' => {
+                    // Angle brackets have ambiguous token roles before Rust
+                    // parsing. Account conservatively without guessing types.
+                    frames[depth].angles += 1;
+                    total += 1;
+                }
+                b'>' if frames[depth].angles > 0 => {
+                    frames[depth].angles -= 1;
+                    total -= 1;
+                }
+                b'.' | b'!' | b'?' | b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' | b'^'
+                | b'>' => {
+                    frames[depth].operators += 1;
+                    total += 1;
+                }
                 _ => {}
+            }
+            if !byte.is_ascii_whitespace() {
+                previous = Some(offset);
+            }
+            if total > MAX_AST_RECURSIVE_PUNCTUATION {
+                return Err(RustParseError::RecursivePunctuation {
+                    line: line_at(offset),
+                });
             }
         }
         syn::parse_file(self.original).map_err(RustParseError::Syntax)
@@ -319,7 +436,7 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_AST_DELIMITER_DEPTH, RustParseError, lex};
+    use super::{MAX_AST_DELIMITER_DEPTH, MAX_AST_RECURSIVE_PUNCTUATION, RustParseError, lex};
 
     #[test]
     fn ast_delimiter_limit_counts_only_unmasked_matching_delimiters() {
@@ -350,6 +467,96 @@ mod tests {
             lex(unmatched).parse_rust(),
             Err(RustParseError::Syntax(_))
         ));
+    }
+
+    #[test]
+    fn ast_recursive_punctuation_bounds_flat_chains_and_angle_paths() {
+        let cases = [
+            format!(
+                "type Deep = {}u8{};",
+                "Option<".repeat(256),
+                ">".repeat(256)
+            ),
+            format!(
+                "type Deep = {}u8{};",
+                "Result<u8, ".repeat(256),
+                ">".repeat(256)
+            ),
+            format!(
+                "fn f() {{ let _ = 0_u64{}; }}",
+                ".wrapping_add(1)".repeat(512)
+            ),
+            format!("fn f() {{ let _ = {}true; }}", "!".repeat(2048)),
+            format!("fn f() {{ let _ = {}true; }}", "true && ".repeat(8192)),
+        ];
+        for source in cases {
+            assert!(matches!(
+                lex(&source).parse_rust(),
+                Err(RustParseError::RecursivePunctuation { line: 1 })
+            ));
+        }
+        let at_limit = format!(
+            "type Deep = {}u8{};",
+            "Option<".repeat(MAX_AST_RECURSIVE_PUNCTUATION),
+            ">".repeat(MAX_AST_RECURSIVE_PUNCTUATION)
+        );
+        assert!(lex(&at_limit).parse_rust().is_ok());
+        let over_limit = at_limit.replacen("u8", "Option<u8>", 1);
+        assert!(matches!(
+            lex(&over_limit).parse_rust(),
+            Err(RustParseError::RecursivePunctuation { line: 1 })
+        ));
+        // Independent statements and sibling array elements must not
+        // accumulate an artificial chain over the whole file.
+        let independent = format!(
+            "fn f() {{ {} let _ = [{}]; }}",
+            "let _ = 1 < 2; let _ = 0_u64.wrapping_add(1);".repeat(512),
+            "true && true,".repeat(1024),
+        );
+        assert!(lex(&independent).parse_rust().is_ok());
+        let methods = format!(
+            "struct Owner; impl Owner {{ {} }}",
+            (0..192)
+                .map(|index| format!("fn f{index}(&self) -> Option<u8> {{ Some(0) }}"))
+                .collect::<String>()
+        );
+        assert!(lex(&methods).parse_rust().is_ok());
+        // Long independent condition blocks and opaque view-like macro
+        // token trees are real controls from the owner corpus. Neither
+        // consumes a cumulative expression chain.
+        let guards = format!(
+            "fn f() {{ {} }}",
+            "if a.ready() && b.ready() { return; }".repeat(128)
+        );
+        assert!(lex(&guards).parse_rust().is_ok());
+        let view = format!(
+            "fn f() {{ view! {{ {} }}; }}",
+            "<Field value=move || model.get() />".repeat(128)
+        );
+        assert!(lex(&view).parse_rust().is_ok());
+        let deep_macro = format!(
+            "fn f() {{ opaque! {{ {}0{} }}; }}",
+            "{".repeat(128),
+            "}".repeat(128)
+        );
+        assert!(matches!(
+            lex(&deep_macro).parse_rust(),
+            Err(RustParseError::DelimiterDepth { .. })
+        ));
+        let chain = format!(
+            "fn f() {{ let _ = {{0_u64}}{}; }}",
+            ".wrapping_add(1)".repeat(512)
+        );
+        assert!(matches!(
+            lex(&chain).parse_rust(),
+            Err(RustParseError::RecursivePunctuation { .. })
+        ));
+        let masked = format!(
+            "fn f() {{ let _ = r#\"{}\"#; /* {} */ }}",
+            ".?!<".repeat(512),
+            "!<".repeat(512)
+        );
+        assert!(lex(&masked).parse_rust().is_ok());
     }
 
     #[test]

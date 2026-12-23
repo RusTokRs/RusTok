@@ -163,7 +163,7 @@
     // The full-thread parts are admitted separately by the route. Only exact,
     // unique owner roots are moved; the existing navigation refs remain attached.
     // Extract the nested tag source before moving its containing opening block.
-    ["tags", "opening", "replies", "outline", "composer"].forEach(function (kind) {
+    ["tags", "opening", "replies", "outline", "composer", "breadcrumbs", "actions"].forEach(function (kind) {
       if (source.getAttribute("data-rustok-forum-" + kind + "-enabled") !== "true") return;
       var slot = target(kind + "-v1");
       var parts = source.querySelectorAll("div[data-rustok-forum-part-source='" + kind + "-v1']");

@@ -243,6 +243,8 @@ pub(crate) fn install_pages_forum_workspace_block(
                 ForumWorkspaceSlot::Outline => "pages-builder-forum-outline",
                 ForumWorkspaceSlot::Tags => "pages-builder-forum-tags",
                 ForumWorkspaceSlot::Composer => "pages-builder-forum-composer",
+                ForumWorkspaceSlot::Breadcrumbs => "pages-builder-forum-breadcrumbs",
+                ForumWorkspaceSlot::Actions => "pages-builder-forum-actions",
             };
             let title = crate::i18n::t(locale, message, slot.default_title());
             let (placement_message, placement_fallback) = match slot.placement() {

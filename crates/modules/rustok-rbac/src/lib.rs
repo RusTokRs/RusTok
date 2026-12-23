@@ -130,7 +130,9 @@ pub use role_mutation::{
     validate_custom_role_grant_on, validate_persisted_role_grant_on,
 };
 pub use services::authz_mode::AuthzEngine;
-pub use services::module_availability::{ModulePermissionStatus, PermissionAvailability};
+pub use services::module_availability::{
+    ModulePermissionStatus, PermissionAvailability, PermissionOwnershipError,
+};
 pub use services::permission_authorizer::{
     AuthorizationDecision, authorize_all_permissions, authorize_any_permission,
     authorize_permission,

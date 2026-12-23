@@ -4,7 +4,7 @@ export const FORUM_WORKSPACE_ATTRIBUTE = "data-rustok-forum-workspace";
 export const FORUM_WORKSPACE_MARKER = "v1";
 export type ForumWorkspacePlan = {
   workspace: boolean; categories: boolean; topics: boolean;
-  opening: boolean; replies: boolean; outline: boolean; tags: boolean; composer: boolean;
+  opening: boolean; replies: boolean; outline: boolean; tags: boolean; composer: boolean; breadcrumbs: boolean; actions: boolean;
 };
 
 export function hasForumWorkspaceSlot(markup: string): boolean {
@@ -12,7 +12,7 @@ export function hasForumWorkspaceSlot(markup: string): boolean {
 }
 
 export function readForumWorkspacePlan(markup: string): ForumWorkspacePlan {
-  const plan = { workspace: false, categories: false, topics: false, opening: false, replies: false, outline: false, tags: false, composer: false };
+  const plan = { workspace: false, categories: false, topics: false, opening: false, replies: false, outline: false, tags: false, composer: false, breadcrumbs: false, actions: false };
   if (!markup.toLowerCase().includes(FORUM_WORKSPACE_ATTRIBUTE)) return plan;
   const context = defaultTreeAdapter.createElement("div", html.NS.HTML, []);
   const fragment = parseFragment(context, markup, { scriptingEnabled: true });
@@ -35,6 +35,8 @@ export function readForumWorkspacePlan(markup: string): ForumWorkspacePlan {
       if (marker === "outline-v1") plan.outline = true;
       if (marker === "tags-v1") plan.tags = true;
       if (marker === "composer-v1") plan.composer = true;
+      if (marker === "breadcrumbs-v1") plan.breadcrumbs = true;
+      if (marker === "actions-v1") plan.actions = true;
     }
     pending.push(...[...node.childNodes].reverse());
   }

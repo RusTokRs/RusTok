@@ -820,6 +820,68 @@ baseline matches, new findings or parse failures, 1/4 JSON equal.
 Remediation and architecture checks passed. No Product scan, owner code
 edits or manual full CI.
 
+### D09: bound recursive punctuation without physical-group nesting — 2026-12-23
+
+On `c01ad6e` (first #4927 candidate), the physical-delimiter bound
+still allowed a worker stack overflow in five distinct balanced syntax
+fixtures: 256 nested Option type parameters, 512 nested Result types
+with commas, 512 postfix method calls, 2,048 unary negations and 8,192
+binary boolean operations. These are local source-analysis failures,
+not demonstrated owner-code defects. Controls at 128 and 256 postfix,
+128 nested Option types, 1,024 unary and 2,048 binary operations
+completed; mixed physical-group and angle/operator controls within the
+separate 128 limits also completed on the baseline.
+
+The common preflight now tracks two independent ceilings over the
+existing comment/literal-masked view: physical depth and active
+recursive punctuation, each 128. A fixed frame stack accounts for
+operator/method-chain punctuation and unmatched angle candidates.
+Commas reset sibling operator counts but retain angles (generic
+argument lists can be recursive); semicolons and independent braces
+followed by an identifier/attribute (excluding `as` and `else`)
+reset sequence counts. Matched group closes release the child counter;
+nested frames share the active punctuation budget. Arrow punctuation
+and matched angle candidates do not consume artificial recursion work.
+Attached identifier! macro token trees remain physically bounded but
+do not count their flat punctuation as Rust expression recursion.
+Postfix/operators and `as`/`else` after a block preserve the parent
+counter. No new AST parser, crate dependency,
+or pattern ID. This is conservative lexical admission, not a type
+or grammar resolver: comparisons and other ambiguous angle tokens
+can contribute to the budget. It does not claim to cover all possible
+Rust recursion. Ordinary reports preserve lexical findings and mark
+AST coverage incomplete, with the same gate/only-new contract;
+pagination-review rejects the corresponding source or DTO with exit 2.
+
+The first exploratory counter wrongly marked six real files incomplete:
+Modules distribution_bootstrap/governance commands, Pages provider_health_binding
+(adjacent guard blocks), and Blog/Page Builder/Pages Leptos view macro
+token trees. Three existing findings in Pages were lost by that rough
+version. It is not a shipping candidate. The common boundary refinement
+preserves independent adjacent guards and treats the opaque macro groups
+as token trees, while retaining flat chain and physical delimiter bounds.
+The corresponding local synthetic controls cover long independent guard
+sequences, view-like macro markup, deeply nested macro groups, and a
+postfix chain continuing after a block.
+
+Final standalone CLI replay: all five previously fatal shapes return
+exit 2 under strict mode with the correct line and retained lexical
+include findings; 25 files serial versus parallel (including 20 clean
+neighbors) produce byte-identical JSON. Both pagination source/DTO
+guards reject with exit 2; earlier delimiter, lexical, staged and
+baseline failure regressions still pass. The exact 128 angle-candidate
+boundary parses, 129 reports incomplete. Seven CLI tests and nine
+focused unit/pagination tests passed, one historical replay ignored;
+strict Doctor Clippy/fmt, remediation and architecture passed.
+The refined version restored all six real source controls and all
+three previously lost Pages findings: 1,172 Rust files, 274 total
+findings, seven byte-identical reports against `c01ad6e`, zero AST
+failures. Eight refreshed Pages/Page Builder Rust files from captured
+main `c54a3818` retain three findings, zero parse failures.
+Strict delta on three Rust files: exit 0, zero baseline matches,
+new findings and parse failures, worker 1/4 JSON identical.
+No owner code changes, Product scan or manual full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

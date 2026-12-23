@@ -47,11 +47,18 @@ with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
 
 Before recursive Rust parsing, a common input guard caps physical
-delimiter nesting at 128 outside masked comments and literals. Ordinary
-hygiene retains lexical observations and reports the file as incomplete;
-strict/threshold gates return exit 2. The selected pagination review applies
-the same guard to both source and DTO files and rejects an over-limit review
-with exit 2. This does not prove all forms of Rust parser recursion bounded.
+delimiter nesting and active recursive punctuation at 128 each outside
+masked comments and literals. The second budget covers visible nested
+angle candidates, operator and method chains; it conservatively counts
+ambiguous angle tokens without resolving Rust types. Independent statement
+and operand boundaries reset their respective counters, while unmatched
+angles persist across commas. Attached identifier! macro token trees
+remain subject to the physical depth limit, not the flat expression
+punctuation count. Ordinary hygiene retains lexical observations
+and reports the file as incomplete; strict/threshold gates return exit 2.
+The selected pagination review applies the same guard to both source and DTO
+files and rejects an over-limit review with exit 2. This does not prove all
+forms of Rust parser recursion bounded.
 
 For parsed Rust, line-oriented checks use the bounds of test-only modules,
 functions, and methods. A `test` or `tests` module without conditional

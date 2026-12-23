@@ -20,10 +20,12 @@ pub enum ForumWorkspaceSlot {
     Outline,
     Tags,
     Composer,
+    Breadcrumbs,
+    Actions,
 }
 
 impl ForumWorkspaceSlot {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Workspace,
         Self::Categories,
         Self::Topics,
@@ -32,13 +34,20 @@ impl ForumWorkspaceSlot {
         Self::Outline,
         Self::Tags,
         Self::Composer,
+        Self::Breadcrumbs,
+        Self::Actions,
     ];
 
     pub const fn placement(self) -> ForumSlotPlacement {
         match self {
-            Self::Workspace => ForumSlotPlacement::AnyForumPage,
+            Self::Workspace | Self::Breadcrumbs => ForumSlotPlacement::AnyForumPage,
             Self::Categories | Self::Topics => ForumSlotPlacement::Listing,
-            Self::Opening | Self::Replies | Self::Outline | Self::Tags | Self::Composer => {
+            Self::Opening
+            | Self::Replies
+            | Self::Outline
+            | Self::Tags
+            | Self::Composer
+            | Self::Actions => {
                 ForumSlotPlacement::Topic
             }
         }
@@ -54,6 +63,8 @@ impl ForumWorkspaceSlot {
             Self::Outline => "outline-v1",
             Self::Tags => "tags-v1",
             Self::Composer => "composer-v1",
+            Self::Breadcrumbs => "breadcrumbs-v1",
+            Self::Actions => "actions-v1",
         }
     }
 
@@ -71,6 +82,8 @@ impl ForumWorkspaceSlot {
             Self::Outline => "Forum topic contents",
             Self::Tags => "Forum topic tags",
             Self::Composer => "Forum reply composer",
+            Self::Breadcrumbs => "Forum breadcrumbs",
+            Self::Actions => "Forum topic actions",
         }
     }
 
@@ -121,6 +134,7 @@ mod tests {
         use ForumWorkspaceSlot as Slot;
 
         assert_eq!(Slot::Workspace.placement(), Placement::AnyForumPage);
+        assert_eq!(Slot::Breadcrumbs.placement(), Placement::AnyForumPage);
         for slot in [Slot::Categories, Slot::Topics] {
             assert_eq!(slot.placement(), Placement::Listing);
         }
@@ -130,6 +144,7 @@ mod tests {
             Slot::Outline,
             Slot::Tags,
             Slot::Composer,
+            Slot::Actions,
         ] {
             assert_eq!(slot.placement(), Placement::Topic);
         }

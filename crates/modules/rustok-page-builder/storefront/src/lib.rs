@@ -305,6 +305,8 @@ pub fn StaticLandingStorefront(
     #[prop(default = false)] forum_outline_enabled: bool,
     #[prop(default = false)] forum_tags_enabled: bool,
     #[prop(default = false)] forum_composer_enabled: bool,
+    #[prop(default = false)] forum_breadcrumbs_enabled: bool,
+    #[prop(default = false)] forum_actions_enabled: bool,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| "rustok-page-builder-storefront".to_string());
     let page_id = page_id.unwrap_or_default();
@@ -350,7 +352,9 @@ pub fn StaticLandingStorefront(
                     data-rustok-forum-replies-enabled=forum_replies_enabled.then_some("true")
                     data-rustok-forum-outline-enabled=forum_outline_enabled.then_some("true")
                     data-rustok-forum-tags-enabled=forum_tags_enabled.then_some("true")
-                    data-rustok-forum-composer-enabled=forum_composer_enabled.then_some("true")>{body}</div>
+                    data-rustok-forum-composer-enabled=forum_composer_enabled.then_some("true")
+                    data-rustok-forum-breadcrumbs-enabled=forum_breadcrumbs_enabled.then_some("true")
+                    data-rustok-forum-actions-enabled=forum_actions_enabled.then_some("true")>{body}</div>
             })}
             <LandingBridgeFeedback />
             {has_actions.then(|| view! {

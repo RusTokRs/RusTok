@@ -65,3 +65,9 @@
   - `deleteRole` protection against deleting `super_admin`.
   - `assignUserRole` UUID validation and parameter propagation.
   - `updateRole` parameter handling and `super_admin` permission immutability.
+
+Creation and explicit grant replacement acknowledgements must return the exact
+requested canonical permission set (including dormant grants); a matching role
+identity alone is insufficient. During unconfirmed-write catalog recovery,
+assignment history and role assignment are withheld until the original
+tenant/session catalog has been verified again.

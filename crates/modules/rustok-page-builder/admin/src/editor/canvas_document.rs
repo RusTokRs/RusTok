@@ -131,6 +131,8 @@ fn forum_canvas_styles(canvas: &str, locale: Option<&str>) -> String {
             ForumWorkspaceSlot::Outline => "page_builder.forumPreview.outline",
             ForumWorkspaceSlot::Tags => "page_builder.forumPreview.tags",
             ForumWorkspaceSlot::Composer => "page_builder.forumPreview.composer",
+            ForumWorkspaceSlot::Breadcrumbs => "page_builder.forumPreview.breadcrumbs",
+            ForumWorkspaceSlot::Actions => "page_builder.forumPreview.actions",
         };
         let title = crate::i18n::t(locale, message, slot.default_title());
         let (placement_message, fallback) = match slot.placement() {
@@ -145,7 +147,9 @@ fn forum_canvas_styles(canvas: &str, locale: Option<&str>) -> String {
         let placement = crate::i18n::t(locale, placement_message, fallback);
         let hint = format!("{placement} · {hint}");
         let height = match slot {
-            ForumWorkspaceSlot::Tags => "64px",
+            ForumWorkspaceSlot::Tags | ForumWorkspaceSlot::Breadcrumbs | ForumWorkspaceSlot::Actions => {
+                "64px"
+            },
             ForumWorkspaceSlot::Outline => "88px",
             _ => "112px",
         };
