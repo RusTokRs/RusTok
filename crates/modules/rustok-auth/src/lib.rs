@@ -36,6 +36,7 @@ pub mod lifecycle;
 pub mod migrations;
 pub mod module;
 pub mod oauth_app_translation;
+mod oauth_credentials;
 pub mod recovery_email;
 pub mod recovery_tokens;
 pub mod rest;
@@ -109,6 +110,11 @@ pub use lifecycle::{
 pub use oauth_app_translation::{
     OAuthAppTranslationLifecycle, oauth_app_translation_lifecycle,
     oauth_app_translation_locale_revision, oauth_app_translation_resource_revision,
+};
+pub use oauth_credentials::{
+    MAX_OAUTH_BASIC_CREDENTIAL_BYTES, generate_oauth_authorization_code,
+    hash_presented_oauth_authorization_code, hash_presented_oauth_revocation_token,
+    is_valid_s256_challenge, verify_pkce_s256,
 };
 pub use recovery_tokens::{
     BoundEmailVerificationClaims, BoundPasswordResetClaims, RecoveryIdentity,
