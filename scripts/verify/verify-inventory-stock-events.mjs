@@ -176,12 +176,12 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
   before(
     apply,
     "active.reserved_quantity = Set(reserved)",
-    "stock_events.publish(txn, events, context, OPERATION).await?",
+    "stock_events.publish(txn, events, context, OPERATION, product).await?",
     "stock publication participates in F transaction",
   );
   const afterPublish =
     spaced(apply).split(
-      "stock_events.publish(txn, events, context, OPERATION).await?",
+      "stock_events.publish(txn, events, context, OPERATION, product).await?",
     )[1] ?? "";
   require(afterPublish, "require_remaining_budget(context, started)", "final native budget gate includes publication");
   const returns = body(sources.returns, "restock_returned_items");
@@ -205,7 +205,7 @@ export function verifyInventoryStockEvents({ root = repository } = {}) {
   );
   before(
     returns,
-    "stock_events.publish(&txn, events, &context, RESTOCK_OPERATION).await?",
+    "stock_events.publish(&txn, events, &context, RESTOCK_OPERATION, product).await?",
     "txn.commit()",
     "return event commits with receipt and stock",
   );

@@ -85,7 +85,7 @@ mod variant_identity_read_port;
 mod variant_inventory_reference_read_port;
 #[cfg(feature = "server")]
 pub use variant_inventory_reference_read_port::{
-    NativeProductVariantInventoryTransactionPort,
+    NativeProductVariantInventoryTransactionPort, in_process_product_inventory_reference_ports,
     in_process_product_variant_inventory_reference_read_port,
     in_process_product_variant_inventory_transaction_port,
 };

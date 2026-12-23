@@ -250,7 +250,11 @@ pub fn inventory_shipment_stock_port(
     order_reads: Arc<dyn OrderReadPort>,
 ) -> Arc<dyn ShipmentStockPort> {
     Arc::new(InventoryShipmentStockPort {
-        inventory: InventoryShipmentRuntime::in_process(db, events),
+        inventory: InventoryShipmentRuntime::in_process(
+            crate::services::context::embedded_inventory_transaction_reference(),
+            db,
+            events,
+        ),
         order_reads,
     })
 }

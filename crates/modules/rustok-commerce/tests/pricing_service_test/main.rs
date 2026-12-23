@@ -103,7 +103,11 @@ fn pricing_fixture(
         events.clone(),
         Some(channel.clone()),
     );
-    let inventory = rustok_inventory::in_process_product_inventory_port(db.clone(), events.clone());
+    let inventory = rustok_inventory::in_process_product_inventory_port(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        db.clone(),
+        events.clone(),
+    );
     let taxonomy = rustok_distribution::in_process_product_taxonomy_port(db.clone());
     let product = rustok_product::ProductCatalogReadRuntime::in_process_with_collaborators(
         db.clone(),

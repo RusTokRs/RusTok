@@ -2,6 +2,7 @@ use super::{AstFinding, Severity, is_test_item};
 
 mod blocking_helpers;
 mod json_size;
+mod linear_lookup;
 mod logic;
 mod stream_limits;
 use crate::catalog::rule::*;
@@ -1138,6 +1139,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             self.visit_attribute(attribute);
         }
         self.visit_pat(&item.pat);
+        for line in linear_lookup::for_loop(item).into_iter().flatten() {
+            self.add(
+                line,
+                RUST_REPEATED_LINEAR_LOOKUP,
+                "Repeated Linear Key Lookup in a For Loop",
+                Severity::Medium,
+                "A leading loop statement searches a captured collection from its beginning, comparing keys rooted in the current outer and inner items. Standard slice or Vec iterators can require a pass per outer item; zero-argument key accessors are not proven pure.",
+                "Measure the actual collection sizes and review a reusable index where the keys and collection remain stable. Preserve first-match semantics, missing-key behavior, key accessor effects, and iteration order.",
+            );
+        }
         if let Some(line) = linear_dedup_loop(item) {
             self.add(
                 line,
@@ -1437,7 +1448,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             );
         }
         if matches!(method.as_str(), "map" | "filter_map")
-            && let Some(line) = repeated_linear_lookup(item)
+            && let Some(line) = linear_lookup::mapping(item)
         {
             self.add(
                 line,
@@ -4777,115 +4788,6 @@ fn slice_filter_predicate(expression: &Expr) -> bool {
                 && local_path_name(&deref.expr) == Some(binding))
         && matches!(strip_parens(&call.receiver), Expr::MethodCall(view)
             if local_path_name(&view.receiver) != Some(binding))
-}
-
-fn repeated_linear_lookup(mapping: &ExprMethodCall) -> Option<usize> {
-    fn unary_closure(expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
-        let Expr::Closure(closure) = strip_parens(expr) else {
-            return None;
-        };
-        if !closure.attrs.is_empty() || closure.asyncness.is_some() || closure.inputs.len() != 1 {
-            return None;
-        }
-        let binding = plain_binding(closure.inputs.first()?)?;
-        Some((binding, &closure.body))
-    }
-
-    fn key_root(expr: &Expr) -> Option<&syn::Ident> {
-        // Accept a single explicit borrow or dereference and one named field;
-        // calls, indexing, arithmetic and arbitrary deref chains are opaque.
-        let expr = match strip_parens(expr) {
-            Expr::Reference(reference)
-                if reference.attrs.is_empty() && reference.mutability.is_none() =>
-            {
-                &reference.expr
-            }
-            Expr::Unary(unary) if unary.attrs.is_empty() && matches!(unary.op, UnOp::Deref(_)) => {
-                &unary.expr
-            }
-            expr => expr,
-        };
-        match strip_parens(expr) {
-            Expr::Field(field)
-                if field.attrs.is_empty() && matches!(field.member, Member::Named(_)) =>
-            {
-                local_path_name(&field.base)
-            }
-            expr => local_path_name(expr),
-        }
-    }
-
-    if !mapping.attrs.is_empty()
-        || mapping.turbofish.is_some()
-        || mapping.args.len() != 1
-        || !matches!(strip_parens(&mapping.receiver), Expr::MethodCall(iter)
-            if (iter.method == "iter" || iter.method == "into_iter")
-                && iter.attrs.is_empty() && iter.args.is_empty() && iter.turbofish.is_none())
-    {
-        return None;
-    }
-    let (outer, body) = unary_closure(mapping.args.first()?)?;
-    let Expr::Block(body) = strip_parens(body) else {
-        return None;
-    };
-    if !body.attrs.is_empty() || body.label.is_some() {
-        return None;
-    }
-    let syn::Stmt::Local(first) = body.block.stmts.first()? else {
-        return None;
-    };
-    let init = first.init.as_ref()?;
-    if !first.attrs.is_empty() || init.diverge.is_some() || conditional_expression(&init.expr) {
-        return None;
-    }
-    let mut expr = &*init.expr;
-    // Allow only a short chain that consumes the result after the search.
-    for _ in 0..5 {
-        match strip_parens(expr) {
-            Expr::Try(tried) if tried.attrs.is_empty() => expr = &tried.expr,
-            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none() => {
-                match (call.method.to_string().as_str(), call.args.len()) {
-                    ("cloned" | "copied", 0) | ("and_then" | "map" | "ok_or_else", 1) => {
-                        expr = &call.receiver;
-                    }
-                    ("find", 1) => {
-                        let Expr::MethodCall(iter) = strip_parens(&call.receiver) else {
-                            return None;
-                        };
-                        if iter.method != "iter"
-                            || !iter.attrs.is_empty()
-                            || !iter.args.is_empty()
-                            || iter.turbofish.is_some()
-                            || local_path_name(&iter.receiver).is_none_or(|name| name == outer)
-                        {
-                            return None;
-                        }
-                        let (inner, predicate) = unary_closure(call.args.first()?)?;
-                        let Expr::Binary(equal) = strip_parens(predicate) else {
-                            return None;
-                        };
-                        if inner == outer
-                            || !equal.attrs.is_empty()
-                            || !matches!(equal.op, BinOp::Eq(_))
-                        {
-                            return None;
-                        }
-                        return match (key_root(&equal.left), key_root(&equal.right)) {
-                            (Some(a), Some(b))
-                                if (a == inner && b == outer) || (a == outer && b == inner) =>
-                            {
-                                Some(call.method.span().start().line)
-                            }
-                            _ => None,
-                        };
-                    }
-                    _ => return None,
-                }
-            }
-            _ => return None,
-        }
-    }
-    None
 }
 
 fn cloned_into_iter(expression: &Expr) -> bool {

@@ -74,7 +74,7 @@ export function verifyCommerceReturnRestockIdentity({
   require(sources.contract.split("pub struct ReturnRestockLine {")[1]?.split("}")[0] ?? "", "pub variant_id: Option<Uuid>", "explicit saved SKU binding");
   require(sources.contract, "pub const MAX_RETURN_RESTOCK_ITEMS: usize = 1024", "bounded port batch");
   require(sources.contract, "pub trait InventoryReturnRestockPort: Send + Sync", "storage-independent owner contract");
-  require(sources.recovery, "in_process_return_restock_port(db.clone(), events)", "embedded binding stays pinned");
+  require(sources.recovery, "in_process_return_restock_port( crate::services::context::embedded_inventory_transaction_reference(), db.clone(), events, )", "embedded binding stays pinned");
   require(body(sources.recovery, "core_service"), "self.return_restock_port.clone()", "initial and recovery paths pass the same Inventory port");
   forbid(sources.orchestration, "in_process_return_restock_port", "return orchestration does not construct Inventory");
   require(sources.orchestration, "return_restock_port: std::sync::Arc<dyn InventoryReturnRestockPort>", "orchestration requires the Inventory owner contract");
@@ -129,7 +129,7 @@ export function verifyCommerceReturnRestockIdentity({
   const variantProof = body(sources.inventoryPorts, "load_tenant_variants");
   require(
     owner,
-    /load_tenant_variants\(\s*&context,\s*RESTOCK_OPERATION,\s*&txn,\s*tenant_id,\s*&variant_ids_vec,?\s*\)\.await\?/,
+    /load_tenant_variants\(\s*product,\s*&context,\s*RESTOCK_OPERATION,\s*&txn,\s*tenant_id,\s*&variant_ids_vec,?\s*\)\.await\?/,
     "batched Variant proof uses the write transaction and tenant",
   );
   require(variantProof, ".read_variant_references_in_tx(conn, tenant_id, variant_ids)", "batch ownership through native Product interface");

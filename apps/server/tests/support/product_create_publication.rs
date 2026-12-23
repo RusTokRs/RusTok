@@ -65,6 +65,9 @@ async fn verify_create_publication(url: &str) -> TestResult<()> {
             )),
         ))
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+            rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+                rustok_product::in_process_product_variant_inventory_transaction_port(),
+            ),
             db.clone(),
             bus,
         ));

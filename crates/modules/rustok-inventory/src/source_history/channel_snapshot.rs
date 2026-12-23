@@ -24,8 +24,9 @@ pub async fn load_channel_stock_in_transaction(
     context: &PortContext,
     baseline_id: Uuid,
     variants: &[Uuid],
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<Vec<InventoryChannelStockObservation>, E> {
-    read_channel_stock(tx, context, baseline_id, variants, false).await
+    read_channel_stock(tx, context, baseline_id, variants, false, product).await
 }
 
 /// Pin the baseline and requested revision rows until an explicit destination
@@ -37,8 +38,9 @@ pub async fn lock_channel_stock_in_transaction(
     context: &PortContext,
     baseline_id: Uuid,
     variants: &[Uuid],
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<Vec<InventoryChannelStockObservation>, E> {
-    read_channel_stock(tx, context, baseline_id, variants, true).await
+    read_channel_stock(tx, context, baseline_id, variants, true, product).await
 }
 
 async fn read_channel_stock(
@@ -47,6 +49,7 @@ async fn read_channel_stock(
     baseline_id: Uuid,
     variants: &[Uuid],
     lock: bool,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<Vec<InventoryChannelStockObservation>, E> {
     let keys = super::reader::owner_keys(variants)?;
     let channel = context
@@ -88,7 +91,7 @@ async fn read_channel_stock(
         .filter(|stock| !stock.deleted)
         .map(|stock| stock.variant_id)
         .collect::<Vec<_>>();
-    crate::InventoryProductAvailabilityRuntime::embedded_transaction()
+    product
         .require_owned_variants_in_tx(tx, tenant, &live)
         .await?;
     let quantities = load_stock_for_verified_skus(tx, tenant, &live, Some(channel)).await?;

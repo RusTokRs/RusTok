@@ -331,6 +331,59 @@ not integration of the PR, and not a package run on the subsequent head.
 The maintainer's decision to continue without waiting remains in force;
 retain the result and targeted verification without rerunning the full suite.
 
+### Per-item repeated linear searches in for loops — 2026-12-23
+
+Continued PR #4925 at `326ce92aa2aafe09f8c94e1b49e91d2de2aa284c`;
+main advanced to `37127f0e01d72e011cab538accbdee473534e42a`. The scoped
+Doctor sources, catalog, owner witness sources and all 61 resolved Doctor
+transitive lock records (including dev dependencies) match the tested inputs;
+concurrent workspace Cargo changes are unrelated to Doctor. Existing
+`P-RUST-REPEATED-LINEAR-LOOKUP` now covers leading for-loop searches in
+addition to the existing mapping-closure shape. One shared private matcher
+recognizes a short result consumption chain and the comparison. The old
+mapping shape retains its original limits. The loop shape admits up to three
+consecutive leading local bindings, optionally after a returning rejection
+guard, a plain iteration source, a captured local or one named collection
+field, and inner/outer equality keys up to two named fields or one no-argument
+accessor, including two direct equalities joined by `&&`. Earlier introduced
+locals cannot become captured collections; no nonleading search, unknown
+predicate, indexing, or proof of type, purity, invariance or cardinality.
+
+Selected-rule before/after on 13 actual non-Product files: 1 → 20 findings,
+exactly 19 additions across five files; the existing observation remains
+unchanged and there are no AST failures. Migration verification:153/154;
+Translation workflow:2936/2972; Forum topic route:443; Pages artifact
+set:224/247; Events runtime:621/623/625/857/865/977/986/1095/1287/1295/1419/1430.
+The last group repeatedly resolves the same owner predecessor/successor
+identity; the Iggy boundary getters return borrowed strings, while owner
+trait accessors remain unresolved by syntax. Actual collection sizes and
+call frequencies were not measured, so the advisories are not application
+latency claims. Small locale lists may justify linear search. Eight other
+files gained no findings: Flex and Pages/Modules locale fallback use
+non-equality predicates, Media derives a key within a nested path, restore
+fence uses index expressions, Forum range move searches within a nested
+binding, read-model owner has indexed summaries, and Modules governance has
+an indexed path with an owner-specific fallback. The unsupported shapes
+are not established as efficient; do not replay this same corpus absent
+new source evidence.
+
+Typed Rust 1.100.1 release-mode reduced replay of the composite key shape:
+5,001 rows including a repeated key and 5,000 queries (half misses), seven
+runs with the same inputs per method. Median linear 79,073 us, indexed
+1,665 us including building the first-match BTreeMap (about 47.5× in this
+synthetic workload); output order, duplicate first match and misses match.
+The measured probe is not actual owner throughput or a mandate to index
+small collections. Clippy 1.100.1 with all/pedantic/nursery and explicit
+manual_find/manual_contains/search_is_some/filter_next emitted no findings
+on the typed probe; retain the separate existing iterator overlap controls.
+Two targeted lookup regressions passed: the existing mapping controls and
+the new for-loop fixture (initially zero of eight expected observations).
+Strict Doctor Clippy, fmt and staged remediation/dependency checks passed.
+Strict comparison against `326ce92` scanned three Rust files, omitted one
+baseline finding, found zero new findings and zero AST failures, exit 0 and
+identical JSON at worker settings 1/4. No new IDs, Product work, owner edits
+or manual full CI.
+
 ### Plan status and release boundary
 
 | Phase | Current status |

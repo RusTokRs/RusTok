@@ -271,6 +271,9 @@ async fn manual_checkout_reconciliation_is_terminal_and_blocks_provider_executio
         db.clone(),
         event_bus.clone(),
         rustok_inventory::in_process_inventory_reservation_identity_port(
+            rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+                rustok_product::in_process_product_variant_inventory_transaction_port(),
+            ),
             db.clone(),
             event_bus.clone(),
         ),

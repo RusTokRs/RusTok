@@ -24,7 +24,6 @@ server = [
     "dep:rustok-commerce-foundation",
     "dep:rustok-events",
     "dep:rustok-outbox-storage",
-    "dep:rustok-product",
     "dep:rustok-product-ports",
     "dep:rustok-translation-targets",
     "rustok-translation-targets/native-runtime",
@@ -44,7 +43,6 @@ rustok-inventory-ports = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-commerce-foundation = { workspace = true, optional = true }
-rustok-product = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
 rustok-translation-targets = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
@@ -57,5 +55,6 @@ tokio = { workspace = true, features = ["time"], optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-product.workspace = true
 tokio.workspace = true
 

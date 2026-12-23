@@ -442,6 +442,7 @@ async fn native_tenant_proof_precedes_any_other_owner_cleanup() {
         Uuid::new_v4(),
         fixture.actor,
         &[fixture.variant],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .unwrap_err();
@@ -468,6 +469,7 @@ async fn native_tenant_proof_precedes_any_other_owner_cleanup() {
         fixture.tenant,
         fixture.actor,
         &[fixture.variant],
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
     )
     .await
     .unwrap_err();

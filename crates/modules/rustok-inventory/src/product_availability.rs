@@ -6,7 +6,7 @@ use rustok_product_ports::{
     ProductVariantInventoryReferenceRequest, ProductVariantInventoryTransactionPort,
     VARIANT_INVENTORY_REFERENCE_READ_CLAIM, VariantLockLookup, VariantReference,
 };
-use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
+use sea_orm::{DatabaseTransaction, DbErr};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -30,15 +30,18 @@ impl InventoryProductAvailabilityRuntime {
         }
     }
 
-    /// Explicit embedded compatibility composition. Mounted hosts supply the
-    /// selected Product runtime instead, including its absent capability.
-    pub fn embedded_native(db: DatabaseConnection) -> Self {
-        Self::new(Some(
-            rustok_product::in_process_product_variant_inventory_reference_read_port(db),
-        ))
-        .with_native_reference(Some(
-            rustok_product::in_process_product_variant_inventory_transaction_port(),
-        ))
+    /// Native composition is supplied by the caller/host. Inventory never
+    /// selects or constructs a Product runtime.
+    pub fn from_native_ports(
+        ports: rustok_product_ports::ProductInventoryNativePorts<DatabaseTransaction, DbErr>,
+    ) -> Self {
+        Self::new(Some(ports.0)).with_native_reference(Some(ports.1))
+    }
+
+    pub fn from_native_transaction(
+        port: Arc<NativeProductVariantInventoryTransactionPort>,
+    ) -> Self {
+        Self::new(None).with_native_reference(Some(port))
     }
 
     pub fn with_native_reference(
@@ -47,13 +50,6 @@ impl InventoryProductAvailabilityRuntime {
     ) -> Self {
         self.native_reference = port;
         self
-    }
-
-    /// Compatibility for the preexisting co-located Product bootstrap methods.
-    pub(crate) fn embedded_transaction() -> Self {
-        Self::new(None).with_native_reference(Some(
-            rustok_product::in_process_product_variant_inventory_transaction_port(),
-        ))
     }
 
     pub(crate) fn require_native_reference(
@@ -391,12 +387,27 @@ fn map_product_reference_error(error: PortError) -> PortError {
 }
 
 #[cfg(test)]
+impl InventoryProductAvailabilityRuntime {
+    pub(crate) fn embedded_native(db: sea_orm::DatabaseConnection) -> Self {
+        Self::from_native_ports(rustok_product::in_process_product_inventory_reference_ports(&db))
+    }
+
+    pub(crate) fn embedded_transaction() -> Self {
+        Self::from_native_transaction(
+            rustok_product::in_process_product_variant_inventory_transaction_port(),
+        )
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use async_trait::async_trait;
     use rustok_core::events::TransactionalEventBus;
     use rustok_inventory_ports::InventoryAvailabilityRequest;
-    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
+    use sea_orm::{
+        ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
+    };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct SelectedProduct {

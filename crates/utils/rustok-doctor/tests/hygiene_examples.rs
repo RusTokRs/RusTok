@@ -3512,6 +3512,84 @@ fn inspect(entry: &serde_json::Value, job: &Job) {
 }
 
 #[test]
+fn repeated_linear_lookup_reviews_leading_for_loop_searches() {
+    let source = r#"
+fn review() {
+    for name in names {
+        let first = reference.tables.iter().find(|row| row.relation == name); // report here
+        let second = candidate.tables.iter().find(|row| row.relation == name); // report here
+        compare(first, second);
+    }
+    for field in &fields {
+        if !seen.insert(field.key.as_str()) { return Err(duplicate()); }
+        let source = snapshot.fields.iter().find(|source| source.descriptor.key == field.key).ok_or(missing())?; // report here
+        apply(source);
+    }
+    for owner in owners {
+        let first = old.iter().find(|row| row.topic() == owner.topic() && row.group_name() == owner.predecessor_group()).ok_or_else(missing)?; // report here
+        let second = released.iter().find(|row| { row.topic() == owner.topic() && row.group_name() == owner.successor_group() }).ok_or_else(missing)?; // report here
+        let third = current.iter().find(|row| row.topic() == owner.topic() && row.group_name() == owner.successor_group()).ok_or_else(missing)?; // report here
+        verify(first, second, third);
+    }
+    for route in routes.iter() {
+        let locale = target_routes.iter().find(|target| target.locale == route.locale).map(|r| r.locale.as_str()).or(fallback).unwrap_or(first); // report here
+        send(locale);
+    }
+    for item in items.iter().take(1) {
+        let selected = rows.iter().find(|row| row.id == item.id);
+        use_it(selected);
+    }
+    for item in items {
+        let selected = item.rows.iter().find(|row| row.id == item.id);
+        use_it(selected);
+    }
+    for item in items {
+        let selected = rows.iter().find(|row| row.id == fixed);
+        use_it(selected);
+    }
+    for item in items {
+        let selected = rows.iter().find(|row| row.id == item.id || row.other == item.other);
+        use_it(selected);
+    }
+    for item in items {
+        let selected = rows.iter().find(|row| row.key(extra) == item.key(extra));
+        use_it(selected);
+    }
+    for item in items {
+        let selected = rows.iter().find(|row| row.id == item.id); // report here
+        let nested = selected.iter().find(|row| row.id == item.id);
+        use_it(nested);
+    }
+    for item in items {
+        observe();
+        let selected = rows.iter().find(|row| row.id == item.id);
+        use_it(selected);
+    }
+    for item in items {
+        let selected = index.get(&item.id);
+        use_it(selected);
+    }
+}
+#[cfg(test)]
+fn fixture() {
+    for item in items { let selected = rows.iter().find(|row| row.id == item.id); }
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report here").then_some(index + 1))
+        .collect();
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/for_lookup.rs"), source)
+        .into_iter()
+        .filter(|f| f.pattern_id == "P-RUST-REPEATED-LINEAR-LOOKUP")
+        .map(|f| f.line)
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn repeated_linear_lookup_reports_inner_search_by_outer_key() {
     let source = r#"
 fn sample(rows: &[Row], keys: &[Item], owned: Vec<Item>, fixed: &str) {

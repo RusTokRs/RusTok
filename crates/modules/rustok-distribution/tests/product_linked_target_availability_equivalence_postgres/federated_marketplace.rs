@@ -232,7 +232,12 @@ pub(super) async fn exercise_offer_publication(
             .is_err()
     );
 
-    let history = InventorySourceHistory::new(owner.clone());
+    let history = InventorySourceHistory::new(
+        rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+            rustok_product::in_process_product_variant_inventory_transaction_port(),
+        ),
+        owner.clone(),
+    );
     let stock_events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(owner.clone())));
     let stock_context = PortContext::new(
         TENANT_ID.to_string(),
@@ -375,6 +380,9 @@ pub(super) async fn exercise_offer_publication(
             TENANT_ID,
             &VARIANTS,
             Some(CHANNEL),
+            &rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+                rustok_product::in_process_product_variant_inventory_transaction_port(),
+            ),
         )
         .await?;
         let mut native_eligible = direct;

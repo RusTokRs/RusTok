@@ -244,7 +244,11 @@ async fn assert_remote_failure_blocks_checkout(failure: RemoteFailure) {
     let builder = CheckoutPlanBuilder::new(
         db.clone(),
         Arc::new(rustok_region::RegionService::new(db.clone())),
-        rustok_inventory::in_process_inventory_reservation_port(db, event_bus),
+        rustok_inventory::in_process_inventory_reservation_port(
+            rustok_commerce::services::context::embedded_inventory_product_reference(&db),
+            db,
+            event_bus,
+        ),
         product_runtime.read_port(),
     )
     .with_marketplace_snapshot_read_port(Arc::new(EmptyMarketplaceSnapshots));

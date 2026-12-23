@@ -200,3 +200,23 @@ transaction contract, but do not yet select a host-provided binding in all
 entrypoints. Product's runtime dependency therefore remains visible until
 those factories and ordinary read helpers are migrated. No wire transaction
 or remote reservation is implied.
+
+
+## Explicit host composition and runtime cutover (2026-12-23)
+
+Inventory no longer declares Product in its production dependency graph.
+Native Product references are constructed by the Product owner factory and
+supplied explicitly by the caller/host as a pair (availability read and
+borrowed transaction capability) or as the native-only capability. Native
+compatibility constructors are explicit composition in Commerce, Distribution
+and server/test roots, not a local fallback in Inventory. Inventory's
+production API requires the capability for ordinary projections and all native
+stock operations, including physical shipment/return/cancellation and channel
+history. Test-only Product dependencies exercise the real owner. The deleted
+generic local database fallback is not a supported public contract.
+
+The native ORM handle remains a composition-time type binding, not a
+dependency of Product or Inventory portable ports. Remote read-only profiles
+may supply the portable reference; they cannot invent a co-located transaction
+capability. This decision does not add an external package delivery or cluster
+gate.

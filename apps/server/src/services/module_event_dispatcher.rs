@@ -1040,6 +1040,9 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
 
                 #[cfg(feature = "mod-inventory")]
                 let product_inventory = Some(rustok_inventory::in_process_product_inventory_port(
+                    rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+                        rustok_product::in_process_product_variant_inventory_transaction_port(),
+                    ),
                     db.clone(),
                     event_bus.clone(),
                 ));

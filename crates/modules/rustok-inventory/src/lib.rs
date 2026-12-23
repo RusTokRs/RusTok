@@ -38,9 +38,7 @@ pub mod ports {
         InventoryProductInventoryPortAdapter, in_process_product_inventory_port,
         in_process_product_inventory_port_with_product_reference,
     };
-    pub use crate::product_port::{
-        DatabaseFallbackProductAdapter, InventoryProductPort, InventoryProductVariantInfo,
-    };
+    pub use crate::product_port::InventoryProductVariantInfo;
     pub use crate::reservation_owner_context::{
         PersistentInventoryReservationIdentityPort, in_process_inventory_reservation_identity_port,
     };
@@ -84,9 +82,9 @@ mod contract_tests;
 pub use module::{InventoryModule, InventoryRuntimeSelected};
 #[cfg(feature = "server")]
 pub use ports::{
-    DatabaseFallbackProductAdapter, InProcessInventoryReservationPort, InventoryCheckoutRuntime,
-    InventoryProductPort, InventoryProductVariantInfo, PersistentInventoryReservationIdentityPort,
-    in_process_inventory_reservation_identity_port, in_process_inventory_reservation_port,
+    InProcessInventoryReservationPort, InventoryCheckoutRuntime, InventoryProductVariantInfo,
+    PersistentInventoryReservationIdentityPort, in_process_inventory_reservation_identity_port,
+    in_process_inventory_reservation_port,
 };
 #[cfg(feature = "server")]
 pub use product_inventory_port::{

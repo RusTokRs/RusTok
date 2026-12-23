@@ -111,7 +111,7 @@ impl CacheService {
 impl RedisFixedWindowCounter {
     /// Construct from an already-owned Redis client. Runtime composition
     /// should use CacheService::redis_fixed_window_counter instead.
-    pub fn from_client(client: redis::Client, key_prefix: impl Into<String>) -> Self {
+    pub(crate) fn from_client(client: redis::Client, key_prefix: impl Into<String>) -> Self {
         Self {
             client,
             key_prefix: key_prefix.into(),

@@ -201,25 +201,29 @@ not authorization or generation validation.
 Storage isolation, coalescing/error, per-value TTL and synchronous-clear
 regressions are authored, not executed.
 
-## Distributed fixed-window counters
+## Fixed-window admission counters
 
-With the Redis feature, `CacheService::redis_fixed_window_counter`
-creates a namespace-scoped `RedisFixedWindowCounter` using the configured
-primary. The operation atomically charges a counter with a bounded
-millisecond window and returns the validated count and remaining lifetime
-rounded up to seconds. Clones share a reconnecting connection slot.
+`CacheService::fixed_window_counter` constructs a namespace-scoped
+`FixedWindowCounter` for the selected memory or distributed backend. The
+window is bounded and rounded to millisecond precision for both backends.
+Memory counters retain live identities until their exact deadline and reject
+new identities at capacity rather than evicting an existing quota.
+Distributed counters use the CacheService-owned Redis primary and atomically
+charge a validated count with its remaining lifetime rounded up to seconds.
+Clones share the local state or reconnecting distributed connection slot.
 Connection acquisition (including contention) and command execution are
-individually bounded; errors are typed and omit raw backend replies.
-The existing hashed v1 key format and script are preserved.
+individually bounded; errors omit raw backend replies. The hashed v1 key
+format and script are preserved.
 
 This is admission coordination, not ordinary cache storage. Redis errors,
 invalid results and timeouts fail closed, with no local fallback or
 application-level retry of an ambiguous charge. Health checks exercise
-creation and increment on a unique short-lived probe. The host owns
-limit policy, HTTP/GraphQL responses and its separate non-evicting local
-quota implementation. Redis retention and failover durability require
-deployment guarantees; this API does not prove them. Focused regressions,
-including the existing isolated live Redis test, are authored, not run.
+creation and increment on a unique short-lived probe. The host owns limit
+policy and HTTP/GraphQL responses, not counter storage or SDK connections.
+Raw Redis access is crate-private; server Redis dependencies are test-only
+for explicit live-fixture probes. Redis retention and failover durability
+require deployment guarantees; this API does not prove them. Focused memory,
+HTTP boundary and isolated live Redis regressions run independently in CI.
 
 ## Atomic compare-and-set
 

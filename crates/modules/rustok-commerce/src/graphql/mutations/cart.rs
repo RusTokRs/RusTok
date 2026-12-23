@@ -124,11 +124,17 @@ impl CommerceCartMutation {
         let cart_storefront_port = contextual_cart_storefront_port(
             crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
         );
+        let inventory_product =
+            crate::services::context::inventory_product_reference_from_catalog(&product_runtime);
         let runtime = crate::storefront_cart_runtime::StorefrontCartRuntime::new(
             product_runtime.read_port(),
             in_process_pricing_read_port(db.clone(), event_bus.clone(), product_runtime),
             cart_storefront_port,
-            rustok_inventory::in_process_inventory_reservation_port(db.clone(), event_bus.clone()),
+            rustok_inventory::in_process_inventory_reservation_port(
+                inventory_product,
+                db.clone(),
+                event_bus.clone(),
+            ),
         );
         let write_context = storefront_cart_port_context(
             tenant_id,
@@ -333,7 +339,10 @@ impl CommerceCartMutation {
                 db,
                 tenant_id,
                 &target,
-                target.locale_code.as_deref().unwrap_or(&request_context.locale),
+                target
+                    .locale_code
+                    .as_deref()
+                    .unwrap_or(&request_context.locale),
                 tenant.default_locale.as_str(),
                 public_channel_slug.as_deref(),
             )
@@ -396,11 +405,17 @@ impl CommerceCartMutation {
                 db.clone(),
                 event_bus.clone(),
             );
+        let inventory_product =
+            crate::services::context::inventory_product_reference_from_catalog(&product_runtime);
         let workflow = crate::storefront_cart_runtime::StorefrontCartRuntime::new(
             product_runtime.read_port(),
             in_process_pricing_read_port(db.clone(), event_bus.clone(), product_runtime),
             cart_storefront_port,
-            rustok_inventory::in_process_inventory_reservation_port(db.clone(), event_bus.clone()),
+            rustok_inventory::in_process_inventory_reservation_port(
+                inventory_product,
+                db.clone(),
+                event_bus.clone(),
+            ),
         );
         let write_context = storefront_cart_port_context(
             tenant_id,

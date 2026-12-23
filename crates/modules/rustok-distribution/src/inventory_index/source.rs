@@ -41,7 +41,12 @@ impl InventoryStockSource {
     ) -> Self {
         Self {
             backend: db.get_database_backend(),
-            history: InventorySourceHistory::new(db),
+            history: InventorySourceHistory::new(
+                rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+                    rustok_product::in_process_product_variant_inventory_transaction_port(),
+                ),
+                db,
+            ),
             authority,
         }
     }

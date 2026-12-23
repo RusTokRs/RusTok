@@ -5,6 +5,7 @@
 //! Manages Redis connection lifecycle, backend factories, degradation-aware fallbacks,
 //! atomic compare-and-set (CAS), distributed leases, anti-stampede refresh, and durable invalidations.
 
+mod admission_counter;
 mod backend_generation;
 mod backend_generation_recovery;
 mod backend_lifecycle;
@@ -51,6 +52,10 @@ mod weighted;
 #[cfg(test)]
 mod contract_tests;
 
+pub use admission_counter::{
+    AdmissionCounterError, FixedWindowBackend, FixedWindowCounter, MAX_FIXED_WINDOW,
+    MIN_FIXED_WINDOW, fixed_window_millis, fixed_window_reset_seconds, normalize_fixed_window,
+};
 pub use backend_lifecycle::ValueBackendQuiescence;
 pub use backend_target::{CandidateRedisValidation, PreparedCacheTarget};
 pub use module::CacheModule;

@@ -207,6 +207,7 @@ async fn storefront_line_item_resolution_uses_backend_variant_title_and_price() 
                 metadata: json!({ "source": "store-line-item-test" }),
             },
         },
+        &crate::services::context::embedded_inventory_product_reference(&db),
     )
     .await
     .expect("store line item should resolve from backend catalog");
@@ -279,6 +280,7 @@ async fn storefront_line_item_resolution_rejects_missing_price_for_cart_currency
                 metadata: json!({}),
             },
         },
+        &crate::services::context::embedded_inventory_product_reference(&db),
     )
     .await
     .expect_err("store line item must reject missing price in cart currency");
@@ -337,6 +339,7 @@ async fn storefront_line_item_resolution_falls_back_to_first_product_translation
                 metadata: json!({}),
             },
         },
+        &crate::services::context::embedded_inventory_product_reference(&db),
     )
     .await
     .expect("store line item should fall back to an existing product translation");
@@ -386,6 +389,7 @@ async fn storefront_line_item_resolution_returns_not_found_for_unknown_variant()
                 metadata: json!({}),
             },
         },
+        &crate::services::context::embedded_inventory_product_reference(&db),
     )
     .await
     .expect_err("unknown variant must not resolve");
@@ -444,6 +448,7 @@ async fn storefront_line_item_resolution_rejects_quantity_above_channel_visible_
                 metadata: json!({}),
             },
         },
+        &crate::services::context::embedded_inventory_product_reference(&db),
     )
     .await
     .expect_err("hidden inventory should reject storefront line item resolution");

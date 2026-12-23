@@ -59,8 +59,11 @@ async fn adoption_stock(count: usize) -> AdoptionStock {
         .set_inventory(tenant_id, Uuid::new_v4(), variant_id, 50)
         .await
         .unwrap();
-    let port =
-        in_process_inventory_reservation_identity_port(db.clone(), support::outbox_event_bus(&db));
+    let port = in_process_inventory_reservation_identity_port(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        db.clone(),
+        support::outbox_event_bus(&db),
+    );
     let operation_id = Uuid::new_v4();
     let cart_id = Uuid::new_v4();
     let mut items = Vec::new();
@@ -316,6 +319,7 @@ async fn partially_shipped_reservation_is_not_restored_by_an_adoption_replay() {
         .unwrap();
     let txn = stock.db.begin().await.unwrap();
     let runtime = rustok_inventory::shipment_stock::InventoryShipmentRuntime::in_process(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
         stock.db.clone(),
         support::outbox_event_bus(&stock.db),
     );
@@ -518,9 +522,15 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
     };
     let txn = stock.db.begin().await.unwrap();
     assert!(
-        release_adopted_checkout_in_tx(&txn, &events, &stock.context(), batch.clone())
-            .await
-            .is_err(),
+        release_adopted_checkout_in_tx(
+            &txn,
+            &events,
+            &stock.context(),
+            batch.clone(),
+            &rustok_commerce::services::context::embedded_inventory_transaction_reference()
+        )
+        .await
+        .is_err(),
         "Cart reservations cannot be released by Order cancellation"
     );
     txn.rollback().await.unwrap();
@@ -538,18 +548,30 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
     let mut wrong_order = batch.clone();
     wrong_order.order_id = Uuid::new_v4();
     assert!(
-        release_adopted_checkout_in_tx(&txn, &events, &stock.context(), wrong_order)
-            .await
-            .is_err()
+        release_adopted_checkout_in_tx(
+            &txn,
+            &events,
+            &stock.context(),
+            wrong_order,
+            &rustok_commerce::services::context::embedded_inventory_transaction_reference()
+        )
+        .await
+        .is_err()
     );
     txn.rollback().await.unwrap();
 
     let txn = stock.db.begin().await.unwrap();
     let foreign_context = inventory_port_context(Uuid::new_v4(), "foreign-release", true);
     assert!(
-        release_adopted_checkout_in_tx(&txn, &events, &foreign_context, batch.clone())
-            .await
-            .is_err()
+        release_adopted_checkout_in_tx(
+            &txn,
+            &events,
+            &foreign_context,
+            batch.clone(),
+            &rustok_commerce::services::context::embedded_inventory_transaction_reference()
+        )
+        .await
+        .is_err()
     );
     txn.rollback().await.unwrap();
 
@@ -559,18 +581,30 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
         .unwrap();
     let released_quantity: i32 = batch.items.iter().map(|binding| binding.quantity).sum();
     let txn = stock.db.begin().await.unwrap();
-    release_adopted_checkout_in_tx(&txn, &events, &stock.context(), batch.clone())
-        .await
-        .unwrap();
+    release_adopted_checkout_in_tx(
+        &txn,
+        &events,
+        &stock.context(),
+        batch.clone(),
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+    )
+    .await
+    .unwrap();
     txn.rollback().await.unwrap(); // Order status/event failed after Inventory completed.
     assert_eq!(stock.rows().await, saved);
     assert_eq!(stock.levels().await, levels_before);
     assert_eq!(count_events().await.unwrap().len(), event_count);
 
     let txn = stock.db.begin().await.unwrap();
-    release_adopted_checkout_in_tx(&txn, &events, &stock.context(), batch.clone())
-        .await
-        .unwrap();
+    release_adopted_checkout_in_tx(
+        &txn,
+        &events,
+        &stock.context(),
+        batch.clone(),
+        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+    )
+    .await
+    .unwrap();
     txn.commit().await.unwrap();
     let after = stock.rows().await;
     assert_eq!(
@@ -605,9 +639,15 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
 
     let txn = stock.db.begin().await.unwrap();
     assert!(
-        release_adopted_checkout_in_tx(&txn, &events, &stock.context(), batch)
-            .await
-            .is_err()
+        release_adopted_checkout_in_tx(
+            &txn,
+            &events,
+            &stock.context(),
+            batch,
+            &rustok_commerce::services::context::embedded_inventory_transaction_reference()
+        )
+        .await
+        .is_err()
     );
     txn.rollback().await.unwrap();
     assert_eq!(stock.levels().await, levels_after);

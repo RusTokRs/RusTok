@@ -126,12 +126,17 @@ async fn exercise(
             CURRENCY.to_owned(),
         )
     };
+    let inventory_product =
+        rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+            rustok_product::in_process_product_variant_inventory_transaction_port(),
+        );
     let stock = || {
         load_available_inventory_by_variant_for_public_channel(
             owner,
             TENANT_ID,
             &VARIANTS,
             Some(CHANNEL),
+            &inventory_product,
         )
     };
     let baseline = prices().await?;

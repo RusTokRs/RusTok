@@ -1004,8 +1004,13 @@ async fn run_product_search_catalog_evidence(
             database.work.clone(),
         )),
     );
-    let inventory =
-        rustok_inventory::in_process_product_inventory_port(database.work.clone(), events.clone());
+    let inventory = rustok_inventory::in_process_product_inventory_port(
+        rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+            rustok_product::in_process_product_variant_inventory_transaction_port(),
+        ),
+        database.work.clone(),
+        events.clone(),
+    );
     let taxonomy = rustok_distribution::in_process_product_taxonomy_port(database.work.clone());
     let txn = database.writer.begin().await?;
     pricing
@@ -4446,6 +4451,9 @@ async fn run_product_search_catalog_evidence(
     let lifecycle = rustok_product::CatalogService::new(database.writer.clone(), writer.clone())
         .with_pricing_port(pricing.clone())
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+            rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+                rustok_product::in_process_product_variant_inventory_transaction_port(),
+            ),
             database.work.clone(),
             writer,
         ))
@@ -4607,6 +4615,11 @@ async fn run_product_search_catalog_evidence(
     drop(target);
 
     let inventory_owner = rustok_inventory::InventoryService::new(
+        rustok_inventory::InventoryProductAvailabilityRuntime::from_native_ports(
+            rustok_product::in_process_product_inventory_reference_ports(
+                &(database.writer.clone()),
+            ),
+        ),
         database.writer.clone(),
         rustok_core::events::TransactionalEventBus::new(Arc::new(
             rustok_outbox::OutboxTransport::new(database.work.clone()),

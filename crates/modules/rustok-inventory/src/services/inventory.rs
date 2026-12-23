@@ -156,9 +156,11 @@ impl InventoryReservationReleaseWriteResult {
 }
 
 impl InventoryService {
-    /// Explicit native compatibility composition for legacy embedded callers.
-    pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        let product = crate::InventoryProductAvailabilityRuntime::embedded_native(db.clone());
+    pub fn new(
+        product: crate::InventoryProductAvailabilityRuntime,
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+    ) -> Self {
         Self::with_product_availability(db, event_bus, product)
     }
 
@@ -1120,7 +1122,7 @@ fn validate_non_nil_uuid(id: Uuid, field_name: &'static str) -> CommerceResult<(
     Ok(())
 }
 
-fn availability_context(
+pub(crate) fn availability_context(
     tenant_id: Uuid,
     variant_id: Uuid,
     channel: Option<&str>,
@@ -1136,7 +1138,10 @@ fn availability_context(
     context
 }
 
-fn product_availability_error(variant_id: Uuid, error: rustok_api::PortError) -> CommerceError {
+pub(crate) fn product_availability_error(
+    variant_id: Uuid,
+    error: rustok_api::PortError,
+) -> CommerceError {
     match error.kind {
         rustok_api::PortErrorKind::NotFound => CommerceError::VariantNotFound(variant_id),
         _ => CommerceError::Database(sea_orm::DbErr::Custom(error.message)),

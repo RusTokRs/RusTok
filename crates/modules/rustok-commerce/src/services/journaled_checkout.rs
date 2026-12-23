@@ -98,6 +98,7 @@ impl JournaledCheckoutService {
 
         let event_bus = self.events.clone();
         let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
+            crate::services::context::embedded_inventory_product_reference(&self.db.clone()),
             self.db.clone(),
             event_bus.clone(),
         );

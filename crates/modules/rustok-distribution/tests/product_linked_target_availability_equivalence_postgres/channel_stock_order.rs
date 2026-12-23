@@ -24,12 +24,17 @@ pub(super) async fn compare(
 ) -> TestResult<()> {
     seed_inventory(&database.writer).await?;
     let sku_candidates = [EXTRA_VARIANT_ID, VARIANT_B_ID];
+    let inventory_product =
+        rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
+            rustok_product::in_process_product_variant_inventory_transaction_port(),
+        );
     let quantities = |channel: &'static str| {
         load_available_inventory_by_variant_for_public_channel(
             &database.source,
             TENANT_ID,
             &VARIANTS,
             Some(channel),
+            &inventory_product,
         )
     };
     let before = quantities(CHANNEL).await?;
@@ -75,7 +80,7 @@ pub(super) async fn compare(
     let page = port.execute_query_from_snapshot(
         Instant::now() + Duration::from_secs(10),
         move |tx| Box::pin(async move {
-            let before = load_available_inventory_by_variant_for_public_channel(tx, TENANT_ID, &VARIANTS, Some(CHANNEL)).await?;
+            let before = load_available_inventory_by_variant_for_public_channel(tx, TENANT_ID, &VARIANTS, Some(CHANNEL), &rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(rustok_product::in_process_product_variant_inventory_transaction_port())).await?;
             assert_eq!(before[&EXTRA_VARIANT_ID], 0);
             writer.execute_unprepared(&format!(
                 r#"UPDATE stock_locations
@@ -85,7 +90,7 @@ pub(super) async fn compare(
                    WHERE tenant_id = '{TENANT_ID}' AND module_name = 'rustok-pricing'
                      AND entity_name = 'variant-base-price' AND entity_id = '{price_key}'"#
             )).await?;
-            let pinned = load_available_inventory_by_variant_for_public_channel(tx, TENANT_ID, &VARIANTS, Some(CHANNEL)).await?;
+            let pinned = load_available_inventory_by_variant_for_public_channel(tx, TENANT_ID, &VARIANTS, Some(CHANNEL), &rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(rustok_product::in_process_product_variant_inventory_transaction_port())).await?;
             assert_eq!(pinned, before);
             composed_query(&original, &selected, &sku_candidates, &pinned)
                 .map_err(|error| DbErr::Custom(error.to_string()))

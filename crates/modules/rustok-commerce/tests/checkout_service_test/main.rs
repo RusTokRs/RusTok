@@ -46,6 +46,9 @@ pub(crate) async fn setup() -> (
                     .cart_service(db.clone()),
             ),
             std::sync::Arc::new(rustok_inventory::InventoryService::new(
+                rustok_commerce::services::context::embedded_inventory_product_reference(
+                    &db.clone(),
+                ),
                 db.clone(),
                 event_bus.clone(),
             )),
@@ -66,6 +69,7 @@ fn checkout_catalog_fixture(db: &DatabaseConnection) -> CatalogService {
             )),
         ))
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
             db.clone(),
             events,
         ))

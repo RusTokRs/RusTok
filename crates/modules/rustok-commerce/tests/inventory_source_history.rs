@@ -64,10 +64,17 @@ async fn fixture(stock: i32) -> Fixture {
 }
 
 fn history(f: &Fixture) -> InventorySourceHistory {
-    InventorySourceHistory::new(f.db.clone())
+    InventorySourceHistory::new(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        f.db.clone(),
+    )
 }
 fn inventory(f: &Fixture) -> InventoryService {
-    InventoryService::new(f.db.clone(), super::support::outbox_event_bus(&f.db))
+    InventoryService::new(
+        rustok_commerce::services::context::embedded_inventory_product_reference(&f.db.clone()),
+        f.db.clone(),
+        super::support::outbox_event_bus(&f.db),
+    )
 }
 fn page(f: &Fixture) -> Page {
     Page {
@@ -229,7 +236,10 @@ async fn source_history_paged_baseline_fences_changes_and_replays_original_page_
 async fn source_history_empty_baseline_is_explicit_and_unknown_load_is_never_tombstone() {
     let (db, _) = setup().await;
     let events = super::support::outbox_event_bus(&db);
-    let h = InventorySourceHistory::new(db);
+    let h = InventorySourceHistory::new(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        db,
+    );
     let c = context(Uuid::new_v4(), Uuid::new_v4());
     let id = Uuid::new_v4();
     assert!(h.baseline_status(&c).await.unwrap().is_none());

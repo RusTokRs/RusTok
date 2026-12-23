@@ -303,6 +303,7 @@ pub(crate) async fn resolve_store_line_item_input(
     db: &DatabaseConnection,
     tenant_id: Uuid,
     resolution: StoreLineItemResolution<'_>,
+    product_reference: &rustok_inventory::InventoryProductAvailabilityRuntime,
 ) -> HttpResult<ResolvedStoreLineItemInput> {
     let StoreLineItemResolution {
         product_catalog_read_port,
@@ -398,6 +399,7 @@ pub(crate) async fn resolve_store_line_item_input(
         public_channel_slug,
         Some(locale),
         product.id,
+        product_reference,
     )
     .await?;
 
@@ -466,6 +468,7 @@ async fn validate_store_variant_inventory(
     public_channel_slug: Option<&str>,
     locale: Option<&str>,
     product_id: Uuid,
+    product_reference: &rustok_inventory::InventoryProductAvailabilityRuntime,
 ) -> HttpResult<()> {
     let available = check_variant_availability_for_public_channel(
         db,
@@ -476,6 +479,7 @@ async fn validate_store_variant_inventory(
         },
         requested_quantity,
         public_channel_slug,
+        product_reference,
     )
     .await
     .map_err(|error| {

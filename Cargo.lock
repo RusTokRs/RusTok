@@ -17704,7 +17704,6 @@ dependencies = [
  "leptos_axum",
  "libc",
  "mime_guess",
- "moka",
  "object_store 0.14.2",
  "once_cell",
  "rand 0.10.4",

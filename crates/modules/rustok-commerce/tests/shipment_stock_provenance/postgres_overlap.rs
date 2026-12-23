@@ -269,9 +269,13 @@ fn restock_task(
 ) -> tokio::task::JoinHandle<Result<ReturnRestockOutcome, PortError>> {
     tokio::spawn(async move {
         let events = support::outbox_event_bus(&db);
-        in_process_return_restock_port(db, events)
-            .restock(return_restock_context(tenant, line.return_id), &[line])
-            .await
+        in_process_return_restock_port(
+            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            db,
+            events,
+        )
+        .restock(return_restock_context(tenant, line.return_id), &[line])
+        .await
     })
 }
 
@@ -305,6 +309,7 @@ async fn postgres_shipment_restoration_and_return_restock_serialize_in_both_orde
     let control_db = connect(&url, Some(&schema)).await;
     setup(&shipment_db).await;
     let runtime = InventoryShipmentRuntime::in_process(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
         shipment_db.clone(),
         support::outbox_event_bus(&shipment_db),
     );
@@ -421,8 +426,11 @@ async fn check_deferred_restock_commit_failure(
     reader: &DatabaseConnection,
 ) {
     setup(writer).await;
-    let runtime =
-        InventoryShipmentRuntime::in_process(writer.clone(), support::outbox_event_bus(writer));
+    let runtime = InventoryShipmentRuntime::in_process(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        writer.clone(),
+        support::outbox_event_bus(writer),
+    );
     let stock = Stock::shipped(writer, &runtime).await;
     stock.assert_state(reader, 2, 0, false).await;
     let initial_events = outbox_ids(reader, stock.tenant).await;

@@ -368,7 +368,13 @@ async fn inventory_service_supports_normalized_inventory_on_migrated_schema() {
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
     let event_bus = mock_transactional_event_bus();
     let catalog = CatalogService::new(db.clone(), event_bus.clone());
-    let inventory = InventoryService::new(db.clone(), event_bus);
+    let inventory = InventoryService::new(
+        rustok_inventory::InventoryProductAvailabilityRuntime::from_native_ports(
+            rustok_product::in_process_product_inventory_reference_ports(&db),
+        ),
+        db.clone(),
+        event_bus,
+    );
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;

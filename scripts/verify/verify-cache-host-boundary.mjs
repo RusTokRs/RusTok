@@ -1,0 +1,45 @@
+// Production host may supply cache policy and fixture data, not backend SDK
+// clients/commands. Raw Redis is reserved for explicit test fault injection.
+import { readFileSync, readdirSync } from "node:fs";
+import assert from "node:assert/strict";
+import path from "node:path";
+
+const root = "apps/server/src";
+const read = (file) => readFileSync(file, "utf8");
+function* files(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) yield* files(file);
+    else if (entry.name.endsWith(".rs")) yield file;
+  }
+}
+const fixture = "apps/server/src/services/tenant_locale_generation_tests.rs";
+for (const file of files(root)) {
+  if (file === fixture) continue;
+  const source = read(file);
+  assert(!/\b(redis|moka|deadpool_redis|fred)\s*::/.test(source), file + ": raw cache SDK reference");
+  assert(!/\.redis_client\s*\(/.test(source), file + ": raw Redis client");
+}
+const locale = read("apps/server/src/services/tenant_locale_generation.rs");
+assert(/#\[cfg\(test\)\][\s\S]*?#\[path = "tenant_locale_generation_tests.rs"\]/.test(locale),
+  "raw Redis fixture must be test-gated");
+const cargo = read("apps/server/Cargo.toml");
+const production = cargo.split("[dependencies]")[1].split("[dev-dependencies]")[0];
+const dev = cargo.split("[dev-dependencies]")[1].split("[build-dependencies]")[0];
+assert(!/^\s*(redis|moka)\s*=/m.test(production), "no production Redis or Moka dependency");
+assert(/^\s*redis\s*=/m.test(dev), "raw Redis explicitly dev-only");
+const rate = read(root + "/middleware/rate_limit_base.rs");
+assert(rate.includes("FixedWindowCounter::memory("));
+assert(rate.includes(".fixed_window_counter("));
+assert(rate.includes("self.counter"));
+assert(!rate.includes("RedisFixedWindowCounter"));
+assert(!rate.includes("MemoryRateLimitState"));
+const counter = read("crates/modules/rustok-cache/src/admission_counter.rs");
+assert(counter.includes("self.requests.len() >= self.max_entries"));
+assert(counter.includes("self.deadlines.push_back((now + window, key))"));
+assert(counter.includes("state.charge(digest, now, self.window)"));
+assert(counter.includes("self.redis_fixed_window_counter(key_prefix)?"));
+assert(!counter.includes("fallback_backend("));
+assert(read("crates/modules/rustok-cache/src/service.rs").includes("pub(crate) fn redis_client("));
+assert(read("crates/modules/rustok-cache/src/fixed_window_counter.rs").includes("pub(crate) fn from_client("));
+console.log("Cache exclusively owns production clients, local and distributed counters");

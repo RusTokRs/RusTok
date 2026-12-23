@@ -858,7 +858,11 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         ),
         crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
             .storefront_port(db.clone()),
-        rustok_inventory::in_process_inventory_reservation_port(db.clone(), event_bus),
+        rustok_inventory::in_process_inventory_reservation_port(
+            crate::services::context::embedded_inventory_product_reference(&db.clone()),
+            db.clone(),
+            event_bus,
+        ),
     );
     let native_command = crate::storefront_cart_runtime::StorefrontCartAddCommand {
         cart_id: cart.id,
