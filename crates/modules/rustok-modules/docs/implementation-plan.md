@@ -1413,7 +1413,13 @@ facts and exact persisted context/deadline before commit. One-use worker and
 traffic consumption plus ingress dispatch and observation settlement verify the
 persisted receipt and original deadline after the guarded write. Read-only
 traffic/ingress checks cannot extend the decision or readiness freshness.
-Production serving lease/activation settlement and physical supervision
+Native serving authorization, continuity and renewal now check the
+exact persisted grant and original deadline; renewal cannot settle after the
+previous generation expires. Update activation rechecks full command
+context, authority and exact release/rollout/assignment/activation facts
+after transactional outbox writes, with the original live lease and fresh
+observation. Recovery cutover inspection validates the same original ingress
+observation digest. Sustained Recovery serving and physical supervision
 remain separate work.
 Platform composition now uses the same platform-scoped context. Its receipt is
 isolated in the shared ledger's explicit `platform` namespace, keeps the full

@@ -493,6 +493,7 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
     }
 
     /// A temporary ingress observation is not sustained serving authority.
+    /// Called before owner locks and again before committing the exact lease.
     async fn authorize_native_serving_intent(
         &self,
         _transaction: &DatabaseTransaction,
@@ -504,6 +505,7 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
     }
 
     /// Neither a serving key nor a fresh health probe implies activation.
+    /// Rechecked in the same transaction after the activation and outbox writes.
     async fn authorize_native_activation_intent(
         &self,
         _transaction: &DatabaseTransaction,
@@ -6467,7 +6469,9 @@ mod tests {
         context.idempotency_key = Uuid::new_v4();
         let command = ModuleStaticNativeTrafficAuthorizationCommand {
             expected_plan_digest: plan.plan_digest.clone(),
-            expires_at: observation.checked_at + chrono::Duration::seconds(3),
+            // Keep the real short-lived gate inside its ten-second contract,
+            // with enough margin for sequential negative/replay DB checks.
+            expires_at: observation.checked_at + chrono::Duration::seconds(5),
             readiness: observation.clone(),
             attestation_digest: digest('c'),
             context,
@@ -7015,6 +7019,9 @@ mod tests {
                 .await
                 .unwrap();
         }
+        let tx = db.begin().await.unwrap();
+        observation.observation.checked_at = rollout_lease_database_now(&tx).await.unwrap();
+        tx.commit().await.unwrap();
         let receipt = executor
             .record_native_ingress(observation.clone())
             .await
@@ -7127,6 +7134,24 @@ mod tests {
             .await
             .is_err()
         );
+        if backend == SupportedBackend::Sqlite && scenario == "workers" {
+            db.execute_unprepared("CREATE TRIGGER fixture_revoke_serving_authority AFTER INSERT ON module_static_native_serving_leases BEGIN DELETE FROM fixture_serving_approvals WHERE proof = NEW.evidence_digest; END").await.unwrap();
+            assert!(matches!(
+                gate.authorize_native_serving(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_revoke_serving_authority")
+                .await
+                .unwrap();
+            db.execute_unprepared("CREATE TRIGGER fixture_rewrite_serving_receipt AFTER INSERT ON module_static_native_serving_leases BEGIN UPDATE module_static_native_serving_leases SET trace_id = 'altered-receipt' WHERE rollout_id = NEW.rollout_id; END").await.unwrap();
+            assert!(matches!(
+                gate.authorize_native_serving(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_serving_receipt")
+                .await
+                .unwrap();
+        }
         let first = gate
             .authorize_native_serving(command.clone())
             .await
@@ -7136,6 +7161,25 @@ mod tests {
                 .await
                 .unwrap(),
             first
+        );
+        let mut altered_context = command.clone();
+        altered_context.context.trace_id = "different-trace".into();
+        assert!(matches!(
+            gate.authorize_native_serving(altered_context).await,
+            Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+        ));
+        assert!(
+            confirm_native_serving_continuity(
+                db,
+                &ModuleStaticNativeTrafficCommand {
+                    attestation_digest: digest('f'),
+                    ..traffic.clone()
+                },
+                key
+            )
+            .await
+            .is_err(),
+            "the consumed traffic key is not a substitute for its attestation"
         );
         assert!(first.expires_at > traffic_expiry);
         assert_eq!(first.generation, 1);
@@ -7190,6 +7234,17 @@ mod tests {
             .await
             .is_err()
         );
+        if backend == SupportedBackend::Sqlite && scenario == "workers-active" {
+            db.execute_unprepared("CREATE TRIGGER fixture_rewrite_continuity AFTER UPDATE OF activation_continuity ON module_static_native_serving_leases BEGIN UPDATE module_static_native_serving_leases SET activation_continuity = FALSE WHERE rollout_id = NEW.rollout_id; END").await.unwrap();
+            assert!(
+                confirm_native_serving_continuity(db, traffic, key)
+                    .await
+                    .is_err()
+            );
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_continuity")
+                .await
+                .unwrap();
+        }
         if scenario.starts_with("workers-active") {
             confirm_native_serving_continuity(db, traffic, key)
                 .await
@@ -7242,6 +7297,13 @@ mod tests {
                 .await
                 .is_err()
         );
+        if backend == SupportedBackend::Sqlite && scenario == "workers" {
+            db.execute_unprepared(&format!("CREATE TRIGGER fixture_rewrite_serving_renew AFTER UPDATE OF generation ON module_static_native_serving_leases BEGIN UPDATE module_static_native_serving_leases SET last_observation_digest = '{}' WHERE rollout_id = NEW.rollout_id; END", digest('f'))).await.unwrap();
+            assert!(executor.renew_native_serving(renew.clone()).await.is_err());
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_serving_renew")
+                .await
+                .unwrap();
+        }
         let next = executor.renew_native_serving(renew.clone()).await.unwrap();
         assert_eq!(next.generation, 2);
         assert!(
@@ -7945,12 +8007,57 @@ mod tests {
                 .await,
             Err(ModuleStaticDistributionRolloutError::StaleRollout)
         ));
+        if backend == SupportedBackend::Sqlite {
+            db.execute_unprepared("CREATE TRIGGER fixture_revoke_activation_authority AFTER INSERT ON module_static_native_serving_activations BEGIN DELETE FROM fixture_activation_approvals; END").await.unwrap();
+            assert!(matches!(
+                writer.activate_native_serving(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+            ));
+            assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
+            assert_eq!(load_release_state(db, false).await.unwrap(), release_before);
+            db.execute_unprepared("DROP TRIGGER fixture_revoke_activation_authority")
+                .await
+                .unwrap();
+            // The non-durable test writer captures calls even for a rolled-back transaction.
+            events.0.lock().unwrap().clear();
+            db.execute_unprepared("CREATE TRIGGER fixture_rewrite_activation_receipt AFTER INSERT ON module_static_native_serving_activations BEGIN UPDATE module_static_native_serving_activations SET observation_revision = NEW.observation_revision + 1 WHERE rollout_id = NEW.rollout_id; END").await.unwrap();
+            assert!(
+                writer
+                    .activate_native_serving(command.clone())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
+            assert_eq!(load_release_state(db, false).await.unwrap(), release_before);
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_activation_receipt")
+                .await
+                .unwrap();
+            events.0.lock().unwrap().clear();
+            db.execute_unprepared(&format!("CREATE TRIGGER fixture_rewrite_activation_facts AFTER UPDATE OF phase ON module_static_distribution_rollout_assignments WHEN NEW.phase = 'active' BEGIN UPDATE module_static_distribution_rollout_assignments SET observed_composition_digest = '{}' WHERE rollout_id = NEW.rollout_id; END", digest('f'))).await.unwrap();
+            assert!(
+                writer
+                    .activate_native_serving(command.clone())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
+            assert_eq!(load_release_state(db, false).await.unwrap(), release_before);
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_activation_facts")
+                .await
+                .unwrap();
+        }
         let receipt = writer
             .activate_native_serving(command.clone())
             .await
             .unwrap();
         assert!(receipt.created);
         assert_eq!(receipt.activation_generation, renewed.generation);
+        let mut altered_context = command.clone();
+        altered_context.context.correlation_id = Uuid::new_v4();
+        assert!(matches!(
+            writer.activate_native_serving(altered_context).await,
+            Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+        ));
         let replay = writer.activate_native_serving(command).await.unwrap();
         assert_eq!(
             replay,
