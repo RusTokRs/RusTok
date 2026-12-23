@@ -538,7 +538,9 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
         )
         .await
         .unwrap();
-    let available = vec!["blog".to_owned(), "pages".to_owned()];
+    // Frontend admission proves only exact active identity, independent of
+    // module availability. This historical fixture includes a legacy denial
+    // to demonstrate that it cannot select/change a different Channel.
     let storefront_context = |channel: &crate::ChannelResponse| rustok_api::ChannelContext {
         id: channel.id,
         tenant_id: channel.tenant_id,
@@ -552,118 +554,107 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
         resolution_source: rustok_api::ChannelResolutionSource::Host,
         resolution_trace: Vec::new(),
     };
-    fn request_for(
-        channel: &crate::ChannelResponse,
-    ) -> rustok_channel_ports::StorefrontModuleRequestChannel<'_> {
-        rustok_channel_ports::StorefrontModuleRequestChannel {
-            tenant_id: channel.tenant_id,
-            id: Some(channel.id),
-            slug: Some(&channel.slug),
-        }
-    }
-    let batch = crate::in_process_storefront_module_admission_port(db.clone());
+    let request_for = |channel: &crate::ChannelResponse| rustok_api::RequestContext {
+        tenant_id: channel.tenant_id,
+        user_id: None,
+        channel_id: Some(channel.id),
+        channel_slug: Some(channel.slug.clone()),
+        channel_resolution_source: Some(rustok_api::ChannelResolutionSource::Host),
+        locale: "en".into(),
+        correlation_id: "frontend-test".into(),
+    };
+    let identity = crate::ports::in_process_active_selection_port(db.clone());
     let ungranted = || {
         PortContext::new(
             tenant_id.to_string(),
-            PortActor::service("batch-reader"),
+            PortActor::service("frontend-reader"),
             "en",
-            "channel-batch-test",
+            "frontend-test",
         )
         .with_deadline(std::time::Duration::from_secs(2))
     };
-    let context = || ungranted().with_claim(rustok_channel_ports::CHANNEL_PUBLIC_MODULE_READ_CLAIM);
+    let context = || ungranted().with_claim(rustok_channel_ports::CHANNEL_ACTIVE_SELECTION_CLAIM);
     let web = storefront_context(&web_channel);
-    let denied = batch
-        .admit_storefront_modules(
-            ungranted(),
-            request_for(&web_channel),
-            Some(&web),
-            available.clone(),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(denied.kind, rustok_api::PortErrorKind::Forbidden);
+    let request = request_for(&web_channel);
+    use rustok_channel_ports::admit_frontend_channel;
+    struct WrongFrontendOwner;
+    #[async_trait]
+    impl ActiveChannelSelectionPort for WrongFrontendOwner {
+        async fn resolve_active_selection(
+            &self,
+            _context: PortContext,
+            _selector: ChannelSelection,
+        ) -> Result<ActiveChannelSelection, PortError> {
+            Ok(ActiveChannelSelection {
+                tenant_id: Uuid::new_v4(),
+                id: Uuid::new_v4(),
+                slug: "storefront".into(),
+            })
+        }
+    }
     assert_eq!(
-        batch
-            .admit_storefront_modules(
-                context(),
-                request_for(&web_channel),
-                Some(&web),
-                available.clone(),
-            )
-            .await
-            .unwrap(),
-        vec!["pages".to_owned()]
-    );
-    // Module slugs are canonicalized on binding writes and singular reads.
-    // The batch intersection must not overlook a deny due to caller spelling.
-    assert_eq!(
-        batch
-            .admit_storefront_modules(
-                context(),
-                request_for(&web_channel),
-                Some(&web),
-                vec![" BLOG ".to_owned(), "blog".to_owned(), "pages".to_owned()],
-            )
-            .await
-            .unwrap(),
-        vec!["pages".to_owned()],
-    );
-    assert_eq!(
-        batch
-            .admit_storefront_modules(
-                context(),
-                request_for(&web_channel),
-                Some(&web),
-                vec!["\0".to_owned()],
-            )
+        admit_frontend_channel(Some(&WrongFrontendOwner), context(), &request, Some(&web))
             .await
             .unwrap_err()
             .kind,
-        PortErrorKind::Validation,
+        PortErrorKind::InvariantViolation,
     );
     assert_eq!(
-        batch
-            .admit_storefront_modules(
-                context(),
-                request_for(&default_channel),
-                Some(&storefront_context(&default_channel)),
-                available.clone(),
-            )
+        admit_frontend_channel(Some(identity.as_ref()), ungranted(), &request, Some(&web))
             .await
-            .unwrap(),
-        available
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden,
+    );
+    admit_frontend_channel(Some(identity.as_ref()), context(), &request, Some(&web))
+        .await
+        .unwrap();
+    admit_frontend_channel(
+        Some(identity.as_ref()),
+        context(),
+        &request_for(&default_channel),
+        Some(&storefront_context(&default_channel)),
+    )
+    .await
+    .unwrap();
+    assert!(
+        admit_frontend_channel(
+            Some(identity.as_ref()),
+            context(),
+            &request,
+            Some(&storefront_context(&foreign_channel))
+        )
+        .await
+        .is_err()
     );
     assert!(
-        batch
-            .admit_storefront_modules(
-                context(),
-                request_for(&web_channel),
-                Some(&storefront_context(&foreign_channel)),
-                available.clone(),
-            )
+        admit_frontend_channel(None, context(), &request, Some(&web))
             .await
             .is_err()
     );
-    let unscoped = rustok_channel_ports::StorefrontModuleRequestChannel {
-        tenant_id,
-        id: None,
-        slug: None,
+    let unscoped = rustok_api::RequestContext {
+        channel_id: None,
+        channel_slug: None,
+        channel_resolution_source: None,
+        ..request.clone()
     };
-    assert_eq!(
-        batch
-            .admit_storefront_modules(context(), unscoped, None, available.clone())
-            .await
-            .unwrap(),
-        available
-    );
+    admit_frontend_channel(None, context(), &unscoped, None)
+        .await
+        .unwrap();
     assert!(
-        batch
-            .admit_storefront_modules(context(), unscoped, Some(&web), available.clone())
+        admit_frontend_channel(None, context(), &unscoped, Some(&web))
             .await
             .is_err()
     );
-
+    let partial = rustok_api::RequestContext {
+        channel_slug: None,
+        ..request.clone()
+    };
+    assert!(
+        admit_frontend_channel(Some(identity.as_ref()), context(), &partial, Some(&web))
+            .await
+            .is_err()
+    );
     let public_port = crate::in_process_public_module_read_port(db.clone());
     {
         use rustok_channel_ports::{

@@ -7,8 +7,7 @@ pub(crate) async fn list_enabled_modules() -> Result<Vec<String>, ServerFnError>
         use leptos::prelude::expect_context;
         use rustok_api::{PortActor, PortContext};
         use rustok_channel_ports::{
-            CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelStorefrontModuleAdmissionPort,
-            StorefrontModuleRequestChannel,
+            ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, admit_frontend_channel,
         };
 
         // One implementation per concept: this is the native counterpart
@@ -44,30 +43,23 @@ pub(crate) async fn list_enabled_modules() -> Result<Vec<String>, ServerFnError>
             .await
             .map_err(|_| ServerFnError::new("effective module policy is unavailable"))?
             .enabled_module_slugs();
-        let port = runtime
-            .shared_get::<std::sync::Arc<dyn ChannelStorefrontModuleAdmissionPort>>()
-            .ok_or_else(|| ServerFnError::new("storefront module admission is unavailable"))?;
+        let port = runtime.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>();
         let context = PortContext::new(
             tenant.id.to_string(),
             PortActor::service("rustok-storefront.enabled-modules"),
             request.locale.clone(),
             request.correlation_id.clone(),
         )
-        .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+        .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
         .with_deadline(std::time::Duration::from_secs(2));
-        let mut modules = port
-            .admit_storefront_modules(
-                context,
-                StorefrontModuleRequestChannel {
-                    tenant_id: request.tenant_id,
-                    id: request.channel_id,
-                    slug: request.channel_slug.as_deref(),
-                },
-                selected.0.as_ref(),
-                enabled,
-            )
-            .await
-            .map_err(|_| ServerFnError::new("storefront module admission is unavailable"))?;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            admit_frontend_channel(port.as_deref(), context, &request, selected.0.as_ref()),
+        )
+        .await
+        .map_err(|_| ServerFnError::new("storefront connection verification timed out"))?
+        .map_err(|_| ServerFnError::new("storefront connection is unavailable"))?;
+        let mut modules = enabled;
         modules.sort();
         Ok(modules)
     }

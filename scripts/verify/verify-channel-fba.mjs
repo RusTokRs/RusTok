@@ -50,10 +50,15 @@ for (const marker of [
 ]) {
   if (!ports.includes(marker)) fail(`Channel projection scope/deadline guard missing ${marker}`);
 }
-const publicModule = read('crates/modules/rustok-channel/src/services/channel_service/public_module.rs');
-if (!publicModule.includes('normalize_module_slug(slug)?') ||
-    !publicModule.includes('!disabled.contains(&slug.trim().to_ascii_lowercase())')) {
-  fail('batch availability must match canonical module denials');
+const frontendIdentity = read('crates/modules/rustok-channel/ports/src/active_selection.rs');
+for (const marker of ['pub async fn admit_frontend_channel(', 'selected.id == id', 'selected.tenant_id == tenant_id', 'resolved.tenant_id != tenant_id', 'resolved.id != id', 'resolved.slug != slug']) {
+  if (!frontendIdentity.includes(marker)) fail(`frontend identity proof missing ${marker}`);
+}
+for (const file of ['apps/server/src/graphql/queries.rs', 'apps/storefront/src/shared/context/enabled_modules_native_server_adapter.rs']) {
+  const source = read(file);
+  if (source.includes('ChannelStorefrontModuleAdmissionPort') || source.includes('admit_storefront_modules(') || !source.includes('admit_frontend_channel(')) {
+    fail(`Module Manager/Tenant module list must not be filtered by Channel: ${file}`);
+  }
 }
 if (ports.includes('require_write_semantics()?')) fail('channel read port must not require write idempotency');
 if (!ports.includes('Serialize, Deserialize')) fail('channel FBA DTOs must be serializable');

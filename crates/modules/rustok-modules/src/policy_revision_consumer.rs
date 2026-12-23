@@ -153,7 +153,6 @@ impl SeaOrmModulePolicyRevisionConsumer {
             load_tenant_overrides(transaction, tenant_id).await?,
             Vec::new(),
             None,
-            None,
         )
         .with_corequisites(co_requisites)
         .execute()

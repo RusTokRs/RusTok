@@ -10,9 +10,9 @@ use uuid::Uuid;
 
 use crate::backend::SupportedBackend;
 use crate::policy::{
-    ModuleEffectivePolicyChannelInput, ModuleEffectivePolicyCoRequisite,
-    ModuleEffectivePolicyInstallationFact, ModuleEffectivePolicyMaintenanceInput,
-    ModuleEffectivePolicyQuery, ModuleEffectivePolicyRuntimeInput,
+    ModuleEffectivePolicyCoRequisite, ModuleEffectivePolicyInstallationFact,
+    ModuleEffectivePolicyMaintenanceInput, ModuleEffectivePolicyQuery,
+    ModuleEffectivePolicyRuntimeInput,
 };
 use crate::recovery::{
     ModulePostHookRetryRequest, module_operation_recovery_plan, retry_failed_post_hook_operation,
@@ -1438,8 +1438,7 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         &self,
         tenant_id: Uuid,
     ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
-        self.effective_policy_with_context(tenant_id, None, None)
-            .await
+        self.effective_policy_with_context(tenant_id, None).await
     }
 
     /// Uncached serving policy for the mixed native/artifact composition.
@@ -1455,7 +1454,7 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         tenant_id: Uuid,
         supported_payload_kinds: &[crate::ArtifactPayloadKind],
     ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
-        self.artifact_serving_policy_for_context(tenant_id, supported_payload_kinds, None, None)
+        self.artifact_serving_policy_for_context(tenant_id, supported_payload_kinds, None)
             .await
     }
 
@@ -1465,19 +1464,8 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         &self,
         tenant_id: Uuid,
         supported_payload_kinds: &[crate::ArtifactPayloadKind],
-        channel: Option<ModuleEffectivePolicyChannelInput>,
         maintenance: Option<ModuleEffectivePolicyMaintenanceInput>,
     ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
-        if channel
-            .as_ref()
-            .is_some_and(|channel| channel.tenant_id != tenant_id)
-        {
-            return Err(ModuleLifecycleDbWriterError::Policy(
-                ModuleEffectivePolicyError::InvalidChannelInput(
-                    "channel tenant_id does not match the policy tenant".into(),
-                ),
-            ));
-        }
         let installations = SeaOrmArtifactInstallationStore::with_infrastructure(
             self.db.clone(),
             self.infrastructure.clone(),
@@ -1511,24 +1499,11 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             defaults,
             self.overrides(tenant_id).await?,
             inputs,
-            channel,
             maintenance,
         )
         .with_corequisites(self.co_requisites.iter().cloned())
         .execute()
         .map_err(ModuleLifecycleDbWriterError::Policy)
-    }
-
-    /// Resolves availability using a channel-owner snapshot. Channel lookup
-    /// and channel-table access remain outside this module owner; only the
-    /// canonical tenant-safe input is evaluated here.
-    pub async fn effective_policy_for_channel(
-        &self,
-        tenant_id: Uuid,
-        channel: ModuleEffectivePolicyChannelInput,
-    ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
-        self.effective_policy_for_context(tenant_id, Some(channel), None)
-            .await
     }
 
     /// Resolves availability from an operational maintenance snapshot. The
@@ -1538,35 +1513,23 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         tenant_id: Uuid,
         maintenance: ModuleEffectivePolicyMaintenanceInput,
     ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
-        self.effective_policy_for_context(tenant_id, None, Some(maintenance))
+        self.effective_policy_for_context(tenant_id, Some(maintenance))
             .await
     }
 
-    /// Resolves availability from the channel and maintenance owner inputs.
+    /// Resolves availability from the maintenance owner input, without altering tenant intent.
     pub async fn effective_policy_for_context(
         &self,
         tenant_id: Uuid,
-        channel: Option<ModuleEffectivePolicyChannelInput>,
         maintenance: Option<ModuleEffectivePolicyMaintenanceInput>,
     ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
-        if channel
-            .as_ref()
-            .is_some_and(|channel| channel.tenant_id != tenant_id)
-        {
-            return Err(ModuleLifecycleDbWriterError::Policy(
-                ModuleEffectivePolicyError::InvalidChannelInput(
-                    "channel tenant_id does not match the policy tenant".to_string(),
-                ),
-            ));
-        }
-        self.effective_policy_with_context(tenant_id, channel, maintenance)
+        self.effective_policy_with_context(tenant_id, maintenance)
             .await
     }
 
     async fn effective_policy_with_context(
         &self,
         tenant_id: Uuid,
-        channel: Option<ModuleEffectivePolicyChannelInput>,
         maintenance: Option<ModuleEffectivePolicyMaintenanceInput>,
     ) -> Result<ModuleEffectivePolicy, ModuleLifecycleDbWriterError> {
         let catalog = self.definition_catalog()?;
@@ -1576,7 +1539,6 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             self.default_enabled_modules.iter().cloned(),
             self.overrides(tenant_id).await?,
             runtime_inputs,
-            channel,
             maintenance,
         )
         .with_corequisites(self.co_requisites.iter().cloned())
@@ -1596,7 +1558,6 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             overrides,
             runtime_inputs.iter().cloned(),
             None,
-            None,
         )
         .with_corequisites(self.co_requisites.iter().cloned())
         .execute()
@@ -1614,7 +1575,6 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             self.default_enabled_modules.iter().cloned(),
             overrides,
             runtime_inputs.iter().cloned(),
-            None,
             None,
         )
         .execute()

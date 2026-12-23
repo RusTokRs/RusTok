@@ -33,8 +33,16 @@ if (runtime.includes("ModuleEffectivePolicyChannelInput") || runtime.includes(".
   errors.push("artifact serving must not compose Channel module bindings");
 requireText(dto, "!binding.is_enabled || binding.settings != serde_json::json!({})");
 const serving = policy.split("pub(crate) async fn resolve_artifact_serving(")[1]?.split("pub async fn resolve_view(")[0] ?? "";
-if (!/artifact_serving_policy_for_context\(\s*tenant_id,\s*supported_payload_kinds,\s*None,/.test(serving))
+if (!/artifact_serving_policy_for_context\(\s*tenant_id,\s*supported_payload_kinds,\s*Some\(maintenance\)/.test(serving))
   errors.push("artifact module policy must be platform/tenant only");
+const modulePolicy = read("crates/modules/rustok-modules/src/policy.rs");
+if (modulePolicy.includes("pub struct ModuleEffectivePolicyChannelInput") ||
+    modulePolicy.includes("let channel_bindings =") ||
+    modulePolicy.includes("facts.push(ModuleEffectivePolicyFact::ChannelBinding")) {
+  errors.push("Module Manager must no longer evaluate Channel module policy");
+}
+requireText(modulePolicy, "channel: Option<()>");
+requireText(modulePolicy, "channel: None,");
 if (errors.length) {
   console.error("Channel retirement verification failed:", errors.join("\n"));
   process.exit(1);

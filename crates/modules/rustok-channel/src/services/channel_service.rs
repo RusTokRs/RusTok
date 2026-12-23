@@ -57,7 +57,6 @@ mod public_module;
 pub(crate) mod stored_admission;
 pub use public_module::{
     in_process_public_module_read_port, in_process_public_module_transaction_read_port,
-    in_process_storefront_module_admission_port,
 };
 
 /// Column widths the channel schema enforces.
