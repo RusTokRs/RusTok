@@ -1,6 +1,7 @@
 use super::{AstFinding, Severity, is_test_item};
 
 mod logic;
+mod stream_limits;
 use crate::catalog::rule::*;
 pub(super) use crate::syntax::{
     conditional_attributes, expression_attributes, statement_attributes,
@@ -33,12 +34,14 @@ pub(in crate::hygiene) type EvidenceSpans =
 pub(super) fn scan_observed(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
+    query_rules: bool,
 ) -> (
     Vec<AstFinding>,
     Vec<(usize, &'static str, Option<EvidenceSpans>)>,
 ) {
     let mut visitor = RustPatternVisitor {
         source_lines: lines,
+        query_rules,
         ..RustPatternVisitor::default()
     };
     visitor.visit_file(file);
@@ -53,6 +56,7 @@ struct RustPatternVisitor<'a> {
     replacement_runs: BTreeSet<(usize, usize)>,
     source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
+    query_rules: bool,
     async_context: bool,
     transaction: TransactionEvidence,
 }
@@ -846,6 +850,22 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.check_logic_block(block);
+        if self.async_context {
+            for (index, statement) in block.stmts.iter().enumerate() {
+                if matches!(statement, syn::Stmt::Expr(Expr::Loop(_), _))
+                    && let Some(line) = stream_limits::metadata_only_buffering(block, index)
+                {
+                    self.add(
+                        line,
+                        RUST_FULL_STREAM_BUFFER,
+                        "File Size Preflight Before Unbounded Stream Accumulation",
+                        Severity::Medium,
+                        "A metadata length check precedes buffering a file until EOF; the visible repeated body accumulates each chunk without checking the running byte count. Metadata alone does not bound subsequent reads.",
+                        "Review the byte budget while reading, and preserve digest verification, EOF and error semantics. Retain full reads when an independent enforceable bound is established.",
+                    );
+                }
+            }
+        }
         for pair in block.stmts.windows(2) {
             if pair.iter().any(conditional_statement) {
                 continue;
@@ -1265,6 +1285,34 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         self.check_logic_method(item);
         let method = item.method.to_string();
+        if ((method == "push" && item.args.len() == 1)
+            || (method == "insert" && item.args.len() == 2))
+            && let Some(entry) = item.args.last()
+        {
+            // Only a direct entry (including a flat key/value tuple). Do not
+            // infer ownership or inspect arbitrary nested calls and closures.
+            let mut report = |entry: &Expr| {
+                if let Some(line) = empty_serialized_entry(entry) {
+                    self.add(
+                        line,
+                        ANTI_SWALLOW,
+                        "Serialization Failure Replaced by Empty Collection Entry",
+                        Severity::High,
+                        "A qualified serde_json::to_value result is replaced by null or an empty array and immediately inserted into a collection. An encoding failure is indistinguishable from a real empty entry at this boundary.",
+                        "Review the error contract. Propagate the serialization failure or record an explicit diagnostic before intentionally keeping an empty entry; do not infer that serialization can fail for this concrete type.",
+                    );
+                }
+            };
+            if let Expr::Tuple(tuple) = strip_parens(entry) {
+                if tuple.elems.len() <= 4 {
+                    for element in &tuple.elems {
+                        report(element);
+                    }
+                }
+            } else {
+                report(entry);
+            }
+        }
         if self.transaction.active && item.attrs.is_empty() && item.turbofish.is_none() {
             if (method == "begin" && item.args.is_empty())
                 || (method == "begin_with_config" && item.args.len() == 2)
@@ -1706,6 +1754,19 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_expr_await(&mut self, item: &'ast syn::ExprAwait) {
         if is_test_item(&item.attrs) {
             return;
+        }
+        if self.query_rules
+            && self.loop_depth > 0
+            && let Some(line) = multiline_entity_query(item)
+        {
+            self.add(
+                line,
+                BATCH_QUERY,
+                "Transactional Batching",
+                Severity::High,
+                "Suspected N+1 query: an awaited entity query is inside a repeated body. Review whether each iteration needs a separate round trip.",
+                "Consider a bounded batch before the per-item loop; preserve tenant scope, transaction semantics and ordering.",
+            );
         }
         if let Expr::Async(block) = strip_parens(&item.base)
             && block.attrs.is_empty()
@@ -2702,6 +2763,50 @@ fn collect_duplicate_bounds(
             duplicates.push((constraint.span().start().line, parameter.to_owned(), name));
         }
     }
+}
+
+// This is an error-semantics observation, not the compiler-owned eager
+// fallback allocation lint. Restrict it to the empty JSON entry witnesses.
+fn empty_serialized_entry(expression: &Expr) -> Option<usize> {
+    let Expr::MethodCall(fallback) = strip_parens(expression) else {
+        return None;
+    };
+    if conditional_expression(expression)
+        || fallback.turbofish.is_some()
+        || !single_argument_call(&fallback.receiver, &["serde_json::to_value"])
+    {
+        return None;
+    }
+    let empty = if fallback.method == "unwrap_or_default" && fallback.args.is_empty() {
+        true
+    } else if fallback.method == "unwrap_or" && fallback.args.len() == 1 {
+        match strip_parens(&fallback.args[0]) {
+            Expr::Path(path) => {
+                path.qself.is_none()
+                    && path_matches(&path.path, &["Value::Null", "serde_json::Value::Null"])
+            }
+            Expr::Call(array) if array.args.len() == 1 => {
+                let Expr::Path(path) = strip_parens(&array.func) else {
+                    return None;
+                };
+                if path.qself.is_some()
+                    || !path_matches(&path.path, &["Value::Array", "serde_json::Value::Array"])
+                {
+                    return None;
+                }
+                let Expr::Call(vec) = strip_parens(&array.args[0]) else {
+                    return None;
+                };
+                vec.args.is_empty()
+                    && matches!(strip_parens(&vec.func), Expr::Path(path) if path.qself.is_none()
+                        && path_matches(&path.path, &["Vec::new", "std::vec::Vec::new", "alloc::vec::Vec::new"]))
+            }
+            _ => false,
+        }
+    } else {
+        false
+    };
+    empty.then_some(fallback.method.span().start().line)
 }
 
 fn single_argument_call(expression: &Expr, candidates: &[&str]) -> bool {
@@ -4979,6 +5084,83 @@ fn is_borrowed_format_macro(expression: &Expr) -> bool {
         strip_parens(&reference.expr),
         Expr::Macro(mac) if path_matches(&mac.mac.path, &["format", "std::format", "alloc::format"])
     )
+}
+
+// Cover the rustfmt-split SeaORM-shaped read missed by the existing lexical
+// rule. Do not infer I/O from arbitrary helper names, or treat explicit IN
+// batches as one-row lookups. Do not extend to `.one()` here: the witnessed
+// transaction-local reads may depend on sequential writes. Single-line
+// terminals remain lexical-owned.
+fn multiline_entity_query(awaited: &syn::ExprAwait) -> Option<usize> {
+    let Expr::MethodCall(terminal) = strip_parens(&awaited.base) else {
+        return None;
+    };
+    let line = terminal.method.span().start().line;
+    if line == awaited.await_token.span.start().line
+        || terminal.method != "all"
+        || terminal.args.len() != 1
+    {
+        return None;
+    }
+    let argument = strip_parens(terminal.args.first()?);
+    let argument = match argument {
+        Expr::Reference(reference) => strip_parens(&reference.expr),
+        other => other,
+    };
+    let name = match argument {
+        Expr::Path(path) if path.qself.is_none() => path.path.get_ident()?,
+        Expr::Field(field) if matches!(strip_parens(&field.base), Expr::Path(_)) => {
+            let Member::Named(name) = &field.member else {
+                return None;
+            };
+            name
+        }
+        _ => return None,
+    };
+    if !["db", "txn", "tx", "transaction", "conn", "pool"]
+        .iter()
+        .any(|candidate| name == *candidate)
+    {
+        return None;
+    }
+    let mut receiver = strip_parens(&terminal.receiver);
+    let mut equality_filter = false;
+    // Bound the additional chain walk; the regular visitor handles children.
+    for _ in 0..16 {
+        match receiver {
+            Expr::MethodCall(call) if call.method == "filter" && call.args.len() == 1 => {
+                let Expr::MethodCall(predicate) = strip_parens(call.args.first()?) else {
+                    return None;
+                };
+                if predicate.method != "eq" || predicate.args.len() != 1 {
+                    return None;
+                }
+                equality_filter = true;
+                receiver = strip_parens(&call.receiver);
+            }
+            Expr::MethodCall(call)
+                if call.method == "order_by"
+                    || call.method == "order_by_asc"
+                    || call.method == "order_by_desc" =>
+            {
+                receiver = strip_parens(&call.receiver);
+            }
+            Expr::Call(call) if equality_filter && call.args.is_empty() => {
+                let Expr::Path(path) = strip_parens(&call.func) else {
+                    return None;
+                };
+                let mut segments = path.path.segments.iter().rev();
+                return (path.qself.is_none()
+                    && segments.next().is_some_and(|part| part.ident == "find")
+                    && segments
+                        .next()
+                        .is_some_and(|part| part.ident.to_string().ends_with("Entity")))
+                .then_some(line);
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn strip_parens(mut expression: &Expr) -> &Expr {

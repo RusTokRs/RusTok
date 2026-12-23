@@ -187,6 +187,40 @@ fixed-arity and whitespace findings remained at their original lines.
 Four targeted tests passed. No new compiler adapter, lint level, gate,
 application change or workflow.
 
+### Maintenance: a multiline N+1 read missed by the lexical scanner
+
+Input main: `d5f3ad09062b620315d5c7c0ed8704317d85cf03`. In the real
+[Workflow fix `32a05230`](https://github.com/RusTokRs/RusTok/commit/32a052304040f9fef647313b956f3335e10d5890),
+step history was loaded inside the execution loop via `.all(&self.db)` on
+one line and `.await?` on the next. The original `P-BATCH-QUERY` line regex
+missed this rustfmt shape. The fixed query batches execution IDs outside the
+loop (N reads become one for nonempty input; this is a source-level I/O count,
+not a measured latency multiplier). On the exact historical file the amended
+scanner reports line 446; the corrected file and the explicit bounded
+[SEO batch `0e476cc2`](https://github.com/RusTokRs/RusTok/commit/0e476cc24ee40ec7883bbd2e0ec9979e766fdb47)
+are clean for this rule, with no AST failures. A typed reduced query-builder
+replay compiled under pinned Rust, and default plus all/pedantic/nursery
+Clippy did not report the repeated read (unrelated stub and documentation
+warnings only). This does not claim measured database latency.
+
+Extend the existing rule, not the catalog count or gate: use the existing
+AST repeated-body boundary, a bounded 16-step query-chain walk, an explicit
+qualified entity constructor, equality filters and a directly named database
+handle. The terminal `.all` and `.await` must be split across lines to avoid
+replacing or duplicating the existing single-line lexical check. Unknown
+shapes, explicit IN batches, deferred async bodies and migrations stay out
+of this new advisory. During exploration, broader `.one()` matching surfaced
+`rustok-forum/src/services/topic_fork/implementation.rs:1099` and
+`rustok-seo/src/services/meta.rs:210`; neither establishes avoidable I/O
+because the reads are part of transaction-local mutation flows. Do not promote
+that shape without a concrete owner-reviewed witness. The final scoped
+Workflow/Forum/SEO scan covered 60/662/82 Rust files respectively, no AST
+failures and no `P-BATCH-QUERY` findings; keep that negative result recorded
+rather than reopening the same sweep. Two focused regressions, strict
+Doctor Clippy, formatting and remediation diff/dependency checks passed.
+No Product scan or application edit; no new blocking rule or helper-call
+inference.
+
 ### Post-release: distinguish propagated errors from discarded values
 
 Input main: `ccb141408606ef46e0f8c74ad3348ba04f2a9090`. A compiled Rust fixture reproduced two false
@@ -241,6 +275,20 @@ unchanged. JSON went from five findings to the two actual typed discards,
 which opt-in Clippy already reports. Six targeted tests passed, including
 the shared-budget case. No application source or CI configuration changed.
 
+### Maintenance: keep report destinations out of Rust source paths
+
+Input main: `b6bcc728c6784ff55b12dcd516e49a6036a8d8c2`. A focused CLI
+regression demonstrated that a narrow `--path` scan accepted an unselected
+`.rs` file as a CSV destination and returned success, both directly and
+through a symlink. A report must not create or replace Rust source merely
+because it was outside the selected targets. Validate the supplied and
+resolved destination extensions before any report is opened, preserving
+existing manifest, source-identity and output-alias checks. Normal report
+paths remain supported. Both new CLI regressions failed on the input source
+and passed after the correction; five existing report controls passed as
+well. Doctor-only strict Clippy and formatting passed. No rule, gate,
+application source or CI workflow is changed.
+
 ### Deferred, not release blockers
 
 The D01–D03 binding/CFG/data-flow machinery has internal slices and focused
@@ -249,6 +297,104 @@ migrations and product-contract checks remain deferred absent the required
 evidence and stable owner contracts. D06–D08 Code Security is a separate
 initiative. D00.3 and D09 track broader acceptance and performance evidence;
 close only the parts actually verified, not the entire phases by implication.
+
+### Maintenance: distinguish metadata preflight from a streaming byte bound
+
+Input main: `8dd275f343755cabce489f25f9e6777cea8b7d79`. The real
+[Modules fix `962c5c70`](https://github.com/RusTokRs/RusTok/commit/962c5c7040e40fb85ef94a249952b92e6821c941)
+added a running byte-count check before appending each chunk to a source-object
+buffer, rather than relying on the earlier metadata length check (the explicit
+64 MiB owner ceiling). The existing direct `read_to_end` scanner did not report
+the manual loop. In the exact historical files, `P-RUST-FULL-STREAM-BUFFER`
+changed from zero to one at the old append (line 677); the corrected file
+retains zero and both parse. A reduced typed file-reader replay compiled on
+pinned Rust; default and all/pedantic/nursery Clippy report no missing running
+bound. Expanded Clippy reports unrelated Result docs and integer-conversion
+warnings on both versions. This is a bound check, not a timing claim.
+
+Add a narrow advisory to the existing rule: same metadata/reader/Vec binding,
+explicit preflight return, capacity derived from the checked length, immediate
+awaited read, EOF break and slice append; optional checksum update only. A
+bounded local statement window and the strict loop shape exclude unknown
+intervening operations, a different reader, streaming digest-only paths and
+loops with extra guard/state statements. No general stored-reader or limit
+inference. On the current Modules snapshot, 429 Rust files parsed without
+failure and yielded zero findings for this rule; do not repeat that sweep
+without new evidence. Two focused regressions (new shape and existing stream
+checks), scoped strict Clippy, formatting and remediation diff/dependency
+checks passed on the recorded input. No Product scan or application edits,
+no new blocking rule or Code Security expansion.
+
+### Maintenance: distinguish an encoding failure from an empty JSON entry
+
+Input branch: `e48863190ecf3800618e2dac21618a5e5f0c0c7e` (the prepared stream
+maintenance commit). In real [Fly change `032dc7e9`](https://github.com/RusTokRs/RusTok/commit/032dc7e975ee2356fd03c28ad331b900441e0e62),
+two schema-mirror entries formerly fell back to empty arrays when
+`serde_json::to_value` failed. The corrected export retains explicit diagnostics.
+The exact old file went from zero to two `P-ANTI-SWALLOW` observations (84/88);
+the corrected file stays clean for the rule. A pinned typed replay using an
+intentionally error-returning `Serialize` implementation verifies that the
+fallback inserts null/empty array and the propagated result retains the error.
+Default and expanded all/pedantic/nursery plus `or_fun_call` Clippy reported
+only an unrelated vector-initialization idiom, not this discarded failure.
+The replay does not establish that the historical concrete serializer failed
+at runtime.
+
+Extend the existing advisory only for qualified `serde_json::to_value` directly
+inserted/pushed with `.unwrap_or_default()`, `Value::Null`, or
+`Value::Array(Vec::new())` (including a flat tuple entry of at most four
+members). Do not infer handling inside other calls, arbitrary `unwrap_or`
+values or diagnostic closures; do not revive the compiler-owned eager fallback
+allocation lint or the deferred decode/business-contract checks. On main
+`275354f2673a42dcccf5ed2a2e4cdf94cf193a59`, two source review locations remain in
+`crates/ui/fly/src/snapshot/diff.rs:56,71`: encoded page/component entries can
+be replaced by null. Their derived serializers use ordinary JSON-compatible
+field shapes; runtime reachability of an encoding failure was not established.
+The existing `model.rs` String fallback control stays quiet, as does typed
+`Value` presentation through `to_string`. No app edits or automatic fixes;
+report for owner review, not as a confirmed runtime failure. Leave the separate
+Modules row-decoding and other owner-contract fallbacks out of the rule.
+The new focused regression, six existing discard controls, scoped strict
+Clippy, formatting and remediation diff/dependency guard passed.
+
+### Combined maintenance candidate — 2026-12-23
+
+Tested main input: `c437c675e25bffb964890ba47ebc32c9f95861b9`. Rather than
+open another independently queued full PR workflow for each fix, compose the
+four already-reviewed Doctor changes in a separate candidate branch:
+[report destination guard](https://github.com/RusTokRs/RusTok/pull/4920)
+(`0ed817f8`), [multiline per-item query](https://github.com/RusTokRs/RusTok/pull/4921)
+(`78c51d1d`), metadata-only stream accumulation (`e4886319`) and discarded
+JSON entry encoding (`74f8b8e5`). All four cleanly cherry-picked onto the
+refreshed main with no conflict; concurrent catalog additions were retained.
+The tested change boundary is the Doctor crate and the canonical catalog,
+not Product, other owner code, workflow, or dependency changes.
+
+- Existing PR job evidence is independent: #4920 Doctor 566 passed / 0 failed /
+  6 ignored, #4921 Doctor 565 passed / 0 failed / 6 ignored. Both strict PR
+  checks found zero new findings. Both PRs remain open: their separate
+  migration compatibility checks fail because Blog backfill contracts 15, 35
+  and 36 refer to absent plan entries. The same three entries still appear in
+  the current contract; do not change migration history or bypass approval in
+  a Doctor patch.
+- Combined local strict PR-equivalent command against the exact base saw seven
+  changed Rust files, nine baseline findings omitted, zero new findings and
+  exit 0. JSON with one and four workers matched byte for byte; no AST parse
+  failures. Catalog coverage exited 0: 220 native source rules, 10 compiler
+  imports, and 590 owner-review entries. No new executable rule IDs.
+- Focused combined regression results: nine CLI cases and eleven hygiene
+  cases (20 total) passed, including all four new regressions, source/report
+  safety controls, snapshot parity, strict outcomes and existing discard
+  controls. Combined scoped strict Clippy, formatting and staged remediation
+diff/dependency guard passed. This is not the full Doctor suite or overall
+CI status.
+
+The first internal release remains pinned to `f2fb4367`; this candidate is
+not a new release or a merged PR. Reconcile and verify the base again before
+integration, especially dependency/toolchain/workflow inputs. Preserve both
+existing PRs until an explicit integration decision; do not create another
+full CI run merely to accumulate overlapping evidence. Existing no-signal
+and Clippy-overlap results remain parked.
 
 ## Resume here
 
