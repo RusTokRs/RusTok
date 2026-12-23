@@ -21,7 +21,7 @@ pub use error::{BrandError, BrandResult};
 pub use logo::brand_logo_public_url;
 pub use module::BrandModule;
 pub use ports::{BrandPort, BrandReadPort};
-pub use services::BrandService;
+pub use services::{BrandService, in_process_brand_reference_port};
 
 #[cfg(test)]
 mod tests;

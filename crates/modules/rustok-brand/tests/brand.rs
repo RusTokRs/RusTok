@@ -239,6 +239,37 @@ async fn assert_category_lists_only_active_brands(db: &DatabaseConnection) {
         .expect("unfiltered owner batch read");
     assert_eq!(historical.len(), 1);
     assert!(!historical[0].is_active);
+
+    // The same selected native proof works against the shipped owner schema in
+    // both SQLite and PostgreSQL; the public result identifies the caller tenant.
+    use sea_orm::TransactionTrait;
+    let txn = db.begin().await.unwrap();
+    let reference = rustok_brand::in_process_brand_reference_port();
+    let admitted = reference
+        .validate_brand_ids_in(&txn, tenant, &ids)
+        .await
+        .unwrap();
+    assert_eq!(admitted.tenant_id, tenant);
+    let admitted: std::collections::HashSet<_> = admitted.brand_ids.into_iter().collect();
+    assert_eq!(admitted, ids[..3].iter().copied().collect());
+    if db.get_database_backend() == DbBackend::Postgres {
+        // FOR SHARE must fence the Brand owner's exclusive write/deletion lock.
+        // NOWAIT tests the conflict without waiting for this transaction to commit.
+        let other = db.begin().await.unwrap();
+        let locked = other
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id FROM brands WHERE tenant_id = $1 AND id = $2 FOR UPDATE NOWAIT",
+                [tenant.into(), ids[0].into()],
+            ))
+            .await;
+        assert!(
+            locked.is_err(),
+            "Brand writer must not overtake Product admission"
+        );
+        other.rollback().await.unwrap();
+    }
+    txn.rollback().await.unwrap();
 }
 
 async fn assert_migration_cycle(db: &DatabaseConnection) {

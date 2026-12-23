@@ -293,13 +293,61 @@ fn validate_product_brands(brands: &[ProductBrandInput]) -> CommerceResult<()> {
     Ok(())
 }
 
-async fn sync_product_brands_in_tx<C: ConnectionTrait>(
-    conn: &C,
+/// Prove every requested identity against the selected Brand authority before
+/// replacing Product links. The proof is fenced by the shared transaction.
+async fn admit_product_brands_in_tx(
+    service: &CatalogService,
+    txn: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    brands: &[ProductBrandInput],
+) -> CommerceResult<()> {
+    if brands.is_empty() {
+        return Ok(());
+    }
+    let unavailable = || {
+        CommerceError::Core(CoreError::External(
+            "Product Brand reference capability is unavailable".to_owned(),
+        ))
+    };
+    let port = service
+        .brand_reference_port
+        .as_ref()
+        .ok_or_else(unavailable)?;
+    let ids: Vec<_> = brands.iter().map(|brand| brand.brand_id).collect();
+    let admission = port
+        .validate_brand_ids_in(txn, tenant_id, &ids)
+        .await
+        .map_err(|error| {
+            tracing::warn!(code = %error.code, "Product Brand admission unavailable");
+            unavailable()
+        })?;
+    let expected: HashSet<_> = ids.into_iter().collect();
+    let actual: HashSet<_> = admission.brand_ids.iter().copied().collect();
+    if admission.tenant_id != tenant_id
+        || actual.len() != admission.brand_ids.len()
+        || !actual.is_subset(&expected)
+    {
+        return Err(unavailable());
+    }
+    if actual != expected {
+        return Err(CommerceError::Validation(
+            "Choose existing active brands in this store".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+async fn sync_product_brands_in_tx(
+    service: &CatalogService,
+    conn: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,
     product_id: Uuid,
     brand_inputs: &[ProductBrandInput],
 ) -> CommerceResult<()> {
     validate_product_brands(brand_inputs)?;
+    // Keep admission inside the only link writer so future call sites cannot
+    // accidentally dispatch an unverified Brand identity.
+    admit_product_brands_in_tx(service, conn, tenant_id, brand_inputs).await?;
 
     entities::product_brand::Entity::delete_many()
         .filter(entities::product_brand::Column::TenantId.eq(tenant_id))
@@ -480,6 +528,9 @@ impl CatalogService {
             revision: Set(1),
         };
         product.insert(&txn).await?;
+        if !input.brands.is_empty() {
+            sync_product_brands_in_tx(self, &txn, tenant_id, product_id, &input.brands).await?;
+        }
         debug!("Product entity inserted");
 
         if let (Some(locale), Some(values)) = (
@@ -705,10 +756,6 @@ impl CatalogService {
                 .await?;
         }
 
-        if !input.brands.is_empty() {
-            sync_product_brands_in_tx(&txn, tenant_id, product_id, &input.brands).await?;
-        }
-
         let attributes_changed = self
             .schema_service()
             .apply_product_attribute_batches_in_tx(
@@ -838,6 +885,9 @@ impl CatalogService {
             })?;
         let existing_product = product.clone();
         ensure_expected_revision(&existing_product, input.expected_revision)?;
+        if let Some(brands) = input.brands.as_deref() {
+            sync_product_brands_in_tx(self, &txn, tenant_id, product_id, brands).await?;
+        }
         ensure_metadata_shipping_profile_admitted(
             &input,
             existing_product.shipping_profile_slug.as_deref(),
@@ -1190,10 +1240,6 @@ impl CatalogService {
             .await?;
             self.sync_product_tags_in_tx(&txn, tenant_id, product_id, &locale, tags)
                 .await?;
-        }
-
-        if let Some(brand_inputs) = input.brands.as_deref() {
-            sync_product_brands_in_tx(&txn, tenant_id, product_id, brand_inputs).await?;
         }
 
         let attributes_changed = self

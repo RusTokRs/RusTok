@@ -2,7 +2,7 @@
 
 - Date: 2026-11-04
 - Decision status: Accepted
-- Implementation status: Implemented
+- Implementation status: In progress
 - Owners: rustok-brand, rustok-product
 - Extends: None
 - Supersedes: None
@@ -149,6 +149,16 @@ In accordance with `AGENTS.md` §2.1 (item 6):
 - **Brand as an EAV Attribute (Magento 2 model):** Rejected because flat attribute options do not natively support rich multilingual stories, media asset attachments (logos, hero banners), brand landing page routing, and primary/collaborative roles without complex secondary tables.
 - **Complete Monolithic Merger into `rustok-product`:** Rejected because brands possess independent marketing lifecycles (landing hubs `/brands/:slug`, alphabetical brand directories, and future non-product integrations such as blog posts, sponsorships, and distributor profiles) that should not inflate the core product catalog aggregate.
 - **Brand-owned Product Link (Status Quo):** Rejected due to lack of foreign key cascading, inability to prevent orphaned records upon product deletion, and violation of the aggregate root pattern where the Product aggregate must control its own attributes and relations.
+
+## Implementation status note (2026-12-23)
+
+The native Product write path now checks Brand through the storage-neutral
+`BrandReferenceReadPort<Tx>` in the Product transaction, rather than relying on
+a detached directory lookup. Brand applies the same active tenant predicate
+as its existing read API and takes a shared row/write fence until commit.
+Empty associations require no capability. Brand lifecycle event publication,
+Product-side deletion cleanup, and projection convergence remain outstanding.
+Existing dangling links are not repaired by this admission change.
 
 ## Verification
 

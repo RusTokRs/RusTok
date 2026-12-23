@@ -13406,6 +13406,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "rustok-api",
+ "rustok-brand-ports",
  "rustok-core",
  "rustok-events",
  "rustok-media-ports",
@@ -13441,6 +13442,15 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-brand-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
  "uuid",
 ]
 
@@ -16785,6 +16795,8 @@ dependencies = [
  "regex",
  "rust_decimal",
  "rustok-api",
+ "rustok-brand",
+ "rustok-brand-ports",
  "rustok-channel-ports",
  "rustok-core",
  "rustok-events",

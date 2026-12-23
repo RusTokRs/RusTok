@@ -741,6 +741,37 @@ pub fn attach_commerce_provider_registries(
             });
         match runtime {
             Some(runtime) => {
+                // Brand is optional. A mounted Product must not silently consult
+                // local Brand tables when the owner is not selected.
+                let runtime = if runtime.profile()
+                    == rustok_product::ProductCatalogCommandProfile::EmbeddedNative
+                {
+                    type BrandReference = Arc<rustok_product::NativeBrandReferenceReadPort>;
+                    let selected: Option<BrandReference> = if host
+                        .shared_get::<rustok_core::ModuleRegistry>()
+                        .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+                        .is_some_and(|registry| registry.contains("brand"))
+                    {
+                        let port = host
+                            .shared_get::<BrandReference>()
+                            .or_else(|| server.shared_get::<BrandReference>())
+                            .or_else(|| runtime.brand_reference_port());
+                        #[cfg(feature = "mod-brand")]
+                        let port =
+                            port.or_else(|| Some(rustok_brand::in_process_brand_reference_port()));
+                        port
+                    } else {
+                        None
+                    };
+                    runtime
+                        .with_brand_reference_port(selected)
+                        .map_err(|error| {
+                            tracing::error!(code = %error.code, "Product Brand reference composition failed");
+                            crate::error::Error::Message("cannot compose Product Brand admission".into())
+                        })?
+                } else {
+                    runtime
+                };
                 let runtime = if runtime.profile()
                     == rustok_product::ProductCatalogCommandProfile::EmbeddedNative
                     && runtime.shipping_profile_port().is_none()
@@ -1085,6 +1116,51 @@ mod product_catalog_read_port_tests {
         assert!(
             host.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
                 .is_some()
+        );
+    }
+
+    #[cfg(feature = "mod-brand")]
+    #[tokio::test]
+    async fn selected_brand_reference_is_preserved_and_unselected_brand_is_cleared() {
+        use rustok_core::ModuleRegistry;
+        type BrandReference = Arc<rustok_product::NativeBrandReferenceReadPort>;
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        server.shared_insert(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
+            db.clone(),
+        ))));
+        let registry = ModuleRegistry::new()
+            .register(rustok_product::ProductModule)
+            .register(rustok_brand::BrandModule);
+        let selected: BrandReference = rustok_brand::in_process_brand_reference_port();
+        let attached = attach_commerce_provider_registries(
+            rustok_api::HostRuntimeContext::new(db.clone())
+                .with_shared_value(registry)
+                .with_shared_value(selected.clone()),
+            &server,
+        )
+        .unwrap();
+        let runtime = attached
+            .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
+            .unwrap();
+        assert!(Arc::ptr_eq(
+            &selected,
+            &runtime.brand_reference_port().unwrap()
+        ));
+
+        // A cached Product runtime must not retain a Brand capability after deselection.
+        let registry = ModuleRegistry::new().register(rustok_product::ProductModule);
+        let attached = attach_commerce_provider_registries(
+            rustok_api::HostRuntimeContext::new(db).with_shared_value(registry),
+            &server,
+        )
+        .unwrap();
+        assert!(
+            attached
+                .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
+                .unwrap()
+                .brand_reference_port()
+                .is_none()
         );
     }
 

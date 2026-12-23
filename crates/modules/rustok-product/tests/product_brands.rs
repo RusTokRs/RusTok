@@ -544,12 +544,45 @@ async fn product_brands_table_and_indexes_lifecycle() -> TestResult<()> {
 async fn catalog_service_handles_product_brands_lifecycle() -> TestResult<()> {
     let db = setup_database().await?;
     let event_bus = mock_transactional_event_bus();
-    let service = CatalogService::new(db.clone(), event_bus);
+    use rustok_brand::{BrandPort, BrandService, CreateBrandInput};
+    use sea_orm_migration::MigratorTrait;
+    rustok_brand::migrations::Migrator::up(&db, None).await?;
+    let unconfigured = CatalogService::new(db.clone(), event_bus.clone());
+    let service = CatalogService::new(db.clone(), event_bus)
+        .with_brand_reference_port(Some(rustok_brand::in_process_brand_reference_port()));
 
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let brand_id_primary = Uuid::new_v4();
-    let brand_id_collab = Uuid::new_v4();
+    let owner = BrandService::new(db.clone());
+    let brand_input = |slug: &str, active| CreateBrandInput {
+        slug: slug.into(),
+        logo_media_id: None,
+        banner_media_id: None,
+        website_url: None,
+        is_active: Some(active),
+        metadata: None,
+        translations: vec![rustok_brand::BrandTranslationInput {
+            locale: "en".into(),
+            name: slug.into(),
+            description: None,
+        }],
+    };
+    let brand_id_primary = owner
+        .create_brand(tenant_id, brand_input("primary", true))
+        .await?
+        .id;
+    let brand_id_collab = owner
+        .create_brand(tenant_id, brand_input("collab", true))
+        .await?
+        .id;
+    let foreign = owner
+        .create_brand(Uuid::new_v4(), brand_input("foreign", true))
+        .await?
+        .id;
+    let inactive = owner
+        .create_brand(tenant_id, brand_input("inactive", false))
+        .await?
+        .id;
 
     // 1. Create product with single brand (omitting is_primary should default it to true)
     let input = CreateProductInput {
@@ -582,7 +615,45 @@ async fn catalog_service_handles_product_brands_lifecycle() -> TestResult<()> {
         ..Default::default()
     };
 
-    let created = service.create_product(tenant_id, actor_id, input).await?;
+    assert!(
+        unconfigured
+            .create_product(tenant_id, actor_id, input.clone())
+            .await
+            .is_err()
+    );
+    for invalid in [Uuid::new_v4(), foreign, inactive] {
+        let mut rejected = input.clone();
+        rejected.brands[0].brand_id = invalid;
+        assert!(matches!(
+            service.create_product(tenant_id, actor_id, rejected).await,
+            Err(rustok_product::error::CommerceError::Validation(_))
+        ));
+    }
+    assert!(product::Entity::find().all(&db).await?.is_empty());
+    assert!(product_brand::Entity::find().all(&db).await?.is_empty());
+
+    // Exercise the public command boundary, not merely the service method.
+    use rustok_product::ProductCatalogCommandPort;
+    let context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::user(actor_id.to_string()),
+        "en",
+        Uuid::new_v4().to_string(),
+    )
+    .with_claim(rustok_api::Permission::PRODUCTS_MANAGE.to_string())
+    .with_idempotency_key("brand-admission-create")
+    .with_deadline(std::time::Duration::from_secs(5));
+    let created =
+        ProductCatalogCommandPort::create_product(&service, context.clone(), input.clone())
+            .await
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+    let replay = ProductCatalogCommandPort::create_product(&unconfigured, context, input)
+        .await
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    assert_eq!(
+        serde_json::to_value(replay)?,
+        serde_json::to_value(&created)?
+    );
     assert_eq!(created.brands.len(), 1);
     assert_eq!(created.brands[0].brand_id, brand_id_primary);
     assert!(created.brands[0].is_primary);
@@ -617,6 +688,101 @@ async fn catalog_service_handles_product_brands_lifecycle() -> TestResult<()> {
     assert_eq!(updated.brands[1].brand_id, brand_id_collab);
     assert!(!updated.brands[1].is_primary);
     assert_eq!(updated.brands[1].role, "collaboration");
+    // A selected provider returning a foreign tenant, duplicate or unexpected
+    // identifier is not an admission. An unavailable provider is never bypassed.
+    struct Malformed(u8);
+    #[async_trait::async_trait]
+    impl rustok_brand_ports::BrandReferenceReadPort<sea_orm::DatabaseTransaction> for Malformed {
+        async fn validate_brand_ids_in(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            tenant_id: Uuid,
+            ids: &[Uuid],
+        ) -> Result<rustok_brand_ports::BrandReferenceAdmission, rustok_api::PortError> {
+            use rustok_brand_ports::BrandReferenceAdmission;
+            match self.0 {
+                0 => Ok(BrandReferenceAdmission {
+                    tenant_id: Uuid::new_v4(),
+                    brand_ids: ids.to_vec(),
+                }),
+                1 => Ok(BrandReferenceAdmission {
+                    tenant_id,
+                    brand_ids: vec![ids[0], ids[0]],
+                }),
+                2 => Ok(BrandReferenceAdmission {
+                    tenant_id,
+                    brand_ids: vec![Uuid::new_v4()],
+                }),
+                _ => Err(rustok_api::PortError::unavailable(
+                    "brand.test",
+                    "private backend details",
+                )),
+            }
+        }
+    }
+    let replace = UpdateProductInput {
+        expected_revision: Some(updated.revision),
+        brands: Some(vec![ProductBrandInput {
+            brand_id: brand_id_collab,
+            is_primary: true,
+            role: "manufacturer".into(),
+            position: 0,
+        }]),
+        ..Default::default()
+    };
+    for mode in 0..4 {
+        let malformed = service
+            .clone()
+            .with_brand_reference_port(Some(std::sync::Arc::new(Malformed(mode))));
+        let error = malformed
+            .update_product(tenant_id, actor_id, created.id, replace.clone())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            rustok_product::error::CommerceError::Core(_)
+        ));
+        assert!(!error.to_string().contains("private backend details"));
+    }
+    assert!(
+        unconfigured
+            .update_product(tenant_id, actor_id, created.id, replace)
+            .await
+            .is_err()
+    );
+
+    // Invalid updates leave the Product revision and existing links unchanged.
+    for invalid in [Uuid::new_v4(), foreign, inactive] {
+        let rejected = UpdateProductInput {
+            expected_revision: Some(updated.revision),
+            brands: Some(vec![ProductBrandInput {
+                brand_id: invalid,
+                is_primary: true,
+                role: "manufacturer".into(),
+                position: 0,
+            }]),
+            ..Default::default()
+        };
+        assert!(matches!(
+            service
+                .update_product(tenant_id, actor_id, created.id, rejected)
+                .await,
+            Err(rustok_product::error::CommerceError::Validation(_))
+        ));
+    }
+    let retained = product::Entity::find_by_id(created.id)
+        .one(&db)
+        .await?
+        .unwrap();
+    assert_eq!(retained.revision, updated.revision);
+    assert_eq!(
+        product_brand::Entity::find()
+            .filter(product_brand::Column::ProductId.eq(created.id))
+            .all(&db)
+            .await?
+            .len(),
+        2
+    );
 
     // 3. Validation: rejecting duplicate brand ID
     let duplicate_input = UpdateProductInput {
@@ -714,6 +880,29 @@ async fn catalog_service_handles_product_brands_lifecycle() -> TestResult<()> {
         .update_product(tenant_id, actor_id, created.id, nil_brand_input)
         .await;
     assert!(nil_result.is_err(), "Expected error on nil brand ID");
+
+    // Removal is safe even when Brand is absent; it neither validates nor
+    // reintroduces an identity. Omitted brands remain an ordinary update.
+    let cleared = unconfigured
+        .update_product(
+            tenant_id,
+            actor_id,
+            created.id,
+            UpdateProductInput {
+                expected_revision: Some(updated.revision),
+                brands: Some(vec![]),
+                ..Default::default()
+            },
+        )
+        .await?;
+    assert!(cleared.brands.is_empty());
+    assert!(
+        product_brand::Entity::find()
+            .filter(product_brand::Column::ProductId.eq(created.id))
+            .all(&db)
+            .await?
+            .is_empty()
+    );
 
     Ok(())
 }

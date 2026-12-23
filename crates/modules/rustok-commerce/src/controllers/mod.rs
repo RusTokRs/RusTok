@@ -153,6 +153,8 @@ impl CommerceHttpRuntime {
                 event_bus.clone(),
                 Some(product_pricing),
             )
+            .with_brand_reference_port(Some(rustok_brand::in_process_brand_reference_port()))
+            .expect("detached Product runtime retains its native owner")
             .with_shipping_profile_port(std::sync::Arc::new(crate::ShippingProfileService::new(
                 db.clone(),
             )))

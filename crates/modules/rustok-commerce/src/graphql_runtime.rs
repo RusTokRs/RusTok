@@ -479,7 +479,8 @@ pub(crate) fn product_catalog_command_runtime_for_current_graphql_scope(
                 Some(pricing),
                 Some(inventory),
                 None,
-            );
+            ).with_brand_reference_port(Some(rustok_brand::in_process_brand_reference_port()))
+                .expect("detached Product runtime retains its native owner");
             runtime
                 .clone()
                 .with_shipping_profile_port(std::sync::Arc::new(crate::ShippingProfileService::new(db)))

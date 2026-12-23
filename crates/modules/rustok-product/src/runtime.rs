@@ -599,6 +599,33 @@ impl ProductCatalogCommandRuntime {
         runtime
     }
 
+    /// Configures or clears the native Brand owner inside Product's receipt boundary.
+    pub fn with_brand_reference_port(
+        mut self,
+        port: Option<Arc<crate::NativeBrandReferenceReadPort>>,
+    ) -> Result<Self, PortError> {
+        let catalog = self
+            .embedded_catalog
+            .take()
+            .ok_or_else(|| {
+                PortError::validation(
+                    "product.brand_owner_configuration_invalid",
+                    "Brand reference admission must be configured inside the Product owner",
+                )
+            })?
+            .with_brand_reference_port(port);
+        self.command_port = Arc::new(catalog.clone());
+        self.media_maintenance_port = Some(Arc::new(catalog.clone()));
+        self.embedded_catalog = Some(catalog);
+        Ok(self)
+    }
+
+    pub fn brand_reference_port(&self) -> Option<Arc<crate::NativeBrandReferenceReadPort>> {
+        self.embedded_catalog
+            .as_ref()
+            .and_then(|catalog| catalog.brand_reference_port.clone())
+    }
+
     pub fn with_inventory_port(
         mut self,
         port: Arc<crate::ports::NativeProductInventoryPort>,

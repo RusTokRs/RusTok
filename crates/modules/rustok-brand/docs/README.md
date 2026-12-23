@@ -29,7 +29,8 @@ remains applicable.
 | --- | --- |
 | `src/lib.rs`, `src/module.rs` | Public facade and platform lifecycle, permissions, and migration registration |
 | `src/dto/brand.rs` | Language-neutral brand fields, explicit translation inputs, and read DTOs |
-| `src/ports/brand.rs` | Owner operation contract (`BrandPort`, `BrandReadPort`) consumed by native admin, `rustok-product`, and `rustok-commerce` |
+| `src/ports/brand.rs` | Runtime owner CRUD and directory/read operations used by native admin and Commerce/storefront |
+| [`ports/`](../ports/README.md) | Storage-neutral transaction-bound Brand reference admission consumed by Product |
 | `src/services/brand/mod.rs` | Port implementation and service composition |
 | `src/services/brand/commands.rs` | Owner writes and transaction boundaries; save localized rows in the same transaction as the base row |
 | `src/services/brand/queries.rs` | Tenant-scoped reads, filters, and paging |
@@ -54,7 +55,7 @@ the fence. If the brand was deleted during Media lookup, the update returns
 
 ## Integration
 
-- **`rustok-product`**: Owns canonical product-to-brand bindings in `product_brands` and resolves/validates brands via `BrandReadPort`.
+- **`rustok-product`**: Owns canonical product-to-brand bindings in `product_brands`; native link writes require the selected `BrandReferenceReadPort` over the same borrowed transaction. PostgreSQL shares a row lock with Brand write/delete admission; SQLite reserves its writer. Directory/copy reads still use the runtime BrandReadPort. Durable deletion coordination is outstanding.
 - **`rustok-media`**: References media assets for logo and banner presentation.
 - **`rustok-commerce`**: Exposes brands through GraphQL queries and mutations.
 - **`rustok-product-admin`**: Embedded brand selector and editor panels.

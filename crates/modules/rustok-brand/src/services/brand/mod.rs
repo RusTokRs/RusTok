@@ -204,3 +204,9 @@ impl BrandReadPort for BrandService {
         Self::list_brands_for_category(self, tenant_id, category_id, locale).await
     }
 }
+
+/// Selects the Brand owner for a native shared-transaction composition.
+pub fn in_process_brand_reference_port()
+-> std::sync::Arc<dyn rustok_brand_ports::BrandReferenceReadPort<sea_orm::DatabaseTransaction>> {
+    std::sync::Arc::new(queries::NativeBrandReferenceReader)
+}

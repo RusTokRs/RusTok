@@ -380,19 +380,19 @@ Never regenerate over an existing owner to bring its code up to date.
 
 ### Public contract migration by module
 
-**Inventory on 2026-12-23, base `2b974b6403` plus Pricing → Product cutover.**
+**Inventory on 2026-12-23, including Product → Brand native admission.**
 The full inventory counts 70 native owners (including separately maintained
-Automation and Workflow), 27 nested ports packages, 55 import pairs targeting
+Automation and Workflow), 28 nested ports packages, 56 import pairs targeting
 ports and 64 targeting owner roots. The reviewed slice excludes those two
-owners: 68 owners, 26 ports packages, 54 public and 63 runtime import pairs.
+owners: 68 owners, 27 ports packages, 55 public and 63 runtime import pairs.
 Merged main added SEO → Cache and Security → Cache; this cutover removes
-Pricing → Product from normal/build imports. These are declarations. Review features and actual calls before classifying
+Pricing → Product from normal/build imports; Product → Brand adds one pure public contract import. These are declarations. Review features and actual calls before classifying
 a root import as implementation coupling. The original baseline at
 `d122cbaf6b` had 69 owners, 21 nested ports, 44 ports imports and 76 root
 imports. Inventory membership does not select a deployment.
 
-The fresh strict layout check passed for 19 of 26 packages in the reviewed
-slice; seven have a first blocker. The full inventory includes 43 owners
+The fresh strict layout check passed for 20 of 27 packages in the reviewed
+slice; seven have a first blocker. The full inventory includes 42 owners
 without a nested package.
 A missing package can be appropriate when no actual external consumer exists;
 classify its operations before adding one. Cart, Blog, Profiles and Inventory have zero
@@ -410,10 +410,10 @@ It does not change delivery order, module selection or FBA readiness.
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 6 | 0 | 1 | 5 |
-| Stock Optional | 47 | 21 | 44 | 52 | 45 |
+| Stock Optional | 47 | 22 | 44 | 53 | 45 |
 | Additional profile owners | 9 | 0 | 17 | 1 | 13 |
 | Outside reviewed profiles | 1 | 0 | 2 | 1 | 1 |
-| **Total** | **70** | **27** | **63** | **55** | **64** |
+| **Total** | **70** | **28** | **63** | **56** | **64** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -506,7 +506,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`automation`](../../crates/modules/rustok-automation/docs/implementation-plan.md) | [Webhook admission](../../crates/modules/rustok-automation/src/webhook.rs) | workflow | **P** workflow / **R** tenant | No package | Review | Check host selection of Tenant lookup, scenario submission, denial and retry after withdrawal. |
 | [`billing`](../../crates/modules/rustok-billing/docs/implementation-plan.md) | [`BillingSearchProjectionSource`](../../crates/modules/rustok-billing/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether billing documents may enter public Search. Verify the approved scope or exclusion. |
 | [`blog`](../../crates/modules/rustok-blog/docs/implementation-plan.md) [ports](../../crates/modules/rustok-blog/ports/Cargo.toml) | [`BlogEditorialDraftPort`](../../crates/modules/rustok-blog/ports/src/editorial_draft.rs) | channel, content, events, taxonomy | **P** channel, comments, newsletter, profiles, reactions, search | Pass | Native tests | Zero direct foreign runtime imports; Channel/Comments/Content/Profiles/Reactions selected contracts and Blog CLI/SSR verified. See owner plan; independent deployment remains open. |
-| [`brand`](../../crates/modules/rustok-brand/docs/implementation-plan.md) | [`BrandReadPort`](../../crates/modules/rustok-brand/src/ports/brand.rs) | product | **P** media | No package | Review | Check scoped brand reads when a Media asset is unavailable. [Product CodeGraph inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#cross-owner-public-contract-inventory--2026-12-23-codegraph-audit) confirms missing Product owner Brand admission and BrandDeleted lifecycle; a passing existing test persists random Brand IDs without Brand storage. Publish/select the existing Brand read operation; resolve cleanup. |
+| [`brand`](../../crates/modules/rustok-brand/docs/implementation-plan.md) [ports](../../crates/modules/rustok-brand/ports/Cargo.toml) | [`BrandReferenceReadPort`](../../crates/modules/rustok-brand/ports/src/lib.rs) | product | **P** media | Pass | Partial | Native Product assignment uses a selected transaction-bound active Brand owner proof; no Brand runtime dependency in Product production. Existing directory/read declarations and BrandDeleted lifecycle still open. |
 | [`calendar`](../../crates/modules/rustok-calendar/docs/implementation-plan.md) | [`CalendarSearchProjectionSource`](../../crates/modules/rustok-calendar/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether appointments may enter public Search. Verify the approved scope or exclusion. |
 | [`calls`](../../crates/modules/rustok-calls/docs/implementation-plan.md) | [`CallsSearchProjectionSource`](../../crates/modules/rustok-calls/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether call metadata may enter public Search. Verify the approved scope or exclusion. |
 | [`cart`](../../crates/modules/rustok-cart/docs/implementation-plan.md) [ports](../../crates/modules/rustok-cart/ports/Cargo.toml) | [`CartCheckoutIdentityReadPort`](../../crates/modules/rustok-cart/ports/src/lib.rs) | fulfillment, region, tax | **P** fulfillment, region, tax | Pass | Native tests | [Cart owner plan](../../crates/modules/rustok-cart/docs/implementation-plan.md#implementation-plan-for-rustok-cart): Fulfillment, Region and Tax selected public contracts; no other owner in the normal/build graph. 108, 132 and 133 scoped test results; external transport remains separate. |
@@ -535,7 +535,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`party`](../../crates/modules/rustok-party/docs/implementation-plan.md) | [`PartySearchProjectionSource`](../../crates/modules/rustok-party/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether counterparty data may enter public Search. Verify the approved scope or exclusion. |
 | [`payment`](../../crates/modules/rustok-payment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-payment/ports/Cargo.toml) | [`PaymentCollectionPort`](../../crates/modules/rustok-payment/ports/src/collection.rs) | — | — | Pass | Review | Resolve an uncertain collection by identity before repeating a charge. |
 | [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product, region / **R** channel | Blocked | Partial | Native Pricing server feature consumes the host-selected Channel and Region contracts; the standalone service-only Channel dependency remains. Region currency reads and native borrowed snapshot proof are selected explicitly; 108 scoped Rust tests passed, server and four SSR profiles and Commerce/Distribution test targets compile. The reverse Product pricing lifecycle and native SKU reference now use the portable Product ports; 715 owner/Commerce tests passed including transaction/outbox rollback and foreign SKU refusal; strict Clippy, server/four SSR profiles and all selected consumer test targets compile. Direct price commands and native SKU reads now select the public reference and Product revision participant; 718 Rust tests (99 Commerce Pricing) and 17 source-contract tests passed, including canonical write facade, last unscoped event and durable rollback. Clippy, server/four SSR, service and consumer test-target compilation passed. PostgreSQL refresh-ledger test compiles; execution remains open. Catalog/replay, tenant-scoped preview, named quote and Index baseline now consume the selected Product contracts or trusted composition-owned source; both Pricing normal/build feature graphs exclude Product runtime. The owner remains only a dev fixture. Full cutover verification: 812 executed Rust tests, 102 source-contract tests, table/inventory guards, strict Clippy, server/four SSR, service, affected consumer test-target and checkout migration smoke compilation passed. PostgreSQL named snapshot and Index baseline execution remain open. Service-only Channel runtime remains. |
-| [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductTaxonomyPort`](../../crates/modules/rustok-product/src/ports/taxonomy.rs) | taxonomy | **P** channel, flex, media, pricing, search, taxonomy / **R** events, flex | Blocked | Partial | [Product → Taxonomy](#product-and-groups--taxonomy) native tag reuse/rollback verified. [Full CodeGraph boundary inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#cross-owner-public-contract-inventory--2026-12-23-codegraph-audit): missing Brand admission/deletion lifecycle, direct Bundles/Relations reference calls, Listing identity, Inventory/Product Admin selected-owner bypass, root-only schema/media/shipping/Taxonomy declarations, migration-only Flex and service-only Events. All newly found rows open; graph/ADR review plus one Brand behavior reproduction, not remediation. |
+| [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductTaxonomyPort`](../../crates/modules/rustok-product/src/ports/taxonomy.rs) | taxonomy | **P** brand, channel, flex, media, pricing, search, taxonomy / **R** events, flex | Blocked | Partial | [Product → Taxonomy](#product-and-groups--taxonomy) native tag reuse/rollback verified. [Full CodeGraph boundary inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#cross-owner-public-contract-inventory--2026-12-23-codegraph-audit): Brand native admission implemented; deletion lifecycle remains open, direct Bundles/Relations reference calls, Listing identity, Inventory/Product Admin selected-owner bypass, root-only schema/media/shipping/Taxonomy declarations, migration-only Flex and service-only Events. Other audit rows remain open; selected Brand admission is the first implementation slice. |
 | [`product_bundles`](../../crates/modules/rustok-product-bundles/docs/implementation-plan.md) | [`BundlePort`](../../crates/modules/rustok-product-bundles/src/ports.rs) | product | **R** product | No package | Review | CodeGraph confirms direct Product existence/SKU-parent SQL helpers; select native structural reference contract, preserve tenant and deletion/receipt invariants. |
 | [`product_relations`](../../crates/modules/rustok-product-relations/docs/implementation-plan.md) | [`ProductRelationsPort`](../../crates/modules/rustok-product-relations/src/ports/mod.rs) | product | **R** pricing, product | No package | Review | CodeGraph confirms direct source Product lock and target existence SQL helpers; native reference contract with unchanged reorder/receipt serialization. Storefront read/quote uses owner ports, preserve publication/filter/order. |
 | [`profiles`](../../crates/modules/rustok-profiles/docs/implementation-plan.md) [ports](../../crates/modules/rustok-profiles/ports/Cargo.toml) | [`ProfileSummaryReader`](../../crates/modules/rustok-profiles/ports/src/provider.rs) | media, social_graph, taxonomy | **P** media, social_graph, taxonomy | Pass | Native tests | Selected Social Graph privacy and Taxonomy tag bindings; Forum mention contract. Zero foreign runtime imports; native transaction rechecks remain explicit. Remote deployment separate. |
@@ -575,18 +575,18 @@ counting and paging. Include a missing eligible row in the comparison.
 
 #### Contract package layout checks
 
-After the Pricing → Product cutover, `target/debug/xtask module lint <slug> --fba`
-passed for 19 of 26 reviewed owners with ports packages. Seven reviewed failures
+After the Product → Brand admission cutover, `target/debug/xtask module lint <slug> --fba`
+passed for 20 of 27 reviewed owners with ports packages. Seven reviewed failures
 report only their first blocker; Workflow remains separately maintained, not
 rerun in this slice. Recheck after each repair.
 
 | Current result | Owners | Next action |
 | --- | --- | --- |
-| Pass (19) | accounting, blog, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, media, payment, profiles, rbac, reactions, region, tax, taxonomy | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
+| Pass (20) | accounting, blog, brand, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, media, payment, profiles, rbac, reactions, region, tax, taxonomy | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
 | Foreign runtime (4) | Order → Flex; Pricing → Channel; Product → Flex; Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. |
 | Storage in ports manifest (2) | Channel; Search | Separate embedded storage adapters from portable contract packages. |
 | Runtime API feature in ports (2) | Newsletter, Workflow | Separate embedded registration and factory dependencies from portable contracts. Check Workflow's SeaORM dependency as well. |
-| No package (43) | See module rows | Check actual consumers before publishing; no empty contract packages. |
+| No package (42) | See module rows | Check actual consumers before publishing; no empty contract packages. |
 
 
 At `d122cbaf6b`, a fresh `xtask module lint <slug> --fba` run passed for
