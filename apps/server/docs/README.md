@@ -1687,7 +1687,11 @@ lifetime limit. Out-of-range values fail startup. The production database
 endpoint and credential gates also validate effective PostgreSQL URL query
 overrides (`user`, `password`, `hostaddr`) and relevant libpq environment
 fallbacks, not just the URL authority, and reject percent-encoded socket
-paths and ambiguous repeated security selectors.
+paths and ambiguous repeated security selectors. An enabled remote Registry
+executor requires positive lease and requeue intervals bounded to 24 hours;
+invalid settings fail host initialization and direct transport admission rather
+than overflowing a lease deadline or silently polling at 1 ms. Guardrail
+token presence uses the same normalization as runner authentication.
 
 OAuth browser-consent forms preserve absent optional `scope` and `state` values
 across GET-to-POST submission. The HMAC also binds the effective scope set

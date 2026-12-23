@@ -313,10 +313,7 @@ async fn collect_remote_executor_snapshot(
     if !config.enabled || settings.runtime.is_registry_only() {
         return RemoteExecutorGuardrailSnapshot {
             enabled: config.enabled,
-            token_configured: config
-                .shared_token
-                .as_deref()
-                .is_some_and(|value| !value.trim().is_empty()),
+            token_configured: config.configured_runner_token().is_some(),
             lease_ttl_ms: config.lease_ttl_ms,
             requeue_scan_interval_ms: config.requeue_scan_interval_ms,
             active_claims: 0,
@@ -333,10 +330,7 @@ async fn collect_remote_executor_snapshot(
             Ok(snapshot) => (snapshot.active_claims, snapshot.expired_claims, true),
             Err(_) => (0, 0, false),
         };
-    let token_configured = config
-        .shared_token
-        .as_deref()
-        .is_some_and(|value| !value.trim().is_empty());
+    let token_configured = config.configured_runner_token().is_some();
     let state =
         remote_executor_guardrail_state(token_configured, lease_snapshot_available, expired_claims);
 

@@ -3290,15 +3290,14 @@ fn require_remote_executor_access(
     if !executor.enabled {
         return Err(Error::NotFound);
     }
-    let expected_token = executor.shared_token.as_deref().ok_or_else(|| {
-        Error::Unauthorized("Remote executor is enabled but shared_token is missing".to_string())
+    executor
+        .validate_timing()
+        .map_err(|_| Error::InternalServerError)?;
+    let expected_trimmed = executor.configured_runner_token().ok_or_else(|| {
+        Error::Unauthorized(
+            "Remote executor is enabled but shared_token is missing or empty".to_string(),
+        )
     })?;
-    let expected_trimmed = expected_token.trim().trim_matches('"').trim();
-    if expected_trimmed.is_empty() {
-        return Err(Error::Unauthorized(
-            "Remote executor shared_token is empty".to_string(),
-        ));
-    }
 
     // The registry middleware validates the secret and strips it before
     // dispatch. Its private extension is the only proof accepted in that path.

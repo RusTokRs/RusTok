@@ -15,6 +15,7 @@ const MAX_OUTBOX_RELAY_INTERVAL_MS: u64 = 86_400_000;
 const MAX_OUTBOX_RELAY_CLAIM_TTL_MS: u64 = 86_400_000;
 const MAX_OUTBOX_RELAY_BACKOFF_MS: u64 = 86_400_000;
 const MAX_EVENT_CHANNEL_CAPACITY: usize = 65_536;
+const MAX_REMOTE_EXECUTOR_TIMING_MS: u64 = 86_400_000;
 
 const DEFAULT_TENANT_ID: Uuid = Uuid::from_u128(1);
 
@@ -156,6 +157,40 @@ impl Default for EmailSettings {
     }
 }
 
+pub(crate) fn valid_remote_executor_lease_ttl_ms(value: u64) -> bool {
+    (1..=MAX_REMOTE_EXECUTOR_TIMING_MS).contains(&value)
+}
+
+pub(crate) fn normalize_registry_runner_token(value: &str) -> Option<&str> {
+    let value = value.trim().trim_matches('"').trim();
+    (!value.is_empty()).then_some(value)
+}
+
+impl RegistryRemoteExecutorSettings {
+    pub(crate) fn configured_runner_token(&self) -> Option<&str> {
+        self.shared_token
+            .as_deref()
+            .and_then(normalize_registry_runner_token)
+    }
+
+    pub(crate) fn validate_timing(&self) -> Result<(), String> {
+        if !self.enabled {
+            return Ok(());
+        }
+        if !valid_remote_executor_lease_ttl_ms(self.lease_ttl_ms) {
+            return Err(format!(
+                "rustok.registry.remote_executor.lease_ttl_ms must be between 1 and {MAX_REMOTE_EXECUTOR_TIMING_MS}"
+            ));
+        }
+        if !(1..=MAX_REMOTE_EXECUTOR_TIMING_MS).contains(&self.requeue_scan_interval_ms) {
+            return Err(format!(
+                "rustok.registry.remote_executor.requeue_scan_interval_ms must be between 1 and {MAX_REMOTE_EXECUTOR_TIMING_MS}"
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Default for RegistryRemoteExecutorSettings {
     fn default() -> Self {
         Self {
@@ -173,10 +208,7 @@ impl std::fmt::Debug for RegistryRemoteExecutorSettings {
             .field("enabled", &self.enabled)
             .field(
                 "shared_token_configured",
-                &self
-                    .shared_token
-                    .as_ref()
-                    .is_some_and(|value| !value.trim().is_empty()),
+                &self.configured_runner_token().is_some(),
             )
             .field("lease_ttl_ms", &self.lease_ttl_ms)
             .field("requeue_scan_interval_ms", &self.requeue_scan_interval_ms)
@@ -865,6 +897,11 @@ impl RustokSettings {
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
         let mut parsed: Self = serde_json::from_value(rustok)?;
+        parsed
+            .registry
+            .remote_executor
+            .validate_timing()
+            .map_err(settings_validation_error)?;
         apply_email_environment_overrides(&mut parsed.email)?;
         parsed.email.from = parsed.email.from.trim().to_string();
         parsed.email.reset_base_url = parsed.email.reset_base_url.trim().to_string();
@@ -3163,6 +3200,38 @@ mod tests {
                 "profile": "single_tenant", "enabled": null
             }))
             .is_err()
+        );
+    }
+
+    #[test]
+    fn remote_executor_requires_bounded_timing_when_enabled() {
+        let mut settings = RegistryRemoteExecutorSettings {
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(settings.validate_timing().is_ok());
+        for invalid in [0, MAX_REMOTE_EXECUTOR_TIMING_MS + 1, u64::MAX] {
+            settings.lease_ttl_ms = invalid;
+            assert!(settings.validate_timing().is_err());
+            settings.lease_ttl_ms = 120_000;
+            settings.requeue_scan_interval_ms = invalid;
+            assert!(settings.validate_timing().is_err());
+            settings.requeue_scan_interval_ms = 15_000;
+        }
+        settings.shared_token = Some("  \" \"  ".to_owned());
+        assert!(settings.configured_runner_token().is_none());
+        settings.shared_token = Some("  \"runner-token\"  ".to_owned());
+        assert_eq!(settings.configured_runner_token(), Some("runner-token"));
+        let raw = Some(serde_json::json!({
+            "rustok": { "registry": { "remote_executor": {
+                "enabled": true, "lease_ttl_ms": u64::MAX
+            }}}
+        }));
+        assert!(
+            RustokSettings::from_settings(&raw)
+                .unwrap_err()
+                .to_string()
+                .contains("registry.remote_executor.lease_ttl_ms")
         );
     }
 

@@ -28,6 +28,11 @@ pub async fn heartbeat_remote_validation_stage_atomic(
     runner_id: &str,
     lease_ttl_ms: u64,
 ) -> Result<ModuleRemoteValidationStageTransition, RegistryRemoteTransitionError> {
+    if !crate::common::settings::valid_remote_executor_lease_ttl_ms(lease_ttl_ms) {
+        return Err(map_owner_remote_lease_error(
+            ModuleGovernanceError::InvalidRemoteValidationLeaseCommand,
+        ));
+    }
     ModuleControlPlane::new(db.clone())
         .publication()
         .heartbeat_remote_validation_stage(ModuleRemoteValidationHeartbeatCommand {
@@ -76,6 +81,24 @@ fn map_owner_remote_lease_error(error: ModuleGovernanceError) -> RegistryRemoteT
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn invalid_host_heartbeat_ttl_is_refused_before_owner_io() {
+        for ttl in [0, u64::MAX] {
+            let error = heartbeat_remote_validation_stage_atomic(
+                &DatabaseConnection::default(),
+                "claim",
+                "runner",
+                ttl,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                error.code,
+                ModuleGovernanceError::InvalidRemoteValidationLeaseCommand.code()
+            );
+        }
+    }
 
     #[test]
     fn remote_transition_preserves_owner_error_contract() {

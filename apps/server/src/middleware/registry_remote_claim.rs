@@ -53,7 +53,14 @@ pub async fn claim_atomic(
             "Remote executor is disabled",
         );
     }
-    if executor.shared_token.as_deref().is_none() {
+    if executor.validate_timing().is_err() {
+        return response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "configuration_error",
+            "Remote executor timing configuration is invalid",
+        );
+    }
+    if executor.configured_runner_token().is_none() {
         return response(
             StatusCode::SERVICE_UNAVAILABLE,
             "configuration_error",
