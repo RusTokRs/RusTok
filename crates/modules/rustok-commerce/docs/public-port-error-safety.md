@@ -39,7 +39,8 @@ available only for actionable domain errors.
 - `rustok-pricing`: every read/write owner-port mapper receives the `PortContext` and
   operation name. Database, rich, and core causes are logged with `correlation_id`,
   tenant, operation, and stable code; public messages are stable. Pricing validation
-  cause text stays internal and the public boundary returns `pricing request is invalid`.
+  cause text stays internal. The owner port returns `pricing request is invalid`;
+  GraphQL maps it to the canonical public copy `Pricing request is invalid`.
 - `rustok-payment` collection port: create/reuse and status reads pass the request
   context and owner operation into the mapper. Database, validation, transition, and
   provider causes are logged with correlation identity; raw provider ids, lifecycle

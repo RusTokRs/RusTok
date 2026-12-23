@@ -1530,7 +1530,7 @@ async fn admin_graphql_update_pricing_variant_price_rejects_price_list_scope_mis
         .await;
 
     assert_eq!(response.errors.len(), 1);
-    assert_eq!(response.errors[0].message, "pricing request is invalid");
+    assert_eq!(response.errors[0].message, "Pricing request is invalid");
     assert_eq!(
         response.errors[0]
             .extensions
@@ -2079,7 +2079,7 @@ async fn admin_graphql_update_price_list_rule_rejects_future_price_list() {
         .await;
 
     assert_eq!(response.errors.len(), 1);
-    assert_eq!(response.errors[0].message, "pricing request is invalid");
+    assert_eq!(response.errors[0].message, "Pricing request is invalid");
     assert_eq!(
         response.errors[0]
             .extensions
