@@ -296,7 +296,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   Healthy/Active phase and increments the evidence revision, never authorizes
   Active or repairs a Failed assignment. Every claim, heartbeat and report
   is bound to the exact assignment, original deadline, durable payload
-  locator and persisted receipt. No new deployment or traffic
+  locator and persisted receipt. Work and heartbeat receipts carry
+  `lease_issued_at` (final database clock sample) and `lease_expires_at`;
+  `remaining_window()` rejects nonpositive or over-TTL windows. Replay
+  returns the remaining original lease, not a fresh grant.
+  No new deployment or traffic
   authority is implied by a physical-cache or health observation alone.
 - `ModuleControlPlane::static_distribution_agent()` exposes the
   `ModuleStaticDistributionAgentPort` projection of the same durable owner:

@@ -334,8 +334,18 @@ process outside application role bundles. It requires an already prepared
 The optional `RUSTOK_ARTIFACT_NODE_AGENT_POLL_INTERVAL_MS` is bounded from 100
 to 60,000 milliseconds and defaults to 1,000 milliseconds. The optional
 `RUSTOK_ARTIFACT_NODE_AGENT_HEARTBEAT_INTERVAL_MS` defaults to 30 seconds and
-is constrained to less than half the owner-issued assignment lease. An individual
-heartbeat request has a timeout equal to that interval. On heartbeat error or
+is constrained to less than half the owner-issued assignment lease. Dynamic
+protocol revision 2 requires the final database issue sample and persisted
+expiry in claim/replay and heartbeat replies. The agent derives a monotonic
+deadline from the positive remaining window (at most the owner TTL) minus
+the full measured RPC round trip and clock precision margin. It validates
+exact claim identity and rejects regressed or expired renewals. A replay of
+the same expiry cannot extend the local deadline. Heartbeats wake at the
+earlier of the configured interval or half the remaining local window, and
+each request is bounded by both its interval and the current deadline.
+No new materialization, monitoring retry or report starts after local
+expiry or heartbeat loss. Drain revision 1 agents and upgrade controller
+and agents together; mixed dynamic revisions fail closed. On heartbeat error or
 timeout the agent waits for the in-flight materializer future before returning
 without starting a report; a report already dispatched is awaited. A stuck
 materializer or report can therefore stall that agent iteration indefinitely and

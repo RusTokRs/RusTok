@@ -1589,7 +1589,11 @@ operation ledger retains trace and correlation only for operator requests;
 agent reports retain null values because their mTLS principal is their sole
 command evidence. The serving runtime now places a bounded
 digest-keyed `VerifiedArtifactNodeCache` in front of durable CAS and rehashes
-every cache hit. The separately deployed `rustok-artifact-node-agent` now
+every cache hit. Dynamic claims and heartbeat receipts now include the
+final database issue sample and bounded remaining window. Protocol revision
+2 agents account for the full RPC round trip and refuse new local work
+after expiry; physical cancellation and sustained recovery remain separate
+verification work. The separately deployed `rustok-artifact-node-agent` now
 claims only those mTLS-authenticated assignments, retrieves the exact admitted
 digest directly from CAS, atomically materializes and rehashes its canonical
 node-local payload cache, and records a runtime-fingerprint-bound preparation

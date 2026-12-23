@@ -241,6 +241,8 @@ pub struct ModuleArtifactNodeReconciliationWorkIdentity {
 #[serde(deny_unknown_fields)]
 pub struct ModuleArtifactNodeAssignmentWorkItem {
     pub claim_id: Uuid,
+    /// Database clock sampled after final claim settlement under the owner locks.
+    pub lease_issued_at: DateTime<Utc>,
     pub lease_expires_at: DateTime<Utc>,
     pub expected_observation_revision: u64,
     pub reconciliation: ModuleArtifactNodeReconciliationWorkIdentity,
@@ -248,6 +250,12 @@ pub struct ModuleArtifactNodeAssignmentWorkItem {
     /// Immutable physical locator bound to this exact claim. None is the legacy digest layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload_generation_id: Option<Uuid>,
+}
+
+impl ModuleArtifactNodeAssignmentWorkItem {
+    pub fn remaining_window(&self) -> Option<std::time::Duration> {
+        assignment_lease_window(self.lease_issued_at, self.lease_expires_at)
+    }
 }
 
 /// A node report must echo the full owner-issued identity. This turns an agent
@@ -285,7 +293,14 @@ pub struct ModuleArtifactNodeAssignmentReport {
 #[serde(deny_unknown_fields)]
 pub struct ModuleArtifactNodeAssignmentHeartbeatReceipt {
     pub claim_id: Uuid,
+    pub lease_issued_at: DateTime<Utc>,
     pub lease_expires_at: DateTime<Utc>,
+}
+
+impl ModuleArtifactNodeAssignmentHeartbeatReceipt {
+    pub fn remaining_window(&self) -> Option<std::time::Duration> {
+        assignment_lease_window(self.lease_issued_at, self.lease_expires_at)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1652,7 +1667,7 @@ where
             self.authorizer
                 .authorize_assignment_claim(&transaction, &command)
                 .await?;
-            verify_claim_settlement(
+            let lease_issued_at = verify_claim_settlement(
                 &transaction,
                 reconciliation_id,
                 &assignment,
@@ -1662,6 +1677,7 @@ where
             transaction.commit().await.map_err(store_error)?;
             return Ok(Some(ModuleArtifactNodeAssignmentWorkItem {
                 claim_id,
+                lease_issued_at,
                 lease_expires_at,
                 expected_observation_revision: assignment.observation_revision,
                 reconciliation: work_identity(&reconciliation),
@@ -1686,7 +1702,7 @@ where
         self.authorizer
             .authorize_assignment_claim(&transaction, &command)
             .await?;
-        verify_claim_settlement(
+        let lease_issued_at = verify_claim_settlement(
             &transaction,
             reconciliation_id,
             &assignment,
@@ -1696,6 +1712,7 @@ where
         transaction.commit().await.map_err(store_error)?;
         Ok(Some(ModuleArtifactNodeAssignmentWorkItem {
             claim_id,
+            lease_issued_at,
             lease_expires_at,
             expected_observation_revision: assignment.observation_revision,
             reconciliation: work_identity(&reconciliation),
@@ -1751,17 +1768,20 @@ where
         self.authorizer
             .authorize_assignment_heartbeat(&transaction, &command)
             .await?;
-        verify_claim_settlement(
+        let lease_issued_at = verify_claim_settlement(
             &transaction,
             reconciliation_id,
             &expected,
             payload_generation_id,
         )
         .await?;
-        ensure_assignment_lease_live(&transaction, previous_expiry).await?;
+        if lease_issued_at >= previous_expiry {
+            return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+        }
         transaction.commit().await.map_err(store_error)?;
         Ok(ModuleArtifactNodeAssignmentHeartbeatReceipt {
             claim_id: command.claim_id,
+            lease_issued_at,
             lease_expires_at,
         })
     }
@@ -3493,7 +3513,7 @@ async fn verify_claim_settlement(
     reconciliation_id: Uuid,
     expected: &ModuleArtifactNodeAssignment,
     payload_generation_id: Option<Uuid>,
-) -> Result<(), ModuleArtifactNodeReconciliationError> {
+) -> Result<DateTime<Utc>, ModuleArtifactNodeReconciliationError> {
     let persisted = load_assignment(
         transaction,
         reconciliation_id,
@@ -3514,13 +3534,33 @@ async fn verify_claim_settlement(
     {
         return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
     }
-    ensure_assignment_lease_live(
-        transaction,
-        persisted
-            .claim_expires_at
-            .ok_or(ModuleArtifactNodeReconciliationError::ClaimConflict)?,
-    )
-    .await
+    let expires_at = persisted
+        .claim_expires_at
+        .ok_or(ModuleArtifactNodeReconciliationError::ClaimConflict)?;
+    let issued_at = assignment_lease_database_now(transaction).await?;
+    if assignment_lease_window(issued_at, expires_at).is_none() {
+        return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+    }
+    Ok(issued_at)
+}
+
+/// The issue sample is not a new grant: replay exposes only the remaining
+/// bounded lifetime. Reject a clock regression that would inflate that window.
+fn assignment_lease_window(
+    issued_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+) -> Option<std::time::Duration> {
+    expires_at
+        .signed_duration_since(issued_at)
+        .to_std()
+        .ok()
+        .filter(|window| {
+            !window.is_zero()
+                && *window
+                    <= std::time::Duration::from_secs(
+                        MODULE_ARTIFACT_NODE_ASSIGNMENT_LEASE_SECONDS as u64,
+                    )
+        })
 }
 
 async fn assignment_lease_database_now(
@@ -5438,8 +5478,14 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        assert!(current.lease_issued_at >= work.lease_issued_at);
+        assert!(current.remaining_window().unwrap() <= work.remaining_window().unwrap());
         assert_eq!(
-            current, work,
+            current,
+            ModuleArtifactNodeAssignmentWorkItem {
+                lease_issued_at: current.lease_issued_at,
+                ..work.clone()
+            },
             "failed heartbeat must not rewrite or consume the original lease"
         );
         service.heartbeat_assignment(heartbeat).await.unwrap();
@@ -5810,20 +5856,21 @@ mod tests {
             service.report(wrong_generation).await,
             Err(ModuleArtifactNodeReconciliationError::ObservationIdentityMismatch)
         ));
+        assert!(initial.remaining_window().is_some());
         assert_eq!(initial.assignment.active_claim_id, Some(initial.claim_id));
         assert_eq!(
             initial.assignment.claim_expires_at,
             Some(initial.lease_expires_at)
         );
-        assert_eq!(
-            service
-                .claim_assignment(claim.clone())
-                .await
-                .unwrap()
-                .unwrap()
-                .claim_id,
-            initial.claim_id
-        );
+        let replay = service
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(replay.claim_id, initial.claim_id);
+        assert_eq!(replay.lease_expires_at, initial.lease_expires_at);
+        assert!(replay.lease_issued_at >= initial.lease_issued_at);
+        assert!(replay.remaining_window().unwrap() <= initial.remaining_window().unwrap());
         assert!(
             replayable_assignment_claim(
                 &initial.assignment,
@@ -5836,10 +5883,15 @@ mod tests {
             claim_id: initial.claim_id,
             agent_id: "node-agent-a".into(),
         };
-        service
+        let renewed = service
             .heartbeat_assignment(heartbeat.clone())
             .await
             .expect("live heartbeat");
+        assert_eq!(renewed.claim_id, initial.claim_id);
+        assert!(renewed.lease_issued_at >= replay.lease_issued_at);
+        assert!(renewed.lease_issued_at < initial.lease_expires_at);
+        assert!(renewed.lease_expires_at >= initial.lease_expires_at);
+        assert!(renewed.remaining_window().is_some());
         assert!(
             service
                 .claim_assignment(ModuleArtifactNodeAssignmentClaimCommand {

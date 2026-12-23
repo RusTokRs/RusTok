@@ -1479,7 +1479,12 @@ node, including same-agent replay, so a completed first installation cannot
 starve the next installation. Claim and heartbeat deadlines are derived from
 the database clock after row admission and read back exactly with the durable
 assignment and payload locator; a heartbeat cannot settle after its original
-lease expires or shorten it on a backwards clock. Report settlement checks
+lease expires or shorten it on a backwards clock. Claim/replay and heartbeat
+return the final database clock sample paired with the exact persisted expiry;
+a nonpositive or over-TTL window fails closed. The heartbeat sample must
+also precede the original deadline. Dynamic agent protocol revision 2 uses
+this window for a monotonic per-RPC deadline without trusting node wall
+time. Report settlement checks
 the original deadline after the outbox writes, exact assignment and aggregate
 phase/heads, current admitted identity and physical locator, and durable
 idempotency receipt. The authorizer receives the owner transaction, checks

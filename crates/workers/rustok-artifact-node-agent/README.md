@@ -21,6 +21,11 @@ It reports `prepared` after non-executing local payload preparation and
 `healthy` only after the exact runtime check succeeds. The control-plane owner
 alone promotes all healthy assignments to `active` and advances convergence.
 
+Dynamic protocol revision 2 requires the database issue sample and expiry
+on each claim and heartbeat. The agent deducts the full round trip and a
+clock precision margin from the remaining window using monotonic time,
+checks exact claim identity, and refuses new local steps after lease loss.
+Drain old agents and upgrade the controller and dynamic agents together.
 On heartbeat failure or timeout the agent waits for the in-flight materializer
 future and does not start a new report; if a report is already in flight, it
 awaits its outcome. Waiting does not cancel materialization or prove that local
