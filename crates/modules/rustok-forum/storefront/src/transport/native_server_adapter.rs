@@ -514,7 +514,13 @@ async fn storefront_forum_native(
                 &topic,
                 auth.as_ref(),
             );
-            map_topic_detail(topic, can_manage_solution)
+            let can_manage_cover =
+                rustok_forum::ForumAttachmentRelationService::can_manage_cover_as_author(
+                    tenant.id,
+                    &topic,
+                    auth.as_ref(),
+                );
+            map_topic_detail(topic, can_manage_solution, can_manage_cover)
         });
         let may_read_member_cards = auth.as_ref().is_some_and(|auth| {
             has_any_effective_permission(&auth.permissions, &[Permission::FORUM_TOPICS_READ])
@@ -1039,6 +1045,7 @@ pub(super) fn map_unread_topic(
 fn map_topic_detail(
     value: rustok_forum::TopicResponse,
     can_manage_solution: bool,
+    can_manage_cover: bool,
 ) -> ForumTopicDetail {
     ForumTopicDetail {
         id: value.id.to_string(),
@@ -1065,6 +1072,7 @@ fn map_topic_detail(
         body_plain_text: value.body_plain_text,
         solution_reply_id: value.solution_reply_id.map(|id| id.to_string()),
         can_manage_solution,
+        can_manage_cover,
         status: value.status,
         tag_terms: value
             .tag_terms

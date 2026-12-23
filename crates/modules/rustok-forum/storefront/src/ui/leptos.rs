@@ -14,6 +14,7 @@ use super::category_overview::CategoryOverview;
 use super::composer::{ComposerSignal, ForumComposer};
 use super::member_card::{ForumAuthorBadge, member_card_context};
 use super::timeline::TimelineScroller;
+use super::topic_cover::TopicCoverEditor;
 use super::topic_feed::{ForumFeedControls, ForumTopicFeed};
 use crate::core::{
     ComposerQuote, ComposerState, ForumReplyCursorWalk, ForumReplyNavigation, ForumTopicFeedMode,
@@ -1397,6 +1398,10 @@ fn ForumThreadPanel(
                         class="mt-2 text-sm text-muted-foreground"
                     >{slug_label}</p>
                 </div>
+                {(full_topic && topic.can_manage_cover && scope.can_write()).then(|| view! {
+                    <TopicCoverEditor topic_id=topic_id.clone()
+                        topic_locale=topic.effective_locale.clone() locale=locale.clone() />
+                })}
                 <ForumAuthorBadge author_id />
                 <RichTextHtml
                     view=body

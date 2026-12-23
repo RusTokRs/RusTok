@@ -118,7 +118,9 @@ pub use attachment_hold_reconciliation::{
     ForumAttachmentHoldDriftKind, ForumAttachmentHoldReconciliationReport,
     ForumAttachmentHoldReconciliationService, MAX_FORUM_ATTACHMENT_HOLD_RECONCILIATION_LIMIT,
 };
-pub use attachment_relation::ForumAttachmentRelationService;
+pub use attachment_relation::{
+    ForumAttachmentRelationService, ForumTopicCoverEdit, ForumTopicCoverScope, ForumTopicCoverSnapshot,
+};
 pub use category_audience::{
     ForumCategoryAudiencePolicy, ForumCategoryAudiencePolicyLayer,
     ForumCategoryAudiencePolicyOwnerService as ForumCategoryAudiencePolicyService,

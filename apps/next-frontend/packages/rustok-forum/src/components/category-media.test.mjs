@@ -29,3 +29,14 @@ test('topic thumbnails use the admitted owner URL on both feed variants and hide
   assert.match(feed, /onError=\{\(\) => setFailed\(true\)\}/);
   assert.match(feed, /<AuthorBadge authorId=\{topic\.authorId\}/);
 });
+
+test('topic cover editor uses explicit clear and owner revision tokens', () => {
+  const api = readFileSync(new URL('../api/forum.ts', import.meta.url), 'utf8');
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const editor = readFileSync(new URL('./topic-cover-editor.tsx', import.meta.url), 'utf8');
+  assert.match(api, /expectedSourceRevision: snapshot\.sourceRevision/);
+  assert.match(api, /expectedRelationRevision: snapshot\.relationRevision/);
+  assert.match(detail, /token && topic\.canManageCover && <TopicCoverEditor key=\{contentKey\}/);
+  assert.match(editor, /selected \|\| null/);
+  assert.match(editor, /auth\.isCurrent\(\)/);
+});

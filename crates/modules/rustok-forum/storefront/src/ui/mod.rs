@@ -5,6 +5,7 @@ pub mod leptos;
 mod locale_boundary;
 mod member_card;
 pub mod timeline;
+mod topic_cover;
 pub mod topic_feed;
 
 pub use category_overview::CategoryOverview;

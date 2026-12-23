@@ -162,3 +162,12 @@ forum-thread-linkedReplyUnavailable = الرد المشار إليه غير مت
 forum-thread-continueToReply = متابعة البحث عن الرد المرتبط
 forum-thread-replyPermalink = رابط الرد
 forum-thread-cursorStalled = تعذّر الانتقال إلى الصفحة التالية من الردود.
+
+forum-cover-edit = تعديل غلاف الموضوع
+forum-cover-image = الصورة
+forum-cover-none = بدون غلاف
+forum-cover-current = الغلاف الحالي
+forum-cover-save = حفظ الغلاف
+forum-cover-reload = إعادة تحميل محرر الغلاف
+forum-cover-loading = جارٍ التحميل…
+forum-cover-unavailable = الغلاف غير متاح أو تغير. أعد التحميل قبل المحاولة.

@@ -59,6 +59,7 @@ export interface ForumTopicDetail {
   status: string;
   solutionReplyId: string | null;
   canManageSolution?: boolean;
+  canManageCover?: boolean;
   tagTerms: Array<{ id: string; name: string }>;
   isPinned: boolean;
   isLocked: boolean;
@@ -191,7 +192,7 @@ const STOREFRONT_TOPIC_QUERY = `
     forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) {
       id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug
       body { document html }
-      bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt
+      bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt canManageCover
     }
   }
 `;
@@ -733,4 +734,65 @@ export async function resolveStorefrontCategoryRoute(options: {
 
   assertGraphqlResult("forum category route", result);
   return result.data?.forumStorefrontCategoryRoute ?? null;
+}
+
+export interface ForumTopicCover {
+  mediaId: string | null;
+  sourceRevision: string;
+  relationRevision: string;
+}
+
+export interface ForumTopicCoverEditorState {
+  cover: ForumTopicCover;
+  choices: { id: string; originalName: string }[];
+  canChoose: boolean;
+}
+
+type ForumCoverRequest = {
+  tenantSlug?: string;
+  token: string;
+  topicId: string;
+  locale: string;
+};
+
+export async function fetchForumTopicCoverEditor(options: ForumCoverRequest): Promise<ForumTopicCoverEditorState> {
+  const result = await storefrontGraphql<{ forumTopicCoverEditor: ForumTopicCoverEditorState }>({
+    query: `query ForumTopicCoverEditor($topicId: UUID!, $locale: String!) {
+      forumTopicCoverEditor(topicId: $topicId, locale: $locale) {
+        cover { mediaId sourceRevision relationRevision }
+        choices { id originalName } canChoose
+      }
+    }`,
+    tenant: options.tenantSlug,
+    token: options.token,
+    locale: options.locale,
+    variables: { topicId: options.topicId, locale: options.locale },
+  });
+  assertGraphqlResult('load forum topic cover', result);
+  if (!result.data?.forumTopicCoverEditor) throw new Error('Missing forum topic cover editor');
+  return result.data.forumTopicCoverEditor;
+}
+
+export async function saveForumTopicCover(
+  options: ForumCoverRequest,
+  snapshot: ForumTopicCover,
+  mediaId: string | null,
+): Promise<ForumTopicCover> {
+  const result = await storefrontGraphql<{ setForumTopicCover: ForumTopicCover }>({
+    query: `mutation SetForumTopicCover($topicId: UUID!, $locale: String!, $input: SetForumTopicCoverInput!) {
+      setForumTopicCover(topicId: $topicId, locale: $locale, input: $input) {
+        mediaId sourceRevision relationRevision
+      }
+    }`,
+    tenant: options.tenantSlug,
+    token: options.token,
+    locale: options.locale,
+    variables: {
+      topicId: options.topicId, locale: options.locale,
+      input: { mediaId, expectedSourceRevision: snapshot.sourceRevision, expectedRelationRevision: snapshot.relationRevision },
+    },
+  });
+  assertGraphqlResult('save forum topic cover', result);
+  if (!result.data?.setForumTopicCover) throw new Error('Missing forum topic cover result');
+  return result.data.setForumTopicCover;
 }

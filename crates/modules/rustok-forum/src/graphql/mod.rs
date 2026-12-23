@@ -23,6 +23,7 @@ mod storefront_audience_topic;
 mod storefront_audience_topics;
 mod storefront_read_state;
 mod subscription_reconciliation_query;
+mod topic_cover_editor;
 mod topic_fork_mutation;
 mod topic_merge_mutation;
 mod topic_move_mutation;
@@ -107,6 +108,7 @@ pub struct ForumQuery(
     reply_audience_query::ForumReplyAudienceQuery,
     storefront_read_state::ForumStorefrontReadStateQuery,
     storefront_audience_topic::ForumStorefrontAudienceTopicQuery,
+    topic_cover_editor::ForumTopicCoverQuery,
     storefront_audience_topics::ForumStorefrontAudienceTopicsQuery,
     topic_route_query::ForumTopicRouteQuery,
     quote_query::ForumQuoteContentQuery,
@@ -123,6 +125,7 @@ pub struct ForumMutation(
     content_commands::ForumContentCommandMutation,
     read_state::ForumReadStateMutation,
     storefront_read_state::ForumStorefrontReadStateMutation,
+    topic_cover_editor::ForumTopicCoverMutation,
     topic_fork_mutation::ForumTopicForkMutation,
     topic_merge_mutation::ForumTopicMergeMutation,
     topic_move_mutation::ForumTopicMoveMutation,

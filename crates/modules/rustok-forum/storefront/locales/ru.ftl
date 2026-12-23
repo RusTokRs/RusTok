@@ -159,3 +159,12 @@ forum-thread-linkedReplyUnavailable = Ответ по этой ссылке не
 forum-thread-continueToReply = Продолжить поиск ответа
 forum-thread-replyPermalink = Ссылка на ответ
 forum-thread-cursorStalled = Не удалось перейти к следующей странице ответов.
+
+forum-cover-edit = Изменить обложку темы
+forum-cover-image = Изображение
+forum-cover-none = Без обложки
+forum-cover-current = Текущая обложка
+forum-cover-save = Сохранить обложку
+forum-cover-reload = Обновить редактор обложки
+forum-cover-loading = Загрузка…
+forum-cover-unavailable = Обложка недоступна или изменилась. Обновите редактор перед сохранением.

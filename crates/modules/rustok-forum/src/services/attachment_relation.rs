@@ -2,11 +2,15 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use chrono::Utc;
-use rustok_api::{PortContext, PortError};
-use rustok_media_ports::{MediaAssetReadPort, MediaAssetReferenceInput, MediaAssetWritePort};
+use rustok_api::{Action, PortActorKind, PortContext, PortError, Resource};
+use rustok_core::{SecurityActorKind, SecurityContext};
+use rustok_media_ports::{
+    MediaAssetReadPort, MediaAssetReferenceInput, MediaAssetWritePort, MediaOwnReadyImageProvider,
+};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
 };
 use sha2::{Digest, Sha256};
 use tracing::{error, instrument};
@@ -14,14 +18,40 @@ use uuid::Uuid;
 
 use crate::attachment_relation::{
     ForumAttachmentRelationAdmissionError, ForumAttachmentRelationAdmissionRequest,
+    ForumAttachmentRelationInput,
     ForumAttachmentRelationPreparer, ForumAttachmentRelationRecord,
     ForumAttachmentRelationRevision, ForumAttachmentRelationSet, ForumAttachmentUsage,
     ForumContentTarget, ForumContentTargetKind,
 };
 use crate::entities::{
     forum_attachment_relation, forum_attachment_relation_head, forum_reply, forum_topic,
+    forum_topic_translation,
 };
 use crate::error::{ForumError, ForumResult};
+
+/// Verified host composition for an author editing exactly one topic cover.
+pub struct ForumTopicCoverScope {
+    pub security: SecurityContext,
+    pub context: PortContext,
+    pub settings: crate::ForumSettingsProviders,
+    pub audience_facts: Option<crate::SharedForumAudienceFactsPort>,
+    pub taxonomy: Arc<dyn crate::ForumTaxonomyPort>,
+    pub own_images: Option<MediaOwnReadyImageProvider>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForumTopicCoverSnapshot {
+    pub media_id: Option<Uuid>,
+    pub source_revision: u64,
+    pub relation_revision: ForumAttachmentRelationRevision,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ForumTopicCoverEdit {
+    pub media_id: Option<Uuid>,
+    pub expected_source_revision: u64,
+    pub expected_relation_revision: ForumAttachmentRelationRevision,
+}
 
 const FORUM_MEDIA_OWNER_MODULE: &str = "forum";
 const FORUM_ATTACHMENT_REFERENCE_PREFIX: &str = "rustok:forum:attachment-reference";
@@ -75,11 +105,265 @@ impl ForumAttachmentRelationService {
         }
     }
 
+    pub fn topic_cover_editor_from_host(
+        host: &rustok_api::HostRuntimeContext,
+        security: SecurityContext,
+        context: PortContext,
+        taxonomy: Arc<dyn crate::ForumTaxonomyPort>,
+    ) -> Option<(Self, ForumTopicCoverScope)> {
+        let media = host.shared_get::<rustok_media_ports::MediaAssetPorts>()?;
+        let settings = crate::ForumSettingsProviders::from_optional_readers(
+            host.shared_get::<rustok_api::SharedStaticModuleSettingsReader>(),
+            host.shared_get::<rustok_api::SharedStaticModuleSettingsTransactionReader>(),
+        );
+        Some((
+            Self::new(host.db_clone(), media.write()).with_cover_images(media.read()),
+            ForumTopicCoverScope {
+                security,
+                context,
+                settings,
+                audience_facts: host.shared_get::<crate::SharedForumAudienceFactsPort>(),
+                taxonomy,
+                own_images: host.shared_get::<MediaOwnReadyImageProvider>(),
+            },
+        ))
+    }
+
+    pub fn can_manage_cover_as_author(
+        tenant_id: Uuid,
+        topic: &crate::TopicResponse,
+        auth: Option<&rustok_api::AuthContext>,
+    ) -> bool {
+        !topic.is_deleted
+            && !topic.is_locked
+            && topic.status != crate::state_machine::TopicStatus::Archived.as_str()
+            && auth.is_some_and(|auth| {
+                auth.tenant_id == tenant_id
+                    && auth.is_human_user_principal()
+                    && Some(auth.user_id) == topic.author_id
+                    && super::rbac::enforce_owned_scope(
+                        &SecurityContext::from_permission_snapshot(
+                            Some(auth.user_id),
+                            &auth.permissions,
+                        ),
+                        Resource::ForumTopics,
+                        Action::Update,
+                        topic.author_id,
+                    )
+                    .is_ok()
+            })
+    }
+
+    pub async fn topic_cover_snapshot(
+        &self,
+        scope: &ForumTopicCoverScope,
+        topic_id: Uuid,
+        locale: &str,
+    ) -> ForumResult<ForumTopicCoverSnapshot> {
+        let (set, source_revision) = self.author_cover_state(scope, topic_id, locale).await?;
+        Ok(cover_snapshot(&set, source_revision))
+    }
+
+    pub async fn set_topic_cover(
+        &self,
+        scope: &ForumTopicCoverScope,
+        topic_id: Uuid,
+        locale: &str,
+        edit: ForumTopicCoverEdit,
+    ) -> ForumResult<ForumTopicCoverSnapshot> {
+        let (set, source_revision) = self.author_cover_state(scope, topic_id, locale).await?;
+        if source_revision != edit.expected_source_revision {
+            return Err(ForumError::AttachmentSourceRevisionConflict {
+                expected: edit.expected_source_revision,
+                current: source_revision,
+            });
+        }
+        if set.relation_revision != edit.expected_relation_revision {
+            return Err(ForumError::RelationRevisionConflict);
+        }
+        let snapshot = cover_snapshot(&set, source_revision);
+        if snapshot.media_id == edit.media_id {
+            return Ok(snapshot);
+        }
+        if let Some(media_id) = edit.media_id {
+            let provider = scope.own_images.as_ref().ok_or_else(|| {
+                ForumError::capability_unavailable("media", "FORUM_OWN_IMAGES_UNAVAILABLE")
+            })?;
+            let image = provider
+                .0
+                .get_own_ready_image(scope.context.clone(), media_id)
+                .await
+                .map_err(media_port_error)?;
+            if image.id != media_id
+                || image.tenant_id != set.tenant_id
+                || image.uploaded_by != scope.security.user_id
+                || !image.mime_type.starts_with("image/")
+            {
+                return Err(ForumError::Validation(
+                    "Forum topic cover must be an owned ready image".to_string(),
+                ));
+            }
+        }
+        let mut attachments = set
+            .attachments
+            .iter()
+            .filter(|relation| relation.usage != ForumAttachmentUsage::TopicCover)
+            .map(|relation| ForumAttachmentRelationInput {
+                media_id: relation.media_id,
+                usage: relation.usage,
+                position: relation.position,
+                caption: relation.caption.clone(),
+            })
+            .collect::<Vec<_>>();
+        if let Some(media_id) = edit.media_id {
+            attachments.push(ForumAttachmentRelationInput {
+                media_id,
+                usage: ForumAttachmentUsage::TopicCover,
+                position: attachments.len() as u16,
+                caption: None,
+            });
+        }
+        let committed = self
+            .replace_attachment_relations_guarded(
+                scope.context.clone(),
+                ForumAttachmentRelationAdmissionRequest {
+                    tenant_id: set.tenant_id,
+                    target: set.target,
+                    source_revision,
+                    locale: set.locale,
+                    expected_relation_revision: edit.expected_relation_revision,
+                    attachments,
+                },
+                Some(scope),
+            )
+            .await?;
+        Ok(cover_snapshot(&committed, source_revision))
+    }
+
+    async fn author_cover_state(
+        &self,
+        scope: &ForumTopicCoverScope,
+        topic_id: Uuid,
+        locale: &str,
+    ) -> ForumResult<(ForumAttachmentRelationSet, u64)> {
+        let tenant_id = parse_context_tenant(&scope.context)?;
+        let target = ForumContentTarget::topic(topic_id);
+        let locale = normalize_locale(locale)?;
+        if normalize_locale(&scope.context.locale)? != locale {
+            return Err(ForumError::Validation(
+                "Topic cover locale does not match the caller context".to_string(),
+            ));
+        }
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
+        super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
+        self.admit_cover_author_in_tx(&txn, scope, tenant_id, target, &locale)
+            .await?;
+        let revision = crate::services::revision::RevisionService::current_topic_revision_in(
+            &txn, tenant_id, topic_id,
+        )
+        .await?;
+        let set = match self.load_head(&txn, tenant_id, target, &locale).await? {
+            Some(head) => self.load_relation_set_from_head(&txn, head).await?,
+            None => empty_relation_set(tenant_id, target, locale),
+        };
+        txn.commit().await?;
+        Ok((set, revision))
+    }
+
+    async fn admit_cover_author_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        scope: &ForumTopicCoverScope,
+        tenant_id: Uuid,
+        target: ForumContentTarget,
+        locale: &str,
+    ) -> ForumResult<()> {
+        if target.kind() != ForumContentTargetKind::Topic
+            || scope.security.actor_kind != SecurityActorKind::User
+            || scope.context.actor.kind != PortActorKind::User
+            || Uuid::parse_str(&scope.context.actor.id).ok() != scope.security.user_id
+            || parse_context_tenant(&scope.context)? != tenant_id
+            || scope.security.user_id.is_none()
+        {
+            return Err(ForumError::forbidden(
+                "Topic cover requires a human topic author",
+            ));
+        }
+        let query = forum_topic::Entity::find_by_id(target.id())
+            .filter(forum_topic::Column::TenantId.eq(tenant_id));
+        let query = if txn.get_database_backend() == DatabaseBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        let topic = query
+            .one(txn)
+            .await?
+            .filter(|topic| topic.author_id == scope.security.user_id)
+            .ok_or(ForumError::TopicNotFound(target.id()))?;
+        super::rbac::enforce_owned_scope(
+            &scope.security,
+            Resource::ForumTopics,
+            Action::Update,
+            topic.author_id,
+        )?;
+        super::topic_engagement_guard::enforce_topic_engagement(
+            &topic,
+            super::topic_engagement_guard::TopicEngagementKind::UpdateTopic,
+            &scope.security,
+            Resource::ForumTopics,
+        )?;
+        super::edit_window::enforce_author_edit_window(
+            &scope.security,
+            Resource::ForumTopics,
+            topic.author_id,
+            topic.created_at,
+            scope
+                .settings
+                .module_settings_in_tx(txn, tenant_id)
+                .await?
+                .max_edit_window_minutes,
+            Utc::now(),
+        )?;
+        if !super::topic_write_audience::topic_write_audience_allows_in_tx(
+            &self.db,
+            txn,
+            scope.audience_facts.clone(),
+            scope.taxonomy.clone(),
+            tenant_id,
+            target.id(),
+            &scope.security,
+            scope.context.clone(),
+        )
+        .await?
+            || forum_topic_translation::Entity::find()
+                .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+                .filter(forum_topic_translation::Column::TopicId.eq(target.id()))
+                .filter(forum_topic_translation::Column::Locale.eq(locale))
+                .one(txn)
+                .await?
+                .is_none()
+        {
+            return Err(ForumError::TopicNotFound(target.id()));
+        }
+        Ok(())
+    }
+
     #[instrument(skip(self, context, request), fields(target_id = %request.target.id()))]
     pub async fn replace_attachment_relations(
         &self,
         context: PortContext,
         request: ForumAttachmentRelationAdmissionRequest,
+    ) -> ForumResult<ForumAttachmentRelationSet> {
+        self.replace_attachment_relations_guarded(context, request, None)
+            .await
+    }
+
+    async fn replace_attachment_relations_guarded(
+        &self,
+        context: PortContext,
+        request: ForumAttachmentRelationAdmissionRequest,
+        cover_scope: Option<&ForumTopicCoverScope>,
     ) -> ForumResult<ForumAttachmentRelationSet> {
         let tenant_id = parse_context_tenant(&context)?;
         if tenant_id != request.tenant_id {
@@ -104,7 +388,8 @@ impl ForumAttachmentRelationService {
         let observed = self.load_head(&self.db, tenant_id, target, &locale).await?;
         if let Some(head) = observed {
             let current = self.load_relation_set_from_head(&self.db, head).await?;
-            if batch.expected_relation_revision() != current.relation_revision
+            if cover_scope.is_none()
+                && batch.expected_relation_revision() != current.relation_revision
                 && same_requested_state(&batch, &current)
             {
                 self.ensure_media_holds(&context, &current.attachments)
@@ -148,24 +433,46 @@ impl ForumAttachmentRelationService {
             .map(|relation| {
                 (
                     relation.media_id,
-                    forum_attachment_reference_id(
-                        tenant_id,
-                        target,
-                        &locale,
-                        relation.position,
-                        relation.media_id,
-                    ),
+                    if relation.usage == ForumAttachmentUsage::TopicCover {
+                        // A new generation never reuses a retired cover reference.
+                        // A delayed release cannot remove a later re-selection.
+                        Uuid::new_v4()
+                    } else {
+                        forum_attachment_reference_id(
+                            tenant_id,
+                            target,
+                            &locale,
+                            relation.position,
+                            relation.media_id,
+                        )
+                    },
                 )
             })
             .collect::<Vec<_>>();
 
-        for (media_id, reference_id) in &new_references {
+        for (relation, (media_id, reference_id)) in desired.iter().zip(&new_references) {
+            if cover_scope.is_some() && relation.usage != ForumAttachmentUsage::TopicCover {
+                // The cover-specific command preserves all existing ordinary
+                // references verbatim; only the newly selected cover needs a hold.
+                continue;
+            }
             self.retain_media_reference(&context, *media_id, *reference_id)
                 .await?;
         }
 
-        let txn = self.db.begin().await?;
+        let txn = if cover_scope.is_some() {
+            super::engagement_mode::begin_settings_write(&self.db).await?
+        } else {
+            self.db.begin().await?
+        };
+        if cover_scope.is_some() {
+            super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
+        }
         lock_forum_target(&txn, tenant_id, target).await?;
+        if let Some(scope) = cover_scope {
+            self.admit_cover_author_in_tx(&txn, scope, tenant_id, target, &locale)
+                .await?;
+        }
 
         self.ensure_source_revision_current_in(
             &txn,
@@ -208,7 +515,7 @@ impl ForumAttachmentRelationService {
             };
 
         if !created_head && batch.expected_relation_revision() != current.relation_revision {
-            if same_requested_state(&batch, &current) {
+            if cover_scope.is_none() && same_requested_state(&batch, &current) {
                 txn.rollback().await?;
                 self.ensure_media_holds(&context, &current.attachments)
                     .await?;
@@ -237,7 +544,8 @@ impl ForumAttachmentRelationService {
             update_head(&txn, &head, next_revision, batch.source().source_revision()).await?;
         }
         delete_relations_for_head(&txn, &head).await?;
-        insert_relations_for_head(&txn, tenant_id, target, &locale, desired).await?;
+        insert_relations_for_head(&txn, tenant_id, target, &locale, desired, &new_references)
+            .await?;
 
         let committed_set = ForumAttachmentRelationSet {
             tenant_id,
@@ -479,7 +787,7 @@ impl ForumAttachmentRelationService {
                 position,
                 row.media_id,
             );
-            if row.reference_id != expected_reference_id {
+            if !row.is_topic_cover && row.reference_id != expected_reference_id {
                 return Err(ForumError::AttachmentRelationInvariant);
             }
             let usage = match (row.usage.as_str(), row.is_topic_cover) {
@@ -508,6 +816,12 @@ impl ForumAttachmentRelationService {
             });
         }
 
+        if has_cover
+            && attachments.last().map(|relation| relation.usage)
+                != Some(ForumAttachmentUsage::TopicCover)
+        {
+            return Err(ForumError::AttachmentRelationInvariant);
+        }
         for (expected, row) in attachments.iter().enumerate() {
             if usize::from(row.position) != expected {
                 return Err(ForumError::AttachmentRelationInvariant);
@@ -522,6 +836,18 @@ impl ForumAttachmentRelationService {
             source_revision: Some(source_revision),
             attachments,
         })
+    }
+}
+
+fn cover_snapshot(set: &ForumAttachmentRelationSet, source_revision: u64) -> ForumTopicCoverSnapshot {
+    ForumTopicCoverSnapshot {
+        media_id: set
+            .attachments
+            .iter()
+            .find(|relation| relation.usage == ForumAttachmentUsage::TopicCover)
+            .map(|relation| relation.media_id),
+        source_revision,
+        relation_revision: set.relation_revision,
     }
 }
 
@@ -660,6 +986,7 @@ async fn insert_relations_for_head<C: ConnectionTrait>(
     target: ForumContentTarget,
     locale: &str,
     attachments: &[crate::attachment_relation::ForumPreparedAttachmentRelation],
+    references: &[(Uuid, Uuid)],
 ) -> ForumResult<()> {
     if attachments.is_empty() {
         return Ok(());
@@ -667,14 +994,9 @@ async fn insert_relations_for_head<C: ConnectionTrait>(
 
     let rows = attachments
         .iter()
-        .map(|relation| forum_attachment_relation::ActiveModel {
-            reference_id: Set(forum_attachment_reference_id(
-                tenant_id,
-                target,
-                locale,
-                relation.position,
-                relation.media_id,
-            )),
+        .zip(references.iter())
+        .map(|(relation, (_, reference_id))| forum_attachment_relation::ActiveModel {
+            reference_id: Set(*reference_id),
             tenant_id: Set(tenant_id),
             target_kind: Set(target_kind_value(target.kind()).to_string()),
             target_id: Set(target.id()),

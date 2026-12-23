@@ -33,7 +33,7 @@ impl std::error::Error for ApiError {}
 const STOREFRONT_FORUM_CATEGORY_TREE_QUERY: &str = "query StorefrontForumCategoryTree($tenantId: UUID, $locale: String) { forumStorefrontCategoryTree(tenantId: $tenantId, locale: $locale) { totalNodes roots { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount } } } } } } } } } } } } } } } } } } }";
 const STOREFRONT_FORUM_AUDIENCE_TOPICS_QUERY: &str = "query StorefrontForumAudienceTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $perPage: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID) { forumStorefrontAudienceTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) { nextCursor items { id coverUrl effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore tagTerms { id name } } } }";
 const STOREFRONT_FORUM_UNREAD_TOPICS_QUERY: &str = "query StorefrontForumUnreadTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $limit: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID, $unreadOnly: Boolean!) { forumStorefrontUnreadTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: $unreadOnly, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) { nextCursor items { id coverUrl effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread solutionReplyId tagTerms { id name } } } }";
-const STOREFRONT_FORUM_TOPIC_QUERY: &str = "query StorefrontForumTopic($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug body { document html } bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt } }";
+const STOREFRONT_FORUM_TOPIC_QUERY: &str = "query StorefrontForumTopic($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug body { document html } bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt canManageCover } }";
 const STOREFRONT_FORUM_REPLIES_QUERY: &str = "query StorefrontForumReplies($tenantId: UUID, $topicId: UUID!, $locale: String, $after: String, $perPage: Int) { forumStorefrontReplies(tenantId: $tenantId, topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId content { document html } contentPlainText status parentReplyId isSolution createdAt updatedAt } } }";
 const STOREFRONT_FORUM_MEMBER_CARDS_QUERY: &str = "query StorefrontForumMemberCards($userIds: [UUID!]!, $locale: String) { forumMemberCards(userIds: $userIds, locale: $locale) { userId avatarUrl profile { userId handle displayName tags avatarMediaId preferredLocale } forumStats { topicCount replyCount solutionCount } } }";
 const MARK_FORUM_SOLUTION: &str = "mutation StorefrontAcceptForumAnswer($topicId: UUID!, $replyId: UUID!) { applied: markForumTopicSolution(topicId: $topicId, replyId: $replyId) }";
@@ -1324,4 +1324,50 @@ mod quote_content_tests {
             serde_json::json!("REPLY")
         );
     }
+}
+
+pub(super) async fn load_cover_editor(
+    scope: ForumAuth,
+    topic_id: String,
+    locale: String,
+) -> Result<super::topic_cover::TopicCoverEditorState, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Outcome {
+        forum_topic_cover_editor: super::topic_cover::TopicCoverEditorState,
+    }
+    let response: Outcome = request(
+        Some(scope),
+        "query ForumTopicCoverEditor($topicId: UUID!, $locale: String!) { forumTopicCoverEditor(topicId: $topicId, locale: $locale) { cover { mediaId sourceRevision relationRevision } choices { id originalName } canChoose } }",
+        serde_json::json!({ "topicId": topic_id, "locale": locale }),
+    )
+    .await?;
+    Ok(response.forum_topic_cover_editor)
+}
+
+pub(super) async fn save_cover(
+    scope: ForumAuth,
+    topic_id: String,
+    locale: String,
+    snapshot: super::topic_cover::TopicCover,
+    media_id: Option<String>,
+) -> Result<super::topic_cover::TopicCover, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Outcome {
+        set_forum_topic_cover: super::topic_cover::TopicCover,
+    }
+    let response: Outcome = request(
+        Some(scope),
+        "mutation SetForumTopicCover($topicId: UUID!, $locale: String!, $input: SetForumTopicCoverInput!) { setForumTopicCover(topicId: $topicId, locale: $locale, input: $input) { mediaId sourceRevision relationRevision } }",
+        serde_json::json!({
+            "topicId": topic_id, "locale": locale, "input": {
+                "mediaId": media_id,
+                "expectedSourceRevision": snapshot.source_revision,
+                "expectedRelationRevision": snapshot.relation_revision,
+            }
+        }),
+    )
+    .await?;
+    Ok(response.set_forum_topic_cover)
 }

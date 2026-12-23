@@ -730,3 +730,12 @@ Forum-tags = Теги
 Forum-threadContents = В этом обсуждении
 Forum-inReplyToPost = Ответ на сообщение №{ $number }
 Forum-previewTopic = Предпросмотр темы
+
+Forum-editTopicCover = Изменить обложку темы
+Forum-topicCoverImage = Изображение
+Forum-topicCoverNone = Без обложки
+Forum-topicCoverCurrent = Текущая обложка
+Forum-saveTopicCover = Сохранить обложку
+Forum-reloadTopicCover = Обновить редактор обложки
+Forum-topicCoverLoading = Загрузка…
+Forum-topicCoverUnavailable = Обложка недоступна или изменилась. Обновите редактор перед сохранением.

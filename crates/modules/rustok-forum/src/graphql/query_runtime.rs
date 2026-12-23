@@ -855,6 +855,7 @@ fn map_topic_response(
         is_subscribed: topic.is_subscribed,
         solution_reply_id: topic.solution_reply_id,
         can_manage_solution: false,
+        can_manage_cover: false,
         is_pinned: topic.is_pinned,
         is_locked: topic.is_locked,
         reply_count: topic.reply_count,

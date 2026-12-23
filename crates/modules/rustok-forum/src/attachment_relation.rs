@@ -217,6 +217,8 @@ pub enum ForumAttachmentRelationAdmissionError {
     CoverRequiresTopic,
     #[error("A topic attachment set may contain only one cover")]
     DuplicateTopicCover,
+    #[error("The topic cover must follow ordinary attachments")]
+    TopicCoverMustBeLast,
     #[error("Forum attachment relation positions must be contiguous from zero")]
     NonContiguousPositions,
     #[error("Forum attachment caption exceeds {max} UTF-8 bytes at position {position}")]
@@ -296,6 +298,12 @@ impl ForumAttachmentRelationPreparer {
         }
 
         attachments.sort_by_key(|relation| relation.position);
+        if has_cover
+            && attachments.last().map(|relation| relation.usage)
+                != Some(ForumAttachmentUsage::TopicCover)
+        {
+            return Err(ForumAttachmentRelationAdmissionError::TopicCoverMustBeLast);
+        }
         Ok(ForumPreparedAttachmentRelationBatch {
             source: ForumAttachmentSourceRevision {
                 tenant_id: request.tenant_id,
@@ -387,11 +395,18 @@ mod tests {
     fn topic_cover_is_unique_and_cannot_belong_to_a_reply() {
         let preparer = ForumAttachmentRelationPreparer;
         let mut request = valid_request();
-        request.attachments[0].usage = ForumAttachmentUsage::TopicCover;
+        request.attachments[1].usage = ForumAttachmentUsage::TopicCover;
         let batch = preparer.prepare(request.clone()).unwrap();
         assert_eq!(
-            batch.attachments()[0].usage,
+            batch.attachments()[1].usage,
             ForumAttachmentUsage::TopicCover
+        );
+        let mut wrong_position = request.clone();
+        wrong_position.attachments[0].usage = ForumAttachmentUsage::TopicCover;
+        wrong_position.attachments[1].usage = ForumAttachmentUsage::Attachment;
+        assert_eq!(
+            preparer.prepare(wrong_position).unwrap_err(),
+            ForumAttachmentRelationAdmissionError::TopicCoverMustBeLast
         );
         request.target = ForumContentTarget::reply(Uuid::new_v4());
         assert_eq!(
@@ -399,7 +414,7 @@ mod tests {
             ForumAttachmentRelationAdmissionError::CoverRequiresTopic
         );
         request.target = ForumContentTarget::topic(Uuid::new_v4());
-        request.attachments[1].usage = ForumAttachmentUsage::TopicCover;
+        request.attachments[0].usage = ForumAttachmentUsage::TopicCover;
         assert_eq!(
             preparer.prepare(request).unwrap_err(),
             ForumAttachmentRelationAdmissionError::DuplicateTopicCover

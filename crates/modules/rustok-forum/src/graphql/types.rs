@@ -90,6 +90,7 @@ pub struct GqlForumTopic {
     pub solution_reply_id: Option<Uuid>,
     /// Exact topic-author affordance on the storefront audience read.
     pub can_manage_solution: bool,
+    pub can_manage_cover: bool,
     pub is_pinned: bool,
     pub is_locked: bool,
     pub reply_count: i32,

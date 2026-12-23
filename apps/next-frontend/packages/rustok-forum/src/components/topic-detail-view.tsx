@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from '@/shared/locale/shopper-navigation';
 import { useStorefrontAuth } from '@/shared/lib/auth-session';
 import { TopicTags } from './topic-tags';
+import { TopicCoverEditor } from './topic-cover-editor';
 import { TopicSolutionLink } from './topic-solution-link';
 import { ThreadParentLink } from './thread-parent-link';
 import { AcceptedAnswerBadge } from './accepted-answer-badge';
@@ -567,6 +568,8 @@ function TopicDetailContent({
                 {topic.title}
               </h1>
 
+              {token && topic.canManageCover && <TopicCoverEditor key={contentKey} topicId={topic.id}
+                locale={topic.effectiveLocale} tenantSlug={tenantSlug ?? undefined} token={token} />}
               <TopicTags terms={topic.tagTerms} feedHref={discussionHref} locale={topic.effectiveLocale} />
               <TopicSolutionLink topic={{ ...topic, solutionReplyId }} replies={visibleReplies} feedContext={{ ...categoryFilters, category: feedCategory }} />
 

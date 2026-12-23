@@ -487,7 +487,7 @@ async fn sqlite_attachment_relation_service_coordinates_media_retention_and_cas(
 
     let cleared = forum
         .replace_attachment_relations(
-            context.with_idempotency_key("forum-attachment-clear"),
+            context.clone().with_idempotency_key("forum-attachment-clear"),
             ForumAttachmentRelationAdmissionRequest {
                 tenant_id,
                 target: ForumContentTarget::topic(topic_id),
@@ -509,6 +509,39 @@ async fn sqlite_attachment_relation_service_coordinates_media_retention_and_cas(
             .await?,
         0,
         "clear must release removed Media holds after Forum commit"
+    );
+
+    let reselected = forum
+        .replace_attachment_relations(
+            context.with_idempotency_key("forum-attachment-reselect"),
+            ForumAttachmentRelationAdmissionRequest {
+                tenant_id,
+                target: ForumContentTarget::topic(topic_id),
+                source_revision: 2,
+                locale: "en-US".to_string(),
+                expected_relation_revision: cleared.relation_revision,
+                attachments: vec![ForumAttachmentRelationInput {
+                    media_id,
+                    usage: ForumAttachmentUsage::TopicCover,
+                    position: 0,
+                    caption: None,
+                }],
+            },
+        )
+        .await?;
+    assert_ne!(
+        reselected.attachments[0].reference_id,
+        first.attachments[0].reference_id,
+        "reselection must never revive a retired cover hold identity"
+    );
+    assert_eq!(
+        asset_reference::Entity::find()
+            .filter(asset_reference::Column::TenantId.eq(tenant_id))
+            .filter(asset_reference::Column::MediaId.eq(media_id))
+            .count(&db)
+            .await?,
+        1,
+        "reselection must acquire a new Media hold"
     );
 
     Ok(())

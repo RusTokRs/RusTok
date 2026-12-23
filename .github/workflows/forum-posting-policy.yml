@@ -171,6 +171,7 @@ jobs:
           cargo +1.100.1 test --locked -p rustok-taxonomy --test category_presentation module_category_image_cas_keeps_the_unavailable_cover_and_other_presentation -- --exact 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum --lib category_visual_slots_distinguish_explicit_clear_from_omission 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum --lib topic_cover_is_unique_and_cannot_belong_to_a_reply 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-forum --lib cover_input_requires_explicit_nullable_slot_and_exact_revision_tokens 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum --test attachment_relation_sqlite 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 check --locked -p rustok-forum-admin --features ssr 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 check --locked -p rustok-forum-admin --target wasm32-unknown-unknown --features hydrate 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"

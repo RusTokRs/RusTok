@@ -325,6 +325,7 @@ pub use services::{
     ForumTopicAudienceListService, ForumTopicAudiencePage, ForumTopicAudiencePolicy,
     ForumTopicAudiencePolicyService, ForumTopicAudienceReadService, ForumTopicAudienceViewer,
     ForumTopicAudienceVisibilityService, ForumTopicCanonicalResolution,
+    ForumTopicCoverEdit, ForumTopicCoverScope, ForumTopicCoverSnapshot,
     ForumTopicCreateAudienceAuthorization, ForumTopicCreateAudienceAuthorizationService,
     ForumTopicCreatesWindowFactPort, ForumTopicForkResult, ForumTopicForkService,
     ForumTopicMergeAudienceReconciliationResult, ForumTopicMergeAudienceReconciliationService,
