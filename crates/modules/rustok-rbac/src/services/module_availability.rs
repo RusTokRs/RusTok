@@ -49,12 +49,20 @@ impl ModulePermissionStatus {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PermissionOwnershipError {
+    #[error("Invalid static permission declaration")]
+    InvalidDeclaration,
+    #[error("Conflicting owners for static permission {permission}")]
+    ConflictingDeclaration { permission: String },
+}
+
 /// Snapshot of permission ownership and tenant module enablement.
 ///
 /// `ownership` maps a canonical permission string (`"resource:action"`) to
-/// the slug of the module that declares it. When several modules declare the
-/// same permission, the host's canonical first registration wins. A concrete
-/// declared action uses that owner. For an undeclared action or a manage
+/// the slug of the domain owner. Consumers may declare permissions they use,
+/// but cannot take over the reserved platform vocabulary. An unreserved
+/// declaration must have one unambiguous owner. A concrete action uses that owner. For an undeclared action or a manage
 /// wildcard, a disabled owner of any declared action on the same resource
 /// blocks the grant. This deliberately retains a conservative set of grants:
 /// a wildcard is never partially active in a plain permission snapshot.
@@ -74,59 +82,62 @@ impl PermissionAvailability {
         }
     }
 
-    /// Complete the composed registry's ownership with the legacy typed
-    /// vocabulary. Persisted built-in roles cover the full vocabulary even
-    /// when an optional owner is not linked into this binary. An absent
-    /// declaration is therefore not evidence of platform-core authority.
-    ///
-    /// Registered resource declarations take precedence, except for the
-    /// Blog/Forum domain resources that Content consumes for orchestration.
-    /// Content cannot turn an absent domain into an active one.
+    /// Complete the composed registry's static ownership. A built-in
+    /// resource has a fixed owner even when that owner is absent and a
+    /// consumer declares its permissions (for example Brand -> Products).
+    /// Generic resources without a reserved owner keep their declarations.
     pub fn complete_composed_ownership(
         mut ownership: BTreeMap<String, String>,
     ) -> BTreeMap<String, String> {
-        // Content also declares concrete moderation actions outside the
-        // named static constants, so bind those existing keys too.
+        // Rebind all declared actions, including concrete actions that are
+        // absent from the published named catalog.
         for (key, registered) in &mut ownership {
-            if registered == "content"
-                && let Ok(permission) = key.parse::<Permission>()
-                && matches!(
-                    permission.resource,
-                    Resource::BlogPosts | Resource::ForumTopics
-                )
+            if let Ok(permission) = key.parse::<Permission>()
                 && let Some(owner) = legacy_resource_owner(permission.resource)
             {
                 *registered = owner.to_owned();
             }
         }
-        let declared_resources: std::collections::HashSet<_> = ownership
-            .keys()
-            .filter_map(|key| key.parse::<Permission>().ok())
-            .map(|permission| permission.resource)
-            .collect();
+        // The absence of an optional owner is not evidence that a grant is
+        // platform-core. Include its complete advertised vocabulary.
         for permission in Permission::CATALOG {
-            let resource = permission.resource;
-            let Some(owner) = legacy_resource_owner(resource) else {
-                continue;
-            };
-            let domain_resource = matches!(resource, Resource::BlogPosts | Resource::ForumTopics);
-            if domain_resource {
-                // These two domains are consumed by Content; the concrete
-                // domain owner is necessary even if Content is active.
-                let key = permission.to_string();
-                if ownership
-                    .get(&key)
-                    .is_none_or(|registered| registered == "content")
-                {
-                    ownership.insert(key, owner.to_owned());
-                }
-            } else if !declared_resources.contains(&resource) {
-                ownership
-                    .entry(permission.to_string())
-                    .or_insert_with(|| owner.to_owned());
+            if let Some(owner) = legacy_resource_owner(permission.resource) {
+                ownership.insert(permission.to_string(), owner.to_owned());
             }
         }
         ownership
+    }
+
+    /// Compose trusted static declarations before any tenant decision.
+    /// Reject noncanonical vocabulary and competing declarations of an
+    /// unreserved exact key, rather than silently choosing alphabetical order.
+    pub fn compose_static_ownership(
+        declarations: impl IntoIterator<Item = (String, String)>,
+    ) -> Result<BTreeMap<String, String>, PermissionOwnershipError> {
+        let mut ownership = BTreeMap::new();
+        for (key, module) in declarations {
+            let permission = key
+                .parse::<Permission>()
+                .ok()
+                .filter(|permission| permission.to_string() == key)
+                .ok_or(PermissionOwnershipError::InvalidDeclaration)?;
+            if !rustok_api::module_registry_contract::is_valid_module_slug(&module) {
+                return Err(PermissionOwnershipError::InvalidDeclaration);
+            }
+            let owner = legacy_resource_owner(permission.resource)
+                .map(str::to_owned)
+                .unwrap_or(module);
+            if let Some(previous) = ownership.get(&key) {
+                if previous != &owner {
+                    return Err(PermissionOwnershipError::ConflictingDeclaration {
+                        permission: key,
+                    });
+                }
+            } else {
+                ownership.insert(key, owner);
+            }
+        }
+        Ok(Self::complete_composed_ownership(ownership))
     }
 
     /// Snapshot used when permission ownership itself cannot be trusted.
@@ -146,6 +157,26 @@ impl PermissionAvailability {
     }
 
     pub fn module_slug_for(&self, permission: &str) -> Option<&str> {
+        let parsed = permission.parse::<Permission>().ok();
+        // Pages, Docs and Page Builder intentionally share the old Pages
+        // vocabulary and can operate independently. The domain routes still
+        // enforce their own selected module. Unlike unrelated declarations,
+        // these established peers may make that common vocabulary effective.
+        if parsed.is_some_and(|value| value.resource == Resource::Pages)
+            && self
+                .ownership
+                .get("pages:manage")
+                .is_some_and(|owner| owner == "pages")
+        {
+            return Some(
+                ["pages", "docs", "page_builder"]
+                    .into_iter()
+                    .find(|owner| self.enabled_modules.contains(*owner))
+                    .unwrap_or("pages"),
+            );
+        }
+        let canonical = parsed.map(|value| value.to_string());
+        let permission = canonical.as_deref().unwrap_or(permission);
         let exact = self.ownership.get(permission).map(String::as_str);
         let Some((resource, action)) = permission.rsplit_once(':') else {
             return exact;
@@ -219,9 +250,9 @@ impl PermissionAvailability {
     }
 }
 
-// Compatibility ownership of the built-in permission vocabulary, not a
-// permission declaration for independently supplied modules. Only used to
-// classify grants whose resource is absent from the composed registry.
+// Reserved owners of the built-in permission vocabulary, not declarations
+// for independently supplied modules. A dependent module can use existing
+// grants, but cannot move the owner or change its enablement policy.
 fn legacy_resource_owner(resource: Resource) -> Option<&'static str> {
     use Resource::*;
     Some(match resource {
@@ -333,6 +364,124 @@ mod tests {
         );
         assert!(enabled.is_active(&Permission::BLOG_POSTS_MANAGE));
         assert!(enabled.is_active(&Permission::FORUM_TOPICS_MODERATE));
+    }
+
+    #[test]
+    fn consumers_cannot_shadow_reserved_domain_ownership_or_make_absent_owner_active() {
+        let declarations = [
+            ("products:read", "brand"),
+            ("products:read", "product"),
+            ("products:update", "pricing"),
+            ("orders:read", "marketplace_commission"),
+            ("orders:read", "order"),
+            ("orders:manage", "marketplace_payout"),
+            ("users:read", "third_party"),
+            ("forum_topics:moderate", "content"),
+        ];
+        let make = |entries: &[(&str, &str)]| {
+            PermissionAvailability::compose_static_ownership(
+                entries
+                    .iter()
+                    .map(|(key, owner)| ((*key).into(), (*owner).into())),
+            )
+            .unwrap()
+        };
+        let ownership = make(&declarations);
+        let mut reverse = declarations;
+        reverse.reverse();
+        assert_eq!(ownership, make(&reverse));
+        let consumers_only = PermissionAvailability::new(
+            ownership.clone(),
+            BTreeSet::from([
+                "brand".into(),
+                "pricing".into(),
+                "marketplace_commission".into(),
+                "marketplace_payout".into(),
+                "third_party".into(),
+                "content".into(),
+            ]),
+        );
+        for permission in [
+            Permission::PRODUCTS_READ,
+            Permission::PRODUCTS_UPDATE,
+            Permission::PRODUCTS_MANAGE,
+            Permission::ORDERS_READ,
+            Permission::ORDERS_MANAGE,
+            Permission::USERS_READ,
+        ] {
+            assert!(!consumers_only.is_active(&permission), "{permission}");
+        }
+        let owners_only = PermissionAvailability::new(
+            ownership,
+            BTreeSet::from([
+                "product".into(),
+                "order".into(),
+                "auth".into(),
+                "forum".into(),
+            ]),
+        );
+        for permission in [
+            Permission::PRODUCTS_READ,
+            Permission::PRODUCTS_MANAGE,
+            Permission::ORDERS_READ,
+            Permission::ORDERS_MANAGE,
+            Permission::USERS_READ,
+            Permission::FORUM_TOPICS_MODERATE,
+        ] {
+            assert!(owners_only.is_active(&permission), "{permission}");
+        }
+        assert_eq!(
+            owners_only.module_slug_for(" products : * "),
+            Some("product")
+        );
+    }
+
+    #[test]
+    fn independent_pages_docs_and_builder_keep_the_intentional_shared_vocabulary() {
+        let ownership = PermissionAvailability::compose_static_ownership([
+            ("pages:read".into(), "docs".into()),
+            ("pages:manage".into(), "page_builder".into()),
+            ("pages:read".into(), "third_party".into()),
+        ])
+        .unwrap();
+        for owner in ["pages", "docs", "page_builder"] {
+            let snapshot =
+                PermissionAvailability::new(ownership.clone(), BTreeSet::from([owner.into()]));
+            assert!(snapshot.is_active(&Permission::PAGES_READ));
+            assert!(snapshot.is_active(&Permission::PAGES_MANAGE));
+            assert_eq!(snapshot.module_slug_for("pages:read"), Some(owner));
+        }
+        let unrelated =
+            PermissionAvailability::new(ownership, BTreeSet::from(["third_party".into()]));
+        assert!(!unrelated.is_active(&Permission::PAGES_READ));
+    }
+
+    #[test]
+    fn unreserved_duplicate_static_declarations_fail_closed() {
+        let conflicting = PermissionAvailability::compose_static_ownership([
+            ("posts:read".into(), "editor".into()),
+            ("posts:read".into(), "publisher".into()),
+        ]);
+        assert_eq!(
+            conflicting,
+            Err(PermissionOwnershipError::ConflictingDeclaration {
+                permission: "posts:read".into()
+            })
+        );
+        assert_eq!(
+            PermissionAvailability::compose_static_ownership(
+                [("posts:*".into(), "editor".into()),]
+            ),
+            Err(PermissionOwnershipError::InvalidDeclaration)
+        );
+        let valid = PermissionAvailability::compose_static_ownership([
+            ("posts:read".into(), "editor".into()),
+            ("posts:publish".into(), "publisher".into()),
+        ])
+        .unwrap();
+        let snapshot = PermissionAvailability::new(valid, BTreeSet::from(["editor".into()]));
+        assert!(snapshot.is_active(&Permission::POSTS_READ));
+        assert!(!snapshot.is_active(&Permission::POSTS_MANAGE));
     }
 
     #[test]

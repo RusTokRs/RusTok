@@ -27,9 +27,18 @@ Both transports resolve permission ownership and the routed tenant's module
 policy through the same uncached host adapter. A policy lookup failure is a read error,
 not evidence that any module is enabled or disabled. A standalone GraphQL host
 without module composition can still omit that adapter. Composed ownership
-includes the legacy typed resource reservations for absent built-in modules.
-This is a read-only compatibility projection, never an inferred grant,
-and preserves the persisted vocabulary. Content's orchestration references
+includes reserved typed resource ownership for built-in modules, even if
+another module consumes and declares the same permission. Brand, Pricing,
+Bundles and Relations cannot become the owner of Product grants; marketplace
+consumers cannot become the owner of Order grants. This holds when the
+true owner is absent or disabled as well as when it is present. The existing
+independent Pages, Docs and Page Builder hosts intentionally share the
+legacy Pages vocabulary; only these known peers can activate it, and module
+route admission remains separate. Unreserved
+generic declarations have one exact-key owner; conflicting claims fail
+closed, not by iteration order. Native third-party permissions remain in
+their separate declared namespace. This is a read-only projection, never
+an inferred grant, and preserves the persisted vocabulary. Content's orchestration references
 cannot substitute for Blog or Forum domain availability.
 Listing does not seed or repair authority. Bootstrap and explicit operator
 repair retain their separate write boundaries. Both transports use system-first,

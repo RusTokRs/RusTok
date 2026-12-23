@@ -33,19 +33,13 @@ fn build_permission_ownership(
         .map_err(|error| {
             Error::Message(format!("RBAC permission ownership catalog failed: {error}"))
         })?;
-    let mut ownership: BTreeMap<String, String> = BTreeMap::new();
-    for definition in catalog.definitions() {
-        for permission in &definition.permissions {
-            // First registration wins: ownership must be stable and must not
-            // depend on registry iteration order.
-            ownership
-                .entry(permission.key.clone())
-                .or_insert_with(|| definition.slug.clone());
-        }
-    }
-    Ok(PermissionAvailability::complete_composed_ownership(
-        ownership,
-    ))
+    PermissionAvailability::compose_static_ownership(catalog.definitions().flat_map(|definition| {
+        definition
+            .permissions
+            .iter()
+            .map(move |permission| (permission.key.clone(), definition.slug.clone()))
+    }))
+    .map_err(|error| Error::Message(format!("RBAC static permission ownership failed: {error}")))
 }
 
 pub(super) fn permission_ownership(
