@@ -1,6 +1,7 @@
 use super::{AstFinding, Severity, is_test_item};
 
 mod logic;
+mod stream_limits;
 use crate::catalog::rule::*;
 pub(super) use crate::syntax::{
     conditional_attributes, expression_attributes, statement_attributes,
@@ -846,6 +847,22 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.check_logic_block(block);
+        if self.async_context {
+            for (index, statement) in block.stmts.iter().enumerate() {
+                if matches!(statement, syn::Stmt::Expr(Expr::Loop(_), _))
+                    && let Some(line) = stream_limits::metadata_only_buffering(block, index)
+                {
+                    self.add(
+                        line,
+                        RUST_FULL_STREAM_BUFFER,
+                        "File Size Preflight Before Unbounded Stream Accumulation",
+                        Severity::Medium,
+                        "A metadata length check precedes buffering a file until EOF; the visible repeated body accumulates each chunk without checking the running byte count. Metadata alone does not bound subsequent reads.",
+                        "Review the byte budget while reading, and preserve digest verification, EOF and error semantics. Retain full reads when an independent enforceable bound is established.",
+                    );
+                }
+            }
+        }
         for pair in block.stmts.windows(2) {
             if pair.iter().any(conditional_statement) {
                 continue;

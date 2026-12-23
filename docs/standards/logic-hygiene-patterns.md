@@ -4851,6 +4851,7 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 
 - **Category:** Resource bounds. **Failure:** reading a file or socket until EOF can consume unbounded memory or wait indefinitely for a peer to close.
 - **Canonical review:** apply byte budgets, framing and suitable deadlines where the input can be large or untrusted. Retain full reads under proven external limits.
+- **Additional source evidence:** a checked metadata length used as a Vec's initial capacity is not a bound on later reads. The narrow manual-loop observation tracks the same reader, metadata and accumulator, an EOF break and slice append without a visible running-byte check. Extra statements, a distinct reader, bounded-reader setup and digest-only loops are not promoted. This reports a review lead, not proof that the external input is unbounded.
 
 ### P-RUST-HTTP-FULL-BODY-BUFFER — Bound full HTTP response materialization
 
@@ -5850,7 +5851,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-SEQUENTIAL-HTTP-GET: detects adjacent attribute-free immutable local bindings of reqwest::get(literal).await? for distinct literal URLs and distinct names. Remote effects, independence and actual overlap benefits remain unresolved.
 - P-RUST-REPEATED-FILE-READ: detects qualified std/Tokio read, read_to_string and File::open with a literal path in repeated loop regions. File freshness, cursor and replacement semantics remain unresolved.
 - P-RUST-FILE-SYNC-IN-LOOP: detects qualified std/Tokio File::sync_all and sync_data in repeated loop regions. Does not establish whether synchronization can be batched without weakening durability.
-- P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Stored readers, take adapters and other limits are not resolved.
+- P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Also reviews the exact metadata-preflight/Vec-capacity/EOF accumulation shape described above; other stored readers, take adapters and limits are not resolved.
 
 - P-RUST-SLICE-MEMBERSHIP-IN-LOOP: detects local as_slice().contains(...) calls in repeated loop regions. No input size, actual complexity or receiver type is established.
 - P-RUST-LINEAR-MEMBERSHIP-FILTER: detects iter().filter with a single-binding closure directly testing another local as_slice().contains(*binding). Indexed membership and unresolved predicates are excluded.

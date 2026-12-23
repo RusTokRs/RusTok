@@ -396,6 +396,53 @@ fn incomplete_markers_in_inline_tests_are_excluded() {
 }
 
 #[test]
+fn reports_metadata_preflight_without_stream_accumulation_bound() {
+    // Reduced from SourceObjectStore::get_source_blob before 962c5c70.
+    let before = r#"async fn read_blob(path: &Path) -> Result<Vec<u8>, Error> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let metadata = file.metadata().await.map_err(io_error)?;
+    if metadata.len() > MAX_BYTES {
+        return Err(Error::TooLarge);
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; STREAM_CHUNK_BYTES];
+    loop {
+        let read = file.read(&mut buffer).await.map_err(io_error)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        bytes.extend_from_slice(&buffer[..read]);
+    }
+    Ok(bytes)
+}"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/source_object.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(before), [16]);
+    let bounded = before.replace("    loop {", "    let mut total = 0u64;\n    loop {").replace("        hasher.update", "        total += read as u64;\n        if total > MAX_BYTES { return Err(Error::TooLarge); }\n        hasher.update");
+    assert!(scan(&bounded).is_empty());
+    let digest_only = before.replace("        bytes.extend_from_slice(&buffer[..read]);\n", "");
+    assert!(scan(&digest_only).is_empty());
+    let different_reader = before.replace("file.read(&mut buffer)", "other.read(&mut buffer)");
+    assert!(scan(&different_reader).is_empty());
+    let simple = before
+        .replace("    let mut hasher = Sha256::new();\n", "")
+        .replace("        hasher.update(&buffer[..read]);\n", "");
+    assert_eq!(scan(&simple).len(), 1);
+    let limited = simple.replace(
+        "    let mut buffer",
+        "    let mut file = file.take(MAX_BYTES);\n    let mut buffer",
+    );
+    assert!(scan(&limited).is_empty());
+}
+
+#[test]
 fn detects_queries_after_an_inner_loop() {
     let source = "async fn load() {\n for first in items {\n  for second in first.children {\n   inspect(second);\n  }\n  Entity::find().all(db).await;\n }\n}\n";
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);

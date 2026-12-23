@@ -250,6 +250,33 @@ evidence and stable owner contracts. D06–D08 Code Security is a separate
 initiative. D00.3 and D09 track broader acceptance and performance evidence;
 close only the parts actually verified, not the entire phases by implication.
 
+### Maintenance: distinguish metadata preflight from a streaming byte bound
+
+Input main: `8dd275f343755cabce489f25f9e6777cea8b7d79`. The real
+[Modules fix `962c5c70`](https://github.com/RusTokRs/RusTok/commit/962c5c7040e40fb85ef94a249952b92e6821c941)
+added a running byte-count check before appending each chunk to a source-object
+buffer, rather than relying on the earlier metadata length check (the explicit
+64 MiB owner ceiling). The existing direct `read_to_end` scanner did not report
+the manual loop. In the exact historical files, `P-RUST-FULL-STREAM-BUFFER`
+changed from zero to one at the old append (line 677); the corrected file
+retains zero and both parse. A reduced typed file-reader replay compiled on
+pinned Rust; default and all/pedantic/nursery Clippy report no missing running
+bound. Expanded Clippy reports unrelated Result docs and integer-conversion
+warnings on both versions. This is a bound check, not a timing claim.
+
+Add a narrow advisory to the existing rule: same metadata/reader/Vec binding,
+explicit preflight return, capacity derived from the checked length, immediate
+awaited read, EOF break and slice append; optional checksum update only. A
+bounded local statement window and the strict loop shape exclude unknown
+intervening operations, a different reader, streaming digest-only paths and
+loops with extra guard/state statements. No general stored-reader or limit
+inference. On the current Modules snapshot, 429 Rust files parsed without
+failure and yielded zero findings for this rule; do not repeat that sweep
+without new evidence. Two focused regressions (new shape and existing stream
+checks), scoped strict Clippy, formatting and remediation diff/dependency
+checks passed on the recorded input. No Product scan or application edits,
+no new blocking rule or Code Security expansion.
+
 ## Resume here
 
 - Active scope: **code quality only**. Apply the
