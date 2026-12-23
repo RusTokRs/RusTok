@@ -3,9 +3,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -19,13 +17,14 @@ use crate::{
     ModuleStaticDistributionReleaseAdmission,
     data::uuid_from_row,
     distribution::{
-        advance_distribution_state, load_distribution_state,
+        advance_distribution_state, load_build, load_distribution_state,
         module_static_distribution_composition_digest,
     },
     distribution_release::{
         ModuleStaticDistributionReleaseError, ModuleStaticDistributionReleaseInsert,
-        advance_release_state_optional, insert_admission, insert_release, load_release_state,
-        try_reserve_release_idempotency_key, validate_admission,
+        advance_release_state_optional, has_release_operation_subtype, insert_admission,
+        insert_release, load_release_state, try_reserve_release_idempotency_key,
+        validate_admission,
     },
     promotion::{
         normalize_native_entry_type, valid_cargo_package, valid_cas_source_reference,
@@ -125,12 +124,35 @@ impl ModuleStaticDistributionBootstrapReceipt {
         now: DateTime<Utc>,
     ) -> Result<(), ModuleStaticDistributionBootstrapReceiptError> {
         self.validate_content()?;
+        self.validate_time(now)?;
+        self.verify_signature(public_key_base64)
+    }
+
+    fn validate_time(
+        &self,
+        now: DateTime<Utc>,
+    ) -> Result<(), ModuleStaticDistributionBootstrapReceiptError> {
         if self.payload.issued_at > now {
             return Err(ModuleStaticDistributionBootstrapReceiptError::NotYetValid);
         }
         if self.payload.expires_at <= now {
             return Err(ModuleStaticDistributionBootstrapReceiptError::Expired);
         }
+        Ok(())
+    }
+
+    fn verify_signed_content(
+        &self,
+        public_key_base64: &str,
+    ) -> Result<(), ModuleStaticDistributionBootstrapReceiptError> {
+        self.validate_content()?;
+        self.verify_signature(public_key_base64)
+    }
+
+    fn verify_signature(
+        &self,
+        public_key_base64: &str,
+    ) -> Result<(), ModuleStaticDistributionBootstrapReceiptError> {
         let public_key = decode_fixed::<32>(public_key_base64)
             .map_err(|_| ModuleStaticDistributionBootstrapReceiptError::InvalidPublicKey)?;
         if sha256_digest(&public_key) != self.payload.signer_key_digest {
@@ -177,6 +199,10 @@ impl ModuleStaticDistributionBootstrapReceipt {
             || payload.host_composition_revision.trim().is_empty()
             || payload.host_composition_revision.trim() != payload.host_composition_revision
             || payload.host_composition_revision.len() > 128
+            || payload
+                .host_composition_revision
+                .chars()
+                .any(char::is_control)
             || !valid_hex_digest(&payload.host_composition_hash)
             || preparation.composition_revision != 1
             || !valid_digest(&preparation.composition_digest)
@@ -194,6 +220,7 @@ impl ModuleStaticDistributionBootstrapReceipt {
             || !valid_digest(&payload.signer_key_digest)
             || payload.expires_at <= payload.issued_at
             || self.signature.trim().is_empty()
+            || self.signature.trim() != self.signature
             || self.signature.len() > 128
         {
             return Err(ModuleStaticDistributionBootstrapReceiptError::Invalid);
@@ -201,6 +228,7 @@ impl ModuleStaticDistributionBootstrapReceipt {
         for item in &preparation.items {
             if item.promotion_id.is_nil()
                 || item.promotion_revision == 0
+                || i64::try_from(item.promotion_revision).is_err()
                 || !valid_reference(&item.release_id)
                 || !crate::is_valid_static_module_slug(&item.module_slug)
                 || Version::parse(&item.module_version).is_err()
@@ -285,7 +313,7 @@ impl SeaOrmModuleStaticDistributionBootstrapService {
         }
         command
             .receipt
-            .verify(&self.public_key_base64, self.infrastructure.now())
+            .verify_signed_content(&self.public_key_base64)
             .map_err(|_| ModuleStaticDistributionReleaseError::VerificationDenied)?;
         let receipt_digest = command
             .receipt
@@ -296,37 +324,44 @@ impl SeaOrmModuleStaticDistributionBootstrapService {
             &self.public_key_base64,
             &command.context,
         )?;
-        if let Some(replay) = load_bootstrap_import_operation(
-            &self.db,
-            &command.context,
-            &request_digest,
-            &command.receipt.payload,
-            &receipt_digest,
-        )
-        .await?
-        {
-            return Ok(replay);
-        }
-
+        // Signed content is checked before locks; the owner database clock
+        // is sampled after both state locks (including concurrent exact
+        // replay) and again before committing the fresh ledger.
         let payload = &command.receipt.payload;
-        let transaction = self.db.begin().await.map_err(store_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
-        if !try_reserve_release_idempotency_key(
+        let created = try_reserve_release_idempotency_key(
             &transaction,
             "bootstrap_import",
             &command.context,
             &request_digest,
         )
-        .await?
-        {
-            return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
-        }
+        .await?;
         let distribution_state = load_distribution_state(&transaction, true)
             .await
             .map_err(distribution_error)?;
         let release_state = load_release_state(&transaction, true).await?;
+        let admitted_at = verify_bootstrap_time(&transaction, &command.receipt).await?;
+        if !created {
+            let replay = load_bootstrap_import_operation(
+                &transaction,
+                &command.context,
+                &request_digest,
+                payload,
+                &receipt_digest,
+                &distribution_state,
+                &release_state,
+            )
+            .await?
+            .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict)?;
+            verify_bootstrap_time(&transaction, &command.receipt).await?;
+            transaction.commit().await.map_err(store_error)?;
+            return Ok(replay);
+        }
         if distribution_state.revision != 0
             || distribution_state.current_build_id.is_some()
             || release_state.revision != 0
@@ -340,7 +375,7 @@ impl SeaOrmModuleStaticDistributionBootstrapService {
             payload,
             &receipt_digest,
             command.context.actor_id,
-            self.infrastructure.now(),
+            admitted_at,
         )
         .await?;
         insert_release(
@@ -350,7 +385,7 @@ impl SeaOrmModuleStaticDistributionBootstrapService {
                 predecessor_release_id: None,
                 release_revision: 1,
                 actor_id: command.context.actor_id,
-                admitted_at: self.infrastructure.now(),
+                admitted_at,
                 distribution_build_id: payload.preparation_id,
                 composition_revision: payload.preparation.composition_revision,
                 composition_digest: &payload.preparation.composition_digest,
@@ -363,7 +398,7 @@ impl SeaOrmModuleStaticDistributionBootstrapService {
             self.infrastructure.new_id(),
             payload.distribution_release_id,
             &payload.preparation.admission,
-            self.infrastructure.now(),
+            admitted_at,
         )
         .await?;
         advance_distribution_state(
@@ -375,6 +410,7 @@ impl SeaOrmModuleStaticDistributionBootstrapService {
         .await
         .map_err(distribution_error)?;
         advance_release_state_optional(&transaction, 0, 1, None).await?;
+        verify_bootstrap_time(&transaction, &command.receipt).await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(ModuleStaticDistributionBootstrapImportReceipt {
             preparation_id: payload.preparation_id,
@@ -384,6 +420,28 @@ impl SeaOrmModuleStaticDistributionBootstrapService {
             created: true,
         })
     }
+}
+
+async fn verify_bootstrap_time(
+    transaction: &DatabaseTransaction,
+    receipt: &ModuleStaticDistributionBootstrapReceipt,
+) -> Result<DateTime<Utc>, ModuleStaticDistributionReleaseError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
+    let row = transaction
+        .query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            format!("SELECT {} AS checked_at", backend.lease_now_sql()),
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or_else(|| store_error("bootstrap database clock returned no row"))?;
+    let now = backend
+        .datetime_from_row(&row, "checked_at")
+        .map_err(store_error)?;
+    receipt
+        .validate_time(now)
+        .map_err(|_| ModuleStaticDistributionReleaseError::VerificationDenied)?;
+    Ok(now)
 }
 
 async fn insert_bootstrap_preparation(
@@ -542,6 +600,8 @@ async fn load_bootstrap_import_operation<C: ConnectionTrait>(
     request_digest: &str,
     payload: &ModuleStaticDistributionBootstrapReceiptPayload,
     receipt_digest: &str,
+    distribution_state: &crate::ModuleStaticDistributionState,
+    release_state: &crate::ModuleStaticDistributionReleaseState,
 ) -> Result<
     Option<ModuleStaticDistributionBootstrapImportReceipt>,
     ModuleStaticDistributionReleaseError,
@@ -573,6 +633,9 @@ async fn load_bootstrap_import_operation<C: ConnectionTrait>(
         correlation_id: uuid_from_row(&row, "correlation_id", backend).map_err(store_error)?,
         idempotency_key: context.idempotency_key,
     };
+    if has_release_operation_subtype(connection, context.idempotency_key).await? {
+        return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
+    }
     if operation_kind != "bootstrap_import"
         || stored_digest != request_digest
         || stored_context.tenant_id.is_some()
@@ -581,10 +644,6 @@ async fn load_bootstrap_import_operation<C: ConnectionTrait>(
     {
         return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }
-    let release_state = load_release_state(connection, false).await?;
-    let distribution_state = load_distribution_state(connection, false)
-        .await
-        .map_err(distribution_error)?;
     if release_state.revision != 1
         || release_state.active_release_id.is_some()
         || distribution_state.revision != payload.preparation.composition_revision
@@ -598,7 +657,36 @@ async fn load_bootstrap_import_operation<C: ConnectionTrait>(
         false,
     )
     .await?;
-    if release.status != crate::ModuleStaticDistributionReleaseStatus::Admitted {
+    let build = load_build(connection, payload.preparation_id)
+        .await
+        .map_err(distribution_error)?;
+    // A coincident identifier or status is not a receipt for these signed
+    // bytes. Observe the exact durable preparation, release and admission.
+    let preparation = &payload.preparation;
+    if release.status != crate::ModuleStaticDistributionReleaseStatus::Admitted
+        || release.distribution_release_id != payload.distribution_release_id
+        || release.distribution_build_id != payload.preparation_id
+        || release.predecessor_release_id.is_some()
+        || release.release_revision != 1
+        || release.admitted_by != context.actor_id
+        || release.admission != preparation.admission
+        || release.evidence != preparation.evidence
+        || build.distribution_build_id != payload.preparation_id
+        || build.predecessor_build_id.is_some()
+        || build.preparation_source
+            != crate::ModuleStaticDistributionPreparationSource::SignedBootstrap
+        || build.bootstrap_receipt_digest.as_deref() != Some(receipt_digest)
+        || build.completion_digest.as_deref() != Some(receipt_digest)
+        || build.requested_by != context.actor_id
+        || build.composition_revision != preparation.composition_revision
+        || build.composition_digest != preparation.composition_digest
+        || build.platform_source_reference != preparation.platform_source_reference
+        || build.platform_source_digest != preparation.platform_source_digest
+        || build.toolchain_digest != preparation.toolchain_digest
+        || build.build_target != preparation.build_target
+        || build.items != preparation.items
+        || build.result.as_ref() != Some(&preparation.evidence)
+    {
         return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }
     Ok(Some(ModuleStaticDistributionBootstrapImportReceipt {
@@ -627,11 +715,15 @@ fn store_error(error: impl std::fmt::Display) -> ModuleStaticDistributionRelease
 }
 
 fn decode_fixed<const N: usize>(value: &str) -> Result<[u8; N], ()> {
-    STANDARD
-        .decode(value.trim())
+    let decoded: [u8; N] = STANDARD
+        .decode(value)
         .map_err(|_| ())?
         .try_into()
-        .map_err(|_| ())
+        .map_err(|_| ())?;
+    if STANDARD.encode(decoded) != value {
+        return Err(());
+    }
+    Ok(decoded)
 }
 
 fn valid_hex_digest(value: &str) -> bool {
@@ -642,8 +734,344 @@ fn valid_hex_digest(value: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use chrono::Duration;
+    use ed25519_dalek::{Signer, SigningKey};
+    use sea_orm::{Database, DbBackend, TransactionTrait};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+    pub(crate) fn digest(ch: char) -> String {
+        format!("sha256:{}", ch.to_string().repeat(64))
+    }
+
+    pub(crate) fn context() -> ModuleCommandContext {
+        ModuleCommandContext {
+            actor_id: Uuid::new_v4(),
+            tenant_id: None,
+            trace_id: "test:bootstrap".into(),
+            correlation_id: Uuid::new_v4(),
+            idempotency_key: Uuid::new_v4(),
+        }
+    }
+
+    pub(crate) fn evidence() -> ModuleStaticDistributionBuildEvidence {
+        let roles = vec![crate::ModuleStaticDistributionRoleArtifact {
+            role: crate::ModuleStaticDistributionRole::Monolith,
+            artifact_digest: digest('a'),
+        }];
+        ModuleStaticDistributionBuildEvidence {
+            bundle_reference: "oci://distribution/bundle".into(),
+            bundle_root_digest: digest('b'),
+            role_set_digest: ModuleStaticDistributionBuildEvidence::role_set_digest(&roles)
+                .unwrap(),
+            roles,
+            sbom_reference: "oci://distribution/sbom".into(),
+            sbom_digest: digest('c'),
+            provenance_reference: "oci://distribution/provenance".into(),
+            provenance_digest: digest('d'),
+            signature_reference: "oci://distribution/signature".into(),
+            signature_digest: digest('e'),
+            test_evidence_reference: "oci://distribution/tests".into(),
+            test_evidence_digest: digest('f'),
+        }
+    }
+
+    pub(crate) fn admission() -> ModuleStaticDistributionReleaseAdmission {
+        ModuleStaticDistributionReleaseAdmission {
+            verifier_identity: "test-verifier".into(),
+            policy_revision: "policy-current".into(),
+            evidence_reference: "oci://distribution/admission".into(),
+            evidence_digest: digest('a'),
+            signature_verified: true,
+            provenance_verified: true,
+            sbom_verified: true,
+            test_evidence_verified: true,
+            dependency_policy_verified: true,
+        }
+    }
+
+    pub(crate) async fn setup_owner_schema(db: &DatabaseConnection) {
+        db.execute_unprepared("CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY); CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY)").await.unwrap();
+        let manager = SchemaManager::new(db);
+        for migration in crate::migrations::migrations() {
+            if ["000034", "000035"]
+                .contains(&migration.name().split('_').nth(1).unwrap_or_default())
+            {
+                migration.up(&manager).await.unwrap();
+            }
+        }
+        rustok_outbox::SysEventsMigration
+            .up(&manager)
+            .await
+            .unwrap();
+    }
+
+    pub(crate) fn signed_receipt(
+        issued_at: DateTime<Utc>,
+        expires_at: DateTime<Utc>,
+    ) -> (ModuleStaticDistributionBootstrapReceipt, String) {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let public = key.verifying_key().to_bytes();
+        let platform_source_digest = digest('a');
+        let platform_source_reference = format!("cas://{platform_source_digest}");
+        let toolchain_digest = digest('b');
+        let build_target = "x86_64-unknown-linux-gnu".to_string();
+        let items = Vec::new();
+        let composition_digest = module_static_distribution_composition_digest(
+            &platform_source_reference,
+            &platform_source_digest,
+            &toolchain_digest,
+            &build_target,
+            &items,
+        )
+        .unwrap();
+        let preparation = ModuleStaticDistributionBootstrapPreparation {
+            composition_revision: 1,
+            composition_digest,
+            platform_source_reference,
+            platform_source_digest,
+            toolchain_digest,
+            build_target,
+            items,
+            evidence: evidence(),
+            admission: admission(),
+        };
+        let payload = ModuleStaticDistributionBootstrapReceiptPayload {
+            contract: MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT.into(),
+            preparation_id: Uuid::new_v4(),
+            distribution_release_id: Uuid::new_v4(),
+            host_composition_revision: "1".into(),
+            host_composition_hash: "a".repeat(64),
+            preparation,
+            migration_plan_digest: digest('b'),
+            data_contract_digest: digest('c'),
+            signer_key_digest: sha256_digest(&public),
+            issued_at,
+            expires_at,
+        };
+        let bytes = rustok_api::manifest_hash::canonical_json_bytes(&payload).unwrap();
+        let signature = STANDARD.encode(key.sign(&bytes).to_bytes());
+        (
+            ModuleStaticDistributionBootstrapReceipt { payload, signature },
+            STANDARD.encode(public),
+        )
+    }
+
+    struct SkewedClock;
+    impl crate::ControlPlaneClock for SkewedClock {
+        fn now(&self) -> DateTime<Utc> {
+            DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc)
+        }
+    }
+    struct RandomIds;
+    impl crate::ControlPlaneIdGenerator for RandomIds {
+        fn new_id(&self) -> Uuid {
+            Uuid::new_v4()
+        }
+    }
+
+    fn service(
+        db: DatabaseConnection,
+        key: String,
+    ) -> SeaOrmModuleStaticDistributionBootstrapService {
+        SeaOrmModuleStaticDistributionBootstrapService::with_infrastructure(
+            db,
+            ControlPlaneInfrastructure::new(
+                std::sync::Arc::new(SkewedClock),
+                std::sync::Arc::new(RandomIds),
+            ),
+            key,
+        )
+    }
+
+    #[tokio::test]
+    async fn sqlite_bootstrap_uses_database_clock_and_replays_only_exact_signed_material() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        setup_owner_schema(&db).await;
+        let now = Utc::now();
+        let (receipt, key) = signed_receipt(now - Duration::minutes(1), now + Duration::minutes(5));
+        // A noncanonical spelling of the signature must not produce a
+        // second receipt digest for the same signed bytes.
+        let mut noncanonical = receipt.clone();
+        noncanonical.signature.push(' ');
+        assert!(noncanonical.verify(&key, now).is_err());
+        let service = service(db.clone(), key);
+        let command = ModuleStaticDistributionBootstrapImportCommand {
+            receipt,
+            context: context(),
+        };
+        let first = service.import(command.clone()).await.unwrap();
+        assert!(first.created);
+        assert_eq!(
+            service.import(command.clone()).await.unwrap(),
+            ModuleStaticDistributionBootstrapImportReceipt {
+                created: false,
+                ..first
+            }
+        );
+        // The same ids, state revision and idempotency key are insufficient
+        // if the stored verification evidence no longer matches the receipt.
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_static_distribution_release_admissions SET evidence_digest=?1",
+            vec![digest('f').into()],
+        ))
+        .await
+        .unwrap();
+        assert!(matches!(
+            service.import(command).await,
+            Err(ModuleStaticDistributionReleaseError::IdempotencyConflict)
+        ));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
+    async fn postgres_bootstrap_expiry_after_state_lock_and_concurrent_exact_replay() {
+        use sea_orm::ConnectOptions;
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+        async fn connection(url: &str) -> DatabaseConnection {
+            let mut options = ConnectOptions::new(url);
+            options
+                .max_connections(1)
+                .min_connections(1)
+                .sqlx_logging(false);
+            Database::connect(options).await.unwrap()
+        }
+        let admin = connection(&url).await;
+        let a = connection(&url).await;
+        let b = connection(&url).await;
+        let monitor = connection(&url).await;
+        let schema = format!("bootstrap_deadline_{}", Uuid::new_v4().simple());
+        admin
+            .execute_unprepared(&format!(
+                "CREATE SCHEMA {schema}; SET search_path TO {schema}"
+            ))
+            .await
+            .unwrap();
+        for replica in [&a, &b] {
+            replica
+                .execute_unprepared(&format!("SET search_path TO {schema}"))
+                .await
+                .unwrap();
+        }
+        setup_owner_schema(&admin).await;
+        let pid: i32 = a
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT pg_backend_pid() AS pid".to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "pid")
+            .unwrap();
+        let pid_b: i32 = b
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT pg_backend_pid() AS pid".to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "pid")
+            .unwrap();
+        let lock = admin.begin().await.unwrap();
+        load_distribution_state(&lock, true).await.unwrap();
+        let db_now: DateTime<Utc> = lock
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT clock_timestamp() AS now".to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "now")
+            .unwrap();
+        let (receipt, key) =
+            signed_receipt(db_now - Duration::minutes(1), db_now + Duration::seconds(2));
+        let first = service(a.clone(), key);
+        let task = tokio::spawn(async move {
+            first
+                .import(ModuleStaticDistributionBootstrapImportCommand {
+                    receipt,
+                    context: context(),
+                })
+                .await
+        });
+        let mut blocked = false;
+        for _ in 0..100 {
+            let row = monitor.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,"SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND wait_event_type='Lock') AS blocked", vec![pid.into()])).await.unwrap().unwrap();
+            if row.try_get::<bool>("", "blocked").unwrap() {
+                blocked = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(blocked, "import did not wait for the head lock");
+        tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+        lock.commit().await.unwrap();
+        assert!(matches!(
+            task.await.unwrap(),
+            Err(ModuleStaticDistributionReleaseError::VerificationDenied)
+        ));
+        assert_eq!(
+            load_distribution_state(&admin, false)
+                .await
+                .unwrap()
+                .revision,
+            0
+        );
+        assert_eq!(load_release_state(&admin, false).await.unwrap().revision, 0);
+        let row = admin
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT count(*) AS count FROM module_static_distribution_release_idempotency_keys"
+                    .to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<i64>("", "count").unwrap(), 0);
+
+        let now = Utc::now();
+        let (receipt, key) = signed_receipt(now - Duration::minutes(1), now + Duration::minutes(5));
+        let cmd = ModuleStaticDistributionBootstrapImportCommand {
+            receipt,
+            context: context(),
+        };
+        let left = service(a, key.clone());
+        let right = service(b, key);
+        let lock = admin.begin().await.unwrap();
+        load_distribution_state(&lock, true).await.unwrap();
+        let first_cmd = cmd.clone();
+        let one = tokio::spawn(async move { left.import(first_cmd).await });
+        let two = tokio::spawn(async move { right.import(cmd).await });
+        let mut both_blocked = false;
+        for _ in 0..100 {
+            let row = monitor.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "SELECT count(*)=2 AS blocked FROM pg_stat_activity WHERE pid IN ($1,$2) AND wait_event_type='Lock'",
+                vec![pid.into(),pid_b.into()])).await.unwrap().unwrap();
+            if row.try_get::<bool>("", "blocked").unwrap() {
+                both_blocked = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(both_blocked, "imports did not contend on the owner locks");
+        lock.commit().await.unwrap();
+        let one = one.await.unwrap().unwrap();
+        let two = two.await.unwrap().unwrap();
+        assert_ne!(one.created, two.created);
+        assert_eq!(one.distribution_release_id, two.distribution_release_id);
+        assert_eq!(one.receipt_digest, two.receipt_digest);
+        admin
+            .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+    }
 
     #[test]
     fn bootstrap_import_digest_ignores_observability_context() {

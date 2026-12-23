@@ -76,8 +76,8 @@ test("owner tenant proof cannot disappear behind item locks", () => {
     replace(
       root,
       "inventory",
-      "load_tenant_variants(&context, ADOPT_OPERATION, &txn, tenant_id, &variant_ids_vec).await?;",
-      "load_unscoped_variants(&context, ADOPT_OPERATION, &txn, &variant_ids_vec).await?;",
+      "product\n        .read_variant_references_in_tx(&txn, tenant_id, &variant_ids_vec)\n        .await?;",
+      "product.read_unscoped_variants_in_tx(&txn, &variant_ids_vec).await?;",
     );
     rejected(root, "tenant proof before item locks");
   });

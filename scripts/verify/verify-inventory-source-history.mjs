@@ -18,6 +18,8 @@ export const files = {
   reader: `${owner}/src/source_history/reader.rs`,
   writer: `${owner}/src/source_history/writer.rs`,
   snapshot: `${owner}/src/source_history/snapshot.rs`,
+  selectedReference: `${owner}/src/product_availability.rs`,
+  productReferenceAdapter: "crates/modules/rustok-product/src/variant_inventory_reference_read_port.rs",
   productReferences:
     "crates/modules/rustok-product/src/services/catalog_references.rs",
   model: `${owner}/src/source_history/model.rs`,
@@ -88,11 +90,11 @@ export function verifyInventorySourceHistory({ root = repository } = {}) {
     "if affected != 1",
     "txn.rollback().await?",
     "with_timeout",
-    "super::snapshot::capture_with_budget(txn, tenant, *id, remaining)",
+    "super::snapshot::capture_with_budget(txn, product, tenant, *id, remaining)",
   ])
     require(s.baseline, marker, "complete paged baseline, immutable receipt and atomic checkpoint");
   for (const marker of [
-    /let Some\(parent\) = rustok_product::services::catalog_references::verify_variant_with_parent_in_conn\(\s*conn, tenant, variant,?\s*\)\.await\? else \{ return Err\(E::StateUnverified\); \};/,
+    /let Some\(parent\) = product\s*\.verify_variant_parent_in_tx\(conn, tenant, variant\)\.await\? else \{ return Err\(E::StateUnverified\); \};/,
     "items.len() != 1",
     "allowance + 1",
     "levels.len() > allowance",
@@ -104,6 +106,13 @@ export function verifyInventorySourceHistory({ root = repository } = {}) {
     "sha256_digest",
   ])
     require(s.snapshot, marker, "bounded positive original snapshot");
+  require(s.selectedReference, ".verify_variant_parent_in_tx(txn, tenant_id, variant_id)", "selected Product reference delegates to the native provider");
+  require(s.baseline, ".list_tenant_variant_ids_in_tx(", "selected baseline cursor source");
+  for (const marker of ["ids.len() > limit + 1", "ids.windows(2).any(|pair| pair[0] >= pair[1])", "*id <= cursor"])
+    require(s.selectedReference, marker, "bounded cursor response from selected Product");
+  require(s.snapshot, ".read_variant_references_in_tx(conn, tenant, &variants)", "selected nonlocking whole location page proof");
+
+  require(s.productReferenceAdapter, /verify_variant_with_parent_in_conn\(\s*txn,\s*tenant_id,\s*variant_id,?\s*\)/, "native adapter uses real structural owner proof");
   const productProof = s.productReferences.match(
     /pub async fn verify_variant_with_parent_in_conn[\s\S]*?^\}/m,
   )?.[0];
@@ -148,25 +157,25 @@ export function verifyInventorySourceHistory({ root = repository } = {}) {
   for (const [name, marker] of [
     [
       "quantity",
-      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*self\.variant_id,\s*Some\(self\.actor_id\),?\s*\)/,
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*self\.variant_id,\s*Some\(self\.actor_id\),\s*product,?\s*\)/,
     ],
     [
       "reservation",
-      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*\*variant_id,\s*self\.actor_id,?\s*\)/,
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*\*variant_id,\s*self\.actor_id,\s*product,?\s*\)/,
     ],
     ["physical", "self.bindings.values()"],
     [
       "physical",
-      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*variant_id,\s*self\.actor_id,?\s*\)/,
+      /record_changed\(\s*txn,\s*events,\s*self\.tenant_id,\s*variant_id,\s*self\.actor_id,\s*&crate::InventoryProductAvailabilityRuntime::embedded_transaction\(\),?\s*\)/,
     ],
     [
       "bootstrap",
-      /record_created\(\s*conn,\s*events,\s*location\.tenant_id,\s*input\.variant_id,\s*Some\(actor_id\),?\s*\)/,
+      /record_created\(\s*conn,\s*events,\s*location\.tenant_id,\s*input\.variant_id,\s*Some\(actor_id\),\s*product,?\s*\)/,
     ],
     ["bootstrap", "conn: &sea_orm::DatabaseTransaction"],
     [
       "deletion",
-      /prepare_deletion\(\s*txn,\s*tenant_id,\s*variant_id,\s*item_id,\s*Some\(actor_id\),?\s*\)/,
+      /prepare_deletion\(\s*txn,\s*tenant_id,\s*variant_id,\s*item_id,\s*Some\(actor_id\),\s*product,?\s*\)/,
     ],
     ["deletion", "deletion.record_deleted(events)"],
   ])

@@ -65,6 +65,7 @@ impl InventorySourceHistory {
                 request.location_id,
                 expected,
                 allowed,
+                &self.product,
             )
         })
         .await
@@ -81,6 +82,7 @@ async fn change_visibility(
     location_id: Uuid,
     expected: Vec<String>,
     allowed: Vec<String>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<StockLocationChannelVisibilityOutcome, E> {
     // Stock writes already share this tenant fence before recording their
     // revision. Take it exclusively, then refuse contention on the location.
@@ -145,9 +147,15 @@ async fn change_visibility(
         }
         let mut remaining = MAX_SOURCE_LEVELS;
         for page in affected.chunks(MAX_SOURCE_PAGE) {
-            let snapshots =
-                super::snapshot::capture_location_page(tx, tenant, location_id, page, remaining)
-                    .await?;
+            let snapshots = super::snapshot::capture_location_page(
+                tx,
+                product,
+                tenant,
+                location_id,
+                page,
+                remaining,
+            )
+            .await?;
             for snapshot in snapshots {
                 remaining = remaining
                     .checked_sub(snapshot.level_count)

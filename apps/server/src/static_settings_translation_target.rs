@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use async_trait::async_trait;
 use rustok_api::{Action, PortContext, PortError, Resource, TenantLocale};
 use rustok_core::{PermissionScope, SecurityContext};
+use rustok_events_module::owner_operation_receipts::{self as idempotency, Admission};
 use rustok_modules::translation::{
     STATIC_SETTINGS_TRANSLATION_OWNER_SLUG, STATIC_SETTINGS_TRANSLATION_RESOURCE_KIND,
     StaticSettingsTranslationIdentity, StaticSettingsTranslationIdentityError,
@@ -23,7 +24,6 @@ use rustok_modules::{
         StaticSettingsTranslationReadError, StaticSettingsTranslationReadService,
     },
 };
-use rustok_outbox::idempotency::{self, Admission};
 use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, OpaqueCursor, OpaqueRevision, OwnerSlug,
     ReadTranslationResourceRequest, ResourceKind, TranslationApplicationReceipt,

@@ -108,6 +108,7 @@ impl StockEventPlan {
                 self.tenant_id,
                 variant_id,
                 self.actor_id,
+                &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
             )
             .await
             .map_err(|error| {

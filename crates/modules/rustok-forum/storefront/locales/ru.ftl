@@ -2,6 +2,8 @@ forum-badge = forum
 forum-categories-label = Категории
 forum-categories-noDescription = Описания пока нет.
 forum-categories-title = Карта сообщества
+forum-categories-allTopics = Все темы
+forum-categories-allTopicsHint = Посмотреть обсуждения во всех категориях
 forum-categories-total =
     { $count ->
         [one] { $count } раздел опубликован из модуля forum.

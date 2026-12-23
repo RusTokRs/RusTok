@@ -523,13 +523,29 @@ pub fn attach_commerce_provider_registries(
     };
 
     #[cfg(feature = "mod-product")]
+    let existing_product_catalog = host
+        .shared_get::<rustok_product::ProductCatalogReadRuntime>()
+        .or_else(|| server.shared_get::<rustok_product::ProductCatalogReadRuntime>());
+
+    #[cfg(feature = "mod-product")]
+    let product_transaction_reference = match existing_product_catalog.as_ref() {
+        Some(runtime) => runtime.variant_inventory_transaction_port(),
+        None => Some(rustok_product::in_process_product_variant_inventory_transaction_port()),
+    };
+
+    #[cfg(feature = "mod-product")]
     let product_inventory = {
         #[cfg(feature = "mod-inventory")]
         {
             server
                 .shared_get::<rustok_core::events::TransactionalEventBus>()
                 .map(|events| {
-                    rustok_inventory::in_process_product_inventory_port(server.db_clone(), events)
+                    rustok_inventory::in_process_product_inventory_port_with_product_reference(
+                        server.db_clone(),
+                        events,
+                        rustok_inventory::InventoryProductAvailabilityRuntime::new(None)
+                            .with_native_reference(product_transaction_reference.clone()),
+                    )
                 })
         }
         #[cfg(not(feature = "mod-inventory"))]
@@ -550,10 +566,7 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(feature = "mod-product")]
     let host = {
-        let existing = host
-            .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-            .or_else(|| server.shared_get::<rustok_product::ProductCatalogReadRuntime>());
-        let runtime = match existing {
+        let runtime = match existing_product_catalog {
             Some(runtime) => Some(runtime),
             None => match server.shared_get::<rustok_core::events::TransactionalEventBus>() {
                 None => None,
@@ -562,7 +575,7 @@ pub fn attach_commerce_provider_registries(
                             Some(registry) => super::field_definition_registry_bootstrap::build_selected_field_def_registry(&event_bus, &registry)?,
                             None => super::field_definition_registry_bootstrap::build_field_def_registry(&event_bus)?,
                         };
-                    Some(
+                    let runtime =
                         rustok_product::ProductCatalogReadRuntime::in_process_with_flex_schema(
                             server.db_clone(),
                             event_bus,
@@ -573,8 +586,13 @@ pub fn attach_commerce_provider_registries(
                                 server.db_clone(),
                                 field_definitions,
                             ))),
-                        ),
-                    )
+                        );
+                    Some(match product_transaction_reference.clone() {
+                        Some(reference) => {
+                            runtime.with_variant_inventory_transaction_port(reference)
+                        }
+                        None => runtime,
+                    })
                 }
             },
         };

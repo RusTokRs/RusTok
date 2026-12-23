@@ -89,12 +89,13 @@ pub(crate) async fn record_created(
     tenant: Uuid,
     variant: Uuid,
     actor: Option<Uuid>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<(), DbErr> {
     async {
         let Some(baseline) = super::tracking_baseline(conn, tenant).await? else {
             return Ok(());
         };
-        let snapshot = super::snapshot::load(conn, tenant, variant).await?;
+        let snapshot = super::snapshot::load(conn, product, tenant, variant).await?;
         // Only this fresh Product bootstrap path can establish a new identity after activation.
         // An existing live record or tombstone is not reset/reused, even if its counters are zero.
         let change_id = insert(conn, tenant, baseline, snapshot, "created").await?;
@@ -111,12 +112,13 @@ pub(crate) async fn record_changed(
     tenant: Uuid,
     variant: Uuid,
     actor: Option<Uuid>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<(), DbErr> {
     async {
         let Some(baseline) = super::tracking_baseline(conn, tenant).await? else {
             return Ok(());
         };
-        let snapshot = super::snapshot::load(conn, tenant, variant).await?;
+        let snapshot = super::snapshot::load(conn, product, tenant, variant).await?;
         let saved = live(conn, tenant, baseline, variant).await?;
         prove_binding(&saved, &snapshot)?;
         // The caller's exact physical/reservation plan proves an actual effect. Even equal global
@@ -180,6 +182,7 @@ pub(crate) async fn prepare_deletion<'a>(
     variant: Uuid,
     item: Uuid,
     actor: Option<Uuid>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<PreparedSourceDeletion<'a>, DbErr> {
     async {
         let Some(baseline) = super::tracking_baseline(conn, tenant).await? else {
@@ -189,7 +192,7 @@ pub(crate) async fn prepare_deletion<'a>(
                 actor,
             });
         };
-        let snapshot = super::snapshot::load(conn, tenant, variant).await?;
+        let snapshot = super::snapshot::load(conn, product, tenant, variant).await?;
         let saved = live(conn, tenant, baseline, variant).await?;
         prove_binding(&saved, &snapshot)?;
         if item.is_nil()

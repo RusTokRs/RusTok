@@ -21,7 +21,7 @@ const paths = {
   position: 'crates/modules/rustok-iggy/src/position.rs',
   session: 'crates/modules/rustok-iggy-connector/src/session.rs',
   runtimeMetrics: 'crates/libs/rustok-telemetry/src/runtime_consumer_metrics.rs',
-  eventRuntime: 'apps/server/src/services/event_transport_factory/iggy.rs',
+  eventRuntime: 'crates/modules/rustok-events-module/src/runtime_preparation.rs',
   evidence:
     'crates/modules/rustok-translation/contracts/evidence/translation-event-consumer-lag-prerequisite-source.json',
   handoff:
@@ -101,8 +101,9 @@ for (const marker of [
 ]) requireText(runtimeMetrics, marker, `${paths.runtimeMetrics}: shared lag metrics`);
 
 for (const marker of [
-  'Durable inbound consumers must reuse the exact configured connector.',
-  'let broker = Arc::clone(&iggy_transport);',
+  'let broker = open_connector(request, stop).await?;',
+  'IggyConsumerRuntime::new(broker.clone())',
+  'crate::legacy_iggy_relay(',
 ]) requireText(eventRuntime, marker, `${paths.eventRuntime}: connector ownership`);
 
 for (const forbidden of [

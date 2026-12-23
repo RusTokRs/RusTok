@@ -176,17 +176,28 @@ async fn verify_stock_publication(outbox: bool) {
     let history = InventorySourceHistory::new(db.clone());
     let baseline = Uuid::new_v4();
     history.start_baseline(&context, baseline).await.unwrap();
+    let page = InventoryBaselinePageRequest {
+        baseline_id: baseline,
+        page_id: Uuid::new_v4(),
+        after_variant_id: None,
+        limit: 1,
+    };
+    // A selected Product owner without a transaction capability cannot silently
+    // enumerate the local Product tables or advance the baseline checkpoint.
+    let missing = InventorySourceHistory::with_product_reference(
+        db.clone(),
+        crate::InventoryProductAvailabilityRuntime::new(None),
+    );
+    let before = history.baseline_status(&context).await.unwrap();
+    assert!(matches!(
+        missing
+            .advance_baseline(&context, &events, page.clone())
+            .await,
+        Err(InventorySourceError::StateUnverified)
+    ));
+    assert_eq!(history.baseline_status(&context).await.unwrap(), before);
     history
-        .advance_baseline(
-            &context,
-            &events,
-            InventoryBaselinePageRequest {
-                baseline_id: baseline,
-                page_id: Uuid::new_v4(),
-                after_variant_id: None,
-                limit: 1,
-            },
-        )
+        .advance_baseline(&context, &events, page)
         .await
         .unwrap();
     let original = history

@@ -1313,6 +1313,126 @@ fn staged_scan_uses_index_manifests() {
 }
 
 #[test]
+fn staged_manifest_only_review_uses_index_context_and_nested_boundaries() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let regular = "[dependencies]\nhelper = '1'\n";
+    let dev = "[dev-dependencies]\nhelper = '1'\n";
+    for owner in [
+        "owner",
+        "owner/added",
+        "owner/removed",
+        "owner/shield",
+        "other",
+    ] {
+        let path = root.join(owner);
+        fs::create_dir_all(path.join("src")).unwrap();
+        fs::write(path.join("src/lib.rs"), "use helper::Thing;\n").unwrap();
+        if owner != "owner/added" {
+            fs::write(path.join("Cargo.toml"), regular).unwrap();
+        }
+    }
+    // A shielded invalid Rust file must not be pulled into the gate.
+    fs::write(root.join("owner/shield/src/lib.rs"), "fn incomplete(").unwrap();
+    git(root, &["add", "--all"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for owner in ["owner", "owner/added"] {
+        fs::write(root.join(owner).join("Cargo.toml"), dev).unwrap();
+    }
+    fs::remove_file(root.join("owner/removed/Cargo.toml")).unwrap();
+    // A version-only edit in an independent crate must not expand its sources.
+    fs::write(
+        root.join("other/Cargo.toml"),
+        "[dependencies]\nhelper = '2'\n",
+    )
+    .unwrap();
+    git(root, &["add", "--all"]);
+    // Working-tree rollback of the sources and manifests must be irrelevant.
+    fs::write(root.join("owner/Cargo.toml"), regular).unwrap();
+    fs::write(root.join("owner/removed/Cargo.toml"), regular).unwrap();
+    fs::write(root.join("owner/src/lib.rs"), "fn clean() {}\n").unwrap();
+    let output = doctor(root, &["--staged", "--strict", "--json"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 3);
+    assert_eq!(report["ast_parse_failures"], json!([]));
+    let actual = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            assert_eq!(finding["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+            finding["file"].as_str().unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        [
+            "owner/added/src/lib.rs",
+            "owner/removed/src/lib.rs",
+            "owner/src/lib.rs"
+        ]
+    );
+    let hotspots = doctor(root, &["hotspots", "--staged", "--json"]);
+    assert!(hotspots.status.success(), "{hotspots:?}");
+    let ranked: Value = serde_json::from_slice(&hotspots.stdout).unwrap();
+    assert_eq!(ranked["selected_files"], 0);
+}
+
+#[test]
+fn staged_manifest_only_malformed_context_fails_closed_and_allows_repair() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::write(root.join("lib.rs"), "use helper::Thing;\n").unwrap();
+    fs::write(root.join("Cargo.toml"), "[dependencies]\nhelper = '1'\n").unwrap();
+    git(root, &["add", "--all"]);
+    let commit = [
+        "-c",
+        "user.name=Doctor Test",
+        "-c",
+        "user.email=doctor@example.invalid",
+        "commit",
+        "-qm",
+        "baseline",
+    ];
+    git(root, &commit);
+    fs::write(root.join("Cargo.toml"), [0xff]).unwrap();
+    git(root, &["add", "Cargo.toml"]);
+    fs::write(root.join("Cargo.toml"), "[dependencies]\nhelper = '1'\n").unwrap();
+    let failed = doctor(root, &["--staged", "--strict", "--json"]);
+    assert_eq!(failed.status.code(), Some(2), "{failed:?}");
+    assert!(failed.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("Cargo.toml"));
+    git(root, &commit);
+    git(root, &["add", "Cargo.toml"]);
+    let repaired = doctor(root, &["--staged", "--strict", "--json"]);
+    assert_eq!(repaired.status.code(), Some(0), "{repaired:?}");
+    let report: Value = serde_json::from_slice(&repaired.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 1);
+    assert_eq!(report["total_findings"], 0);
+    git(root, &commit);
+    fs::write(root.join("Cargo.toml"), "[dependencies]\nhelper = '2'\n").unwrap();
+    git(root, &["add", "Cargo.toml"]);
+    let unchanged = doctor(root, &["--staged", "--strict", "--json"]);
+    assert!(unchanged.status.success(), "{unchanged:?}");
+    let report: Value = serde_json::from_slice(&unchanged.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 0);
+}
+
+#[test]
 fn malformed_selected_manifests_fail_the_scan() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

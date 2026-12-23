@@ -47,45 +47,44 @@ fn every_runtime_transport_uses_the_canonical_listener_gate() {
         ],
     );
 
-    let broker_factory = source("apps/server/src/services/event_transport_factory/iggy.rs");
-    let (journal, broker) = broker_factory
-        .split_once("pub(super) async fn prepare_legacy(")
-        .expect("Journal and legacy drain must be separate adapter paths");
-    let local = initializer
-        .split_once("let target = with_delivery_effects(")
-        .expect("local SQL delivery uses the shared effect chain")
-        .1;
-    let local = format!("let target = with_delivery_effects({local}");
-    assert!(initializer.contains("iggy::prepare_journal("));
-    assert!(initializer.contains("iggy::prepare_legacy("));
-    assert!(!initializer.contains("open_configured_iggy("));
+    let owner = source("crates/modules/rustok-events-module/src/runtime_preparation.rs");
+    let (sql, journal) = owner
+        .split_once("async fn prepare_journal(")
+        .expect("Journal and SQL drain must be separate owner paths");
+    assert!(initializer.contains("rustok_events_module::prepare_event_graph("));
+    assert!(
+        initializer.contains("|requirements| prepare_delivery_effects(ctx, &cache, requirements)")
+    );
+    assert!(!initializer.contains("match delivery_profile"));
+    assert_ordered(
+        initializer,
+        &[
+            "fn prepare_delivery_effects(",
+            "with_delivery_effects(",
+            "downstream,",
+            "historical_local_drain,",
+        ],
+    );
     assert_ordered(
         journal,
         &[
-            "rustok_events_module::journal_module_delivery(",
-            "move |downstream| {",
-            "let downstream = with_delivery_effects(",
-            "downstream,",
-            "EventDeliveryProfile::Iggy,",
+            "prepare_effects(DeliveryEffectContext {",
+            "independent_consumer_intake: true,",
+            "crate::journal_module_delivery(",
+            "move |downstream| decorate(downstream)",
         ],
     );
     assert_ordered(
-        &local,
+        sql,
         &[
-            "let target = with_delivery_effects(",
-            "LocalEventDeliveryTransport::new(listener_bus.clone())",
-            "EventDeliveryProfile::Outbox,",
-            "rustok_events_module::local_outbox_relay(ctx.db(), target)",
-        ],
-    );
-    assert_ordered(
-        broker,
-        &[
-            "rustok_events_module::legacy_iggy_relay(",
-            "move |downstream| {",
-            "with_delivery_effects(",
-            "downstream,",
-            "EventDeliveryProfile::OutboxIggy,",
+            "prepare_effects(DeliveryEffectContext {",
+            "historical_local_drain: legacy,",
+            "crate::legacy_iggy_relay(",
+            "move |downstream| decorate(downstream)",
+            "let target =",
+            "LocalEventDeliveryTransport::new(",
+            "listener_bus.clone(),",
+            "crate::local_outbox_relay(request.db, target)",
         ],
     );
 

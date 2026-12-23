@@ -124,6 +124,7 @@ impl<A: NativeCandidateLeaseAuthorizer> NativeCandidateLeaseService<A> {
             .map_err(sea_orm::DbErr::from)?;
         let now_ms = database_time_ms(&transaction, backend).await?;
         let lease = issue_lease(&transaction, backend, request, worker_id, now_ms).await?;
+        ensure_lease_live(&transaction, backend, &lease).await?;
         transaction.commit().await?;
         Ok(NativeCandidateWork {
             lease,
@@ -210,6 +211,7 @@ impl<A: NativeCandidateLeaseAuthorizer> NativeCandidateLeaseService<A> {
                 lease.expires_at_ms = expires_at_ms;
             }
         }
+        ensure_lease_live(&transaction, backend, &lease).await?;
         transaction.commit().await?;
         Ok(lease)
     }
@@ -252,6 +254,20 @@ async fn database_time_ms(
         return Err(NativeCandidateLeaseError::InvalidLease);
     }
     Ok(ms)
+}
+
+// Both first issuance and observational replays must still be live after
+// any storage work, while the per-build intake and serving fences are held.
+async fn ensure_lease_live(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    lease: &NativeCandidateLease,
+) -> Result<(), NativeCandidateLeaseError> {
+    let now = database_time_ms(transaction, backend).await?;
+    if !(lease.issued_at_ms..lease.expires_at_ms).contains(&now) {
+        return Err(NativeCandidateLeaseError::Expired);
+    }
+    Ok(())
 }
 
 // The serving row, admitted parent, and durable build are already fenced.
@@ -355,7 +371,11 @@ async fn current_lease(
         .await?;
     row.map(|row| {
         let mut lease = decode_lease(&row)?;
-        lease.expires_at_ms = row.try_get("", "effective_expiry")?;
+        let effective_expiry: i64 = row.try_get("", "effective_expiry")?;
+        if effective_expiry < lease.expires_at_ms {
+            return Err(NativeCandidateLeaseError::InvalidLease);
+        }
+        lease.expires_at_ms = effective_expiry;
         Ok(lease)
     })
     .transpose()

@@ -265,7 +265,7 @@ pub(super) async fn write_quantity_with_expected(
         product,
     )
     .await?;
-    plan.apply(txn, events, low_stock_threshold).await
+    plan.apply(txn, events, low_stock_threshold, product).await
 }
 
 /// Synchronizes the denormalized Inventory SKU after Product has locked the owning
@@ -277,12 +277,12 @@ pub(super) async fn sync_variant_sku(
     actor_id: Uuid,
     variant_id: Uuid,
     sku: Option<String>,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> WriteResult<()> {
     validate_request(tenant_id, actor_id, variant_id)?;
     require_current_snapshot(txn).await?;
 
-    let native = crate::InventoryProductAvailabilityRuntime::embedded_transaction();
-    let variant = match native
+    let variant = match product
         .lock_variant_reference_in_tx(txn, tenant_id, variant_id)
         .await?
     {
@@ -539,6 +539,7 @@ impl QuantityPlan {
         txn: &DatabaseTransaction,
         events: &TransactionalEventBus,
         low_stock_threshold: Option<i32>,
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> WriteResult<WriteOutcome> {
         if let Some((level, stocked)) = self.target {
             let event = DomainEvent::InventoryUpdated {
@@ -596,6 +597,7 @@ impl QuantityPlan {
                 self.tenant_id,
                 self.variant_id,
                 Some(self.actor_id),
+                product,
             )
             .await?;
             events
@@ -955,6 +957,7 @@ mod sku_sync_tests {
             actor_id,
             variant_id,
             Some("  SKU-123  ".to_owned()),
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
         )
         .await
         .expect("sync trimmed SKU");
@@ -980,6 +983,7 @@ mod sku_sync_tests {
             actor_id,
             variant_id,
             Some("   ".to_owned()),
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
         )
         .await
         .expect("blank SKU clears the Inventory snapshot");
@@ -1020,6 +1024,7 @@ mod sku_sync_tests {
             actor_id,
             variant_id,
             Some("SKU-123".to_owned()),
+            &crate::InventoryProductAvailabilityRuntime::embedded_transaction(),
         )
         .await
         .expect_err("missing Inventory identity must not be silently ignored");

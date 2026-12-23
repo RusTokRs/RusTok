@@ -7,6 +7,9 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 
 use crate::parse_dev_only_crates;
 
+mod index;
+pub(crate) use index::{staged, staged_manifests};
+
 #[derive(Clone)]
 pub(crate) struct Target {
     pub path: PathBuf,
@@ -63,107 +66,6 @@ fn reject_unmerged(root: &Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-pub(crate) fn staged(root: &Path) -> Result<Vec<Target>, String> {
-    reject_unmerged(root)?;
-    let data = git(
-        root,
-        &[
-            "diff",
-            "--cached",
-            "--raw",
-            "--no-abbrev",
-            "--no-renames",
-            "--diff-filter=AMTU",
-            "-z",
-            "--",
-        ],
-    )?;
-    let records: Vec<_> = data
-        .split(|byte| *byte == 0)
-        .filter(|item| !item.is_empty())
-        .collect();
-    if records.len() % 2 != 0 {
-        return Err("invalid Git index diff".to_owned());
-    }
-    let mut targets = BTreeMap::new();
-    for pair in records.as_chunks::<2>().0 {
-        let path = path_from_bytes(pair[1])?;
-        if path.extension().is_none_or(|extension| extension != "rs") {
-            continue;
-        }
-        let metadata = std::str::from_utf8(pair[0]).map_err(|error| error.to_string())?;
-        let fields: Vec<_> = metadata.split_whitespace().collect();
-        if fields.len() != 5 {
-            return Err("invalid Git index diff metadata".to_owned());
-        }
-        if fields[4] == "U" {
-            return Err(format!(
-                "Unmerged Rust file in Git index: {}",
-                path.display()
-            ));
-        }
-        if matches!(fields[1], "100644" | "100755") {
-            targets.insert(
-                path.clone(),
-                Target {
-                    path,
-                    blob: Some(fields[3].to_owned()),
-                },
-            );
-        }
-    }
-    Ok(targets.into_values().collect())
-}
-
-pub(crate) fn staged_manifests(
-    root: &Path,
-    targets: &[Target],
-) -> Result<BTreeMap<PathBuf, Target>, String> {
-    let ancestors: BTreeSet<_> = targets
-        .iter()
-        .flat_map(|target| target.path.ancestors().skip(1))
-        .map(|dir| dir.join("Cargo.toml"))
-        .collect();
-    let entries = git(
-        root,
-        &["ls-files", "--stage", "-z", "--", ":(glob)**/Cargo.toml"],
-    )?;
-    let mut manifests = BTreeMap::new();
-    for record in nul_records(&entries) {
-        let separator = record
-            .iter()
-            .position(|byte| *byte == b'\t')
-            .ok_or("invalid Git index record")?;
-        let path = path_from_bytes(&record[separator + 1..])?;
-        if !ancestors.contains(&path) {
-            continue;
-        }
-        let metadata =
-            std::str::from_utf8(&record[..separator]).map_err(|error| error.to_string())?;
-        let mut fields = metadata.split_ascii_whitespace();
-        match (fields.next(), fields.next(), fields.next(), fields.next()) {
-            (Some("100644" | "100755"), Some(blob), Some("0"), None) => {
-                manifests.insert(
-                    path.clone(),
-                    Target {
-                        path,
-                        blob: Some(blob.to_owned()),
-                    },
-                );
-            }
-            (Some(_), Some(_), Some("0"), None) => {}
-            (Some(_), Some(_), Some("1" | "2" | "3"), None) => {
-                return Err(format!(
-                    "Unmerged Cargo manifest in Git index: {}",
-                    path.display()
-                ));
-            }
-            _ => return Err(format!("invalid Git index record for {}", path.display())),
-        }
-    }
-    Ok(manifests)
 }
 
 fn commit_at(root: &Path, reference: &str) -> Result<String, String> {

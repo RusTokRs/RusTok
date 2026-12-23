@@ -12,7 +12,9 @@ Publishes:
   transaction collaboration declarations. The caller selects concrete borrowed
   transaction/connection and error types; this crate introduces no ORM dependency
   or remote transaction promise. Product owns variant/parent proof; Inventory
-  owns stock lifecycle and returns typed refusals.
+  owns stock lifecycle and returns typed refusals. The native reference
+  interface also provides the sorted complete deletion lock, nonlocking
+  parent/SKU subset proof and bounded tenant cursor.
 - `ProductVariantReplayPort`: Versioned live variants and deletion identities for Index.
 - `ProductLocaleReplayPort`: Versioned localized Product cards and deletion identities for Index.
 - `ProductCatalogCommandPort`: Mutating lifecycle and catalog commands.

@@ -34,7 +34,7 @@ export const sourceFiles = {
   handler: "crates/libs/rustok-core/src/events/handler.rs",
   memory: "crates/libs/rustok-core/src/events/memory.rs",
   factory: "apps/server/src/services/event_transport_factory.rs",
-  hostIggy: "apps/server/src/services/event_transport_factory/iggy.rs",
+  hostIggy: "crates/modules/rustok-events-module/src/runtime_preparation.rs",
   eventRuntime: "crates/modules/rustok-events-module/src/event_runtime.rs",
   iggyWorker: "crates/modules/rustok-events-module/src/iggy_module_delivery_worker.rs",
   broker: "crates/modules/rustok-outbox/src/iggy_publisher.rs",
@@ -191,7 +191,7 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     const movement = method.slice(method.indexOf("let event_plan"));
     before(
       movement,
-      "event_plan.publish(&txn, self.event_bus())",
+      "event_plan.publish(&txn, self.event_bus(), &self.product_availability)",
       "txn.commit()",
       "fact in the same owner transaction",
     );
@@ -249,7 +249,7 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     const movement = method.slice(method.indexOf("let event_plan"));
     before(
       movement,
-      "event_plan.publish(&txn, &self.events)",
+      "event_plan.publish(&txn, &self.events, &self.product)",
       "txn.commit()",
       "identity movement and fact are atomic",
     );
@@ -321,11 +321,12 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
   require(sources.dispatcher, "dispatcher.start_with_contract_delivery()?", "production module listener startup");
   // The old same-call fanout survives only as a test adapter. Production
   // publishes to Iggy and settles independent durable module obligations.
-  require(runtime(sources.factory), "iggy::prepare_legacy(", "host calls the production legacy route");
-  const legacy = body(sources.hostIggy, "prepare_legacy");
-  require(legacy, "rustok_events_module::legacy_iggy_relay(", "host selects the production broker and module consumer");
-  require(legacy, "Box::new(IggyStartup { broker, module_delivery,", "host installs the selected consumer");
-  require(body(sources.hostIggy, "publish"), "ctx.shared_insert(self.module_delivery)", "consumer config is registered at startup");
+  require(body(sources.factory, "prepare_event_runtime"), "rustok_events_module::prepare_event_graph(", "host delegates production route selection to Events");
+  const legacy = body(sources.hostIggy, "prepare_sql");
+  require(legacy, "crate::legacy_iggy_relay(", "Events selects the production broker and module consumer");
+  require(legacy, "resources.push(Arc::new(module_delivery))", "Events returns the selected consumer as a typed resource");
+  require(sources.factory, "ctx.shared_insert_event_resource(resource)", "consumer config is registered at startup");
+  require(body(sources.factory, "publish_event_runtime"), "registration.publish(ctx)", "resources are registered under the host publication fence");
   const route = body(sources.eventRuntime, "legacy_iggy_relay");
   require(route, "OutboxRelay::new_broker_only(db.clone(), target.clone()).with_delivery_route(route)", "relay dispatch is broker-only");
   require(route, "IggyModuleDeliveryRoute::Outbox { target, legacy_route,", "consumer uses the same broker route");

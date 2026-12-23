@@ -36,6 +36,7 @@ pub mod product_port;
 pub mod ports {
     pub use crate::product_inventory_port::{
         InventoryProductInventoryPortAdapter, in_process_product_inventory_port,
+        in_process_product_inventory_port_with_product_reference,
     };
     pub use crate::product_port::{
         DatabaseFallbackProductAdapter, InventoryProductPort, InventoryProductVariantInfo,
@@ -90,6 +91,7 @@ pub use ports::{
 #[cfg(feature = "server")]
 pub use product_inventory_port::{
     InventoryProductInventoryPortAdapter, in_process_product_inventory_port,
+    in_process_product_inventory_port_with_product_reference,
 };
 #[cfg(feature = "server")]
 pub use rustok_inventory_ports::{

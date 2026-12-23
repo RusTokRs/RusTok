@@ -120,13 +120,16 @@
       "inventory_reservation_acquisition",
       "inventory_quantity_write",
       "inventory_identity_release_and_retirement",
-      "inventory_reservation_adoption"
+      "inventory_reservation_adoption",
+      "inventory_catalog_deletion",
+      "inventory_selected_source_history",
+      "inventory_reverse_lifecycle_and_stock_projection"
     ],
     "remaining_native_references": [
-      "batch_identity",
-      "catalog_deletion",
-      "source_history",
-      "legacy_bootstrap"
+      "ordinary_read_helpers",
+      "legacy_embedded_factories",
+      "physical_shipment_return_cancellation_compatibility",
+      "source_channel_compatibility"
     ],
     "external_transport": "not_applicable_native_transaction"
   },

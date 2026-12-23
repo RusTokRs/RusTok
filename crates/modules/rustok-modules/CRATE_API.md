@@ -578,8 +578,18 @@ restart evidence remains open. See the [Inventory packet](../rustok-inventory/co
   authenticated worker identity, and issuance rechecks authority, serving
   base, and input after CAS verification. The worker's exact active retry
   returns the same lease without extending it; after expiry only a fresh
-  request can claim. Claim history is append-only. This is not a completion
-  receipt or authority to sign, publish, or activate.
+  request can claim. Claim and renewal recheck the database deadline before
+  committing, including exact replay. Claim history is append-only. This is
+  not a completion receipt or authority to sign, publish, or activate.
+- Static distribution release admission and revocation require a host
+  `ModuleStaticDistributionReleaseAuthorizer` on the owner transaction,
+  including its explicit commit-time authority checks. External build
+  verification runs outside the owner transaction; admission reacquires
+  authority afterward. The signed bootstrap importer alone may admit a
+  bootstrap build; it checks the signed validity window against the
+  database wall clock after acquiring both state fences and before commit.
+  Exact bootstrap replay requires matching persisted signed material and
+  a still-fresh target. Neither path activates a running release.
 
 ### Transaction-bound serving static policy
 

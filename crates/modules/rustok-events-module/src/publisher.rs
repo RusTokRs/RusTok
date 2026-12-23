@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::EventDeliveryProfile;
+use crate::{EventDeliveryProfile, EventModuleSelection};
 
 use rustok_core::{
     Error, Result,
@@ -154,8 +154,15 @@ pub async fn verify_installation_publisher_profile(
 pub async fn registry_database_transport(
     db: &DatabaseConnection,
     desired: EventDeliveryProfile,
+    selection: &EventModuleSelection,
 ) -> Result<Arc<dyn EventTransport>> {
+    selection
+        .require_profile(desired)
+        .map_err(|error| Error::Validation(error.to_string()))?;
     let transport = database_transport(db).await?;
+    selection
+        .require_resolved_writer(transport.reliability_level())
+        .map_err(|error| Error::Validation(error.to_string()))?;
     if desired == EventDeliveryProfile::Iggy
         && transport.reliability_level() != ReliabilityLevel::Streaming
     {
@@ -224,18 +231,44 @@ mod tests {
     use super::*;
     use sea_orm::Database;
 
+    #[tokio::test]
+    async fn registry_refuses_uninstalled_connector_before_database_access() {
+        let db = DatabaseConnection::default();
+        let error = registry_database_transport(
+            &db,
+            EventDeliveryProfile::Iggy,
+            &EventModuleSelection::default(),
+        )
+        .await
+        .err()
+        .expect("missing connector must be rejected");
+        assert!(
+            error
+                .to_string()
+                .contains("Iggy Connector is not installed")
+        );
+    }
+
     #[cfg(feature = "outbox-publisher")]
     #[tokio::test]
     async fn registry_iggy_selection_never_falls_back_to_outbox() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        let error = registry_database_transport(&db, EventDeliveryProfile::Iggy)
-            .await
-            .err()
-            .expect("Iggy must require a bound journal");
+        let error = registry_database_transport(
+            &db,
+            EventDeliveryProfile::Iggy,
+            &EventModuleSelection::from_slugs(["iggy_connector"]),
+        )
+        .await
+        .err()
+        .expect("Iggy must require a bound journal");
         assert!(error.to_string().contains("bind its broker"));
-        let transport = registry_database_transport(&db, EventDeliveryProfile::Outbox)
-            .await
-            .unwrap();
+        let transport = registry_database_transport(
+            &db,
+            EventDeliveryProfile::Outbox,
+            &EventModuleSelection::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(transport.reliability_level(), ReliabilityLevel::Outbox);
         assert_eq!(
             outbox_database_transport(&db)

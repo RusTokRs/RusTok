@@ -36,7 +36,12 @@ instead of silently choosing one. `--strict` and `--fail-on` are also exclusive.
 The Git selectors examine full files. `--changed` selects tracked changes
 relative to HEAD and untracked files. `--diff REF` selects tracked changes
 relative to a commit and `--staged` reads the staged blobs, even if the
-working-tree files have since changed. Git selectors require Git. All Git
+working-tree files have since changed. Staged hygiene also selects unchanged
+index Rust sources whose nearest manifest context may have changed through a
+staged Cargo.toml addition, removal or dev-only dependency change. An unchanged
+nested manifest shields its sources; version-only dependency edits do not
+expand the scan. Staged hotspots still ranks only changed Rust files. Git
+selectors require Git. All Git
 selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.

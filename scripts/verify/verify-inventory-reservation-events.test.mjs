@@ -80,8 +80,8 @@ test("owner commit cannot precede the required canonical reservation fact", () =
     mutate(
       root,
       "service",
-      "event_plan.publish(&txn, self.event_bus()).await?;",
-      "txn.commit().await?; event_plan.publish(&txn, self.event_bus()).await?;",
+      "event_plan\n            .publish(&txn, self.event_bus(), &self.product_availability)\n            .await?;",
+      "txn.commit().await?; event_plan\n            .publish(&txn, self.event_bus(), &self.product_availability)\n            .await?;",
     );
     refused(root);
   }));

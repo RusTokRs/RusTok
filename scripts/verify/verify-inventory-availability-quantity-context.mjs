@@ -254,6 +254,14 @@ for (const forbidden of ['find_variant_info_from_conn(', 'load_available_invento
 requireText(inventoryPortImpl, '.check_variant_availability_for_channel_in_context(', 'public availability forwards the admitted context');
 requireText(composition, 'runtime.variant_inventory_reference_read_port()', 'same selected Product authority');
 requireText(composition, 'InventoryCheckoutRuntime::with_product_availability(', 'mounted Inventory checkout binding');
+const reverseLifecycle = read('crates/modules/rustok-inventory/src/product_inventory_port.rs');
+const productNativeAdapter = read('crates/modules/rustok-product/src/variant_inventory_reference_read_port.rs');
+requireOrder(functionBody(reverseLifecycle, 'read_quantities_in_tx'), ['require_owned_variants_in_tx(', 'load_stock_for_verified_skus('], 'selected Product proof before reverse stock reads');
+requireText(functionBody(selectedPolicy, 'require_owned_variants_in_tx'), 'actual.as_slice() != batch', 'complete bounded subset must equal requested scope');
+requireText(functionBody(productNativeAdapter, 'list_owned_variant_ids_in_tx'), 'list_owned_variant_ids_in_conn(', 'Product owns the original minimal identity query');
+requireOrder(functionBody(reverseLifecycle, 'read_quantities'), ['require_native_reference()', 'db.begin()', 'read_quantities_in_tx(&txn', 'txn.rollback()'], 'pool read uses selected provider and does not independently commit');
+forbidText(functionBody(reverseLifecycle, 'read_quantities'), '.commit()', 'native borrowed or pool projection cannot commit');
+
 
 requireText(productContract, 'ProductVariantInventoryTransactionPort', 'portable native transaction interface');
 requireText(composition, 'runtime.variant_inventory_transaction_port()', 'same selected Product transaction authority');

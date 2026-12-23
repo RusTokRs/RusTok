@@ -1,9 +1,7 @@
 use std::env;
 use std::time::Duration;
 
-use rustok_iggy_connector::migrations::{
-    ConsumerPoisonReceiptInspector, ConsumerPoisonReceiptSummary,
-};
+use rustok_events_module::{ConsumerPoisonReceiptInspector, ConsumerPoisonReceiptSummary};
 use rustok_social_graph::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
 use rustok_telemetry::{consumer_poison_metrics, runtime_consumer_metrics};
 use tokio::task::JoinHandle;

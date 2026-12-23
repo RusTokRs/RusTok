@@ -47,6 +47,14 @@ pub enum VariantLockLookup {
     ParentUnverified,
 }
 
+/// Tenant-scoped structural proof without SKU text or inventory policy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProductVariantParentReference {
+    pub tenant_id: Uuid,
+    pub variant_id: Uuid,
+    pub product_id: Uuid,
+}
+
 /// Native caller-owned transaction capability. The handle and error types are
 /// supplied by the host; a wire provider cannot claim this transaction proof.
 #[async_trait]
@@ -70,6 +78,43 @@ pub trait ProductVariantInventoryTransactionPort: Send + Sync {
         tenant_id: Uuid,
         variant_ids: &[Uuid],
     ) -> Result<Vec<VariantReference>, Self::StorageError>;
+
+    /// Nonlocking structural proof; does not read SKU text or policy and
+    /// may run after a child lock without inverting the Product lock order.
+    async fn verify_variant_parent_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<Option<ProductVariantParentReference>, Self::StorageError>;
+
+    /// Sorted tenant/parent-owned IDs strictly after the cursor. At most
+    /// `limit + 1` rows, retaining the original lookahead sentinel.
+    async fn list_tenant_variant_ids_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        tenant_id: Uuid,
+        after: Option<Uuid>,
+        limit: usize,
+    ) -> Result<Vec<Uuid>, Self::StorageError>;
+
+    /// Nonlocking sorted owned subset of a bounded sorted unique Variant set.
+    /// This intentionally does not read SKU text or inventory policy.
+    async fn list_owned_variant_ids_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        tenant_id: Uuid,
+        sorted_variant_ids: &[Uuid],
+    ) -> Result<Vec<Uuid>, Self::StorageError>;
+
+    /// Prove and lock the entire strictly sorted, nonempty SKU set before
+    /// Inventory locks or effects, with nonlocking parent verification.
+    async fn lock_variants_for_deletion_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        tenant_id: Uuid,
+        sorted_variant_ids: &[Uuid],
+    ) -> Result<bool, Self::StorageError>;
 
     /// Serialize current SKU/policy and prove the parent before child locks.
     async fn lock_variant_reference_in_tx(

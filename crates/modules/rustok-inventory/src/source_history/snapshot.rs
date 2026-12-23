@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::sha256_digest;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
-    QuerySelect,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, FromQueryResult, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 use uuid::Uuid;
 
@@ -37,16 +37,18 @@ pub(super) struct Level {
     pub incoming_quantity: i32,
 }
 
-pub(super) async fn load<C: ConnectionTrait>(
-    conn: &C,
+pub(super) async fn load(
+    conn: &DatabaseTransaction,
+    product: &crate::InventoryProductAvailabilityRuntime,
     tenant: Uuid,
     variant: Uuid,
 ) -> Result<Snapshot, E> {
-    capture_with_budget(conn, tenant, variant, MAX_SOURCE_LEVELS).await
+    capture_with_budget(conn, product, tenant, variant, MAX_SOURCE_LEVELS).await
 }
 
-pub(super) async fn capture_with_budget<C: ConnectionTrait>(
-    conn: &C,
+pub(super) async fn capture_with_budget(
+    conn: &DatabaseTransaction,
+    product: &crate::InventoryProductAvailabilityRuntime,
     tenant: Uuid,
     variant: Uuid,
     allowance: usize,
@@ -58,10 +60,8 @@ pub(super) async fn capture_with_budget<C: ConnectionTrait>(
         return Err(E::LimitExceeded);
     }
     // Narrow, current structural proof only. Never acquire a Product lock after child locks.
-    let Some(parent) =
-        rustok_product::services::catalog_references::verify_variant_with_parent_in_conn(
-            conn, tenant, variant,
-        )
+    let Some(parent) = product
+        .verify_variant_parent_in_tx(conn, tenant, variant)
         .await?
     else {
         return Err(E::StateUnverified);
@@ -126,8 +126,9 @@ async fn prove_locations<C: ConnectionTrait>(
 /// Capture a whole bounded warehouse page using one read per owner relation.
 /// The location writer holds the exclusive Inventory source gate. The caller
 /// supplies the original Variant/item bindings and the remaining edit budget.
-pub(super) async fn capture_location_page<C: ConnectionTrait>(
-    conn: &C,
+pub(super) async fn capture_location_page(
+    conn: &DatabaseTransaction,
+    product: &crate::InventoryProductAvailabilityRuntime,
     tenant: Uuid,
     location: Uuid,
     bindings: &[(Uuid, Uuid)],
@@ -157,15 +158,20 @@ pub(super) async fn capture_location_page<C: ConnectionTrait>(
     }
 
     let variants = items_by_variant.keys().copied().collect::<Vec<_>>();
-    let references = rustok_product::services::catalog_references::find_variant_references_in_conn(
-        conn, tenant, &variants,
-    )
-    .await?;
+    let references = product
+        .read_variant_references_in_tx(conn, tenant, &variants)
+        .await
+        .map_err(|error| match error.kind {
+            rustok_api::PortErrorKind::Unavailable => E::Database(sea_orm::DbErr::Custom(
+                "Inventory Product transaction reference is unavailable".into(),
+            )),
+            _ => E::StateUnverified,
+        })?;
     let mut parents: BTreeMap<_, _> = references
-        .iter()
-        .map(|row| (row.variant_id, row.product_id))
+        .into_iter()
+        .map(|(id, row)| (id, row.product_id))
         .collect();
-    if references.len() != bindings.len() || parents.len() != bindings.len() {
+    if parents.len() != bindings.len() {
         return Err(E::StateUnverified);
     }
     let items = inventory_item::Entity::find()

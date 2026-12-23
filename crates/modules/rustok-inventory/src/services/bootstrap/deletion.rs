@@ -120,13 +120,14 @@ struct DeletionPlan {
     levels: Vec<Level>,
 }
 
-#[instrument(skip(txn, events))]
+#[instrument(skip(txn, events, product))]
 pub(super) async fn delete_records(
     txn: &DatabaseTransaction,
     events: &rustok_core::events::TransactionalEventBus,
     tenant_id: Uuid,
     actor_id: Uuid,
     variant_ids: &[Uuid],
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<(), CatalogDeletionError> {
     if actor_id.is_nil() {
         return Err(CatalogDeletionBlocker::InvalidRequest.into());
@@ -136,8 +137,8 @@ pub(super) async fn delete_records(
         return Ok(());
     }
     require_current_snapshot(txn).await?;
-    let plan = DeletionPlan::load(txn, tenant_id, &variant_ids).await?;
-    plan.apply(txn, events, tenant_id, actor_id).await
+    let plan = DeletionPlan::load(txn, tenant_id, &variant_ids, product).await?;
+    plan.apply(txn, events, tenant_id, actor_id, product).await
 }
 
 fn validate_request(
@@ -191,17 +192,15 @@ impl DeletionPlan {
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         variant_ids: &[Uuid],
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> Result<Self, CatalogDeletionError> {
         // Lock only Variant rows here. Product owns the parent-before-Variant lock order;
         // its lifecycle caller already holds the parent lock. Inventory's additional parent
         // proof below is deliberately nonlocking, so a direct Inventory caller cannot invert
         // the Product -> Variant order.
-        if !rustok_product::services::catalog_references::lock_variants_and_verify_parents_for_deletion_in_tx(
-            txn,
-            tenant_id,
-            variant_ids,
-        )
-        .await?
+        if !product
+            .lock_variants_for_deletion_in_tx(txn, tenant_id, variant_ids)
+            .await?
         {
             return Err(CatalogDeletionBlocker::IdentityUnavailable.into());
         }
@@ -295,6 +294,7 @@ impl DeletionPlan {
         events: &rustok_core::events::TransactionalEventBus,
         tenant_id: Uuid,
         actor_id: Uuid,
+        product: &crate::InventoryProductAvailabilityRuntime,
     ) -> Result<(), CatalogDeletionError> {
         // The full batch is proved before the first write. The caller must propagate an
         // error and roll back its enclosing transaction, including prior level deletions.
@@ -309,6 +309,7 @@ impl DeletionPlan {
                     variant_id,
                     item_id,
                     Some(actor_id),
+                    product,
                 )
                 .await?,
             );

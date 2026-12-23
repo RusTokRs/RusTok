@@ -14696,14 +14696,17 @@ dependencies = [
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-runtime",
+ "rustok-secrets",
  "rustok-telemetry",
  "sea-orm",
  "sea-orm-migration",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -15141,6 +15144,7 @@ name = "rustok-iggy-connector"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "futures-util",
  "iggy",
  "rustok-core",

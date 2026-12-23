@@ -299,7 +299,10 @@ fn root() -> Result<PathBuf, String> {
 
 fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, String), String> {
     if options.staged {
-        return Ok((discovery::staged(root)?, "git staged files".to_owned()));
+        return Ok((
+            discovery::staged(root, !options.hotspots)?,
+            "git staged files".to_owned(),
+        ));
     }
     if options.changed {
         return Ok((

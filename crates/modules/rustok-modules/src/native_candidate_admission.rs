@@ -525,6 +525,10 @@ mod tests {
             .up(&SchemaManager::new(&db))
             .await
             .unwrap();
+        crate::migrations::m20261223_000343_native_intake_rowid_guard::Migration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         (db, base_hash)
     }
 
@@ -658,6 +662,17 @@ mod tests {
             "INSERT OR REPLACE INTO module_native_candidate_build_inputs \
              SELECT build_id, idempotency_key, input_json, admitted_at FROM module_native_candidate_build_inputs"
         ).await.is_err());
+        // A different primary key and idempotency key must not allow
+        // implicit deletion via OR REPLACE on the physical SQLite rowid.
+        let replacement_build = Uuid::new_v4().to_string();
+        let replacement_key = Uuid::new_v4().to_string();
+        assert!(db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT OR REPLACE INTO module_native_candidate_build_inputs (rowid, build_id, idempotency_key, input_json, admitted_at)
+             SELECT rowid, ?1, ?2, json_set(input_json, '$.binding.build_id', ?1, '$.idempotency_key', ?2), admitted_at FROM module_native_candidate_build_inputs",
+            vec![replacement_build.into(), replacement_key.into()],
+        )).await.is_err());
+        assert_eq!(service.admit(command.clone()).await.unwrap(), first);
         let mut other_request = command;
         other_request.context.idempotency_key = Uuid::new_v4();
         assert!(matches!(

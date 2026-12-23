@@ -103,7 +103,7 @@ export function verifyCommerceCheckoutInventoryAdoption({
   for (const marker of [
     "context.require_policy(PortCallPolicy::write())?",
     "context.require_write_semantics()?",
-    "crate::reservation_adoption::adopt_inventory_by_identity(&self.db, context, request).await",
+    /crate::reservation_adoption::adopt_inventory_by_identity\(\s*&self\.db,\s*&self\.product,\s*context,\s*request,?\s*\)\s*\.await/,
   ])
     require(body(
       sources.ports.slice(
@@ -175,7 +175,7 @@ export function verifyCommerceCheckoutInventoryAdoption({
   );
   before(
     owner,
-    "load_tenant_variants(",
+    "read_variant_references_in_tx(",
     "load_inventory_item_for_update(",
     "tenant proof before item locks",
   );

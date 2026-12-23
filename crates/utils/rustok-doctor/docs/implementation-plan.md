@@ -145,23 +145,58 @@ performance claims.
 **Outstanding acceptance:** the maintainer's locked Doctor package suite
 on the integrated revision, or the automatically triggered equivalent
 Doctor job on that exact commit. The [existing main CI run](https://github.com/RusTokRs/RusTok/actions/runs/51335877069)
-was pending when checked. No new full CI was dispatched. After a verified
-package result, complete the D00.3 quality baseline acceptance and record
-the quality-scope D09 decision; the wider dataflow/security redesign and
-stress/security exit criteria remain open. Retain the original internal
-release pin `f2fb4367` and freeze new speculative checks.
+had no jobs reported when checked. No new full CI was dispatched. The
+maintainer decided on 2026-12-23 to continue ordinary development without
+waiting for overall CI or the package result. Preserve this packet now;
+add the exact package result later without repeating the already verified
+matrix. D00.3 and the quality-scope D09 package acceptance remain explicitly
+outstanding, not falsely passed; the wider redesign and stress/security
+exit criteria remain open. Retain the original internal release pin
+`f2fb4367` and freeze new speculative checks.
+
+### Staged manifest context coverage — 2026-12-23
+
+After the maintainer deferred the package result, resumed ordinary reliability
+maintenance from main `c33e2e4155b5ba78d4ce8e34db6d484b05c105c5`.
+Reproduced an actual CLI false-success with an isolated Git index: staging
+only manifest changes (normal-to-dev dependency, added owner manifest and
+removed nested manifest) left unchanged Rust uses unscanned. The old
+`--staged --strict --json` returned exit 0, zero files and zero findings.
+The new index selector returns exit 1, three files and three existing-rule
+`P-DEV-DEP-PROD-LEAK` findings. Different working-tree source and manifests
+are ignored. An unchanged nested manifest shields its malformed Rust
+control, and an unrelated version-only manifest change adds no files.
+Staged hotspots retains its changed-Rust-only scope. Explicitly staged
+source changes remain selected separately. The new index module owns staged
+selection and manifest discovery; no new rule, dependencies or Product edits.
+
+The second control confirms staged malformed UTF-8 manifests fail closed
+(exit 2) even when the working manifest is valid, fixing an invalid old
+manifest succeeds (exit 0, one checked source), and version-only changes
+select zero files. Seven focused CLI regressions passed (five manifest-only
+controls, staged manifest snapshots, Git snapshot report/baseline parity),
+strict Doctor Clippy, fmt and staged remediation/dependency guard passed.
+A separate 24-file index-only manifest change returned 24 findings and
+exit 1, with byte-identical JSON at standalone one/four workers and actual
+xtask four workers; the different working file remained untouched.
+Strict Doctor delta against `c33e2e41` checked four Rust files with no AST
+failures or blocking findings (exit 0); 12 baseline findings omitted and
+three advisory text-error-boundary observations in the index module, two
+relocated from discovery plus one on the new index record reader. The CLI
+boundary still returns contextual string errors; no error is suppressed.
+Actual package acceptance remains separate; no manual full CI was dispatched.
 
 ### Plan status and release boundary
 
 | Phase | Current status |
 | --- | --- |
-| D00 | D00.1, D00.2, D00.4 recorded. D00.3 has substantial parity and performance evidence, but lacks one reconciled current-revision acceptance packet. |
+| D00 | D00.1, D00.2, D00.4 recorded. D00.3 integrated quality packet recorded at `0590131`; maintainer package test evidence outstanding, not a development blocker. |
 | D01 / D02 | Binding and execution-root identity, source provenance, bounded CFG and reachability implementation slices exist and have package-test evidence. Complete phase/real-consumer acceptance is not recorded. |
 | D03 | Local definitions, May/Must facts, transfer, bounded fixpoint and evidence slices exist; package tests run, but general production replacement and the two-real-consumer exit are not accepted. |
 | D04 | SQL/validation previews and comparisons exist; recorded corpus found no confirmed new defect. Park the migrations rather than replaying the same inputs or switching producers without evidence. |
 | D05 | Existing source-quality checks maintained in production; broader semantic migration and event/cache/authority experiments deferred pending real owner evidence and stabilized contracts. |
 | D06–D08 | Separate Code Security classification, family coverage and taint analysis initiative; not enabled as a new production scanner. |
-| D09 | Substantial scoped performance, report safety and reliability improvements shipped. Remaining unified quality-release acceptance and broader future-redesign stress/security checks are distinct. |
+| D09 | Substantial scoped performance, report safety and reliability improvements shipped. Quality acceptance evidence recorded; final package result deferred. Broader future-redesign stress/security checks are distinct. |
 
 ### Next actions, in order
 
@@ -169,18 +204,19 @@ release pin `f2fb4367` and freeze new speculative checks.
    and dependency changes. Reuse verification only where the relevant
    exact inputs match; no additional parallel PR workflows, Product scans
    or full manual workspace CI.
-2. Freeze the active quality rule set for an acceptance revision. Collect
-   one named, reproducible packet: catalog and compiler overlap accounting;
-   scoped maintainer package tests, format/Clippy and remediation gate;
+2. Keep the active quality rule set frozen for the recorded acceptance revision.
+   The named, reproducible packet above already covers catalog and compiler
+   overlap accounting;
+   scoped format/Clippy and remediation gate (maintainer package suite pending);
    standalone/xtask/library and Git selector parity; JSON/CSV/Markdown/
    annotations/advisory-patch behavior, PR 0/1/2 outcomes, positive/negative
-   controls, malformed and large-source cases. Use a representative
-   non-Product corpus; record release wall time, peak RSS and worker counts
-   1/2/4 on the same profile and machine. Reuse existing fixtures, not the
-   parked discovery sweeps. Report actual outstanding gaps.
-3. Decide D00.3 and the quality-scope portion of D09 on that evidence,
-   not by the number of new rules or a fabricated percentage of the full
-   redesign. Stay in ordinary maintenance: only confirmed misses, false
+   controls, malformed and large-source cases, plus release wall time and peak
+   RSS on representative non-Product inputs at 1/2/4 workers. Preserve evidence
+   on matching inputs.
+   Reuse existing fixtures, not the parked discovery sweeps.
+3. Record the deferred package result when available; do not hold up
+   ordinary maintenance or equate that result with the full redesign.
+   Stay in ordinary maintenance: only confirmed misses, false
    positives, reliability and measured performance cases; no duplicated
    rustc/Clippy/formatting checks or unproven domain assumptions.
 4. Resume D01–D03 common flow acceptance and specific D04/D05 migrations

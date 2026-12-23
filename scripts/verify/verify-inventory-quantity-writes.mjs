@@ -259,7 +259,7 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
     source.native,
     "adjust_inventory_update",
   ), "Change::Adjust(input.adjustment)", "native adjust delegation");
-  const bootstrap = body(source.bootstrap, "update_initial_quantity_in_tx");
+  const bootstrap = body(source.bootstrap, "update_initial_quantity_with_product_in_tx");
   for (const marker of [
     "super::quantity::write_quantity_with_expected(",
     "txn, events, tenant_id, actor_id, variant_id",

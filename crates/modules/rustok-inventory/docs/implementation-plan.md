@@ -1,5 +1,54 @@
 # Implementation plan for `rustok-inventory`
 
+## Selected native deletion, history and reverse stock reads — 2026-12-23
+
+The Product native reference declaration now also exposes a nonlocking
+structural parent proof, ordered tenant cursor with lookahead, complete
+nonlocking owned SKU subset and sorted deletion lock. Product's original
+tenant/parent SQL and lock order remain in Product. Inventory source snapshots,
+baseline pages and warehouse visibility use the native reference supplied to
+`InventorySourceHistory`; missing or malformed capability/response cannot
+advance a baseline. Source events for selected quantity/reservation and reverse
+bootstrap/deletion reuse the same native reference and caller transaction
+rather than reopening a local Product authority. The server's Product read and
+command lifecycle adapter select the same reference instance.
+
+The reverse lifecycle adapter now uses that selected native reference for its
+transaction-bound stock projections, including the exact sorted positive owned
+SKU subset before stock-only reads. A pool-handle projection selects a short
+read scope and rolls it back, while the caller's borrowed transaction is never
+replaced or finished. Legacy shipment/return/cancellation batch checks and
+source-channel reads now traverse the native interface using their explicitly
+embedded compatibility binding. They still need host-selected factory
+migration, as do ordinary nontransactional read helpers. No direct Product
+data SQL remains in the deletion or source-history source files; the native
+pinned-schema preflight still checks the required co-located table names.
+
+Verified: 144 Inventory library and 26 Product ports library tests passed.
+Actual selected owner tests cover a foreign parent, cursor after the only
+owned SKU, complete sorted deletion lock, wrong/missing provider scope, and
+absence of fallback for reverse stock projections. The source-history fixture
+rejects a missing selected capability before progressing the original baseline
+page; resubmitting that same page with the real owner succeeds. Existing
+quantity, source history, physical rollback and reservation tests remain green.
+46 source/negative contract tests and five table-check tests passed. Base and
+gRPC-client Product ports dependency graphs are ORM- and runtime-free. The
+selected Commerce server and Inventory Admin SSR libraries compiled. Strict
+Clippy for Inventory and Product ports libraries/tests passed after the
+diagnostic-only `inspect_err` correction. Source guards for catalog deletion, history, quantity, stock events, adoption and
+return restock passed; broader preexisting Search/Iggy/source-delivery drift
+remains outside this migration. The separate Commerce integration binary was
+not executed in this pass.
+
+CodeGraph before the change found 14 affected native-contract symbols,
+45 history-related symbols and the four deletion proof symbols; after edits the updated
+index traced selected parent, reverse projection and deletion proof consumers.
+
+Remaining: direct owner imports survive only in the compatibility factory and
+ordinary reference/public-channel read modules (outside test-only imports).
+The normal manifest Product runtime edge is therefore still present. Do not
+claim strict Inventory FBA, independent deployment or remote transactions.
+
 ## Selected native Product transaction capability and reverse lifecycle — 2026-12-23
 
 The Product-owned stock lifecycle trait, inputs and stable blockers now reside

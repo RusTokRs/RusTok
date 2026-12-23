@@ -70,7 +70,15 @@ impl InventorySourceHistory {
         }
         let (txn, started, budget) = begin(&self.db, context).await?;
         let result = with_timeout(budget.saturating_sub(started.elapsed()), || {
-            advance_in(&txn, events, tenant, actor, publication_actor, &request)
+            advance_in(
+                &txn,
+                events,
+                tenant,
+                actor,
+                publication_actor,
+                &request,
+                &self.product,
+            )
         })
         .await
         .unwrap_or(Err(E::DeadlineExceeded));
@@ -167,6 +175,7 @@ async fn advance_in(
     actor: Uuid,
     publication_actor: Option<Uuid>,
     request: &InventoryBaselinePageRequest,
+    product: &crate::InventoryProductAvailabilityRuntime,
 ) -> Result<InventoryBaselineProgress, E> {
     super::gate(txn, tenant, true).await?;
     let saved = super::saved_baseline(txn, tenant)
@@ -217,14 +226,10 @@ async fn advance_in(
             return Err(E::StateUnverified);
         }
     }
-    let ids = crate::product_port::list_tenant_variant_ids_from_conn(
-        txn,
-        tenant,
-        request.after_variant_id,
-        request.limit + 1,
-    )
-    .await
-    .map_err(|_| E::StateUnverified)?;
+    let ids = product
+        .list_tenant_variant_ids_in_tx(txn, tenant, request.after_variant_id, request.limit + 1)
+        .await
+        .map_err(|_| E::StateUnverified)?;
     let more = ids.len() > request.limit;
     let mut ids = ids;
     ids.truncate(request.limit);
@@ -234,7 +239,8 @@ async fn advance_in(
         let remaining = MAX_SOURCE_LEVELS
             .checked_sub(level_count)
             .ok_or(E::LimitExceeded)?;
-        let snapshot = super::snapshot::capture_with_budget(txn, tenant, *id, remaining).await?;
+        let snapshot =
+            super::snapshot::capture_with_budget(txn, product, tenant, *id, remaining).await?;
         level_count = level_count
             .checked_add(snapshot.level_count)
             .ok_or(E::LimitExceeded)?;
