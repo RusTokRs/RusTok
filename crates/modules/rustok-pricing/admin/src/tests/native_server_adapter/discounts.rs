@@ -490,7 +490,8 @@ async fn admin_pricing_native_preview_variant_discount_rejects_future_price_list
     .expect_err("future list should be rejected");
 
     let public = error.to_string();
-    assert!(public.contains("pricing request is invalid"), "{public}");
+    assert!(public.contains("Pricing request is invalid"), "{public}");
+    assert!(public.contains("PRICING_REQUEST_INVALID"), "{public}");
     assert!(!public.contains("not active yet"));
 }
 
@@ -551,7 +552,8 @@ async fn admin_pricing_native_preview_variant_discount_rejects_expired_price_lis
     .expect_err("expired list should be rejected");
 
     let public = error.to_string();
-    assert!(public.contains("pricing request is invalid"), "{public}");
+    assert!(public.contains("Pricing request is invalid"), "{public}");
+    assert!(public.contains("PRICING_REQUEST_INVALID"), "{public}");
     assert!(!public.contains("already expired"));
 }
 
@@ -630,7 +632,8 @@ async fn admin_pricing_native_preview_variant_discount_rejects_channel_mismatch_
     .expect_err("mismatched channel should be rejected");
 
     let public = error.to_string();
-    assert!(public.contains("pricing request is invalid"), "{public}");
+    assert!(public.contains("Pricing request is invalid"), "{public}");
+    assert!(public.contains("PRICING_REQUEST_INVALID"), "{public}");
     assert!(!public.contains("price_list_id is not available for the requested channel"));
 }
 

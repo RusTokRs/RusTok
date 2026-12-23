@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_api::{PortContext, PortError};
-use rustok_pricing::{
+use rustok_pricing_ports::{
     MAX_PRICE_RESOLUTION_VARIANTS, PriceResolutionContext, PricingReadPort,
     ResolveProductPricesRequest, ResolvedProductPricesSnapshot,
 };
@@ -353,21 +353,26 @@ pub async fn attach_effective_recommendation_prices(
     if channel_id.is_nil() {
         return Ok(());
     }
-    let request_scope = PriceResolutionContext {
-        currency_code,
-        channel_id: Some(channel_id),
-        channel_slug: Some(channel_slug.to_owned()),
-        region_id: None,
-        price_list_id: None,
-        quantity: Some(1),
-    }
-    .normalized()
-    .map_err(|_| {
+    // Normalize the exact comparison scope with the platform's canonical
+    // money utility. The selected Pricing owner independently validates and
+    // resolves it; recommendations neither author nor calculate prices.
+    let invalid_scope = || {
         PortError::validation(
             "product_relations.recommendation_price_scope_invalid",
             "Invalid recommendation price scope",
         )
-    })?;
+    };
+    let currency_code =
+        rustok_core::money::normalize_currency_code(&currency_code).map_err(|_| invalid_scope())?;
+    rustok_core::money::currency_exponent(&currency_code).map_err(|_| invalid_scope())?;
+    let request_scope = PriceResolutionContext {
+        currency_code,
+        channel_id: Some(channel_id),
+        channel_slug: Some(channel_slug.trim().to_ascii_lowercase()),
+        region_id: None,
+        price_list_id: None,
+        quantity: Some(1),
+    };
 
     let elapsed_budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
     // Leave time for the optional recommendation projection to return, even on a pricing timeout.
@@ -753,7 +758,7 @@ mod tests {
 
     #[test]
     fn price_from_uses_the_cheapest_verified_quote_and_its_own_compare_at() {
-        use rustok_pricing::{
+        use rustok_pricing_ports::{
             PriceResolutionSource, ProductPriceResolutionSnapshot, ResolvedPrice,
         };
 

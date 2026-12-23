@@ -133,6 +133,17 @@ pub(crate) fn product_read_bindings(
 }
 
 #[cfg(feature = "ssr")]
+pub(crate) fn selected_pricing_read_port(
+    host: &HostRuntimeContext,
+) -> Result<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>, ServerFnError> {
+    // Only the host's optional capability is authoritative. Do not revive a
+    // deselected owner from a bare legacy Arc or from Product's native bindings.
+    host.shared_get::<Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>>()
+        .flatten()
+        .ok_or_else(|| ServerFnError::new("Selected Pricing read capability is unavailable"))
+}
+
+#[cfg(feature = "ssr")]
 pub(crate) fn pricing_admin_read_context(
     tenant: &rustok_api::TenantContext,
     auth: &rustok_api::AuthContext,
@@ -164,9 +175,95 @@ pub(crate) fn pricing_admin_read_context(
     Ok(context)
 }
 
+/// Verify the selected owner echoed the requested cohort and scope; an
+/// inconsistent provider must not bind another Product's prices to this page.
+#[cfg(feature = "ssr")]
+pub(crate) fn validate_admin_quote_snapshot(
+    product_id: Uuid,
+    variant_ids: &[Uuid],
+    requested: &rustok_pricing_ports::PriceResolutionContext,
+    snapshot: &rustok_pricing_ports::ResolvedProductPricesSnapshot,
+) -> Result<(), ServerFnError> {
+    use std::collections::BTreeSet;
+    let expected: BTreeSet<_> = variant_ids.iter().copied().collect();
+    let actual: BTreeSet<_> = snapshot.items.iter().map(|item| item.variant_id).collect();
+    let resolved = &snapshot.context;
+    let scope_matches = resolved.currency_code == requested.currency_code
+        && resolved.region_id == requested.region_id
+        && resolved.price_list_id == requested.price_list_id
+        && resolved.quantity == Some(requested.quantity.unwrap_or(1))
+        && requested
+            .channel_id
+            .is_none_or(|id| resolved.channel_id == Some(id))
+        && requested
+            .channel_slug
+            .as_ref()
+            .is_none_or(|slug| resolved.channel_slug.as_ref() == Some(slug));
+    if expected.len() != variant_ids.len()
+        || expected.iter().any(Uuid::is_nil)
+        || actual != expected
+        || snapshot.items.len() != expected.len()
+        || snapshot
+            .items
+            .iter()
+            .any(|item| item.product_id != product_id)
+        || !scope_matches
+    {
+        return Err(ServerFnError::new("Pricing quote is inconsistent"));
+    }
+    Ok(())
+}
+
 #[cfg(all(test, feature = "ssr"))]
 mod selected_product_tests {
-    use super::product_read_bindings;
+    use super::{product_read_bindings, selected_pricing_read_port};
+    #[test]
+    fn missing_selected_pricing_read_binding_does_not_construct_owner() {
+        let host = rustok_api::HostRuntimeContext::new(sea_orm::DatabaseConnection::default())
+            .with_shared_value(rustok_test_utils::mock_transactional_event_bus());
+        assert!(selected_pricing_read_port(&host).is_err());
+        let host = host
+            .with_shared_value(None::<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>);
+        assert!(selected_pricing_read_port(&host).is_err());
+    }
+    #[test]
+    fn selected_admin_quote_rejects_divergent_cohort_and_scope() {
+        use rustok_pricing_ports::{
+            PriceResolutionContext, ProductPriceResolutionSnapshot, ResolvedProductPricesSnapshot,
+        };
+        let product_id = uuid::Uuid::new_v4();
+        let variant_id = uuid::Uuid::new_v4();
+        let requested = PriceResolutionContext {
+            currency_code: "USD".into(),
+            region_id: None,
+            price_list_id: None,
+            channel_id: None,
+            channel_slug: None,
+            quantity: Some(1),
+        };
+        let mut snapshot = ResolvedProductPricesSnapshot {
+            context: requested.clone(),
+            resolved_at: Default::default(),
+            items: vec![ProductPriceResolutionSnapshot {
+                product_id,
+                variant_id,
+                price: None,
+            }],
+        };
+        let validate = |snapshot: &ResolvedProductPricesSnapshot| {
+            super::validate_admin_quote_snapshot(product_id, &[variant_id], &requested, snapshot)
+        };
+        assert!(validate(&snapshot).is_ok());
+        snapshot.items[0].product_id = uuid::Uuid::new_v4();
+        assert!(validate(&snapshot).is_err());
+        snapshot.items[0].product_id = product_id;
+        snapshot.items.push(snapshot.items[0].clone());
+        assert!(validate(&snapshot).is_err());
+        snapshot.items.pop();
+        snapshot.context.currency_code = "EUR".into();
+        assert!(validate(&snapshot).is_err());
+    }
+
     #[test]
     fn missing_selected_product_binding_is_unavailable_even_with_event_bus() {
         let host = rustok_api::HostRuntimeContext::new(sea_orm::DatabaseConnection::default())

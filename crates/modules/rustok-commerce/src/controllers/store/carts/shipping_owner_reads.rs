@@ -375,7 +375,7 @@ async fn validate_selected_shipping_option(
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn apply_cart_context_patch(
     db: &DatabaseConnection,
-    pricing: Option<&dyn rustok_pricing::PricingReadPort>,
+    pricing: Option<&dyn rustok_pricing_ports::PricingReadPort>,
     storefront_port: &dyn CartStorefrontPort,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
     stored_channel_admission: Option<&dyn StoredChannelAdmissionPort>,

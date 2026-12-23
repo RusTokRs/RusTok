@@ -5,14 +5,14 @@
 - `entities`: Pricing-owned persistence projections (`price`, `price_list`, translations).
 - `migrations`: immutable ordered Pricing migrations and dependency descriptors.
 - `module`: `PricingModule` registration.
-- `ports`: typed Pricing read/write requests and snapshots.
+- `ports`: owner implementations and compatibility exports of the canonical portable `rustok-pricing-ports` read/write traits, requests, snapshots and presentation.
 - `services`: Pricing, Price List lifecycle and translation services.
 
 ## Platform Capability Bindings
 
 - `PricingModule` implements `RusToKModule` and `MigrationSource`; slug `pricing`, kind `Optional`.
 - Runtime dependencies: `product`, `region`. `PricingChannelRuntime` supplies selected Channel active-selection and native reference participants; the native Pricing `server` profile imports only Channel ports. The existing `service` composition root retains an explicit service-only native Channel dependency until its independent adapter is reviewed.
-- Reverse Product lifecycle uses `in_process_product_pricing_port(product_reference, event_bus, channel_runtime)` with a selected native `ProductVariantPricingReferencePort` and the generic public `ProductPricingPort` contract. Borrowed transaction proofs precede price row IO and events; a missing or foreign authority refuses the operation. No Product runtime is imported by this adapter. Forward Pricing catalog reads, direct price revisions and Index paths still retain Product runtime.
+- Reverse Product lifecycle uses `in_process_product_pricing_port(product_reference, event_bus, channel_runtime)` with a selected native `ProductVariantPricingReferencePort` and the generic public `ProductPricingPort` contract. Borrowed transaction proofs precede price row IO and events; a missing or foreign authority refuses the operation. No Product runtime is imported by this adapter. Forward Pricing catalog reads, direct price revisions and Index baseline use selected Product public proof or composition-owned sources; Product runtime is dev-only in the Pricing owner.
 - Canonical factories: `in_process_pricing_read_port(db, event_bus, product_runtime, channel_runtime, region_read_port)` /
   `in_process_pricing_write_port(db, event_bus, product_runtime, channel_runtime)`, retaining the full selected
   `ProductCatalogReadRuntime` and delegated `PortContext`. The `ports` module-path factories
@@ -27,7 +27,7 @@
 - All eight admitted reads require a positive deadline of at most 30 seconds and bound waiting;
   this is not proof that dropping the future cancels SQL or network work. Metadata SDK
   list/detail/handle projections now take a full `PortContext`, not a fabricated actor/locale.
-- `PricingReadPort` operations: `resolve_product_price`, `resolve_product_prices`,
+- `rustok-pricing-ports::PricingReadPort` operations: `resolve_product_price`, `resolve_product_prices`,
   `list_storefront_product_pricing`, `read_price_list_projection`,
   `list_active_price_list_projections`, `read_admin_product_pricing_projection`,
   `read_storefront_product_pricing_projection`, `preview_variant_discount`.
@@ -68,7 +68,7 @@
   reloads exact Product tombstones and proves the absence of all Pricing
   base rows at the pending revision. That proof can be attached to an owner-
   admitted snapshot for the same tenant and explicit Channel/currency scope.
-- `PricingWritePort` operations: `upsert_variant_price`, `set_price_list_scope`,
+- `rustok-pricing-ports::PricingWritePort` operations: `upsert_variant_price`, `set_price_list_scope`,
   `apply_variant_discount`, `set_price_list_percentage_rule`.
 
 ## Domain Collaborations

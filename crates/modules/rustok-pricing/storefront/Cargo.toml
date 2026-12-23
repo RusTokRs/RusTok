@@ -17,7 +17,7 @@ ssr = [
   "leptos/ssr",
   "dep:leptos_axum",
   "dep:rustok-channel-ports",
-  "dep:rustok-pricing",
+  "dep:rustok-pricing-ports",
   "dep:rustok-core",
     "dep:rustok-product-ports",
   "rustok-api/server",
@@ -34,7 +34,7 @@ rustok-ui-transport.workspace = true
 
 rustok-ui-i18n.workspace = true
 rustok-channel-ports = { workspace = true, optional = true }
-rustok-pricing = { workspace = true, optional = true }
+rustok-pricing-ports = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
 tracing.workspace = true

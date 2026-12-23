@@ -216,9 +216,9 @@ pub(crate) async fn pricing_admin_product_native(
         use rustok_api::HostRuntimeContext;
         use rustok_api::Permission;
         use rustok_api::{AuthContext, TenantContext};
-        use rustok_pricing::{
-            PriceResolutionContext, PricingService, ResolveProductPricesRequest,
-            in_process_pricing_read_port,
+        use rustok_pricing_ports::{
+            AdminProductPricingProjectionRequest, PriceResolutionContext,
+            ResolveProductPricesRequest,
         };
         use uuid::Uuid;
 
@@ -291,23 +291,10 @@ pub(crate) async fn pricing_admin_product_native(
                 quantity: Some(context.quantity),
             }
         });
-        let product_runtime = product_read_bindings(&app_ctx)?;
-        let service = PricingService::new_with_product_catalog_read_runtime(
-            app_ctx.db_clone(),
-            transactional_event_bus_from_runtime(&app_ctx)?,
-            product_runtime.clone(),
-        )
-        .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>());
-        let pricing_read_port = in_process_pricing_read_port(
-            app_ctx.db_clone(),
-            transactional_event_bus_from_runtime(&app_ctx)?,
-            product_runtime,
-            app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>(),
-            app_ctx.shared_get::<rustok_pricing::PricingRegionReadPort>(),
-        );
+        let pricing_read_port = selected_pricing_read_port(&app_ctx)?;
         let product_id = parse_product_id(&product_id)?;
-        let mut detail = match service
-            .get_admin_product_pricing_with_locale_fallback(
+        let mut detail = match pricing_read_port
+            .read_admin_product_pricing_projection(
                 pricing_admin_read_context(
                     &tenant,
                     &auth,
@@ -316,22 +303,33 @@ pub(crate) async fn pricing_admin_product_native(
                     })?,
                     &requested_locale,
                 )?,
-                product_id,
-                Some(tenant.default_locale.as_str()),
-                native_resolution_context
-                    .as_ref()
-                    .and_then(|context| context.price_list_id),
+                AdminProductPricingProjectionRequest {
+                    product_id,
+                    fallback_locale: Some(tenant.default_locale.clone()),
+                    selected_price_list_id: native_resolution_context
+                        .as_ref()
+                        .and_then(|context| context.price_list_id),
+                },
             )
             .await
         {
-            Ok(detail) => Some(map_native_detail(detail)),
+            Ok(detail) if detail.id == product_id => Some(map_native_detail(detail)),
+            Ok(_) => {
+                return Err(ServerFnError::new(
+                    "Pricing Product projection is inconsistent",
+                ));
+            }
             Err(err)
                 if err.kind == rustok_api::PortErrorKind::NotFound
                     && err.code == "pricing.product_not_found" =>
             {
                 None
             }
-            Err(err) => return Err(ServerFnError::new(err)),
+            Err(err) => {
+                return Err(ServerFnError::new(
+                    rustok_pricing_ports::map_pricing_port_error(&err).to_string(),
+                ));
+            }
         };
 
         if let (Some(detail_ref), Some(context)) =
@@ -352,24 +350,28 @@ pub(crate) async fn pricing_admin_product_native(
                 .claims
                 .extend(auth.permissions.iter().map(ToString::to_string));
             port_context.channel = context.channel_slug.clone();
+            let variant_ids = detail_ref
+                .variants
+                .iter()
+                .map(|variant| Uuid::parse_str(&variant.id))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| ServerFnError::new("SKU identity is invalid"))?;
             let snapshot = pricing_read_port
                 .resolve_product_prices(
                     port_context,
                     ResolveProductPricesRequest {
                         product_id: Some(product_id),
-                        variant_ids: detail_ref
-                            .variants
-                            .iter()
-                            .map(|variant| Uuid::parse_str(&variant.id))
-                            .collect::<Result<Vec<_>, _>>()
-                            .map_err(|_| ServerFnError::new("SKU identity is invalid"))?,
+                        variant_ids: variant_ids.clone(),
                         pricing: context.clone(),
                     },
                 )
                 .await
                 .map_err(|error| {
-                    ServerFnError::new(rustok_pricing::map_pricing_port_error(&error).to_string())
+                    ServerFnError::new(
+                        rustok_pricing_ports::map_pricing_port_error(&error).to_string(),
+                    )
                 })?;
+            validate_admin_quote_snapshot(product_id, &variant_ids, context, &snapshot)?;
             let mut quotes = snapshot
                 .items
                 .into_iter()

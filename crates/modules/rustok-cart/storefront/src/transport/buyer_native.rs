@@ -56,7 +56,7 @@ pub(super) fn selected_cart_workflow(
         .flatten()
         .ok_or_else(unavailable)?;
     let pricing = host
-        .shared_get::<Option<Arc<dyn rustok_pricing::PricingReadPort>>>()
+        .shared_get::<Option<Arc<dyn rustok_pricing_ports::PricingReadPort>>>()
         .flatten()
         .ok_or_else(unavailable)?;
     let inventory = host
@@ -261,7 +261,7 @@ async fn storefront_cart_add_variant_native(
                 .map_err(|_| ServerFnError::new("Invalid cart buyer identity"))
         };
         let expected = request.expected_context;
-        let context = rustok_pricing::PriceResolutionContext {
+        let context = rustok_pricing_ports::PriceResolutionContext {
             currency_code: expected.currency_code,
             region_id: expected.region_id.as_deref().map(parse).transpose()?,
             price_list_id: expected.price_list_id.as_deref().map(parse).transpose()?,

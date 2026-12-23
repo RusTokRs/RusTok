@@ -21,7 +21,7 @@ use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContex
 use rustok_cart::{CartStatus, CartStorefrontPort, CartStorefrontRepriceRequest};
 use rustok_customer_ports::CustomerResponse;
 
-use rustok_pricing::{PriceResolutionContext, PricingReadPort};
+use rustok_pricing_ports::{PriceResolutionContext, PricingReadPort};
 use rustok_web::{HttpError, HttpResult, port_error_to_http_error};
 use sea_orm::DatabaseConnection;
 use serde::de::Deserializer;
@@ -432,21 +432,22 @@ pub(crate) async fn reprice_storefront_cart_line_items(
         if line_item.variant_id.is_none() {
             continue;
         }
-        let resolved_price: rustok_pricing::ResolvedPrice = crate::read_storefront_cart_line_quote(
-            pricing_read_port.ok_or_else(|| {
-                port_error_to_http_error(PortError::unavailable(
-                    "commerce.storefront_pricing_provider_missing",
-                    "Storefront Pricing provider is unavailable",
-                ))
-            })?,
-            storefront_pricing_port_context(tenant_id, request_context, cart.id, line_item.id),
-            &cart,
-            line_item.id,
-            line_item.quantity,
-        )
-        .await
-        .map_err(rustok_web::port_error_to_http_error)?
-        .into();
+        let resolved_price: rustok_pricing_ports::ResolvedPrice =
+            crate::read_storefront_cart_line_quote(
+                pricing_read_port.ok_or_else(|| {
+                    port_error_to_http_error(PortError::unavailable(
+                        "commerce.storefront_pricing_provider_missing",
+                        "Storefront Pricing provider is unavailable",
+                    ))
+                })?,
+                storefront_pricing_port_context(tenant_id, request_context, cart.id, line_item.id),
+                &cart,
+                line_item.id,
+                line_item.quantity,
+            )
+            .await
+            .map_err(rustok_web::port_error_to_http_error)?
+            .into();
         updates.push(storefront_cart_pricing_update(
             line_item.id,
             line_item.quantity,
@@ -502,7 +503,7 @@ pub(crate) fn storefront_pricing_port_context(
 pub(crate) fn storefront_cart_pricing_update(
     line_item_id: Uuid,
     quantity: i32,
-    resolved_price: &rustok_pricing::ResolvedPrice,
+    resolved_price: &rustok_pricing_ports::ResolvedPrice,
 ) -> rustok_cart::services::cart::CartLineItemPricingUpdate {
     let (base_unit_price, pricing_adjustment) =
         storefront_cart_pricing_snapshot(quantity, resolved_price);
@@ -517,7 +518,7 @@ pub(crate) fn storefront_cart_pricing_update(
 
 pub(crate) fn storefront_cart_pricing_snapshot(
     quantity: i32,
-    resolved_price: &rustok_pricing::ResolvedPrice,
+    resolved_price: &rustok_pricing_ports::ResolvedPrice,
 ) -> (
     Decimal,
     Option<rustok_cart::services::cart::CartPricingAdjustmentUpdate>,

@@ -94,7 +94,7 @@ pub(crate) async fn preview_variant_discount_native_with_context(
     payload: PricingDiscountDraft,
 ) -> Result<PricingAdjustmentPreview, ServerFnError> {
     use rustok_api::Permission;
-    use rustok_pricing::{PreviewVariantDiscountRequest, in_process_pricing_read_port};
+    use rustok_pricing_ports::PreviewVariantDiscountRequest;
 
     ensure_permission(
         &auth.permissions,
@@ -114,13 +114,13 @@ pub(crate) async fn preview_variant_discount_native_with_context(
     if channel_id.is_some() || channel_slug.is_some() {
         context.channel = channel_slug.clone();
     }
-    in_process_pricing_read_port(app_ctx.db_clone(), transactional_event_bus_from_runtime(app_ctx)?, product_read_bindings(app_ctx)?, app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>(), app_ctx.shared_get::<rustok_pricing::PricingRegionReadPort>())
+    selected_pricing_read_port(app_ctx)?
         .preview_variant_discount(context, PreviewVariantDiscountRequest {
             variant_id, price_list_id, currency_code, discount_percent, channel_id, channel_slug,
         }).await.map(map_adjustment_preview).map_err(|error| {
             tracing::warn!(boundary = "pricing_admin_native_preview", kind = ?error.kind, retryable = error.retryable,
                 code_length = error.code.len(), "pricing preview was refused");
-            ServerFnError::new(error.message)
+            ServerFnError::new(rustok_pricing_ports::map_pricing_port_error(&error).to_string())
         })
 }
 
@@ -235,7 +235,7 @@ pub(crate) async fn list_active_price_lists_native_with_context(
     channel_slug: Option<String>,
 ) -> Result<Vec<PricingPriceListOption>, ServerFnError> {
     use rustok_api::Permission;
-    use rustok_pricing::{ActivePriceListProjectionRequest, in_process_pricing_read_port};
+    use rustok_pricing_ports::ActivePriceListProjectionRequest;
 
     ensure_permission(
         &auth.permissions,
@@ -268,26 +268,11 @@ pub(crate) async fn list_active_price_lists_native_with_context(
     } else {
         request_context.channel_slug.clone()
     };
-    let mut port_context = rustok_api::PortContext::new(
-        tenant.id.to_string(),
-        rustok_api::PortActor::user(auth.user_id.to_string()),
-        requested_locale,
-        request_context.correlation_id.clone(),
-    )
-    .with_deadline(std::time::Duration::from_secs(2));
-    port_context.claims = auth.scopes.clone();
-    port_context
-        .claims
-        .extend(auth.permissions.iter().map(ToString::to_string));
+    let mut port_context =
+        pricing_admin_read_context(tenant, auth, request_context, &requested_locale)?;
     // Explicit ID-only/slug-only requests must not borrow the host's other selector half.
     port_context.channel = selected_channel_slug.clone();
-    let port = in_process_pricing_read_port(
-        app_ctx.db_clone(),
-        transactional_event_bus_from_runtime(app_ctx)?,
-        product_read_bindings(app_ctx)?,
-        app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>(),
-        app_ctx.shared_get::<rustok_pricing::PricingRegionReadPort>(),
-    );
+    let port = selected_pricing_read_port(app_ctx)?;
     let items = port
         .list_active_price_list_projections(
             port_context,
@@ -299,7 +284,7 @@ pub(crate) async fn list_active_price_lists_native_with_context(
         )
         .await
         .map_err(|error| {
-            ServerFnError::new(rustok_pricing::map_pricing_port_error(&error).to_string())
+            ServerFnError::new(rustok_pricing_ports::map_pricing_port_error(&error).to_string())
         })?;
     Ok(items
         .into_iter()

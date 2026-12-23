@@ -192,7 +192,7 @@ for (const [value, label] of [
 
 requireText(
   typedSource,
-  "pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>",
+  "pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>",
   "selected Pricing port argument",
 );
 forbidText(

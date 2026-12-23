@@ -344,7 +344,7 @@ mod cart_storefront_owner_boundary {
 mod pricing_read_owner_boundary {
     use std::sync::Arc;
 
-    use ::rustok_pricing::{
+    use ::rustok_pricing_ports::{
         ActivePriceListProjectionRequest, ActivePriceListProjectionSnapshot,
         AdminProductPricingProjectionRequest, PreviewVariantDiscountRequest,
         PriceListProjectionRequest, PriceListProjectionSnapshot, PricingReadPort,
@@ -489,8 +489,8 @@ mod pricing_read_owner_boundary {
         async fn resolve_product_prices(
             &self,
             context: PortContext,
-            request: ::rustok_pricing::ResolveProductPricesRequest,
-        ) -> Result<::rustok_pricing::ResolvedProductPricesSnapshot, PortError> {
+            request: ::rustok_pricing_ports::ResolveProductPricesRequest,
+        ) -> Result<::rustok_pricing_ports::ResolvedProductPricesSnapshot, PortError> {
             let error_context = context.clone();
             let result = self.inner.resolve_product_prices(context, request).await;
             retain_pricing_owner_context(&error_context, "resolve_product_prices", result)
@@ -499,8 +499,8 @@ mod pricing_read_owner_boundary {
         async fn list_storefront_product_pricing(
             &self,
             context: PortContext,
-            request: ::rustok_pricing::StorefrontProductPricingListRequest,
-        ) -> Result<::rustok_pricing::StorefrontPricingProductList, PortError> {
+            request: ::rustok_pricing_ports::StorefrontProductPricingListRequest,
+        ) -> Result<::rustok_pricing_ports::StorefrontPricingProductList, PortError> {
             let error_context = context.clone();
             let result = self
                 .inner
@@ -543,7 +543,7 @@ mod pricing_read_owner_boundary {
             &self,
             context: PortContext,
             request: AdminProductPricingProjectionRequest,
-        ) -> Result<::rustok_pricing::AdminPricingProductDetail, PortError> {
+        ) -> Result<::rustok_pricing_ports::AdminPricingProductDetail, PortError> {
             let error_context = context.clone();
             let result = self
                 .inner
@@ -560,7 +560,8 @@ mod pricing_read_owner_boundary {
             &self,
             context: PortContext,
             request: StorefrontProductPricingProjectionRequest,
-        ) -> Result<Option<::rustok_pricing::StorefrontPricingProductDetail>, PortError> {
+        ) -> Result<Option<::rustok_pricing_ports::StorefrontPricingProductDetail>, PortError>
+        {
             let error_context = context.clone();
             let result = self
                 .inner
@@ -577,7 +578,7 @@ mod pricing_read_owner_boundary {
             &self,
             context: PortContext,
             request: PreviewVariantDiscountRequest,
-        ) -> Result<::rustok_pricing::PriceAdjustmentPreview, PortError> {
+        ) -> Result<::rustok_pricing_ports::PriceAdjustmentPreview, PortError> {
             let error_context = context.clone();
             let result = self.inner.preview_variant_discount(context, request).await;
             retain_pricing_owner_context(&error_context, "preview_variant_discount", result)
@@ -607,7 +608,7 @@ mod rustok_pricing_shim {
         unused_imports,
         reason = "contracted export required by verify-commerce-graphql-cart-pricing-context"
     )]
-    pub use ::rustok_pricing::{ResolveProductPriceRequest, ResolvedPrice};
+    pub use ::rustok_pricing_ports::{ResolveProductPriceRequest, ResolvedPrice};
 }
 
 mod async_graphql_shim {

@@ -28,6 +28,7 @@ Product relations, merchandising associations (cross-sells, up-sells, related, a
 - Dedicated Leptos FFA admin package `rustok-product-relations-admin` provides native server functions and a parallel GraphQL contract.
 - The SQLite fixture provisions the Product lock table required by normal CRUD paths.
 - Product Relation lifecycle outbox events are not implemented.
+- Recommendation Pricing quote declarations and DTOs now come directly from `rustok-pricing-ports`; Product Relations has no normal/build foreign owner-runtime imports. Comparison scope uses the platform canonical money utility and the selected Pricing owner decides the prices.
 
 ## FFA/FBA status
 

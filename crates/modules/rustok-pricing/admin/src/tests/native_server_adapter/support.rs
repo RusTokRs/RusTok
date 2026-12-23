@@ -31,14 +31,23 @@ pub fn test_app_context(db: sea_orm::DatabaseConnection) -> HostRuntimeContext {
         db.clone(),
         mock_transactional_event_bus(),
     );
-    HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_pricing::PricingProductReadBindings::from(
-            product,
-        )))
-        .with_shared_value(mock_transactional_event_bus())
-        .with_shared_value(rustok_pricing::PricingChannelRuntime::from(
-            rustok_channel::ports::in_process_channel_reference_runtime(db),
-        ))
+    let product = rustok_pricing::PricingProductReadBindings::from(product);
+    let events = mock_transactional_event_bus();
+    let channel = rustok_pricing::PricingChannelRuntime::from(
+        rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+    );
+    let pricing = rustok_pricing::in_process_pricing_read_port(
+        db.clone(),
+        events.clone(),
+        product.clone(),
+        Some(channel.clone()),
+        None,
+    );
+    HostRuntimeContext::new(db)
+        .with_shared_value(Some(product))
+        .with_shared_value(events)
+        .with_shared_value(channel)
+        .with_shared_value(Some(pricing))
 }
 
 pub fn test_catalog(db: sea_orm::DatabaseConnection) -> CatalogService {

@@ -253,8 +253,8 @@ test("mounted explicit Pricing absence cannot revive a bare legacy provider", ()
 test("mounted Pricing read and write cannot replace authoritative absence", () => {
   for (const owner of ["PricingReadPort", "PricingWritePort"]) {
     const source = baseline.graphqlRuntime.replace(
-      `host.shared_get::<Option<Arc<dyn rustok_pricing::${owner}>>>()\n        .unwrap_or_else(||`,
-      `host.shared_get::<Option<Arc<dyn rustok_pricing::${owner}>>>()\n        .flatten().or_else(||`,
+      `host.shared_get::<Option<Arc<dyn rustok_pricing_ports::${owner}>>>()\n        .unwrap_or_else(||`,
+      `host.shared_get::<Option<Arc<dyn rustok_pricing_ports::${owner}>>>()\n        .flatten().or_else(||`,
     );
     assert.notEqual(source, baseline.graphqlRuntime);
     assert.ok(verifyPricingProductIdentityContext({...baseline, graphqlRuntime: source}).some(f => f.includes("explicit None cannot revive")));
@@ -274,4 +274,13 @@ test("mounted Product list and detail cannot revive an explicitly absent provide
     assert.notEqual(source, baseline.graphqlRuntime);
     assert.ok(verifyPricingProductIdentityContext({...baseline, graphqlRuntime: source}).some(f => f.includes("explicit None cannot revive Product")));
   }
+});
+
+test("Pricing Admin may not restore a local Pricing read factory", () => {
+  const sources = {...baseline, nativeAdmin: baseline.nativeAdmin + "\nfn wrong_owner() { in_process_pricing_read_port(db, bus, product, channel, region); }"};
+  assert.ok(verifyPricingProductIdentityContext(sources).some(f => f.includes("nativeAdmin: no implicit Pricing owner")));
+});
+test("Pricing Admin must reject different Product quote identities", () => {
+  const sources = changed("nativeAdmin", "item.product_id != product_id", "item.product_id.is_nil()");
+  assert.ok(verifyPricingProductIdentityContext(sources).some(f => f.includes("Pricing Admin quote identity")));
 });

@@ -2,7 +2,7 @@ use rustok_api::{PortContext, PortError};
 use rustok_inventory::{
     PublicChannelInventoryVariantProjectionInput, check_variant_availability_for_public_channel,
 };
-use rustok_pricing::ResolveProductPriceRequest;
+use rustok_pricing_ports::ResolveProductPriceRequest;
 use rustok_product::{ProductFulfillmentRequirement, StorefrontVariantProductProjectionRequest};
 use rustok_web::{HttpError, HttpResult, port_error_to_http_error};
 use sea_orm::DatabaseConnection;
@@ -359,7 +359,7 @@ pub(crate) async fn resolve_store_line_item_input(
         locale,
         pricing_context,
     );
-    let resolved_price: rustok_pricing::ResolvedPrice = pricing_read_port
+    let resolved_price: rustok_pricing_ports::ResolvedPrice = pricing_read_port
         .resolve_product_price(
             pricing_port_context.clone(),
             ResolveProductPriceRequest {

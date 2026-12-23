@@ -322,6 +322,12 @@ the graph and compare the actual selected feature profiles before each cutover.
   detached Product factories, DTO/error/query-builder reexports, followed
   by Product lifecycle/FK residuals instead of introducing another owner
   runtime carrier.
+- Follow-up: [portable Pricing read/write declarations and selected native readers](../../rustok-pricing/docs/implementation-plan.md#portable-pricing-readwrite-declarations-and-selected-native-readers-2026-12-23)
+  now publish the quote/command traits and DTOs. Product Storefront, Cart Storefront,
+  Pricing Storefront and Product Relations no longer directly depend on Pricing
+  runtime. Pricing Admin consumes selected read capability. Product audit remains
+  open for hidden FK lifecycle and detached Product compatibility edges.
+
 
 ### Open work (rank by risk and actual consumption, not by import count)
 

@@ -733,8 +733,8 @@ pub struct GqlStorefrontPricingCatalogItem {
     pub currencies: Vec<String>,
 }
 
-impl From<rustok_pricing::StorefrontPricingProductList> for GqlStorefrontPricingCatalog {
-    fn from(page: rustok_pricing::StorefrontPricingProductList) -> Self {
+impl From<rustok_pricing_ports::StorefrontPricingProductList> for GqlStorefrontPricingCatalog {
+    fn from(page: rustok_pricing_ports::StorefrontPricingProductList) -> Self {
         Self {
             total: page.total,
             page: page.page,
@@ -771,8 +771,8 @@ pub struct GqlPricingResolutionContext {
     pub quantity: i32,
 }
 
-impl From<rustok_pricing::PriceResolutionContext> for GqlPricingResolutionContext {
-    fn from(context: rustok_pricing::PriceResolutionContext) -> Self {
+impl From<rustok_pricing_ports::PriceResolutionContext> for GqlPricingResolutionContext {
+    fn from(context: rustok_pricing_ports::PriceResolutionContext) -> Self {
         Self {
             currency_code: context.currency_code,
             region_id: context.region_id,
@@ -792,15 +792,15 @@ pub struct GqlPricingPriceSource {
     pub adjustment_percent: Option<String>,
 }
 
-impl From<rustok_pricing::PriceResolutionSource> for GqlPricingPriceSource {
-    fn from(source: rustok_pricing::PriceResolutionSource) -> Self {
+impl From<rustok_pricing_ports::PriceResolutionSource> for GqlPricingPriceSource {
+    fn from(source: rustok_pricing_ports::PriceResolutionSource) -> Self {
         let price_id = source.price_id();
         let kind = source.kind().to_string();
         let (rule_kind, adjustment_percent) = match source {
-            rustok_pricing::PriceResolutionSource::PriceListRule { rule, .. } => (
+            rustok_pricing_ports::PriceResolutionSource::PriceListRule { rule, .. } => (
                 Some(
                     match rule.kind {
-                        rustok_pricing::PriceListRuleKind::PercentageDiscount => {
+                        rustok_pricing_ports::PriceListRuleKind::PercentageDiscount => {
                             "percentage_discount"
                         }
                     }
@@ -808,8 +808,8 @@ impl From<rustok_pricing::PriceResolutionSource> for GqlPricingPriceSource {
                 ),
                 Some(rule.adjustment_percent.normalize().to_string()),
             ),
-            rustok_pricing::PriceResolutionSource::Base { .. }
-            | rustok_pricing::PriceResolutionSource::PriceListOverride { .. } => (None, None),
+            rustok_pricing_ports::PriceResolutionSource::Base { .. }
+            | rustok_pricing_ports::PriceResolutionSource::PriceListOverride { .. } => (None, None),
         };
         Self {
             price_id,
@@ -2179,7 +2179,7 @@ pub struct StorefrontCartPricingContextInput {
     pub quantity: i32,
 }
 
-impl From<StorefrontCartPricingContextInput> for rustok_pricing::PriceResolutionContext {
+impl From<StorefrontCartPricingContextInput> for rustok_pricing_ports::PriceResolutionContext {
     fn from(value: StorefrontCartPricingContextInput) -> Self {
         Self {
             currency_code: value.currency_code,
@@ -2812,8 +2812,8 @@ impl From<rustok_channel_ports::ActiveChannelOption> for GqlPricingChannelOption
     }
 }
 
-impl From<rustok_pricing::ActivePriceListOption> for GqlActivePriceListOption {
-    fn from(value: rustok_pricing::ActivePriceListOption) -> Self {
+impl From<rustok_pricing_ports::ActivePriceListOption> for GqlActivePriceListOption {
+    fn from(value: rustok_pricing_ports::ActivePriceListOption) -> Self {
         Self {
             id: value.id,
             name: value.name,
@@ -2828,8 +2828,8 @@ impl From<rustok_pricing::ActivePriceListOption> for GqlActivePriceListOption {
     }
 }
 
-impl From<rustok_pricing::ActivePriceListProjectionSnapshot> for GqlActivePriceListOption {
-    fn from(value: rustok_pricing::ActivePriceListProjectionSnapshot) -> Self {
+impl From<rustok_pricing_ports::ActivePriceListProjectionSnapshot> for GqlActivePriceListOption {
+    fn from(value: rustok_pricing_ports::ActivePriceListProjectionSnapshot) -> Self {
         Self {
             id: value.price_list_id,
             name: value.title,
@@ -2844,8 +2844,8 @@ impl From<rustok_pricing::ActivePriceListProjectionSnapshot> for GqlActivePriceL
     }
 }
 
-impl From<rustok_pricing::ResolvedPrice> for GqlPricingEffectivePrice {
-    fn from(value: rustok_pricing::ResolvedPrice) -> Self {
+impl From<rustok_pricing_ports::ResolvedPrice> for GqlPricingEffectivePrice {
+    fn from(value: rustok_pricing_ports::ResolvedPrice) -> Self {
         Self {
             source: value.source.into(),
             currency_code: value.currency_code,
@@ -2867,8 +2867,8 @@ impl From<rustok_pricing::ResolvedPrice> for GqlPricingEffectivePrice {
     }
 }
 
-impl From<rustok_pricing::AdminPricingPrice> for GqlPricingPrice {
-    fn from(value: rustok_pricing::AdminPricingPrice) -> Self {
+impl From<rustok_pricing_ports::AdminPricingPrice> for GqlPricingPrice {
+    fn from(value: rustok_pricing_ports::AdminPricingPrice) -> Self {
         Self {
             currency_code: value.currency_code,
             amount: value.amount.normalize().to_string(),
@@ -2888,8 +2888,8 @@ impl From<rustok_pricing::AdminPricingPrice> for GqlPricingPrice {
     }
 }
 
-impl From<rustok_pricing::StorefrontPricingPrice> for GqlPricingPrice {
-    fn from(value: rustok_pricing::StorefrontPricingPrice) -> Self {
+impl From<rustok_pricing_ports::StorefrontPricingPrice> for GqlPricingPrice {
+    fn from(value: rustok_pricing_ports::StorefrontPricingPrice) -> Self {
         Self {
             currency_code: value.currency_code,
             amount: value.amount.normalize().to_string(),
@@ -2909,8 +2909,8 @@ impl From<rustok_pricing::StorefrontPricingPrice> for GqlPricingPrice {
     }
 }
 
-impl From<rustok_pricing::AdminPricingVariant> for GqlPricingVariant {
-    fn from(value: rustok_pricing::AdminPricingVariant) -> Self {
+impl From<rustok_pricing_ports::AdminPricingVariant> for GqlPricingVariant {
+    fn from(value: rustok_pricing_ports::AdminPricingVariant) -> Self {
         Self {
             id: value.id,
             sku: value.sku,
@@ -2924,8 +2924,8 @@ impl From<rustok_pricing::AdminPricingVariant> for GqlPricingVariant {
     }
 }
 
-impl From<rustok_pricing::StorefrontPricingVariant> for GqlPricingVariant {
-    fn from(value: rustok_pricing::StorefrontPricingVariant) -> Self {
+impl From<rustok_pricing_ports::StorefrontPricingVariant> for GqlPricingVariant {
+    fn from(value: rustok_pricing_ports::StorefrontPricingVariant) -> Self {
         Self {
             id: value.id,
             sku: value.sku,
@@ -2939,8 +2939,8 @@ impl From<rustok_pricing::StorefrontPricingVariant> for GqlPricingVariant {
     }
 }
 
-impl From<rustok_pricing::AdminPricingProductTranslation> for GqlProductTranslation {
-    fn from(value: rustok_pricing::AdminPricingProductTranslation) -> Self {
+impl From<rustok_pricing_ports::AdminPricingProductTranslation> for GqlProductTranslation {
+    fn from(value: rustok_pricing_ports::AdminPricingProductTranslation) -> Self {
         Self {
             locale: value.locale,
             title: value.title,
@@ -2952,8 +2952,8 @@ impl From<rustok_pricing::AdminPricingProductTranslation> for GqlProductTranslat
     }
 }
 
-impl From<rustok_pricing::StorefrontPricingProductTranslation> for GqlProductTranslation {
-    fn from(value: rustok_pricing::StorefrontPricingProductTranslation) -> Self {
+impl From<rustok_pricing_ports::StorefrontPricingProductTranslation> for GqlProductTranslation {
+    fn from(value: rustok_pricing_ports::StorefrontPricingProductTranslation) -> Self {
         Self {
             locale: value.locale,
             title: value.title,
@@ -2965,8 +2965,8 @@ impl From<rustok_pricing::StorefrontPricingProductTranslation> for GqlProductTra
     }
 }
 
-impl From<rustok_pricing::AdminPricingProductDetail> for GqlPricingProductDetail {
-    fn from(value: rustok_pricing::AdminPricingProductDetail) -> Self {
+impl From<rustok_pricing_ports::AdminPricingProductDetail> for GqlPricingProductDetail {
+    fn from(value: rustok_pricing_ports::AdminPricingProductDetail) -> Self {
         Self {
             resolution_context: None,
             resolved_at: None,
@@ -2985,8 +2985,8 @@ impl From<rustok_pricing::AdminPricingProductDetail> for GqlPricingProductDetail
     }
 }
 
-impl From<rustok_pricing::StorefrontPricingProductDetail> for GqlPricingProductDetail {
-    fn from(value: rustok_pricing::StorefrontPricingProductDetail) -> Self {
+impl From<rustok_pricing_ports::StorefrontPricingProductDetail> for GqlPricingProductDetail {
+    fn from(value: rustok_pricing_ports::StorefrontPricingProductDetail) -> Self {
         Self {
             resolution_context: None,
             resolved_at: None,
@@ -3005,11 +3005,11 @@ impl From<rustok_pricing::StorefrontPricingProductDetail> for GqlPricingProductD
     }
 }
 
-impl From<rustok_pricing::PriceAdjustmentPreview> for GqlPricingAdjustmentPreview {
-    fn from(value: rustok_pricing::PriceAdjustmentPreview) -> Self {
+impl From<rustok_pricing_ports::PriceAdjustmentPreview> for GqlPricingAdjustmentPreview {
+    fn from(value: rustok_pricing_ports::PriceAdjustmentPreview) -> Self {
         Self {
             kind: match value.kind {
-                rustok_pricing::PriceAdjustmentKind::PercentageDiscount => {
+                rustok_pricing_ports::PriceAdjustmentKind::PercentageDiscount => {
                     "percentage_discount".to_string()
                 }
             },

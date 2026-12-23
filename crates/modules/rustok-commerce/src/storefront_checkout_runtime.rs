@@ -13,7 +13,7 @@ use rustok_payment::{
     PaymentCollectionResponse, PaymentCollectionRuntime, PaymentOrderReadPort,
     PaymentOrderReadRuntime, ReusablePaymentCollectionByCartRequest,
 };
-use rustok_pricing::PricingReadPort;
+use rustok_pricing_ports::PricingReadPort;
 use rustok_region::RegionReadPort;
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};

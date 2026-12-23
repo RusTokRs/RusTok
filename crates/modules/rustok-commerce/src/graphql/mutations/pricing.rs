@@ -6,7 +6,7 @@ use rustok_api::{
 use uuid::Uuid;
 
 use rustok_cart::{CartPromotionKindRequest, CartPromotionRequest, CartPromotionScopeRequest};
-use rustok_pricing::{
+use rustok_pricing_ports::{
     ApplyVariantDiscountRequest, PreviewVariantDiscountRequest, SetPriceListPercentageRuleRequest,
     SetPriceListScopeRequest, UpsertVariantPriceRequest,
 };
@@ -76,7 +76,7 @@ fn pricing_port_graphql_error(
     operation: &'static str,
     error: PortError,
 ) -> async_graphql::Error {
-    let public = rustok_pricing::map_pricing_port_error(&error);
+    let public = rustok_pricing_ports::map_pricing_port_error(&error);
     tracing::error!(
         owner = "rustok_pricing",
         boundary = "commerce_graphql_pricing_mutation",

@@ -40,7 +40,7 @@ for (const marker of [
   '.read_storefront_product_pricing_projection(', '.resolve_product_prices(',
   'StorefrontProductPricingListRequest {', 'StorefrontProductPricingProjectionRequest {',
   'ResolveProductPricesRequest {', 'public_channel_id: selected_channel_id',
-  'rustok_pricing::map_pricing_port_error(&error).to_string()',
+  'rustok_pricing_ports::map_pricing_port_error(&error).to_string()',
   'quotes.remove(&variant.id)', 'snapshot.context', 'snapshot.resolved_at.to_rfc3339()',
   'value.source.price_id()', 'value.source.kind()', 'value.source.rule()',
   'products: map_native_list(products)', 'Self::ServerFn(value.to_string())',

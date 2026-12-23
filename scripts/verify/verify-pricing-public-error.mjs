@@ -28,7 +28,8 @@ function body(source, name) {
   failures.push(`unterminated function ${name}`); return '';
 }
 const ports = read('crates/modules/rustok-pricing/src/ports/diagnostics.rs');
-const publicSource = read('crates/modules/rustok-pricing/src/error.rs');
+const publicSource = read('crates/modules/rustok-pricing/ports/src/error.rs');
+const servicePublicSource = read('crates/modules/rustok-pricing/src/error.rs');
 const portTests = read('crates/modules/rustok-pricing/src/tests/ports.rs');
 const native = read('crates/modules/rustok-product/storefront/src/transport/native_server_adapter.rs');
 const mutations = read('crates/modules/rustok-commerce/src/graphql/mutations/pricing.rs');
@@ -101,7 +102,7 @@ need(/\bcode:\s*&'static\s+str,/.test(policyType) && /\bmessage:\s*&'static\s+st
   'owner policy must constrain code/copy to static values');
 need(owner.includes('CommerceError::Core(error) => pricing_core_error_policy(error)'), 'owner must delegate Core');
 need(owner.includes('CommerceError::Rich(error) => pricing_rich_error_policy(&error.kind)'), 'owner must classify Rich only by kind');
-const servicePublic = body(publicSource, 'map_pricing_service_error');
+const servicePublic = body(servicePublicSource, 'map_pricing_service_error');
 need(servicePublic.includes('crate::ports::pricing_error_policy(error)'), 'direct service consumers must share the port policy');
 need(servicePublic.includes('crate::ports::log_pricing_service_failure('), 'bounded service diagnostic required');
 need(compact(body(publicSource, 'map_pricing_port_error')).includes('public_error(&error.kind,error.retryable)'), 'port payload is not public authority');
@@ -111,9 +112,9 @@ for (const code of ['REQUEST_INVALID', 'RESOURCE_NOT_FOUND', 'STATE_CONFLICT', '
 const nativeMapper = body(native, 'storefront_buyer_quote_native');
 const mutationMapper = body(mutations, 'pricing_port_graphql_error');
 need(nativeMapper.includes('.resolve_product_prices(') &&
-  compact(nativeMapper).includes('.map_err(|error|{ServerFnError::new(rustok_pricing::map_pricing_port_error(&error).to_string())})?'),
+  compact(nativeMapper).includes('.map_err(|error|{ServerFnError::new(rustok_pricing_ports::map_pricing_port_error(&error).to_string())})?'),
   'native quote must map the selected Pricing port error through the owner');
-need(mutationMapper.includes('rustok_pricing::map_pricing_port_error(&error)'), 'GraphQL mutations must use Pricing owner');
+need(mutationMapper.includes('rustok_pricing_ports::map_pricing_port_error(&error)'), 'GraphQL mutations must use Pricing owner');
 for (const [label, source] of [['native', nativeMapper], ['mutation', mutationMapper], ['public presentation', publicSource.split('#[cfg(test)]')[0]], ['service diagnostic', body(ports, 'log_pricing_service_failure')]]) {
   for (const forbidden of ['error = ?error', 'error.to_string()', 'error.message.clone()', 'error.user_message', 'error.status_code', 'error.error_code', 'error.trace_id', 'error.source', 'error.fields']) need(!source.includes(forbidden), `${label}: payload/metadata escape via ${forbidden}`);
 }
@@ -143,7 +144,7 @@ for (const [file, ownerImpl, operations] of [
     need(!code.includes('tracing::debug!('), `${operation}: operation-local payload debug log`);
   }
 }
-for (const name of ['legacy_domain_outcomes_keep_owner_classification_and_codes', 'nested_core_errors_preserve_all_eleven_classifications', 'rich_kind_is_authority_not_status_or_untrusted_metadata', 'arbitrary_port_payload_is_private_and_owner_retryability_is_not_lost']) need(publicSource.includes(`fn ${name}(`), `unrun scenario missing: ${name}`);
+for (const name of ['legacy_domain_outcomes_keep_owner_classification_and_codes', 'nested_core_errors_preserve_all_eleven_classifications', 'rich_kind_is_authority_not_status_or_untrusted_metadata', 'arbitrary_port_payload_is_private_and_owner_retryability_is_not_lost']) need(servicePublicSource.includes(`fn ${name}(`), `unrun scenario missing: ${name}`);
 for (const scenario of ['canonical_port_uses_nested_owner_policy_without_payload_or_retry_loss', 'canonical_port_does_not_forward_validation_payloads']) {
   need(portTests.includes(`fn ${scenario}(`), `canonical-port scenario missing: ${scenario}`);
 }

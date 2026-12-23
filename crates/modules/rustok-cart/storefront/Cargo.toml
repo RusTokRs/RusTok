@@ -25,7 +25,7 @@ ssr = [
   "dep:leptos_axum",
   "dep:rustok-cart",
   "dep:rustok-core",
-  "dep:rustok-pricing",
+  "dep:rustok-pricing-ports",
   "dep:rustok-product-ports",
   "dep:rustok-inventory-ports",
   "dep:rustok-commerce",
@@ -48,7 +48,7 @@ rustok-ui-i18n.workspace = true
 rustok-ui-transport.workspace = true
 rustok-cart = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
-rustok-pricing = { workspace = true, optional = true }
+rustok-pricing-ports = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
 rustok-inventory-ports = { workspace = true, optional = true }
 rustok-commerce = { workspace = true, optional = true, features = ["server"] }

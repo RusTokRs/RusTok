@@ -128,7 +128,7 @@ or unscoped fallback. Commerce GraphQL exposes the projection as
 administration query. Native SSR and GraphQL resolve an optional public image
 through the existing Product and Media presentation contract.
 
-The grouped recommendations query accepts optional `currencyCode`. When Pricing
+The grouped recommendations query accepts optional `currencyCode`. Pricing quotes use the selected public `rustok-pricing-ports::PricingReadPort` with no Pricing owner runtime dependency. When Pricing
 is enabled for the effective tenant and current channel, an explicit currency
 can add a `priceFrom` observation at quantity one. A minimum is shown only if
 every sellable variant admitted by Product has an effective price in the

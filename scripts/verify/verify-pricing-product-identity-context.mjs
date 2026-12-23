@@ -28,7 +28,7 @@ export const sourcePaths = {
   ports: "crates/modules/rustok-pricing/src/ports",
   read: "crates/modules/rustok-pricing/src/integrations/read_context.rs",
   write: "crates/modules/rustok-pricing/src/integrations/write_context.rs",
-  publicError: "crates/modules/rustok-pricing/src/error.rs",
+  publicError: "crates/modules/rustok-pricing/ports/src/error.rs",
   http: "crates/modules/rustok-commerce/src/controllers/mod.rs",
   restCart: "crates/modules/rustok-commerce/src/controllers/store/carts.rs",
   restReprice: "crates/modules/rustok-commerce/src/controllers/store/mod.rs",
@@ -259,17 +259,24 @@ export function verifyPricingProductIdentityContext(sources) {
   const workflow = functionBody(sources.nativeCart, "selected_cart_workflow");
   for (const marker of [
     "Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>",
-    "Option<Arc<dyn rustok_pricing::PricingReadPort>>",
+    "Option<Arc<dyn rustok_pricing_ports::PricingReadPort>>",
     "Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>",
     ".flatten()", ".ok_or_else(unavailable)?",
   ]) require(workflow, marker, "native Cart selected owner capabilities");
   for (const name of ["nativeCart", "nativeDecrement", "nativeBuyer", "nativePricing", "nativeAdmin"]) {
     forbid(sources[name], "ProductCatalogReadRuntime::in_process(", name + ": no implicit Product owner");
   }
-  for (const name of ["nativeCart", "nativeDecrement", "nativeBuyer", "nativePricing"]) {
+  for (const name of ["nativeCart", "nativeDecrement", "nativeBuyer", "nativePricing", "nativeAdmin"]) {
     forbid(sources[name], "in_process_pricing_read_port(", name + ": no implicit Pricing owner");
   }
   require(sources.nativeAdmin, "Option<rustok_pricing::PricingProductReadBindings>", "Pricing Admin selected Product proofs");
+  const adminSelector = functionBody(sources.nativeAdmin, "selected_pricing_read_port");
+  require(adminSelector, "Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>", "Pricing Admin selected read port");
+  require(adminSelector, ".flatten()", "Pricing Admin authoritative optional read port");
+  const adminQuote = functionBody(sources.nativeAdmin, "validate_admin_quote_snapshot");
+  for (const marker of ["actual != expected", "snapshot.items.len() != expected.len()", "item.product_id != product_id", "!scope_matches"]) {
+    require(adminQuote, marker, "Pricing Admin quote identity and scope");
+  }
   const cartInput = functionBody(sources.resolver, "build_cart_quote_input");
   const cartScope = functionBody(sources.resolver, "cart_pricing_context");
   for (const [marker, label] of [
@@ -493,8 +500,8 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.nativeAdmin,
-      "PricingService::new_with_product_catalog_read_runtime(app_ctx.db_clone(), transactional_event_bus_from_runtime(&app_ctx)?, product_runtime.clone())",
-      "one native admin metadata/quote selection",
+      "let pricing_read_port = selected_pricing_read_port(&app_ctx)?;",
+      "one selected Pricing read capability for metadata and quote",
     ],
     [
       sources.nativeAdmin,
@@ -526,8 +533,8 @@ export function verifyPricingProductIdentityContext(sources) {
   }
   require(sources.graphqlRuntime, "return data.pricing_read_port.clone()", "mounted Pricing read is authoritative");
   require(sources.graphqlRuntime, "return data.pricing_write_port.clone()", "mounted Pricing write is authoritative");
-  require(sources.graphqlRuntime, "host.shared_get::<Option<Arc<dyn rustok_pricing::PricingReadPort>>>().unwrap_or_else(||", "explicit None cannot revive Pricing read");
-  require(sources.graphqlRuntime, "host.shared_get::<Option<Arc<dyn rustok_pricing::PricingWritePort>>>().unwrap_or_else(||", "explicit None cannot revive Pricing write");
+  require(sources.graphqlRuntime, "host.shared_get::<Option<Arc<dyn rustok_pricing_ports::PricingReadPort>>>().unwrap_or_else(||", "explicit None cannot revive Pricing read");
+  require(sources.graphqlRuntime, "host.shared_get::<Option<Arc<dyn rustok_pricing_ports::PricingWritePort>>>().unwrap_or_else(||", "explicit None cannot revive Pricing write");
   require(sources.pricingMutations, "selected_pricing_write_port(", "selected Pricing command binding");
   require(sources.host, "if has_read_override { return None; }", "custom read must not synthesize local write");
   require(sources.host, "if has_write_override { return None; }", "custom write must not synthesize local read");

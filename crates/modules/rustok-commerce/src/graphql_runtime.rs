@@ -609,21 +609,21 @@ pub(crate) fn selected_product_detail_port(
 }
 pub(crate) fn selected_pricing_read_from_host(
     host: &rustok_api::HostRuntimeContext,
-) -> Option<Arc<dyn rustok_pricing::PricingReadPort>> {
-    host.shared_get::<Option<Arc<dyn rustok_pricing::PricingReadPort>>>()
-        .unwrap_or_else(|| host.shared_get::<Arc<dyn rustok_pricing::PricingReadPort>>())
+) -> Option<Arc<dyn rustok_pricing_ports::PricingReadPort>> {
+    host.shared_get::<Option<Arc<dyn rustok_pricing_ports::PricingReadPort>>>()
+        .unwrap_or_else(|| host.shared_get::<Arc<dyn rustok_pricing_ports::PricingReadPort>>())
 }
 fn selected_pricing_write_from_host(
     host: &rustok_api::HostRuntimeContext,
-) -> Option<Arc<dyn rustok_pricing::PricingWritePort>> {
-    host.shared_get::<Option<Arc<dyn rustok_pricing::PricingWritePort>>>()
-        .unwrap_or_else(|| host.shared_get::<Arc<dyn rustok_pricing::PricingWritePort>>())
+) -> Option<Arc<dyn rustok_pricing_ports::PricingWritePort>> {
+    host.shared_get::<Option<Arc<dyn rustok_pricing_ports::PricingWritePort>>>()
+        .unwrap_or_else(|| host.shared_get::<Arc<dyn rustok_pricing_ports::PricingWritePort>>())
 }
 pub(crate) fn selected_pricing_write_port(
     ctx: &Context<'_>,
     db: DatabaseConnection,
     events: rustok_core::events::TransactionalEventBus,
-) -> Option<Arc<dyn rustok_pricing::PricingWritePort>> {
+) -> Option<Arc<dyn rustok_pricing_ports::PricingWritePort>> {
     if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         return data.pricing_write_port.clone();
     }
@@ -650,7 +650,7 @@ pub(crate) fn selected_pricing_read_port(
     ctx: &Context<'_>,
     db: DatabaseConnection,
     events: rustok_core::events::TransactionalEventBus,
-) -> Option<Arc<dyn rustok_pricing::PricingReadPort>> {
+) -> Option<Arc<dyn rustok_pricing_ports::PricingReadPort>> {
     if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         return data.pricing_read_port.clone();
     }
@@ -701,7 +701,7 @@ pub struct CommerceGraphqlRuntimeData {
     order_post_order_command_runtime: OrderPostOrderCommandRuntime,
     product_structural_reference_port:
         Option<Arc<rustok_product::NativeProductStructuralReferencePort>>,
-    pricing_write_port: Option<Arc<dyn rustok_pricing::PricingWritePort>>,
+    pricing_write_port: Option<Arc<dyn rustok_pricing_ports::PricingWritePort>>,
     product_storefront_catalog_list_runtime:
         Option<rustok_product_ports::ProductStorefrontCatalogListRuntime>,
     product_detail_read_port:
@@ -710,7 +710,7 @@ pub struct CommerceGraphqlRuntimeData {
     product_schema_write_port: Option<Arc<dyn rustok_product_ports::ProductCatalogSchemaWritePort>>,
     product_schema_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>>,
     product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
-    pricing_read_port: Option<Arc<dyn rustok_pricing::PricingReadPort>>,
+    pricing_read_port: Option<Arc<dyn rustok_pricing_ports::PricingReadPort>>,
     inventory_availability_port: Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>,
 }
 
@@ -1305,8 +1305,8 @@ mod product_port_selection_tests {
                 None::<Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>>,
             )
             .with_shared_value(None::<Arc<dyn rustok_product_ports::ProductStorefrontHttpReadPort>>)
-            .with_shared_value(None::<Arc<dyn rustok_pricing::PricingReadPort>>)
-            .with_shared_value(None::<Arc<dyn rustok_pricing::PricingWritePort>>)
+            .with_shared_value(None::<Arc<dyn rustok_pricing_ports::PricingReadPort>>)
+            .with_shared_value(None::<Arc<dyn rustok_pricing_ports::PricingWritePort>>)
             .with_shared_value(None::<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>);
         assert!(selected_product_detail_from_host(&absent).is_none());
         assert!(selected_product_http_from_host(&absent).is_none());

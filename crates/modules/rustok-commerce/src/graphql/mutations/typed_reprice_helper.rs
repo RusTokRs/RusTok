@@ -156,7 +156,7 @@ fn reprice_graphql_error(
 }
 
 pub(crate) async fn reprice_storefront_cart_line_items(
-    pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
+    pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     cart_storefront_port: &dyn CartStorefrontPort,
@@ -191,30 +191,31 @@ pub(crate) async fn reprice_storefront_cart_line_items(
         let pricing = pricing_read_port
             .as_deref()
             .ok_or_else(|| public_graphql_error(true))?;
-        let resolved_price: rustok_pricing::ResolvedPrice = crate::read_storefront_cart_line_quote(
-            pricing,
-            pricing_port_context.clone(),
-            &cart,
-            line_item.id,
-            line_item.quantity,
-        )
-        .await
-        .map_err(|error| {
-            reprice_graphql_error(
-                RepriceFailure::pricing(error),
-                &pricing_port_context,
-                cart.id,
-                Some(line_item.id),
-                Some(variant_id),
-                line_item.product_id,
-                Some(line_item.quantity),
-                updates.len(),
-                cart_line_item_count,
-                currency_code_length,
-                request_channel_slug_length,
+        let resolved_price: rustok_pricing_ports::ResolvedPrice =
+            crate::read_storefront_cart_line_quote(
+                pricing,
+                pricing_port_context.clone(),
+                &cart,
+                line_item.id,
+                line_item.quantity,
             )
-        })?
-        .into();
+            .await
+            .map_err(|error| {
+                reprice_graphql_error(
+                    RepriceFailure::pricing(error),
+                    &pricing_port_context,
+                    cart.id,
+                    Some(line_item.id),
+                    Some(variant_id),
+                    line_item.product_id,
+                    Some(line_item.quantity),
+                    updates.len(),
+                    cart_line_item_count,
+                    currency_code_length,
+                    request_channel_slug_length,
+                )
+            })?
+            .into();
         updates.push(super::cart_safe_helpers::storefront_cart_pricing_update(
             line_item.id,
             line_item.quantity,

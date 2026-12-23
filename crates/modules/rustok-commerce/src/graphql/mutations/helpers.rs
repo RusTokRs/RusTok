@@ -661,7 +661,7 @@ pub(crate) fn resolve_commerce_graphql_locale(
 }
 
 pub(crate) async fn reprice_storefront_cart_line_items(
-    pricing_read_port: Option<std::sync::Arc<dyn ::rustok_pricing::PricingReadPort>>,
+    pricing_read_port: Option<std::sync::Arc<dyn ::rustok_pricing_ports::PricingReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     cart_storefront_port: &dyn CartStorefrontPort,

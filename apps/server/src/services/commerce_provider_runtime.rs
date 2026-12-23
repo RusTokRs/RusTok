@@ -740,7 +740,7 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(feature = "mod-pricing")]
     let host = {
-        type Pricing = Arc<dyn rustok_pricing::PricingReadPort>;
+        type Pricing = Arc<dyn rustok_pricing_ports::PricingReadPort>;
         // The pure selected Product read binding is authoritative. The runtime
         // may exist for owner composition even when Product is not selected.
         let product = host
@@ -753,7 +753,7 @@ pub fn attach_commerce_provider_registries(
             .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
             .is_none_or(|registry| registry.contains("pricing"));
         let product = if pricing_enabled { product } else { None };
-        type PricingWrite = Arc<dyn rustok_pricing::PricingWritePort>;
+        type PricingWrite = Arc<dyn rustok_pricing_ports::PricingWritePort>;
         let read_override = host
             .shared_get::<Pricing>()
             .or_else(|| server.shared_get::<Pricing>());
@@ -1377,7 +1377,7 @@ mod product_catalog_read_port_tests {
     ))]
     #[tokio::test]
     async fn synthesized_pricing_binding_is_not_cached_across_region_selections() {
-        type Pricing = Arc<dyn rustok_pricing::PricingReadPort>;
+        type Pricing = Arc<dyn rustok_pricing_ports::PricingReadPort>;
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
         server.shared_insert(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
@@ -1518,7 +1518,7 @@ mod product_catalog_read_port_tests {
             // The bare legacy input remains present after deselection; the
             // authoritative optional output must still be None.
             let pricing = attached
-                .shared_get::<Option<Arc<dyn rustok_pricing::PricingReadPort>>>()
+                .shared_get::<Option<Arc<dyn rustok_pricing_ports::PricingReadPort>>>()
                 .flatten()
                 .unwrap();
             attached.with_shared_value(pricing)
@@ -1541,7 +1541,7 @@ mod product_catalog_read_port_tests {
             );
             assert!(
                 deselected
-                    .shared_get::<Option<Arc<dyn rustok_pricing::PricingReadPort>>>()
+                    .shared_get::<Option<Arc<dyn rustok_pricing_ports::PricingReadPort>>>()
                     .flatten()
                     .is_none()
             );

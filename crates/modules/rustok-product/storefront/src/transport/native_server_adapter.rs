@@ -241,7 +241,7 @@ pub(super) fn map_product_detail(value: rustok_product::dto::ProductResponse) ->
 }
 
 #[cfg(feature = "ssr")]
-fn map_effective_price(value: rustok_pricing::ResolvedPrice) -> ProductEffectivePrice {
+fn map_effective_price(value: rustok_pricing_ports::ResolvedPrice) -> ProductEffectivePrice {
     ProductEffectivePrice {
         source: crate::model::ProductPriceSource {
             price_id: value.source.price_id().to_string(),
@@ -399,7 +399,7 @@ async fn storefront_catalog_search_options_native(
 
 #[cfg(feature = "ssr")]
 fn map_resolution_context(
-    value: rustok_pricing::PriceResolutionContext,
+    value: rustok_pricing_ports::PriceResolutionContext,
 ) -> crate::model::PricingResolutionContext {
     crate::model::PricingResolutionContext {
         currency_code: value.currency_code,
@@ -644,10 +644,10 @@ pub(super) fn product_detail_read_port(
 #[cfg(feature = "ssr")]
 fn selected_pricing_read_port(
     scope: &ProductBuyerScope,
-) -> Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>> {
+) -> Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>> {
     scope
         .host
-        .shared_get::<Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>>()
+        .shared_get::<Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>>()
         .flatten()
 }
 
@@ -1193,7 +1193,7 @@ async fn storefront_buyer_quote_native(
         .map_err(|_| ServerFnError::new("Invalid buyer quote request"))?;
     #[cfg(feature = "ssr")]
     {
-        use rustok_pricing::{PriceResolutionContext, ResolveProductPricesRequest};
+        use rustok_pricing_ports::{PriceResolutionContext, ResolveProductPricesRequest};
         use std::collections::{BTreeMap, BTreeSet};
         let scope = product_buyer_scope("storefront_buyer_quote").await?;
         let locale = scope.locale(request.locale.as_deref());
@@ -1236,7 +1236,7 @@ async fn storefront_buyer_quote_native(
         )
         .await
         .map_err(|error| {
-            ServerFnError::new(rustok_pricing::map_pricing_port_error(&error).to_string())
+            ServerFnError::new(rustok_pricing_ports::map_pricing_port_error(&error).to_string())
         })?;
         // No money crosses the public boundary before Product confirms publication in the owner-resolved scope.
         let channel = snapshot.context.channel_slug.clone();

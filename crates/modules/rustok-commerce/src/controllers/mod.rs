@@ -27,7 +27,7 @@ pub struct CommerceHttpRuntime {
     cart_storefront_port: std::sync::Arc<dyn CartStorefrontPort>,
     cart_shipping_runtime: rustok_cart::CartShippingRuntime,
     customer_read_port: Option<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>,
-    pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
+    pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>,
     inventory_availability_port:
         Option<std::sync::Arc<dyn rustok_inventory_ports::InventoryReservationPort>>,
     region_read_port: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
@@ -419,7 +419,7 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
 
     fn pricing_read_port(
         &self,
-    ) -> rustok_web::HttpResult<std::sync::Arc<dyn rustok_pricing::PricingReadPort>> {
+    ) -> rustok_web::HttpResult<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>> {
         self.pricing_read_port.clone().ok_or_else(|| {
             rustok_web::port_error_to_http_error(rustok_api::PortError::unavailable(
                 "commerce.storefront_pricing_provider_missing",

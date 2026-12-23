@@ -80,7 +80,7 @@ for (const [value, label] of [
     "resolver contextual constructor export",
   ],
   [
-    "pub use ::rustok_pricing::{ResolveProductPriceRequest, ResolvedPrice};",
+    "pub use ::rustok_pricing_ports::{ResolveProductPriceRequest, ResolvedPrice};",
     "resolver pricing API re-export",
   ],
   [
@@ -208,7 +208,7 @@ for (const value of ['#[path = "helpers.rs"]\nmod legacy_helpers;']) {
 for (const [value, label] of [
   ["mod rustok_pricing_shim {", "legacy pricing shim"],
   [
-    "pub use rustok_pricing::ResolvedPrice;",
+    "pub use rustok_pricing_ports::ResolvedPrice;",
     "legacy repricing response type",
   ],
   [

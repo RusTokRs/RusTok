@@ -32,7 +32,7 @@ for (const value of [
 
 for (const [value, label] of [
   ['fn pricing_port_graphql_error(', 'shared pricing GraphQL mapper'],
-  ['rustok_pricing::map_pricing_port_error(&error)', 'Pricing-owned public policy'],
+  ['rustok_pricing_ports::map_pricing_port_error(&error)', 'Pricing-owned public policy'],
   ['correlation_id = %public.correlation_id', 'opaque public reference logging'],
   ['tenant_id_length = context.tenant_id.chars().count()', 'bounded tenant facts'],
   ['request_correlation_present = !context.correlation_id.is_empty()', 'bounded context facts'],
@@ -70,8 +70,13 @@ if (contextCopies.length !== 7) {
 }
 
 const mapperCalls = source.match(/pricing_port_graphql_error\(/g) ?? [];
-if (mapperCalls.length !== 8) {
-  failures.push(`expected mapper definition plus 7 calls, found ${mapperCalls.length}`);
+// All seven owner errors plus the five selected Pricing absence branches.
+if (mapperCalls.length !== 13) {
+  failures.push(`expected mapper definition plus 12 calls, found ${mapperCalls.length}`);
+}
+for (const operation of ["upsert_variant_price", "preview_variant_discount", "apply_variant_discount", "set_price_list_percentage_rule", "set_price_list_scope"]) {
+  const count = [...source.matchAll(new RegExp(`pricing_port_graphql_error\\(\\s*&error_context,\\s*"${operation}",`, "g"))].length;
+  if (count !== 2) failures.push(`${operation}: selected absence and owner failure must share mapper, found ${count}`);
 }
 
 if (failures.length > 0) {

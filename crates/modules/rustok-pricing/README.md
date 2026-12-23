@@ -1,5 +1,11 @@
 # rustok-pricing
 
+For consumers, the canonical `rustok-pricing-ports` package exposes the eight
+Pricing read and four write operations, request/observation DTOs and safe
+public error policy without owner runtime or ORM. Native factories and
+storage/money validation remain in this crate. The existing card-price RPC is
+unchanged; the other ports are transport-neutral, not a claim of a new RPC.
+
 ## Purpose
 
 `rustok-pricing` is the default pricing submodule of the `Ecommerce` family.

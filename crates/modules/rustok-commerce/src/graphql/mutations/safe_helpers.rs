@@ -439,7 +439,7 @@ pub(crate) async fn validate_selected_shipping_option(
 }
 
 pub(crate) async fn reprice_storefront_cart_line_items(
-    pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
+    pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     cart_storefront_port: &dyn CartStorefrontPort,

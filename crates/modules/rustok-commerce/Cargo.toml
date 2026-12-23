@@ -46,6 +46,7 @@ server = [
     "dep:rustok-tax",
     "dep:rustok-tax-ports",
     "dep:rustok-pricing",
+    "dep:rustok-pricing-ports",
     "dep:rustok-inventory",
     "dep:rustok-order",
     "dep:rustok-payment",
@@ -106,6 +107,7 @@ rustok-region = { workspace = true, optional = true }
 rustok-tax = { workspace = true, optional = true }
 rustok-tax-ports = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
+rustok-pricing-ports = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
 rustok-inventory-ports = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true, features = ["server"] }

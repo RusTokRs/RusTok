@@ -11,59 +11,7 @@ use crate::ports::diagnostics::{
     resolution_scope_error, validate_non_nil_uuid,
 };
 
-/// Transport-neutral owner boundary for pricing read projections.
-#[async_trait]
-pub trait PricingReadPort: Send + Sync {
-    async fn resolve_product_price(
-        &self,
-        context: PortContext,
-        request: ResolveProductPriceRequest,
-    ) -> Result<ResolvedProductPriceSnapshot, PortError>;
-
-    /// Quote a bounded SKU set in one shared context/snapshot. Missing prices are explicit
-    /// items; a missing identity or unsafe resolution rejects the batch, never substitutes.
-    async fn resolve_product_prices(
-        &self,
-        context: PortContext,
-        request: ResolveProductPricesRequest,
-    ) -> Result<ResolvedProductPricesSnapshot, PortError>;
-
-    async fn list_storefront_product_pricing(
-        &self,
-        context: PortContext,
-        request: StorefrontProductPricingListRequest,
-    ) -> Result<crate::StorefrontPricingProductList, PortError>;
-
-    async fn read_price_list_projection(
-        &self,
-        context: PortContext,
-        request: PriceListProjectionRequest,
-    ) -> Result<PriceListProjectionSnapshot, PortError>;
-
-    async fn list_active_price_list_projections(
-        &self,
-        context: PortContext,
-        request: ActivePriceListProjectionRequest,
-    ) -> Result<Vec<ActivePriceListProjectionSnapshot>, PortError>;
-
-    async fn read_admin_product_pricing_projection(
-        &self,
-        context: PortContext,
-        request: AdminProductPricingProjectionRequest,
-    ) -> Result<crate::AdminPricingProductDetail, PortError>;
-
-    async fn read_storefront_product_pricing_projection(
-        &self,
-        context: PortContext,
-        request: StorefrontProductPricingProjectionRequest,
-    ) -> Result<Option<crate::StorefrontPricingProductDetail>, PortError>;
-
-    async fn preview_variant_discount(
-        &self,
-        context: PortContext,
-        request: PreviewVariantDiscountRequest,
-    ) -> Result<crate::PriceAdjustmentPreview, PortError>;
-}
+pub use rustok_pricing_ports::PricingReadPort;
 
 #[async_trait]
 impl PricingReadPort for crate::PricingService {
@@ -466,10 +414,9 @@ pub(crate) async fn resolve_product_prices_in_context(
             "request unique, non-nil Product/SKU identities",
         ));
     }
-    let mut pricing = request
-        .pricing
-        .normalized()
-        .map_err(|error| pricing_error_to_port_error(context, operation, error))?;
+    let mut pricing =
+        crate::services::pricing::types::normalize_resolution_context(request.pricing)
+            .map_err(|error| pricing_error_to_port_error(context, operation, error))?;
     let identity_request = rustok_product_ports::ProductVariantIdentitiesRequest {
         product_id: request.product_id,
         variant_ids: request.variant_ids.clone(),

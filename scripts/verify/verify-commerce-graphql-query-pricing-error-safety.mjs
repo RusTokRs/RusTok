@@ -17,7 +17,8 @@ const paths = {
   safeSource: "crates/modules/rustok-commerce/src/graphql/safe_query/source.rs",
   pricingShim:
     "crates/modules/rustok-commerce/src/graphql/safe_query/source/rustok_pricing_shim.rs",
-  ownerPorts: "crates/modules/rustok-pricing/src/ports.rs",
+  ownerPorts: "crates/modules/rustok-pricing/ports/src/contracts.rs",
+  ownerReadFactory: "crates/modules/rustok-pricing/src/integrations/read_context.rs",
   evidence:
     "crates/modules/rustok-commerce/contracts/evidence/graphql-query-pricing-error-safety-source-review.json",
   document:
@@ -28,6 +29,7 @@ const query = read(paths.query);
 const safeSource = read(paths.safeSource);
 const pricingShim = read(paths.pricingShim);
 const ownerPorts = read(paths.ownerPorts);
+const ownerReadFactory = read(paths.ownerReadFactory);
 const evidence = JSON.parse(read(paths.evidence));
 const document = read(paths.document);
 
@@ -228,7 +230,7 @@ for (const marker of [
   );
 requireText(
   query,
-  "rustok_pricing_shim as rustok_pricing,",
+  "rustok_pricing_shim as rustok_pricing",
   "query module consumes canonical alias",
 );
 forbidText(safeSource, 'include!("../query.rs")', "no textual query inclusion");
@@ -239,10 +241,11 @@ requireText(
 );
 
 for (const marker of [
-  "use ::rustok_pricing::PricingReadPort as OwnerPricingReadPort;",
+  "use ::rustok_pricing_ports::PricingReadPort as OwnerPricingReadPort;",
   "pub(crate) trait PricingReadPort: Send + Sync",
   "inner: Arc<dyn OwnerPricingReadPort>",
-  "inner: ::rustok_pricing::in_process_pricing_read_port(db, event_bus, product_runtime)",
+  "crate::graphql_runtime::selected_pricing_read_port(ctx, db, event_bus)",
+  "PricingQueryReadPort { inner }",
   "Arc<dyn PricingReadPort>",
 ])
   requireText(
@@ -392,13 +395,16 @@ for (const marker of [
   "async fn list_active_price_list_projections(",
   "async fn read_admin_product_pricing_projection(",
   "async fn read_storefront_product_pricing_projection(",
-  "pub fn in_process_pricing_read_port(",
+  "async fn resolve_product_prices(",
 ])
   requireText(
     ownerPorts,
     marker,
     `${paths.ownerPorts}: preserved owner contract`,
   );
+
+requireText(ownerReadFactory, "pub fn in_process_pricing_read_port(", "native owner composition adapter");
+forbidText(pricingShim, "in_process_pricing_read_port(", "mounted query may not construct Pricing owner");
 
 for (const [key, expected] of Object.entries({
   query_resolver_source_changed: true,

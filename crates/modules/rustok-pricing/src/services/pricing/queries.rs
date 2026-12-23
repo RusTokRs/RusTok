@@ -262,7 +262,7 @@ impl PricingService {
                 CommerceError::Validation("tenant_id must not be a nil UUID".to_string()).into(),
             );
         }
-        let context = context.normalized()?;
+        let context = normalize_resolution_context(context)?;
         let txn = match self.db.get_database_backend() {
             DatabaseBackend::Postgres | DatabaseBackend::MySql => {
                 self.db
@@ -312,8 +312,7 @@ impl PricingService {
         const OPERATION: &str = "resolve_admitted_catalog_prices_in";
         caller.require_policy(PortCallPolicy::read())?;
         let tenant_id = parse_port_tenant_id(caller, OPERATION)?;
-        let context = context
-            .normalized()
+        let context = normalize_resolution_context(context)
             .map_err(|err| pricing_error_to_port_error(caller, OPERATION, err))?;
         if txn.get_database_backend() != DatabaseBackend::Postgres
             || context.channel_id.is_none()
