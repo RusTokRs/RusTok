@@ -454,12 +454,17 @@ reorderFieldDefinitions(entityType: String, ids: [UUID!]!): [FieldDefinition!]!
 
 ### Routing by entityType
 
-Requests are routed through `FieldDefRegistry` — modules register their repositories at startup:
+Requests are routed through `FieldDefRegistry`. Host composition selects
+owner adapters at startup; malformed donor identifiers and duplicate
+registrations are rejected rather than replacing the existing service.
+In serving composition only selected owners are registered. A missing
+composition authority grants no donor; detached fixtures remain explicit.
+This does not itself implement portable third-party attached-value commands.
 
 ```rust
 let mut registry = FieldDefRegistry::new();
-registry.register(Box::new(UserFieldRepo));
-registry.register(Box::new(ProductFieldRepo));
+registry.register(Arc::new(UserFieldRepo))?;
+registry.register(Arc::new(ProductFieldRepo))?;
 // ...
 
 // In resolver:

@@ -363,8 +363,27 @@ impl FieldDefRegistry {
         }
     }
 
-    pub fn register(&mut self, service: Arc<dyn FieldDefinitionService>) {
-        self.services.insert(service.entity_type(), service);
+    /// An attached definition has exactly one owner adapter. Registration
+    /// never replaces an existing owner or accepts an invalid donor key.
+    pub fn register(
+        &mut self,
+        service: Arc<dyn FieldDefinitionService>,
+    ) -> rustok_core::Result<()> {
+        let entity_type = service.entity_type();
+        if !crate::is_valid_flex_entity_type(entity_type) {
+            return Err(rustok_core::Error::Validation(
+                "Invalid Flex field-definition donor identifier".into(),
+            ));
+        }
+        match self.services.entry(entity_type) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(service);
+                Ok(())
+            }
+            std::collections::hash_map::Entry::Occupied(_) => Err(rustok_core::Error::Validation(
+                format!("Flex field-definition donor `{entity_type}` is already registered"),
+            )),
+        }
     }
 
     pub fn get(&self, entity_type: &str) -> Result<Arc<dyn FieldDefinitionService>, FlexError> {

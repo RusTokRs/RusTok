@@ -775,9 +775,11 @@ pub fn build_shared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-product")]
     if !settings.runtime.is_registry_only() && registry.contains("product") {
-        let product_catalog_read_runtime = runtime_ctx
-            .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-            .unwrap_or_else(|| {
+        let product_catalog_read_runtime = match runtime_ctx
+            .shared_get::<rustok_product::ProductCatalogReadRuntime>(
+        ) {
+            Some(runtime) => runtime,
+            None => {
                 let event_bus =
                     crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
                 #[cfg(feature = "mod-pricing")]
@@ -803,9 +805,10 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                     db.clone(),
                 ));
                 let field_definitions =
-                    crate::services::field_definition_registry_bootstrap::build_field_def_registry(
+                    crate::services::field_definition_registry_bootstrap::build_selected_field_def_registry(
                         &event_bus,
-                    );
+                        registry,
+                    )?;
                 let flex_schema: Option<Arc<dyn flex::FlexAttachedSchemaReadPort>> =
                     Some(Arc::new(flex::FlexAttachedFieldReadService::new(
                         db.clone(),
@@ -820,7 +823,8 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                     product_taxonomy,
                     flex_schema,
                 )
-            });
+            }
+        };
         runtime_ctx.shared_insert(product_catalog_read_runtime.clone());
         extensions.insert(product_catalog_read_runtime);
     }

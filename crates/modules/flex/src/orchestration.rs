@@ -188,6 +188,7 @@ mod tests {
     }
 
     struct MockService {
+        entity_type: &'static str,
         calls: Arc<AtomicUsize>,
         rows: Vec<FieldDefinitionView>,
     }
@@ -195,7 +196,7 @@ mod tests {
     #[async_trait]
     impl FieldDefinitionService for MockService {
         fn entity_type(&self) -> &'static str {
-            "user"
+            self.entity_type
         }
 
         async fn list_all(
@@ -281,16 +282,37 @@ mod tests {
             .expect("sqlite memory db")
     }
 
+    #[test]
+    fn duplicate_or_invalid_definition_donor_cannot_override_selected_owner() {
+        let provider = |entity_type| -> Arc<dyn FieldDefinitionService> {
+            Arc::new(MockService {
+                entity_type,
+                calls: Arc::new(AtomicUsize::new(0)),
+                rows: Vec::new(),
+            })
+        };
+        let mut registry = FieldDefRegistry::new();
+        let first = provider("external.item");
+        registry.register(first.clone()).unwrap();
+        assert!(registry.register(provider("external.item")).is_err());
+        assert!(registry.register(provider("external..item")).is_err());
+        assert!(Arc::ptr_eq(&registry.get("external.item").unwrap(), &first));
+        assert!(registry.get("external..item").is_err());
+    }
+
     #[tokio::test]
     async fn list_with_cache_hits_service_once_and_uses_cache_afterwards() {
         let db = test_db().await;
         let tenant_id = Uuid::new_v4();
         let mut registry = FieldDefRegistry::new();
         let calls = Arc::new(AtomicUsize::new(0));
-        registry.register(Arc::new(MockService {
-            calls: calls.clone(),
-            rows: vec![sample_view()],
-        }));
+        registry
+            .register(Arc::new(MockService {
+                entity_type: "user",
+                calls: calls.clone(),
+                rows: vec![sample_view()],
+            }))
+            .unwrap();
         let cache = InMemoryCache::default();
 
         let first = list_field_definitions_with_cache(&registry, &db, &cache, tenant_id, "user")
