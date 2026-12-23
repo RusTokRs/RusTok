@@ -42,6 +42,35 @@ pub trait ActiveChannelSelectionPort: Send + Sync {
     ) -> Result<ActiveChannelSelection, PortError>;
 }
 
+/// Exact active frontend identity in the caller's existing PostgreSQL snapshot.
+/// Callers correlate with their domain data under repeatable read; no module
+/// policy is requested or returned and the provider never finishes the transaction.
+#[cfg(feature = "embedded-read")]
+#[async_trait]
+pub trait ChannelActiveIdentityTransactionReadPort: Send + Sync {
+    async fn is_active_identity_in(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        context: PortContext,
+        selector: ChannelSelection,
+    ) -> Result<bool, PortError>;
+
+    /// Only a proved inactive channel or retained deletion yields None. An
+    /// absent or behind revision is unavailable and must be retried.
+    async fn current_active_channel_slug_in(
+        &self,
+        _transaction: &sea_orm::DatabaseTransaction,
+        _context: PortContext,
+        _channel_id: Uuid,
+        _minimum_revision: u64,
+    ) -> Result<Option<String>, PortError> {
+        Err(PortError::unavailable(
+            "channel.active_identity_revision_unavailable",
+            "Revision-aware Channel identity is not configured",
+        ))
+    }
+}
+
 /// Resolve a public identity and independently verify the provider response.
 /// Callers must bound the future by their own deadline. Missing/inactive
 /// identities retain the provider's typed NotFound; no replacement is allowed.

@@ -183,14 +183,6 @@ pub mod module_event_dispatcher {
         )?;
 
         if registry.contains("channel") {
-            use rustok_channel_ports::ChannelPublicModuleReadPort;
-            if let Some(selected) = runtime_ctx.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>()
-            {
-                extensions.insert(selected);
-            }
-            extensions.get_or_insert_with(|| {
-                rustok_channel::in_process_public_module_read_port(db.clone())
-            });
             extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_locale_prefix_read_port(db.clone())
             });

@@ -171,7 +171,11 @@ parts when the checked branch or predicate then reads the parts. The adapter rul
 also detects exact empty-token filters or standard trimming that a
 whitespace split already makes redundant. These are local
 candidates; iterator effects, tie ordering, conversion validation and actual
-costs must be preserved. A separate string rule reports several consecutive
+costs must be preserved. Sorting review also follows one exact private
+file-local String-producing key helper from direct sort statements. Repeated
+lookup review recognizes a mapped optional ID resolved with a captured
+collection's position search; preserve first matching index and missing keys
+when considering an index. A separate string rule reports several consecutive
 literal replacements with distinct outputs, without suggesting that their
 order or cascading behavior can be changed. The filter-normalization rule reports
 captured option text trimmed and lowercased anew for each row in a direct

@@ -1475,6 +1475,94 @@ and workflow inputs unchanged; 29 changed Blog/Pages Rust files
 replay with 12 identical findings and zero parse failures. Product
 not scanned, owner code untouched and full CI not manually dispatched.
 
+### File-local repeated sorting keys and optional position lookups — 2026-12-24
+
+Input PR #4928 `fbce6f8` (main `70adc6da`). Real witnesses:
+Marketplace Balance `reversal.rs:271,685` sorts through the
+same private file-local `entry_sort_key` that returns
+`(Uuid, Uuid, String, String)`, materializing account and direction
+labels. Existing direct sort-key checks missed both a bare helper
+function reference and the callback forwarding a borrowed field.
+Commerce `checkout_plan_builder.rs:672,689` and
+`checkout.rs:1279,1296` map adjustments/tax lines into result
+records whose optional line item ID triggers a linear position
+search of the captured cart line items. This can multiply outer and
+inner collection sizes. No owner or Product code change.
+
+Expand two existing native IDs. P-RUST-ALLOCATING-SORT-KEY follows
+only a unique attribute-free private file-root helper with a single
+immutable reference argument, explicit String or flat tuple
+(including the String-returning converted component), expression-only
+body and the already supported direct conversion shape. Direct
+sort_by_key/sort_unstable_by_key statements in root free functions
+or direct impl methods receive either the bare function reference
+or a unary callback forwarding the item or its borrowed named
+field. Exclude cached keys, computed arguments, helper shadowing by
+parameters/generics/preceding local patterns, unknown macro binding
+or local items and nested modules. First identify possible allocating
+helpers; files without them do not get a binding/body scan. No
+transitive call analysis. The clone-only balance.currency_code
+case remains owner review rather than assuming an arbitrary clone
+allocates; the real Channel predicate position sort handles at
+most five constructed predicates, so do not add a generic sort
+linear-lookup rule on that small bounded case.
+
+P-RUST-REPEATED-LINEAR-LOOKUP adds direct iter/into_iter mappings
+whose struct result leading field resolves an optional named
+outer field with and_then. The unshadowed callback key is compared
+with an inner item's named field in a captured local/one-field
+collection's direct iter().position predicate. Allow its
+expression-only block wrapper. Other predicates, row-local lists,
+computed or different keys, index lookups, preceding field effects
+and nonleading arbitrary searches remain out. Preserve absent or
+missing keys, first-match semantics for duplicates and outer
+order; measure actual collection sizes. Report advice, not rewrite.
+
+Pinned Rust 1.100.1 `clippy-driver` default plus explicit
+unnecessary_sort_by/redundant_clone/map_entry emitted no diagnostics
+for the typed old or control shapes. Release typed replay models the
+real Marketplace field ordering with u128 identity components
+(equivalent ordered identity test inputs) and the actual
+account/direction enum labels, 10,000 deliberately mixed rows;
+stable old, cached-key and borrowed tuple comparator produce exactly
+the same row order including ties. Two repeated allocation-counter
+runs, input setup outside the measurement (total requested allocation
+bytes, not RSS):
+
+| Sort | Allocations | Requested bytes | Two wall observations (ms) |
+| --- | ---: | ---: | ---: |
+| Owned helper key | 577,685 | 8,036,679 | 14.012 / 25.723 |
+| Cached owned keys | 20,001 | 1,218,333 | 3.801 / 5.941 |
+| Borrowed comparator | 1 | 480,000 | 1.210 / 3.066 |
+
+Commerce replay uses 5,001 line items (including a duplicate)
+and 5,000 optional references, including missing and absent IDs.
+Identical first-match positions and outer order. Linear
+12,826,677 equality comparisons vs 5,001 indexed construction
+attempts and 4,705 present-key lookups (operation counts, not an
+equivalent raw hash-comparison count). Linear requested allocation
+80,000 bytes vs indexed 350,352 bytes; measured 11.964/17.687 ms
+vs 0.527/0.454 ms. An index consumes more memory and may not help
+small carts; no extrapolation to actual production cardinalities.
+The typed test replay retains tie order and missing/duplicate key
+controls; no business logic is changed.
+
+Thirteen non-Product selections (previous ten plus Commerce,
+Marketplace Balance and Channel): 1,879 Rust files, 523→529
+findings, exactly four optional-position and two helper-sort
+advisories, all prior observations identical, zero AST parse
+failures. Five focused hygiene and one CLI test passed, strict
+Clippy/fmt/remediation/architecture passed, strict four-Rust-file
+delta exit 0, matching baseline one, no new findings or parse
+failures and byte-identical at 1/4 workers. Catalog unchanged
+832/218/12/602. Main refreshed to `19de1133`: no relevant Doctor
+source/dependency/toolchain/workflow/xtask changes; ten updated
+non-Product Channel/Search Rust files yield 12 byte-identical
+findings (two Product-named Search sources not replayed). No Product
+changes or manual full CI. These are six source-level review
+locations; the measured costs are controlled typed replays, not
+runtime-reproduced business defects.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -5273,7 +5361,7 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-LOSSY-JSON-NUMBER` | `L::check_rules` | No direct ID match; review fixtures |
 | `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Cargo diagnostic adapter: rustc E0631 with map_err/String notes | `cli::string_map_err_reports_only_compiler_confirmed_mismatches` |
 | `P-MIGRATION-PANIC` | `L::add`, `L::scan_crate_source_with_status` | No direct ID match; review fixtures |
-| `P-RUST-ALLOCATING-SORT-KEY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ALLOCATING-SORT-KEY` | `R::visit_expr_method_call`, `sort_keys::scan` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `examples::file_local_sort_key_helpers_and_optional_position_maps_keep_boundaries`; typed replay |
 | `P-RUST-BOOLEAN-PARAMETER-TRAP` | `R::check_boolean_arguments` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-CLONE-BEFORE-FILTER` | `R::visit_item_fn/visit_impl_item_fn`, `json_option_clone_before_shape_filter` | `examples::borrowed_json_decode_and_shape_filter_review_only_bounded_shapes`; typed replay; default Clippy owns iterator-only shape |

@@ -85,13 +85,7 @@ impl TestDatabase {
         create_migration_prerequisites(&migration).await?;
         let manager = SchemaManager::new(&migration);
         if include_product {
-            for step in rustok_channel::migrations::migrations()
-                .into_iter()
-                .take_while(|migration| {
-                    migration.name()
-                        != rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
-                })
-            {
+            for step in rustok_channel::migrations::migrations() {
                 step.up(&manager).await?;
             }
             for step in rustok_product::migrations::migrations() {
@@ -885,9 +879,7 @@ async fn run_product_search_catalog_evidence(
 ) -> TestResult<()> {
     let load_probe = fixture != SearchCatalogFixture::Regression;
     use rustok_api::{PortActor, PortContext, PortErrorKind};
-    use rustok_channel_ports::{
-        CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector, ReadChannelPublicModule,
-    };
+    use rustok_channel_ports::{CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection};
     use rustok_core::{
         ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleRuntimeExtensions,
         RusToKModule,
@@ -1628,7 +1620,7 @@ async fn run_product_search_catalog_evidence(
     assert_eq!(old_projection_exists, 2);
 
     let channel_owner = rustok_channel::ChannelService::new(database.writer.clone());
-    let module_read = rustok_channel::in_process_public_module_transaction_read_port();
+    let module_read = rustok_channel::in_process_active_identity_transaction_read_port();
     let context = |tenant: Uuid| {
         PortContext::new(
             tenant.to_string(),
@@ -1636,15 +1628,12 @@ async fn run_product_search_catalog_evidence(
             "en",
             "axis-evidence",
         )
-        .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+        .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
         .with_deadline(std::time::Duration::from_secs(2))
     };
-    let module = |id: Uuid, slug: &str| ReadChannelPublicModule {
-        channel: ChannelPublicModuleSelector::IdAndSlug {
-            id,
-            slug: slug.into(),
-        },
-        module_slug: "commerce".into(),
+    let module = |id: Uuid, slug: &str| ChannelSelection::IdAndSlug {
+        id,
+        slug: slug.into(),
     };
     let reindex = |id, channel: &str, locale: &str| {
         let mut scoped = context(TENANT_ID).with_channel(channel);
@@ -1802,14 +1791,7 @@ async fn run_product_search_catalog_evidence(
         1
     );
     channel_owner
-        .bind_module(
-            CHANNEL_A_ID,
-            rustok_channel::BindChannelModuleInput {
-                module_slug: "commerce".into(),
-                is_enabled: false,
-                settings: None,
-            },
-        )
+        .set_channel_active(TENANT_ID, CHANNEL_A_ID, false)
         .await?;
     let mut named_keys = BTreeSet::new();
     for (id, channel, expected_stock, expected_price, locale) in [
@@ -1878,16 +1860,42 @@ async fn run_product_search_catalog_evidence(
         .await?;
     assert!(
         module_read
-            .is_public_module_available_in(
+            .is_active_identity_in(
                 &latest_snapshot,
                 context(TENANT_ID),
                 module(CHANNEL_B_ID, "beta")
             )
             .await?
     );
+    assert_eq!(
+        module_read
+            .current_active_channel_slug_in(&latest_snapshot, context(TENANT_ID), CHANNEL_B_ID, 1)
+            .await?
+            .as_deref(),
+        Some("beta")
+    );
+    assert_eq!(
+        module_read
+            .current_active_channel_slug_in(&latest_snapshot, context(TENANT_ID), CHANNEL_A_ID, 1)
+            .await?,
+        None
+    );
+    assert_eq!(
+        module_read
+            .current_active_channel_slug_in(
+                &latest_snapshot,
+                context(TENANT_ID),
+                CHANNEL_B_ID,
+                i64::MAX as u64
+            )
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Unavailable
+    );
     for (tenant, id, slug) in [
-        (TENANT_ID, CHANNEL_A_ID, "alpha"), // Explicit module withdrawal.
-        (TENANT_ID, CHANNEL_B_ID, "alpha"), // Foreign slug for this ID.
+        (TENANT_ID, CHANNEL_A_ID, "alpha"),     // Inactive channel.
+        (TENANT_ID, CHANNEL_B_ID, "alpha"),     // Foreign slug for this ID.
         (Uuid::new_v4(), CHANNEL_B_ID, "beta"), // Foreign tenant.
     ] {
         assert!(
@@ -1907,11 +1915,7 @@ async fn run_product_search_catalog_evidence(
     ungranted.claims.clear();
     assert_eq!(
         module_read
-            .is_public_module_available_in(
-                &latest_snapshot,
-                ungranted,
-                module(CHANNEL_B_ID, "beta")
-            )
+            .is_active_identity_in(&latest_snapshot, ungranted, module(CHANNEL_B_ID, "beta"))
             .await
             .expect_err("Channel accepts only the granted service")
             .kind,
@@ -1921,11 +1925,7 @@ async fn run_product_search_catalog_evidence(
     unbounded.deadline_ms = None;
     assert_eq!(
         module_read
-            .is_public_module_available_in(
-                &latest_snapshot,
-                unbounded,
-                module(CHANNEL_B_ID, "beta")
-            )
+            .is_active_identity_in(&latest_snapshot, unbounded, module(CHANNEL_B_ID, "beta"))
             .await
             .expect_err("Channel requires a bounded deadline")
             .kind,
@@ -1950,7 +1950,7 @@ async fn run_product_search_catalog_evidence(
         .await?;
     assert!(
         !module_read
-            .is_public_module_available_in(
+            .is_active_identity_in(
                 &latest_snapshot,
                 context(TENANT_ID),
                 module(CHANNEL_B_ID, "beta")
@@ -3538,12 +3538,6 @@ async fn run_product_search_catalog_evidence(
     );
     assert_eq!(beta_en_count().await?, 17);
 
-    use rustok_channel::{BindChannelModuleInput, BindingExpectation};
-    let binding = |slug: &str, is_enabled: bool, settings| BindChannelModuleInput {
-        module_slug: slug.into(),
-        is_enabled,
-        settings,
-    };
     let revision = || async {
         let row = database
             .query
@@ -3576,27 +3570,8 @@ async fn run_product_search_catalog_evidence(
         ))
     };
     let start_revision = revision().await?;
-    let explicitly_enabled = owner
-        .bind_module(CHANNEL_B_ID, binding("commerce", true, None))
-        .await?;
     owner
-        .bind_module(
-            CHANNEL_B_ID,
-            binding(
-                "commerce",
-                true,
-                Some(serde_json::json!({"display": "test"})),
-            ),
-        )
-        .await?;
-    owner
-        .remove_module_binding(CHANNEL_B_ID, explicitly_enabled.id)
-        .await?;
-    let unrelated = owner
-        .bind_module(CHANNEL_B_ID, binding("blog", false, None))
-        .await?;
-    owner
-        .remove_module_binding(CHANNEL_B_ID, unrelated.id)
+        .set_channel_active(TENANT_ID, CHANNEL_B_ID, true)
         .await?;
     assert_eq!(revision().await?, start_revision);
     assert_eq!(refreshes().await?, (0, 0));
@@ -3605,7 +3580,7 @@ async fn run_product_search_catalog_evidence(
         .with_index_events(rustok_core::events::TransactionalEventBus::read_only());
     assert!(
         unavailable_writer
-            .bind_module(CHANNEL_B_ID, binding("commerce", false, None),)
+            .set_channel_active(TENANT_ID, CHANNEL_B_ID, false)
             .await
             .is_err()
     );
@@ -3613,33 +3588,15 @@ async fn run_product_search_catalog_evidence(
     assert_eq!(refreshes().await?, (0, 0));
     assert_eq!(beta_en_count().await?, 17);
 
-    // A checked create proves the failed publisher rolled the binding back too.
-    let denied = owner
-        .bind_module_checked(
-            CHANNEL_B_ID,
-            binding(" Commerce ", false, None),
-            Some(BindingExpectation::Missing),
-        )
+    owner
+        .set_channel_active(TENANT_ID, CHANNEL_B_ID, false)
         .await?;
-    assert_eq!(revision().await?, start_revision + 1);
-    // An exactly replayed write or stale expectation emits no further refresh.
-    assert_eq!(
-        owner
-            .bind_module(CHANNEL_B_ID, binding("commerce", false, None),)
-            .await?,
-        denied
-    );
-    assert!(
-        owner
-            .bind_module_checked(
-                CHANNEL_B_ID,
-                binding("commerce", true, None),
-                Some(BindingExpectation::Missing),
-            )
-            .await
-            .is_err()
-    );
-    assert_eq!(revision().await?, start_revision + 1);
+    let inactive_revision = revision().await?;
+    assert!(inactive_revision > start_revision);
+    owner
+        .set_channel_active(TENANT_ID, CHANNEL_B_ID, false)
+        .await?;
+    assert_eq!(revision().await?, inactive_revision);
     assert_eq!(refreshes().await?, (1, 0));
     assert!(relay.process_pending_once(Some(100)).await? > 0);
     assert_eq!(refreshes().await?, (1, 1));
@@ -3652,42 +3609,25 @@ async fn run_product_search_catalog_evidence(
 
     assert!(
         unavailable_writer
-            .remove_module_binding(CHANNEL_B_ID, denied.id)
+            .set_channel_active(TENANT_ID, CHANNEL_B_ID, true)
             .await
             .is_err()
     );
-    assert_eq!(revision().await?, start_revision + 1);
+    assert_eq!(revision().await?, inactive_revision);
     assert_eq!(refreshes().await?, (1, 1));
-    assert_eq!(beta_en_count().await?, 0);
-
     drop(relay);
-    owner.remove_module_binding(CHANNEL_B_ID, denied.id).await?;
-    assert_eq!(revision().await?, start_revision + 2);
+    owner
+        .set_channel_active(TENANT_ID, CHANNEL_B_ID, true)
+        .await?;
+    assert!(revision().await? > inactive_revision);
     let relay = rustok_outbox::OutboxRelay::new(database.source.clone(), target.clone());
     assert_eq!(refreshes().await?, (2, 1));
     assert!(relay.process_pending_once(Some(100)).await? > 0);
     assert_eq!(refreshes().await?, (2, 2));
     assert_eq!(beta_en_count().await?, 17);
     target
-        .publish_contract(refresh(u64::try_from(start_revision + 1)?)?)
+        .publish_contract(refresh(u64::try_from(inactive_revision)?)?)
         .await?;
-    assert_eq!(beta_en_count().await?, 17);
-
-    owner
-        .set_channel_active(TENANT_ID, CHANNEL_B_ID, false)
-        .await?;
-    assert!(relay.process_pending_once(Some(100)).await? > 0);
-    assert_eq!(beta_en_count().await?, 0);
-    target.publish_contract(refresh(1)?).await?;
-    assert_eq!(beta_en_count().await?, 0);
-    assert!(stored(CHANNEL_A_ID, "fr").await?.is_some());
-
-    drop(relay);
-    owner
-        .set_channel_active(TENANT_ID, CHANNEL_B_ID, true)
-        .await?;
-    let relay = rustok_outbox::OutboxRelay::new(database.source.clone(), target.clone());
-    assert!(relay.process_pending_once(Some(100)).await? > 0);
     assert_eq!(beta_en_count().await?, 17);
 
     // Public Channel commands keep slugs immutable. Model an operator repair
@@ -3731,7 +3671,7 @@ async fn run_product_search_catalog_evidence(
     // after observing a live Product, then commit its withdrawal. A delivery
     // racing that snapshot must wait for enrollment, not acknowledge an empty fanout.
     channel_owner
-        .bind_module(CHANNEL_A_ID, binding("commerce", true, None))
+        .set_channel_active(TENANT_ID, CHANNEL_A_ID, true)
         .await?;
     let set_published = |published| {
         database.writer.execute_raw(Statement::from_sql_and_values(
@@ -5029,7 +4969,7 @@ async fn run_product_search_catalog_evidence(
     receiver.stop().await?;
 
     channel_owner
-        .bind_module(CHANNEL_A_ID, binding("commerce", false, None))
+        .set_channel_active(TENANT_ID, CHANNEL_A_ID, false)
         .await?;
     assert!(stored(CHANNEL_A_ID, "en").await?.is_some());
     assert!(matches!(ranked(vec![], 1900, false, 0, "USD").await,
@@ -5152,14 +5092,14 @@ async fn seed_dense_search_load_fields(
 async fn measure_named_search_load(
     database: &TestDatabase,
     catalog: std::sync::Arc<rustok_product::CatalogService>,
-    channel: std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleTransactionReadPort>,
+    channel: std::sync::Arc<dyn rustok_channel_ports::ChannelActiveIdentityTransactionReadPort>,
     context: rustok_api::PortContext,
     query: rustok_search::SearchQuery,
     (color, red): (Uuid, Uuid),
     fixture: SearchCatalogFixture,
 ) -> TestResult<()> {
     use rustok_api::{PortContext, PortError};
-    use rustok_channel_ports::{ChannelPublicModuleTransactionReadPort, ReadChannelPublicModule};
+    use rustok_channel_ports::{ChannelActiveIdentityTransactionReadPort, ChannelSelection};
     use rustok_distribution::product_search::{
         NamedProductCommerceFilter, NamedProductPriceBounds, NamedProductPriceFilter,
         search_named_product_catalog,
@@ -5347,22 +5287,20 @@ async fn measure_named_search_load(
     }
 
     struct CountChannel {
-        owner: Arc<dyn ChannelPublicModuleTransactionReadPort>,
+        owner: Arc<dyn ChannelActiveIdentityTransactionReadPort>,
         reads: AtomicUsize,
     }
 
     #[async_trait::async_trait]
-    impl ChannelPublicModuleTransactionReadPort for CountChannel {
-        async fn is_public_module_available_in(
+    impl ChannelActiveIdentityTransactionReadPort for CountChannel {
+        async fn is_active_identity_in(
             &self,
             tx: &sea_orm::DatabaseTransaction,
             context: PortContext,
-            request: ReadChannelPublicModule,
+            request: ChannelSelection,
         ) -> Result<bool, PortError> {
             self.reads.fetch_add(1, Ordering::Relaxed);
-            self.owner
-                .is_public_module_available_in(tx, context, request)
-                .await
+            self.owner.is_active_identity_in(tx, context, request).await
         }
     }
 

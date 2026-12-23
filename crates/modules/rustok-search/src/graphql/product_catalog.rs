@@ -88,7 +88,7 @@ pub(super) async fn execute(
         .ok_or_else(unavailable)?;
     super::enforce_public_search_rate_limit(ctx).await?;
     let input = input.normalize()?;
-    rustok_api::graphql::require_module_enabled(ctx, "search").await?;
+    rustok_api::graphql::require_modules_enabled(ctx, &["search", "commerce", "product"]).await?;
     let page = provider
         .search(registry, request, input)
         .await

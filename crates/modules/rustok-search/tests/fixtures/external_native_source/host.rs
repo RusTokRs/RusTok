@@ -50,9 +50,7 @@ use rustok_api::{
     PortContext, PortError, RequestContext, SharedStaticModuleSettingsReader,
     StaticModuleSettingsReader, StaticModuleSettingsSnapshot,
 };
-use rustok_channel_ports::{
-    ChannelPublicModuleReadPort, ChannelPublicModuleSelector, ReadChannelPublicModule,
-};
+use rustok_channel_ports::{ActiveChannelSelection, ActiveChannelSelectionPort, ChannelSelection};
 use rustok_core::{MigrationSource, events::EventHandler};
 use rustok_events::EventEnvelope;
 use rustok_search::{
@@ -99,20 +97,57 @@ impl StaticModuleSettingsReader for Settings {
 struct ChannelAdmission([(Uuid, Uuid); 2]);
 
 #[async_trait]
-impl ChannelPublicModuleReadPort for ChannelAdmission {
-    async fn is_public_module_available(
+impl ActiveChannelSelectionPort for ChannelAdmission {
+    async fn resolve_active_selection(
         &self,
         context: PortContext,
-        request: ReadChannelPublicModule,
-    ) -> Result<bool, PortError> {
+        selector: ChannelSelection,
+    ) -> Result<ActiveChannelSelection, PortError> {
         let tenant_id: Uuid = context
             .tenant_id
             .parse()
             .map_err(|_| PortError::validation("fixture.tenant", "expected a tenant UUID"))?;
-        Ok(request.module_slug == SLUG
-            && self.0.iter().any(|(tenant, channel)| {
-                *tenant == tenant_id && request.channel == ChannelPublicModuleSelector::Id(*channel)
-            }))
+        let channel = self
+            .0
+            .iter()
+            .find_map(|(tenant, channel)| {
+                (*tenant == tenant_id
+                    && selector
+                        == (ChannelSelection::IdAndSlug {
+                            id: *channel,
+                            slug: "fixture-web".into(),
+                        }))
+                .then_some(*channel)
+            })
+            .ok_or_else(|| PortError::not_found("fixture.channel", "Channel not found"))?;
+        Ok(ActiveChannelSelection {
+            tenant_id,
+            id: channel,
+            slug: "fixture-web".into(),
+        })
+    }
+}
+
+struct Policy;
+#[async_trait]
+impl rustok_api::module_policy::ModuleEffectivePolicyReader for Policy {
+    async fn resolve(
+        &self,
+        _: Uuid,
+    ) -> Result<
+        rustok_api::ModuleEffectivePolicyView,
+        rustok_api::module_policy::ModuleEffectivePolicyReaderError,
+    > {
+        Ok(rustok_api::ModuleEffectivePolicyView {
+            policy_revision: "fixture".into(),
+            decisions: vec![rustok_api::ModuleEffectivePolicyDecisionView {
+                module_slug: SLUG.into(),
+                enabled: true,
+                selection_source: rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
+                denial_reasons: vec![],
+                policy_revision: "fixture".into(),
+            }],
+        })
     }
 }
 
@@ -267,7 +302,9 @@ async fn verify_lifecycle(db: &DatabaseConnection) -> TestResult<()> {
         .register(SearchModule);
     let mut extensions = registry.build_runtime_extensions()?;
     extensions.insert(SharedStaticModuleSettingsReader(Arc::new(Settings)));
-    extensions.insert::<Arc<dyn ChannelPublicModuleReadPort>>(Arc::new(ChannelAdmission([
+    extensions
+        .insert(rustok_api::module_policy::SharedModuleEffectivePolicyReader(Arc::new(Policy)));
+    extensions.insert::<Arc<dyn ActiveChannelSelectionPort>>(Arc::new(ChannelAdmission([
         (a, channel_a),
         (b, channel_b),
     ])));

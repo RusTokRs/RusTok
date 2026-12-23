@@ -8,6 +8,7 @@ mod json_size;
 mod linear_lookup;
 mod logic;
 mod object_reads;
+mod sort_keys;
 mod stream_limits;
 use crate::catalog::rule::*;
 pub(super) use crate::syntax::{
@@ -69,6 +70,17 @@ pub(super) fn scan_observed(
         ..RustPatternVisitor::default()
     };
     visitor.visit_file(file);
+    for line in sort_keys::scan(file) {
+        visitor.add(
+            line,
+            RUST_ALLOCATING_SORT_KEY,
+            "String Conversion in a File-Local Sort Key Helper",
+            Severity::Medium,
+            "A direct sort key uses a private file-local helper returning a String conversion or a flat tuple containing one. Ordinary sorting can invoke the helper and allocate its keys repeatedly.",
+            "Review comparing borrowed keys or caching the key when it preserves ordering, tie stability, comparison effects and memory requirements.",
+        );
+    }
+
     for line in blocking_helpers::direct_imported_calls(file, lines) {
         visitor.add(
             line,
@@ -1675,6 +1687,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 Severity::Medium,
                 "An iterator filter searches the same captured collection with any() for each outer item, comparing their keys. Standard slice or Vec iterators can require a scan per item.",
                 "Measure the input sizes. Review a reusable membership index where equality and key freshness permit; preserve outer order, duplicates, predicate effects and rejection semantics.",
+            );
+        }
+        if method == "map"
+            && let Some(line) = linear_lookup::mapping_optional_position(item)
+        {
+            self.add(
+                line,
+                RUST_REPEATED_LINEAR_LOOKUP,
+                "Repeated Linear Position for an Optional Mapped Key",
+                Severity::Medium,
+                "A mapping closure resolves an optional field by scanning the same captured collection for each present key. Repeated standard Vec/slice position searches can multiply the input sizes.",
+                "Review a reusable key-to-first-position index for large inputs. Preserve absent/missing keys, first-match ordering for duplicates and the outer output order.",
             );
         }
         if matches!(method.as_str(), "map" | "filter_map")

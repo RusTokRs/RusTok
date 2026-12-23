@@ -4616,6 +4616,166 @@ fn run(payload: &serde_json::Value, other: &serde_json::Value, row: QueryResult,
 }
 
 #[test]
+fn file_local_sort_key_helpers_and_optional_position_maps_keep_boundaries() {
+    let source = r#"
+fn entry_sort_key(entry: &Entry) -> (Id, String, String) {
+    (entry.id, entry.account_code.as_str().to_string(), entry.direction.as_str().to_string())
+}
+fn sort_entries(entries: &mut [Entry]) {
+    entries.sort_by_key(entry_sort_key); // sort helper
+}
+impl Owner {
+    fn links(&self, links: &mut [Link]) {
+        links.sort_by_key(|link| entry_sort_key(&link.entry)); // sort helper
+    }
+}
+fn cached(entries: &mut [Entry]) {
+    entries.sort_by_cached_key(entry_sort_key);
+}
+fn shadowed(entries: &mut [Entry], entry_sort_key: fn(&Entry) -> Id) {
+    entries.sort_by_key(entry_sort_key);
+}
+fn local_shadow(entries: &mut [Entry]) {
+    let entry_sort_key = other_key;
+    entries.sort_by_key(entry_sort_key);
+}
+fn closure_shadow(entries: &mut [Entry]) {
+    entries.sort_by_key(|entry_sort_key| entry_sort_key(&entry_sort_key.entry));
+}
+fn computed(entries: &mut [Entry]) {
+    entries.sort_by_key(|entry| entry_sort_key(&convert(entry)));
+}
+fn variant(entries: &mut [Entry]) {
+    entries.sort_by_key(later_item);
+    fn later_item(entry: &Entry) -> Id { entry.id }
+}
+mod nested {
+    fn variant(entries: &mut [Entry]) { entries.sort_by_key(entry_sort_key); }
+}
+fn cheap(entry: &Entry) -> Id { entry.id }
+fn no_allocation(entries: &mut [Entry]) {
+    entries.sort_by_key(cheap);
+}
+fn lookup(cart: &Cart) {
+    cart.adjustments.iter().map(|adjustment| Output {
+        line_item_index: adjustment.line_item_id.and_then(|line_item_id| {
+            cart.line_items.iter().position(|item| item.id == line_item_id) // optional position
+        }),
+        metadata: adjustment.metadata.clone(),
+    }).collect::<Vec<_>>();
+    cart.tax_lines.iter().map(|line| Output {
+        line_item_index: line.line_item_id.and_then(|id| cart.line_items.iter().position(|item| id == item.id)), // optional position
+    }).collect::<Vec<_>>();
+    cart.tax_lines.iter().map(|line| Output {
+        line_item_index: line.line_item_id.and_then(|id| line.items.iter().position(|item| item.id == id)),
+    }).collect::<Vec<_>>();
+    cart.tax_lines.iter().map(|line| Output {
+        line_item_index: other.line_item_id.and_then(|id| cart.line_items.iter().position(|item| item.id == id)),
+    }).collect::<Vec<_>>();
+    cart.tax_lines.iter().map(|line| Output {
+        metadata: mutate(&mut cart),
+        line_item_index: line.line_item_id.and_then(|id| cart.line_items.iter().position(|item| item.id == id)),
+    }).collect::<Vec<_>>();
+    cart.tax_lines.iter().map(|line| Output {
+        line_item_index: line.line_item_id.and_then(|id| index.get(&id).copied()),
+    }).collect::<Vec<_>>();
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/order.rs"), source);
+    for (rule, marker) in [
+        ("P-RUST-ALLOCATING-SORT-KEY", "// sort helper"),
+        ("P-RUST-REPEATED-LINEAR-LOOKUP", "// optional position"),
+    ] {
+        let expected: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter_map(|(index, line)| line.contains(marker).then_some(index + 1))
+            .collect();
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            })
+            .collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected, "{rule}");
+    }
+}
+
+#[test]
+fn sort_key_and_position_replay_preserves_tie_order_and_missing_keys() {
+    // The labels are the real Marketplace enum as_str() labels, and
+    // numeric IDs replicate the ordered identity components.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct Entry {
+        order_line_item_id: u128,
+        assessment_id: u128,
+        account_code: &'static str,
+        direction: &'static str,
+        serial: usize,
+    }
+    fn owned(entry: &Entry) -> (u128, u128, String, String) {
+        (
+            entry.order_line_item_id,
+            entry.assessment_id,
+            entry.account_code.to_string(),
+            entry.direction.to_string(),
+        )
+    }
+    fn borrowed(entry: &Entry) -> (u128, u128, &str, &str) {
+        (
+            entry.order_line_item_id,
+            entry.assessment_id,
+            entry.account_code,
+            entry.direction,
+        )
+    }
+    let entries: Vec<_> = (0..300)
+        .map(|i| Entry {
+            order_line_item_id: (i % 7) as u128,
+            assessment_id: (i % 5) as u128,
+            account_code: [
+                "seller_payable",
+                "marketplace_clearing",
+                "platform_commission_revenue",
+            ][i % 3],
+            direction: ["debit", "credit"][i % 2],
+            serial: i,
+        })
+        .rev()
+        .collect();
+    let mut old = entries.clone();
+    old.sort_by_key(owned);
+    let mut cached = entries.clone();
+    cached.sort_by_cached_key(owned);
+    let mut direct = entries;
+    direct.sort_by(|a, b| borrowed(a).cmp(&borrowed(b)));
+    assert_eq!(old, cached);
+    assert_eq!(old, direct);
+    // Checkout inputs may be absent, missing, or duplicated. The index
+    // must keep the FIRST match, never overwrite a previous position.
+    let rows = [5_u128, 1, 5, 9, 1];
+    let inputs = [Some(5), None, Some(9), Some(42), Some(1), Some(5)];
+    let old: Vec<_> = inputs
+        .iter()
+        .map(|input| input.and_then(|id| rows.iter().position(|row| *row == id)))
+        .collect();
+    let mut index = std::collections::HashMap::new();
+    for (position, key) in rows.iter().copied().enumerate() {
+        index.entry(key).or_insert(position);
+    }
+    let new: Vec<_> = inputs
+        .iter()
+        .map(|input| input.and_then(|id| index.get(&id).copied()))
+        .collect();
+    assert_eq!(old, new);
+    assert_eq!(new, [Some(0), None, Some(3), None, Some(1), Some(0)]);
+}
+
+#[test]
 fn repeated_linear_lookup_reviews_leading_for_loop_searches() {
     let source = r#"
 fn review() {

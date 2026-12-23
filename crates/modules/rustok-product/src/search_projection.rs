@@ -20,9 +20,7 @@ use serde_json::{Value as JsonValue, json};
 use uuid::Uuid;
 
 use rustok_api::PortContext;
-use rustok_channel_ports::{
-    ChannelPublicModuleSelector, ChannelPublicModuleTransactionReadPort, ReadChannelPublicModule,
-};
+use rustok_channel_ports::{ChannelActiveIdentityTransactionReadPort, ChannelSelection};
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 use rustok_search_ports::embedded::{
     MAX_PRODUCT_AXIS_READ_PRODUCTS, MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY,
@@ -481,13 +479,13 @@ impl CatalogService {
     /// Build one internal named-channel Search copy using the provided
     /// repeatable-read PostgreSQL snapshot. The host must have already admitted
     /// the request's tenant policy, channel, locale and Product audience. The
-    /// Channel owner checks the live binding for the exact trusted ID and slug;
+    /// Channel owner checks the active identity for the exact trusted ID and slug;
     /// Product then independently checks publication, visibility and translation.
     /// A denied or absent copy is `None`, never an unscoped fallback.
     pub async fn project_channel_search_copy_in(
         &self,
         transaction: &DatabaseTransaction,
-        channel_owner: &dyn ChannelPublicModuleTransactionReadPort,
+        channel_owner: &dyn ChannelActiveIdentityTransactionReadPort,
         context: PortContext,
         product_id: Uuid,
         channel_id: Uuid,
@@ -508,7 +506,7 @@ impl CatalogService {
     /// This does not prove Product visibility or publication.
     pub async fn admit_channel_search_in<'tx>(
         transaction: &'tx DatabaseTransaction,
-        channel_owner: &dyn ChannelPublicModuleTransactionReadPort,
+        channel_owner: &dyn ChannelActiveIdentityTransactionReadPort,
         context: PortContext,
         channel_id: Uuid,
     ) -> Result<Option<ProductChannelSearchAdmission<'tx>>> {
@@ -531,15 +529,12 @@ impl CatalogService {
             return Err(invalid_named_copy_scope());
         }
         if !channel_owner
-            .is_public_module_available_in(
+            .is_active_identity_in(
                 transaction,
                 context,
-                ReadChannelPublicModule {
-                    channel: ChannelPublicModuleSelector::IdAndSlug {
-                        id: channel_id,
-                        slug: channel_slug.clone(),
-                    },
-                    module_slug: COMMERCE_SEARCH_SOURCE_MODULE.to_owned(),
+                ChannelSelection::IdAndSlug {
+                    id: channel_id,
+                    slug: channel_slug.clone(),
                 },
             )
             .await

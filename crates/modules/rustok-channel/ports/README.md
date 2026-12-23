@@ -28,27 +28,19 @@ regular identity port. The caller chooses the isolation level: use repeatable
 read to share one snapshot with earlier reads. The port does not manage the
 transaction.
 
-## Public module availability
+## Active frontend identity
 
-`ChannelPublicModuleReadPort` observes active state and explicit module
-binding in one read. The selector may be an ID, a normalized slug, or an
-ID with its exact stored slug. A missing or foreign ID returns typed not
-found for the ID-only selector. An unknown slug, mismatched pair, inactive
-channel or explicit denial returns false. A nil ID is a validation error.
-An active channel without an explicit binding allows the module. Calls
-require a service actor, the public module-read claim and a bounded deadline.
+`ActiveChannelSelectionPort` verifies an active Channel by UUID, canonical slug,
+or their exact pair. The shared verifier independently checks the returned
+tenant, ID and slug. Missing or inactive identities are not an unscoped request.
 
-With `embedded-read`, `ChannelPublicModuleTransactionReadPort` uses the
-same tenant, claim, deadline, selectors and denial rules on a caller-owned
-PostgreSQL transaction. Use an exact ID/slug pair from the resolved request
-and repeatable-read isolation to correlate the decision with other owner
-facts. The port does not open or finish a transaction. It only checks the
-Channel binding; it cannot enable a module disabled by tenant policy, or
-prove that a particular Product is published for that channel.
-
-The revision-aware Channel maintenance method resolves by ID, checks the
-live owner or retained deletion at the requested revision floor, and
-distinguishes authoritative withdrawal from missing or behind evidence.
+With `embedded-read`, `ChannelActiveIdentityTransactionReadPort` reads the
+exact identity inside an existing PostgreSQL snapshot. The caller chooses
+repeatable read to correlate with domain facts; the port does not open or
+finish a transaction. The revision-aware method observes a live identity or
+retained tombstone at the requested revision floor. Inactive or deleted
+identities return absence; missing or behind evidence requires retry. Neither
+port knows or grants module eligibility, which belongs to Module Manager/Tenant.
 
 `ChannelActiveIdentityReadPort` checks one exact Channel UUID against the
 tenant in a trusted service context. Inactive, missing and foreign IDs return
