@@ -1683,7 +1683,11 @@ on the resolved database URI. Explicit values may not exceed 1,024, and
 `min_connections` may not exceed the same effective maximum applied to the
 pool. Database `connect_timeout` is capped at 300,000 ms and `idle_timeout` at
 86,400,000 ms. Zero disables the idle timeout, not the separate connection
-lifetime limit. Out-of-range values fail startup.
+lifetime limit. Out-of-range values fail startup. The production database
+endpoint and credential gates also validate effective PostgreSQL URL query
+overrides (`user`, `password`, `hostaddr`) and relevant libpq environment
+fallbacks, not just the URL authority, and reject percent-encoded socket
+paths and ambiguous repeated security selectors.
 
 OAuth browser-consent forms preserve absent optional `scope` and `state` values
 across GET-to-POST submission. The HMAC also binds the effective scope set
