@@ -11,9 +11,8 @@ use rustok_api::{
 };
 use rustok_channel_ports::{
     ActiveChannelOption, ActiveChannelSelection, ActiveChannelSelectionPort,
-    CHANNEL_ACTIVE_SELECTION_CLAIM, CHANNEL_PUBLIC_MODULE_READ_CLAIM,
-    CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ChannelPublicOptionsReadPort, ChannelSelection, ReadChannelPublicModule,
+    CHANNEL_ACTIVE_SELECTION_CLAIM, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM,
+    ChannelPublicOptionsReadPort, ChannelSelection,
 };
 
 struct CommerceAvailable;
@@ -84,27 +83,6 @@ struct SelectedPricingChannel {
 }
 
 #[async_trait::async_trait]
-impl ChannelPublicModuleReadPort for SelectedPricingChannel {
-    async fn is_public_module_available(
-        &self,
-        context: PortContext,
-        request: ReadChannelPublicModule,
-    ) -> Result<bool, PortError> {
-        assert_eq!(context.tenant_id, self.tenant.to_string());
-        assert_eq!(context.claims, [CHANNEL_PUBLIC_MODULE_READ_CLAIM]);
-        assert_eq!(request.module_slug, "commerce");
-        assert_eq!(
-            request.channel,
-            ChannelPublicModuleSelector::IdAndSlug {
-                id: self.id,
-                slug: "web".into()
-            },
-        );
-        Ok(self.allow)
-    }
-}
-
-#[async_trait::async_trait]
 impl ActiveChannelSelectionPort for SelectedPricingChannel {
     async fn resolve_active_selection(
         &self,
@@ -122,6 +100,12 @@ impl ActiveChannelSelectionPort for SelectedPricingChannel {
                 slug: "web".into()
             }
         );
+        if !self.allow {
+            return Err(PortError::not_found(
+                "channel.inactive",
+                "Channel not found",
+            ));
+        }
         Ok(ActiveChannelSelection {
             tenant_id: self.tenant,
             id: self.id,
@@ -169,9 +153,8 @@ async fn storefront_graphql_pricing_uses_host_channel_admission_and_selection() 
         allow: false,
         identity_calls: Default::default(),
     });
-    let admission: Arc<dyn ChannelPublicModuleReadPort> = selected.clone();
     let identity: Arc<dyn ActiveChannelSelectionPort> = selected.clone();
-    let denied_admission: Arc<dyn ChannelPublicModuleReadPort> = denied.clone();
+    let denied_admission: Arc<dyn ActiveChannelSelectionPort> = denied.clone();
     let host = pricing_graphql_host(&db);
     let document = "{ storefrontActivePriceLists { id channelSlug } }";
     let execute = |host| {
@@ -180,12 +163,7 @@ async fn storefront_graphql_pricing_uses_host_channel_admission_and_selection() 
         )))
     };
 
-    let success = execute(
-        host.clone()
-            .with_shared_value(admission.clone())
-            .with_shared_value(identity.clone()),
-    )
-    .await;
+    let success = execute(host.clone().with_shared_value(identity.clone())).await;
     assert!(success.errors.is_empty(), "{:?}", success.errors);
     let data = success.data.into_json().unwrap();
     assert_eq!(
@@ -194,29 +172,20 @@ async fn storefront_graphql_pricing_uses_host_channel_admission_and_selection() 
             {"id": sale, "channelSlug": "web"}
         ])
     );
-    assert_eq!(selected.identity_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(selected.identity_calls.load(Ordering::Relaxed), 2);
 
     for (host, message) in [
         (
-            host.clone()
-                .with_shared_value(denied_admission)
-                .with_shared_value(identity.clone()),
-            "Commerce is not enabled for the current channel",
+            host.clone().with_shared_value(denied_admission),
+            "The current storefront channel is unavailable",
         ),
-        (
-            host.clone().with_shared_value(identity),
-            "Commerce availability could not be verified",
-        ),
-        (
-            host.with_shared_value(admission),
-            "Pricing data is temporarily unavailable",
-        ),
+        (host.clone(), "Commerce availability could not be verified"),
     ] {
         let refused = execute(host).await;
         assert_eq!(refused.errors.len(), 1, "{:?}", refused.errors);
         assert_eq!(refused.errors[0].message, message);
     }
-    assert_eq!(selected.identity_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(selected.identity_calls.load(Ordering::Relaxed), 2);
 }
 
 struct PricingDirectory {
@@ -364,8 +333,8 @@ async fn storefront_graphql_pricing_helpers_respect_explicit_channel_override() 
     let web_channel_id = Uuid::new_v4();
     let mobile_channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, web_channel_id, "web-store", true).await;
-    seed_channel_binding(&db, tenant_id, mobile_channel_id, "mobile-app", true).await;
+    seed_active_channel_fixture(&db, tenant_id, web_channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, mobile_channel_id, "mobile-app", true).await;
 
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Sqlite,
@@ -398,9 +367,9 @@ async fn storefront_graphql_pricing_helpers_respect_explicit_channel_override() 
     ))
     .await
     .unwrap();
-    seed_channel_binding(&db, other_tenant, Uuid::new_v4(), "foreign", true).await;
+    seed_active_channel_fixture(&db, other_tenant, Uuid::new_v4(), "foreign", true).await;
     let inactive_channel = Uuid::new_v4();
-    seed_channel_binding(&db, tenant_id, inactive_channel, "inactive", true).await;
+    seed_active_channel_fixture(&db, tenant_id, inactive_channel, "inactive", true).await;
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Sqlite,
         "UPDATE channels SET is_active = false WHERE id = ?",
@@ -464,7 +433,6 @@ async fn storefront_graphql_pricing_helpers_respect_explicit_channel_override() 
         )).data(GraphqlRuntimeInputs::new(
             with_selected_fixture_pricing(pricing_graphql_host(&db)
                 .with_shared_value(rustok_channel::ports::in_process_public_options_read_port(db.clone()))
-                .with_shared_value(rustok_channel::in_process_public_module_read_port(db.clone()))
                 .with_shared_value(rustok_channel::ports::in_process_active_selection_port(db.clone())), &db),
         )))
         .await;
@@ -588,8 +556,8 @@ async fn storefront_graphql_active_price_lists_respect_scope_update_boundary() {
     let web_channel_id = Uuid::new_v4();
     let mobile_channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, web_channel_id, "web-store", true).await;
-    seed_channel_binding(&db, tenant_id, mobile_channel_id, "mobile-app", true).await;
+    seed_active_channel_fixture(&db, tenant_id, web_channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, mobile_channel_id, "mobile-app", true).await;
     let price_list_id =
         seed_active_price_list(&db, tenant_id, "Movable Sale", None, None, Some("10")).await;
 
@@ -890,7 +858,7 @@ async fn admin_graphql_pricing_product_resolves_effective_price_for_explicit_cha
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store", true).await;
 
     let created = catalog
         .create_product(tenant_id, actor_id, create_product_input())
@@ -1102,8 +1070,8 @@ async fn storefront_graphql_pricing_product_applies_channel_scoped_rule_only_for
     let web_channel_id = Uuid::new_v4();
     let mobile_channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, web_channel_id, "web-store", true).await;
-    seed_channel_binding(&db, tenant_id, mobile_channel_id, "mobile-app", true).await;
+    seed_active_channel_fixture(&db, tenant_id, web_channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, mobile_channel_id, "mobile-app", true).await;
 
     let created = catalog
         .create_product(tenant_id, actor_id, create_product_input())
@@ -1275,7 +1243,7 @@ async fn admin_graphql_update_pricing_variant_price_returns_written_row() {
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, Uuid::new_v4(), "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, Uuid::new_v4(), "web-store", true).await;
 
     let created = catalog
         .create_product(tenant_id, actor_id, create_product_input())
@@ -1361,7 +1329,7 @@ async fn admin_graphql_update_pricing_variant_price_supports_price_list_tier_sco
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store", true).await;
 
     let created = catalog
         .create_product(tenant_id, actor_id, create_product_input())
@@ -2180,7 +2148,7 @@ async fn admin_graphql_update_price_list_scope_updates_active_option_and_rows() 
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store", true).await;
     let created = catalog
         .create_product(tenant_id, actor_id, create_product_input())
         .await
@@ -2280,7 +2248,7 @@ async fn admin_graphql_update_price_list_scope_clears_boundary_and_rows() {
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store", true).await;
     let created = catalog
         .create_product(tenant_id, actor_id, create_product_input())
         .await
@@ -2390,8 +2358,8 @@ async fn pricing_graphql_facades_reject_price_list_channel_mismatch() {
     let web_channel_id = Uuid::new_v4();
     let mobile_channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, web_channel_id, "web-store", true).await;
-    seed_channel_binding(&db, tenant_id, mobile_channel_id, "mobile-app", true).await;
+    seed_active_channel_fixture(&db, tenant_id, web_channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, mobile_channel_id, "mobile-app", true).await;
 
     let created = catalog
         .create_product(tenant_id, actor_id, create_product_input())

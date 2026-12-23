@@ -446,7 +446,11 @@ pub(crate) fn thread_reading_candidate(
             } else {
                 opening_top > line && reply_top < opening_top
             };
-            Some(if choose_reply { reply_post } else { opening_post })
+            Some(if choose_reply {
+                reply_post
+            } else {
+                opening_post
+            })
         }
         (Some((post, _)), None) | (None, Some((post, _))) => Some(post),
         (None, None) => None,

@@ -275,12 +275,12 @@ fn request_context_with_channel(
     }
 }
 
-async fn seed_channel_binding(
+async fn seed_active_channel_fixture(
     db: &DatabaseConnection,
     tenant_id: Uuid,
     channel_id: Uuid,
     channel_slug: &str,
-    is_enabled: bool,
+    is_active: bool,
 ) {
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Sqlite,
@@ -290,28 +290,13 @@ async fn seed_channel_binding(
             channel_id.into(),
             tenant_id.into(),
             channel_slug.into(),
-            true.into(),
+            is_active.into(),
             false.into(),
             serde_json::json!({}).to_string().into(),
         ],
     ))
     .await
     .expect("channel should be inserted");
-
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "INSERT INTO channel_module_bindings (id, channel_id, module_slug, is_enabled, settings, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        vec![
-            Uuid::new_v4().into(),
-            channel_id.into(),
-            "commerce".into(),
-            is_enabled.into(),
-            serde_json::json!({}).to_string().into(),
-        ],
-    ))
-    .await
-    .expect("channel binding should be inserted");
 }
 
 async fn seed_active_price_list(
@@ -642,9 +627,6 @@ fn build_schema_with_region_and_pricing_region(
                 FixtureModulePolicy(db.clone()),
             )),
         )
-        .with_shared_value(rustok_channel::in_process_public_module_read_port(
-            db.clone(),
-        ))
         .with_shared_value(rustok_channel::ports::in_process_active_selection_port(
             db.clone(),
         ));

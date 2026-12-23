@@ -17,7 +17,7 @@ async fn storefront_channel_rest_rejects_missing_provider_without_channel_tables
     let mut channel = sample_channel_context("web");
     channel.tenant_id = tenant_id;
     let mut runtime = test_app_context(db);
-    runtime.channel_public_module_read_port = None;
+    runtime.stored_channel_admission = None;
     let app = commerce_transport_router_with_context(runtime, tenant, None, Some(channel));
     let response = app
         .oneshot(
@@ -33,11 +33,11 @@ async fn storefront_channel_rest_rejects_missing_provider_without_channel_tables
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let envelope = String::from_utf8(body.to_vec()).unwrap();
     assert!(envelope.contains("commerce_store_channel_unavailable"));
-    assert!(!envelope.contains("ChannelPublicModuleReadPort"));
+    assert!(!envelope.contains("ActiveChannelSelectionPort"));
 }
 
 #[tokio::test]
-async fn store_products_transport_rejects_disabled_channel_module() {
+async fn store_products_transport_rejects_inactive_channel() {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
     let tenant_id = Uuid::new_v4();
@@ -53,7 +53,7 @@ async fn store_products_transport_rejects_disabled_channel_module() {
     };
     let mut channel = sample_channel_context("web-store");
     channel.tenant_id = tenant_id;
-    seed_channel_binding(&db, &channel, MODULE_SLUG, false).await;
+    seed_active_channel_fixture(&db, &channel, false).await;
     let app =
         commerce_transport_router_with_context(test_app_context(db), tenant, None, Some(channel));
 
@@ -128,7 +128,7 @@ async fn store_products_transport_filters_channel_hidden_products() {
 
     let mut channel = sample_channel_context("web-store");
     channel.tenant_id = tenant_id;
-    seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
+    seed_active_channel_fixture(&db, &channel, true).await;
     let app =
         commerce_transport_router_with_context(test_app_context(db), tenant, None, Some(channel));
 
@@ -489,7 +489,7 @@ async fn store_product_transport_uses_channel_visible_inventory() {
         .await
         .expect("product should be published");
     set_stock_location_channel_visibility(&db, tenant_id, &["mobile-app"]).await;
-    seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
+    seed_active_channel_fixture(&db, &channel, true).await;
     let request_context = RequestContext {
         tenant_id,
         user_id: None,

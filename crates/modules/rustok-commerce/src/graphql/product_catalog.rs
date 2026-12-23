@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::{
     GqlProduct, GqlProductList, GqlProductListItem, GqlProductRelation, GqlProductStatus,
     GqlRelationType, GqlStorefrontPrimaryBrand, PRODUCT_MODULE_SLUG,
-    catalog_channel::{catalog_channel_modules_available, require_catalog_channel_enabled},
+    catalog_channel::{catalog_channel_identity_available, require_catalog_channel_enabled},
     map_product_service_error, product_query_tenant, require_commerce_permission,
 };
 
@@ -124,24 +124,23 @@ async fn admit_storefront_brand_scope(
                 operation,
             ));
         }
-        let enabled =
-            catalog_channel_modules_available(ctx, request, &[PRODUCT_MODULE_SLUG, "brand"])
-                .await
-                .map_err(|_| {
-                    product_catalog_port_error(
-                        port_context,
-                        PortError::unavailable(
-                            "product.brand_channel_unavailable",
-                            "Channel policy is unavailable",
-                        ),
-                        operation,
-                    )
-                })?;
+        let enabled = catalog_channel_identity_available(ctx, request)
+            .await
+            .map_err(|_| {
+                product_catalog_port_error(
+                    port_context,
+                    PortError::unavailable(
+                        "product.brand_channel_unavailable",
+                        "Channel identity is unavailable",
+                    ),
+                    operation,
+                )
+            })?;
         if !enabled {
-            return Err(async_graphql::Error::new(
-                "Brand catalog is not enabled for the current channel",
-            )
-            .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
+            return Err(
+                async_graphql::Error::new("The current storefront channel is unavailable")
+                    .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")),
+            );
         }
     }
     Ok(())
@@ -155,23 +154,23 @@ async fn admit_storefront_price_filter(
 ) -> Result<()> {
     require_module_enabled(ctx, "pricing").await?;
     if let Some(request) = request {
-        let enabled = catalog_channel_modules_available(ctx, request, &["pricing"])
+        let enabled = catalog_channel_identity_available(ctx, request)
             .await
             .map_err(|_| {
                 product_catalog_port_error(
                     port_context,
                     PortError::unavailable(
                         "product.pricing_channel_unavailable",
-                        "Pricing channel policy is unavailable",
+                        "Pricing channel identity is unavailable",
                     ),
                     operation,
                 )
             })?;
         if !enabled {
-            return Err(async_graphql::Error::new(
-                "Pricing is not enabled for the current channel",
-            )
-            .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
+            return Err(
+                async_graphql::Error::new("The current storefront channel is unavailable")
+                    .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")),
+            );
         }
     }
     Ok(())
@@ -342,15 +341,10 @@ fn require_product_bundle_read(ctx: &Context<'_>) -> Result<()> {
     Ok(())
 }
 
-fn bundle_query_error(
-    operation: &'static str,
-    error: PortError,
-) -> async_graphql::Error {
+fn bundle_query_error(operation: &'static str, error: PortError) -> async_graphql::Error {
     tracing::error!(kind=?error.kind, operation, "Product Bundle GraphQL query failed");
     let (message, code, retryable) = match error.kind {
-        PortErrorKind::Validation => {
-            ("Invalid bundle query", "BUNDLE_INVALID_QUERY", false)
-        }
+        PortErrorKind::Validation => ("Invalid bundle query", "BUNDLE_INVALID_QUERY", false),
         _ => (
             "Bundle data is temporarily unavailable",
             "BUNDLE_TEMPORARILY_UNAVAILABLE",
@@ -363,19 +357,33 @@ fn bundle_query_error(
     })
 }
 
-fn bundle_read_port(ctx: &Context<'_>, operation: &'static str) -> Result<std::sync::Arc<dyn rustok_product_bundles_ports::ProductBundlesReadPort>> {
-    crate::graphql_runtime::selected_bundles_read_port(ctx).ok_or_else(|| bundle_query_error(operation,
-        PortError::unavailable("product_bundle.read_provider_missing", "Product Bundles read provider is unavailable")))
+fn bundle_read_port(
+    ctx: &Context<'_>,
+    operation: &'static str,
+) -> Result<std::sync::Arc<dyn rustok_product_bundles_ports::ProductBundlesReadPort>> {
+    crate::graphql_runtime::selected_bundles_read_port(ctx).ok_or_else(|| {
+        bundle_query_error(
+            operation,
+            PortError::unavailable(
+                "product_bundle.read_provider_missing",
+                "Product Bundles read provider is unavailable",
+            ),
+        )
+    })
 }
 
 fn bundle_read_context(ctx: &Context<'_>, tenant: &TenantContext) -> Result<PortContext> {
     let auth = ctx.data::<rustok_api::AuthContext>()?;
     let request = ctx.data_opt::<RequestContext>();
     let mut context = PortContext::new(
-        tenant.id.to_string(), PortActor::user(auth.user_id.to_string()),
-        request.map(|r| r.locale.as_str()).unwrap_or(tenant.default_locale.as_str()),
+        tenant.id.to_string(),
+        PortActor::user(auth.user_id.to_string()),
+        request
+            .map(|r| r.locale.as_str())
+            .unwrap_or(tenant.default_locale.as_str()),
         product_catalog_correlation_id(request),
-    ).with_deadline(std::time::Duration::from_secs(2));
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
     context.channel = request.and_then(|r| r.channel_slug.clone());
     context.claims.push(Permission::PRODUCTS_READ.to_string());
     Ok(context)
@@ -385,20 +393,42 @@ async fn selected_bundle_read<T>(
     future: impl std::future::Future<Output = std::result::Result<T, PortError>>,
 ) -> std::result::Result<T, PortError> {
     tokio::time::timeout(std::time::Duration::from_secs(2), future)
-        .await.map_err(|_| PortError::timeout("product_bundle.read_timeout", "Product bundle data is temporarily unavailable"))?
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "product_bundle.read_timeout",
+                "Product bundle data is temporarily unavailable",
+            )
+        })?
 }
 
-pub(crate) fn valid_bundle_scope(bundle: &rustok_product_bundles_ports::BundleDto, tenant_id: Uuid) -> bool {
+pub(crate) fn valid_bundle_scope(
+    bundle: &rustok_product_bundles_ports::BundleDto,
+    tenant_id: Uuid,
+) -> bool {
     let mut positions = std::collections::HashSet::new();
     let mut items = std::collections::HashSet::new();
-    bundle.tenant_id == tenant_id && !bundle.id.is_nil() &&
-        bundle.items.iter().all(|item| item.bundle_id == bundle.id && !item.id.is_nil() &&
-            !item.product_id.is_nil() && item.quantity > 0 && item.position >= 0 &&
-            items.insert(item.id) && positions.insert(item.position))
+    bundle.tenant_id == tenant_id
+        && !bundle.id.is_nil()
+        && bundle.items.iter().all(|item| {
+            item.bundle_id == bundle.id
+                && !item.id.is_nil()
+                && !item.product_id.is_nil()
+                && item.quantity > 0
+                && item.position >= 0
+                && items.insert(item.id)
+                && positions.insert(item.position)
+        })
 }
 
 fn bundle_read_mismatch(operation: &'static str) -> async_graphql::Error {
-    bundle_query_error(operation, PortError::invariant_violation("product_bundle.response_mismatch", "Product bundle read result is inconsistent"))
+    bundle_query_error(
+        operation,
+        PortError::invariant_violation(
+            "product_bundle.response_mismatch",
+            "Product bundle read result is inconsistent",
+        ),
+    )
 }
 
 #[derive(InputObject, Default)]
@@ -635,15 +665,12 @@ async fn load_storefront_recommendations(
             if request.tenant_id != tenant.id {
                 return Err(async_graphql::Error::new("Invalid storefront scope"));
             }
-            if !catalog_channel_modules_available(
-                ctx,
-                request,
-                &[PRODUCT_MODULE_SLUG, "product_relations"],
-            )
-            .await
-            .map_err(|_| {
-                async_graphql::Error::new("Related products are temporarily unavailable")
-            })? {
+            if !catalog_channel_identity_available(ctx, request)
+                .await
+                .map_err(|_| {
+                    async_graphql::Error::new("Related products are temporarily unavailable")
+                })?
+            {
                 return Ok(GqlStorefrontProductRecommendations::default());
             }
         }
@@ -669,12 +696,15 @@ async fn load_storefront_recommendations(
             match (currency_code, request) {
                 (Some(currency), Some(request)) if context.channel.is_some() => {
                     if let Some(channel_id) = request.channel_id.filter(|id| !id.is_nil()) {
-                        let price_deadline = deadline.min(
-                            tokio::time::Instant::now() + std::time::Duration::from_millis(550),
-                        );
+                        let price_deadline = deadline
+                            .checked_sub(std::time::Duration::from_millis(30))
+                            .unwrap_or_else(tokio::time::Instant::now)
+                            .min(
+                                tokio::time::Instant::now() + std::time::Duration::from_millis(550),
+                            );
                         let admitted = tokio::time::timeout_at(price_deadline, async {
                             require_module_enabled(ctx, "pricing").await.is_ok()
-                                && catalog_channel_modules_available(ctx, request, &["pricing"])
+                                && catalog_channel_identity_available(ctx, request)
                                     .await
                                     .unwrap_or(false)
                         })
@@ -1685,7 +1715,9 @@ impl ProductCatalogQuery {
         let service = bundle_read_port(ctx, operation)?;
         let context = bundle_read_context(ctx, tenant)?;
         match selected_bundle_read(service.get_bundle(context, id, locale)).await {
-            Ok(bundle) if valid_bundle_scope(&bundle, tenant.id) && bundle.id == id => Ok(Some(bundle.into())),
+            Ok(bundle) if valid_bundle_scope(&bundle, tenant.id) && bundle.id == id => {
+                Ok(Some(bundle.into()))
+            }
             Ok(_) => Err(bundle_read_mismatch(operation)),
             Err(error) if error.kind == PortErrorKind::NotFound => Ok(None),
             Err(error) => Err(bundle_query_error("bundle", error)),
@@ -1705,9 +1737,12 @@ impl ProductCatalogQuery {
         let service = bundle_read_port(ctx, operation)?;
         let context = bundle_read_context(ctx, tenant)?;
         let expected_slug = slug.trim().to_lowercase();
-        match selected_bundle_read(service.get_bundle_by_slug(context, slug, locale)).await
-        {
-            Ok(bundle) if valid_bundle_scope(&bundle, tenant.id) && bundle.slug == expected_slug => Ok(Some(bundle.into())),
+        match selected_bundle_read(service.get_bundle_by_slug(context, slug, locale)).await {
+            Ok(bundle)
+                if valid_bundle_scope(&bundle, tenant.id) && bundle.slug == expected_slug =>
+            {
+                Ok(Some(bundle.into()))
+            }
             Ok(_) => Err(bundle_read_mismatch(operation)),
             Err(error) if error.kind == PortErrorKind::NotFound => Ok(None),
             Err(error) => Err(bundle_query_error("bundle_by_slug", error)),
@@ -1731,28 +1766,41 @@ impl ProductCatalogQuery {
         let requested_page = page.unwrap_or(1);
         let requested_size = per_page.unwrap_or(20);
         let res = selected_bundle_read(service.list_bundles(
-                context,
-                rustok_product_bundles_ports::dto::BundleFilter {
-                    search: filter.as_ref().and_then(|f| f.search.clone()),
-                    status: filter.as_ref().and_then(|f| f.status.clone()),
-                    bundle_type: filter.as_ref().and_then(|f| f.bundle_type.clone()),
-                    owner_product_id: filter.as_ref().and_then(|f| f.product_id),
-                },
-                requested_page,
-                requested_size,
-                locale,
-            ))
-            .await
-            .map_err(|error| bundle_query_error("bundles", error))?;
+            context,
+            rustok_product_bundles_ports::dto::BundleFilter {
+                search: filter.as_ref().and_then(|f| f.search.clone()),
+                status: filter.as_ref().and_then(|f| f.status.clone()),
+                bundle_type: filter.as_ref().and_then(|f| f.bundle_type.clone()),
+                owner_product_id: filter.as_ref().and_then(|f| f.product_id),
+            },
+            requested_page,
+            requested_size,
+            locale,
+        ))
+        .await
+        .map_err(|error| bundle_query_error("bundles", error))?;
 
         let mut ids = std::collections::HashSet::new();
-        if res.page != requested_page.max(1) || res.per_page != requested_size.clamp(1,100) ||
-            res.items.len() as u64 > res.per_page || res.items.len() as u64 > res.total ||
-            (res.page > res.total.div_ceil(res.per_page) && !res.items.is_empty()) ||
-            res.items.iter().any(|bundle| !valid_bundle_scope(bundle, tenant.id) || !ids.insert(bundle.id) ||
-                filter.as_ref().is_some_and(|f| f.product_id.is_some_and(|product| bundle.bundle_product_id != Some(product)) ||
-                    f.status.as_ref().is_some_and(|status| bundle.status != status.trim().to_ascii_lowercase()) ||
-                    f.bundle_type.as_ref().is_some_and(|kind| bundle.bundle_type != kind.trim().to_ascii_lowercase()))) {
+        if res.page != requested_page.max(1)
+            || res.per_page != requested_size.clamp(1, 100)
+            || res.items.len() as u64 > res.per_page
+            || res.items.len() as u64 > res.total
+            || (res.page > res.total.div_ceil(res.per_page) && !res.items.is_empty())
+            || res.items.iter().any(|bundle| {
+                !valid_bundle_scope(bundle, tenant.id)
+                    || !ids.insert(bundle.id)
+                    || filter.as_ref().is_some_and(|f| {
+                        f.product_id
+                            .is_some_and(|product| bundle.bundle_product_id != Some(product))
+                            || f.status.as_ref().is_some_and(|status| {
+                                bundle.status != status.trim().to_ascii_lowercase()
+                            })
+                            || f.bundle_type.as_ref().is_some_and(|kind| {
+                                bundle.bundle_type != kind.trim().to_ascii_lowercase()
+                            })
+                    })
+            })
+        {
             return Err(bundle_read_mismatch(operation));
         }
         Ok(super::GqlBundleListResponse {
@@ -1777,10 +1825,13 @@ impl ProductCatalogQuery {
         let operation = "product_bundles";
         let service = bundle_read_port(ctx, operation)?;
         let context = bundle_read_context(ctx, tenant)?;
-        let owned_bundle = selected_bundle_read(service.get_owned_bundle_for_product(context, product_id, locale))
-            .await
-            .map_err(|error| bundle_query_error("product_bundles", error))?;
-        if owned_bundle.as_ref().is_some_and(|bundle| !valid_bundle_scope(bundle, tenant.id) || bundle.bundle_product_id != Some(product_id)) {
+        let owned_bundle =
+            selected_bundle_read(service.get_owned_bundle_for_product(context, product_id, locale))
+                .await
+                .map_err(|error| bundle_query_error("product_bundles", error))?;
+        if owned_bundle.as_ref().is_some_and(|bundle| {
+            !valid_bundle_scope(bundle, tenant.id) || bundle.bundle_product_id != Some(product_id)
+        }) {
             return Err(bundle_read_mismatch(operation));
         }
         // This GraphQL field is list-shaped, but its canonical value is the Product-owned bundle

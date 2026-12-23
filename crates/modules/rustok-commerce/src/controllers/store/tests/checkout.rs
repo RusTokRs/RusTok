@@ -1351,7 +1351,7 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     let mut channel = sample_channel_context("marketplace-eu");
     channel.tenant_id = tenant_id;
     let channel_id = channel.id;
-    seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
+    seed_active_channel_fixture(&db, &channel, true).await;
     use sea_orm::EntityTrait;
     use std::sync::atomic::{AtomicBool, Ordering};
 

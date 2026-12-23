@@ -36,8 +36,6 @@ pub struct CommerceHttpRuntime {
         Option<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
     payment_compensation_port:
         Option<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
-    channel_public_module_read_port:
-        Option<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>,
     stored_channel_admission:
         Option<std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     event_bus: TransactionalEventBus,
@@ -209,9 +207,6 @@ impl CommerceHttpRuntime {
                 product_catalog_read_runtime.clone(), crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
 Some(rustok_region::in_process_region_read_port(db.clone())),
 )),
-            channel_public_module_read_port: Some(
-                rustok_channel::in_process_public_module_read_port(db.clone()),
-            ),
             stored_channel_admission: Some(
                 rustok_channel::ports::in_process_active_selection_port(db.clone()),
             ),
@@ -634,18 +629,22 @@ impl CommerceHttpRuntime {
             db: runtime.db_clone(),
             cart_storefront_port,
             cart_shipping_runtime: crate::graphql_runtime::cart_shipping_runtime_from_host(runtime),
-            customer_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
+            customer_read_port: runtime
+                .shared_get::<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
             checkout_inventory: runtime.shared_get::<rustok_inventory::InventoryCheckoutRuntime>(),
-            inventory_availability_port: crate::graphql_runtime::selected_inventory_availability_from_host(runtime),
+            inventory_availability_port:
+                crate::graphql_runtime::selected_inventory_availability_from_host(runtime),
             order_compensation_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>(),
             payment_compensation_port: runtime
-                .shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>(),
+                .shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>(
+                ),
             region_read_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>(),
             pricing_read_port: crate::graphql_runtime::selected_pricing_read_from_host(runtime),
-            stored_channel_admission: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>(),
-            channel_public_module_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>(),
+            stored_channel_admission: runtime
+                .shared_get::<std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>(
+                ),
             event_bus,
             payment_provider_registry,
             fulfillment_provider_registry,
@@ -664,11 +663,16 @@ impl CommerceHttpRuntime {
             payment_admin_read_runtime,
             payment_admin_collection_command_runtime,
             payment_admin_refund_command_runtime,
-            selected_product_catalog_read_port: crate::graphql_runtime::selected_product_read_from_host(runtime),
+            selected_product_catalog_read_port:
+                crate::graphql_runtime::selected_product_read_from_host(runtime),
             selected_product_catalog_command_port,
             product_media_maintenance_port,
-            product_detail_read_port: crate::graphql_runtime::selected_product_detail_from_host(runtime),
-            product_http_read_port: crate::graphql_runtime::selected_product_http_from_host(runtime),
+            product_detail_read_port: crate::graphql_runtime::selected_product_detail_from_host(
+                runtime,
+            ),
+            product_http_read_port: crate::graphql_runtime::selected_product_http_from_host(
+                runtime,
+            ),
             #[cfg(feature = "marketplace-financial")]
             marketplace_financial_runtime,
         })

@@ -106,7 +106,7 @@ for (const [value, label] of [
   ],
   ['.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()', 'selected host dependency'],
   [
-    'public_channel_modules_available(host, tenant_id, request_context, &[MODULE_SLUG])',
+    'public_channel_identity_available(host, tenant_id, request_context)',
     'channel owner call',
   ],
   ['.map_err(|_error| {', 'discarded storage cause'],
@@ -127,11 +127,11 @@ for (const [value, label] of [
   ],
   ['if !enabled {', 'disabled policy'],
   ['tracing::warn!(', 'disabled warning'],
-  ['error_kind = "module_disabled"', 'disabled error kind'],
+  ['error_kind = "channel_unavailable"', 'disabled error kind'],
   ['public_code = "MODULE_NOT_ENABLED"', 'disabled public code log'],
   ['retryable = false', 'disabled retryability'],
   [
-    'async_graphql::Error::new("Commerce is not enabled for the current channel")',
+    'async_graphql::Error::new("The current storefront channel is unavailable")',
     'stable disabled message',
   ],
   ['ext.set("code", "MODULE_NOT_ENABLED")', 'stable disabled code'],
@@ -140,7 +140,7 @@ for (const [value, label] of [
 requireBefore(
   channelAdmission,
   'let diagnostic_context = CommerceGraphqlChannelDiagnosticContext::from(request_context);',
-  'public_channel_modules_available(host, tenant_id, request_context, &[MODULE_SLUG])',
+  'public_channel_identity_available(host, tenant_id, request_context)',
   'projection before owner call',
 );
 requireBefore(

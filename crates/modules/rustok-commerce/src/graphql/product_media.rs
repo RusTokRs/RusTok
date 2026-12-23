@@ -68,13 +68,9 @@ pub(super) async fn shop_category_images(
         rustok_api::graphql::require_module_enabled(ctx, "media")
             .await
             .ok()?;
-        if !super::catalog_channel::catalog_channel_modules_available(
-            ctx,
-            request,
-            &["product", "media"],
-        )
-        .await
-        .ok()?
+        if !super::catalog_channel::catalog_channel_identity_available(ctx, request)
+            .await
+            .ok()?
         {
             return None;
         }

@@ -536,6 +536,16 @@ async fn run_with_shutdown(
         return Ok(());
     }
 
+    // Channel identity consumers no longer enforce retired module bindings.
+    // The owner must prove the cutover even on externally migrated deployments.
+    tokio::select! {
+        biased;
+        signal = &mut shutdown_signal => return signal,
+        result = rustok_channel::migrations::require_module_binding_retirement(&db) => {
+            result.map_err(Error::Database)?;
+        }
+    }
+
     // Reserve a separate clock writer pool before serving any Auth traffic.
     // It never borrows from the domain pool while a transaction holds locks.
     tokio::select! {
