@@ -98,6 +98,7 @@ fn main() {
                 "rustok.pages.forum_opening",
                 "rustok.pages.forum_replies",
                 "rustok.pages.forum_outline",
+                "rustok.pages.forum_tags",
             ]),
         "Pages Forum workspace must declare workspace, feed and thread blocks in order"
     );

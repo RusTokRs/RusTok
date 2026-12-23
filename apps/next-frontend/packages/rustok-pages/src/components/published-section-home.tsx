@@ -75,7 +75,7 @@ export async function PublishedSectionHome({
     const allowForumParts = section === "FORUM" || section === "FORUM_CATEGORY";
     const allowForumThreadParts = section === "FORUM_TOPIC";
     const placedForum = plan && (plan.workspace || (allowForumParts && (plan.categories || plan.topics)) ||
-      (allowForumThreadParts && (plan.opening || plan.replies || plan.outline))) ? workspace : null;
+      (allowForumThreadParts && (plan.opening || plan.replies || plan.outline || plan.tags))) ? workspace : null;
     const content = (
       <PageBuilderContent
         key={section === "SHOP" || editorial || placedForum ? landing.artifactHash : undefined}

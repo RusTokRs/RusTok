@@ -443,6 +443,7 @@ pages-builder-forum-topics = Лента тем форума
 pages-builder-forum-opening = Содержимое темы форума
 pages-builder-forum-replies = Ответы темы форума
 pages-builder-forum-outline = Оглавление и навигация темы
+pages-builder-forum-tags = Теги темы форума
 pages-builder-forum-workspace-install-error = Не удалось загрузить блок форума. Перезагрузите редактор.
 pages-builder-blog-editorial-install-error = Не удалось загрузить редакционные блоки блога. Перезагрузите редактор.
 pages-builder-blog-editorial-group = Редакционный блог

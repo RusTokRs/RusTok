@@ -9,6 +9,7 @@ export type ForumLayoutTargets = {
   opening?: HTMLDivElement;
   replies?: HTMLDivElement;
   outline?: HTMLDivElement;
+  tags?: HTMLDivElement;
 };
 
 export const ForumLayoutSlots = createContext<ForumLayoutTargets>({});

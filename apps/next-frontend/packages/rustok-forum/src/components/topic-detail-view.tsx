@@ -489,6 +489,7 @@ function TopicDetailContent({
       />
     </div>
   );
+  const topicTags = <TopicTags terms={topic.tagTerms} feedHref={discussionHref} locale={topic.effectiveLocale} />;
   const openingBlock = (
     <>
       {/* Topic Title and Status Pillbox */}
@@ -522,7 +523,7 @@ function TopicDetailContent({
         <ForumTopicCoverBanner url={coverOverride?.key === contentKey ? coverOverride.url : topic.coverUrl} />
         {token && topic.canManageCover && <TopicCoverEditor key={contentKey} topicId={topic.id}
           locale={topic.effectiveLocale} tenantSlug={tenantSlug ?? undefined} token={token} onCoverChange={onCoverChange} />}
-        <TopicTags terms={topic.tagTerms} feedHref={discussionHref} locale={topic.effectiveLocale} />
+        {slots.tags ? createPortal(topicTags, slots.tags) : topicTags}
         <TopicSolutionLink topic={{ ...topic, solutionReplyId }} replies={visibleReplies} feedContext={{ ...categoryFilters, category: feedCategory }} />
 
         <div className="flex flex-wrap items-center justify-between gap-4 pt-2">

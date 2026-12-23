@@ -447,6 +447,7 @@ pages-builder-forum-topics = Forum topic feed
 pages-builder-forum-opening = Forum opening post
 pages-builder-forum-replies = Forum replies
 pages-builder-forum-outline = Forum topic contents and timeline
+pages-builder-forum-tags = Forum topic tags
 pages-builder-forum-workspace-install-error = Could not load the Forum block. Reload the editor.
 pages-builder-blog-editorial-install-error = Could not load the Editorial Blog blocks. Reload the editor.
 pages-builder-blog-editorial-group = Editorial Blog

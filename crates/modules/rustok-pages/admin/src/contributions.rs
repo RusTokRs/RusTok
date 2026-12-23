@@ -249,6 +249,7 @@ pub(crate) fn install_pages_forum_workspace_block(
                 ForumWorkspaceSlot::Outline => {
                     ("pages-builder-forum-outline", "Forum topic contents")
                 }
+                ForumWorkspaceSlot::Tags => ("pages-builder-forum-tags", "Forum topic tags"),
             };
             let block = fly::BlockDefinition {
                 id: (*id).to_owned(),

@@ -98,6 +98,7 @@ pub struct ForumBlockLayout {
     pub opening: bool,
     pub replies: bool,
     pub outline: bool,
+    pub tags: bool,
 }
 
 #[component]
@@ -147,6 +148,7 @@ fn ScopedForumView(
         block_layout.opening = false;
         block_layout.replies = false;
         block_layout.outline = false;
+        block_layout.tags = false;
     }
     let locale = route_context.locale.clone();
     let mutation_locale = route_context.locale.clone();
@@ -1658,7 +1660,8 @@ fn ForumThreadPanel(
                 view! { <span class="hidden"></span> }.into_any()
             } else {
                 view! {
-                    <div class="flex flex-wrap gap-2">
+                    <div class="flex flex-wrap gap-2" lang=content_lang.clone()
+                        data-rustok-forum-part-source=block_layout.tags.then_some("tags-v1")>
                         {topic.tag_terms.into_iter().map(|tag| view! {
                             <a
                                 href=forum_storefront_tag_href(&tag_feed_href, Some(tag.id))

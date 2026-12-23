@@ -11,6 +11,7 @@ pub struct ForumWorkspacePlan {
     pub opening: bool,
     pub replies: bool,
     pub outline: bool,
+    pub tags: bool,
 }
 
 impl ForumWorkspacePlan {
@@ -21,6 +22,7 @@ impl ForumWorkspacePlan {
             || self.opening
             || self.replies
             || self.outline
+            || self.tags
     }
 }
 
@@ -73,6 +75,7 @@ pub fn discover_forum_workspace_slots(markup: &str) -> ForumWorkspacePlan {
                     ForumWorkspaceSlot::Opening => plan.opening = true,
                     ForumWorkspaceSlot::Replies => plan.replies = true,
                     ForumWorkspaceSlot::Outline => plan.outline = true,
+                    ForumWorkspaceSlot::Tags => plan.tags = true,
                 }
             }
         }
@@ -105,16 +108,22 @@ mod tests {
 
     #[test]
     fn thread_slots_are_independent() {
+        let tags_only = discover_forum_workspace_slots(
+            r#"<div data-rustok-forum-workspace="tags-v1"></div>"#,
+        );
+        assert!(tags_only.tags && !tags_only.workspace && tags_only.any());
         assert_eq!(
             discover_forum_workspace_slots(
                 r#"<div data-rustok-forum-workspace="opening-v1"></div>
                    <div data-rustok-forum-workspace="replies-v1"></div>
-                   <div data-rustok-forum-workspace="outline-v1"></div>"#
+                   <div data-rustok-forum-workspace="outline-v1"></div>
+                   <div data-rustok-forum-workspace="tags-v1"></div>"#
             ),
             ForumWorkspacePlan {
                 opening: true,
                 replies: true,
                 outline: true,
+                tags: true,
                 ..Default::default()
             }
         );
