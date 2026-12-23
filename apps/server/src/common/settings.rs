@@ -1826,11 +1826,13 @@ fn email_disabled_production_override_enabled() -> bool {
 mod tests {
     use super::{
         CacheDeploymentMode, EmailProvider, EmailSettings, EventDeliveryProfile,
-        GuardrailRolloutMode, RateLimitBackendKind, RuntimeHostMode, RuntimeSettings,
-        RustokSettings, TenantFallbackMode, TenantResolutionMode, TenantRuntimeProfile,
-        TenantSettings, TenantSettingsError, validate_email_settings,
+        GuardrailRolloutMode, MAX_REMOTE_EXECUTOR_TIMING_MS, RateLimitBackendKind,
+        RegistryRemoteExecutorSettings, RuntimeHostMode, RuntimeSettings, RustokSettings,
+        TenantFallbackMode, TenantResolutionMode, TenantRuntimeProfile, TenantSettings,
+        TenantSettingsError, validate_email_settings,
     };
     use std::sync::{Mutex, OnceLock};
+    use uuid::Uuid;
 
     const EVENT_DELIVERY_PROFILE_ENV: &str = "RUSTOK_EVENT_DELIVERY_PROFILE";
     const EVENT_TRANSPORT_ENV: &str = EVENT_DELIVERY_PROFILE_ENV;
