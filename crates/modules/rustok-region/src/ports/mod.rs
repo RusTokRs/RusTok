@@ -6,5 +6,6 @@ pub use read::{
 };
 
 pub use rustok_region_ports::{
-    RegionTaxPolicyProjection, RegionTaxPolicyReadPort, RegionTaxPolicyReadRequest,
+    RegionCurrencyProjection, RegionCurrencyTransactionRead, RegionTaxPolicyProjection,
+    RegionTaxPolicyReadPort, RegionTaxPolicyReadRequest,
 };

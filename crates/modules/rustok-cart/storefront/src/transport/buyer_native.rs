@@ -265,6 +265,9 @@ async fn storefront_cart_add_variant_native(
                 scope
                     .host
                     .shared_get::<rustok_pricing::PricingChannelRuntime>(),
+                scope
+                    .host
+                    .shared_get::<rustok_pricing::PricingRegionReadPort>(),
             ),
             port,
             rustok_inventory::in_process_inventory_reservation_port(

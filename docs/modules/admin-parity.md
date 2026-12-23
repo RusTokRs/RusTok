@@ -7,14 +7,13 @@ status: active
 
 # Admin parity: Rust FFA admin vs classic Next admin
 
-Both admins consume the **same GraphQL**; each module keeps its own UI. On the
-Rust side that UI is the module-owned FFA package (`crates/modules/*/admin`, one
+Both admins target the same owner operations and permissions. On the
+Rust side the UI is the module-owned FFA package (`crates/modules/*/admin`, one
 Leptos connector, composed by `apps/admin` via `/modules/:module_slug`). On the
 Next side it is the module-owned package `apps/next-admin/packages/*`
 (`@rustok/<module>-admin`, registered in `apps/next-admin/src/modules/index.ts`).
-This matrix is the parity source of truth; remaining work is tracked in
-`docs/modules/page-builder-backlog.md` (platform-wide items) — update this file
-when a surface lands, do not fork a second matrix.
+Keep surface coverage here and acceptance evidence in the
+[owner plans](implementation-plans-registry.md).
 
 Legend: ✅ module-owned surface exists · ❌ missing · ◐ exists under a different
 owner/shape (noted).
@@ -23,6 +22,7 @@ owner/shape (noted).
 |---|---|---|---|
 | AI | ✅ | ✅ | |
 | Auth (users/roles UI) | ✅ host features | ✅ host features | Shell-level, both |
+| Automation | ✅ | ✅ | Verify inclusion in the selected [build](#build-selection). |
 | Billing | — | ✅ host route | No Rust module crate; platform surface |
 | Blog | ✅ | ✅ | Both implement post CRUD, lifecycle, channel scoping, image/SEO, scheduling and comment moderation. Category CRUD is currently Next-only; preview-token UI and localization parity still require work. |
 | Brand | ✅ | ❌ | |
@@ -32,6 +32,7 @@ owner/shape (noted).
 | Commerce (orders/returns/shipping) | ✅ | ✅ `@rustok/commerce-admin` | Covers order/fulfillment/pricing surfaces in Next |
 | Customer | ✅ | ❌ | |
 | Design system | ✅ host page | ✅ host route | Shell-level, both |
+| Digital Keys | ✅ | ✅ | Inventory, imports, invoice decisions and conditional Accounting journal. [Installed acceptance](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#installed-operator-scenario) is open. |
 | Email | ✅ | ✅ | |
 | Events | ✅ (`events-module`) | ✅ | |
 | Exclusive / workspaces | — | ✅ host routes | No Rust counterpart yet |
@@ -58,15 +59,38 @@ owner/shape (noted).
 | Translation | ✅ | ✅ | |
 | Workflow | ✅ | ✅ | |
 
+## Build selection
+
+At `801062e685` we compared the packages explicitly named in
+`provides.admin_ui` against [non-optional Leptos dependencies](../../apps/admin/Cargo.toml)
+and [static Next imports](../../apps/next-admin/src/modules/index.ts).
+The counts cover only mapped packages outside each reviewed selection.
+
+| Selection | Leptos dependencies | Next imports |
+| --- | ---: | ---: |
+| Core | 26 | 12 |
+| Digital Case | 25 | 10 |
+
+For stock, `admin` and `admin-hydrate` both omitted `ui-automation`.
+The [server](../../apps/server/Cargo.toml) forwards it to embedded Admin
+with `mod-automation`. Check both inclusion and exclusion on clean builds.
+Inspect emitted assets, mounted routes, navigation and requests separately.
+A reference alone proves neither shipment nor access. Test direct route
+denial and tenant withdrawal after login. Record the separately deployed
+Next.js Admin for [Digital Case](module-presets-plan.md#current-pilot-and-digital-case)
+independently of embedded or standalone Leptos results.
+
 ## Consistency rules
 
 - New module capability ships in **both** module-owned UIs or is explicitly
   recorded here as one-sided with a reason (internal-only, shell-level, or
   deep-linked — e.g. the visual builder is Rust-FFA-only by design and Next
   deep-links to it).
-- Both surfaces use the same GraphQL operations and the same permission model;
-  a capability that needs a new operation adds it to the module's GraphQL
-  first, never to one admin's private endpoint.
+- Keep the same GraphQL operations and permission model across clients.
+  Add new shared operations to the module's GraphQL first. Never add
+  an admin-private business endpoint. Digital Keys also uses existing
+  owner HTTP operations. Its Leptos journal still needs native parity
+  before [dual-path acceptance](../UI/module-package-architecture.md).
 - Host shells (`apps/admin`, `apps/next-admin` app routes) only compose module
   packages and pass session/tenant context; they do not grow business UI.
 

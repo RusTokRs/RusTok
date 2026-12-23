@@ -9,6 +9,21 @@ For product options, start with the [catalog vocabulary](../README.md#attributes
 and follow [Variant axis delivery](#variant-axis-delivery). The dated reviews below
 record separate work with their own scope and evidence.
 
+## Native Pricing reference and revision collaboration — 2026-12-23
+
+Product ports expose the generic `ProductPricingPort` reverse price lifecycle,
+the tenant/parent/SKU reference port and the selected
+`ProductCatalogPriceRevisionPort` without importing SeaORM or the owner runtime.
+Product implements native reference proof and locks, revision advancement and
+Index refresh cause in the caller-owned transaction. The embedded
+`ProductCatalogReadRuntime` installs both Product participants; an external
+read-only profile cannot implicitly authorize local price commands.
+The Pricing consumer proves the exact returned identity and records the last
+unscoped event only after admitting the whole batch. Failure of the chosen
+revision participant aborts the caller transaction. See the
+[Pricing plan](../../rustok-pricing/docs/implementation-plan.md#selected-product-sku-commands-and-catalog-price-revision--2026-12-23)
+for owner, mounted facade, Outbox and PostgreSQL verification scope.
+
 ## Inventory availability reference — 2026-12-23
 
 `rustok-product-ports::ProductVariantInventoryReferenceReadPort` publishes a

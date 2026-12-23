@@ -1105,6 +1105,7 @@ impl CatalogService {
         let prices = port
             .load_storefront_list_prices(
                 conn.as_pricing_connection(),
+                tenant_id,
                 &variant_to_product,
                 &variant_ids,
                 currency_code,

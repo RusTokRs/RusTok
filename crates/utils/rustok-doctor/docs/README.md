@@ -173,7 +173,7 @@ identity handling or a measured performance regression.
 
 The central hygiene catalog also includes a curated Rust engineering inventory covering ownership and borrowing, zero-copy boundaries, allocations and collections, cache locality and layout, async/concurrency, API design, and unsafe invariants. These catalog-only entries are reported as `owner_review`; they do not imply an automatic source detector. Upstream Clippy names are reference candidates, not automatically enabled Doctor diagnostics.
 
-The native Rust-engineering AST pass additionally checks borrowed clone and owned-conversion candidates (including immediate read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy opportunities, Box::leak lifetime escapes, temporary format! append, explicit temporary Vec collection, direct JSON serialization buffers, bounded named JSON size guards for to_vec/to_string whose remaining visible scope uses only encoded byte length, and narrow JSON buffers consumed only by SHA-256 at a return boundary, front removal and shrinking inside repeatedly evaluated loop regions, a narrow negated contains_key/insert pattern, redundant collection boxing, LinkedList usage, packed struct/union layout, transmute/MaybeUninit/zeroed calls, unchecked Pin operations, and unsafe blocks without nearby SAFETY rationale. The zero-copy check only inspects typed immutable inputs; it does not infer an impl receiver's concrete self type. These checks do not run Clippy and remain heuristic because Doctor does not resolve Rust types or interprocedural flow. See the Native Doctor AST detector scope in the central catalog for exact boundaries.
+The native Rust-engineering AST pass additionally checks borrowed clone and owned-conversion candidates (including immediate read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy opportunities, Box::leak lifetime escapes, explicit temporary Vec collection, direct JSON serialization buffers, bounded named JSON size guards for to_vec/to_string whose remaining visible scope uses only encoded byte length, and narrow JSON buffers consumed only by SHA-256 at a return boundary, front removal and shrinking inside repeatedly evaluated loop regions, a narrow negated contains_key/insert pattern, redundant collection boxing, LinkedList usage, packed struct/union layout, transmute/MaybeUninit/zeroed calls, unchecked Pin operations, and unsafe blocks without nearby SAFETY rationale. The zero-copy check only inspects typed immutable inputs; it does not infer an impl receiver's concrete self type. These checks do not run Clippy and remain heuristic because Doctor does not resolve Rust types or interprocedural flow. See the Native Doctor AST detector scope in the central catalog for exact boundaries.
 
 Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
 
@@ -380,6 +380,12 @@ For a focused report, add e.g.
 The capture is produced separately with the intended Cargo command,
 crate, target, features and lint flags. An empty imported result is
 not proof that those files or lints were evaluated.
+
+For temporary formatting before appending to a String, enable
+`-W clippy::format_push_string` in the scoped capture. Doctor imports
+`P-RUST-STRING-FORMAT-ALLOCATION`; the source-only scan no longer
+duplicates either push_str(&format!(...)) or String += &format!(...).
+Review the actual formatting semantics before replacing either form.
 
 For error-discard review, enable `-W clippy::map_err_ignore` in the
 scoped capture. Doctor reports it as `P-RUST-ERROR-CAUSE-DISCARDED`.

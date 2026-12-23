@@ -391,7 +391,8 @@ async fn storefront_pricing_native(
                     )
                 }),
         )
-        .with_channel_runtime(channel_runtime);
+        .with_channel_runtime(channel_runtime)
+        .with_region_read_port(runtime_ctx.shared_get::<rustok_pricing::PricingRegionReadPort>());
         let pricing_read_port = InProcessPricingReadPort::from_service(
             pricing_service.with_channel_selection(channel_selection),
         );

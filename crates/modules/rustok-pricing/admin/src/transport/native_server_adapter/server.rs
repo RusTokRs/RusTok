@@ -303,6 +303,7 @@ pub(crate) async fn pricing_admin_product_native(
             transactional_event_bus_from_runtime(&app_ctx)?,
             product_runtime,
             app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>(),
+            app_ctx.shared_get::<rustok_pricing::PricingRegionReadPort>(),
         );
         let product_id = parse_product_id(&product_id)?;
         let mut detail = match service

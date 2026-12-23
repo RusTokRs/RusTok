@@ -45,6 +45,7 @@ pub struct ModuleStaticNativeActivationReceipt {
     pub created: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct NativeActivation {
     pub(super) receipt: ModuleStaticNativeActivationReceipt,
     intent_key: Uuid,
@@ -86,7 +87,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         if command.rollout_id.is_nil()
             || command.lease_key.is_nil()
             || command.expected_generation < 2
-            || command.node_id.trim().is_empty()
+            || !valid_text(&command.node_id, MAX_NODE_ID_BYTES)
             || !valid_digest(&command.artifact_digest)
             || !valid_digest(&command.expected_observation_digest)
             || command.context.tenant_id.is_some()
@@ -95,8 +96,9 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         {
             return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
         }
-        let request_digest =
-            crate::idempotency::semantic_request_digest(&command).map_err(promotion_error)?;
+        // Unlike generic lifecycle retry identity this independently signed
+        // activation must bind its full original actor/trace/correlation.
+        let request_digest = digest_json(&command).map_err(promotion_error)?;
         let tx = native_drain_transaction(&self.db).await?;
         // Operator authorization precedes the canonical owner lock chain.
         self.authorizer
@@ -109,9 +111,14 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         if let Some(mut prior) = load_native_activation(&tx, command.rollout_id).await? {
             if prior.intent_key != command.context.idempotency_key
                 || prior.request_digest != request_digest
+                || prior.receipt.lease_key != command.lease_key
+                || prior.receipt.activation_generation != command.expected_generation
             {
                 return Err(ModuleStaticDistributionRolloutError::IdempotencyConflict);
             }
+            self.authorizer
+                .authorize_native_activation_intent(&tx, &command)
+                .await?;
             if current_serving_time(&tx, &heads, &serving).await? >= command.expires_at {
                 return Err(denied());
             }
@@ -198,9 +205,30 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
 
         let after = lock_native_drain_heads(&tx).await?;
         let activated = load_rollout(&tx, candidate.rollout_id, true).await?;
-        if after.state.converged_id() != Some(candidate.rollout_id) {
+        // The durable public projection and the raw observed-release columns
+        // must both describe the exact assignment just advanced.
+        let mut expected = candidate.clone();
+        expected.status = ModuleStaticDistributionRolloutStatus::Converged;
+        let [expected_assignment] = expected.assignments.as_mut_slice() else {
+            return Err(denied());
+        };
+        expected_assignment.phase = ModuleReconciliationPhase::Active;
+        expected_assignment.observation_revision = observation_revision;
+        expected_assignment.reported_by = Some(serving.executor_id.to_string());
+        expected_assignment.last_report_digest = Some(serving.last_observation_digest.clone());
+        expected_assignment.health_evidence = Some(ModuleReconciliationEvidence {
+            reference: format!("native-serving:{}", serving.lease.lease_key),
+            digest: serving.last_observation_digest.clone(),
+        });
+        if activated != expected
+            || after.state.converged_id() != Some(candidate.rollout_id)
+            || after.state.revision != rollout_state_revision
+            || after.release_state.revision != release_state_revision
+            || after.security_epoch != heads.security_epoch
+        {
             return Err(denied());
         }
+        verify_observed_release(&tx, &activated).await?;
         let continuity_digest =
             continuity_digest(&after, after.state.revision, &activated, &serving)?;
         let receipt = ModuleStaticNativeActivationReceipt {
@@ -236,7 +264,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
                 reporter_id: serving.executor_id.to_string(),
                 observation_revision,
                 phase: ModuleReconciliationPhase::Active.as_str().into(),
-                report_digest: serving.last_observation_digest,
+                report_digest: serving.last_observation_digest.clone(),
             },
             DomainEvent::ModuleStaticDistributionRolloutStatusChanged {
                 rollout_id: candidate.rollout_id,
@@ -259,8 +287,52 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
                 .await
                 .map_err(store_error)?;
         }
-        // A slow event writer cannot turn expired evidence into Active.
-        let end = rollout_lease_database_now(&tx).await?;
+        // The authority, exact activation marker, assignment observation,
+        // both release/rollout heads and original live lease must still be
+        // current after the final transactional event has been appended.
+        self.authorizer
+            .authorize_native_activation_intent(&tx, &command)
+            .await?;
+        let persisted = load_native_activation(&tx, candidate.rollout_id)
+            .await?
+            .ok_or_else(denied)?;
+        if persisted
+            != (NativeActivation {
+                receipt: ModuleStaticNativeActivationReceipt {
+                    created: false,
+                    ..receipt.clone()
+                },
+                intent_key: command.context.idempotency_key,
+                request_digest,
+                continuity_digest,
+            })
+        {
+            return Err(denied());
+        }
+        let current = load_serving_lease(&tx, command.rollout_id, command.lease_key)
+            .await?
+            .ok_or_else(denied)?;
+        if current != serving {
+            return Err(denied());
+        }
+        let final_heads = lock_native_drain_heads(&tx).await?;
+        if final_heads.state.converged_id() != Some(candidate.rollout_id)
+            || final_heads.state.revision != rollout_state_revision
+            || final_heads.release_state.revision != release_state_revision
+            || final_heads.security_epoch != heads.security_epoch
+            || load_rollout(&tx, predecessor.rollout_id, true)
+                .await?
+                .status
+                != ModuleStaticDistributionRolloutStatus::Superseded
+            || load_release_record(&tx, predecessor.distribution_release_id, true)
+                .await
+                .map_err(release_error)?
+                .status
+                != ModuleStaticDistributionReleaseStatus::Superseded
+        {
+            return Err(denied());
+        }
+        let end = current_serving_time(&tx, &final_heads, &current).await?;
         if !fresh_observation(serving.observed_at, end) || end >= command.expires_at {
             return Err(denied());
         }
@@ -362,6 +434,58 @@ async fn observe_serving_assignment(
     Ok(())
 }
 
+async fn verify_observed_release(
+    tx: &DatabaseTransaction,
+    rollout: &ModuleStaticDistributionRollout,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    let [assignment] = rollout.assignments.as_slice() else {
+        return Err(denied());
+    };
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    let p = |n| backend.placeholder(n);
+    let exact = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT 1 FROM module_static_distribution_rollout_assignments
+            WHERE rollout_id = {} AND node_id = {} AND role = 'monolith'
+              AND phase = 'active' AND observation_revision = {}
+              AND observed_release_id = {} AND observed_release_revision = {}
+              AND observed_composition_revision = {} AND observed_composition_digest = {}
+              AND observed_bundle_root_digest = {} AND observed_role_set_digest = {}
+              AND observed_policy_revision = {} AND observed_executor_mode = 'static_native'",
+                p(1),
+                p(2),
+                p(3),
+                p(4),
+                p(5),
+                p(6),
+                p(7),
+                p(8),
+                p(9),
+                p(10)
+            ),
+            vec![
+                backend.uuid_value(rollout.rollout_id),
+                assignment.node_id.clone().into(),
+                revision_value(assignment.observation_revision)?,
+                backend.uuid_value(rollout.distribution_release_id),
+                revision_value(rollout.distribution_release_revision)?,
+                revision_value(rollout.composition_revision)?,
+                rollout.composition_digest.clone().into(),
+                rollout.bundle_root_digest.clone().into(),
+                rollout.role_set_digest.clone().into(),
+                rollout.policy_revision.clone().into(),
+            ],
+        ))
+        .await
+        .map_err(store_error)?;
+    if exact.is_none() {
+        return Err(denied());
+    }
+    Ok(())
+}
+
 /// Fingerprint of the activation revision and the immutable serving
 /// identity. A later, authorized recovery preparation can advance only the
 /// desired head; it cannot substitute for the activation that owns serving.
@@ -438,7 +562,10 @@ async fn validate_serving_continuity_inner(
     allow_recorded_exit: bool,
 ) -> Result<(), ModuleStaticDistributionRolloutError> {
     if activation.receipt.lease_key != serving.lease.lease_key
+        || activation.receipt.activation_generation < 2
+        || activation.receipt.release_state_revision != heads.release_state.revision
         || activation.receipt.activation_generation > serving.lease.generation
+        || !serving.activation_continuity
     {
         return Err(denied());
     }
@@ -446,7 +573,12 @@ async fn validate_serving_continuity_inner(
     let release = load_release_record(tx, rollout.distribution_release_id, lock_release)
         .await
         .map_err(release_error)?;
-    if !rollout_release_identity_valid(&rollout, &heads.release_state, &release, None)
+    verify_observed_release(tx, &rollout).await?;
+    let [assignment] = rollout.assignments.as_slice() else {
+        return Err(denied());
+    };
+    if assignment.observation_revision != activation.receipt.observation_revision
+        || !rollout_release_identity_valid(&rollout, &heads.release_state, &release, None)
         || !release.admission.admitted()
         || continuity_digest(
             heads,
@@ -582,7 +714,7 @@ pub(super) async fn has_current_activation_or_legacy_observation(
         return Ok(false);
     }
     match validate_serving_continuity(tx, &heads, &serving, &activation, false).await {
-        Ok(()) => Ok(true),
+        Ok(()) => Ok(rollout_lease_database_now(tx).await?.max(now) < serving.lease.expires_at),
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_)) => Ok(false),
         Err(error) => Err(error),
     }

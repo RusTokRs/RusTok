@@ -1600,9 +1600,12 @@ impl CatalogService {
                 } else if let Some(port) = &self.pricing_port {
                     port.load_catalog_base_prices_for_variants(
                         conn.as_pricing_connection(),
+                        tenant_id,
+                        product_id,
                         &variant_ids,
                     )
                     .await
+                    .map_err(Into::into)
                 } else {
                     Ok(Vec::new())
                 }
@@ -1883,9 +1886,12 @@ impl CatalogService {
                 if let Some(port) = &self.pricing_port {
                     port.load_catalog_base_prices_for_variants(
                         conn.as_pricing_connection(),
+                        tenant_id,
+                        variant.product_id,
                         &variant_ids,
                     )
                     .await
+                    .map_err(Into::into)
                 } else {
                     Ok(Vec::new())
                 }

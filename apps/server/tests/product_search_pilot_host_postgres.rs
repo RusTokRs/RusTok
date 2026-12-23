@@ -537,7 +537,7 @@ async fn verify_publication(
     let catalog = CatalogService::new(db.clone(), bus.clone())
         .with_taxonomy_port(taxonomy.clone())
         .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
-            db.clone(),
+            Some(rustok_product::in_process_product_variant_pricing_reference_port()),
             bus.clone(),
             Some(rustok_pricing::PricingChannelRuntime::from(
                 rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),

@@ -69,7 +69,7 @@ async fn outbox_event_bus(db: &DatabaseConnection) -> TransactionalEventBus {
 fn catalog_fixture(db: &DatabaseConnection, event_bus: TransactionalEventBus) -> CatalogService {
     CatalogService::new(db.clone(), event_bus.clone())
         .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
-            db.clone(),
+            Some(rustok_product::in_process_product_variant_pricing_reference_port()),
             event_bus.clone(),
             Some(rustok_pricing::PricingChannelRuntime::from(
                 rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
@@ -563,6 +563,7 @@ fn build_schema_with_region(
             Some(rustok_pricing::PricingChannelRuntime::from(
                 rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
             )),
+            region.clone(),
         ))
         .with_shared_value(cart_shipping.storefront_port(db.clone()))
         .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()))

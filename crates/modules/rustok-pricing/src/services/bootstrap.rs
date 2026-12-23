@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 use crate::entities::price;
-pub use rustok_product::ports::pricing::InitialPrice;
+pub use rustok_product_ports::InitialPrice;
 
 /// Exponent of the retained two-decimal pricing mirror columns.
 pub const LEGACY_AMOUNT_EXPONENT: u8 = 2;

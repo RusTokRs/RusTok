@@ -351,6 +351,7 @@ async fn selected_external_owner_prices_without_any_local_product_storage() {
         Some(crate::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )),
+        None,
     )
     .resolve_product_prices(ctx.clone(), input.clone())
     .await
@@ -385,11 +386,16 @@ async fn missing_selected_identity_capability_is_not_an_embedded_fallback() {
         &[sku],
         IdentityReply::Exact,
     ));
-    let error =
-        in_process_pricing_read_port(database(false).await, events(), owner.runtime(false), None)
-            .resolve_product_prices(context(tenant), request(product, vec![sku]))
-            .await
-            .unwrap_err();
+    let error = in_process_pricing_read_port(
+        database(false).await,
+        events(),
+        owner.runtime(false),
+        None,
+        None,
+    )
+    .resolve_product_prices(context(tenant), request(product, vec![sku]))
+    .await
+    .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::Unavailable);
     assert_eq!(
         error.code,
@@ -444,6 +450,7 @@ async fn malformed_selected_identity_never_reaches_price_storage() {
             events(),
             owner.runtime(true),
             None,
+            None,
         )
         .resolve_product_prices(context(tenant), request(product, ids.clone()))
         .await
@@ -480,6 +487,7 @@ async fn selected_owner_failures_preserve_kind_retryability_and_do_not_reselect(
             events(),
             owner.runtime(true),
             None,
+            None,
         )
         .resolve_product_prices(ctx.clone(), request(product, vec![sku]))
         .await
@@ -504,11 +512,16 @@ async fn selected_identity_wait_is_bounded_by_the_original_read_budget() {
         IdentityReply::Pending,
     ));
     let ctx = context(tenant).with_deadline(Duration::from_millis(10));
-    let error =
-        in_process_pricing_read_port(database(false).await, events(), owner.runtime(true), None)
-            .resolve_product_prices(ctx.clone(), request(product, vec![sku]))
-            .await
-            .unwrap_err();
+    let error = in_process_pricing_read_port(
+        database(false).await,
+        events(),
+        owner.runtime(true),
+        None,
+        None,
+    )
+    .resolve_product_prices(ctx.clone(), request(product, vec![sku]))
+    .await
+    .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::Timeout);
     assert_context(&owner.reads.lock().unwrap()[0].0, &ctx);
     assert!(owner.catalog_reads.lock().unwrap().is_empty());
@@ -535,6 +548,7 @@ async fn inspection_page_uses_the_same_selected_catalog_and_identity_owner() {
         Some(crate::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )),
+        None,
     )
     .list_storefront_product_pricing(
         ctx.clone(),
@@ -595,6 +609,7 @@ async fn inspection_page_rejects_foreign_or_duplicate_owner_skus_before_price_io
             events(),
             owner.runtime(true),
             None,
+            None,
         )
         .list_storefront_product_pricing(
             context(tenant),
@@ -634,6 +649,7 @@ async fn admin_projection_uses_selected_catalog_and_retains_full_caller_context(
         Some(crate::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )),
+        None,
     )
     .read_admin_product_pricing_projection(
         ctx.clone(),
@@ -676,6 +692,7 @@ async fn admin_projection_refuses_another_tenant_or_product_before_price_io() {
             events(),
             owner.runtime(true),
             None,
+            None,
         )
         .read_admin_product_pricing_projection(
             context(tenant),
@@ -703,21 +720,26 @@ async fn storefront_projection_refuses_a_different_stable_link_without_local_sub
         &[sku],
         IdentityReply::Exact,
     ));
-    let error =
-        in_process_pricing_read_port(database(false).await, events(), owner.runtime(true), None)
-            .read_storefront_product_pricing_projection(
-                context(tenant),
-                StorefrontProductPricingProjectionRequest {
-                    subject: rustok_product::StorefrontProductProjectionSubject::Handle {
-                        handle: "another-product".to_owned(),
-                    },
-                    fallback_locale: Some("en".to_owned()),
-                    public_channel_id: None,
-                    public_channel_slug: None,
-                },
-            )
-            .await
-            .unwrap_err();
+    let error = in_process_pricing_read_port(
+        database(false).await,
+        events(),
+        owner.runtime(true),
+        None,
+        None,
+    )
+    .read_storefront_product_pricing_projection(
+        context(tenant),
+        StorefrontProductPricingProjectionRequest {
+            subject: rustok_product::StorefrontProductProjectionSubject::Handle {
+                handle: "another-product".to_owned(),
+            },
+            fallback_locale: Some("en".to_owned()),
+            public_channel_id: None,
+            public_channel_slug: None,
+        },
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::InvariantViolation);
     assert_eq!(
         owner.catalog_reads.lock().unwrap()[0].0,
@@ -775,7 +797,7 @@ async fn embedded_discount_preview_must_prove_tenant_ownership_before_reading_pr
     let selected =
         ProductCatalogReadRuntime::new(owner.clone(), ProductCatalogReadProfile::EmbeddedNative)
             .with_variant_identity_read_port(owner.clone());
-    let error = in_process_pricing_read_port(database(false).await, events(), selected, None)
+    let error = in_process_pricing_read_port(database(false).await, events(), selected, None, None)
         .preview_variant_discount(
             context(tenant),
             PreviewVariantDiscountRequest {
@@ -808,6 +830,7 @@ async fn module_path_pricing_factories_keep_the_admitted_facade_and_selected_run
         database(false).await,
         events(),
         owner.runtime(true),
+        None,
         None,
     )
     .resolve_product_prices(context(tenant), request(product, vec![sku]))
@@ -862,6 +885,7 @@ async fn foreign_price_list_refusal_is_not_a_missing_product_projection() {
         Some(crate::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )),
+        None,
     )
     .read_admin_product_pricing_projection(
         context(tenant),
@@ -896,22 +920,27 @@ async fn storefront_stable_link_keeps_product_owner_any_locale_lookup_behavior()
             meta_description: None,
         });
     let owner = Arc::new(selected);
-    let detail =
-        in_process_pricing_read_port(database(false).await, events(), owner.runtime(true), None)
-            .read_storefront_product_pricing_projection(
-                context(tenant),
-                StorefrontProductPricingProjectionRequest {
-                    subject: rustok_product::StorefrontProductProjectionSubject::Handle {
-                        handle: "produit-choisi".to_owned(),
-                    },
-                    fallback_locale: Some("en".to_owned()),
-                    public_channel_id: None,
-                    public_channel_slug: None,
-                },
-            )
-            .await
-            .unwrap()
-            .unwrap();
+    let detail = in_process_pricing_read_port(
+        database(false).await,
+        events(),
+        owner.runtime(true),
+        None,
+        None,
+    )
+    .read_storefront_product_pricing_projection(
+        context(tenant),
+        StorefrontProductPricingProjectionRequest {
+            subject: rustok_product::StorefrontProductProjectionSubject::Handle {
+                handle: "produit-choisi".to_owned(),
+            },
+            fallback_locale: Some("en".to_owned()),
+            public_channel_id: None,
+            public_channel_slug: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(detail.id, product);
     assert_eq!(
         owner.catalog_reads.lock().unwrap()[0].0,
@@ -930,8 +959,13 @@ async fn storefront_pricing_refuses_a_different_product_returned_for_a_uuid() {
         &[Uuid::from_u128(4)],
         IdentityReply::Exact,
     ));
-    let port =
-        in_process_pricing_read_port(database(false).await, events(), owner.runtime(true), None);
+    let port = in_process_pricing_read_port(
+        database(false).await,
+        events(),
+        owner.runtime(true),
+        None,
+        None,
+    );
     for (id, expected) in [(actual, Some(actual)), (requested, None)] {
         let response = port
             .read_storefront_product_pricing_projection(
@@ -958,3 +992,122 @@ async fn storefront_pricing_refuses_a_different_product_returned_for_a_uuid() {
 }
 
 mod storefront_card_prices;
+
+#[tokio::test]
+async fn region_scoped_quote_uses_selected_owner_without_local_region_storage() {
+    let db = database(true).await;
+    let tenant = Uuid::from_u128(1);
+    let product = Uuid::from_u128(2);
+    let sku = Uuid::from_u128(3);
+    price(&db, sku).await;
+    let owner = Arc::new(SelectedProduct::new(
+        tenant,
+        product,
+        &[sku],
+        IdentityReply::Exact,
+    ));
+    let region_db = rustok_test_utils::db::setup_test_db().await;
+    let manager = sea_orm_migration::SchemaManager::new(&region_db);
+    for migration in rustok_region::migrations::migrations() {
+        migration.up(&manager).await.unwrap();
+    }
+    let region_owner = rustok_region::RegionService::new(region_db.clone());
+    let create_input = || rustok_region::CreateRegionInput {
+        translations: vec![rustok_region::RegionTranslationInput {
+            locale: "en".into(),
+            name: "United States".into(),
+        }],
+        currency_code: "USD".into(),
+        tax_provider_id: None,
+        tax_rate: Decimal::ZERO,
+        tax_included: false,
+        country_tax_policies: None,
+        countries: vec!["US".into()],
+        metadata: json!({}),
+    };
+    let region = region_owner
+        .create_region(tenant, create_input())
+        .await
+        .unwrap();
+    let foreign = region_owner
+        .create_region(Uuid::new_v4(), create_input())
+        .await
+        .unwrap();
+    let mut input = request(product, vec![sku]);
+    input.pricing.region_id = Some(region.id);
+    let service = || {
+        PricingService::new_with_product_catalog_read_runtime(
+            db.clone(),
+            events(),
+            owner.runtime(true),
+        )
+    };
+    let no_region = service()
+        .resolve_product_prices(context(tenant), input.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(no_region.code, "pricing.region_capability_unavailable");
+    let selected = service()
+        .with_region_read_port(Some(rustok_region::in_process_region_read_port(region_db)));
+    let snap = selected
+        .resolve_product_prices(context(tenant), input.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        snap.items[0].price.as_ref().unwrap().amount,
+        Decimal::new(1250, 2)
+    );
+    input.pricing.currency_code = "EUR".into();
+    assert_eq!(
+        selected
+            .resolve_product_prices(context(tenant), input.clone())
+            .await
+            .unwrap_err()
+            .code,
+        "pricing.region_currency_mismatch"
+    );
+    input.pricing.currency_code = "USD".into();
+    for missing in [foreign.id, Uuid::new_v4()] {
+        input.pricing.region_id = Some(missing);
+        assert_eq!(
+            selected
+                .resolve_product_prices(context(tenant), input.clone())
+                .await
+                .unwrap_err()
+                .code,
+            "pricing.region_invalid"
+        );
+    }
+
+    // A provider cannot use a matching currency to authorize a foreign identity.
+    struct ForeignProjection(rustok_region_ports::RegionResponse);
+    #[async_trait]
+    impl rustok_region_ports::RegionReadPort for ForeignProjection {
+        async fn read_region(
+            &self,
+            _: PortContext,
+            _: rustok_region_ports::RegionReadRequest,
+        ) -> Result<Option<rustok_region_ports::RegionReadProjection>, PortError> {
+            Ok(Some(rustok_region_ports::RegionReadProjection {
+                region: self.0.clone(),
+            }))
+        }
+        async fn list_regions_for_tenant(
+            &self,
+            _: PortContext,
+            _: rustok_region_ports::RegionListRequest,
+        ) -> Result<Vec<rustok_region_ports::RegionReadProjection>, PortError> {
+            unreachable!()
+        }
+    }
+    let invalid = service().with_region_read_port(Some(Arc::new(ForeignProjection(foreign))));
+    input.pricing.region_id = Some(region.id);
+    assert_eq!(
+        invalid
+            .resolve_product_prices(context(tenant), input)
+            .await
+            .unwrap_err()
+            .code,
+        "pricing.region_projection_invalid"
+    );
+}

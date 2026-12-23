@@ -99,7 +99,7 @@ fn pricing_fixture(
         rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
     );
     let prices = rustok_pricing::in_process_product_pricing_port(
-        db.clone(),
+        Some(rustok_product::in_process_product_variant_pricing_reference_port()),
         events.clone(),
         Some(channel.clone()),
     );
@@ -118,6 +118,7 @@ fn pricing_fixture(
     );
     let pricing =
         PricingService::new_with_product_catalog_read_runtime(db.clone(), events.clone(), product)
+            .with_region_read_port(Some(rustok_region::in_process_region_read_port(db.clone())))
             .with_channel_runtime(Some(channel));
     let catalog = CatalogService::new(db.clone(), events)
         .with_pricing_port(prices)

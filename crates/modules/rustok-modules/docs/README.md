@@ -2542,9 +2542,33 @@ dispatch time and deadline under the owner fences. Its returned window
 uses the latest database wall-clock sample without lengthening the original
 window. Ingress observation settlement verifies the exact persisted evidence,
 the current dispatch and observation freshness after storage. It does not
-create sustained serving authority. Production process supervision, serving
-lease/activation settlement and sustained Recovery serving cutover remain
-separate verification boundaries.
+create sustained serving authority.
+
+### Native serving lease and activation settlement
+
+The owner reads the original ingress observation JSON and recomputes its
+domain-separated digest, exact bridge/actor/ports and dispatch chronology.
+The serving signer is rechecked after persisting a generation-one offer;
+replay retains the exact operator, trace, correlation, evidence, plan and
+signed horizon. A rewritten or expired receipt rolls back. Continuity
+confirmation requires the actual consumed traffic evidence while its
+original window is live and reads back the exact persisted confirmation.
+Renewal requires both the previous and new lease to be live at settlement;
+the exact generation, observation and unchanged authority are read back.
+Reads use the greater of the persisted issue time and current database time
+and cannot lengthen the original five-second lease.
+
+Activation validates the independently signed full command context again
+after the transactional outbox writes. It checks the exact activation marker,
+release and rollout revisions, predecessor supersession, observed assignment
+including raw release/composition/role/policy fields, original lease and fresh
+renewal observation before commit. Read-side continuity also checks the
+activation's recorded revisions and raw observed release identity. Exact
+activation replays do not duplicate events; a historical semantic-only
+request digest cannot authorize a new replay after this cutover. Existing
+continuity is not rewritten by the request-digest change. Production process
+supervision and sustained Recovery serving cutover remain separate,
+unfinished runtime evidence boundaries.
 
 ### Schedule digest upgrade note (R3-41)
 

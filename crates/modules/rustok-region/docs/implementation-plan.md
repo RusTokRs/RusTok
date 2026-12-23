@@ -1,5 +1,14 @@
 # Implementation plan for `rustok-region`
 
+## Selected Pricing currency authority — 2026-12-23
+
+Pricing now selects the portable `RegionReadPort` for ordinary quotes and the
+owner's `RegionCurrencyTransactionRead<T>` for an admitted native shared
+snapshot. Both are tenant/Region-correlated. The native callback borrows the
+caller transaction, never creates, commits or rolls back a replacement.
+An absent Region reader cannot authorize a scoped quote; unscoped prices
+need no Region capability. No cross-database atomicity is claimed.
+
 ## Scope of work
 
 - preserve region-owned country, currency, and tax-provider policy;

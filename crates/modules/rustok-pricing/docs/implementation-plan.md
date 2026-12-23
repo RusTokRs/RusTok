@@ -1,5 +1,136 @@
 # Implementation Plan for `rustok-pricing`
 
+## Selected Product SKU commands and catalog-price revision — 2026-12-23
+
+The direct Pricing command path now selects the existing public
+`ProductVariantPricingReferencePort` to lock and prove the exact tenant,
+SKU and parent. `ProductCatalogPriceRevisionPort` and its typed
+`ProductCatalogPriceRevision` request in the storage-free Product ports
+package let the selected Product owner advance the catalog/SKU revision and
+record its Index refresh cause in the borrowed Pricing transaction.
+No direct Product runtime imports remain in Pricing commands or scope.
+Mounted write composition constructs the service with the chosen runtime
+directly; absence of either native participant fails before a write.
+Ordinary native SKU price reads validate the selected nonlocking reference
+and read Pricing rows in one repeatable snapshot. External read capability
+alone does not authorize a native write.
+
+Batch admission remains complete before publishing any event, and only the
+last unscoped `PriceUpdated` envelope becomes the cause of a single Product
+revision advance. Contextual price events do not advance the catalog
+revision. The real SQLite owner/Outbox regression observes the exact
+uncommitted envelope in the selected Product participant; a forced refusal
+after the revision write rolls back single and batch prices, counters and
+durable outbox. The canonical in-process write facade uses the same chosen
+participant. Missing and foreign Product references refuse even when local
+Product rows exist. All 99 Commerce Pricing integration cases passed, along
+with 123 Commerce Catalog, 98 Pricing, 342 Product and 56 Product ports library
+cases: 718 executed Rust tests (two preexisting Product cases ignored).
+Strict Clippy for the changed owner/ports crates passed. The Commerce server
+and four affected SSR libraries compile. The current source-contract guard
+now follows the selected host PricingReadPort in checkout preparation,
+durable checkout, native payment and shipping instead of expecting an old
+local constructor. All 17 source-guard cases pass, including negative
+mutations; the five inventory/guard tests also pass.
+
+The separate PostgreSQL fixture exercises the real cause/target ledger
+and a trigger refusal during the final ledger insertion. It type-checks with
+the Commerce, Distribution and Pricing Admin test targets; execution requires
+an isolated database, not configured in this run. SQLite does not implement
+that PostgreSQL ledger. The existing standalone Pricing service and its
+separate-process storefront test target also compile, not execute. The Product ports base and gRPC-client normal/build graphs exclude
+ORM, core and owner runtime. Strict FBA remains 19/26 within the current
+reviewed slice (54 public and 62 root import pairs); the full declared
+inventory still includes 70 owners, 27 ports, 55 public and 63 root pairs.
+Automation/Workflow are counted only, not reviewed in this slice.
+Product runtime remains for ordinary catalog reads, replay, named search
+snapshot and the live-SKU Index projection; service-only Channel runtime
+also remains. No standalone remote write, generated-client or installed-host
+acceptance is claimed by these native tests.
+
+## Portable Product pricing lifecycle and selected structural reference — 2026-12-23
+
+The reverse catalog collaboration now implements the generic `ProductPricingPort`
+in `rustok-product-ports`; storage and platform errors remain typed through
+host-selected handles. Product maps collaboration failures back to its existing
+domain errors at its owner boundary. Initial price creation, replacement, cleanup
+and public/catalog price projections retain the caller transaction and event writer.
+The selected Product reference owner proves exact tenant/parent/SKU identity and
+locks the SKU before Pricing effects; missing, malformed or foreign proof fails
+closed. Legacy catalog/detail and storefront summary reads now carry explicit
+tenant/parent scope, and pool reads use a short snapshot rather than substituting
+for a borrowed transaction. Native host, detached compatibility and fixtures select
+the authority explicitly. Mounted host selection keeps a supplied Product
+reference capability and refuses an absent Product registration or an external
+Product profile without a native participant. The Pricing reverse adapter has no Product runtime
+imports. At that cutover, forward PricingService, catalog revision and Index
+paths still had Product runtime references; the newer forward command slice
+above resolves the revision participant but not the remaining read/Index edge.
+
+Verification so far: 98 Pricing, 342 Product and 56 Product ports library tests passed
+(two preexisting Product cases ignored), plus 123 Commerce Catalog and 96 Commerce
+Pricing integration cases. The real embedded fixture checks Product parent proof,
+price create/replace/delete and validated PriceUpdated outbox events in the same
+transaction, then rolls everything back. A selected fake authority can read Pricing
+without Product tables, while missing/malformed proof refuses reads and deletes.
+The legacy nullable Variant fixture now separately tests refusal of a weight with
+nine fractional digits and accepts the existing NUMERIC(20,6) limit; production
+validation was not weakened. Product ports base and gRPC-client trees exclude
+owner runtime/ORM. The table guard and five inventory tests passed. A fresh in-scope strict layout
+run remains 19/26: Pricing is blocked first by Channel runtime and Product by
+Flex. This validates layout independently of completed operations. No remote
+transaction claim. Strict Clippy for Product ports, Product and Pricing passed.
+The Commerce server and four SSR profiles compile. Commerce, Distribution and
+Pricing Admin test targets type-checked; the existing service binary and its
+separate-process test and PostgreSQL zero-migration smoke target compile without
+executing external deployment or PostgreSQL. Cargo
+normal/build graphs checked separately: both Pricing server and service retain
+Product runtime, and only the legacy service retains direct Channel runtime.
+
+## Selected Region currency authority — 2026-12-23
+
+Pricing consumes `rustok-region-ports` in its normal/build graph. The Region
+runtime is retained only as a dev fixture. The selected `RegionReadPort` checks
+ordinary quote scope and currency before Pricing rows; a missing capability,
+foreign/mismatched projection or currency mismatch refuses scoped quotes.
+Host composition passes the selected reader through Commerce REST, GraphQL,
+SSR, Cart and Product storefront. Detached schema compatibility roots explicitly
+select the native owner. The named Product Search composition selects a
+`RegionCurrencyTransactionRead<T>` for regional quotes within its admitted
+borrowed snapshot; without a Region participant the scoped quote fails, and
+non-regional quotes require no Region read. The native callback cannot commit
+or replace the host's transaction. No remote transaction claim is made.
+
+The strict Pricing layout remains blocked by Product runtime and the legacy
+service-only Channel path. Fresh full in-scope layout: 19/26 passes; the
+Pricing normal and service normal/build graphs have no Region runtime. The
+Region ports package remains storage-free. 96 Pricing library and 11 Region
+integration cases passed (one pre-existing PostgreSQL test is ignored).
+The server Commerce profile and all four affected SSR profiles compiled;
+Commerce/Distribution unit and integration targets type-checked. Both owner
+packages passed strict Clippy (`--lib --tests -- -D warnings`), and the existing
+standalone Pricing service profile compiled. The Region
+registry verifier and GraphQL Cart pricing context guard passed, including
+five inventory/table tests. The older Product/Pricing source guard retains
+five already-present checkout/native-payment marker failures and one stale
+durable-checkout mutation fixture, confirmed against unchanged `07db5ff445`;
+12 of 14 targeted source-guard cases now pass. No new marker failure was
+introduced at that time. The later forward SKU command slice reconciled these
+stale source markers with the already-selected host PricingReadPort and added
+negative mutation coverage: all 17 current source-contract tests pass.
+The embedded host composition does not cache generated Pricing
+readers across new host selections, preserving explicitly registered external
+Pricing providers. The focused server unit regression passed: composing a fresh host with a different
+Region reader creates a new Pricing adapter while an explicitly supplied Pricing
+provider remains authoritative. Total 108 executed Rust tests.
+
+The subsequent reverse Product lifecycle and forward SKU/price-revision
+cutovers above resolve the concrete `ProductPricingPort` coupling and use
+explicit native transaction participants. The Product live-SKU PostgreSQL
+projection must stay owner-owned and selected by composition. Ordinary
+catalog/replay reads and the standalone Product wrapper also remain
+separate runtime dependencies.
+
 ## Selected native Channel runtime — 2026-12-23
 
 Native Pricing runtime constructors no longer instantiate Channel services. A

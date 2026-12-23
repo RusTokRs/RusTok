@@ -161,6 +161,14 @@ fn lint(code: &str, message: &Diagnostic) -> Option<Lint> {
             message: "Clippy found that a map_err closure ignores its source error. This does not establish that the public error should contain the original cause.",
             fix: "Review whether the cause should be retained or recorded at the owning boundary. Preserve intentional redaction and do not expose sensitive details.",
         },
+        "clippy::format_push_string" => Lint {
+            rule: RUST_STRING_FORMAT_ALLOCATION,
+            name: "Temporary format allocation appended to String",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            message: "Clippy identified a format! allocation appended to an existing String. The temporary value is copied into the destination.",
+            fix: "Review direct formatting with std::fmt::Write or appending fragments. Preserve exact output and formatting error handling; keep the temporary when its owned value is independently required.",
+        },
         "clippy::or_fun_call" => Lint {
             rule: RUST_EAGER_FALLBACK_ALLOCATION,
             name: "Eager work in a fallback",

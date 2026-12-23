@@ -37,13 +37,14 @@ pub use error::{RegionError, RegionResult};
 pub use module::RegionModule;
 #[cfg(feature = "server")]
 pub use ports::{
-    RegionListRequest, RegionReadPort, RegionReadProjection, RegionReadRequest, RegionReadSelector,
-    RegionTaxPolicyProjection, RegionTaxPolicyReadPort, RegionTaxPolicyReadRequest,
-    in_process_region_read_port,
+    RegionCurrencyProjection, RegionCurrencyTransactionRead, RegionListRequest, RegionReadPort,
+    RegionReadProjection, RegionReadRequest, RegionReadSelector, RegionTaxPolicyProjection,
+    RegionTaxPolicyReadPort, RegionTaxPolicyReadRequest, in_process_region_read_port,
 };
 #[cfg(feature = "server")]
 pub use services::region::read_port::{
-    in_process_region_tax_policy_read_port, read_region_tax_policy_projection_in_tx,
+    in_process_region_tax_policy_read_port, read_region_currency_projection_in_tx,
+    read_region_tax_policy_projection_in_tx,
 };
 #[cfg(feature = "server")]
 pub use services::{

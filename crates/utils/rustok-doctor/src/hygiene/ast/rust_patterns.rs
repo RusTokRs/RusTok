@@ -565,24 +565,6 @@ impl RustPatternVisitor<'_> {
         );
     }
 
-    fn check_string_format_append(&mut self, call: &ExprMethodCall) {
-        if call.method != "push_str"
-            || call.args.len() != 1
-            || call.turbofish.is_some()
-            || !call.args.first().is_some_and(is_borrowed_format_macro)
-        {
-            return;
-        }
-        self.add(
-            call.span().start().line,
-            RUST_STRING_FORMAT_ALLOCATION,
-            "Temporary format! Allocation Appended to String",
-            Severity::Medium,
-            "push_str receives a borrowed format! result, which allocates a temporary String before copying its bytes into the destination.",
-            "Append directly with write! using std::fmt::Write, or push_str/push individual fragments. Keep format! when the newly allocated String is itself the required result.",
-        );
-    }
-
     fn check_boxed_collection(&mut self, call: &ExprCall) {
         let Expr::Path(function) = call.func.as_ref() else {
             return;
@@ -1923,10 +1905,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             );
         }
 
-        if method == "push_str" {
-            self.check_string_format_append(item);
-        }
-
         visit::visit_expr_method_call(self, item);
     }
 
@@ -2613,16 +2591,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 Severity::Medium,
                 "A direct chars().count() computes the entire Unicode scalar count only to test whether it exceeds the upper bound.",
                 "Keep the same Unicode scalar limit. For long inputs, consider overflow-safe UTF-8 byte-length bounds or a bounded character scan, and measure near the limit before replacing count().",
-            );
-        }
-        if matches!(&item.op, BinOp::AddAssign(_)) && is_borrowed_format_macro(&item.right) {
-            self.add(
-                item.span().start().line,
-                RUST_STRING_FORMAT_ALLOCATION,
-                "Temporary format! Allocation Appended to String",
-                Severity::Medium,
-                "String += &format!(...) allocates a temporary String before copying it into the destination.",
-                "Append directly with write! using std::fmt::Write, or push_str/push individual fragments. Keep format! when the new String is itself required.",
             );
         }
         visit::visit_expr_binary(self, item);
@@ -5362,16 +5330,6 @@ fn is_box_leak(path: &Path) -> bool {
 
 fn is_zero(expression: &Expr) -> bool {
     unsigned_literal(expression).is_some_and(|(value, _)| value == 0)
-}
-
-fn is_borrowed_format_macro(expression: &Expr) -> bool {
-    let Expr::Reference(reference) = strip_parens(expression) else {
-        return false;
-    };
-    matches!(
-        strip_parens(&reference.expr),
-        Expr::Macro(mac) if path_matches(&mac.mac.path, &["format", "std::format", "alloc::format"])
-    )
 }
 
 // Cover the rustfmt-split SeaORM-shaped read missed by the existing lexical

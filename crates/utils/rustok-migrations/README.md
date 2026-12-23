@@ -477,6 +477,14 @@ See [the database architecture](../../../docs/architecture/database.md) and the
 
 ### Known Limitations / Pending Implementation
 
+The [base source list](src/lib.rs) includes [nine Digital Keys migrations](../../modules/rustok-digital-key/src/migrations/mod.rs)
+even for Core. The pilot inventory's feature filter can miss a package with
+an empty feature set. During [profile verification](../../../docs/modules/module-presets-plan.md#module-interaction-review),
+compare the executable source list with the actual PostgreSQL journal and
+relations on clean Core and Digital Case installs. Check for retained
+dependents before scoping new installations. Preserve applied history and
+test upgrade and restore separately.
+
 The executable inventory contains owner declarations only; most migrations
 currently have no safety metadata. Trusted immutable source/build coverage,
 stable release seals and production authorization remain unimplemented.

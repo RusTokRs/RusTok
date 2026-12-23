@@ -40,6 +40,9 @@ authoring module to be installed and enabled.
 
 ## Known Limitations / Pending Implementation
 
+The [contract package](docs/implementation-plan.md#contract-package) still
+requires server and storage dependencies for its embedded factory.
+
 The executable model is a linear plan with explicit inverse actions.
 Cron uses its own fenced firing path with inline waits up to 60 seconds.
 The non-cron continuation worker uses the `workflow_cron_enabled` background

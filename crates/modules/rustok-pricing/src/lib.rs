@@ -34,7 +34,8 @@ mod tests;
 pub use error::{PricingPublicError, map_pricing_port_error, map_pricing_service_error};
 #[cfg(feature = "server")]
 pub use integrations::{
-    InProcessPricingReadPort, InProcessPricingWritePort, PriceListTranslationChangeLifecycle,
+    InProcessPricingReadPort, InProcessPricingWritePort, NativeProductPricingPort,
+    NativeProductVariantPricingReferencePort, PriceListTranslationChangeLifecycle,
     PriceListTranslationChangeRecord, PriceListTranslationTargetProvider,
     PricingProductPricingPortAdapter, ensure_pricing_tables, in_process_price_list_owner_port,
     in_process_pricing_read_port, in_process_pricing_write_port, in_process_product_pricing_port,
@@ -81,3 +82,11 @@ pub use rustok_pricing_ports::STOREFRONT_CARD_PRICE_READ_CLAIM;
 mod channel_runtime;
 #[cfg(feature = "server")]
 pub use channel_runtime::PricingChannelRuntime;
+
+/// Host-selected Region reader consumed by scoped quotes.
+#[cfg(feature = "server")]
+pub type PricingRegionReadPort = std::sync::Arc<dyn rustok_region_ports::RegionReadPort>;
+/// Host-selected Region participant for a native quote snapshot.
+#[cfg(feature = "server")]
+pub type PricingRegionCurrencyTransactionRead =
+    rustok_region_ports::RegionCurrencyTransactionRead<sea_orm::DatabaseTransaction>;

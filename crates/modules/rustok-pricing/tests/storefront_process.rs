@@ -123,7 +123,7 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
     let bus = rustok_test_utils::mock_transactional_event_bus();
     let embedded = rustok_product::CatalogService::new(database.clone(), bus.clone())
         .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
-            database.clone(),
+            Some(rustok_product::in_process_product_variant_pricing_reference_port()),
             bus,
             Some(rustok_pricing::PricingChannelRuntime::from(
                 rustok_channel::ports::in_process_channel_reference_runtime(database.clone()),

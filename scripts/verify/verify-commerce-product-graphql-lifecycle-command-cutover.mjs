@@ -65,6 +65,8 @@ for (const required of [
   "ProductCatalogCommandRuntime::in_process_with_collaborators(",
   "rustok_pricing::in_process_product_pricing_port(",
   "host.with_shared_value(runtime)",
+  "Some(runtime) => runtime.variant_pricing_reference_port()",
+  "product_pricing_reference.clone()",
 ]) {
   requireText(hostComposition, required, "host Product command composition");
 }
@@ -74,12 +76,14 @@ for (const required of [
   "CURRENT_COMMERCE_PRODUCT_CATALOG_COMMAND_RUNTIME",
   "runtime_data.product_catalog_command_runtime()",
   "product_catalog_command_runtime_for_current_graphql_scope(",
-  "ProductCatalogCommandRuntime::in_process_with_pricing(",
-  "rustok_pricing::in_process_product_pricing_port(db.clone())",
+  "ProductCatalogCommandRuntime::in_process_with_collaborators(",
+  "rustok_pricing::in_process_product_pricing_port(",
+  "Some(rustok_product::in_process_product_variant_pricing_reference_port())",
   "product_catalog_command_runtime: ProductCatalogCommandRuntime",
   "pub fn product_catalog_command_runtime(&self) -> ProductCatalogCommandRuntime",
   ".shared_get::<ProductCatalogCommandRuntime>()",
-  "commerce GraphQL requires ProductCatalogCommandRuntime in host composition",
+  "CommerceGraphqlRuntimeError::MissingHostDependency(",
+  '"ProductCatalogCommandRuntime"',
 ]) {
   requireText(graphqlRuntime, required, "scoped GraphQL Product command runtime");
 }

@@ -172,6 +172,7 @@ rustok-digiseller-connector = { workspace = true, optional = true }
 rustok-automation = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-commerce-foundation.workspace = true
 rustok-search = { workspace = true, features = ["graphql"] }
 axum.workspace = true
 rustok-storage.workspace = true

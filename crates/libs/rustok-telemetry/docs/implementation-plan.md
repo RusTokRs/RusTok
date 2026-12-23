@@ -133,6 +133,19 @@ duration, one delivered offset, a local cursor counter or Redis state.
    connecting evaluator decision, relation state, cache snapshot, durable
    generation and recovery action.
 
+## Operation measurements
+
+- [ ] For the [first installed sale](../../../../docs/roadmaps/platform-delivery.md#functional-mvp),
+  trace actual SeaORM calls before adding instruments. Check what existing
+  duration and error helpers observe. Measure SQL count, total time,
+  repeated query shapes, slow transactions, lock waits and pool pressure
+  for one bounded operation. Record gaps separately from zero activity.
+- [ ] Compare one inventory row with a full page including journal links.
+  Establish a query budget from observed behavior, then add a consumer
+  regression that detects per-row queries. Keep operation names bounded.
+  Never publish raw SQL, values, user or tenant identifiers in metrics.
+  Test concurrent requests for attribution leaks and disabled telemetry.
+
 ## Verification
 
 - Contract tests cover every public use case.

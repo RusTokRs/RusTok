@@ -35,10 +35,10 @@ It provides one canonical source of truth for both build-time tooling (`apps/ser
 
 ## Known Limitations / Pending Implementation
 
-The native server selector filters a subset of Cargo defaults. Unmanaged
-optional roots survive even for the twelve-owner Core manifest, so the
-release preflight rejects it. The [composition review](../../../docs/modules/module-presets-plan.md#composition-review-on-2026-12-12)
-records the reproducer and the remaining graph, build and startup checks.
+The thirteen-owner Core and Digital Case inputs pass feature selection.
+The root dependency validator sees only declared edges. Inconsistent
+inputs can fail later during Cargo feature expansion. Marketplace membership
+and standalone Admin selection still need [profile verification](docs/implementation-plan.md#profile-verification).
 
 ## Interactions
 

@@ -565,6 +565,10 @@ remain authoritative. Creation/edit journals are unchanged.
 
 ## Known Limitations / Pending Implementation
 
+The [HTTP test fixture](tests/support/transport.rs) wraps invalid JSON in
+`raw_body`. Status-only checks can miss a malformed response. See the
+[API test plan](docs/implementation-plan.md#api-test-reference).
+
 Both admin clients retain moderation commands across ambiguous responses and tab
 reloads. Confirmed failed receipts now release the retained decision through
 native typed outcomes or GraphQL rejection metadata. A confirmed stale revision

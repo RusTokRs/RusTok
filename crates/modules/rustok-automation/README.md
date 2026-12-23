@@ -18,5 +18,9 @@ See the [API](CRATE_API.md) and [implementation plan](docs/implementation-plan.m
 
 ## Known Limitations
 
+[Webhook admission](docs/implementation-plan.md#public-contracts) still
+constructs the Tenant reader locally. The Automation preset currently omits this module. Stock selects it, but
+standalone Admin feature selection omits its UI. See [build selection](docs/implementation-plan.md#build-selection).
+
 No visual graph scheduler or credential vault is provided. Script generation
 requires a registered runner. External integrations need explicit bindings.

@@ -1,5 +1,35 @@
 # Implementation Plan for `rustok-modules`
 
+## Operation diagnostics
+
+- [ ] For [Digital Case](../../../../docs/roadmaps/platform-delivery.md#functional-mvp),
+  explain whether the current operator can post an issue cost. Reuse
+  `StaticInstalledModuleView`, `StaticModuleRegistryView` and
+  `ModuleEffectivePolicyView`. Separate reviewed selection, installed
+  release, observed running build, registration, database readiness,
+  tenant policy, settings, provider availability and actor authorization.
+  Obtain operation-specific facts from their owners. Mark unobserved
+  or stale facts unknown. Keep private policy inputs out of the result.
+- [ ] Compare the [CLI](../../../utils/rustok-cli/docs/implementation-plan.md#operator-diagnostics)
+  and both authorized Admin views against the real operation. Withdraw
+  Accounting for one tenant, revoke an operator grant and restore each
+  independently. The second tenant and unrelated stock operations must
+  remain usable. An explanation grants no authority to execute.
+
+## Composition changes
+
+- [ ] In [host admission](../../../../apps/server/src/services/platform_composition.rs),
+  additive confirmation checks all new members. Direct installation
+  chooses its path by the requested slug and can expand dependencies.
+  Compare both paths for equivalent intent. Check each added prerequisite
+  against supported membership before a write. Start with individual Blog
+  from Core, then the [Blog and Community presets](../../../../docs/modules/module-presets-plan.md#interaction-cases-in-delivery-order).
+  A refused request leaves the manifest, defaults and build queue unchanged.
+- [ ] Check removal against ordinary dependents and co-requisites. Verify
+  tenant-only withdrawal separately. Recheck the exact composition revision
+  at confirmation and test concurrent requests, retry and failed rollout
+  against the last observed release.
+
 ## Core lifecycle follow-up: native composition mutation atomicity (2026-12-08)
 
 Native install, uninstall and version-pin changes now validate a complete
@@ -1413,7 +1443,13 @@ facts and exact persisted context/deadline before commit. One-use worker and
 traffic consumption plus ingress dispatch and observation settlement verify the
 persisted receipt and original deadline after the guarded write. Read-only
 traffic/ingress checks cannot extend the decision or readiness freshness.
-Production serving lease/activation settlement and physical supervision
+Native serving authorization, continuity and renewal now check the
+exact persisted grant and original deadline; renewal cannot settle after the
+previous generation expires. Update activation rechecks full command
+context, authority and exact release/rollout/assignment/activation facts
+after transactional outbox writes, with the original live lease and fresh
+observation. Recovery cutover inspection validates the same original ingress
+observation digest. Sustained Recovery serving and physical supervision
 remain separate work.
 Platform composition now uses the same platform-scoped context. Its receipt is
 isolated in the shared ledger's explicit `platform` namespace, keeps the full

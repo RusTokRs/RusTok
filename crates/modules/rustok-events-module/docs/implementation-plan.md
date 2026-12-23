@@ -376,6 +376,26 @@ evidence are retained.
 4. Replace delegated health with composed live readiness only when host runtime
    context can be injected without reversing dependencies.
 
+## Delivery diagnostics
+
+For the [platform roadmap](../../../../docs/roadmaps/platform-delivery.md#diagnostics),
+start with one existing Outbox consumer. Prove the same observations
+separately for an admitted Iggy route before claiming parity.
+
+- [ ] Correlate the owner commit, durable capture, delivery attempts,
+  registered listener, match, consumer effect and acknowledgement through
+  existing envelope and receipt identities. Show the last confirmed step
+  and any unknown or expired evidence. Keep host-global reads behind
+  host authority and tenant-owned observations scoped to their caller.
+- [ ] Exercise successful processing, no applicable consumer, policy skip,
+  missing required binding, retry pending, terminal failure, dead letter
+  and successful replay. Inject a crash between effect and acknowledgement.
+  Check the owner effect once after redelivery. Transport success alone
+  cannot establish an updated projection.
+- [ ] Use [Blog to Search](../../rustok-search/docs/implementation-plan.md#blog-delivery-diagnostics)
+  as the projection case. Keep payloads out of reports and correlation
+  identifiers out of metric labels. Reuse the existing registries.
+
 ## Verification
 
 - `node scripts/verify/verify-host-global-authority-boundary.mjs`

@@ -72,7 +72,7 @@ current findings without requiring old Rust bodies to parse.
 Native Rust engineering checks are implemented in Doctor's own syn AST pass:
 borrowed clone/owned-conversion candidates (including immediate
 read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy
-opportunities, Box::leak lifetime escapes, temporary format! append,
+opportunities, Box::leak lifetime escapes,
 explicit temporary Vec collection, direct JSON serialization buffers, bounded named JSON size guards for to_vec/to_string whose remaining visible scope uses only encoded byte length, and narrow JSON buffers consumed only by SHA-256 at a return boundary, front-removal and shrinking inside loops,
 a narrow contains_key/insert branch pattern,
 redundant collection boxing, LinkedList use, packed struct/union layout
@@ -156,7 +156,8 @@ catalog with its source, compiler, or owner review status.
 Pass `--cargo-diagnostics FILE` to include selected rustc and Clippy findings
 from a Cargo JSON capture of the working tree. Selecting any compiler rule
 with `--rule` requires that file. Doctor reads the capture without running
-a build. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
+a build. Temporary format! appends are compiler-owned via the opt-in
+`clippy::format_push_string` diagnostic. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
 
 `hotspots` ranks Rust files by line count and labels test files. Generated
 and vendored files are counted separately in the exclusions. Use `--json`

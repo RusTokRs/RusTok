@@ -96,6 +96,17 @@ Fulfillment. Missing Fulfillment may block physical execution but must not block
 digital order creation or historical reads. The canonical matrix is in
 [`docs/architecture/settings.md`](../../../../docs/architecture/settings.md).
 
+## Flex attached values
+
+- [ ] Trace [Order's attached value commands](../src/services/order.rs)
+  through the host. Compare [Flex ports](../../flex/ports/src/lib.rs) with
+  the schema, policy, preparation, localized persistence and cleanup calls.
+  Specify any missing operation with Flex before moving the runtime binding.
+- [ ] Keep the Order lock, metadata and localized writes in one admitted
+  transaction. Test update, clear, rollback after a failed localized write,
+  preservation of unrelated metadata, locale fallback, tenant isolation and
+  withdrawal. Check the consumer graph and rerun the [layout check](../../../../docs/research/fluid-backend-architecture-unified-plan.md#contract-package-layout-checks).
+
 ## FFA/FBA boundary
 
 - FFA status: `in_progress`

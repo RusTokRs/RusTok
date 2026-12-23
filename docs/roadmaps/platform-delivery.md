@@ -1,0 +1,181 @@
+---
+id: doc://docs/roadmaps/platform-delivery.md
+doc_type: implementation_plan
+status: active
+owner: platform-architecture
+language: markdown
+---
+
+# RusToK delivery roadmap
+
+**Move every module to public contracts first. Then derive builds, verify
+installation and recovery, and run the first store.** The functional MVP
+ends with a paid order on the installed Digital Case release. The platform
+MVP ends when an outside author can extend and operate a supported release.
+Both milestones are open.
+
+This plan sets cross-team priorities and acceptance criteria. The
+[owner plans](../modules/implementation-plans-registry.md) keep task status,
+commands and evidence. The [architecture decision](../../DECISIONS/2026-12-13-contract-first-fluid-architecture.md)
+and [release checklist](../release/RELEASE_READINESS_CHECKLIST.md) still apply.
+
+## Start here
+
+### 1. Public contracts for every module
+
+Use the [FBA inventory](../research/fluid-backend-architecture-unified-plan.md#public-contract-migration-by-module)
+as the work list. Include Core, optional and unselected modules, Workflow
+and Automation. For each incoming and outgoing operation, trace the caller
+to the owner through its public port, event or supported API. Remove access
+to foreign storage, internal services and implementation types. Keep private
+operations local. Embedded calls can stay in process.
+
+Start with the [open contract work](../research/fluid-backend-architecture-unified-plan.md#next-open-binding).
+Use [isolated checks](../../xtask/docs/implementation-plan.md#isolated-module-checks)
+and [consumer tests](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
+during migration. Check affected scaffold templates after the contract
+passes. Record remaining paths even when the module already has a ports package.
+
+**Ready for builds** when every owner has been reviewed, all existing
+cross-module operations use verified public contracts, no private access
+or unexplained implementation coupling remains, and each requirement has
+an explicit owner. Track [coverage by operation](../research/fluid-backend-architecture-unified-plan.md#how-to-measure-progress).
+Independent deployment and new features have their own later checks.
+
+#### API tests during contract migration
+
+For every migrated operation, test the public contract through a real
+consumer and each exposed API. Start with the [Blog edit](../../crates/modules/rustok-blog/docs/implementation-plan.md#api-test-reference)
+over REST and GraphQL, then verify [Digital Keys invoice replay](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#invoice-api-tests)
+over HTTP. Use a narrow host and explicit identities. Check the response,
+committed state, emitted events and absence of duplicate effects after
+retry. Include denial, tenant isolation and withdrawal where applicable.
+
+Build the [shared test helpers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
+from these two cases. Then [generate tests](../../xtask/docs/implementation-plan.md#generated-api-tests)
+for the interfaces a module actually publishes. Repeat critical requests
+against the installed release in stage 3 to verify real login, routing
+and provider selection.
+
+### 2. Derive and verify builds
+
+Start from reviewed product choices and owner declarations. Automatically
+expand mandatory dependencies and co-requisites, derive the role features
+and bind optional providers only when selected. A contract import alone
+cannot decide whether to install a provider. Reject contradictory inputs
+before queueing a build and explain which operation requires each addition.
+
+Compare preview, worker, Installer CLI, server, clients and migration sources
+against the [same selection](../modules/module-presets-plan.md#module-interaction-review).
+Require both inclusion and omission tests. Resolve the [known validation failures](../../xtask/docs/implementation-plan.md#restore-the-baseline)
+and [Marketplace mismatch](../../crates/libs/rustok-manifest/docs/implementation-plan.md#profile-verification).
+Use the [small Digital Keys combinations](../modules/module-presets-plan.md#digital-keys-build-cases)
+to isolate each dependency before accepting the full project artifacts.
+
+### 3. Install, disable, recover and replay
+
+Use [admitted builds](../../crates/utils/rustok-installer/docs/implementation-plan.md#pilot-acceptance-order)
+from one revision. Install on clean databases. Check the journal, tables,
+active owners, APIs, clients and workers after restart. Withdraw one module
+for one tenant, verify unrelated work and a second tenant, then restore and
+retry with the original identities. Confirm [diagnostics](#diagnostics)
+match observed behavior. Recover from an interrupted update and backup
+before the [paid-order rehearsal](#functional-mvp).
+
+The earlier [prepared CLI installs](../modules/module-presets-plan.md#first-end-to-end-scenario)
+and [API pilot](../modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table)
+provide regression cases. Repeat them together on the resulting build.
+
+## Functional MVP
+
+Use the [two pilot manifests](../modules/module-presets-plan.md#current-pilot-and-digital-case)
+for Core (13 owners) and Digital Case (18).
+Run the embedded backend on PostgreSQL with transactional Outbox delivery.
+Keep the existing Magento storefront and deploy Next.js Admin separately.
+Use DigiSeller as a tenant-controlled adapter in Digital Case.
+
+| In order | Required evidence on the release candidate |
+| --- | --- |
+| 1. Install | From documented host prerequisites and admitted artifacts, complete preflight, migration, bootstrap, administrator login, readiness and restart without editing sources or compiling Rust at the target. Compare selected and observed owners, tables, API and UI. Prove refusal of a mismatched bundle. |
+| 2. Verify lifecycle | Disable and restore each optional integration independently. Exercise failed updates, rollback, restore and replay as described in [stage 3](#3-install-disable-recover-and-replay) before running the store. |
+| 3. Operate | In external Admin verify login, roles, module switches, settings and localized failures. [Receive stock](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#installed-operator-scenario), post the receipt, process a paid invoice, disclose only assigned units and post issue cost. Reconcile both journal entries and the audit. |
+| 4. Rehearse cutover | Exercise [Magento delivery](../../DECISIONS/2026-12-09-digital-key-custody.md#failure-semantics) and [DigiSeller replay](../../crates/modules/rustok-digiseller-connector/docs/implementation-plan.md#local-work-phases) separately in staging. Cover duplicate and concurrent requests, interrupted delivery, empty stock, revoked access, disabled providers and two tenants. |
+| 5. Reconcile | Repeat recovery with the staged order. Compare stock, receipts, disclosure history and balances before reopening traffic. Verify [diagnostics](#diagnostics) and record baseline performance. |
+| 6. Launch | After rehearsal, run a controlled paid order on the approved deployment. Confirm one allocation per requested unit and one balanced posting per eligible nonzero movement. Confirm that zero-cost movements create no journal entry. Resolve discrepancies before expanding traffic. |
+
+**Acceptance rule.** All required scenarios must pass. Any unresolved critical
+defect, duplicate allocation or posting, unauthorized disclosure or tenant
+leak blocks launch. Record revision, exact artifacts, configuration, results,
+redacted references and unresolved failures in the responsible owner plan.
+Rerun affected cases after fixes. A skipped or simulated check stays open.
+
+Manual stock posting is the baseline. Enable automated posting only after
+its scheduler and recovery checks. A stock issue establishes cost. Revenue,
+refunds and settlement require separate verified financial facts. Keep the
+[commercial expansion hypotheses](../research/digital-distribution-plan.md)
+separate from technical acceptance.
+
+### Diagnostics
+
+- Follow one real refusal from [CLI](../../crates/utils/rustok-cli/docs/implementation-plan.md#operator-diagnostics)
+  to the owner decision. Give the operator a redacted reason and safe action.
+  Verify supported Admin actions in both clients. Record mounted client
+  results separately from API checks and simulated browser responses.
+- Trace an actual [Events delivery](../../crates/modules/rustok-events-module/docs/implementation-plan.md#delivery-diagnostics)
+  from commit through acknowledgement or retry. Diagnose manual posting
+  through its owner receipt and automatic posting through its job. Never
+  infer a journal entry from event delivery. The Blog to Search example
+  belongs in a separate fixture. Verify that an operator can diagnose
+  failures without logging keys, customer data, credentials or payloads.
+- Record workload, p50/p95/p99 latency, throughput, errors, CPU, memory and
+  [SQL cost](../../crates/libs/rustok-telemetry/docs/implementation-plan.md#operation-measurements).
+  Measure cold and warm runs before setting regression thresholds.
+
+Keep owner reads local where possible. For required cross-owner reads
+start with the [Direct Query Graph path](../../crates/modules/rustok-index/docs/implementation-plan.md#query-graph-delivery).
+Qualify materialized Index reads per operation. Search owns ranked results
+and its own projection. Index, Search and Iggy Connector remain Core.
+The pilot requires neither an Iggy broker nor inter-module RPC. Use the
+existing Cache owner and document any operation that needs Redis. Check
+actual linked features separately from running services.
+
+## Platform MVP
+
+The authoring work can start during the pilot. Use the functional release
+as the operational baseline before offering the platform to outside teams.
+
+1. **Create and test.** Generate a localized record through the
+   [native scaffold](../../xtask/docs/implementation-plan.md#module-authoring-sequence)
+   and add business behavior. Prove registration, permissions, events,
+   optional bindings and selected clients through real entry points. Compare
+   manual corrections, clean and incremental test time and peak memory.
+   Publish tested examples, generated reference docs and diagnostic steps.
+2. **Extend from another repository.** Have an independent author implement
+   one useful operation with only [published contracts](../modules/module-authoring.md#select-an-extension-profile).
+   Exercise review, [installation through Admin](../modules/module-control-plane-consolidation-plan.md),
+   update, disable,
+   revocation, removal and data recovery. Native changes use reviewed builds.
+   Prove each advertised native, [WASM SDK](../../crates/utils/rustok-module-sdk/docs/implementation-plan.md),
+   external API or remote provider
+   profile independently, including incompatible and unavailable providers.
+3. **Qualify products.** Start with the existing [Content fixture](../architecture/distribution-profiles.md#content-build-input)
+   and [preset catalog](../modules/module-presets-plan.md#2-initial-preset-catalog-owner-source-pending-verification).
+   Exercise Website/CMS, Automation, Blog and Community before broader
+   Commerce and Marketplace combinations. Publish only tested selections with install,
+   business, upgrade and recovery evidence. Preserve custom selection.
+4. **Prove independent use.** An outside developer follows the published
+   [quickstart](../../crates/utils/rustok-cli/docs/implementation-plan.md#first-developer-scenario),
+   builds, deploys and diagnoses a project without private
+   platform access or supplier-specific host edits. Verify the
+   [external evidence](../backend/module-backend-verification.md#external-contract-evidence)
+   and release checklist for every advertised profile before public release.
+
+## Work driven by measured need
+
+| Trigger | Decision and evidence |
+| --- | --- |
+| Embedded execution misses an operational requirement | Follow the [FBA admission gate](../research/fluid-backend-architecture-unified-plan.md#completion-and-re-entry-gate). Compare the same authorized workload in embedded and approved dedicated, hybrid or distributed deployments. Vary Index, Redis and cache warmth separately. Include network calls, recovery and consistency alongside latency and resource use. |
+| Repeated operational failures or backlogs | Inventory existing jobs, schedules, retry limits, failed work and replay first. Evaluate uniqueness, overlap prevention, rate limits and batches per consumer. Bound debounce latency for replaceable projections only. Preserve every financial and custody fact. Keep [Workflow and Automation](../../DECISIONS/2026-12-22-workflow-and-automation.md) on their existing plans. |
+| Repeated developer work | Measure duplication in request context, validation, transactions, error mapping, pagination and test factories. Simplify shared APIs only after independent consumers demonstrate the same semantics. Check compilation and async type depth from a typical consumer. Keep SeaORM and explicit owner dependencies. |
+| A release needs gradual rollout or partial maintenance | Prove a concrete operator case, draining, recovery and revocation first. A rollout flag can narrow eligible traffic only within current composition, settings and permissions. |
+| Independent suppliers and sustained traffic | Expand the module marketplace and optimize supported topologies using observed demand and comparable benchmarks. The commerce Marketplace preset has separate acceptance. |

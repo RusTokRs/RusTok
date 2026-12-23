@@ -4,6 +4,10 @@ Administrative Flex attached-value update/clear uses explicit Order-owned embedd
 
 ## Known Limitations / Pending Implementation
 
+Order still imports the Flex runtime for attached fields. The [contract
+migration](docs/implementation-plan.md#flex-attached-values) must preserve
+the shared transaction and localized values.
+
 The mandatory bounded saved-inventory-binding read and its return-restock consumer are source-only.
 The original six projections remain intact; compilation, SQL, mounted/remote parity and regressions
 are unrun. This read is not shipment/cancellation movement provenance or stock availability. See the

@@ -11,6 +11,7 @@ use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
 use rustok_core::events::ValidateEvent;
 use rustok_core::{generate_id, money};
 use rustok_events::DomainEvent;
+use rustok_product_ports::{ProductCatalogPriceRevision, ProductPricingFailure};
 
 use super::PricingService;
 use super::resolution::{self, ResolutionError};
@@ -374,7 +375,7 @@ impl PricingService {
         channel_id: Option<Uuid>,
         channel_slug: Option<String>,
     ) -> CommerceResult<PriceAdjustmentPreview> {
-        self.require_embedded_variant_service_state()?;
+        self.require_product_write_service_capabilities()?;
         validate_discount_percent(discount_percent)?;
         let txn = self.db.begin().await?;
         let (_, preview) = self
@@ -598,7 +599,7 @@ impl PricingService {
         min_quantity: Option<i32>,
         max_quantity: Option<i32>,
     ) -> CommerceResult<entities::price::Model> {
-        self.require_embedded_variant_service_state()?;
+        self.require_product_write_service_capabilities()?;
         let txn = self.db.begin().await?;
         let (saved, _) = self
             .write_scoped_price_tier_in_tx(
@@ -637,7 +638,7 @@ impl PricingService {
         min_quantity: Option<i32>,
         max_quantity: Option<i32>,
     ) -> CommerceResult<(entities::price::Model, Option<PriceAdjustmentPreview>)> {
-        self.require_embedded_variant_service_state()?;
+        self.require_product_write_service_capabilities()?;
         if tenant_id.is_nil() || actor_id.is_nil() || variant_id.is_nil() {
             return Err(CommerceError::Validation(
                 "tenant_id, actor_id, and variant_id must not be nil UUIDs".to_string(),
@@ -651,7 +652,11 @@ impl PricingService {
             ));
         }
         let currency_code = normalize_resolution_currency(currency_code)?;
-        let variant_product_id = load_variant_for_update_in_tx(txn, tenant_id, variant_id).await?;
+        let reference = self
+            .product_catalog_read_runtime
+            .variant_pricing_reference_port();
+        let variant_product_id =
+            load_variant_for_update_in_tx(reference.as_deref(), txn, tenant_id, variant_id).await?;
 
         let normalized_channel_slug = normalize_channel_slug(channel_slug.as_deref());
 
@@ -844,13 +849,15 @@ impl PricingService {
             && saved.min_quantity.is_none()
             && saved.max_quantity.is_none()
         {
-            record_catalog_price_revision(
+            self.record_catalog_price_revision(
                 txn,
-                tenant_id,
-                variant_product_id,
-                variant_id,
-                price_event_id,
-                actor_id,
+                ProductCatalogPriceRevision {
+                    tenant_id,
+                    product_id: variant_product_id,
+                    variant_id,
+                    price_event_id,
+                    actor_id,
+                },
             )
             .await?;
         }
@@ -868,14 +875,19 @@ impl PricingService {
         variant_id: Uuid,
         prices: Vec<PriceInput>,
     ) -> CommerceResult<()> {
-        self.require_embedded_variant_service_state()?;
+        self.require_product_write_service_capabilities()?;
         if tenant_id.is_nil() || actor_id.is_nil() || variant_id.is_nil() {
             return Err(CommerceError::Validation(
                 "tenant_id, actor_id, and variant_id must not be nil UUIDs".to_string(),
             ));
         }
         let txn = self.db.begin().await?;
-        let variant_product_id = load_variant_for_update_in_tx(&txn, tenant_id, variant_id).await?;
+        let reference = self
+            .product_catalog_read_runtime
+            .variant_pricing_reference_port();
+        let variant_product_id =
+            load_variant_for_update_in_tx(reference.as_deref(), &txn, tenant_id, variant_id)
+                .await?;
 
         // Admit the complete batch before writing any row or event.
         let mut seen = HashSet::new();
@@ -1023,13 +1035,15 @@ impl PricingService {
             }
         }
         if let Some(price_event_id) = last_catalog_price_event {
-            record_catalog_price_revision(
+            self.record_catalog_price_revision(
                 &txn,
-                tenant_id,
-                variant_product_id,
-                variant_id,
-                price_event_id,
-                actor_id,
+                ProductCatalogPriceRevision {
+                    tenant_id,
+                    product_id: variant_product_id,
+                    variant_id,
+                    price_event_id,
+                    actor_id,
+                },
             )
             .await?;
         }
@@ -1062,50 +1076,55 @@ impl PricingService {
 
     pub(crate) async fn ensure_variant_tenant(
         &self,
+        txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
         variant_id: Uuid,
     ) -> CommerceResult<()> {
-        self.require_embedded_variant_service_state()?;
-        if tenant_id.is_nil() || variant_id.is_nil() {
-            return Err(CommerceError::Validation(
-                "tenant_id and variant_id must not be nil UUIDs".to_string(),
-            ));
+        let reference = self
+            .product_catalog_read_runtime
+            .variant_pricing_reference_port()
+            .ok_or_else(product_reference_unavailable)?;
+        let references = reference
+            .read_variant_parents_in_tx(txn, tenant_id, &[variant_id])
+            .await?;
+        match references.as_slice() {
+            [] => Err(CommerceError::VariantNotFound(variant_id)),
+            [reference] => validate_pricing_variant_reference(reference, tenant_id, variant_id),
+            _ => Err(CommerceError::Core(rustok_core::error::Error::Internal(
+                "Product pricing reference returned duplicate identities".into(),
+            ))),
         }
-        if !rustok_product::services::catalog_references::variant_exists_in_conn(
-            &self.db, tenant_id, variant_id,
-        )
-        .await?
-        {
-            return Err(CommerceError::VariantNotFound(variant_id));
-        }
-        Ok(())
     }
-}
 
-async fn record_catalog_price_revision(
-    txn: &sea_orm::DatabaseTransaction,
-    tenant_id: Uuid,
-    product_id: Uuid,
-    variant_id: Uuid,
-    price_event_id: Uuid,
-    actor_id: Uuid,
-) -> CommerceResult<()> {
-    rustok_product::services::catalog_references::record_catalog_base_price_change_in_tx(
-        txn,
-        tenant_id,
-        product_id,
-        variant_id,
-        price_event_id,
-        Some(actor_id),
-    )
-    .await
-    .map_err(|error| match error {
-        rustok_product::CommerceError::Database(error) => CommerceError::Database(error),
-        rustok_product::CommerceError::Core(error) => CommerceError::Core(error),
-        _ => CommerceError::Core(rustok_core::error::Error::Internal(
-            "Product catalog price revision could not be recorded".into(),
-        )),
-    })
+    async fn record_catalog_price_revision(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        change: ProductCatalogPriceRevision,
+    ) -> CommerceResult<()> {
+        let revision = self
+            .product_catalog_read_runtime
+            .catalog_price_revision_port()
+            .ok_or_else(|| {
+                CommerceError::Core(rustok_core::error::Error::External(
+                    "Selected Product price revision participant is unavailable".to_owned(),
+                ))
+            })?;
+        revision
+            .record_base_price_change_in_tx(txn, change)
+            .await
+            .map_err(|error| match error {
+                ProductPricingFailure::Database(error) => CommerceError::Database(error),
+                ProductPricingFailure::Core(error) => CommerceError::Core(error),
+                ProductPricingFailure::Unavailable => {
+                    CommerceError::Core(rustok_core::error::Error::External(
+                        "Selected Product price revision participant is unavailable".to_owned(),
+                    ))
+                }
+                _ => CommerceError::Core(rustok_core::error::Error::Internal(
+                    "Product catalog price revision could not be recorded".into(),
+                )),
+            })
+    }
 }
 
 #[cfg(test)]

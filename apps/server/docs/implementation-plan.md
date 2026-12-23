@@ -1,5 +1,24 @@
 # Server App — Implementation Plan
 
+## Catalog and composition
+
+- [ ] Compare [built-in specs](../src/modules/manifest/validation.rs) with
+  package requirements before `merge_module_package_manifest`. Trace
+  `builtin_selection_specs` through [initial and additive preview](../src/modules/manifest/dependency_preview.rs).
+  Across the seven tracked profiles, 69 distinct owners appear. The built-in
+  catalog lists 67. Keep DigiSeller project-specific and resolve discovery
+  of [Automation](../../../crates/modules/rustok-automation/docs/implementation-plan.md#build-selection)
+  on installations that do not already include it. A catalog entry can
+  inherit dependencies from a package. Flag additional mandatory edges.
+  Reconcile the hardcoded Customer edge and its regression fixture with
+  [Commerce](../../../crates/modules/rustok-commerce/README.md#interactions).
+  Exercise guest and signed-in checkout with Customer absent, disabled,
+  unavailable and restored. Preserve actor identity and any independent
+  schema prerequisites.
+- [ ] Run the [composition cases](../../../docs/modules/module-presets-plan.md#interaction-cases-in-delivery-order)
+  through the host and [Modules admission](../../../crates/modules/rustok-modules/docs/implementation-plan.md#composition-changes).
+  Record reviewed, built and served membership separately.
+
 ## Targeted feature rollout and database support
 
 - [ ] Revisit runtime rollout flags for the first named feature that needs a

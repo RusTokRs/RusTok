@@ -80,7 +80,11 @@ for the reverse connection. Use distinct secrets for the two directions.
 ## Interactions
 
 - Depends on `rustok-commerce-foundation` for shared commerce DTOs, entities, and errors.
-- Depends on `rustok-product` data model through variant references.
+- Uses selected [Product ports](../rustok-product/ports/README.md) for
+  native SKU scope/lock, reverse catalog price lifecycle and Product price
+  revision/Index refresh. The direct price command and native SKU read
+  paths no longer call Product's runtime helpers. The Product runtime
+  dependency remains for catalog/replay and Index paths.
 - Used by `rustok-commerce` as the umbrella/root module of the ecommerce family.
 - Provides the owner-managed `PricingReadPort` factory consumed by durable
   commerce checkout pricing, REST/GraphQL storefront add-to-cart/repricing,
@@ -178,7 +182,8 @@ Regression sources are added but unrun; the limitations below still apply.
 
 - Pricing reads SKU identity through the selected Product runtime. The gRPC profile
   now supplies that identity port on the catalog connection. SKU price authoring still
-  requires embedded Product transaction state, and pricing catalog lists still need
+  requires selected co-located Product reference and price-revision participants;
+  external read identity alone is not sufficient. Pricing catalog lists still need
   additional Product read operations. See the
   [downstream plan](../rustok-commerce/docs/implementation-plan.md#remaining-step-8-work-not-closed-by-this-slice).
 

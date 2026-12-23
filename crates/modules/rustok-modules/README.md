@@ -459,8 +459,10 @@ production readiness. The documented implementation and operational gaps include
 - Native worker, traffic and ingress decisions likewise recheck authority,
   the exact persisted receipt and live deadline before commit. One-use
   consumption, dispatch and observation settlement deny rewritten receipts
-  and expired windows. Sustained serving lease/activation and physical
-  supervision still require separate owner and runtime evidence.
+  and expired windows. Native serving authorization, continuity, renewal
+  and Update activation now recheck exact durable evidence and original
+  lease deadlines after storage/outbox work. Physical supervision and
+  sustained Recovery serving cutover remain separate runtime evidence.
 - Release-safety closure still needs the release-admission installer and update
   coordinator, admission/recovery reconcilers and executor prefetch/readiness,
   authenticated outside-candidate deployment/process supervision, singular

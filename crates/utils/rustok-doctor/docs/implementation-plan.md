@@ -794,6 +794,63 @@ delta: five Rust files, four existing findings omitted, zero new findings
 or parse failures, exit 0 and byte-identical JSON at worker settings 1/4.
 No new IDs, owner edits, Product scans or manual CI.
 
+### Format append compiler ownership
+
+Continued PR #4925 at `7eea2a1e5fff221688de438cb26e9fc4d4019316`;
+refreshed main from `0b1f99e5` to `2b974b64035334339642cdc34b8bf27e48c440b1`.
+Preserved concurrent catalog additions with a three-way reconciliation;
+all 61 Doctor lock records and witness source inputs are unchanged.
+One remaining duplicate category is temporary `format!` appended to
+a String. Pinned Rust/Clippy 1.100.1 proves that opt-in
+`clippy::format_push_string` covers both push_str(&format!(...)) and
+String += &format!(...), including qualified std::format. The ordinary
+Clippy profile emits no such observations unless the lint is enabled.
+
+A type-correct Cargo replay in `tests/fixtures/clippy_format_append.rs`
+uses the PageBuilder percent-encoding and hex loop, Fly CSS escaping
+and the reduced ComponentIndex diagnostic path inputs, plus direct,
+add-assign and qualified controls. Old Doctor identified exactly seven
+locations (12, 22, 34, 44, 50, 51, 52); default Clippy zero, opt-in
+Clippy seven at the same locations, retained format result and direct
+write! clean. Actual Cargo JSON (not a generated diagnostic) imports
+the seven matching lines into Doctor with heuristic confidence and
+Clippy evidence; default capture imports zero. The CLI rejects an
+explicit rule selection without a capture (exit 2), and tests cover
+duplicate imported records.
+
+Transfer `P-RUST-STRING-FORMAT-ALLOCATION` from native Source to
+Compiler ownership, keeping its ID and advisory confidence. Remove
+both AST append matchers, not the independent growing-prefix
+rebuild or other allocation rules. Do not apply Clippy suggestions or
+assume arbitrary custom append receivers have String semantics.
+To include it, capture scoped Cargo JSON with
+`-W clippy::format_push_string`, then select the same source and
+`--cargo-diagnostics FILE`.
+
+Exact source-only replay of 39 non-Product files selected by append
+shape: 119 → 6 total observations. The 113 retired AST records across
+33 files belong to the now compiler-owned category; the remaining six
+are byte-for-byte identical finding objects. Six files had no native
+append observation (test/build or other exclusions). This is a
+source replay plus the seven-location typed Clippy witness, not a
+claim that Clippy was run on all 39 packages. On the previous catalog the total stays 831: 219 source (149 ordinary
+quality, 70 contract-review), 11 compiler imports and 601 owner review.
+Refreshed main adds one unrelated owner-review entry
+(P-MANIFEST-DEPENDENCY-DRIFT), so the merged total is 832, with 602 owner
+review entries. No IDs deleted. Direct constant-regex
+compilation in loops, clone-before-filter and redundant collection
+boxing were also screened by source shape: no new applicable current
+non-Product witness for a separate transfer; do not repeat without
+new evidence or broaden by synthetic cases.
+
+Seven focused tests passed (two native regression and five CLI
+coverage/import/capture checks), as did strict Doctor Clippy and fmt.
+Staged remediation and architecture guard passed. Strict delta of six
+Rust files: zero new findings or AST failures, one matching baseline
+finding omitted, exit 0 and byte-identical JSON at worker settings 1/4.
+No owner code or CI workflow edits,
+Product scans or manually dispatched full CI.
+
 ### Plan status and release boundary
 
 | Phase | Current status |
@@ -3845,7 +3902,7 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-RUST-REVERSED-LITERAL-RANGE` | `R::visit_expr_for_loop` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-SMALLVEC-OVERUSE` | `R::visit_type_path` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-STRINGLY-TYPED-API` | `R::check_string_dispatch` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-STRING-FORMAT-ALLOCATION` | `R::check_string_format_append`, `R::visit_expr_binary` | `examples::ast_rust_engineering_reports_temporary_format_append_only`; `examples::ast_rust_engineering_reviews_numeric_integrity` |
+| `P-RUST-STRING-FORMAT-ALLOCATION` | Compiler import: `clippy::format_push_string` (native matcher retired) | `examples::temporary_format_append_is_owned_by_clippy`; `cli::format_append_is_imported_from_clippy_without_a_native_duplicate` |
 | `P-RUST-UNBUFFERED-FILE-BYTES` | `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-UNNECESSARY-BOXING` | `R::check_boxed_collection`, `R::visit_type_path` | `examples::ast_rust_engineering_reports_redundant_collection_indirection_and_linked_lists` |
 | `P-RUST-UNNECESSARY-CLONE` | `R::check_borrowed_conversion` | `examples::ast_rust_engineering_reports_borrowed_clone_and_owned_conversion_candidates`; `examples::ast_rust_engineering_skips_test_only_scopes_and_ignores_comments_and_strings`; +3 named references |

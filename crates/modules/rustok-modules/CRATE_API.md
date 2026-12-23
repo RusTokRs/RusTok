@@ -352,8 +352,12 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   Receipt replay cannot grant new authority or move the rollout phase.
   `authorize_native_serving` requires a separate operator decision and
   an exact, still-fresh ingress receipt. It issues a five-second lease with
-  an explicit authorization horizon. The exact executor may renew only a
-  live generation using a newer ingress measurement; neither a replay nor
+  an explicit authorization horizon. The signed authority, exact operator
+  context, persisted lease and ingress evidence are checked after storage.
+  The exact executor may renew only a live generation using a newer ingress
+  measurement; both the preceding and new generations must be live at
+  write settlement. Reads and renewal use the persisted issue time as a
+  lower bound on their DB-clock sample. Neither a replay nor
   a read extends it. Expiry, revoked epoch or a changed owner plan deny
   renewal. The pre-Active phase remains part of the admission fence until
   the separate owner-only `activate_native_serving` transaction. That
@@ -362,10 +366,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   originally allowed to serve while degraded requires a separate explicit
   degraded-activation approval. It
   requires explicit post-Active protocol support recorded by the exact
-  successor at its generation-one handoff (migration 000335), and
-  commits the release, observed rollout and Active assignment with an
-  immutable continuity record and the transactional outbox events. This
-  preserves only the exact current serving lease; no new ordinary claim
+  successor at its generation-one handoff (migration 000335), using the
+  exact live consumed traffic authority and a confirmed persisted receipt.
+  It commits the release, observed rollout and Active assignment with an
+  immutable continuity record and the transactional outbox events. Before
+  commit the owner rechecks independent authority, original command
+  context, exact persisted activation and observation revisions, serving
+  lease and freshness. This preserves only the exact current serving lease; no new ordinary claim
   or expiry extension is minted. Installer completion refuses expired or
   invalidated marked observations. The stock activation CLI submits this
   independently signed command; the executor cannot grant it.

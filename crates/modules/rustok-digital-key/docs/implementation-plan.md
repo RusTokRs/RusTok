@@ -79,6 +79,60 @@ identity and the current standalone service until the cutover checks pass.
   when restoring a database. Reconcile issued keys against later receipts
   before returning a restored database to service.
 
+## Invoice API tests
+
+- [ ] Use the [mounted bridge](../src/controllers/tests.rs) as the second
+  [shared assertion consumer](../../../utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests).
+  Submit the same synthetic invoice twice through `POST /api/digital-keys/invoices`.
+  Check HTTP 200, the typed receipt ID and lookup result. Verify the same
+  receipt, unchanged allocation count and no duplicate disclosure or posting.
+- [ ] Repeat lookup with another service client and a second tenant.
+  Confirm the documented refusal and absence of invoice or key data.
+  Vary grants and scopes independently. The fixture injects principal
+  context. Repeat with real service authentication during installation
+  acceptance. Check Accounting effects only with posting configured.
+
+## Installed operator scenario
+
+After [public contracts and build verification](../../../../docs/roadmaps/platform-delivery.md#start-here),
+exercise the [small combinations](../../../../docs/modules/module-presets-plan.md#digital-keys-build-cases)
+through installation, withdrawal, restore and replay. Use the installed Digital Case server and a separately deployed
+Next.js Admin. Retain Leptos parity evidence for the same supported actions.
+
+- [ ] Provision the tenant, operator permissions, [accounts and posting rules](../../rustok-accounting/docs/README.md#integration).
+  Receive synthetic stock and post its receipt from inventory. Process a
+  verified invoice, disclose only assigned units to the authorized store,
+  post issue cost and inspect both journal links. Check amounts, currency,
+  localized errors, refreshed permissions and unchanged IDs on retry.
+- [ ] Interrupt between stock commit and posting. Recover the same source
+  document after restart. Exercise concurrent delivery, insufficient stock,
+  revoked access, another tenant and independent Accounting, Flex and
+  DigiSeller switches. No refresh may post a movement or disclose a key.
+- [ ] In both Admin clients, edit and remove an annotation, revoke Flex
+  mid-edit and reload. Refuse stale writes, retain previously committed
+  values and keep authorized journal reads and posting usable. Restore
+  Flex and verify values, locale and tenant boundaries without key disclosure.
+- [ ] Rehearse Magento cutover with operator credentials and representative
+  stock separately from [DigiSeller cutover](../../rustok-digiseller-connector/docs/implementation-plan.md#local-work-phases).
+  Reconcile legacy history and identify which previously available keys
+  require replacement after the incident. Verify mail infrastructure
+  discards key-bearing bodies, quarantines ambiguous sends and recovers
+  acknowledgements without resending. Preserve the invoice and disclosure
+  audit across restore. Reconcile later assignments before serving stock.
+  Retain only redacted evidence.
+- [ ] Before opting into automatic posting, rerun the host with the queue
+  migration and settings binding. Test disabled-provider parking, missing
+  rules, restart and manual replay racing the worker against one journal.
+  Check opt-out and re-enable without enrolling historical stock. Confirm
+  zero amounts produce no entry.
+- [ ] Reproduce a receipt rejected with `posting_conflict`. In the
+  [queue](../src/services/posting_queue.rs), `complete` marks rejection
+  terminal while `receipt_pending` sees every enrolled receipt without a
+  journal ID. Verify the held issue is visible and an authorized operator
+  can reconcile the receipt and resume the issue with the original document
+  identities. Prove each posts once under retry. Keep the issue blocked if
+  reconciliation fails. This risk was identified in source.
+
 ## Remaining delivery work
 
 The current Digital Case behavior is the MVP reference for the public-contract
@@ -128,11 +182,6 @@ do not add business operations or adapters as part of it.
   and [seller account API](https://my.digiseller.com/inside/api_account.asp)
   provide distinct purchase and account evidence. Preserve the source amount
   and currency instrument and reconcile them before posting or conversion.
-- Verify host installation, role bootstrap, and Magento staging cutover with
-  operator credentials and representative stock. Reconcile legacy history and
-  verify which previously available keys must be replaced after the incident.
-- Verify local mail infrastructure discards key-bearing request and message
-  bodies. Test quarantine and acknowledgement recovery after interrupted delivery.
 - Add native RusToK Commerce fulfillment using the same Digital Keys pools
   and stock history as external sales. Keep Product's digital admission
   guard until the following are wired and verified together.
@@ -172,9 +221,9 @@ do not add business operations or adapters as part of it.
   intake neither reopens capture capacity nor posts a journal. Recovery
   posting and provider import remain open. The stock-cost queue handles
   receipts and issues; neither movement proves revenue, settlement or refund.
-- Rerun the full host pilot for the new posting queue migration and settings
-  binding before enabling it in a deployment. Existing SQLite and PostgreSQL
-  fixtures use the real scheduler and journal with controlled tenant settings.
+Existing SQLite and PostgreSQL posting fixtures use the real scheduler and
+journal with controlled tenant settings. The [installed operator scenario](#installed-operator-scenario)
+owns the remaining host check.
 
 ## Verification
 

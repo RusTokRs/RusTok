@@ -53,7 +53,7 @@ impl PricingWritePort for crate::PricingService {
         if let Some(channel_id) = request.channel_id {
             validate_non_nil_uuid(channel_id, "channel_id")?;
         }
-        self.require_embedded_variant_state()?;
+        self.require_product_write_capabilities()?;
         log_pricing_port_entry(&context, owner_operation);
         self.upsert_admin_variant_price_with_channel(
             tenant_id,
@@ -115,7 +115,7 @@ impl PricingWritePort for crate::PricingService {
         if let Some(channel_id) = request.channel_id {
             validate_non_nil_uuid(channel_id, "channel_id")?;
         }
-        self.require_embedded_variant_state()?;
+        self.require_product_write_capabilities()?;
         log_pricing_port_entry(&context, owner_operation);
         let result = if let Some(price_list_id) = request.price_list_id {
             self.apply_price_list_percentage_discount_with_channel(

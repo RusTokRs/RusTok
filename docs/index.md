@@ -32,6 +32,7 @@ Component-local documents live in `apps/*/docs/`, `crates/{libs,modules,ui,utils
 
 ## Required Starting Documents
 
+- [Platform delivery roadmap](./roadmaps/platform-delivery.md) — [public contracts for every module](./roadmaps/platform-delivery.md#1-public-contracts-for-every-module), [API tests](./roadmaps/platform-delivery.md#api-tests-during-contract-migration), [builds](./roadmaps/platform-delivery.md#2-derive-and-verify-builds), [installed Digital Case acceptance](./roadmaps/platform-delivery.md#functional-mvp) and [independent developer release](./roadmaps/platform-delivery.md#platform-mvp).
 - [Architecture Quick Reference](../ARCHITECTURE.md)
 - [Contract-First Fluid Architecture](./architecture/overview.md#contract-first-fluid-architecture) — platform vision, [accepted decision](../DECISIONS/2026-12-13-contract-first-fluid-architecture.md), [baseline and delivery order](./research/fluid-backend-architecture-unified-plan.md#contract-first-delivery) and [ten acceptance scenarios](./research/fluid-backend-architecture-unified-plan.md#acceptance-scenarios).
 - [Independent module authors](./modules/module-authoring.md#select-an-extension-profile) — supported profiles, [publication rules](./backend/module-backend-architecture.md#publishing-a-contract) and [external verification](./backend/module-backend-verification.md#external-contract-evidence).

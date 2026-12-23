@@ -518,7 +518,8 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
     crate::ensure_pricing_tables(&db).await.unwrap();
     db.execute_unprepared(
-        "CREATE TABLE product_variants (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);
+        "CREATE TABLE products (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);
+         CREATE TABLE product_variants (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, product_id TEXT NOT NULL, sku TEXT, inventory_policy TEXT NOT NULL);
          CREATE TABLE reference_probe (marker INT);",
     )
     .await
@@ -533,8 +534,15 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
         .unwrap();
     txn.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
-        "INSERT INTO product_variants (id, tenant_id) VALUES (?, ?)",
-        [variant.into(), tenant.into()],
+        "INSERT INTO products (id, tenant_id) VALUES (?, ?)",
+        [product.into(), tenant.into()],
+    ))
+    .await
+    .unwrap();
+    txn.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO product_variants (id, tenant_id, product_id, inventory_policy) VALUES (?, ?, ?, 'deny')",
+        [variant.into(), tenant.into(), product.into()],
     ))
     .await
     .unwrap();
@@ -558,7 +566,7 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
     }
     let adapter = |wrong_slug| {
         PricingProductPricingPortAdapter::new(
-            db.clone(),
+            Some(rustok_product::in_process_product_variant_pricing_reference_port()),
             rustok_test_utils::mock_transactional_event_bus(),
         )
         .with_channel_runtime(Some(crate::PricingChannelRuntime::from(
@@ -575,6 +583,7 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
     let rows = adapter(false)
         .load_storefront_list_prices(
             PricingConnection::Transaction(&txn),
+            tenant,
             &products,
             &[variant],
             Some("USD"),
@@ -587,6 +596,7 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
     let error = adapter(true)
         .load_storefront_list_prices(
             PricingConnection::Transaction(&txn),
+            tenant,
             &products,
             &[variant],
             Some("USD"),
@@ -622,4 +632,310 @@ async fn selected_channel_reference_reader_preserves_projection_and_preview_stor
         .unwrap();
     assert_eq!(preview.current_amount, Decimal::new(15, 0));
     assert_eq!(preview.adjusted_amount, Decimal::new(1350, 2));
+}
+
+/// The reverse lifecycle sees uncommitted Product identities and writes price/outbox
+/// rows only in that caller-owned transaction. No local Product fallback is allowed.
+#[tokio::test]
+async fn selected_public_pricing_lifecycle_preserves_scope_and_atomic_outbox() {
+    use sea_orm::{ConnectionTrait, Database, Statement, TransactionTrait};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    crate::ensure_pricing_tables(&db).await.unwrap();
+    rustok_outbox_storage::SysEventsMigration
+        .up(&SchemaManager::new(&db))
+        .await
+        .unwrap();
+    for sql in [
+        "CREATE TABLE products (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL)",
+        "CREATE TABLE product_variants (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL, product_id TEXT NOT NULL, sku TEXT, inventory_policy TEXT NOT NULL, updated_at TEXT)",
+    ] {
+        db.execute_unprepared(sql).await.unwrap();
+    }
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let product = Uuid::new_v4();
+    let sku = Uuid::new_v4();
+    let foreign_parent = Uuid::new_v4();
+    let foreign_sku = Uuid::new_v4();
+    let other_tenant = Uuid::new_v4();
+    let events = TransactionalEventBus::new(Arc::new(rustok_outbox_storage::OutboxTransport::new(
+        db.clone(),
+    )));
+    let selected = in_process_product_pricing_port(
+        Some(rustok_product::in_process_product_variant_pricing_reference_port()),
+        events.clone(),
+        None,
+    );
+    let absent = in_process_product_pricing_port(None, events, None);
+    let tx = db.begin().await.unwrap();
+    for (parent, owner) in [(product, tenant), (foreign_parent, other_tenant)] {
+        tx.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO products VALUES (?, ?)",
+            [parent.into(), owner.into()],
+        ))
+        .await
+        .unwrap();
+    }
+    for (variant, parent) in [(sku, product), (foreign_sku, foreign_parent)] {
+        // The corrupt SKU itself claims the requested tenant, but its parent is foreign.
+        tx.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO product_variants VALUES (?, ?, ?, NULL, 'deny', '2026-01-01T00:00:00Z')",
+            [variant.into(), tenant.into(), parent.into()],
+        ))
+        .await
+        .unwrap();
+    }
+    assert!(matches!(
+        absent
+            .create_initial_prices_in_tx(&tx, tenant, actor, vec![initial_price(sku)])
+            .await,
+        Err(ProductError::Unavailable)
+    ));
+    assert!(
+        matches!(selected.create_initial_prices_in_tx(&tx, tenant, actor, vec![initial_price(sku), initial_price(foreign_sku)]).await, Err(ProductError::VariantNotFound(id)) if id == foreign_sku)
+    );
+    assert!(price::Entity::find().all(&tx).await.unwrap().is_empty());
+    assert!(
+        rustok_outbox_storage::SysEvents::find()
+            .all(&tx)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    selected
+        .create_initial_prices_in_tx(&tx, tenant, actor, vec![initial_price(sku)])
+        .await
+        .unwrap();
+    let snapshot = selected
+        .load_catalog_base_prices_for_variants(
+            PricingConnection::Transaction(&tx),
+            tenant,
+            product,
+            &[sku],
+        )
+        .await
+        .unwrap();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].amount, Decimal::new(1000, 2));
+    for result in [
+        selected
+            .load_catalog_base_prices_for_variants(
+                PricingConnection::Transaction(&tx),
+                tenant,
+                foreign_parent,
+                &[sku],
+            )
+            .await,
+        selected
+            .load_catalog_base_prices_for_variants(
+                PricingConnection::Transaction(&tx),
+                tenant,
+                foreign_parent,
+                &[foreign_sku],
+            )
+            .await,
+        selected
+            .load_catalog_base_prices_for_variants(
+                PricingConnection::Transaction(&tx),
+                other_tenant,
+                product,
+                &[sku],
+            )
+            .await,
+    ] {
+        assert!(matches!(result, Err(ProductError::Conflict(_))));
+    }
+    assert!(matches!(
+        absent
+            .load_catalog_base_prices_for_variants(
+                PricingConnection::Transaction(&tx),
+                tenant,
+                product,
+                &[sku]
+            )
+            .await,
+        Err(ProductError::Unavailable)
+    ));
+    let rows = rustok_outbox_storage::SysEvents::find()
+        .all(&tx)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tenant_id, Some(tenant));
+    let event: rustok_events::EventEnvelope =
+        serde_json::from_value(rows[0].payload.clone()).unwrap();
+    assert_eq!(event.actor_id, Some(actor));
+    assert!(
+        matches!(event.event, DomainEvent::PriceUpdated { variant_id, product_id, new_amount: 1000, .. } if variant_id == sku && product_id == product)
+    );
+    let mut replacement = initial_price(sku);
+    replacement.amount = Decimal::from(12);
+    selected
+        .replace_catalog_base_prices_in_tx(&tx, tenant, actor, sku, vec![replacement])
+        .await
+        .unwrap();
+    let next = selected
+        .load_catalog_base_prices_for_variants(
+            PricingConnection::Transaction(&tx),
+            tenant,
+            product,
+            &[sku],
+        )
+        .await
+        .unwrap();
+    assert_eq!(next[0].amount, Decimal::from(12));
+    assert_eq!(
+        rustok_outbox_storage::SysEvents::find()
+            .all(&tx)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    selected
+        .delete_prices_for_variants_in_tx(&tx, tenant, &[sku])
+        .await
+        .unwrap();
+    assert!(price::Entity::find().all(&tx).await.unwrap().is_empty());
+    tx.rollback().await.unwrap();
+    // All provisional Product identities, prices, and Pricing outbox rows disappear together.
+    assert!(price::Entity::find().all(&db).await.unwrap().is_empty());
+    assert!(
+        rustok_outbox_storage::SysEvents::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        selected
+            .load_catalog_base_prices_for_variants(
+                PricingConnection::Connection(&db),
+                tenant,
+                product,
+                &[sku]
+            )
+            .await,
+        Err(ProductError::Conflict(_))
+    ));
+}
+
+#[tokio::test]
+async fn selected_pricing_reference_is_authoritative_without_local_product_tables() {
+    use rustok_product_ports::ProductVariantParentReference;
+    use sea_orm::{ActiveModelTrait, Database, Set, TransactionTrait};
+    struct SelectedReference {
+        tenant: Uuid,
+        product: Uuid,
+        sku: Uuid,
+        wrong_tenant: bool,
+    }
+    impl SelectedReference {
+        fn proof(&self) -> ProductVariantParentReference {
+            ProductVariantParentReference {
+                tenant_id: if self.wrong_tenant {
+                    Uuid::nil()
+                } else {
+                    self.tenant
+                },
+                variant_id: self.sku,
+                product_id: self.product,
+            }
+        }
+    }
+    #[async_trait]
+    impl ProductVariantPricingReferencePort for SelectedReference {
+        type Transaction = DatabaseTransaction;
+        type StorageError = DbErr;
+        async fn read_variant_parents_in_tx(
+            &self,
+            _: &DatabaseTransaction,
+            _: Uuid,
+            _: &[Uuid],
+        ) -> Result<Vec<ProductVariantParentReference>, DbErr> {
+            Ok(vec![self.proof()])
+        }
+        async fn lock_variant_for_pricing_in_tx(
+            &self,
+            _: &DatabaseTransaction,
+            _: Uuid,
+            _: Uuid,
+        ) -> Result<Option<ProductVariantParentReference>, DbErr> {
+            Ok(Some(self.proof()))
+        }
+    }
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    crate::ensure_pricing_tables(&db).await.unwrap();
+    let tenant = Uuid::new_v4();
+    let product = Uuid::new_v4();
+    let sku = Uuid::new_v4();
+    let events = TransactionalEventBus::read_only();
+    let selected = |wrong_tenant| {
+        in_process_product_pricing_port(
+            Some(Arc::new(SelectedReference {
+                tenant,
+                product,
+                sku,
+                wrong_tenant,
+            })),
+            events.clone(),
+            None,
+        )
+    };
+    let txn = db.begin().await.unwrap();
+    price::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        variant_id: Set(sku),
+        currency_code: Set("USD".into()),
+        amount: Set(Decimal::from(18)),
+        ..Default::default()
+    }
+    .insert(&txn)
+    .await
+    .unwrap();
+    let rows = selected(false)
+        .load_catalog_base_prices_for_variants(
+            PricingConnection::Transaction(&txn),
+            tenant,
+            product,
+            &[sku],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows[0].amount, Decimal::from(18));
+    let rows = selected(false)
+        .load_storefront_list_prices(
+            PricingConnection::Transaction(&txn),
+            tenant,
+            &HashMap::from([(sku, product)]),
+            &[sku],
+            Some("USD"),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows[&product].amount, Decimal::from(18));
+    assert!(matches!(
+        selected(true)
+            .load_catalog_base_prices_for_variants(
+                PricingConnection::Transaction(&txn),
+                tenant,
+                product,
+                &[sku]
+            )
+            .await,
+        Err(ProductError::Conflict(_))
+    ));
+    assert!(matches!(
+        selected(true)
+            .delete_prices_for_variants_in_tx(&txn, tenant, &[sku])
+            .await,
+        Err(ProductError::Conflict(_))
+    ));
+    assert_eq!(price::Entity::find().all(&txn).await.unwrap().len(), 1);
+    txn.rollback().await.unwrap();
 }

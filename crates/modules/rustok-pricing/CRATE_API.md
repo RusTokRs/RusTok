@@ -12,12 +12,18 @@
 
 - `PricingModule` implements `RusToKModule` and `MigrationSource`; slug `pricing`, kind `Optional`.
 - Runtime dependencies: `product`, `region`. `PricingChannelRuntime` supplies selected Channel active-selection and native reference participants; the native Pricing `server` profile imports only Channel ports. The existing `service` composition root retains an explicit service-only native Channel dependency until its independent adapter is reviewed.
-- Canonical factories: `in_process_pricing_read_port(db, event_bus, product_runtime)` /
-  `in_process_pricing_write_port(db, event_bus, product_runtime)`, retaining the full selected
+- Reverse Product lifecycle uses `in_process_product_pricing_port(product_reference, event_bus, channel_runtime)` with a selected native `ProductVariantPricingReferencePort` and the generic public `ProductPricingPort` contract. Borrowed transaction proofs precede price row IO and events; a missing or foreign authority refuses the operation. No Product runtime is imported by this adapter. Forward Pricing catalog reads, direct price revisions and Index paths still retain Product runtime.
+- Canonical factories: `in_process_pricing_read_port(db, event_bus, product_runtime, channel_runtime, region_read_port)` /
+  `in_process_pricing_write_port(db, event_bus, product_runtime, channel_runtime)`, retaining the full selected
   `ProductCatalogReadRuntime` and delegated `PortContext`. The `ports` module-path factories
   forward the same admitted wrappers, not raw services or a second resolver. Embedded SDK
   `PricingService::new(db, event_bus)` is an explicit baseline; host composition must bind its
-  selected runtime with `with_product_catalog_read_runtime`.
+  selected runtime with `with_product_catalog_read_runtime`. Region-scoped quotes require the
+  selected `PricingRegionReadPort` (`rustok-region-ports::RegionReadPort`),
+  installed by `with_region_read_port`; unscoped quotes need no Region.
+  The admitted embedded quote function borrows the host snapshot and receives
+  `Option<PricingRegionCurrencyTransactionRead>` explicitly. Neither path may
+  construct a fallback Region owner.
 - All eight admitted reads require a positive deadline of at most 30 seconds and bound waiting;
   this is not proof that dropping the future cancels SQL or network work. Metadata SDK
   list/detail/handle projections now take a full `PortContext`, not a fabricated actor/locale.

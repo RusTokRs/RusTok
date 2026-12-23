@@ -691,3 +691,65 @@ async fn region_read_port_contract() {
         .unwrap_err();
     assert_eq!(err.code, "region.tenant_id_invalid");
 }
+
+#[tokio::test]
+async fn currency_projection_borrows_caller_transaction_and_preserves_tenant_scope() {
+    use rustok_api::{PortActor, PortContext};
+    use std::time::Duration;
+    let db = setup_test_db().await;
+    support::apply_region_migrations(&db).await;
+    let tenant = Uuid::new_v4();
+    let region = RegionService::new(db.clone())
+        .create_region(tenant, create_region_input())
+        .await
+        .unwrap();
+    let context = |tenant: Uuid| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("region-currency-test"),
+            "en",
+            "currency-projection",
+        )
+        .with_deadline(Duration::from_secs(2))
+    };
+    let tx = db.begin().await.unwrap();
+    tx.execute_raw(Statement::from_sql_and_values(
+        sea_orm::DbBackend::Sqlite,
+        "UPDATE regions SET currency_code = ? WHERE id = ?",
+        ["USD".into(), region.id.into()],
+    ))
+    .await
+    .unwrap();
+    let read: rustok_region_ports::RegionCurrencyTransactionRead<sea_orm::DatabaseTransaction> =
+        rustok_region::read_region_currency_projection_in_tx;
+    let projection = read(&tx, context(tenant), region.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            projection.tenant_id,
+            projection.region_id,
+            projection.currency_code.as_str()
+        ),
+        (tenant, region.id, "USD")
+    );
+    assert!(
+        read(&tx, context(Uuid::new_v4()), region.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(read(&tx, context(tenant), Uuid::nil()).await.is_err());
+    tx.rollback().await.unwrap();
+    let tx = db.begin().await.unwrap();
+    assert_eq!(
+        read(&tx, context(tenant), region.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .currency_code,
+        "EUR"
+    );
+    tx.rollback().await.unwrap();
+}

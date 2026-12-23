@@ -38,6 +38,103 @@ No repository-wide audit protocol or audit ledger is activated by this review.
 No database, outbox, tenant policy, API or live client contract is added by the
 current stateless identity generator.
 
+## Isolated module checks
+
+First tooling deliverable for the [platform roadmap](../../docs/roadmaps/platform-delivery.md).
+Today `cargo xtask module test <slug> --dry-run` prints validation, package
+checks including declared Rust UIs, and library tests. `--test <target>`
+adds an integration target. Preserve this path and the registry review
+stage that reuses [the planner](../src/validation_plans.rs).
+
+### Restore the baseline
+
+Local observations on 2026-12-23 using `target/debug/xtask` on the
+`c6a85ef09b` checkout. The Blog dry run listed five commands. It did
+not execute them. Resolve two failures before relying on these checks.
+
+- [ ] `module test accounting --dry-run` reported `Accounting` as the slug.
+  The [owner](../../crates/modules/rustok-accounting/src/module.rs)
+  returns [a constant](../../crates/modules/rustok-accounting/src/migrations/mod.rs)
+  with value `accounting`. The [source reader](../src/runtime_parsing_helpers.rs)
+  scans into the next method and picks up the display name. Verify constant
+  and literal identities without reading outside the method. Reject real
+  mismatches and report unresolved expressions explicitly.
+- [ ] `validate-manifest` rejected `rustok-marketplace-listing-admin`.
+  The [UI declaration](../../crates/modules/rustok-marketplace-listing/rustok-module.toml)
+  exists in a package selected by [Marketplace](../../modules.marketplace.toml).
+  Reconcile the [package inventory](../src/root_commands.rs) with shipped
+  profiles. Test conflicting declarations and genuinely undeclared UI.
+  Inventory membership must never activate the package in Core or Digital Case.
+- [ ] Exercise [module semantics](../src/module_semantics.rs) with each
+  checked-in project manifest. [Manifest loading](../src/manifest_io.rs)
+  defaults to stock. The inventory also reads browser-smoke, Digital Case,
+  runtime-local and the example. Include Content and Marketplace. Check
+  ignored local overrides only when supplied explicitly.
+  Compare each project's required edges to its own packages before merging
+  facts. Cover a missing DigiSeller prerequisite, a spurious dependency and
+  a version mismatch. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
+
+### Extend the planner
+
+- [ ] Baseline headless Accounting and dual-surface Blog. Extend the same dry run to report
+  selected owners, required dependencies, actual package/features, services,
+  migrations, UI host, WASM and commands. Report unresolved requirements.
+  Compare preview with execution. Reject incompatible or unknown selections
+  before writes, builds or service startup.
+- [ ] Implement explicit profiles in this order. These names describe intended
+  coverage, with CLI spelling still open.
+
+| Profile | Acceptance |
+| --- | --- |
+| Unit | Select owner-only cases with no host, database or external services. Library tests can include SQLite, so prove isolation case by case. |
+| Integration | Exercise a named transport or port through its required providers. Show prerequisites and refuse an unavailable target. |
+| Database | Create a disposable PostgreSQL database, run the selected migrations and exercise commit, rollback and replay. Verify cleanup on failure. |
+| Browser | Start a selected host with real login and one requested client, Leptos or Next.js. Exercise an allowed and denied action. |
+| Platform | Require explicit full composition and separate CI or maintainer execution. No implicit escalation from a narrower profile. |
+
+- [ ] Compare clean and incremental elapsed time, peak memory and package
+  counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),
+  [Leptos dependencies](../../apps/admin/Cargo.toml) and Next.js route imports
+  together. Prove actual omissions in built packages, mounted surfaces and
+  migrations. Explain migration-only edges separately. Fail a narrow run
+  that silently selects the default platform.
+
+### Generated API tests
+
+After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
+verify the shared helpers, extend the current scaffold and integration profile.
+
+- [ ] Generate a real operation through each selected transport, with its
+  declared result, denied request and tenant boundary. Exercise writes
+  through replay and inspect their documented effects. Generate a port
+  consumer for a published port without an HTTP or GraphQL surface.
+  Keep private modules on owner-local tests.
+- [ ] Include test-only dependencies, setup and a runnable example. Preview
+  the named target, fixtures, selected providers and required services
+  before execution. Keep real external adapters opt-in.
+- [ ] Run the generated checks unchanged in a disposable checkout. Break
+  the response shape or authorization in a disposable fixture and require
+  the test to fail for that reason. Verify no unrelated owner or default
+  server build enters the test graph.
+
+## Module authoring sequence
+
+1. In parallel with isolation, close applicable [registration and consumer
+   gates](#public-contract-migration) for one generated localized record.
+   Run in a disposable checkout without hand edits. Generate tests and
+   documentation from the selected capabilities once the
+   [shared recipe](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
+   passes in two owners. Measure hand edits and time to first passing test.
+2. Summarize capabilities, storage, dependencies, transports, clients,
+   checks and files before the existing diff. Feed optional interactive
+   answers and unattended input into the same validated plan. Compare
+   both aliases, invalid combinations and reproducibility before apply.
+3. For existing owners, begin with a read-only comparison against current
+   conventions. Propose additive changes only for identifiable generated
+   sections. Show conflicts and refuse ambiguous, stale or overlapping edits
+   before writing. Prove preservation of handwritten code, interruption
+   recovery and an empty repeat diff. Never regenerate over an owner.
+
 ## Current implementation and review findings
 
 ### Public contract migration

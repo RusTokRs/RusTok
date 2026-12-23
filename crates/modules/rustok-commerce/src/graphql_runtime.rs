@@ -270,6 +270,7 @@ tokio::task_local! {
     static CURRENT_COMMERCE_FULFILLMENT_READ_CALL_CONTEXT: CommerceFulfillmentReadCallContext;
     static CURRENT_COMMERCE_ORDER_READ_RUNTIME: CommerceOrderReadRuntime;
     static CURRENT_COMMERCE_ORDER_READ_CALL_CONTEXT: CommerceOrderReadCallContext;
+    static CURRENT_COMMERCE_PRICING_REGION_READ_PORT: Option<rustok_pricing::PricingRegionReadPort>;
     static CURRENT_COMMERCE_PRICING_CHANNEL_RUNTIME: Option<rustok_pricing::PricingChannelRuntime>;
     static CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME: ProductCatalogReadRuntime;
     static CURRENT_COMMERCE_PRODUCT_CATALOG_COMMAND_RUNTIME: ProductCatalogCommandRuntime;
@@ -304,7 +305,10 @@ impl Extension for CommerceShippingOptionReadScopeExtension {
                 return CURRENT_COMMERCE_PRICING_CHANNEL_RUNTIME
                     .scope(
                         inputs.shared_get::<rustok_pricing::PricingChannelRuntime>(),
-                        next.run(ctx, info),
+                        CURRENT_COMMERCE_PRICING_REGION_READ_PORT.scope(
+                            inputs.shared_get::<rustok_pricing::PricingRegionReadPort>(),
+                            next.run(ctx, info),
+                        ),
                     )
                     .await;
             }
@@ -334,7 +338,10 @@ impl Extension for CommerceShippingOptionReadScopeExtension {
                                         runtime_data.product_catalog_command_runtime(),
                                         CURRENT_COMMERCE_PRICING_CHANNEL_RUNTIME.scope(
                                             runtime_data.pricing_channel_runtime(),
-                                            next.run(ctx, info),
+                                            CURRENT_COMMERCE_PRICING_REGION_READ_PORT.scope(
+                                                runtime_data.pricing_region_read_port.clone(),
+                                                next.run(ctx, info),
+                                            ),
                                         ),
                                     ),
                                 ),
@@ -420,6 +427,15 @@ pub(crate) fn pricing_channel_runtime_for_current_graphql_scope(
         .unwrap_or_else(|_| native_pricing_channel_runtime(db))
 }
 
+/// Mounted GraphQL scopes preserve absence; detached schemas compose the native Region reader.
+pub(crate) fn pricing_region_read_port_for_current_graphql_scope(
+    db: DatabaseConnection,
+) -> Option<rustok_pricing::PricingRegionReadPort> {
+    CURRENT_COMMERCE_PRICING_REGION_READ_PORT
+        .try_with(Clone::clone)
+        .unwrap_or_else(|_| Some(rustok_region::in_process_region_read_port(db)))
+}
+
 pub(crate) fn product_catalog_read_runtime_for_current_graphql_scope(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
@@ -428,7 +444,7 @@ pub(crate) fn product_catalog_read_runtime_for_current_graphql_scope(
         .try_with(Clone::clone)
         .unwrap_or_else(|_| {
             let pricing = rustok_pricing::in_process_product_pricing_port(
-                db.clone(),
+                Some(rustok_product::in_process_product_variant_pricing_reference_port()),
                 event_bus.clone(),
                 pricing_channel_runtime_for_current_graphql_scope(db.clone()),
             );
@@ -455,7 +471,7 @@ pub(crate) fn product_catalog_command_runtime_for_current_graphql_scope(
         .try_with(Clone::clone)
         .unwrap_or_else(|_| {
             let pricing =
-                rustok_pricing::in_process_product_pricing_port(db.clone(), event_bus.clone(), pricing_channel_runtime_for_current_graphql_scope(db.clone()));
+                rustok_pricing::in_process_product_pricing_port(Some(rustok_product::in_process_product_variant_pricing_reference_port()), event_bus.clone(), pricing_channel_runtime_for_current_graphql_scope(db.clone()));
             let inventory = rustok_inventory::in_process_product_inventory_port(crate::services::context::embedded_inventory_transaction_reference(), db.clone(), event_bus.clone());
             let runtime = ProductCatalogCommandRuntime::in_process_with_collaborators(
                 db.clone(),
@@ -499,6 +515,7 @@ pub struct CommerceGraphqlRuntimeData {
     order_post_order_command_runtime: OrderPostOrderCommandRuntime,
     product_catalog_read_runtime: ProductCatalogReadRuntime,
     pricing_channel_runtime: Option<rustok_pricing::PricingChannelRuntime>,
+    pricing_region_read_port: Option<rustok_pricing::PricingRegionReadPort>,
     product_storefront_catalog_list_runtime: Option<ProductStorefrontCatalogListRuntime>,
     product_catalog_command_runtime: ProductCatalogCommandRuntime,
 }
@@ -652,6 +669,7 @@ pub fn attach_schema_data(
                 "OrderPostOrderCommandRuntime",
             ))?,
         pricing_channel_runtime: inputs.shared_get::<rustok_pricing::PricingChannelRuntime>(),
+        pricing_region_read_port: inputs.shared_get::<rustok_pricing::PricingRegionReadPort>(),
         product_catalog_read_runtime: inputs.shared_get::<ProductCatalogReadRuntime>().ok_or(
             CommerceGraphqlRuntimeError::MissingHostDependency("ProductCatalogReadRuntime"),
         )?,

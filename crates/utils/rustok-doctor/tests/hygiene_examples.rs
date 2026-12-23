@@ -2204,7 +2204,7 @@ fn format_error(error: impl std::fmt::Display) {
 }
 
 #[test]
-fn ast_rust_engineering_reports_temporary_format_append_only() {
+fn temporary_format_append_is_owned_by_clippy() {
     let source = r#"
 fn run(output: &mut String, id: u64) {
     output.push_str(&format!("id={id}"));
@@ -2219,7 +2219,7 @@ fn run(output: &mut String, id: u64) {
         .filter(|finding| finding.pattern_id == "P-RUST-STRING-FORMAT-ALLOCATION")
         .map(|finding| finding.line)
         .collect();
-    assert_eq!(lines, [3, 4]);
+    assert!(lines.is_empty());
 }
 
 #[test]
@@ -4357,10 +4357,7 @@ fn fixture() {
             "P-RUST-DURATION-UNIT-MISMATCH",
             &["let seconds =", "let nanos ="][..],
         ),
-        (
-            "P-RUST-STRING-FORMAT-ALLOCATION",
-            &["text.push_str(&std::format!"][..],
-        ),
+        ("P-RUST-STRING-FORMAT-ALLOCATION", &[][..]),
     ] {
         let expected_lines: Vec<_> = source
             .lines()

@@ -315,20 +315,12 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         {
             return Err(ingress_denied());
         }
-        let digest = digest_json(&(
-            match purpose {
-                IngressPurpose::Update => "rustok.static_distribution.native_ingress_observations",
-                IngressPurpose::Recovery { .. } => {
-                    "rustok.static_distribution.native_recovery_ingress_observations"
-                }
-            },
-            &work.boot,
-            work.traffic_decision_key,
-            work.worker_admission_key,
+        let digest = ingress_observation_digest(
+            &work,
             command.actor_id,
             observation,
-        ))
-        .map_err(promotion_error)?;
+            matches!(purpose, IngressPurpose::Recovery { .. }),
+        )?;
         let recorded_at =
             persist_observation(&tx, observation, command.actor_id, &digest, work.issued_at)
                 .await?;
@@ -511,11 +503,18 @@ async fn load_ingress_dispatch_for(
     {
         return Ok(None);
     }
-    let dispatched_at = match optional_uuid_from_row(&row, "dispatch_key", backend)? {
+    let (dispatched_at, wrote_dispatch) = match optional_uuid_from_row(
+        &row,
+        "dispatch_key",
+        backend,
+    )? {
         Some(key) if key != command.dispatch_key => return Ok(None),
-        Some(_) => backend
-            .datetime_from_row(&row, "dispatched_at")
-            .map_err(store_error)?,
+        Some(_) => (
+            backend
+                .datetime_from_row(&row, "dispatched_at")
+                .map_err(store_error)?,
+            false,
+        ),
         None if !permit_new => return Ok(None),
         None => {
             let mut update_values = values.clone();
@@ -528,9 +527,9 @@ async fn load_ingress_dispatch_for(
                     update_values,
                 )).await.map_err(store_error)?;
             if updated.rows_affected() != 1 {
-                return Ok(None);
+                return Err(ingress_denied());
             }
-            window.issued_at
+            (window.issued_at, true)
         }
     };
     let persisted = tx.query_one_raw(Statement::from_sql_and_values(
@@ -570,16 +569,24 @@ async fn load_ingress_dispatch_for(
     {
         return Err(ingress_denied());
     }
-    let (current, current_window) = load_ingress_plan_for(tx, &traffic, port, purpose).await?;
-    if current != plan || expires_at > current_window.expires_at {
-        return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+    // Read/replay already loaded the current parent under the owner locks
+    // and compared the exact persisted dispatch. Only a new write requires
+    // re-running the full parent plan; all paths still sample the final clock.
+    let mut issued_at = window.issued_at;
+    if wrote_dispatch {
+        let (current, current_window) = load_ingress_plan_for(tx, &traffic, port, purpose).await?;
+        if current != plan || expires_at > current_window.expires_at {
+            return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+        }
+        issued_at = issued_at.max(current_window.issued_at);
     }
-    let issued_at = window
-        .issued_at
-        .max(current_window.issued_at)
-        .max(rollout_lease_database_now(tx).await?);
+    issued_at = issued_at.max(rollout_lease_database_now(tx).await?);
     if issued_at >= expires_at || dispatched_at > issued_at {
-        return Err(ingress_denied());
+        return if wrote_dispatch {
+            Err(ingress_denied())
+        } else {
+            Ok(None)
+        };
     }
     Ok(Some((
         ModuleStaticNativeIngressWorkItem {
@@ -596,6 +603,27 @@ async fn load_ingress_dispatch_for(
         },
         dispatched_at,
     )))
+}
+
+pub(super) fn ingress_observation_digest(
+    work: &ModuleStaticNativeIngressWorkItem,
+    actor_id: Uuid,
+    observation: &ModuleStaticNativeIngressObservation,
+    recovery: bool,
+) -> Result<String, ModuleStaticDistributionRolloutError> {
+    digest_json(&(
+        if recovery {
+            "rustok.static_distribution.native_recovery_ingress_observations"
+        } else {
+            "rustok.static_distribution.native_ingress_observations"
+        },
+        &work.boot,
+        work.traffic_decision_key,
+        work.worker_admission_key,
+        actor_id,
+        observation,
+    ))
+    .map_err(promotion_error)
 }
 
 async fn persist_observation(

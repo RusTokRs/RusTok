@@ -1409,6 +1409,31 @@ See the [static lifecycle projection](../../crates/modules/rustok-modules/src/li
 - **Verification:** Unit source tests cover gap, changed/unchanged
   reconciliation, unrelated tenant policies and malformed keys; unrun.
 
+### P-MANIFEST-DEPENDENCY-DRIFT — Compare mandatory edges in both directions
+
+**Build composition.** Preconditions and branch completeness.
+
+[Digital Case](../../modules.digital-case.toml) omits DigiSeller's Digital
+Keys requirement. The [server catalog](../../apps/server/src/modules/manifest/validation.rs)
+adds Customer to Commerce even for guest use. Taking the union before
+comparison hides the omission and preserves the extra requirement.
+
+Compare normalized mandatory slug sets before merging. A complete project
+projection must match in both directions. A partial catalog entry may
+inherit package requirements. Check it for extra mandatory edges and verify
+the final resolved set. Report differences with the profile and consumer.
+Check version constraints separately. Keep co-requisites and operation-level
+bindings distinct. For two Rust `BTreeSet` values, compute both differences.
+
+```rust
+let missing: Vec<_> = required.difference(&declared).collect();
+let extra: Vec<_> = declared.difference(&required).collect();
+```
+
+Locate the cases with `rg -n 'digiseller_connector|digital_key|commerce|customer' modules.digital-case.toml crates/modules/rustok-{digiseller-connector,commerce}/rustok-module.toml apps/server/src/modules/manifest/validation.rs`.
+Repeat the [profile and preview checks](../modules/module-presets-plan.md#module-interaction-review)
+with both missing and unexpected edges.
+
 ### P-MANIFEST-PACKAGE-DISCOVERY — Resolve declared package paths
 
 **Build composition.** Preconditions and branch completeness.
@@ -3229,6 +3254,7 @@ on the owning package.
 | `P-RUST-ARC-NONSEND-SYNC` | P2 heuristic | An atomic reference count leaves the inner type's thread-safety requirements in place. Use `Rc` for local ownership where the API permits it, or use an inner type with the required synchronization guarantees. | [Clippy `arc_with_non_send_sync`](https://rust-lang.github.io/rust-clippy/master/index.html#arc_with_non_send_sync) |
 | `P-RUST-EAGER-FALLBACK-ALLOCATION` | P2 heuristic | Review work done before the fallback is selected; defer it only if evaluation order and side effects permit. No allocation cost is inferred. | [Clippy `or_fun_call`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#or_fun_call) |
 | `P-RUST-ERROR-CAUSE-DISCARDED` | P2 heuristic | Review ignored error causes while preserving intentional redaction. | [Clippy `map_err_ignore`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#map_err_ignore) |
+| `P-RUST-STRING-FORMAT-ALLOCATION` | P2 heuristic | Review temporary formatting copied into an existing String; preserve exact output and formatting errors. | [Clippy `format_push_string`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#format_push_string) |
 | `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | P1 high | A String-taking error mapper is incompatible with the error passed by Result::map_err. Review the actual conversion. | [rustc E0631](https://doc.rust-lang.org/error_codes/E0631.html), limited to the Result::map_err bound and String-taking signature notes |
 | `P-RUST-LOSSY-NUMERIC-CAST` | P2 heuristic | Prove that the admitted inputs preserve width, sign, and precision. Use checked conversions or an exact representation at domain boundaries. | `clippy::cast_possible_truncation`, `clippy::cast_possible_wrap`, `clippy::cast_sign_loss`, `clippy::cast_precision_loss` |
 
@@ -3244,6 +3270,7 @@ the RusToK witnesses or controls, pinned toolchain, profiles and outcome.
 | --- | --- | --- | --- |
 | Eager fallback in `unwrap_or` (owned path clone, JSON String, formatting, collection reservation) | Opt-in [Clippy `or_fun_call`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#or_fun_call) | Compiler-owned `P-RUST-EAGER-FALLBACK-ALLOCATION`. Import the observation; do not restore the source matcher or infer an allocation. | [xtask and Fly witnesses, typed replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#native-diagnostics-must-add-signal-beyond-compiler-lints) |
 | Ignored cause in `map_err(\|_\| ...)` (constant variant or literal string) | Opt-in [Clippy `map_err_ignore`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#map_err_ignore) | Compiler-owned `P-RUST-ERROR-CAUSE-DISCARDED`. Import only; do not restore the wildcard source matcher or assume redaction is wrong. | [Translation and Tenant witnesses, Cargo replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-let-clippy-own-discarded-map_err-causes) |
+| `String::push_str(&format!(...))`, `String += &format!(...)`, qualified std format | Opt-in [Clippy `format_push_string`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#format_push_string) | Compiler-owned `P-RUST-STRING-FORMAT-ALLOCATION`; import the type-resolved observation and do not retain the AST duplicate. Keep independent growing-prefix rebuild checks. | [PageBuilder and Fly typed replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#format-append-compiler-ownership) |
 | `map_err(Constructor)` with a String-taking constructor and a different source error | [rustc E0631](https://doc.rust-lang.org/error_codes/E0631.html) | Compiler-owned `P-MAP-ERR-STRING-CONVERSION-MISMATCH`. Require the actual map_err bound and String signature notes; a constructor name is not evidence of a mismatch. | [Events and Server negative controls, rustc replay](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-remove-name-only-warnings-for-error-mapping) |
 | Wildcard assignment that discards a typed `Result`, including a block returning a separate unhandled result | Opt-in [Clippy `let_underscore_must_use`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#let_underscore_must_use) | Clippy owns the type-resolved must-use fact. `P-ANTI-SWALLOW` remains a broader heuristic review and does not infer a resolved type. Do not treat this overlap as new native signal. | [Discard and propagation controls](../../crates/utils/rustok-doctor/docs/implementation-plan.md#post-release-distinguish-propagated-errors-from-discarded-values) |
 | Consecutive `replace` calls using the same replacement | Default [Clippy `collapsible_str_replace`](https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#collapsible_str_replace) on the typed same-output control | Leave that shape to Clippy. Doctor's `P-RUST-LITERAL-REPLACE-CHAIN` remains distinct: at least four distinct patterns and distinct replacements. | [Pages/UI witnesses and same-output control](../../crates/utils/rustok-doctor/docs/implementation-plan.md#code-quality-repeated-whole-string-literal-replacements) |
@@ -5210,7 +5237,7 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Allocation and formatting. **Failure:** `push_str(&format!(...))` or `s += &format!(...)` creates a temporary String before appending its bytes to an existing String.
 - **Canonical review:** use `write!` with `std::fmt::Write`, direct `push_str`/ `push`, or a pre-sized destination where appropriate. Preserve ordinary `format!` when a new owned String is actually the required result.
-- **Evidence:** Clippy `format_push_string`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+- **Evidence:** compiler-owned, opt-in Clippy `format_push_string` imported from Cargo JSON. The native matcher is retired; see the verified overlap register. [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
 
 ### P-RUST-UNPLANNED-COLLECTION-GROWTH — Reserve capacity when a trustworthy bound is already known
 
@@ -5934,7 +5961,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-UNNECESSARY-OWNED-CONVERSION: detects .to_owned() and .to_vec() results directly borrowed or immediately viewed through a narrow method (as_ref, as_str, as_bytes, as_slice, or iter). It deliberately does not classify .to_string() or general inspections such as len/contains because formatting and type-specific behavior may make those conversions necessary. It does not follow values through bindings or prove that the consumer does not retain them.
 - P-RUST-ZERO-COPY-OPPORTUNITY: detects returned generic types constrained by DeserializeOwned or an equivalent higher-ranked Deserialize bound when a typed function argument is immutable &str, &[u8], &String, or &Vec<u8>. Receiver types (self), aliases, the selected deserializer, and output lifetime requirements are not resolved.
 - P-RUST-LIFETIME-ESCAPE-HACK: detects Box::leak calls. It does not prove that the allocation is unbounded or unintended; deliberate process-lifetime storage can be valid when explicitly owned and bounded.
-- P-RUST-STRING-FORMAT-ALLOCATION: detects push_str(&format!(...)) and += &format!(...); other formatting and custom append abstractions are outside the check.
+- P-RUST-STRING-FORMAT-ALLOCATION: compiler-owned; imports only explicit clippy::format_push_string diagnostics. Source-only push_str(&format!(...)) and += &format!(...) are no longer matched.
 - P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Also detects a direct split_whitespace().collect::<Vec<_>>().join(" ") chain without a named token collection. A named Vec collected directly from a literal-delimiter split also qualifies when the next expression begins with exact small count equality (or two alternatives) and reads the Vec by indexing or iterating it. This extension excludes bounded splits, length-only consumers and shadowed bindings. The direct literal-delimiter split → Vec → len() shape is also left to opt-in Clippy `needless_collect`. Custom-qualified Vec spellings are excluded. Also detects the direct qualified serde_json::to_vec/to_string byte-count consumers, bounded named JSON size guards and the narrow imported/qualified SHA-256 return-boundary consumption described above; no general def-use or macro resolution. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
 - P-RUST-REPEATED-SHRINK-TO-FIT: detects argument-free shrink_to_fit() inside repeatedly evaluated loop regions. Receiver types, capacity changes, and workload are not resolved.
 - P-RUST-VEC-FRONT-REMOVE: detects .remove(0) in repeatedly evaluated loop regions. Receiver types and loop trip counts are not resolved. Both loop checks exclude the current for-loop iterable expression and reset inherited loop context for nested functions, closures, and async blocks; loops inside those bodies are checked independently.

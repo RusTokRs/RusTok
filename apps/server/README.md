@@ -390,11 +390,12 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
 
 ## Known Limitations / Pending Implementation
 
-- The shipped manifest includes `digital_key`, but the built-in catalog omits
-  it and the server only selects its runtime through explicit opt-in. The
-  Core-only target retains optional server features. HTTP apply currently
-  returns 503 before job creation because the rollout adapter is unavailable.
-  See the [preset blockers and acceptance checks](../../docs/modules/module-presets-plan.md#7-existing-blockers-to-carry-forward).
+- The built-in catalog lists Digital Keys. Stock excludes it and Digital
+  Case selects it. The catalog also adds Customer as a mandatory Commerce
+  dependency despite guest checkout support. See [catalog reconciliation](docs/implementation-plan.md#catalog-and-composition).
+- Both pilot server feature selections pass. Physical schema and client
+  isolation and observed HTTP rollout remain [open checks](../../docs/modules/module-presets-plan.md#module-interaction-review).
+  An unbound deployment adapter still blocks installation.
 - Atomic successor retirement and lossless retired host completion compaction
   are source-wired offline operations. Multi-owner PostgreSQL/broker runtime
   verification remains pending; owner and neutral poison receipts remain

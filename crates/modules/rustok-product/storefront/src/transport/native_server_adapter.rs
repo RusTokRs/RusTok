@@ -740,6 +740,9 @@ async fn read_recommendations_for_detail(
             scope
                 .host
                 .shared_get::<rustok_pricing::PricingChannelRuntime>(),
+            scope
+                .host
+                .shared_get::<rustok_pricing::PricingRegionReadPort>(),
         );
         rustok_product_relations::storefront::attach_effective_recommendation_prices(
             &mut cards,
@@ -1210,6 +1213,9 @@ async fn storefront_buyer_quote_native(
                 scope
                     .host
                     .shared_get::<rustok_pricing::PricingChannelRuntime>(),
+                scope
+                    .host
+                    .shared_get::<rustok_pricing::PricingRegionReadPort>(),
             )
             .resolve_product_prices(
                 product_read_context(&scope, locale.clone(), selected_channel),

@@ -155,3 +155,16 @@ On 2026-11-22 the separate-process PostgreSQL fixture in
 passed with eleven localized entries carrying 512 KiB descriptions, verifying pagination
 across the gRPC size boundary and two locales of the same Product without missing or duplicate keys.
 
+
+Pricing native collaboration is declared in `pricing_lifecycle`: the generic
+`ProductPricingPort` accepts caller-owned database/transaction and error types;
+`ProductVariantPricingReferencePort` supplies exact tenant/SKU/parent proofs
+with a Product-owned lock. The selected `ProductCatalogPriceRevisionPort`
+accepts the tenant, Product, SKU, actor and exact last unscoped PriceUpdated
+envelope ID. It advances the owner counters and records the corresponding
+Index refresh cause inside the same borrowed transaction, without committing
+or publishing a substitute event. Contextual prices do not advance this
+catalog revision. Absence or failure of either selected write participant
+refuses the price command. No database driver or Product/Pricing runtime is
+required by the contract. Both projections and writes remain native; there
+is no remote cross-database atomicity guarantee.

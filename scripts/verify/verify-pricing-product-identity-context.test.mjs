@@ -86,8 +86,8 @@ test("dropping a canonical read budget is rejected", () => {
 test("durable checkout cannot silently rebuild embedded Product for repricing", () => {
   const sources = changed(
     "resolver",
-    "self.product_catalog_read_runtime.clone()",
-    "local_product_runtime()",
+    "self.pricing.as_deref().ok_or_else(",
+    "local_pricing_runtime().as_deref().ok_or_else(",
   );
   assert.ok(
     verifyPricingProductIdentityContext(sources).some((failure) =>
@@ -96,15 +96,57 @@ test("durable checkout cannot silently rebuild embedded Product for repricing", 
   );
 });
 
+test("durable checkout must capture the selected Pricing capability", () => {
+  const sources = changed(
+    "staged",
+    "runtime.selected_pricing_read_port()",
+    "local_pricing_runtime()",
+  );
+  assert.ok(
+    verifyPricingProductIdentityContext(sources).some((failure) =>
+      failure.includes("staged resolver capability capture"),
+    ),
+  );
+});
+
+test("native payment and shipping retain the host-selected Pricing port", () => {
+  for (const [source, label] of [
+    ["nativePayment", "native payment preparation"],
+    ["nativeShipping", "native shipping repricing"],
+  ]) {
+    const sources = changed(
+      source,
+      ".with_host_pricing_read_port(&runtime_ctx)",
+      ".with_pricing_read_port(local_pricing_runtime())",
+    );
+    assert.ok(
+      verifyPricingProductIdentityContext(sources).some((failure) => failure.includes(label)),
+    );
+  }
+});
+
 test("module-path factory cannot bypass the admitted Pricing facade", () => {
   const sources = changed(
     "read",
-    "PricingService::new(db, event_bus)\n                .with_product_catalog_read_runtime(product_runtime),",
-    "PricingService::new(db, event_bus),",
+    "PricingService::new(db, event_bus)\n                .with_product_catalog_read_runtime(product_runtime)\n                .with_channel_runtime(channel)\n                .with_region_read_port(region),",
+    "PricingService::new(db, event_bus).with_channel_runtime(channel).with_region_read_port(region),",
   );
   assert.ok(
     verifyPricingProductIdentityContext(sources).some((failure) =>
       failure.includes("selected read service dependency"),
+    ),
+  );
+});
+
+test("mounted write facade cannot reconstruct Product instead of using the selected runtime", () => {
+  const sources = changed(
+    "write",
+    "PricingService::new_with_product_catalog_read_runtime(\n                db,\n                event_bus,\n                product_runtime,\n            )",
+    "PricingService::new(db, event_bus)",
+  );
+  assert.ok(
+    verifyPricingProductIdentityContext(sources).some((failure) =>
+      failure.includes("selected write service dependency"),
     ),
   );
 });
@@ -187,4 +229,9 @@ test("mounted GraphQL pricing alias requires its selected runtime argument", () 
       failure.includes("third argument"),
     ),
   );
+});
+
+test("region-scoped quote cannot ignore the selected Region owner", () => {
+  const sources = changed("read", ".with_region_read_port(region)", ".with_region_read_port(None)");
+  assert.ok(verifyPricingProductIdentityContext(sources).some((failure) => failure.includes("selected Region read service dependency")));
 });

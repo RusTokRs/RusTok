@@ -86,7 +86,7 @@ use rustok_core::generate_id;
 use crate::dto::*;
 use crate::entities;
 use crate::error::{CommerceError, CommerceResult};
-use crate::ports::pricing::{CatalogBasePriceSnapshot, InitialPrice, ProductPricingPort};
+use crate::ports::pricing::{CatalogBasePriceSnapshot, InitialPrice, NativeProductPricingPort};
 use rustok_api::PLATFORM_FALLBACK_LOCALE;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
@@ -175,7 +175,7 @@ pub struct CatalogService {
     event_bus: TransactionalEventBus,
     pub(crate) shipping_profile_port: Option<std::sync::Arc<dyn crate::ProductShippingProfilePort>>,
     pub(crate) media_reference_port: Option<std::sync::Arc<dyn crate::ProductMediaReferencePort>>,
-    pub(crate) pricing_port: Option<std::sync::Arc<dyn ProductPricingPort>>,
+    pub(crate) pricing_port: Option<std::sync::Arc<NativeProductPricingPort>>,
     pub(crate) storefront_card_price_port:
         Option<std::sync::Arc<dyn rustok_pricing_ports::StorefrontCardPriceReadPort>>,
     pub(crate) inventory_port: Option<std::sync::Arc<crate::ports::NativeProductInventoryPort>>,
@@ -239,7 +239,7 @@ impl CatalogService {
         self
     }
 
-    pub fn with_pricing_port(mut self, port: std::sync::Arc<dyn ProductPricingPort>) -> Self {
+    pub fn with_pricing_port(mut self, port: std::sync::Arc<NativeProductPricingPort>) -> Self {
         self.pricing_port = Some(port);
         self
     }

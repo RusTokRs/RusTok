@@ -92,11 +92,13 @@ impl InProcessPricingReadPort {
         event_bus: TransactionalEventBus,
         product_runtime: rustok_product::ProductCatalogReadRuntime,
         channel: Option<crate::PricingChannelRuntime>,
+        region: Option<crate::PricingRegionReadPort>,
     ) -> Self {
         Self {
             inner: PricingService::new(db, event_bus)
                 .with_product_catalog_read_runtime(product_runtime)
-                .with_channel_runtime(channel),
+                .with_channel_runtime(channel)
+                .with_region_read_port(region),
         }
     }
 
@@ -112,12 +114,14 @@ pub fn in_process_pricing_read_port(
     event_bus: TransactionalEventBus,
     product_runtime: rustok_product::ProductCatalogReadRuntime,
     channel: Option<crate::PricingChannelRuntime>,
+    region: Option<crate::PricingRegionReadPort>,
 ) -> Arc<dyn PricingReadPort> {
     Arc::new(InProcessPricingReadPort::new(
         db,
         event_bus,
         product_runtime,
         channel,
+        region,
     ))
 }
 

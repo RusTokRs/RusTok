@@ -11,7 +11,7 @@ language: markdown
 
 - Decision: [Module presets and installation defaults](../../DECISIONS/2026-12-08-module-presets.md).
 - Original planning baseline (2026-12-08) was `412b3ef775e7d8968d226ff42b8869f5532c54d6`.
-- **0 / 10 full acceptance stages closed** as of 2026-12-12. The catalog, initial preview, four optional AI bindings and a limited additive build queue exist. Both pilot manifests pass server feature selection. HTTP and CLI apply still lack deployment support.
+- **Delivery order.** Finish [public contracts across all modules](../research/fluid-backend-architecture-unified-plan.md#public-contract-migration-by-module) first. Then [derive builds](../roadmaps/platform-delivery.md#2-derive-and-verify-builds) and verify installation and recovery before launch. Both manifests pass server feature selection and have [prepared CLI installation evidence](#first-end-to-end-scenario). Full preset acceptance remains open.
 - **Pilot and next target.** Follow [Core and Digital Case](#current-pilot-and-digital-case): Core (13) and Digital Case (18). DigiSeller is a tenant-toggleable Digital Case adapter, not a third build.
 - **Reducing modules and connectors.** Start with the [execution order](#83-execution-order). The target is zero separately installed first-party modules whose only job is to connect two owners. See the [AI Order worked example](#ai-order-worked-example) for the first source conversion. See also the [Blog, Product and Media conversions](#remaining-ai-pair-conversions).
 - **Distribution follow-up.** Use the [owner-port migration queue](#89-distribution-owner-port-migration) to move cross-module rules and data access to their owners after the connector conversions.
@@ -36,9 +36,11 @@ Digital Case. Keep the standalone launcher available until paid order retry
 and disclosure evidence have been verified across cutover. See the
 [connector owner plan](../../crates/modules/rustok-digiseller-connector/docs/implementation-plan.md).
 
-The two compositions use external Next.js Admin without an embedded
-storefront. Keep the Distribution posting adapter and external Magento
-integration unchanged.
+The pilot runner uses [the browser smoke manifest](../../modules.browser-smoke.toml)
+for Core server selection. Both servers omit embedded clients. Digital Case
+selects external Next.js Admin, deployed separately. A Core server check
+cannot establish which client was deployed. Keep the Distribution posting
+adapter and the existing Magento storefront.
 
 To link both native binaries without starting a database or touching an
 installation, run from the checkout with Python 3.11+:
@@ -56,60 +58,123 @@ disposable PostgreSQL acceptance pilot is separate and runs on Linux.
 
 - **Feature selection:** verify Core and Digital Case with exact module and
   feature sets. Only Digital Case includes DigiSeller.
-- **Fresh deployment acceptance:** start each target against a separate
-  disposable PostgreSQL database; check registry membership after migration
-  and restart, Core auth and Outbox without a broker, and the Accounting,
-  Flex and DigiSeller switches on the same Digital Case server. The results
-  below predate the addition of Flex. The consolidated local PostgreSQL
-  run passed on `cd54fd3ca3`, using the previously built Core and project
-  binaries with identical manifest contents.
-  A fresh Linux dev build of both profiles from `ff86482939` also
-  passed the consolidated pilot: 13 and 17 registered modules, restart,
-  DigiSeller toggle, synthetic key issuance and one Accounting posting on
-  replay. Core's separate exact-binary probe passed the loss-and-recovery
-  scenario; aggregate readiness remained degraded. None of these checks
-  invokes stock installer apply.
+- **Host evidence:** the [PostgreSQL run at `352643e185`](#84-digital-keys-and-accounting-in-one-table)
+  covered 13 and 18 owners, restart and independent Accounting, Flex and
+  DigiSeller switches. Earlier 17-owner results predate Flex. Repeat with
+  current migrations and settings before enabling automatic stock posting.
 
 - [x] **Business flow through the API:** import synthetic keys, issue a unit and
   verify immutable Accounting posting on replay. The two-profile acceptance
   run covered this flow; it did not verify the external Admin browser or a
   paid order from the legacy DigiSeller deployment.
-- [ ] **Operator UI:** verify the document in the existing Accounting
-  workspace in external Admin. No live Magento or DigiSeller traffic is
-  needed for that check.
+- [ ] **Operator UI:** run the [installed scenario](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#installed-operator-scenario)
+  in Digital Keys. Check both receipt and issue in the journal section
+  of external Admin. Use synthetic stock before staging cutover.
+
+### Digital Keys build cases
+
+Use the same selector with temporary subsets of Digital Case. These are
+test cases within the existing build path. Keep the checked-in project
+manifest and tenant defaults unchanged. On `801062e685` the server
+selector accepted every row with `settings.default_enabled` omitted.
+
+| Added to Core | Total owners | Operation to prove after installation |
+| --- | ---: | --- |
+| None | 13 | Authentication and Outbox work without stock routes. |
+| Digital Keys | 14 | Receive and allocate stock without a supplier adapter or journal. |
+| Digital Keys and DigiSeller | 15 | Verify signed delivery and replay. Disable callbacks without stopping custody. |
+| Digital Keys and Accounting | 15 | Post receipt and issue cost without supplier callbacks. |
+| Digital Keys, DigiSeller and Accounting | 16 | Replay a paid order with a single allocation and one posting per eligible movement. |
+| All five project additions | 18 | Add Flex annotations and Media availability. Exercise their withdrawal independently. |
+
+The 15-owner supplier case and its 16-owner accounting extension isolate
+the business flow. A selected feature list does not prove these smaller
+cases can boot or serve the operations. Verify them before changing the
+project defaults. Check any historical schema requirements independently.
 
 ### Next implementation gate: installer apply
 
-Do not add another pilot build yet. Use **Core monolith** as the first
-installer fixture, then repeat with **Digital Case** through the same path.
-The binary pilot starts already built executables; it does not exercise
-installation from an admitted role bundle.
+Run the [composition checks](#module-interaction-review) before freezing
+the two pilot candidates. The [signed CLI runs](#first-end-to-end-scenario) reached administrator
+login on prepared Linux targets. The binary pilot separately exercises the
+host APIs. Join these paths on one candidate using the
+[installer acceptance order](../../crates/utils/rustok-installer/docs/implementation-plan.md#pilot-acceptance-order).
+Compare both active catalogs and verify excluded domain tables and routes
+after restart. Confirm Core auth and Outbox without a broker. In Digital
+Case prove tenant enablement independently of registration.
 
-1. Bind the reviewed manifest and the exact admitted bundle identity during
-   preflight. Keep the shared [deployment adapter](../../crates/utils/rustok-installer-persistence/src/distribution_observation.rs)
-   unavailable on stock entrypoints until the existing Modules rollout owner and external
-   deployment controller are wired. Apply must not invoke Cargo or publish
-   a replacement bundle.
-2. Pre-stage the admitted monolith role and preserve recovery evidence.
-   Run schema, seed and admin provisioning once. Link the install session
-   to the owner-controlled rollout and acknowledge success only after
-   the expected role is observed healthy with the correct artifact digest.
-3. Verify fresh apply, retry/resume without duplicate effects and a failed
-   start with an honest recovery-required result. Exercise the same
-   contract through CLI and HTTP. Then install Digital Case and verify
-   its DigiSeller toggle, without treating DigiSeller as a second release.
+Keep missing, disabled and configured deployment tests. Verify exact
+preparation, refusal before target writes on failure and one healthy role
+observation matching the admitted digest. Apply cannot invoke Cargo or
+publish another bundle. Retain Content for release and recovery verification.
+Expand product acceptance to the other presets after the two pilot installs.
 
-For the combined acceptance run, also exercise preflight and apply with the
-deployment port absent, disabled and configured. Check rejection before job or
-target mutations, then verify that the configured provider receives the exact
-preparation request and that a failed preparation never reaches schema, seed
-or deployment. Once the real controller is connected, collect the complete
-role observation and installation receipts for each pilot.
+## Module interaction review
 
-Other presets, such as Website/CMS and Commerce, remain catalog selections.
-Expand their end-to-end matrix only after the same installation path works
-for these two profiles. The [installer owner plan](../../crates/utils/rustok-installer/docs/implementation-plan.md)
-retains the full deployment and recovery gates.
+After the [contract migration](../roadmaps/platform-delivery.md#1-public-contracts-for-every-module),
+start MP-02, MP-03 and MP-05 here. Derive the transitive set from reviewed
+roots, package dependencies and co-requisites. A port can be present with
+its provider absent. Preserve that choice for optional bindings. Show any
+required additions in preview and reject a conflicting exclusion. Verify
+the approved set again in each role. Never silently repair an admitted
+manifest or change tenant policy to make a build succeed. On 2026-12-23 at `801062e685` we traced
+the selection and binding paths with CodeGraph and checked the manifests,
+Cargo trees and release selector separately. The results below cover source
+and dependency resolution. Installation and tenant tests remain open.
+
+### Before accepting a pilot build
+
+1. **Compare inputs before merging.** For the seven tracked manifests and a
+   local override, compare each local package's mandatory dependencies to project
+   `depends_on`. The sole discrepancy in that comparison was
+   [Digital Case](../../modules.digital-case.toml). It omits the
+   [DigiSeller requirement](../../crates/modules/rustok-digiseller-connector/rustok-module.toml)
+   on Digital Keys. The [validator](../../crates/libs/rustok-manifest/src/validation.rs)
+   follows declared edges. Both [server](../../apps/server/Cargo.toml) and
+   [Distribution](../../crates/modules/rustok-distribution/Cargo.toml)
+   enable Digital Keys through DigiSeller. Align the project declaration and
+   [validate every profile](../../xtask/docs/implementation-plan.md#restore-the-baseline).
+2. **Exercise valid and invalid selections.** All eight inputs passed
+   server and Admin feature selection. On temporary Digital Case copies,
+   remove `settings.default_enabled` and vary only the five optional entries
+   over all 32 subsets. The [server selector](../../crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs)
+   accepted 24. All eight that included DigiSeller without Digital Keys
+   failed late with `Native release features include modules absent from composition: digital_key`.
+   Require preview to explain the prerequisite before confirmation. Reject
+   an inconsistent reviewed target before enqueue or writes. Retain the
+   independent [worker check](../../crates/workers/rustok-static-distribution-worker/src/job/native_plan.rs)
+   against the admitted source and expanded features.
+3. **Inspect the outputs.** Compare [resolved graphs](#reduced-server-cargo-dependency-inventory)
+   per role, actual migration sources, clean database journals and relations,
+   registered owners, REST and GraphQL operations, workers and [Admin assets](admin-parity.md#build-selection).
+   Core includes [Digital Keys migrations](../../crates/utils/rustok-migrations/README.md#known-limitations--pending-implementation)
+   in source even with no Digital Keys runtime feature. The [pilot check](../../scripts/verify/verify-digital-keys-pilot.py)
+   allows that dependency and omits the corresponding table absence check.
+   Verify the physical result before claiming isolation. Explain historical
+   dependencies separately from new installs. Preserve existing journals.
+4. **Exercise each binding.** On the installed candidate, record the selected
+   provider and actual result under the current tenant, caller, channel,
+   locale and settings. Repeat after withdrawal, restart and recovery. Check
+   a second authorized tenant throughout. Distinguish a build omission, an
+   unavailable provider and a denied operation in [diagnostics](../../crates/modules/rustok-modules/docs/implementation-plan.md#operation-diagnostics).
+
+### Interaction cases in delivery order
+
+| Consumer and provider | What must remain independent | Acceptance test |
+| --- | --- | --- |
+| DigiSeller → Digital Keys | The adapter requires custody. Custody works without the adapter. | Reject removal of a required owner while dependent. Withdraw the seller binding for one tenant. Verify callback refusal, independent stock operations and replay of the same paid order after recovery. |
+| Digital Keys → Accounting | Custody owns stock. Accounting owns journal entries. | Disable posting, preserve the source document and recover one eligible posting. Exercise manual and worker replay, a terminal receipt conflict and zero cost in the [operator scenario](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#installed-operator-scenario). |
+| Digital Keys → Flex | Annotation editing is optional. Stock and disclosure policy stay with Digital Keys. | Disable while editing, reject stale writes, reload safely and recover the stored values after re-enable. Check both clients. |
+| Automation → Workflow | Workflow runs without the tenant authoring module. | The `automation` preset selects Workflow, Flex and Media but omits Automation. Resolve the [authoring gap](../../crates/modules/rustok-automation/docs/implementation-plan.md#build-selection). Prove an authorized template run and independent Workflow execution after withdrawal. |
+| Blog and Community | Shared dependencies are selected once. A preset and an individual slug have different requirements. | With AI off and no overrides, package closure from Core adds 5 for Blog, 11 for Community and 12 for both (25 total). Compare preview, direct add and actual candidate. Reject unsupported additions before mutation. |
+| Product, Inventory and Pricing | Inventory and Pricing depend on Product. Product declares them as [co-requisites](../../crates/modules/rustok-product/rustok-module.toml). Media is optional. | The selector accepted Core + Product + Taxonomy alone. [Host preview](../../apps/server/src/modules/manifest/dependency_preview.rs) expands the group to include Inventory, Pricing and Region. Verify incomplete deployment refusal and partial removal through each path. Without Media, reads work and image writes fail closed. |
+| Commerce → Customer | Guest checkout remains available. A signed-in operation needs the selected Customer read port. | [Built-in discovery](../../apps/server/src/modules/manifest/validation.rs) adds Customer and merges dependency sets. Reconcile the [preview fixture](../../apps/server/src/modules/manifest/dependency_preview.rs) with the [Commerce contract](../../crates/modules/rustok-commerce/README.md). Refuse an unavailable signed-in lookup without falling back to guest. |
+
+Use the first three rows for pilot acceptance. Repeat the same method for the
+remaining rows before advertising the corresponding selections. Use
+[owner plans](implementation-plans-registry.md) for test evidence and the
+[Distribution queue](#migration-queue) for contract migrations. A successful
+embedded binding covers only the operation and deployment exercised.
 
 ## Standalone Athanor build
 
@@ -314,20 +379,16 @@ Content, Pricing, Product and their inbound module dependencies now expose
 the historical migration sources through owner-local `migrations` features.
 The same boundary covers Accounting, Cart, Customer, Fulfillment,
 Marketplace Seller, Navigation, Payment, Region, Social Graph, Taxonomy and
-Workflow. Accounting uses its runtime in Digital Case but only
-its migration source in Core. Navigation's Starter driver is selected with
+Workflow. Digital Case includes Accounting and its schema. The current
+Core server graph excludes the Accounting package. Navigation's Starter driver is selected with
 Navigation; built-in seeds omit it when unavailable and authored blueprints
 fail before writes. The Content bridge is no longer an unconditional host
 dependency.
 
 Ordinary default builds retain MCP through the selected Alloy authoring
-surface (`mod-alloy` enables `mcp-host`). Reduced builds keep its migration
-inventory only; its HTTP and
-GraphQL surfaces, authentication bypass for protocol credentials, and
-artifact capability registration are omitted together. Readiness uses the
-same advertised capability set. Alloy then also resolves to migrations
-only in the reduced profiles; regular MCP authoring still enables the Alloy
-runtime. The reduced server talks to the isolated Rhai worker without linking
+surface (`mod-alloy` enables `mcp-host`). Both pilot server graphs exclude MCP and Alloy. Verify the absence of
+MCP HTTP and GraphQL surfaces, protocol authentication paths and artifact
+capability registration against advertised readiness. The reduced server talks to the isolated Rhai worker without linking
 the Rhai engine. The pilot checks that the engine stays out of both server
 dependency graphs, including build dependencies.
 
@@ -346,6 +407,21 @@ resolved package versions and feature sets, including build dependencies but
 excluding the separate node-agent and test graphs. The command exits nonzero
 on forbidden edges, but still prints the inventory. Historical migration
 membership is independent of enabling an optional module runtime.
+
+Both target checks passed at `801062e685`. Counts include distinct package
+versions on normal and build edges. Core was a strict subset in both runs.
+
+| Target | Core | Digital Case | Added |
+| --- | ---: | ---: | ---: |
+| x86_64-unknown-linux-gnu | 673 | 762 | 89 |
+| x86_64-pc-windows-msvc | 674 | 763 | 89 |
+
+Core resolves Digital Keys with no features and Flex with `attached,migrations`.
+Digital Case selects both server features and the Accounting and Media
+schema features. On Linux the prepared CLI and server agree on migration
+and Distribution features for each profile. Core CLI selects Flex migrations
+alone. Both server profiles still link the Iggy SDK, Redis client, SQLite
+driver and Wasmtime. Verify startup requirements independently.
 
 | Dependency family | Current owner and isolation boundary |
 | --- | --- |
@@ -472,7 +548,11 @@ The following is a readable projection of the owner source in [presets.rs](../..
 
 Default first-run functional checkbox: Website and CMS (editable; no forced storefront). AI is a separate default-on option. Alloy appears under Advanced infrastructure, default-off. Iggy Connector is not a choice in the build selector; it is part of Core. AI and Alloy are ordinary Optional modules, never a new category. Custom selection can select none, some or all compatible modules. If an actual mandatory dependency requires an advanced optional module, explain the conflict and request an explicit reviewed choice rather than quietly activating it or bypassing dependency rules.
 
-The catalog should report unavailable/incomplete capabilities honestly; a preset label never certifies that all its modules are production-ready. The root paths and package presence were checked against the repository tree. The owner regression reads package slugs and all four shipped manifests; execution and final owner review are pending.
+The [catalog tests](../../crates/modules/rustok-modules/src/presets.rs) compare
+dependencies in three variants against stock and count required modules in
+five inputs. Extend both checks to the seven tracked profiles. Use package
+contracts for owners outside stock. Verify [advertised operations](#interaction-cases-in-delivery-order)
+separately from the selector result.
 
 ## 3. Shared selection and execution
 
@@ -496,7 +576,9 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
 
 ## 6. Delivery stages and acceptance gates
 
-Use the [open work by priority](#7-existing-blockers-to-carry-forward) to select the next change. Dated checkpoints below record the state at the time of each change.
+Prioritize [Core and Digital Case](#current-pilot-and-digital-case) within
+the [open preset work](#7-existing-blockers-to-carry-forward). Dated
+checkpoints below describe the state at the time of each change.
 
 - [ ] **MP-01 — Preset catalog and module taxonomy.** Canonical typed preset roots, defaults and advanced choices, stable IDs, catalog validation and owner review. Keep AI Optional and Iggy Connector Core without treating a runtime packaging mode as a third category. Audit Alloy and bridge metadata and document current-vs-target limitations. Confirm all 13 core modules are present in required compositions. Gate: catalog fixtures, unknown/duplicate root rejection, exact defaults and no hardcoded UI graph.
 - [ ] **MP-02 — Complete dependency closure and preview.** Resolve from catalog and manifests, include all mandatory roots, deduplicate, enforce explicit exclusions, detect cycles/missing dependencies/conflicts and provide reasons. Reuse existing native/artifact dependency preview. Gate: empty/core-only, default AI, Website+Blog+Community overlap, Commerce+Marketplace overlap, exclusion and version-conflict cases; no writes on preview.
@@ -576,7 +658,7 @@ Use the [open work by priority](#7-existing-blockers-to-carry-forward) to select
 ## MP-08 reviewed additive candidate admission checkpoint (2026-12-08)
 
 - Reviewed base: `286244be451ffd22b41325238b66164474a5b9c5`. Added the trusted host confirmation adapter to the existing platform composition build service. It admits the owner operation receipt with selection and both review hashes, checks the current active revision/hash without bootstrapping, recomputes the reviewed graph, rejects stale, empty or blocked requests, derives an addition-only diff and always uses the existing candidate enqueue branch. The owner transaction locks the active base revision/hash and atomically enqueues the candidate and completes the receipt; exact terminal retries reuse the existing receipt and event delivery behavior. Existing manifest settings/defaults are preserved. No new queue, receipt store or active composition authority.
-- All newly selected slugs must be supported by the shared native membership candidate policy (currently Blog, Forum and Forms), including automatically added dependencies. Unsupported selections report a blocker in additive preview rather than entering the build queue. Other native composition coverage remains MP-05 work.
+- All newly selected slugs must be supported by the shared native membership candidate policy (Blog, Forum and Forms at this checkpoint), including automatically added dependencies. Unsupported selections report a blocker in additive preview rather than entering the build queue. Other native composition coverage remains MP-05 work.
 - Source regressions cover unsupported transitive additions and terminal stale-review classification; existing owner candidate transaction/replay tests remain relevant. No test execution or live build/activation evidence. This is a trusted host API only; authenticated transport, both admin clients, source/distribution admission, observed deployment/status and rollback remain open. Local review is not an immutable source snapshot; do not claim installed status from a queued candidate. No acceptance gate is closed.
 
 ## MP-05 native feature closure and backend-only Tax checkpoint (2026-12-08)
@@ -837,6 +919,10 @@ four-pair rollout. For current Order behavior use [the worked example](#ai-order
 
 ## Blog + Forum additive installation stage
 
+This historical fixture predates the AI pair conversions. The
+[Core-to-preset cases](#interaction-cases-in-delivery-order) still need
+independent evidence.
+
 On PostgreSQL 17.12 at source base
 `76624afe2a0adbde4106f4fa9281415894d7ff12`, the real server composition service
 reviewed individual Blog and Forum additions. The [fixture](../../apps/server/tests/platform_composition_build_service.rs)
@@ -862,7 +948,7 @@ and an isolated database. It does not verify an authenticated additive-preset
 endpoint, build or sign the candidate, admit a release, or perform an observed
 rollout. In particular, a queued candidate is not an installation.
 
-The signed rollout preflight still stops before deployment. The trusted worker
+At this checkpoint the signed rollout preflight stopped before deployment. The trusted worker
 materializes the exact admitted native candidate source and manifest and
 refuses a server plan that does not match the reviewed source's feature graph.
 A local before/after check with digest-verified snapshots confirmed that the
@@ -881,8 +967,8 @@ recipe cannot hydrate missing tools or packages in this mode. The native
 server stage runs the recipe itself when embedding Admin and checks the resulting file inventory before and after compiling. The
 promotion launcher is not the native orchestrator. Full Storefront output,
 lease orchestration, signed role bundle, admission and observed rollout
-remain open. The checked-in Installer adapter does not provide rollout;
-a separate supported controller for the isolated stand is not yet verified.
+remain open for this additive candidate. The [prepared CLI installs](#first-end-to-end-scenario)
+cover a separate deployment path.
 Do not install an unsigned or unmatched binary as a shortcut.
 
 ```sh
@@ -926,25 +1012,25 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
    and [worker](../../crates/workers/rustok-static-distribution-worker/src/job/native_plan.rs).
    The CLI, server and worker now call `composition_roots` with the requested
    embedding flags. The [selector recheck](#native-selector-recheck)
-   passed for both pilot profiles. Verify worker and server parity separately.
+   passed for both pilot profiles and all preset combinations. Verify worker
+   and server parity separately.
    Keep live membership admission separate from feature selection. Automate the
-   [matrix below](#composition-review-on-2026-12-12) and require zero unexpected
+   [matrix below](#native-selector-recheck) and require zero unexpected
    or missing runtime features for supported targets. Test Admin and Storefront
-   independently as well as together. Break the unconditional
-   `embed-admin → richtext-assets → mod-content` edge while retaining editor
-   assets when needed. Start with Core plus embedded Admin and CRM plus
+   independently as well as together. Keep the regression proving that
+   `embed-admin → richtext-assets` does not select `mod-content`. Verify
+   editor assets when needed. Start with Core plus embedded Admin and CRM plus
    embedded Admin. Neither selection requests Content. Use Blog as the
    positive control and exercise the rich-text editor in the built client.
    Do not fix the negative cases by adding Content to Core or the CRM preset.
 5. **MP-03 and MP-05. Prove Core isolation.** Trace the normal and build
    dependency graphs beyond server aliases. The [server](../../apps/server/Cargo.toml)
-   links Flex and Iggy infrastructure; [Modules](../../crates/modules/rustok-modules/Cargo.toml)
-   selects the Iggy publisher only with an explicit feature. [MCP](../../crates/modules/rustok-mcp/Cargo.toml)
-   imports Alloy unconditionally and [AI server](../../crates/modules/rustok-ai/Cargo.toml)
-   selects Alloy. Gate owner implementations and workers on reviewed membership.
+   links attached Flex and Iggy infrastructure. Separate broker activation
+   from connector membership and check the [migration inventory](#module-interaction-review).
+   Gate owner implementations and workers on reviewed membership.
    Keep the neutral sandbox, manual Translation and Outbox operational. Account
    separately for contracts and migration-only features. Preserve historical
-   migrations and verify their ordering. Build and boot Core with exactly twelve
+   migrations and verify their ordering. Build and boot Core with exactly thirteen
    registered owners, then Core plus AI without provider credentials. Check
    registry, routes, schema contributions, UI packages and worker registrations.
    Prove no implicit provider traffic or Iggy route switch.
@@ -953,18 +1039,16 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
 
 - **MP-02, MP-03 and MP-05. Reduce integration modules.** Follow the
   [implementation sequence](#8-removing-unnecessary-connector-modules).
-  Capture the current four pairs before changing registration. Use the
-  [Digital Keys example](#84-digital-keys-and-accounting-in-one-table)
-  for an optional owner operation and the [editor example](#85-one-editor-action-for-blog-and-forum)
-  for a repeated feature. Both can proceed under current owner contracts.
-  Changing the four shipped module identities requires the decision in step 2.
-- **MP-03. Protect live work.** AI and Iggy retain deployment-wide Core
-  protection in the current runtime. Before changing it, prove admission stops,
-  in-flight work drains or settles safely, and retries and rollback preserve
-  accepted work. Test both owners independently absent, both present,
-  connector opt-out across owner disable/re-enable, and an ordinary dependent
-  blocking removal. Check tenant policy and permissions before inference and
-  again before persistence. Keep integration intent separate from build membership.
+  The four AI pair identities have been retired in source. Verify
+  [installed cutover](#87-cutover-checklist-for-each-pair), retained opt-outs
+  and rollback. Use the [Digital Keys example](#84-digital-keys-and-accounting-in-one-table)
+  for an optional operation and the [editor example](#85-one-editor-action-for-blog-and-forum)
+  for a repeated feature.
+- **MP-03. Protect live work.** Test optional AI withdrawal and broker
+  shutdown independently. Keep Iggy Connector in Core and Outbox operational.
+  Prove admission stops, in-flight work drains or settles safely, and retries
+  and rollback preserve accepted work. Check tenant policy and permissions
+  before inference and again before persistence.
 - **MP-04 and MP-05. Bind preview to execution.** The setup-token-protected
   [HTTP preview](../../apps/server/src/controllers/installer.rs) returns slugs,
   connectors, a review hash and a blocked flag. Expose safe reasons, versions
@@ -976,16 +1060,14 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
 - **MP-05. Connect rollout.** CLI and HTTP preflight and apply now consume
   one [host-composed deployment port](../../crates/utils/rustok-installer-persistence/src/distribution_observation.rs).
   HTTP retains that binding when handing work to the durable job, and the CLI
-  adapter forwards both preparation and rollout. Stock entrypoints still report
-  deployment unavailable. Connect the independently provisioned controller
-  to authenticate tools, verify staging and recovery evidence, submit and
-  observe the admitted Modules rollout, and recover the previous release
-  on failure. Keep the admission guard while any of that wiring is missing.
+  adapter forwards both preparation and rollout. Unbound entrypoints report
+  deployment unavailable. Repeat prepared CLI acceptance through the HTTP
+  host and verify recovery under the [release owner](module-release-rollback-plan.md).
   A blocked CLI preflight now keeps its redacted report and exits with code 1,
   so shell automation cannot mistake a blocked rollout for admission. A plan
   or dry-run report is still not evidence of installation.
 - **MP-08. Add presets to a running Core deployment.** [Additive preview](../../apps/server/src/modules/manifest/dependency_preview.rs)
-  allows new Blog, Forum, Forms, Tax and reviewed automatic connectors.
+  supports new Blog, Forum, Forms and Tax. Check both [admission paths](../../crates/modules/rustok-modules/docs/implementation-plan.md#composition-changes).
   Extend admission to the complete prerequisites of each supported selection,
   including Content, Taxonomy, Comments and Media for the Blog preset. Expose
   the authenticated operation through both admin clients. Test actual `blog`
@@ -997,8 +1079,8 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
 
 - **MP-06, MP-07 and MP-09.** Replace the [wizard's slug fields](../../apps/admin/src/pages/installer.rs)
   as the primary selection UI with the shared catalog. Show locked Core,
-  combinable presets, editable Website and AI defaults, advanced Alloy/Iggy
-  opt-ins and individual overrides. Explain required additions, remaining
+  combinable presets, editable Website and AI defaults, advanced Alloy
+  opt-in, separate broker configuration and individual overrides. Explain required additions, remaining
   connector changes and newly available actions. Operators never assemble
   pairs. Count only installed modules in module totals. Show surface
   choices, demo opt-in, blockers, confirmation, progress and recovery. Exercise
@@ -1010,11 +1092,9 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
   intent from activation, validate it against the reviewed enabled owners before
   writes and test Core-only, partial and repeated installs. Preserve user edits
   during cleanup and never resurrect removed examples.
-- **MP-01 and MP-05.** Reconcile [Distribution Profiles and Builds](../architecture/distribution-profiles.md)
-  with the manifest decision and the ten composable presets. It currently
-  describes six fixed profiles, omits Translation from Core and lists unavailable
-  `profile-*` features, manifest files and commands. Validate every replacement
-  example against the actual CLI and checked-in manifests.
+- **MP-01 and MP-05.** Keep the workload examples in [Distribution Profiles and Builds](../architecture/distribution-profiles.md)
+  distinct from the ten functional presets. Verify every advertised native
+  build command against the CLI, reviewed manifest and selected artifacts.
 
 ### First end-to-end scenario
 
@@ -1227,9 +1307,9 @@ zero additional module entries. Counts below are the final target.
 | --- | --- |
 | Install Core with all optional choices cleared | Exactly thirteen Core owners serve. No domain UI, AI, Alloy or Iggy delivery is active. |
 | Add AI alone | Core and AI boot without credentials. No domain connector or paid call appears. |
-| Add `blog` | 16 owners including AI, Content, Taxonomy and Blog. Draft creation becomes available under policy. Media remains absent. |
-| Add `media` | 17 owners. Verify authorized image storage, denial for a disabled integration and continued draft support. |
-| Explicitly remove `blog` | With dependencies retained, 16 owners remain. Draft creation is unavailable. AI, Media, image storage, shared dependencies and saved data survive. |
+| Add `blog` | 17 owners including AI, Content, Taxonomy and Blog. Draft creation becomes available under policy. Media remains absent. |
+| Add `media` | 18 owners. Verify authorized image storage, denial for a disabled integration and continued draft support. |
+| Explicitly remove `blog` | With dependencies retained, 17 owners remain. Draft creation is unavailable. AI, Media, image storage, shared dependencies and saved data survive. |
 | Exercise failed deployment and rollback | The previous admitted composition is restored. Verify tenant overrides, data, receipts and retry behavior after restart. |
 
 Repeat with the Blog and Community presets together. Verify deduplication and
@@ -1304,6 +1384,30 @@ do
 done
 ```
 
+At `801062e685`, we reran the server selector with temporary manifests
+for the ten [preset root lists](../../crates/modules/rustok-modules/src/presets.rs).
+Start with the 13 required entries. Toggle each preset and AI independently,
+leave Alloy off, expand package dependencies and co-requisites to a fixed
+point and copy the resulting module specs from `modules.marketplace.toml`.
+Omit tenant defaults. Run the command above for each distinct set and each
+pair of `embed_admin` and `embed_storefront` flags.
+
+| Embedded Leptos surfaces | Distinct sets accepted | Weighted choices accepted |
+| --- | ---: | ---: |
+| Neither | 1,536 | 2,048 |
+| Storefront only | 1,536 | 2,048 |
+| Admin only | 1,536 | 2,048 |
+| Admin and Storefront | 1,536 | 2,048 |
+
+All 6,144 selector calls passed, including the previously failing no-Content
+cases. This checks package-derived inputs and local server features. It
+bypasses built-in discovery and tests neither artifact contents nor the
+availability of advertised operations. In particular the Automation owner
+is absent from every set. Keep the [interaction checks](#module-interaction-review)
+open.
+
+#### Historical selector results
+
 The same CLI was exercised with temporary manifests for the ten presets.
 The 2,048 choices produced 1,536 distinct module sets per embedding mode.
 Run each unique set once and weight it by the number of choices it represents.
@@ -1323,8 +1427,8 @@ At that historical revision, embedding Admin added Content through
 `richtext-assets`. The shared frame router now belongs to `rustok-web`,
 and the server's asset feature no longer selects the Content module.
 Named Core, CRM and Blog selection/route controls are in
-`embedded-admin-richtext-owner-boundary.yml`; the complete 2,048-case
-matrix and full Cargo graph, database boot, tenant policy and live rollout
+`embedded-admin-richtext-owner-boundary.yml`. The full Cargo graph,
+database boot, tenant policy and live rollout
 remain separate acceptance gates. In particular, Admin SSR currently links
 SEO UI/owner packages which themselves depend on Content; removing the
 direct editor edge does not certify a physically Content-free executable.
@@ -1354,13 +1458,15 @@ first-party pair modules are `ai_order_connector`, `ai_blog_connector`,
 The business records belong to Order, Blog, Product and Media. AI owns the
 runs. Tenant choices about these integrations are real state.
 
-| Checked-in profile | Current entries | Pair entries | Inherited integration defaults | Entries after only these removals |
-| --- | ---: | ---: | --- | ---: |
-| `modules.toml` | 66 | 0 | All four on | 66 |
-| `modules.toml.example` | 67 | 0 | Media off, other three on | 67 |
-| `modules.runtime-local.toml` | 52 | 0 | All four on | 52 |
-| `modules.browser-smoke.toml` | 13 | 0 | None | 13 |
-| `modules.digital-case.toml` | 18 | 0 | None | 18 |
+| Tracked profile at `801062e685` | Entries | Pair entries | Inherited integration defaults |
+| --- | ---: | ---: | --- |
+| `modules.toml` | 60 | 0 | All four on |
+| `modules.toml.example` | 59 | 0 | Media off, other three on |
+| `modules.runtime-local.toml` | 52 | 0 | All four on |
+| `modules.browser-smoke.toml` | 13 | 0 | None |
+| `modules.digital-case.toml` | 18 | 0 | None |
+| `modules.content.toml` | 30 | 0 | None |
+| `modules.marketplace.toml` | 66 | 0 | All four on |
 
 The dedicated Digital Keys build reduced the stock manifest from 71 to 70.
 Retiring the four AI entries reduced it from 70 to 66. All three profiles
@@ -1370,9 +1476,11 @@ by default. Disable it independently to verify the journal without fields.
 The source comparison uses the [ten preset roots](#2-initial-preset-catalog-owner-source-pending-verification),
 13 required modules, AI when chosen, transitive dependencies and co-requisites.
 A local override such as `modules.local.toml` is outside the checked-in set.
-The last column subtracts only the original four derived pairs.
+The last column below records the historical conversion only. The current
+[selector run](#native-selector-recheck) uses package dependencies, including
+Commerce without a mandatory Customer.
 
-| Selection with AI | Before conversion | After Order | Operations to preserve | Current |
+| Selection with AI | Before conversion | After Order | Operations to preserve | After all four conversions |
 | --- | ---: | ---: | --- | ---: |
 | No preset | 14 | 14 | None | 14 |
 | Website | 23 | 23 | Media | 22 |
@@ -2144,7 +2252,7 @@ and replay plans.
 | Status and binding | Current evidence | Work and acceptance evidence |
 | --- | --- | --- |
 | [x] Digital Keys → Accounting (embedded MVP posting pilot) | [Accounting publishes rule-based document posting](../../crates/modules/rustok-accounting/ports/README.md). [Digital Keys](../../crates/modules/rustok-digital-key/src/controllers/mod.rs) maps a tenant stock operation to the owner request and calls the selected port. [Distribution](../../crates/modules/rustok-distribution/src/lib.rs) only binds the provider. | [Reverified on SQLite and PostgreSQL](../research/fluid-backend-architecture-unified-plan.md#first-command-through-the-selected-provider): selected provider precedence, tenant and permission gates, receipt and issue, rollback and replay preserving the original journal UUID and initiator. Parallel posting passed on PostgreSQL. [Inventory journal links](#84-digital-keys-and-accounting-in-one-table) have separate acceptance evidence. [Automatic stock, explicit capture and linked refund posting](#84-digital-keys-and-accounting-in-one-table) have separate SQLite and PostgreSQL evidence. Same-currency settlement intake and explicit linked posting are verified; chargeback intake and posting share the refund cap. Confirmed recovery intake is verified. Live provider integration and recovery posting are deferred beyond the MVP; full deployment acceptance is not claimed. |
-| [x] Product and Groups → Taxonomy (embedded) | [Product](../../crates/modules/rustok-distribution/src/product_taxonomy_port.rs) and [Groups](../../crates/modules/rustok-distribution/src/groups_taxonomy_port.rs) call the [embedded Taxonomy owner contract](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs); [server composition](../../apps/server/src/services/commerce_provider_runtime.rs) honors the selected factory. Category scope and lock ordering remain owner decisions on the caller's transaction. | [Product evidence](../research/fluid-backend-architecture-unified-plan.md#next-open-binding) passed on SQLite (6/6 portable reads; 8/8 embedded binding tests, including tag reuse and caller rollback). Groups passed 2 SQLite binding tests: scoped category admission/hydration, direct tag-port ID reuse and caller rollback. PostgreSQL verifies the shared fence for competing tag batches and stale Product move rejection after a Taxonomy hierarchy commit. The focused server test executes the selected host factory before the server fallback. Keep transaction-bound writes co-located; no full deployment or remote claim. |
+| [x] Product and Groups → Taxonomy (embedded) | [Product](../../crates/modules/rustok-distribution/src/product_taxonomy_port.rs) and [Groups](../../crates/modules/rustok-distribution/src/groups_taxonomy_port.rs) call the [embedded Taxonomy owner contract](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs); [server composition](../../apps/server/src/services/commerce_provider_runtime.rs) honors the selected factory. Category scope and lock ordering remain owner decisions on the caller's transaction. | [Product evidence](../research/fluid-backend-architecture-unified-plan.md#product-and-groups--taxonomy) passed on SQLite (6/6 portable reads; 8/8 embedded binding tests, including tag reuse and caller rollback). Groups passed 2 SQLite binding tests: scoped category admission/hydration, direct tag-port ID reuse and caller rollback. PostgreSQL verifies the shared fence for competing tag batches and stale Product move rejection after a Taxonomy hierarchy commit. The focused server test executes the selected host factory before the server fallback. Keep transaction-bound writes co-located; no full deployment or remote claim. |
 | [x] AI → Order (embedded read) | [Distribution](../../crates/modules/rustok-distribution/src/ai_order.rs) binds the [Order-owned tenant-wide status port](../../crates/modules/rustok-order/ports/src/tenant_status.rs) using the Modules policy/settings contracts. [Order](../../crates/modules/rustok-order/src/tenant_status.rs) rechecks the current RBAC grants and role before reading a tenant-scoped status. | [SQLite verified (2/2)](../research/fluid-backend-architecture-unified-plan.md#ai--order): tenant-wide access, own-row denial, role downgrade and revocation, cross-tenant isolation, opt-out and fail-closed composition. Actual persisted RBAC and Order projection; tenant policy is supplied by the test. No remote transport or live installation cutover. |
 | [x] AI integration admission (embedded) | [Blog, Product, and Media](../../crates/modules/rustok-distribution/src/ai_integration.rs) use Modules' active-composition projection and RBAC's current-grant reader. AI owns tenant intent and tool policy; the target owners retain operation admission. | [Embedded binding acceptance](../research/fluid-backend-architecture-unified-plan.md#ai-integration-admission): inherited defaults, tenant opt-out, revoked grants and the narrower owner rules. SQLite passed (4 tests for these bindings, plus both Order regressions). The fixture supplies effective policy; no live provider or remote cutover was tested. |
 | [x] Standalone Blog scheduled writes | [CLI and integrated hosts](../../crates/modules/rustok-distribution/src/static_write_admission.rs) share Auth/Modules admission on the Blog write transaction. Hosts provide their existing verified package or registry inputs; [Modules](../../crates/modules/rustok-modules/src/policy_revision_consumer.rs) decides active selection and effective enablement. | [SQLite verified](../research/fluid-backend-architecture-unified-plan.md#standalone-blog-scheduled-writes): four Distribution tests and one integrated-server test. An outbox failure rolls back the admission cursor and leaves the draft due; retry commits one publication and one event. Verified provider precedence at the CLI fallback and refusal of missing, stale or invalid serving evidence. No live deployment or PostgreSQL contention claim. |
@@ -2156,6 +2264,9 @@ and replay plans.
 | [x] Profiles → Taxonomy (selected tag read and co-located write) | [Taxonomy publishes bounded vocabulary snapshots](../../crates/modules/rustok-taxonomy/ports/src/lib.rs); [Distribution](../../crates/modules/rustok-distribution/src/profiles_taxonomy.rs) binds the native transaction participant to Taxonomy’s existing embedded owner. Profiles has no normal foreign runtime imports. | 53 focused tests passed (7 Taxonomy, 38 Profiles, 2 actual server selection/round-trip, 6 server policy regressions). Locale-chain parity, alias coalescing, tenant admission and rollback without a provider are covered. Native SSR and CLI content compile. No remote transaction or full-module acceptance. |
 | [x] Forum → Profiles (portable mention lookup and native recheck) | [Profiles publishes bounded mention identity](../../crates/modules/rustok-profiles/ports/src/mention.rs); [Distribution](../../crates/modules/rustok-distribution/src/forum_profiles.rs) binds the Forum outgoing transaction participant to the same selected Profiles owner. Public ports no longer contain SeaORM. | 38 focused cases passed (8 Profiles including GraphQL and uncommitted-state recheck, 17 Forum relation tests, 13 server tests). Actual owner revocation, cross-tenant refusal, explicit-provider precedence, absent-owner refusal, and strict FBA layout covered. Profiles storefront, Forum storefront and Forum admin SSR compile. Native recheck is co-located; no remote write or full-Forum acceptance. |
 | [x] Pricing → Channel (selected native price scope) | [Channel’s native composition](../../crates/modules/rustok-channel/src/ports.rs) supplies portable selection and co-located reference participants; [Pricing](../../crates/modules/rustok-pricing/src/channel_runtime.rs) receives them from the selected host, never constructs a Channel owner in its default native runtime. | 206 scoped tests passed, including Pricing owner/port, host selection and 96 Commerce pricing cases. Four native SSR packages and the existing Pricing service profile compile. Missing scoped provider and invalid batch predecessors refuse writes/events. Existing service-only Channel root dependency and other native seams remain; this verifies the internal native binding, not independent deployment. |
+| [x] Pricing → Region (runtime cutover) | [Region ports](../../crates/modules/rustok-region/ports/src/lib.rs) supply the chosen read owner and a generic borrowed-transaction currency capability. No production Region runtime dependency remains in Pricing. | 107 executed owner tests plus one host selection regression, strict Clippy, selected server and four SSR consumers, service profile and Commerce/Distribution test compilation passed. One existing Region PostgreSQL test remains ignored; remote transaction evidence remains separate. |
+| [x] Pricing → Product (reverse lifecycle and native SKU reference) | [Product ports](../../crates/modules/rustok-product/ports/src/pricing_lifecycle.rs) publish the generic Pricing lifecycle and selected native structural reference. Reverse adapter no longer imports Product runtime; scope proof precedes price IO in the caller snapshot. | 715 executed Rust tests, strict Clippy, server and four SSR profiles, Commerce/Distribution/Pricing Admin test targets, existing service/process-test and PostgreSQL migration smoke compilation passed. Forward Pricing runtime remains; no external transaction claim. |
+| [x] Pricing → Product (direct price commands and selected revision) | [Product ports](../../crates/modules/rustok-product/ports/src/pricing_lifecycle.rs) carry the native SKU lock and exact last unscoped PriceUpdated revision cause, without direct Product runtime imports in Pricing commands/scope. | 718 Rust tests (99 Commerce Pricing), 17 source-contract tests, strict Clippy, Commerce server/four SSR, service and consumer test-target compilation passed. Canonical write facade, mixed scoped/unscoped event cause, missing/foreign provider and real Outbox rollback verified. PostgreSQL refresh-ledger test compiles; execution requires an isolated DB. Catalog/replay and Index runtime dependencies remain. |
 | [x] Blog → Channel (selected native reference and read) | [Channel ports](../../crates/modules/rustok-channel/ports/README.md) replace implicit native Channel construction in Blog; native transactional references remain selected at composition. | Commit `c117129b72`; scoped tests and native/CLI builds recorded in [Blog plan](../../crates/modules/rustok-blog/docs/implementation-plan.md). No independent deployment claim. |
 | [x] Blog → Comments (portable thread consumer) | [Comments ports](../../crates/modules/rustok-comments/ports/src/thread.rs) carry the selected thread contract without owner-runtime imports. | Commit `5a89e324d9`; scoped native and consumer evidence in [Comments plan](../../crates/modules/rustok-comments/docs/implementation-plan.md). Other Comments integrations remain separate. |
 | [x] Blog and Forum → Content (portable richtext policy) | [Content-owned richtext](../../crates/modules/rustok-content/richtext/) supplies policy/schema without pulling the Content runtime. | Commit `1cf03ad8c8`, 700 scoped Rust tests passed; one opt-in Blog case ignored. Selected server, SSR, CLI and exact browser schema/profile generation verified in [Content plan](../../crates/modules/rustok-content/docs/implementation-plan.md). |

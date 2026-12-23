@@ -150,8 +150,11 @@ below wherever they differ.
   is never redelivered. Native worker/traffic/ingress authority and exact
   receipt settlement are similarly fenced at commit; one-use consumption
   and observation/dispatch writes recheck original deadlines after storage.
-  Serving lease/activation settlement and physical supervision remain
-  separate proofs. R3-23 closed: UI collision checks read the admission-time
+  Native serving lease issuance, continuity acknowledgement, renewal and
+  Update activation also verify the exact persisted owner evidence and
+  original lease deadline at settlement. Activation rechecks authority and
+  both heads after transactional outbox writes; physical supervision and
+  sustained Recovery cutover remain separate proofs. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in

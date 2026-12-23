@@ -35,6 +35,7 @@ pub struct PricingService {
     pub(crate) channel_write_reference:
         Option<Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>>,
     pub(crate) channel_selection: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
+    pub(crate) region_read: Option<crate::PricingRegionReadPort>,
     pub(crate) product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
 }
 
@@ -57,6 +58,7 @@ impl PricingService {
             channel_reference_read: None,
             channel_write_reference: None,
             channel_selection: None,
+            region_read: None,
             db,
             event_bus,
             product_catalog_read_runtime,
@@ -109,8 +111,8 @@ impl PricingService {
         self
     }
 
-    /// Current SKU mutation/preview helpers lock local Product variant rows. They cannot
-    /// safely execute against a differently selected Product owner until that write protocol exists.
+    /// Legacy preview helpers still require the co-located Product profile.
+    /// Direct price writes additionally require both explicitly selected native participants.
     pub(crate) fn require_embedded_variant_state(&self) -> Result<(), PortError> {
         if self.product_catalog_read_runtime.profile()
             != rustok_product::ProductCatalogReadProfile::EmbeddedNative
@@ -123,6 +125,36 @@ impl PricingService {
             ));
         }
         Ok(())
+    }
+
+    pub(crate) fn require_product_write_capabilities(&self) -> Result<(), PortError> {
+        self.require_embedded_variant_state()?;
+        if self
+            .product_catalog_read_runtime
+            .variant_pricing_reference_port()
+            .is_none()
+            || self
+                .product_catalog_read_runtime
+                .catalog_price_revision_port()
+                .is_none()
+        {
+            return Err(PortError::new(
+                PortErrorKind::Unavailable,
+                "pricing.product_write_capability_unavailable",
+                "SKU price authoring requires selected Product reference and revision capabilities",
+                false,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_product_write_service_capabilities(&self) -> CommerceResult<()> {
+        self.require_embedded_variant_service_state()?;
+        self.require_product_write_capabilities().map_err(|_| {
+            CommerceError::Core(rustok_core::error::Error::External(
+                "Selected Product SKU price authoring capability is unavailable".to_owned(),
+            ))
+        })
     }
 
     pub(crate) fn require_embedded_variant_service_state(&self) -> CommerceResult<()> {
@@ -173,8 +205,18 @@ impl PricingService {
         Ok(identities)
     }
 
-    pub(crate) fn region_read_port(&self) -> Arc<dyn rustok_region::RegionReadPort> {
-        rustok_region::in_process_region_read_port(self.db.clone())
+    /// A mounted host or an explicit native composition selects the Region reader.
+    pub fn with_region_read_port(mut self, region: Option<crate::PricingRegionReadPort>) -> Self {
+        self.region_read = region;
+        self
+    }
+
+    pub(crate) fn region_read_port(
+        &self,
+    ) -> Result<&dyn rustok_region_ports::RegionReadPort, PortError> {
+        self.region_read
+            .as_deref()
+            .ok_or_else(crate::ports::read::region_provider_unavailable)
     }
 
     pub fn db(&self) -> &DatabaseConnection {
