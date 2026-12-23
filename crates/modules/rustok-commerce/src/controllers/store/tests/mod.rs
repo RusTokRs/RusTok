@@ -1,5 +1,5 @@
 use super::{
-    MODULE_SLUG, RequestedCartContext, StoreAddCartLineItemInput, StoreCartContextPatch,
+    RequestedCartContext, StoreAddCartLineItemInput, StoreCartContextPatch,
     StoreLineItemResolution, cart_context_metadata, checkout_actor_id, ensure_store_cart_access,
     merge_metadata, requested_cart_context,
 };
@@ -118,11 +118,10 @@ fn sample_channel_context(slug: &str) -> ChannelContext {
     }
 }
 
-async fn seed_channel_binding(
+async fn seed_active_channel_fixture(
     db: &sea_orm::DatabaseConnection,
     channel: &ChannelContext,
-    module_slug: &str,
-    is_enabled: bool,
+    is_active: bool,
 ) {
     db.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
@@ -132,28 +131,13 @@ async fn seed_channel_binding(
                 channel.id.into(),
                 channel.tenant_id.into(),
                 channel.slug.clone().into(),
-                channel.is_active.into(),
+                (channel.is_active && is_active).into(),
                 false.into(),
                 channel.settings.to_string().into(),
             ],
         ))
         .await
         .expect("channel should be inserted for test");
-
-    db.execute_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Sqlite,
-            "INSERT INTO channel_module_bindings (id, channel_id, module_slug, is_enabled, settings, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-            vec![
-                Uuid::new_v4().into(),
-                channel.id.into(),
-                module_slug.into(),
-                is_enabled.into(),
-                json!({}).to_string().into(),
-            ],
-        ))
-        .await
-        .expect("channel module binding should be inserted for test");
 }
 
 async fn set_stock_location_channel_visibility(

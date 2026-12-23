@@ -37,7 +37,7 @@ use super::common::PaginationParams;
 use crate::{
     StoreContextError, StoreContextService,
     dto::{CartResponse, ResolveStoreContextInput, StoreContextResponse},
-    storefront_channel::public_channel_modules_available_with_port,
+    storefront_channel::public_channel_identity_available_with_port,
 };
 
 pub const MODULE_SLUG: &str = "commerce";
@@ -351,11 +351,10 @@ pub(crate) async fn ensure_storefront_channel_enabled(
     runtime: &super::CommerceHttpRuntime,
     request_context: &RequestContext,
 ) -> HttpResult<()> {
-    let enabled = public_channel_modules_available_with_port(
-        runtime.channel_public_module_read_port.as_deref(),
+    let enabled = public_channel_identity_available_with_port(
+        runtime.stored_channel_admission.as_deref(),
         request_context.tenant_id,
         request_context,
-        &[MODULE_SLUG],
     )
     .await
     .map_err(|error| map_storefront_channel_error(error, request_context))?;
@@ -363,7 +362,7 @@ pub(crate) async fn ensure_storefront_channel_enabled(
     if !enabled {
         return Err(HttpError::unauthorized(
             "commerce_store_denied",
-            "The commerce module is not available for the current channel".to_string(),
+            "The current storefront channel is unavailable".to_string(),
         ));
     }
 

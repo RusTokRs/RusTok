@@ -80,7 +80,7 @@ async fn store_shipping_options_transport_filters_channel_hidden_options() {
 
     let mut channel = sample_channel_context("web-store");
     channel.tenant_id = tenant_id;
-    seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
+    seed_active_channel_fixture(&db, &channel, true).await;
     let app =
         commerce_transport_router_with_context(test_app_context(db), tenant, None, Some(channel));
 
@@ -234,7 +234,7 @@ async fn store_shipping_options_transport_filters_incompatible_shipping_profiles
     let mut channel = sample_channel_context("web-store");
     channel.id = channel_id;
     channel.tenant_id = tenant_id;
-    seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
+    seed_active_channel_fixture(&db, &channel, true).await;
     let app =
         commerce_transport_router_with_context(test_app_context(db), tenant, None, Some(channel))
             .with_guest_cart_token(guest_cart_token.expect("guest cart token should be issued"));
@@ -374,7 +374,7 @@ async fn store_update_cart_context_rejects_incompatible_shipping_profile_option(
     let mut channel = sample_channel_context("web-store");
     channel.id = channel_id;
     channel.tenant_id = tenant_id;
-    seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
+    seed_active_channel_fixture(&db, &channel, true).await;
     let app =
         commerce_transport_router_with_context(test_app_context(db), tenant, None, Some(channel))
             .with_guest_cart_token(guest_cart_token.expect("guest cart token should be issued"));
@@ -697,7 +697,7 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     let mut page = sample_channel_context("current-page");
     page.tenant_id = tenant_id;
     for channel in [&saved, &page] {
-        seed_channel_binding(&db, channel, MODULE_SLUG, true).await;
+        seed_active_channel_fixture(&db, channel, true).await;
     }
     let fulfillment = FulfillmentService::new(db.clone());
     let mut options = Vec::new();
@@ -1104,17 +1104,17 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
 
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Sqlite,
-        "UPDATE channel_module_bindings SET is_enabled = 0 WHERE channel_id = ? AND module_slug = 'commerce'",
+        "UPDATE channels SET is_active = 0 WHERE id = ?",
         [saved.id.into()],
     ))
     .await
     .unwrap();
     let response = list(true).await.unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let failure: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(failure["code"], "commerce_store_shipping_channel_denied");
-    assert_eq!(read_cart().await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(failure["code"], "commerce_store_channel_not_found");
+    assert_eq!(read_cart().await.unwrap().status(), StatusCode::NOT_FOUND);
     let owner_projection = cart_owner.get_cart(tenant_id, cart.id).await.unwrap();
     let failure = crate::storefront_cart_runtime::enrich_native_cart_shipping(
         &native_failing_host,
@@ -1124,7 +1124,7 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     )
     .await
     .expect_err("closed saved channel is rejected before the shipping option read");
-    assert_eq!(failure.kind, rustok_api::PortErrorKind::Forbidden);
+    assert_eq!(failure.kind, rustok_api::PortErrorKind::NotFound);
 
     // Removing the last physical item still works while shipping is unavailable.
     let response = failing_app

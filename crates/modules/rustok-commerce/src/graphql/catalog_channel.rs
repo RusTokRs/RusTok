@@ -5,10 +5,9 @@ use rustok_api::{
 };
 
 /// Authorization for each module is separate from the live Channel binding.
-pub(super) async fn catalog_channel_modules_available(
+pub(super) async fn catalog_channel_identity_available(
     ctx: &Context<'_>,
     request: &RequestContext,
-    modules: &[&str],
 ) -> std::result::Result<bool, PortError> {
     let tenant = ctx.data_opt::<TenantContext>().ok_or_else(|| {
         PortError::forbidden(
@@ -19,15 +18,14 @@ pub(super) async fn catalog_channel_modules_available(
     let host = ctx
         .data_opt::<GraphqlRuntimeInputs>()
         .map(|inputs| inputs.host());
-    crate::storefront_channel::public_channel_modules_available(host, tenant.id, request, modules)
-        .await
+    crate::storefront_channel::public_channel_identity_available(host, tenant.id, request).await
 }
 
 pub(super) async fn require_catalog_channel_enabled(ctx: &Context<'_>) -> Result<()> {
     let Some(request) = ctx.data_opt::<RequestContext>() else {
         return Ok(());
     };
-    let enabled = catalog_channel_modules_available(ctx, request, &[super::MODULE_SLUG])
+    let enabled = catalog_channel_identity_available(ctx, request)
         .await
         .map_err(|error| {
             tracing::warn!(kind = ?error.kind, "Commerce catalog channel admission failed");
@@ -39,7 +37,7 @@ pub(super) async fn require_catalog_channel_enabled(ctx: &Context<'_>) -> Result
         return Ok(());
     }
     Err(
-        async_graphql::Error::new("Commerce is not enabled for the current channel")
+        async_graphql::Error::new("The current storefront channel is unavailable")
             .extend_with(|_, extensions| extensions.set("code", "MODULE_NOT_ENABLED")),
     )
 }
@@ -58,8 +56,8 @@ mod tests {
         },
     };
     use rustok_channel_ports::{
-        CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-        ReadChannelPublicModule,
+        ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
+        ChannelSelection,
     };
     use uuid::Uuid;
 
@@ -93,12 +91,12 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl ChannelPublicModuleReadPort for Channel {
-        async fn is_public_module_available(
+    impl ActiveChannelSelectionPort for Channel {
+        async fn resolve_active_selection(
             &self,
             context: PortContext,
-            request: ReadChannelPublicModule,
-        ) -> std::result::Result<bool, PortError> {
+            selector: ChannelSelection,
+        ) -> std::result::Result<ActiveChannelSelection, PortError> {
             assert_eq!(context.tenant_id, self.tenant.to_string());
             assert_eq!(context.actor, PortActor::service("commerce"));
             assert_eq!(context.locale, "en");
@@ -107,18 +105,25 @@ mod tests {
                 context
                     .claims
                     .iter()
-                    .any(|claim| claim == CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+                    .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
             );
             assert_eq!(context.deadline_ms, Some(2_000));
-            assert_eq!(request.module_slug, "commerce");
             assert_eq!(
-                request.channel,
-                ChannelPublicModuleSelector::IdAndSlug {
+                selector,
+                ChannelSelection::IdAndSlug {
                     id: self.id,
                     slug: "web".into(),
                 }
             );
-            self.answer.clone()
+            if self.answer.clone()? {
+                Ok(ActiveChannelSelection {
+                    tenant_id: self.tenant,
+                    id: self.id,
+                    slug: "web".into(),
+                })
+            } else {
+                Err(PortError::not_found("channel.inactive", "Inactive channel"))
+            }
         }
     }
 
@@ -140,7 +145,7 @@ mod tests {
         for (answer, expected) in [
             (
                 Some(Ok(false)),
-                "Commerce is not enabled for the current channel",
+                "The current storefront channel is unavailable",
             ),
             (None, "Commerce availability could not be verified"),
             (
@@ -155,7 +160,7 @@ mod tests {
                 SharedModuleEffectivePolicyReader(Arc::new(ProductAvailable)),
             );
             if let Some(answer) = answer {
-                let port: Arc<dyn ChannelPublicModuleReadPort> = Arc::new(Channel {
+                let port: Arc<dyn ActiveChannelSelectionPort> = Arc::new(Channel {
                     tenant,
                     id: channel,
                     answer,
@@ -187,7 +192,7 @@ mod tests {
                     .await;
                 assert_eq!(result.errors.len(), 1);
                 assert_eq!(result.errors[0].message, expected);
-                if expected.contains("not enabled") {
+                if expected.contains("channel is unavailable") {
                     assert_eq!(
                         result.errors[0]
                             .extensions

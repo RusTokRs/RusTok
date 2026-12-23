@@ -116,6 +116,26 @@ pub async fn read_admitted_shop_routes(
     if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
         return Ok(None);
     }
+    // Module Manager/Tenant, independently of Channel, decides whether the
+    // storefront may expose Commerce and Product routes.
+    let reader = host
+        .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
+        .ok_or(())?;
+    let policy = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        reader.0.resolve(tenant.id),
+    )
+    .await
+    .map_err(|_| ())?
+    .map_err(|_| ())?;
+    if !["commerce", "product"].iter().all(|slug| {
+        policy
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == *slug && decision.enabled)
+    }) {
+        return Ok(None);
+    }
     if !shop_route_channel_admitted(Some(&host), tenant.id, &request)
         .await
         .map_err(|_| ())?

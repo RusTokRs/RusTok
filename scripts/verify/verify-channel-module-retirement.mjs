@@ -26,6 +26,14 @@ for (const marker of [
 requireText(inventory, "Box::new(m20261224_000024_retire_channel_module_bindings::Migration)");
 if (migration.indexOf("if blocked != 0") > migration.indexOf("txn.execute_unprepared(freeze)"))
   errors.push("legacy review must precede freeze");
+const host = read("apps/server/src/host.rs");
+requireText(host, "rustok_channel::migrations::require_module_binding_retirement(&db)");
+requireText(migration, "WHERE version = $1");
+requireText(migration, "tgenabled IN ('O', 'A')");
+requireText(migration, "if observed != expected");
+requireText(migration, "journal without freeze is not sufficient");
+if (host.indexOf("require_module_binding_retirement(&db)") > host.indexOf("configure_late_observation_store(&db"))
+  errors.push("Channel cutover proof must precede application startup");
 requireText(runtime, "require_retired_module_policy()");
 requireText(runtime, "selected != request.selected_channel_id");
 requireText(runtime, "require_resolution_invalidation_generation_on(tx, self.generation)");

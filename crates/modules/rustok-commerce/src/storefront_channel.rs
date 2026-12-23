@@ -5,9 +5,8 @@ use rustok_api::{
     module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_channel_ports::{
-    ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, CHANNEL_PUBLIC_MODULE_READ_CLAIM,
-    ChannelPublicModuleReadPort, ChannelPublicModuleSelector, ChannelSelection,
-    ReadChannelPublicModule,
+    ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
+    normalize_channel_selection_slug,
 };
 use rustok_inventory::{
     is_metadata_visible_for_public_channel as inventory_metadata_visible_for_public_channel,
@@ -17,33 +16,31 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 /// Public reads use the exact live Channel identity selected by the host.
-pub(crate) async fn public_channel_modules_available(
+pub(crate) async fn public_channel_identity_available(
     host: Option<&HostRuntimeContext>,
     tenant_id: Uuid,
     request: &RequestContext,
-    modules: &[&str],
 ) -> Result<bool, PortError> {
-    let provider = host.and_then(|host| host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>());
-    public_channel_modules_available_with_port(provider.as_deref(), tenant_id, request, modules)
-        .await
+    let provider = host.and_then(|host| host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>());
+    public_channel_identity_available_with_port(provider.as_deref(), tenant_id, request).await
 }
 
-pub(crate) async fn public_channel_modules_available_with_port(
-    provider: Option<&dyn ChannelPublicModuleReadPort>,
+pub(crate) async fn public_channel_identity_available_with_port(
+    provider: Option<&dyn ActiveChannelSelectionPort>,
     tenant_id: Uuid,
     request: &RequestContext,
-    modules: &[&str],
 ) -> Result<bool, PortError> {
     if tenant_id.is_nil() || request.tenant_id != tenant_id {
         return Ok(false);
     }
-    let channel = match (request.channel_id, request.channel_slug.as_deref()) {
+    let (id, slug) = match (request.channel_id, request.channel_slug.as_deref()) {
         (None, None) => return Ok(true),
-        (Some(id), Some(slug)) if !id.is_nil() && !slug.trim().is_empty() => {
-            ChannelPublicModuleSelector::IdAndSlug {
-                id,
-                slug: slug.to_owned(),
-            }
+        (Some(id), Some(slug))
+            if !id.is_nil()
+                && normalize_channel_selection_slug(slug)
+                    .is_ok_and(|canonical| canonical == slug) =>
+        {
+            (id, slug)
         }
         _ => return Ok(false),
     };
@@ -53,29 +50,52 @@ pub(crate) async fn public_channel_modules_available_with_port(
             "Storefront channel availability is temporarily unavailable",
         )
     })?;
+    let deadline = Duration::from_secs(2);
     let context = PortContext::new(
         tenant_id.to_string(),
         PortActor::service("commerce"),
         request.locale.as_str(),
         request.correlation_id.as_str(),
     )
-    .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
-    .with_deadline(Duration::from_secs(2));
-    for &module in modules {
-        let enabled = provider
-            .is_public_module_available(
-                context.clone(),
-                ReadChannelPublicModule {
-                    channel: channel.clone(),
-                    module_slug: module.into(),
-                },
-            )
-            .await?;
-        if !enabled {
-            return Ok(false);
+    .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
+    .with_deadline(deadline);
+    let result = tokio::time::timeout(
+        deadline,
+        provider.resolve_active_selection(
+            context,
+            ChannelSelection::IdAndSlug {
+                id,
+                slug: slug.into(),
+            },
+        ),
+    )
+    .await
+    .map_err(|_| {
+        PortError::timeout(
+            "commerce.channel_timeout",
+            "Storefront channel verification exceeded its deadline",
+        )
+    })?;
+    match result {
+        Ok(identity)
+            if identity.tenant_id == tenant_id && identity.id == id && identity.slug == slug =>
+        {
+            Ok(true)
         }
+        Ok(_) => Err(PortError::invariant_violation(
+            "commerce.channel_projection_invalid",
+            "Channel owner returned a different identity",
+        )),
+        Err(error)
+            if matches!(
+                error.kind,
+                PortErrorKind::NotFound | PortErrorKind::Validation
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
     }
-    Ok(true)
 }
 
 pub(crate) fn normalize_public_channel_slug(value: Option<&str>) -> Option<String> {
@@ -134,39 +154,14 @@ async fn require_buyer_channel_identity(
     tenant_id: Uuid,
     request: &RequestContext,
 ) -> Result<(), PortError> {
-    let (id, slug) = match (request.channel_id, request.channel_slug.as_deref()) {
-        (None, None) => return Ok(()),
-        (Some(id), Some(slug)) if !id.is_nil() && !slug.trim().is_empty() => (id, slug),
-        _ => return Err(buyer_channel_mismatch()),
-    };
-    let provider = host
-        .and_then(|host| host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())
-        .ok_or_else(buyer_channel_unavailable)?;
-    let context = PortContext::new(
-        tenant_id.to_string(),
-        PortActor::service("commerce"),
-        request.locale.as_str(),
-        request.correlation_id.as_str(),
-    )
-    .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
-    .with_deadline(Duration::from_secs(2));
-    let selected = provider
-        .resolve_active_selection(
-            context,
-            ChannelSelection::IdAndSlug {
-                id,
-                slug: slug.into(),
-            },
-        )
-        .await
-        .map_err(|error| match error.kind {
-            PortErrorKind::NotFound | PortErrorKind::Validation => buyer_channel_mismatch(),
-            _ => buyer_channel_unavailable(),
-        })?;
-    if selected.tenant_id != tenant_id || selected.id != id || selected.slug != slug {
-        return Err(buyer_channel_mismatch());
+    match public_channel_identity_available(host, tenant_id, request).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(buyer_channel_mismatch()),
+        Err(error) if error.code == "commerce.channel_projection_invalid" => {
+            Err(buyer_channel_mismatch())
+        }
+        Err(_) => Err(buyer_channel_unavailable()),
     }
-    Ok(())
 }
 
 fn buyer_channel_mismatch() -> PortError {

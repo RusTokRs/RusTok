@@ -1005,7 +1005,7 @@ async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without
     let tenant_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
     let channel_id = Uuid::new_v4();
-    seed_channel_binding(&db, tenant_id, channel_id, "saved-cart", true).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "saved-cart", true).await;
     let (metadata, guest_token) =
         rustok_cart::prepare_guest_cart_metadata(None, serde_json::json!({}));
     let cart = carts

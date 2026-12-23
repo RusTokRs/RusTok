@@ -18,7 +18,7 @@ use rustok_api::{
 };
 use sea_orm::DatabaseConnection;
 
-use crate::storefront_channel::public_channel_modules_available;
+use crate::storefront_channel::public_channel_identity_available;
 
 #[cfg(feature = "marketplace-financial")]
 pub use marketplace_financial::{
@@ -248,28 +248,27 @@ pub(crate) async fn require_storefront_channel_enabled(ctx: &Context<'_>) -> Res
     let tenant_id = ctx
         .data_opt::<TenantContext>()
         .map_or(request_context.tenant_id, |tenant| tenant.id);
-    let enabled =
-        public_channel_modules_available(host, tenant_id, request_context, &[MODULE_SLUG])
-            .await
-            .map_err(|_error| {
-                let error = CommerceGraphqlChannelDiagnosticError;
-                tracing::error!(
-                    error = ?error,
-                    owner = COMMERCE_GRAPHQL_CHANNEL_OWNER,
-                    tenant_id_shape = diagnostic_context.tenant_id_shape,
-                    channel_id_shape = diagnostic_context.channel_id_shape,
-                    channel_slug_shape = diagnostic_context.channel_slug_shape,
-                    operation = COMMERCE_GRAPHQL_CHANNEL_OPERATION,
-                    error_kind = "storage",
-                    public_code = "COMMERCE_AVAILABILITY_UNAVAILABLE",
-                    retryable = true,
-                    boundary = COMMERCE_GRAPHQL_CHANNEL_BOUNDARY,
-                    "commerce GraphQL channel module check failed"
-                );
-                <FieldError as GraphQLError>::internal_error(
-                    "Commerce availability could not be verified",
-                )
-            })?;
+    let enabled = public_channel_identity_available(host, tenant_id, request_context)
+        .await
+        .map_err(|_error| {
+            let error = CommerceGraphqlChannelDiagnosticError;
+            tracing::error!(
+                error = ?error,
+                owner = COMMERCE_GRAPHQL_CHANNEL_OWNER,
+                tenant_id_shape = diagnostic_context.tenant_id_shape,
+                channel_id_shape = diagnostic_context.channel_id_shape,
+                channel_slug_shape = diagnostic_context.channel_slug_shape,
+                operation = COMMERCE_GRAPHQL_CHANNEL_OPERATION,
+                error_kind = "storage",
+                public_code = "COMMERCE_AVAILABILITY_UNAVAILABLE",
+                retryable = true,
+                boundary = COMMERCE_GRAPHQL_CHANNEL_BOUNDARY,
+                "commerce GraphQL channel identity check failed"
+            );
+            <FieldError as GraphQLError>::internal_error(
+                "Commerce availability could not be verified",
+            )
+        })?;
 
     if !enabled {
         tracing::warn!(
@@ -278,14 +277,14 @@ pub(crate) async fn require_storefront_channel_enabled(ctx: &Context<'_>) -> Res
             channel_id_shape = diagnostic_context.channel_id_shape,
             channel_slug_shape = diagnostic_context.channel_slug_shape,
             operation = COMMERCE_GRAPHQL_CHANNEL_OPERATION,
-            error_kind = "module_disabled",
+            error_kind = "channel_unavailable",
             public_code = "MODULE_NOT_ENABLED",
             retryable = false,
             boundary = COMMERCE_GRAPHQL_CHANNEL_BOUNDARY,
-            "commerce GraphQL module is disabled for the request channel"
+            "commerce GraphQL request channel is unavailable"
         );
         return Err(
-            async_graphql::Error::new("Commerce is not enabled for the current channel")
+            async_graphql::Error::new("The current storefront channel is unavailable")
                 .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")),
         );
     }
@@ -324,19 +323,30 @@ mod tests {
     struct ChannelOwner(Uuid, Uuid);
 
     #[async_trait::async_trait]
-    impl rustok_channel_ports::ChannelPublicModuleReadPort for ChannelOwner {
-        async fn is_public_module_available(
+    impl rustok_channel_ports::ActiveChannelSelectionPort for ChannelOwner {
+        async fn resolve_active_selection(
             &self,
             context: rustok_api::PortContext,
-            request: rustok_channel_ports::ReadChannelPublicModule,
-        ) -> std::result::Result<bool, rustok_api::PortError> {
+            selector: rustok_channel_ports::ChannelSelection,
+        ) -> std::result::Result<rustok_channel_ports::ActiveChannelSelection, rustok_api::PortError>
+        {
             assert_eq!(context.tenant_id, self.0.to_string());
-            assert_eq!(request.module_slug, "commerce");
-            Ok(request.channel
-                == rustok_channel_ports::ChannelPublicModuleSelector::IdAndSlug {
+            if selector
+                != (rustok_channel_ports::ChannelSelection::IdAndSlug {
                     id: self.1,
                     slug: "web".into(),
                 })
+            {
+                return Err(rustok_api::PortError::not_found(
+                    "channel.inactive",
+                    "Channel not found",
+                ));
+            }
+            Ok(rustok_channel_ports::ActiveChannelSelection {
+                tenant_id: self.0,
+                id: self.1,
+                slug: "web".into(),
+            })
         }
     }
 
@@ -347,7 +357,7 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let channel_id = Uuid::new_v4();
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let provider: std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort> =
+        let provider: std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort> =
             std::sync::Arc::new(ChannelOwner(tenant_id, channel_id));
         let host = HostRuntimeContext::new(db).with_shared_value(provider);
         let schema = Schema::build(Query, EmptyMutation, EmptySubscription)

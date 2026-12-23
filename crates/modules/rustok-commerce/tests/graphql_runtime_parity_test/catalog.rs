@@ -320,7 +320,7 @@ async fn storefront_graphql_filters_channel_hidden_products() {
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store", true).await;
 
     let mut visible_input = create_product_input();
     visible_input.translations[0].title = "Visible Product".to_string();
@@ -482,7 +482,7 @@ async fn storefront_graphql_product_uses_channel_visible_inventory() {
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store", true).await;
 
     let mut input = create_product_input();
     input.translations[0].handle = Some(unique_slug("inventory-visible-product-en"));
@@ -552,12 +552,12 @@ async fn storefront_graphql_product_uses_channel_visible_inventory() {
 }
 
 #[tokio::test]
-async fn storefront_graphql_rejects_disabled_channel_module() {
+async fn storefront_graphql_rejects_inactive_channel() {
     let (db, _, _) = setup().await;
     let tenant_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store", false).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store", false).await;
 
     let schema = build_schema(
         &db,
@@ -609,7 +609,7 @@ async fn storefront_graphql_rejects_disabled_channel_module() {
     );
     let query_error = &query_response.errors[0];
     assert!(
-        query_error.message.contains("not enabled"),
+        query_error.message.contains("channel is unavailable"),
         "unexpected query error message: {}",
         query_error.message
     );

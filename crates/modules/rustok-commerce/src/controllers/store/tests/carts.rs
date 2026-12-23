@@ -79,7 +79,7 @@ async fn store_cart_transport_persists_channel_snapshot() {
     let mut channel = sample_channel_context("web-store");
     channel.tenant_id = tenant_id;
     let channel_id = channel.id;
-    seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
+    seed_active_channel_fixture(&db, &channel, true).await;
     let app =
         commerce_transport_router_with_context(test_app_context(db), tenant, None, Some(channel));
 
@@ -155,7 +155,7 @@ async fn store_cart_line_item_transport_rejects_channel_hidden_product() {
 
     let mut channel = sample_channel_context("web-store");
     channel.tenant_id = tenant_id;
-    seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
+    seed_active_channel_fixture(&db, &channel, true).await;
     let app =
         commerce_transport_router_with_context(test_app_context(db), tenant, None, Some(channel));
 

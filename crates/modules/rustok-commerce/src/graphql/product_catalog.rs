@@ -19,7 +19,7 @@ use rustok_product_relations::ports::ProductRelationsPort;
 use super::{
     GqlProduct, GqlProductList, GqlProductListItem, GqlProductRelation, GqlProductStatus,
     GqlRelationType, GqlStorefrontPrimaryBrand, PRODUCT_MODULE_SLUG,
-    catalog_channel::{catalog_channel_modules_available, require_catalog_channel_enabled},
+    catalog_channel::{catalog_channel_identity_available, require_catalog_channel_enabled},
     map_product_service_error, product_query_tenant, require_commerce_permission,
 };
 
@@ -127,24 +127,23 @@ async fn admit_storefront_brand_scope(
                 operation,
             ));
         }
-        let enabled =
-            catalog_channel_modules_available(ctx, request, &[PRODUCT_MODULE_SLUG, "brand"])
-                .await
-                .map_err(|_| {
-                    product_catalog_port_error(
-                        port_context,
-                        PortError::unavailable(
-                            "product.brand_channel_unavailable",
-                            "Channel policy is unavailable",
-                        ),
-                        operation,
-                    )
-                })?;
+        let enabled = catalog_channel_identity_available(ctx, request)
+            .await
+            .map_err(|_| {
+                product_catalog_port_error(
+                    port_context,
+                    PortError::unavailable(
+                        "product.brand_channel_unavailable",
+                        "Channel identity is unavailable",
+                    ),
+                    operation,
+                )
+            })?;
         if !enabled {
-            return Err(async_graphql::Error::new(
-                "Brand catalog is not enabled for the current channel",
-            )
-            .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
+            return Err(
+                async_graphql::Error::new("The current storefront channel is unavailable")
+                    .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")),
+            );
         }
     }
     Ok(())
@@ -158,23 +157,23 @@ async fn admit_storefront_price_filter(
 ) -> Result<()> {
     require_module_enabled(ctx, "pricing").await?;
     if let Some(request) = request {
-        let enabled = catalog_channel_modules_available(ctx, request, &["pricing"])
+        let enabled = catalog_channel_identity_available(ctx, request)
             .await
             .map_err(|_| {
                 product_catalog_port_error(
                     port_context,
                     PortError::unavailable(
                         "product.pricing_channel_unavailable",
-                        "Pricing channel policy is unavailable",
+                        "Pricing channel identity is unavailable",
                     ),
                     operation,
                 )
             })?;
         if !enabled {
-            return Err(async_graphql::Error::new(
-                "Pricing is not enabled for the current channel",
-            )
-            .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
+            return Err(
+                async_graphql::Error::new("The current storefront channel is unavailable")
+                    .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")),
+            );
         }
     }
     Ok(())
@@ -598,7 +597,7 @@ async fn load_storefront_recommendations(
             if request.tenant_id != tenant.id {
                 return Err(async_graphql::Error::new("Invalid storefront scope"));
             }
-            if !catalog_channel_modules_available(ctx, request, &[PRODUCT_MODULE_SLUG, "product_relations"])
+            if !catalog_channel_identity_available(ctx, request)
                 .await
                 .map_err(|_| async_graphql::Error::new("Related products are temporarily unavailable"))?
             {
@@ -636,7 +635,7 @@ async fn load_storefront_recommendations(
                 if price_deadline > tokio::time::Instant::now() {
                     let pricing_result = tokio::time::timeout_at(price_deadline, async {
                         if require_module_enabled(ctx, "pricing").await.is_err()
-                            || !catalog_channel_modules_available(ctx, request, &["pricing"]).await.unwrap_or(false)
+                            || !catalog_channel_identity_available(ctx, request).await.unwrap_or(false)
                         {
                             return;
                         }
