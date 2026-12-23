@@ -141,6 +141,10 @@ be counted as newly discovered runtime dependencies.
   stale graph as proof. Only the Product owner retains its internal SQL
   existence and source lock helpers. Three normal/build runtime links targeting
   Product become public ports links: Bundles, Relations and Marketplace Listing.
+  Current all-workspace locked metadata reports ten non-Product packages with
+  normal/build Product runtime declarations; only Commerce is another native
+  domain owner. The others are host/schema composition or native SSR UI. The
+  original audit counted 14, including since-migrated Inventory Admin.
 - The selected generic [ProductStructuralReferencePort](../ports/src/structural_reference.rs)
   carries exact Product/tenant and SKU-parent identifiers with borrowed native
   transaction + typed storage error. Bundles uses nonlocking proof and retains
@@ -160,6 +164,10 @@ be counted as newly discovered runtime dependencies.
   owner rows present, Bundle/Relation receipt replay without the owner,
   exact Listing identity and absent/wrong provider. Existing owner invariants,
   reorder, migration, storefront quote and receipt rollback passed.
+- Default embedded server library including native SSR packages compiled with
+  `cargo check --locked --offline -p rustok-server --lib`. Normal/build Cargo
+  trees for Bundles, Relations and Marketplace Listing contain no Product
+  runtime; actual Product owner test dependencies are dev-only.
 - Native receipt source contract guard passed and its 51 mutation tests passed;
   Marketplace Listing boundary and admin FFA source guards passed. Locked board
   now 58 public and 60 runtime import pairs in the reviewed scope; 20/27 strict
