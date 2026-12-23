@@ -50,6 +50,16 @@ pub(super) fn scan_observed(
         ..RustPatternVisitor::default()
     };
     visitor.visit_file(file);
+    for line in blocking_helpers::direct_imported_calls(file, lines) {
+        visitor.add(
+            line,
+            BLOCKING_IO_IN_ASYNC,
+            "Imported Blocking I/O in Async Code",
+            Severity::High,
+            "A direct async function or method calls synchronous filesystem I/O through an explicit root std::fs module import. The operation runs on the thread polling the future unless independently offloaded.",
+            "Review the executing thread and operation size; use tokio::fs or an appropriate blocking executor when needed. Preserve error, cleanup and cancellation semantics.",
+        );
+    }
     for observation in blocking_helpers::scan(file, lines) {
         let (rule, name) = match observation.context {
             blocking_helpers::Context::Async => {

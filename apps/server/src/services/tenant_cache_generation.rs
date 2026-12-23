@@ -598,6 +598,9 @@ pub async fn start_tenant_cache_generation_listener(
     ctx: &ServerRuntimeContext,
     cache: CacheService,
 ) -> Result<()> {
+    cache
+        .invalidations()
+        .declare_candidate_channel(TENANT_CACHE_GENERATION_CHANNEL)?;
     bind_tenant_backend_generations()?;
     ctx.shared_insert_if_absent(TenantCacheGenerationListenerStartLock::default());
     let start_lock = ctx

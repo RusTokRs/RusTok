@@ -2523,8 +2523,28 @@ after the conditional PID write and remains single-consumption. These
 owner fences distinguish starting execution from recording historical exit,
 but do not themselves observe process birth, physical exit, network
 quiescence or sustained readiness. The separately authenticated supervisor
-and measured process verifier own those facts. Native worker/traffic/ingress
-and sustained Recovery serving cutover require separate verification.
+and measured process verifier own those facts.
+
+### Native worker, traffic and ingress decision settlement
+
+Update and Recovery authorization rechecks the independent host authority,
+current owner plan and database-clock deadline after writing the exact
+worker, loopback traffic or ingress publication receipt. Exact replay must
+retain the original actor, trace, correlation, evidence, plan and signed
+deadline. The one-use worker and traffic consumption paths read back their
+exact consumed receipt and recheck the original deadline before commit;
+a consumed worker remains historical startup proof, not a renewable grant.
+Traffic revalidation is bounded by the original observation freshness,
+launch expiry and decision lifetime; a later read cannot extend its window.
+
+Ingress dispatch rechecks the persisted key, ports, parent traffic decision,
+dispatch time and deadline under the owner fences. Its returned window
+uses the latest database wall-clock sample without lengthening the original
+window. Ingress observation settlement verifies the exact persisted evidence,
+the current dispatch and observation freshness after storage. It does not
+create sustained serving authority. Production process supervision, serving
+lease/activation settlement and sustained Recovery serving cutover remain
+separate verification boundaries.
 
 ### Schedule digest upgrade note (R3-41)
 

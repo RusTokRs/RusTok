@@ -152,3 +152,28 @@ for (const entry of readdirSync("crates/modules", { withFileTypes: true })) {
   }
 }
 console.log("Security quotas and locks use bounded Cache admission storage, no raw module cache SDK");
+
+
+const cacheFactory = read(root + "/services/cache_runtime.rs");
+assert(cacheFactory.includes("CacheService::from_mode("));
+assert(!cacheFactory.includes("CACHE_CANDIDATE_INVALIDATION_CHANNELS"));
+for (const [owner, channel] of [
+  ["channel_cache_invalidation", "CHANNEL_RESOLUTION_INVALIDATION_CHANNEL"],
+  ["rbac_cache_invalidation", "RBAC_PERMISSION_INVALIDATION_CHANNEL"],
+  ["tenant_cache_generation", "TENANT_CACHE_GENERATION_CHANNEL"],
+  ["tenant_locale_generation", "TENANT_CACHE_GENERATION_CHANNEL"],
+]) {
+  assert(!cacheFactory.includes(channel), owner + ": cache factory must be module-agnostic");
+  const ownerSource = read(root + "/services/" + owner + ".rs");
+  const declaration = ownerSource.indexOf(".declare_candidate_channel(" + channel + ")?");
+  const localSubscription = ownerSource.indexOf(".subscribe_local_channel(" + channel + ")", declaration);
+  assert(declaration >= 0 && localSubscription > declaration, owner + ": declare channel before listener admission");
+}
+const candidatePreparation = invalidations.split("pub async fn prepare_value_backend_target(")[1].split("pub async fn activate_memory_value_backend_target(")[0];
+const candidateSnapshot = candidatePreparation.indexOf("candidate_channel_snapshot()?");
+const candidateProbe = candidatePreparation.indexOf("PreparedCacheTarget::prepare(");
+const candidateFence = candidatePreparation.indexOf("ensure_candidate_channel_snapshot(&channels)?");
+assert(candidateSnapshot >= 0 && candidateSnapshot < candidateProbe && candidateProbe < candidateFence, "candidate probe must reject a changed owner inventory");
+assert(invalidations.includes("self.channels.len() >= crate::DEFAULT_MAX_TRACKED_INVALIDATION_CHANNELS"));
+assert(invalidations.includes("owner_candidate_declarations_are_shared_bounded_and_non_evictable"));
+console.log("Cache owns the bounded candidate subscription inventory; owner listeners declare their channels");

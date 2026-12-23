@@ -322,23 +322,29 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   committed. Boot acknowledgement is not application readiness.
   `inspect_native_worker_plan` binds a separate decision to that confirmed
   boot and the current launch plan. `authorize_native_workers` defaults to
-  deny unless the host verifies independent approval in the transaction.
+  deny unless the host verifies independent approval before owner locks and
+  again at commit, including the exact persisted context and signed expiry.
   `consume_native_worker_admission` requires the exact one-use key and evidence
   from the trusted measured host, revalidates the current owner state, and
-  cannot renew or start another PID. It does not change assignment or traffic
+  cannot renew or start another PID. Consumption reads back the exact receipt
+  and checks the database-clock deadline after the update. It does not change assignment or traffic
   state. The managed successor host consumes it via its private control pipe;
   stock orchestration does not issue or deliver these decisions yet.
   `inspect_native_traffic_plan` binds a fresh loopback observation to that
   same confirmed PID, consumed worker decision, exact release and current
   security epoch. `authorize_native_traffic` requires a separate trusted
   attestation and traffic operator, and persists an immutable short-lived
-  decision. The trusted host consumes it exactly once using its matching
+  decision with a second authority and expiry check before commit. The trusted
+  host consumes it exactly once using its matching
   PID, worker key, attestation and port, and may revalidate while the
-  original window is live. Revalidation does not extend the decision.
+  original window is live. Consumption checks the exact persisted receipt
+  after storage; revalidation does not extend the decision or observation age.
   Neither method publishes ingress or moves the rollout to Active. The
   independent ingress publication decision names a different loopback port
   and references the consumed local traffic decision. Its exact execution
   principal alone can claim and revalidate one non-renewable dispatch.
+  Authorization, dispatch and observation settlement check the exact
+  persisted receipt, parent authority and fresh database-clock deadline.
   Publication creates no normal worker, serving or Active assignment.
   `record_native_ingress` accepts one fresh, exact observation per dispatch
   from the authenticated execution actor. It rejects pre-dispatch evidence,

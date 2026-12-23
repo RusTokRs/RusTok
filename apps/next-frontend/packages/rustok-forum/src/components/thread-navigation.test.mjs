@@ -335,3 +335,49 @@ test('thread navigation precedes the reading column without squeezing preview po
   assert.match(preview, /onClick=\{\(\) => navigation.jumpToPost\(1\)\}/);
   assert.match(panel, /full_topic \|\| replies_total > 0/);
 });
+
+test('interactive end and numbered walks retain confirmed pages when a later fetch fails', async () => {
+  for (const target of ['last', 4]) {
+    const calls = [];
+    const errors = [];
+    const first = await loadThreadReplyPages({
+      items: [reply('original')], nextCursor: 'a', target, isCurrent: current,
+      onError: (error) => errors.push(error.message),
+      loadPage: async (after) => {
+        calls.push(after);
+        if (after === 'b') throw new Error('offline');
+        return { items: [reply('second')], nextCursor: 'b' };
+      },
+    });
+    assert.deepEqual(calls, ['a', 'b']);
+    assert.deepEqual(errors, ['offline']);
+    assert.deepEqual(first, { items: [reply('original'), reply('second')], nextCursor: 'b' });
+    assert.deepEqual(threadJumpResult(first, target, true), { post: 3, complete: false, failed: true });
+    const resumed = await loadThreadReplyPages({
+      ...first, target, isCurrent: current,
+      loadPage: async (after) => {
+        calls.push(after);
+        return { items: [reply('third')], nextCursor: null };
+      },
+    });
+    assert.deepEqual(calls, ['a', 'b', 'b']);
+    assert.deepEqual(threadJumpResult(resumed, target), { post: 4, complete: true });
+  }
+});
+
+test('both reading panes offer end continuation and preserve position after a failed jump', () => {
+  for (const name of ['thread-panel.tsx', 'topic-detail-view.tsx']) {
+    const source = readFileSync(new URL('./' + name, import.meta.url), 'utf8');
+    assert.match(source, /navigation\.navigationIncomplete && \(\s*<ThreadEndContinuation/);
+    assert.match(source, /onResume=\{\(\) => void navigation\.jumpToPost\('last'\)\}/);
+  }
+  for (const name of ['forum-section.tsx', 'topic-detail-view.tsx']) {
+    const source = readFileSync(new URL('./' + name, import.meta.url), 'utf8');
+    assert.match(source, /onError: replyId \|\| target !== undefined \?/);
+    assert.match(source, /threadJumpResult\(\w+, target, pageFailed\)/);
+  }
+  const hook = readFileSync(new URL('./use-thread-navigation.ts', import.meta.url), 'utf8');
+  assert.match(hook, /if \(!result.complete\) setIncomplete[^;]+;\s*\/\/[^\n]+\s*if \(result.failed\) return;/);
+  const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  assert.match(host, /else if target == ForumReplyNavigation::End \{\s*set_jump_incomplete.set\(cursor.is_some\(\)\);\s*if !succeeded \{\s*return;/);
+});

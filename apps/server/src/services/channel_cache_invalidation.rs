@@ -646,6 +646,9 @@ pub async fn start_channel_cache_invalidation_listener(
     ctx: &ServerRuntimeContext,
     cache: CacheService,
 ) -> Result<()> {
+    cache
+        .invalidations()
+        .declare_candidate_channel(CHANNEL_RESOLUTION_INVALIDATION_CHANNEL)?;
     ctx.shared_insert_if_absent(ChannelCacheInvalidationListenerStartLock::default());
     let start_lock = ctx
         .shared_get::<ChannelCacheInvalidationListenerStartLock>()

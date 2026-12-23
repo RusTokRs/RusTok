@@ -2,18 +2,6 @@ use rustok_cache::CacheService;
 
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
-use crate::services::channel_cache_invalidation::CHANNEL_RESOLUTION_INVALIDATION_CHANNEL;
-use crate::services::rbac_cache_invalidation::RBAC_PERMISSION_INVALIDATION_CHANNEL;
-use crate::services::tenant_cache_generation::TENANT_CACHE_GENERATION_CHANNEL;
-
-// Tenant locale shares the tenant generation channel; its own recovery
-// acknowledgement remains independent. Declare coverage in memory mode too.
-const CACHE_CANDIDATE_INVALIDATION_CHANNELS: &[&str] = &[
-    CHANNEL_RESOLUTION_INVALIDATION_CHANNEL,
-    RBAC_PERMISSION_INVALIDATION_CHANNEL,
-    TENANT_CACHE_GENERATION_CHANNEL,
-];
-
 /// Return the cache service owned by this `ServerRuntimeContext`.
 ///
 /// Clones of one context share the same local invalidation bus and Redis
@@ -22,11 +10,7 @@ pub fn ensure_cache_service(ctx: &ServerRuntimeContext) -> CacheService {
     let stop = crate::services::stop_handle::StopHandle::ensure(ctx);
     ctx.shared_get_or_insert_with(|| {
         let settings = &ctx.settings().cache;
-        let cache = CacheService::from_mode_with_candidate_channels(
-            settings.mode,
-            settings.redis_url.as_deref(),
-            CACHE_CANDIDATE_INVALIDATION_CHANNELS,
-        );
+        let cache = CacheService::from_mode(settings.mode, settings.redis_url.as_deref());
         if stop.is_stopping() {
             cache.retire_value_backends();
         }

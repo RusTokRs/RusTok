@@ -4,7 +4,7 @@ Status: **bounded Prometheus telemetry and identifier-free health companion sour
 
 ## Purpose
 
-The physical DLQ duplicate observer already publishes a latest-value, count-free alert evaluation. A separate server-owned companion projects that public handle into the shared telemetry registry and an in-process health snapshot without changing scanner, retry, cursor, or event-delivery behavior.
+The physical DLQ duplicate observer already publishes a latest-value, count-free alert evaluation. An Events-owned projection consumes the observer’s admitted scan mode and public snapshot; a host-supervised companion publishes it into the shared telemetry registry and an in-process health snapshot without changing scanner, retry, cursor, or event-delivery behavior.
 
 ## Task lifecycle
 
@@ -47,7 +47,7 @@ rustok_dlq_duplicate_alert_evaluation_flags
 
 The bounded labels are limited to closed deployment, scan-mode, state, availability, level, and evaluation-flag domains. No tenant, identifier, coordinate, raw error, threshold, source-count, or arbitrary label is accepted.
 
-The companion records state only after a state transition and records snapshot counters/flags only after the runtime generation changes. It does not infer whether an unavailable transition came from connection, polling, validation, or publication, so no guessed failure-stage label is emitted.
+The companion records state only after a state transition and increments snapshot counters only after the runtime generation changes. Stopped or unavailable health clears current evaluation flags even without a new generation. The scan-mode label comes from the observer’s validated startup config, not a second environment read. It does not infer whether an unavailable transition came from connection, polling, validation, or publication, so no guessed failure-stage label is emitted.
 
 ## Lifecycle projection
 
@@ -78,6 +78,7 @@ crates/libs/rustok-telemetry/src/dlq_duplicate_alert_metrics.rs
 crates/libs/rustok-telemetry/src/lib.rs
 apps/server/src/services/event_dlq_duplicate_alert_observer.rs
 apps/server/src/services/event_dlq_duplicate_alert_observability.rs
+crates/modules/rustok-events-module/src/event_dlq_duplicate_alert_observability.rs
 apps/server/src/services/server_bootstrap.rs
 crates/modules/rustok-iggy/contracts/evidence/dlq-duplicate-alert-observability-source.json
 scripts/verify/verify-event-dlq-duplicate-alert-observability.mjs

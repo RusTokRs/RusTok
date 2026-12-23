@@ -633,6 +633,69 @@ against `9676753`: three Rust files, one matching baseline finding omitted,
 zero new findings/AST failures, exit 0, byte-identical JSON at 1/4 worker
 settings. No new IDs, owner fixes, Product scans or manual full CI.
 
+### Pull-request baseline identity and imported blocking filesystem I/O — 2026-12-23
+
+Continued PR #4925 at `3d4a23fdc5dab27ad6d754299964883bc3c57d38`;
+refreshed main to `cd42601410bde3687f64f1651c8cd5f7fe1e42b5`. Doctor,
+workflow, dependency lock/toolchain and witness source inputs were unchanged.
+
+The automatically started [Doctor job 158725715447](https://github.com/RusTokRs/RusTok/actions/runs/51373451622/job/158725715447)
+on merge checkout `60435094441845af0f47123f842b8cefedd6486c`
+(PR head `3d4a23fd`, actual base `56e441f4`) passed all package tests:
+331 library + 87 CLI + 140 hygiene + 30 logic = **588 passed, 0 failed,
+6 ignored**. This is package-test evidence for that exact checkout, not a
+successful overall job or integrated-main acceptance. The subsequent
+strict gate failed with exit 2: event base `e3898e1f` was missing from
+the depth-2 checkout of a newer merge.
+
+Fix the Doctor job only: `scripts/ci/doctor-pr-base.sh` resolves the
+actual first parent of the checked-out two-parent merge, checks the
+expected GitHub merge SHA and event PR head as the second parent, and
+requires both parent objects. No network fetch, full history expansion,
+generic CLI fallback, threshold weakening or workflow rerun. Unexpected
+merge/head/depth fails closed rather than choosing some other commit.
+The existing Doctor job runs four small Python Git-fixture regressions;
+all pass. An isolated depth-2 Git replay using the actual Doctor CLI
+reproduced the stale-event-base exit 2, then the verified first parent
+returned exit 1 for exactly one high-confidence PR-only
+`P-DEV-DEP-PROD-LEAK` finding; a separate already-on-main finding was not
+reported as new. Incorrect head/merge, depth 1 and nonmerge checkout
+are rejected. Bash syntax and action-pin verification scoped to ci.yml
+passed. The repository-wide pin check still reports the pre-existing
+`native-deployment-windows.yml:74` mutable checkout action; that unrelated
+workflow is not changed in this Doctor maintenance slice.
+
+In the same batch, extend existing `P-BLOCKING-IO-IN-ASYNC` for direct
+calls through explicit root std::fs module imports, including renamed or
+grouped-self imports. Reuse the 4,096-visit scope budget, excluding local
+items/imports, root glob/std or generic shadows, conditional syntax,
+nested/deferred closures and async blocks, and explicitly annotated
+runtime entrypoints (which need not execute on a worker). Qualified-call
+and one-private-helper behaviors/messages are unchanged. No runtime,
+receiver-type or transitive inference.
+
+Exact 12-file non-Product selected-rule replay: 16 → 22, six additional
+findings, no removals or AST failures. Alloy evolution submit:94/98;
+Modules CLI build/init cleanup:252/442/443; CLI Platform database baseline
+report:23. Existing findings retained; nine other files have no additions,
+including corrected blocking helper/streaming and Tokio fs controls and
+the annotated migration executable entrypoint. The formerly unrecognized
+import fixture failed old (zero of four) and passes now with explicit
+shadow, deferred, test, runtime-main and Tokio import controls.
+
+Typed Rust/Clippy 1.100.1 and Tokio 1.54.1 reduced current-thread replay:
+after a genuine async yield, synchronously removing 4,096 tiny temporary
+files delayed a 1 ms sibling timer to 18.82/24.73/25.12 ms (three runs);
+the same removal through tokio::fs delayed it to 2.14/2.62/2.77 ms.
+Both removed exactly the fixture tree. Isolated timer latency, not
+production throughput or a claim that any caller has stalled. Clippy
+all/pedantic/nursery emitted no warning on the awaited probe (an earlier
+no-await variant was covered by unused_async). Five focused Doctor tests,
+strict Doctor Clippy and fmt passed. Strict delta against `3d4a23f`:
+3 Rust files, one matching baseline finding omitted, zero new findings
+or AST failures, exit 0, byte-identical JSON at worker settings 1/4.
+No new rule IDs, owner edits, Product scans or manual full CI.
+
 ### Plan status and release boundary
 
 | Phase | Current status |

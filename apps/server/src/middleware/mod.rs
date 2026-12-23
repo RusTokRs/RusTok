@@ -53,7 +53,7 @@ pub mod tenant {
             ctx,
             cache_service.clone(),
         )
-        .await;
+        .await?;
         Ok(())
     }
 

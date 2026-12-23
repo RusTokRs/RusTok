@@ -133,12 +133,14 @@ async fn candidate_transport_checks_declared_channels_without_live_publication()
     restricted.set_username(&username).unwrap();
     restricted.set_password(Some(&password)).unwrap();
 
-    let service = CacheService::from_mode_with_candidate_channels(
-        CacheDeploymentMode::Memory,
-        None,
-        &[CHANNEL, CHANNEL],
-    );
+    let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
     let bus = service.invalidations();
+    bus.declare_candidate_channel(CHANNEL).unwrap();
+    service
+        .clone()
+        .invalidations()
+        .declare_candidate_channel(CHANNEL)
+        .unwrap();
     let mut local = bus.subscribe_local();
     let stats = bus.stats();
     let mut observer = client.get_async_pubsub().await.unwrap();
@@ -157,6 +159,22 @@ async fn candidate_transport_checks_declared_channels_without_live_publication()
         .clone()
         .prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str()))
         .await;
+    // A module declared after the previous probe must be covered by a new one.
+    let late_channel = format!("{CHANNEL}.late");
+    bus.declare_candidate_channel(&late_channel).unwrap();
+    let late_denied = service
+        .prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str()))
+        .await;
+    redis::cmd("ACL")
+        .arg("SETUSER")
+        .arg(&username)
+        .arg(format!("&{late_channel}"))
+        .query_async::<()>(&mut conn)
+        .await
+        .unwrap();
+    let late_accepted = service
+        .prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str()))
+        .await;
     redis::cmd("ACL")
         .arg("DELUSER")
         .arg(&username)
@@ -171,6 +189,15 @@ async fn candidate_transport_checks_declared_channels_without_live_publication()
     let report = accepted.unwrap().redis_validation().unwrap();
     assert!(report.pubsub_roundtrip_verified);
     assert_eq!(report.subscribed_application_channels, 1);
+    assert!(late_denied.is_err());
+    assert_eq!(
+        late_accepted
+            .unwrap()
+            .redis_validation()
+            .unwrap()
+            .subscribed_application_channels,
+        2
+    );
     assert_eq!(bus.stats(), stats);
     assert!(matches!(
         local.try_recv(),

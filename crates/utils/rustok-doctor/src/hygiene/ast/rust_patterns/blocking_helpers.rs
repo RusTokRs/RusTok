@@ -1,4 +1,5 @@
-//! One direct call to a private synchronous file-local helper. No call graph,
+//! Direct imported filesystem calls and one direct call to a private
+//! synchronous file-local helper. No call graph,
 //! alias guessing, nested items, deferred bodies or transitive inference.
 use super::{conditional_expression, is_test_item, path_matches};
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,6 +121,7 @@ fn blocking_fs(call: &ExprCall, aliases: &BTreeSet<String>) -> bool {
 struct ScopeScan<'a> {
     aliases: &'a BTreeSet<String>,
     helpers: Option<&'a BTreeMap<String, usize>>,
+    direct_aliases: bool,
     budget: usize,
     unsupported: bool,
     blocking: bool,
@@ -132,6 +134,7 @@ impl<'a> ScopeScan<'a> {
         Self {
             aliases,
             helpers,
+            direct_aliases: false,
             budget: 4096,
             unsupported: false,
             blocking: false,
@@ -190,7 +193,17 @@ impl<'ast> Visit<'ast> for ScopeScan<'_> {
     fn visit_expr_closure(&mut self, _closure: &'ast syn::ExprClosure) {}
     fn visit_expr_async(&mut self, _block: &'ast syn::ExprAsync) {}
     fn visit_expr_call(&mut self, call: &'ast ExprCall) {
-        if let Some(helpers) = self.helpers {
+        if self.direct_aliases {
+            if let Expr::Path(path) = super::strip_parens(&call.func)
+                && path.path.leading_colon.is_none()
+                && let Some(root) = path.path.segments.first()
+                && self.aliases.contains(&root.ident.to_string())
+                && blocking_fs(call, self.aliases)
+            {
+                self.calls
+                    .push((call.span().start().line, root.ident.to_string()));
+            }
+        } else if let Some(helpers) = self.helpers {
             if let Some(name) = super::local_path_name(&call.func) {
                 let name = name.to_string();
                 if helpers
@@ -311,6 +324,119 @@ pub(super) fn scan(file: &File, lines: &[crate::source::SourceLine<'_>]) -> Vec<
                         &helpers,
                         &mut output,
                     );
+                }
+            }
+            _ => {}
+        }
+    }
+    output
+}
+
+// The existing qualified-call visitor does not resolve imported module names.
+// Review the import-proven, direct async body only, reusing the bounded scope
+// walk that deliberately excludes closures, deferred async and local items.
+fn generics_shadow_fs(generics: &syn::Generics, aliases: &BTreeSet<String>) -> bool {
+    generics.params.iter().any(|parameter| match parameter {
+        syn::GenericParam::Type(parameter) => aliases.contains(&parameter.ident.to_string()),
+        syn::GenericParam::Const(parameter) => aliases.contains(&parameter.ident.to_string()),
+        syn::GenericParam::Lifetime(_) => false,
+    })
+}
+
+fn direct_alias_root(
+    signature: &Signature,
+    attrs: &[syn::Attribute],
+    body: &syn::Block,
+    aliases: &BTreeSet<String>,
+    output: &mut Vec<usize>,
+) {
+    if signature.asyncness.is_none()
+        || is_test_item(attrs)
+        || super::conditional_attributes(attrs)
+        || generics_shadow_fs(&signature.generics, aliases)
+        // An explicitly annotated runtime entrypoint need not execute its
+        // own future on an executor worker. Do not infer the worker boundary.
+        || attrs.iter().any(|attr| path_matches(attr.path(), &["tokio::main", "async_std::main"]))
+    {
+        return;
+    }
+    let mut scope = ScopeScan::new(aliases, None);
+    scope.direct_aliases = true;
+    scope.visit_block(body);
+    if !scope.unsupported {
+        output.extend(scope.calls.into_iter().map(|(line, _)| line));
+    }
+}
+
+fn imports_possible_std_shadow(tree: &UseTree, budget: &mut usize) -> bool {
+    let Some(next) = budget.checked_sub(1) else {
+        return true;
+    };
+    *budget = next;
+    match tree {
+        UseTree::Path(path) => imports_possible_std_shadow(&path.tree, budget),
+        UseTree::Name(name) => name.ident == "std",
+        UseTree::Rename(rename) => rename.rename == "std",
+        UseTree::Group(group) => group
+            .items
+            .iter()
+            .any(|item| imports_possible_std_shadow(item, budget)),
+        // A glob could introduce a local module named std.
+        UseTree::Glob(_) => true,
+    }
+}
+
+pub(super) fn direct_imported_calls(
+    file: &File,
+    lines: &[crate::source::SourceLine<'_>],
+) -> Vec<usize> {
+    if is_test_item(&file.attrs)
+        || !lines.iter().any(|line| line.syntax.contains("fs"))
+        || !lines.iter().any(|line| line.syntax.contains("async"))
+    {
+        return Vec::new();
+    }
+    let aliases = fs_aliases(file, true);
+    if aliases.is_empty()
+        || file.items.iter().any(|item| match item {
+            Item::Mod(module) => {
+                module.ident == "std" || aliases.contains(&module.ident.to_string())
+            }
+            Item::ExternCrate(item) => item
+                .rename
+                .as_ref()
+                .is_some_and(|(_, name)| name == "std" || aliases.contains(&name.to_string())),
+            Item::Use(item) => imports_possible_std_shadow(&item.tree, &mut 256),
+            _ => false,
+        })
+    {
+        return Vec::new();
+    }
+    let mut output = Vec::new();
+    for item in &file.items {
+        match item {
+            Item::Fn(function) => direct_alias_root(
+                &function.sig,
+                &function.attrs,
+                &function.block,
+                &aliases,
+                &mut output,
+            ),
+            Item::Impl(implementation)
+                if !is_test_item(&implementation.attrs)
+                    && !super::conditional_attributes(&implementation.attrs)
+                    && !generics_shadow_fs(&implementation.generics, &aliases) =>
+            {
+                for member in &implementation.items {
+                    if let ImplItem::Fn(method) = member {
+                        direct_alias_root(
+                            &method.sig,
+                            &method.attrs,
+                            &method.block,
+                            &aliases,
+                            &mut output,
+                        );
+                    }
                 }
             }
             _ => {}

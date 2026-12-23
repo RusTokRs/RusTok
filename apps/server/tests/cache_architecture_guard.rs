@@ -839,14 +839,46 @@ fn candidate_transport_reuses_wire_contract_without_serving_publication() {
     let service = source("crates/modules/rustok-cache/src/service.rs");
     let target = source("crates/modules/rustok-cache/src/backend_target.rs");
     let host = source("apps/server/src/services/cache_runtime.rs");
-    assert!(host.contains("CacheService::from_mode_with_candidate_channels("));
-    for channel in [
-        "CHANNEL_RESOLUTION_INVALIDATION_CHANNEL",
-        "RBAC_PERMISSION_INVALIDATION_CHANNEL",
-        "TENANT_CACHE_GENERATION_CHANNEL",
+    assert!(host.contains("CacheService::from_mode("));
+    assert!(!host.contains("CACHE_CANDIDATE_INVALIDATION_CHANNELS"));
+    for (owner, channel) in [
+        (
+            "channel_cache_invalidation",
+            "CHANNEL_RESOLUTION_INVALIDATION_CHANNEL",
+        ),
+        (
+            "rbac_cache_invalidation",
+            "RBAC_PERMISSION_INVALIDATION_CHANNEL",
+        ),
+        ("tenant_cache_generation", "TENANT_CACHE_GENERATION_CHANNEL"),
+        (
+            "tenant_locale_generation",
+            "TENANT_CACHE_GENERATION_CHANNEL",
+        ),
     ] {
-        assert!(host.contains(channel));
+        assert!(!host.contains(channel));
+        let owner_source = source(&format!("apps/server/src/services/{owner}.rs"));
+        let declaration = owner_source
+            .find(&format!(".declare_candidate_channel({channel})"))
+            .unwrap();
+        let local = owner_source[declaration..]
+            .find(".subscribe_local_channel(")
+            .unwrap();
+        assert!(local > 0);
     }
+    let preparation = service
+        .split("pub async fn prepare_value_backend_target(")
+        .nth(1)
+        .unwrap()
+        .split("pub async fn activate_memory_value_backend_target(")
+        .next()
+        .unwrap();
+    let snapshot = preparation.find("candidate_channel_snapshot()?").unwrap();
+    let probe_start = preparation.find("PreparedCacheTarget::prepare(").unwrap();
+    let fence = preparation
+        .find("ensure_candidate_channel_snapshot(&channels)?")
+        .unwrap();
+    assert!(snapshot < probe_start && probe_start < fence);
     assert!(target.contains("verify_candidate_invalidation_transport("));
     assert!(service.contains("open_redis_invalidation_subscription(client, channel).await?"));
     assert!(service.contains("publish_redis_invalidation_message(&mut manager, message).await"));

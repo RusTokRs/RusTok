@@ -4105,7 +4105,7 @@ async fn load_template(path: &Path) -> Result<String, Error> {
 ```
 
 Detection: `cargo xtask doctor hygiene --crate <crate>`.
-Doctor flags supported direct calls to `std::fs::` inside async bodies. It also reviews one direct unqualified call from a root-file async function/method to a private synchronous root-file helper containing a supported qualified or explicitly root-imported standard filesystem operation. The bounded syntax check excludes potential local shadows, conditional statements, nested items, deferred bodies and transitive calls; it does not resolve an arbitrary call graph or infer runtime latency.
+Doctor flags supported direct calls to `std::fs::` inside async bodies. A separate bounded root-scope review also recognizes direct calls through explicit root std::fs module imports (including renamed/grouped self imports); local item/import shadows, root glob or std shadows, generic shadows, deferred closures/async blocks, conditional roots and explicitly annotated runtime entrypoints are excluded. It also reviews one direct unqualified call from a root-file async function/method to a private synchronous root-file helper containing a supported qualified or explicitly root-imported standard filesystem operation. The bounded syntax check excludes potential local shadows, conditional statements, nested items, deferred bodies and transitive calls; it does not resolve an arbitrary call graph or infer runtime latency.
 
 ## P-STALE-ALLOW-LINT — Require a scope and reason for code-completeness exceptions
 

@@ -160,7 +160,14 @@ keys with a 30-second TTL; ACLs must permit the relevant value-cache operations
 on that prefix. Preparation does not update active metrics, generation state,
 invalidation transport or registered handles. Failed preparation leaves the
 serving target unchanged. The returned `PreparedCacheTarget` is not activation
-authorization or proof of fleet readiness; there is no activation API yet.
+authorization or proof of fleet readiness; cross-target activation is not available.
+
+Each invalidation owner calls `cache.invalidations().declare_candidate_channel(channel)`
+before admitting its listener, even in memory mode. Shared subscriptions also register
+automatically. This process-lifetime, bounded, deduplicated inventory is independent of
+live receivers. Preparation rejects a changed inventory rather than returning an
+incomplete probe report. Adding a native owner channel does not require editing the
+host Cache factory.
 
 ## Runtime settings projection
 

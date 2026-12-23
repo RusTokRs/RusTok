@@ -65,8 +65,19 @@ enum EventDlqDuplicateAlertScanConfig {
     },
 }
 
+impl EventDlqDuplicateAlertScanConfig {
+    const fn mode(&self) -> EventDlqDuplicateAlertScanMode {
+        match self {
+            Self::GlobalBudget { .. } => EventDlqDuplicateAlertScanMode::GlobalBudget,
+            Self::FairWindow { .. } => EventDlqDuplicateAlertScanMode::FairWindow,
+            Self::MovingWindow { .. } => EventDlqDuplicateAlertScanMode::MovingWindow,
+        }
+    }
+}
+
 pub struct EventDlqDuplicateAlertObserverHandle {
     mode: EventDlqDuplicateAlertObserverMode,
+    scan_mode: Option<EventDlqDuplicateAlertScanMode>,
     subscriber: Option<DlqDuplicateAlertRuntimeSubscriber>,
     handle: Option<JoinHandle<()>>,
 }
@@ -74,6 +85,11 @@ pub struct EventDlqDuplicateAlertObserverHandle {
 impl EventDlqDuplicateAlertObserverHandle {
     pub const fn mode(&self) -> EventDlqDuplicateAlertObserverMode {
         self.mode
+    }
+
+    /// The validated scan mode captured when this observer started.
+    pub const fn scan_mode(&self) -> Option<EventDlqDuplicateAlertScanMode> {
+        self.scan_mode
     }
 
     pub fn current_snapshot(&self) -> Option<DlqDuplicateAlertRuntimeSnapshot> {
@@ -158,6 +174,7 @@ fn start_enabled(
         Err(_) => return record_startup_unavailable(STARTUP_CONFIGURATION_INVALID),
     };
 
+    let scan_mode = config.scan.mode();
     let (publisher, subscriber) = DlqDuplicateAlertRuntimePublisher::new(config.policy);
     let handle = tokio::spawn(observer_loop(iggy_config, config, publisher, stop_rx));
     tracing::info!(
@@ -166,6 +183,7 @@ fn start_enabled(
     );
     EventDlqDuplicateAlertObserverHandle {
         mode,
+        scan_mode: Some(scan_mode),
         subscriber: Some(subscriber),
         handle: Some(handle),
     }
@@ -174,6 +192,7 @@ fn start_enabled(
 fn inactive(mode: EventDlqDuplicateAlertObserverMode) -> EventDlqDuplicateAlertObserverHandle {
     EventDlqDuplicateAlertObserverHandle {
         mode,
+        scan_mode: None,
         subscriber: None,
         handle: None,
     }
@@ -411,7 +430,7 @@ fn moving_window_scan_config(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EventDlqDuplicateAlertScanMode {
+pub enum EventDlqDuplicateAlertScanMode {
     GlobalBudget,
     FairWindow,
     MovingWindow,
@@ -536,10 +555,17 @@ mod tests {
         }
         let mut handle = EventDlqDuplicateAlertObserverHandle {
             mode: EventDlqDuplicateAlertObserverMode::IggyExternal,
+            scan_mode: Some(EventDlqDuplicateAlertScanMode::FairWindow),
             subscriber: None,
             handle: Some(task),
         };
         assert!(handle.is_finished());
+        assert_eq!(
+            handle.scan_mode(),
+            Some(EventDlqDuplicateAlertScanMode::FairWindow)
+        );
+        let projection = crate::event_dlq_duplicate_alert_observability::EventDlqDuplicateAlertProjection::from_observer(&handle);
+        assert_eq!(projection.health().scan_mode(), handle.scan_mode());
         handle
             .take_task()
             .expect("retain the completed task for shutdown")
@@ -614,6 +640,7 @@ mod tests {
     fn startup_unavailable_state_has_no_task_or_snapshot() {
         let handle = EventDlqDuplicateAlertObserverHandle {
             mode: EventDlqDuplicateAlertObserverMode::Unavailable,
+            scan_mode: None,
             subscriber: None,
             handle: None,
         };
@@ -622,6 +649,7 @@ mod tests {
             EventDlqDuplicateAlertObserverMode::Unavailable
         );
         assert_eq!(handle.current_snapshot(), None);
+        assert_eq!(handle.scan_mode(), None);
         assert!(!handle.is_finished());
     }
 

@@ -5425,6 +5425,75 @@ fn sync() {
 }
 
 #[test]
+fn imported_filesystem_calls_are_reviewed_only_in_direct_async_roots() {
+    let source = r#"
+use std::{fs::{self as disk, File}, path::Path};
+async fn cleanup(path: &Path) -> Result<(), Error> {
+    disk::create_dir(path)?; // report
+    if needed() { disk::remove_dir_all(path)?; } // report
+    Ok(())
+}
+impl Worker {
+    async fn inspect(&self, path: &Path) -> Result<(), Error> {
+        let size = disk::metadata(path)?.len(); // report
+        let input = disk::File::open(path)?; // report
+        use_result(size, input)
+    }
+}
+async fn offload(path: &Path) {
+    tokio::task::spawn_blocking(|| disk::remove_dir_all(path)).await;
+    let later = || disk::read(path);
+    let deferred = async { disk::read(path) };
+}
+async fn local_import(path: &Path) {
+    use tokio::fs as disk;
+    disk::read(path).await;
+}
+async fn generic_shadow<disk>(path: &Path) {
+    disk::read(path);
+}
+#[tokio::main]
+async fn main() { disk::read("entry-point"); }
+#[cfg(test)]
+async fn fixture() { disk::read("fixture"); }
+fn synchronous(path: &Path) { disk::read(path); }
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/service.rs"), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-BLOCKING-IO-IN-ASYNC")
+            .map(|f| {
+                assert_eq!(f.confidence, rustok_doctor::Confidence::Heuristic);
+                f.line
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(scan(source), expected);
+    assert!(
+        scan(&source.replace(
+            "use std::{fs::{self as disk, File}, path::Path};",
+            "use tokio::{fs as disk};"
+        ))
+        .is_empty()
+    );
+    assert!(
+        scan(&source.replace(
+            "use std::{fs::{self as disk, File}, path::Path};",
+            "mod std {}
+use std::{fs::{self as disk, File}, path::Path};"
+        ))
+        .is_empty()
+    );
+    assert!(scan(&format!("use custom as std;\n{source}")).is_empty());
+    assert!(scan(&format!("use custom::*;\n{source}")).is_empty());
+}
+
+#[test]
 fn local_blocking_helpers_are_reviewed_at_async_and_drop_call_sites() {
     // Build worker materializer and job directory cleanup.
     let source = r#"use std::{fs, path::Path};

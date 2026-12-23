@@ -422,6 +422,7 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
 
     /// Independently verify the worker-start approval and authenticated operator.
     /// Launch evidence and the boot receipt alone do not authorize worker startup.
+    /// Called before owner locks and again at settlement in the same transaction.
     async fn authorize_native_worker_intent(
         &self,
         _transaction: &DatabaseTransaction,
@@ -445,6 +446,7 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
 
     /// Verify the authenticated traffic operator and independently attested
     /// exact listener/readiness observation, not just its supplied status.
+    /// Called before owner locks and again at settlement in the same transaction.
     async fn authorize_native_traffic_intent(
         &self,
         _transaction: &DatabaseTransaction,
@@ -468,6 +470,7 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
 
     /// Verify an independently authorized publication and exact nominated
     /// listener address. Local business-route consent is not publication consent.
+    /// Called before owner locks and again at settlement in the same transaction.
     async fn authorize_native_ingress_intent(
         &self,
         _transaction: &DatabaseTransaction,
@@ -6262,12 +6265,36 @@ mod tests {
             .await,
             Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
         ));
+        if backend == SupportedBackend::Sqlite && scenario == "workers" {
+            db.execute_unprepared("CREATE TRIGGER fixture_revoke_worker_authority AFTER INSERT ON module_static_native_worker_admissions BEGIN DELETE FROM fixture_worker_approvals WHERE plan = NEW.plan_digest; END").await.unwrap();
+            assert!(matches!(
+                gate.authorize_native_workers(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_revoke_worker_authority")
+                .await
+                .unwrap();
+            db.execute_unprepared("CREATE TRIGGER fixture_rewrite_worker_receipt AFTER INSERT ON module_static_native_worker_admissions BEGIN UPDATE module_static_native_worker_admissions SET trace_id = 'altered-receipt' WHERE rollout_id = NEW.rollout_id; END").await.unwrap();
+            assert!(matches!(
+                gate.authorize_native_workers(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_worker_receipt")
+                .await
+                .unwrap();
+        }
         assert_eq!(
             gate.authorize_native_workers(command.clone())
                 .await
                 .unwrap(),
             plan
         );
+        let mut altered_context = command.clone();
+        altered_context.context.trace_id = "different-trace".into();
+        assert!(matches!(
+            gate.authorize_native_workers(altered_context).await,
+            Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+        ));
         assert_eq!(
             gate.authorize_native_workers(command.clone())
                 .await
@@ -6385,6 +6412,16 @@ mod tests {
             .await,
             Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch)
         ));
+        if backend == SupportedBackend::Sqlite && scenario == "workers" {
+            db.execute_unprepared(&format!("CREATE TRIGGER fixture_rewrite_worker_consume AFTER UPDATE OF consumed_at ON module_static_native_worker_admissions BEGIN UPDATE module_static_native_worker_admissions SET evidence_digest = '{}' WHERE rollout_id = NEW.rollout_id; END", digest('f'))).await.unwrap();
+            assert!(matches!(
+                consume_native_worker_admission(db, consume.clone(), |_| Ok(())).await,
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_worker_consume")
+                .await
+                .unwrap();
+        }
         assert_eq!(
             consume_native_worker_admission(db, consume.clone(), |owner| {
                 assert_eq!(&plan, owner);
@@ -6495,12 +6532,36 @@ mod tests {
             .await,
             Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
         ));
+        if backend == SupportedBackend::Sqlite && scenario == "workers" {
+            db.execute_unprepared("CREATE TRIGGER fixture_revoke_traffic_authority AFTER INSERT ON module_static_native_traffic_authorizations BEGIN DELETE FROM fixture_traffic_approvals WHERE plan = NEW.plan_digest; END").await.unwrap();
+            assert!(matches!(
+                gate.authorize_native_traffic(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_revoke_traffic_authority")
+                .await
+                .unwrap();
+            db.execute_unprepared("CREATE TRIGGER fixture_rewrite_traffic_receipt AFTER INSERT ON module_static_native_traffic_authorizations BEGIN UPDATE module_static_native_traffic_authorizations SET trace_id = 'altered-receipt' WHERE rollout_id = NEW.rollout_id; END").await.unwrap();
+            assert!(matches!(
+                gate.authorize_native_traffic(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_traffic_receipt")
+                .await
+                .unwrap();
+        }
         assert_eq!(
             gate.authorize_native_traffic(command.clone())
                 .await
                 .unwrap(),
             plan
         );
+        let mut altered_context = command.clone();
+        altered_context.context.trace_id = "different-trace".into();
+        assert!(matches!(
+            gate.authorize_native_traffic(altered_context).await,
+            Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+        ));
         assert_eq!(
             gate.authorize_native_traffic(command.clone())
                 .await
@@ -6531,6 +6592,16 @@ mod tests {
             .await,
             Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch)
         ));
+        if backend == SupportedBackend::Sqlite && scenario == "workers" {
+            db.execute_unprepared(&format!("CREATE TRIGGER fixture_rewrite_traffic_consume AFTER UPDATE OF consumed_at ON module_static_native_traffic_authorizations BEGIN UPDATE module_static_native_traffic_authorizations SET attestation_digest = '{}' WHERE rollout_id = NEW.rollout_id; END", digest('f'))).await.unwrap();
+            assert!(matches!(
+                consume_native_traffic(db, &consume).await,
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_traffic_consume")
+                .await
+                .unwrap();
+        }
         let window = consume_native_traffic(db, &consume).await.unwrap();
         assert!(window.remaining_window().is_some());
         assert!(consume_native_traffic(db, &consume).await.is_err());
@@ -6549,8 +6620,15 @@ mod tests {
             .await,
             Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
         ));
-        let (ingress_claim, ingress_observation, receipt) =
-            verify_ingress_gate(db, gate, operator, consume.clone(), window.expires_at).await;
+        let (ingress_claim, ingress_observation, receipt) = verify_ingress_gate(
+            db,
+            gate,
+            operator,
+            consume.clone(),
+            window.expires_at,
+            scenario,
+        )
+        .await;
         let serving = verify_serving_gate(
             db,
             gate,
@@ -6669,6 +6747,7 @@ mod tests {
         operator: &ModuleCommandContext,
         traffic: super::ModuleStaticNativeTrafficCommand,
         traffic_expiry: chrono::DateTime<Utc>,
+        scenario: &str,
     ) -> (
         super::ModuleStaticNativeIngressClaimCommand,
         super::ModuleStaticNativeIngressObservationCommand,
@@ -6753,12 +6832,36 @@ mod tests {
             .await,
             Err(ModuleStaticDistributionRolloutError::StaleRollout)
         ));
+        if backend == SupportedBackend::Sqlite && scenario == "workers" {
+            db.execute_unprepared("CREATE TRIGGER fixture_revoke_ingress_authority AFTER INSERT ON module_static_native_ingress_authorizations BEGIN DELETE FROM fixture_ingress_approvals WHERE plan = NEW.plan_digest; END").await.unwrap();
+            assert!(matches!(
+                gate.authorize_native_ingress(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_revoke_ingress_authority")
+                .await
+                .unwrap();
+            db.execute_unprepared("CREATE TRIGGER fixture_rewrite_ingress_receipt AFTER INSERT ON module_static_native_ingress_authorizations BEGIN UPDATE module_static_native_ingress_authorizations SET trace_id = 'altered-receipt' WHERE rollout_id = NEW.rollout_id; END").await.unwrap();
+            assert!(matches!(
+                gate.authorize_native_ingress(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_ingress_receipt")
+                .await
+                .unwrap();
+        }
         assert_eq!(
             gate.authorize_native_ingress(command.clone())
                 .await
                 .unwrap(),
             plan
         );
+        let mut altered_context = command.clone();
+        altered_context.context.trace_id = "different-trace".into();
+        assert!(matches!(
+            gate.authorize_native_ingress(altered_context).await,
+            Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+        ));
         assert_eq!(gate.authorize_native_ingress(command).await.unwrap(), plan);
         for swapped in [
             ModuleStaticNativeIngressClaimCommand {
@@ -6808,6 +6911,16 @@ mod tests {
                 .is_none(),
             "Recovery cannot claim an Update publication"
         );
+        if backend == SupportedBackend::Sqlite && scenario == "workers" {
+            db.execute_unprepared(&format!("CREATE TRIGGER fixture_rewrite_ingress_dispatch AFTER UPDATE OF dispatch_key ON module_static_native_ingress_authorizations BEGIN UPDATE module_static_native_ingress_authorizations SET dispatch_key = '{}' WHERE rollout_id = NEW.rollout_id; END", Uuid::new_v4())).await.unwrap();
+            assert!(matches!(
+                executor.claim_native_ingress(claim.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_ingress_dispatch")
+                .await
+                .unwrap();
+        }
         let first = executor
             .claim_native_ingress(claim.clone())
             .await
@@ -6892,6 +7005,16 @@ mod tests {
                 .is_err(),
             "Recovery cannot record an Update publication"
         );
+        if backend == SupportedBackend::Sqlite && scenario == "workers" {
+            db.execute_unprepared("CREATE TRIGGER fixture_rewrite_ingress_observation AFTER INSERT ON module_static_native_ingress_observations BEGIN UPDATE module_static_native_ingress_observations SET observation_json = '{}' WHERE rollout_id = NEW.rollout_id; END").await.unwrap();
+            assert!(matches!(
+                executor.record_native_ingress(observation.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+            ));
+            db.execute_unprepared("DROP TRIGGER fixture_rewrite_ingress_observation")
+                .await
+                .unwrap();
+        }
         let receipt = executor
             .record_native_ingress(observation.clone())
             .await
