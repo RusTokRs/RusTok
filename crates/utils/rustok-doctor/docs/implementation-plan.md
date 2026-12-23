@@ -52,6 +52,97 @@ redesign is not a prerequisite for shipping the already working quality tool.
   (older base). No new executable IDs, Product edits or manual full
   CI dispatch; earlier candidate counts above are historical.
 
+### Integrated maintenance tranche and freeze — 2026-12-23
+
+The maintainer approved integration and starting a fresh PR.
+[PR #4925](https://github.com/RusTokRs/RusTok/pull/4925) was merged
+normally as `924fbd161add7aa20deda6ffc82f17774d541223` with first parent
+`414a57cf4d4b5c7ecd8b5c72b91e2723753df04e` and PR head
+`b4bcfd7df16c76eaa8fc56b00fb310e2041d09de`. GitHub reports the merge
+complete. The Doctor sources/tests, manifests, lock, toolchain, xtask and
+Doctor workflow of the integrated revision match the final PR head.
+The 24-file delta contains only Doctor, its CI helper/job, and the
+canonical pattern catalog. Concurrent main owner changes were retained.
+
+The last completed Doctor package evidence before integration is
+[run 51384587086, job 158765091317](https://github.com/RusTokRs/RusTok/actions/runs/51384587086/job/158765091317):
+actual shallow merge checkout `669ba5447cc1e528576060037f450f6b65f8d9ec`,
+head `7eea2a1e5fff221688de438cb26e9fc4d4019316`, base
+`a72648e438bc2732633e06a78853fcef936f7a27`. The locked package suite
+passed **591 / 0 / 6** (331 library, 87 CLI, 143 hygiene, 30 logic);
+the corrected PR-parent verifier and strict new-findings gate both passed.
+This is exact earlier-head evidence, not a package suite on the final
+`b4bcfd7` or the integrated revision. Automatic main CI on `924fbd1`
+(run 51390066788, Doctor job 158783850457) was canceled as main advanced.
+The latest main `887b9ade4b1eb1f6ccec21bf5642499f59161d54` has identical
+Doctor, dependency, toolchain, xtask, workflow and selected Blog/Worker
+corpus inputs; its automatic CI run 51390627836 was pending. No manual
+workspace CI or package-wide test was dispatched.
+
+Freeze the quality rule set for acceptance: 832 catalog entries,
+219 native source rules (149 ordinary quality; 70 contract review),
+11 compiler imports and 602 owner-review records. These are inventory
+counts, not independent proof of defects. The old native format-append
+matcher is owned by opt-in Clippy; no ID deleted. The maintenance tranche
+retains reproducible witness/negative-control evidence, including the
+Pages build-read failure and the confirmed compiler-overlap register.
+
+**Current integrated local acceptance packet.** On exact
+`924fbd161add7aa20deda6ffc82f17774d541223` use Rust/Cargo 1.100.1,
+locked offline standalone release build and debug xtask build. Both
+entry points produce byte-identical coverage JSON (832/219/11/602),
+strict delta JSON against the actual first parent, and a representative
+Module Build Worker scan (9 files; 14 findings; zero parse failures).
+Workers 1/4 and xtask worker 4 agree; the strict delta returns **0**
+for 17 Rust files, 14 matching baseline findings omitted, zero AST
+failures and zero blocking findings. It retains three already documented
+P2 heuristic `P-RUST-ERROR-TYPE-ERASURE` notices at
+`src/discovery/index.rs:42/115/177`; these text-error boundary observations
+are not newly inferred defects and do not require a blind conversion.
+A fresh isolated Git fixture returns 0/1/2 for clean/advisory,
+new high-confidence include, and malformed source, with identical
+annotations at both entry points. A second isolated 24-file CRLF/
+Unicode staged fixture produces 192 findings and zero AST failures,
+identical JSON/CSV/Markdown/advisory patch at 1/4 workers and xtask,
+successful `git apply --cached --check`, and leaves the intentionally
+different working-tree file unchanged. No patch was applied.
+
+Fresh isolated release timing on the current non-Product Blog source
+(291 Rust files, 31 findings, zero AST failures), three runs per
+worker count, byte-identical JSON across all nine runs. Wall-time
+seconds and peak RSS KiB medians using monotonic time and wait4:
+
+| Workers | Median wall seconds | Median peak RSS KiB |
+| --- | ---: | ---: |
+| 1 | 1.856 | 25,884 |
+| 2 | 1.823 | 30,136 |
+| 4 | 0.913 | 38,280 |
+
+Sample range 0.747–2.502 s; cloud allocation and corpus changed since
+the earlier rehearsal, so these are current measurements, not a
+claimed improvement factor or a hard throughput gate. No Product
+scan, app edits, package-wide test or manual full CI.
+
+Immediately before the new PR, refreshed main to
+`8285174345689edcf75f2d1370333fd1c1731902`; the relevant Doctor,
+dependency, workflow/CI, xtask and selected Blog/Worker inputs are
+unchanged from the tested integrated revision. Automatically triggered
+CI run 51390869574 remained pending. Local quality acceptance is
+recorded; exact integrated/equivalent package result remains
+outstanding (D00.3 / quality-scope D09), without blocking maintenance
+as the maintainer previously decided. Record a completed matching
+Doctor job when available, not an unrelated workspace job or a
+canceled run.
+
+The next PR records integration and current quality-scope acceptance
+without adding rules or rewriting application sources. Continue D01–D03
+shared-flow adoption only through concrete high-value witnessed gaps
+and two real consumers; D04–D05 remain evidence/deferred migrations, and
+D06–D08 are a separate security initiative. Do not reopen parked
+no-signal screens. The 2026-12-20 internal release decision remains
+historical; this is an acceptance record, not a claim the full redesign
+is finished.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -865,7 +956,7 @@ Product scans or manually dispatched full CI.
 
 ### Next actions, in order
 
-1. #4923 and #4924 are integrated. Preserve concurrent catalog, source
+1. #4923, #4924 and #4925 are integrated. Preserve concurrent catalog, source
    and dependency changes. Reuse verification only where the relevant
    exact inputs match; no additional parallel PR workflows, Product scans
    or full manual workspace CI.
