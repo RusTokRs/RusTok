@@ -316,8 +316,16 @@ impl SeaOrmModuleArtifactSecurityResolver {
         &self,
         release: &ArtifactReleaseRef,
     ) -> Result<ModuleArtifactSecuritySnapshot, ModuleArtifactSecurityError> {
+        Self::resolve_on(&self.db, release).await
+    }
+
+    /// Read exact security evidence on the caller's scoped read snapshot.
+    pub(crate) async fn resolve_on<C: ConnectionTrait>(
+        connection: &C,
+        release: &ArtifactReleaseRef,
+    ) -> Result<ModuleArtifactSecuritySnapshot, ModuleArtifactSecurityError> {
         validate_release(release)?;
-        load_snapshot(&self.db, release, false).await
+        load_snapshot(connection, release, false).await
     }
 
     /// Validate the current release on an existing effect transaction. This

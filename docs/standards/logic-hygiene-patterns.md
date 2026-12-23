@@ -7066,3 +7066,40 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   tenant/policy-bound continuation after the last examined point; resume after
   held rows and wrap after end of round. This cursor is not deletion authority.
 - **Owner:** [settings recovery collection](../../crates/modules/rustok-modules/src/artifact_settings_recovery.rs).
+
+
+### P-MODULE-OPERATOR-PROJECTION-IDENTITY
+
+- **Category / dimensions:** read consistency, tenant scope, exact transition identity.
+  An operator read using separate unscoped pool queries could hide the active
+  installation under PostgreSQL RLS, combine different snapshots, infer a
+  predecessor from a chronological neighbor, or label blocked admissions
+  Active. Scope one consistent read transaction, require an unambiguous
+  validated admission and use the exact persisted predecessor pointer and
+  consistent status/hold basis. Unknown shared platform impact is not zero
+  and cannot prove automatic eligibility. Fingerprint displayed facts rather
+  than only manifest digests; the read projection is not operation authority.
+- **Owner:** [Modules operator](../../crates/modules/rustok-modules/src/operator.rs).
+
+### P-OPERATIONS-TOOL-RELEASE-AND-REPORT-IDENTITY
+
+- **Category / dimensions:** immutable signed identity, concurrency, recovery.
+  Conflict-ignored publication cannot acknowledge a different release with
+  the same ID or version. Read the actual persisted signed bytes in the
+  transaction, use representable signed timestamp precision and typed
+  backend binds. A desired component digest can be identical during forward
+  maintenance and predecessor recovery: include the owner recovery attempt
+  in the report, compare it under the operation lock and deny stale effects.
+- **Owner:** [operations-tool maintenance](../../crates/modules/rustok-modules/src/operations_tool.rs).
+
+
+### P-MODULE-QUEUE-DRAIN-REPLAY
+
+- **Category / dimensions:** destructive batch bounds, authorization, replay.
+  A zero limit must not silently become a destructive one-item batch, and a
+  lost response to a bounded drain must not cancel the next page on retry.
+  Validate the exact installation/tenant and command context, require
+  transaction-held authorization before replay/effect and at commit, and
+  persist the actor-bound receipt with both queue mutations. Treat recorded
+  remaining counts as a snapshot, not as proof that in-flight work stopped.
+- **Owner:** [queue-drain service](../../crates/modules/rustok-modules/src/queue_drain.rs).

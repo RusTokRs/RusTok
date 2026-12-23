@@ -1514,7 +1514,17 @@ operation ledger and fleet conflict fence, retain their exact predecessor, and
 prove owner/controller/reconciler/agent protocol compatibility. The host
 supervisor applies only exact desired assignments as a narrow executor; this
 crate records and revalidates lifecycle facts but does not install or
-self-update the tools.
+self-update the tools. Operations-tool publication acknowledges only an exact
+persisted signed release; conflicting release IDs or versions fail closed.
+Signed timestamps must be representable at microsecond precision before
+publication, and PostgreSQL uses typed timestamp binds. Ordinary operation/
+assignment times use the common storage precision. Supervisor reports echo
+both the current recovery attempt (0 for forward maintenance, 1 for the
+single predecessor recovery) and the desired component digest; a byte-identical
+component cannot let a late forward-generation report converge recovery.
+The assignment read supplies that attempt from the same owner record.
+These owner-side checks do not replace authenticated supervisor transport
+or provide a production maintenance dispatcher.
 
 Artifact permission descriptors carry immutable localized labels and
 descriptions. The current installation command sends them through the shared
@@ -2395,14 +2405,49 @@ restart returns to the start. Insertion behind the cursor is picked up on a
 later cycle. This maintenance does not delete the underlying artifact bytes
 or change which holds are active during an owner collection check.
 
+### Bounded predecessor-incompatible queue drain
+
+The internal queue-drain owner service requires an injected transaction-bound
+host authorizer before any receipt access or cancellation, and rechecks its
+authority before every commit, including replay. A request targets one exact
+tenant and an installation in that tenant or the shared platform scope;
+a batch limit outside 1–500 is rejected rather than clamped. Migration 000340
+persists one tenant/idempotency-key receipt with the original actor, trace,
+correlation, reason, installation and semantic request digest. Both pending
+queue mutations and the bounded result commit atomically. The exact retry
+returns its original counts without draining another batch; a different
+actor, target or limit conflicts. No already-running delivery is mutated,
+and the reported remaining count is the pending-work snapshot, not a
+quiescence or retirement witness. No synthetic work or external traffic is
+created. The transport and production authorization adapter remain unmounted.
+
 ### Operator retention projection
 
-The internal operator status and support bundle use the same retention basis:
-the serving installation, or the newest installation when nothing serves.
-The hold store selects only its exact manifest and admitted-payload keys.
-Unrelated rows are not decoded; an unreadable or mismatched selected row
-still fails the projection. These read models are not wired into a transport
-and do not authorize callers.
+The internal operator preview, status and support bundle read one scoped
+owner snapshot (transaction-local PostgreSQL RLS and repeatable-read).
+The unique active admission, or newest installation when none is active,
+is the status and retention basis; its installation ID, work generation and
+holds agree. A retired newest candidate does not masquerade as pending work;
+ambiguous, uninstalled or retired active admissions and inconsistent stored
+descriptor identities fail closed. The predecessor is the exact durable
+rollback pointer within the scope, never inferred from installation time.
+Tenant enablement and global release security/registry status are separate
+from lifecycle presentation; a disabled/quarantined/revoked admission is
+not labelled Active. Redacted diagnostics do not expose security reasons.
+The hold store selects only the basis's exact manifest and admitted-payload
+keys. Unrelated hold rows are not decoded; an unreadable or mismatched
+selected row fails the projection.
+
+Preview validates an admitted candidate's scope and slug/version/payload/
+publisher identity. Automatic preview eligibility requires exact candidate
+schema evidence, even for a previously stateless installation; a security
+blocked candidate denies every mode. The internal projection cannot
+enumerate tenants consuming shared platform installations, so platform
+affected-tenant count is unknown and automatic platform preview is denied
+rather than inferred from tenant-specific installation rows. Preview digest
+commits to the displayed scope, identities, reason, mode, impacts, eligibility
+and fences. The digest and these read models are not authorization, do not
+prove topology/effective policy convergence and are not mounted in a transport.
 
 The GraphQL retention lookup instead follows the caller's unresolved transition
 operations. Modules reads those checkpoint IDs and their active rollout holds in

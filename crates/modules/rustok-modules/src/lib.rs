@@ -223,8 +223,8 @@ pub use operator::{
     ModuleVersionDiff, TransitionEligibility, TransitionPreviewProjection,
 };
 pub use queue_drain::{
-    ArtifactQueueDrainError, ArtifactQueueDrainReceipt, ArtifactQueueDrainRequest,
-    ArtifactQueueDrainService,
+    ArtifactQueueDrainAuthorizer, ArtifactQueueDrainError, ArtifactQueueDrainReceipt,
+    ArtifactQueueDrainRequest, ArtifactQueueDrainService,
 };
 pub use release_admission_journal::{
     MAX_STALE_UNFINISHED_INTENTS_PER_SCAN, ReleaseAdmissionIntentJournal,
