@@ -1677,6 +1677,10 @@ unavailable.
 Redis uses millisecond TTLs, and memory/Redis reset headers round up to whole
 seconds so clients are not instructed to retry before the window actually ends.
 
+A cancelled or failed direct bootstrap closes HTTP/WebSocket and worker
+admission synchronously before scheduling the existing runtime drain. The
+terminal signal is isolated to that runtime; a fresh context remains usable.
+
 The host validates and builds the database pool options before connecting. An
 omitted or zero `max_connections` uses 10 for PostgreSQL and 1 for SQLite, based
 on the resolved database URI. Explicit values may not exceed 1,024, and
