@@ -126,9 +126,13 @@ the graph and compare the actual selected feature profiles before each cutover.
   explicit None refusing a legacy bare Pricing provider. The older native
   checkout catalog source guard expects `CheckoutPlanBuilder::new`, absent
   in the unchanged staged checkout implementation. The architecture table and
-  staged remediation gate passed. A focused server host-composition test
-  target is building; no executed host or browser runtime result is claimed
-  at this checkpoint.
+  staged remediation gate passed. The focused server host-composition test
+  command was interrupted during cold test-profile dependency compilation
+  (exit 130), before any host tests executed, to avoid spending the remainder
+  of this slice on a full default server test build. No additional Cargo
+  process remains; built dependencies stay in the primary target for reuse.
+  New host-selection, Cart absence and Pricing Admin absence regressions are
+  authored, not executed. No host or browser runtime result is claimed.
 
 
 ### Open work (rank by risk and actual consumption, not by import count)
