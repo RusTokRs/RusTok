@@ -1,5 +1,6 @@
 use super::{AstFinding, Severity, is_test_item};
 
+mod blocking_helpers;
 mod logic;
 mod stream_limits;
 use crate::catalog::rule::*;
@@ -45,6 +46,21 @@ pub(super) fn scan_observed(
         ..RustPatternVisitor::default()
     };
     visitor.visit_file(file);
+    for observation in blocking_helpers::scan(file, lines) {
+        let (rule, name) = match observation.context {
+            blocking_helpers::Context::Async => {
+                (BLOCKING_IO_IN_ASYNC, "Blocking File Helper in Async Code")
+            }
+            blocking_helpers::Context::Drop => {
+                (RUST_DROP_BLOCKING, "Blocking File Helper in Destructor")
+            }
+        };
+        visitor.add(
+            observation.line, rule, name, Severity::High,
+            format!("The directly called private synchronous helper '{}' performs standard filesystem I/O in the same file. The call may block the current thread.", observation.helper),
+            "Move blocking work to an appropriate blocking executor or an explicit asynchronous cleanup path; review caller and cancellation semantics before changing behavior.",
+        );
+    }
     (visitor.findings, visitor.observations)
 }
 

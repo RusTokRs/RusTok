@@ -370,6 +370,57 @@ passed, as did the staged remediation diff/dependency guard. The strict
 new-findings scan of the three touched Rust files returned zero findings
 and zero parse failures.
 
+### Maintenance: review blocking I/O hidden one call away
+
+Input prepared branch: `1f7d868cfb39dd0a2272d73f8ddc5f2a1205be3c`
+(main input `3e8b2c71`, refreshed main `350d4e56`). The current
+Module Build Worker calls synchronous private helpers from asynchronous
+methods and a destructor. The new observations are at these actual call sites:
+
+- `materializer.rs:75`: `prepare_empty_cache` performs synchronous file creation.
+- `materializer.rs:168`: `validate_materialized_cache` walks a directory tree,
+  checks metadata of up to 65,536 entries, then returns to the async worker.
+- `policy.rs:137`: `inspect_metadata_document` performs synchronous filesystem
+  checks while inspecting Cargo metadata.
+- `source.rs:95`: `remove_owned_job_directory` may recursively remove a
+  workspace from Drop; the owning thread and cleanup cost need review.
+
+These are source-level review leads, not a claim that any particular worker
+has stalled in production. In a reduced typed replay on pinned Rust, one
+poll of an async function synchronously traversed 4,096 temporary file
+entries before yielding control (about 70 ms in that single isolated run,
+not a production latency or general multiplier). Default Clippy emitted
+nothing; expanded all/pedantic/nursery Clippy emitted only an unrelated Result
+documentation warning. No new rule: extend `P-BLOCKING-IO-IN-ASYNC` and
+`P-RUST-DROP-BLOCKING` with the same heuristic AST confidence.
+
+Restrict the analysis to a direct, unqualified invocation of one private
+synchronous root-file helper, with matching argument count and an explicit
+standard filesystem call (qualified std::fs or a visible root std::fs import).
+Exclude local items/imports, potential binding shadows, conditional
+statements, unresolved import paths, nested/deferred closures or async
+blocks, and transitive calls. Limit each scope to 4,096 visits and skip
+files without a filesystem spelling. The message identifies the helper
+without embedding unstable source line numbers. No general call graph,
+receiver type or business contract inference.
+
+The exact input scanner produces zero findings on Module Build Worker
+(9 Rust files), and fails the new fixture (no async helper observations).
+The amended scanner yields exactly the four observations above, all
+heuristic AST. Three negative controls:
+Secrets (4 files, corrected mounted-secret blocking boundary),
+artifact-runtime source (1 file, corrected fingerprint blocking boundary)
+and Content Portability (12 files, tokio::fs import) produce none for
+the two rules. All files parsed. Do not repeat these clean checks without
+new evidence. Two new focused regressions and three existing async/Drop
+controls passed, and the strict new-findings scan of three touched Rust
+files returned zero new findings and parse failures. Scoped strict Clippy, fmt and staged
+remediation diff/dependency checks passed. Main advanced to `5fa79b77`
+with catalog additions and a Cargo.lock change; the worker evidence and
+Doctor executable sources remain unchanged. Reconcile and verify those
+inputs when the sequential integration branch is refreshed. Product
+untouched; no automatic fixes, rule IDs or gate thresholds added.
+
 ### Maintenance: distinguish an encoding failure from an empty JSON entry
 
 Input branch: `e48863190ecf3800618e2dac21618a5e5f0c0c7e` (the prepared stream

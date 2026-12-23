@@ -4047,7 +4047,7 @@ async fn load_template(path: &Path) -> Result<String, Error> {
 ```
 
 Detection: `cargo xtask doctor hygiene --crate <crate>`.
-Doctor flags direct calls to `std::fs::` inside functions declared with `async fn`.
+Doctor flags supported direct calls to `std::fs::` inside async bodies. It also reviews one direct unqualified call from a root-file async function/method to a private synchronous root-file helper containing a supported qualified or explicitly root-imported standard filesystem operation. The bounded syntax check excludes potential local shadows, conditional statements, nested items, deferred bodies and transitive calls; it does not resolve an arbitrary call graph or infer runtime latency.
 
 ## P-STALE-ALLOW-LINT — Require a scope and reason for code-completeness exceptions
 
@@ -4909,7 +4909,7 @@ Reference: [Serde field attributes](https://serde.rs/field-attrs.html).
 - **Category:** Resource lifecycle. **Logic dimensions:** lifecycle and failure-path completeness.
 - **Failure:** Drop cannot be async. Blocking I/O, thread::sleep, JoinHandle::join, block_on, or indefinite lock waits in a destructor can stall an executor or shutdown path. Panicking in Drop during an existing unwind can abort the process.
 - **Canonical remediation:** provide explicit close/shutdown methods that return a result and can be awaited. Keep Drop as a short, best-effort, non-blocking fallback that does not panic.
-- **Doctor detection:** a heuristic AST review candidate recognizes qualified standard blocking filesystem, sleep, park, join and lock calls, and qualified executor block_on, in conventional Drop::drop bodies. Nested closures, async blocks and items are excluded. Actual duration and method receiver types are unresolved. Explicit panic sites are tracked separately by P-RUST-DROP-PANIC.
+- **Doctor detection:** a heuristic AST review candidate recognizes qualified standard blocking filesystem, sleep, park, join and lock calls, and qualified executor block_on, in conventional Drop::drop bodies. Nested closures, async blocks and items are excluded. One direct unqualified call to a qualifying private synchronous root-file helper with an explicit standard filesystem call is also reviewed, subject to the same bounded scope/shadowing controls as blocking I/O in async code. Actual duration and method receiver types are unresolved. Explicit panic sites are tracked separately by P-RUST-DROP-PANIC.
 - **Regression:** verify explicit shutdown waits and reports failures, while dropping an unclosed value does not block an executor thread or panic.
 
 Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api-guidelines/dependability.html#c-dtor-block-c-dtor-fail).
@@ -5913,7 +5913,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-RUNTIME-CREATION-IN-LOOP: detects qualified Tokio Runtime::new calls in repeated loop regions.
 - P-RUST-THREAD-SPAWN-IN-LOOP: detects qualified std::thread::spawn calls in repeated loop regions. No thread count or lifecycle proof is implied.
 
-- P-RUST-DROP-BLOCKING: detects qualified blocking calls in conventional Drop implementations; no receiver type, blocking duration or helper-call graph is resolved.
+- P-RUST-DROP-BLOCKING: detects qualified blocking calls in conventional Drop implementations; also reviews a direct unqualified call to a qualifying private synchronous root-file filesystem helper. No receiver type, blocking duration or transitive helper-call graph is resolved.
 - P-RUST-DROP-PANIC: detects explicit standard-spelling panic, assertion, unreachable, todo, unimplemented and qualified panic_any sites in Drop bodies; skips deferred closures, async blocks and nested items. Unwrap/expect are separately reviewed by P-ZERO-PANIC-PROD.
 - P-RUST-BLOCKING-TASK-CANCELLATION: detects direct qualified spawn_blocking handles immediately aborted or passed by value to qualified Tokio timeout/timeout_at. It does not prove task execution began or that cancellation ownership was lost.
 - P-RUST-IO-ERROR-DISCARDED: detects direct ok() conversion on qualified standard filesystem calls. It does not prove an error is required to propagate at that boundary.

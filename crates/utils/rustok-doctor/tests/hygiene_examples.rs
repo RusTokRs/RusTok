@@ -4710,6 +4710,74 @@ fn sync() {
 }
 
 #[test]
+fn local_blocking_helpers_are_reviewed_at_async_and_drop_call_sites() {
+    // Build worker materializer and job directory cleanup.
+    let source = r#"use std::{fs, path::Path};
+fn prepare(path: &Path) { fs::create_dir(path); }
+fn walk(path: &Path) { for entry in fs::read_dir(path) {} }
+fn cleanup(path: &Path) { fs::remove_dir_all(path); }
+fn qualified(path: &Path) { std::fs::read(path); }
+fn deferred(path: &Path) { let later = || fs::read(path); }
+fn unrelated(path: &Path) { tokio::fs::read(path); }
+fn transitive(path: &Path) { walk(path); }
+async fn direct(path: &Path) {
+    prepare(path);
+    walk(path);
+    qualified(path);
+    deferred(path);
+    unrelated(path);
+    transitive(path);
+    tokio::task::spawn_blocking(|| walk(path)).await;
+    let later = || walk(path);
+}
+impl Worker {
+    async fn materialize(&self, path: &Path) { walk(path); }
+    fn sync(&self, path: &Path) { walk(path); }
+}
+impl Drop for Workspace {
+    fn drop(&mut self) { cleanup(&self.path); }
+}
+async fn shadowed(path: &Path) {
+    let walk = |_| ();
+    walk(path);
+}
+async fn local_item(path: &Path) {
+    fn walk(_path: &Path) {}
+    walk(path);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/worker.rs"), source);
+    let scan = |rule| {
+        let mut lines: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                finding.line
+            })
+            .collect();
+        lines.sort_unstable();
+        lines
+    };
+    assert_eq!(scan("P-BLOCKING-IO-IN-ASYNC"), [10, 11, 12, 20]);
+    assert_eq!(scan("P-RUST-DROP-BLOCKING"), [24]);
+}
+
+#[test]
+fn blocking_helper_imports_are_not_guessed_or_followed_through_local_items() {
+    let source = r#"use tokio::fs;
+fn read(path: &Path) { fs::read(path); }
+fn alternate(path: &Path) { use std::fs; fs::read(path); }
+async fn run(path: &Path) { read(path); alternate(path); }
+"#;
+    assert!(
+        !rustok_doctor::scan_source(Path::new("src/worker.rs"), source)
+            .iter()
+            .any(|f| f.pattern_id == "P-BLOCKING-IO-IN-ASYNC")
+    );
+}
+
+#[test]
 fn unrelated_checks_do_not_suppress_network_allocation_candidates() {
     let source = r#"fn unbounded() {
     let len = u32::from_be_bytes(buf) as usize;
