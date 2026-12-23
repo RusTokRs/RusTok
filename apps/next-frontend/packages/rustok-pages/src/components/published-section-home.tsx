@@ -13,6 +13,7 @@ import { fetchEnabledModules } from "@/shared/api/modules";
 import { getRequestCspNonce } from "@/shared/security/nonce";
 import { fetchPublishedSectionHome, type StorefrontSection } from "../api/pages";
 import { PageBuilderContent } from "./page-builder-content";
+import { hasForumWorkspaceSlot } from "./forum-workspace-marker";
 import { readBlogEditorialPlan } from "./blog-editorial-marker-plan";
 import type { BlogEditorialRenderer } from "./blog-editorial-slots";
 import { readShopCatalogPlan } from "./shop-catalog-marker-plan";
@@ -45,6 +46,7 @@ export async function PublishedSectionHome({
   unavailable = null,
   shopCatalog = null,
   blogEditorial = null,
+  forumWorkspace = null,
 }: {
   section: StorefrontSection;
   locale: string;
@@ -54,25 +56,31 @@ export async function PublishedSectionHome({
   /** Live Product content, interpreted only by a published SHOP assignment. */
   shopCatalog?: ShopCatalogBlocks | null;
   blogEditorial?: BlogEditorialRenderer | null;
+  /** Already route-admitted Forum content, never selected by artifact props. */
+  forumWorkspace?: ReactNode;
 }) {
-  if (!tenantSlug) return unavailable;
+  const forum = section === "FORUM" || section === "FORUM_CATEGORY" || section === "FORUM_TOPIC";
+  const workspace = forum ? forumWorkspace : null;
+  if (!tenantSlug) return workspace ?? unavailable;
   try {
     const enabled = await fetchEnabledModules(tenantSlug);
     if (!sectionModules[section].every((slug) => enabled.includes(slug))) return null;
-    if (!enabled.includes("pages")) return fallback;
+    if (!enabled.includes("pages")) return workspace ?? fallback;
     const landing = await fetchPublishedSectionHome(section, locale, tenantSlug);
-    if (!landing?.html.trim()) return fallback;
+    if (!landing?.html.trim()) return workspace ?? fallback;
     const nonce = await getRequestCspNonce();
     const blogPlan = section === "BLOG" && blogEditorial ? readBlogEditorialPlan(landing.html) : null;
     const editorial = blogPlan?.slots.length ? blogEditorial?.(blogPlan) ?? null : null;
+    const placedForum = workspace && hasForumWorkspaceSlot(landing.html) ? workspace : null;
     const content = (
       <PageBuilderContent
-        key={section === "SHOP" || editorial ? landing.artifactHash : undefined}
+        key={section === "SHOP" || editorial || placedForum ? landing.artifactHash : undefined}
         html={landing.html}
         css={landing.css}
         contentLocale={landing.locale}
         nonce={nonce}
         blogEditorial={editorial}
+        forumWorkspace={placedForum ? <div lang={locale}>{placedForum}</div> : null}
         className={editorial ? "mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8" : undefined}
         shopCatalog={section === "SHOP" && shopCatalog
           ? catalogSlots(landing.html, locale, shopCatalog)
@@ -80,8 +88,9 @@ export async function PublishedSectionHome({
       />
     );
     if (editorial) return <main>{content}</main>;
+    if (workspace) return <>{content}{placedForum ? null : workspace}</>;
     return blogEditorial ? <>{content}{fallback}</> : content;
   } catch {
-    return unavailable;
+    return workspace ?? unavailable;
   }
 }

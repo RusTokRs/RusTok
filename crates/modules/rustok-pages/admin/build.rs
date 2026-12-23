@@ -85,6 +85,19 @@ fn main() {
             ]),
         "Pages Editorial Blog blocks must declare featured, categories, latest, search, RSS, tags and archive in order"
     );
+    let forum_workspace = normalized
+        .role("forum_workspace_block")
+        .unwrap_or_else(|| panic!("contribution_manifest must declare role='forum_workspace_block'"));
+    assert!(
+        forum_workspace.surface == "admin"
+            && forum_workspace.provider == normalized.owner_provider
+            && forum_workspace
+                .blocks
+                .iter()
+                .map(String::as_str)
+                .eq(["rustok.pages.forum_workspace"]),
+        "Pages Forum workspace must declare its single route-bound block"
+    );
     if landing.surface != "admin" || metadata.surface != "admin" {
         panic!(
             "Pages landing_blocks and metadata contribution roles must remain on the admin surface"
@@ -194,6 +207,16 @@ fn main() {
         &mut generated,
         "PAGES_BLOG_EDITORIAL_BLOCK_IDS",
         &blog_editorial.blocks,
+    );
+    push_str_const(
+        &mut generated,
+        "PAGES_FORUM_WORKSPACE_CONTRIBUTION_ID",
+        &forum_workspace.id,
+    );
+    push_str_slice_const(
+        &mut generated,
+        "PAGES_FORUM_WORKSPACE_BLOCK_IDS",
+        &forum_workspace.blocks,
     );
     push_str_slice_const(&mut generated, "PAGES_LANDING_BLOCK_IDS", &landing.blocks);
     generated.push_str(&format!(

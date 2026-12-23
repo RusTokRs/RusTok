@@ -15,6 +15,7 @@ pub fn PublishedLandingBody(
     #[prop(optional)] class: Option<String>,
     #[prop(optional_no_strip)] shop_catalog: Option<ShopCatalogSources>,
     #[prop(optional_no_strip)] blog_editorial: Option<AnyView>,
+    #[prop(optional_no_strip)] forum_workspace: Option<AnyView>,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| PUBLISHED_LANDING_CLASS.to_string());
     view! {
@@ -25,6 +26,7 @@ pub fn PublishedLandingBody(
             class=class
             shop_catalog
             blog_editorial
+            forum_workspace
         />
     }
 }
@@ -74,6 +76,12 @@ pub fn PublishedStorefrontSectionHome(
 ) -> impl IntoView {
     let can_mount_shop_catalog = section == rustok_pages::StorefrontSection::Shop
         && use_context::<rustok_ui_core::UiCspNonce>().is_some();
+    let is_forum = matches!(
+        section,
+        rustok_pages::StorefrontSection::Forum
+            | rustok_pages::StorefrontSection::ForumCategory
+            | rustok_pages::StorefrontSection::ForumTopic
+    );
     view! {
         <Suspense fallback=|| ()>
             {move || {
@@ -100,19 +108,31 @@ pub fn PublishedStorefrontSectionHome(
                                 });
                             // Preserve generic Blog decorations followed by the archive;
                             // an editorial artifact with live slots owns its overview.
-                            let archive = if blog_slot.is_some() && blog_editorial.is_none() {
+                            let forum_workspace = if is_forum
+                                && rustok_page_builder_storefront::has_forum_workspace_slot(&landing.html)
+                            {
+                                fallback.as_ref().map(|render| {
+                                    let body = render();
+                                    view! { <div lang=locale.clone()>{body}</div> }.into_any()
+                                })
+                            } else {
+                                None
+                            };
+                            let archive = if (blog_slot.is_some() && blog_editorial.is_none())
+                                || (is_forum && forum_workspace.is_none())
+                            {
                                 fallback.as_ref().map(|render| render())
                             } else {
                                 None
                             };
                             view! {
-                                <PublishedLandingBody landing shop_catalog blog_editorial />
+                                <PublishedLandingBody landing shop_catalog blog_editorial forum_workspace />
                                 {archive}
                             }.into_any()
                         }
                         Ok(None) => fallback.as_ref().map_or_else(|| ().into_any(), |render| render()),
                         Err(()) if fallback.is_some() => {
-                            let archive = if section == rustok_pages::StorefrontSection::Blog {
+                            let archive = if is_forum || section == rustok_pages::StorefrontSection::Blog {
                                 fallback.as_ref().map(|render| render())
                             } else {
                                 None

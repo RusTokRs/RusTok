@@ -73,19 +73,22 @@ pub fn pages_admin_contribution_policy() -> ContributionAssemblyPolicy {
 pub struct PagesSectionBlockAdmission {
     pub shop_catalog: bool,
     pub blog_editorial: bool,
+    pub forum_workspace: bool,
 }
 
 impl PagesSectionBlockAdmission {
     pub fn from_enabled_modules<'a>(modules: impl IntoIterator<Item = &'a str>) -> Self {
-        let (mut commerce, mut product, mut blog) = (false, false, false);
+        let (mut commerce, mut product, mut blog, mut forum) = (false, false, false, false);
         for slug in modules {
             commerce |= slug == "commerce";
             product |= slug == "product";
             blog |= slug == "blog";
+            forum |= slug == "forum";
         }
         Self {
             shop_catalog: commerce && product,
             blog_editorial: blog,
+            forum_workspace: forum,
         }
     }
 }
@@ -107,6 +110,7 @@ pub(crate) fn build_pages_admin_contribution_registry_with_sections(
     manifest.admin.retain(|row| match row.id.as_str() {
         PAGES_SHOP_CATALOG_CONTRIBUTION_ID => admission.shop_catalog,
         PAGES_BLOG_EDITORIAL_CONTRIBUTION_ID => admission.blog_editorial,
+        PAGES_FORUM_WORKSPACE_CONTRIBUTION_ID => admission.forum_workspace,
         _ => true,
     });
     build_admin_contribution_registry_from_manifests([manifest], policy)
@@ -214,6 +218,37 @@ pub(crate) fn install_pages_blog_editorial_blocks(
                     .register(block)
                     .map_err(|error| error.to_string())?;
             }
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn install_pages_forum_workspace_block(
+    controller: &mut AdminCanvasController,
+    locale: Option<&str>,
+) -> Result<(), AdminCanvasError> {
+    controller.install_contribution_registries(|registries| {
+        let component = rustok_page_builder::forum_workspace_slot::forum_workspace_component();
+        let id = PAGES_FORUM_WORKSPACE_BLOCK_IDS[0];
+        let block = fly::BlockDefinition {
+            id: id.to_owned(),
+            label: crate::i18n::t(
+                locale,
+                "pages-builder-forum-workspace",
+                "Live Forum workspace",
+            ),
+            category: "forum".to_owned(),
+            component,
+        };
+        if let Some(existing) = registries.blocks.get(id) {
+            if existing.component != block.component {
+                return Err("Pages Forum workspace conflicts with the active registry".to_owned());
+            }
+        } else {
+            registries
+                .blocks
+                .register(block)
+                .map_err(|error| error.to_string())?;
         }
         Ok(())
     })

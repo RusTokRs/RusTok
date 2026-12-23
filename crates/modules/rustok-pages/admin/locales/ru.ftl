@@ -437,6 +437,8 @@ pages-builder-blog-editorial-search = Поиск по блогу
 pages-builder-blog-editorial-rss = Подписка по RSS
 pages-builder-blog-editorial-tags = Теги блога
 pages-builder-blog-editorial-archive = Все статьи
+pages-builder-forum-workspace = Живой интерфейс форума
+pages-builder-forum-workspace-install-error = Не удалось загрузить блок форума. Перезагрузите редактор.
 pages-builder-blog-editorial-install-error = Не удалось загрузить редакционные блоки блога. Перезагрузите редактор.
 pages-builder-blog-editorial-group = Редакционный блог
 

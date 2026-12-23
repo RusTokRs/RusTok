@@ -19,6 +19,7 @@ import {
   readStorefrontHomePage,
   readStorefrontPage,
 } from "./api/page-query.ts";
+import { hasForumWorkspaceSlot } from "./components/forum-workspace-marker.ts";
 import { readBlogEditorialPlan } from "./components/blog-editorial-marker-plan.ts";
 import { scopeLandingCss } from "./components/css-scope.ts";
 import { buyerHandoffHref, safeNavigationHref } from "./components/landing-bridge.ts";
@@ -690,4 +691,16 @@ test("the first empty editorial tags slot owns its display limit", () => {
     <div data-rustok-blog-editorial="tags-v1" data-rustok-blog-tag-limit="4"></div>
   `), { slots: ["tags-v1"], tagLimit: 8, latestLimit: null, latestList: false, latestCategoryId: null, storyBylines: {}, rootCategoriesOnly: false,
     featuredPinnedOnly: false, featuredWide: false, featuredSlug: null });
+});
+
+test("route-bound Forum slot excludes occupied, nested and inert marker lookalikes", () => {
+  const invalid = `
+    <!-- <div data-rustok-forum-workspace="v1"></div> -->
+    <template><div data-rustok-forum-workspace="v1"></div></template>
+    <section data-fly-page-body><div data-rustok-forum-workspace="v1"></div></section>
+    <div data-rustok-forum-workspace="v1">content</div>
+    <div data-rustok-forum-workspace="v2"></div>
+  `;
+  assert.equal(hasForumWorkspaceSlot(invalid), false);
+  assert.equal(hasForumWorkspaceSlot(invalid + '<div data-rustok-forum-workspace="v1"> </div>'), true);
 });

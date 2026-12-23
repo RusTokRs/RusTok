@@ -91,10 +91,12 @@ built-in view. Non-web targets can inspect inheritance but this workspace does n
 promise a Page Builder renderer for them or expose web URL settings.
 
 Forum has separate assignments for its homepage, category/subcategory layout and
-topic layout. Each uses the same channel, target and language rules. The category
-and topic layouts currently render published Page Builder content alongside the
-live Forum surface; route-bound interactive block placement remains a separate
-step. Shop, Blog, Forum and category decoration appear only if the required modules are
+topic layout. Each uses the same channel, target and language rules. Insert the **Live Forum workspace** block into any of the three assigned pages.
+Its position in the published document determines where the current route’s
+Forum workspace appears; the block stores no category/topic identity or viewer
+data. Existing assignments without the block keep the live view after their
+published content. Duplicate markers never duplicate the workspace. Independent
+category, feed, topic, replies and outline blocks remain a separate refinement. Shop, Blog, Forum and category decoration appear only if the required modules are
 enabled in the selected channel. These assignments do not change Product,
 navigation, checkout or existing URLs. Channel owns the stored configuration and
 the revision used for updates; Pages owns the published artifact and rechecks its
