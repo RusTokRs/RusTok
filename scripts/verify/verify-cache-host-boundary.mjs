@@ -121,3 +121,34 @@ assert(seoRedirects.includes("self.is_current(key, &entry, ttl)"));
 assert(seoRedirects.includes("redirect_cache_stale_coalesced_fill_cannot_survive_invalidation"));
 assert(seoRedirects.includes("redirect_cache_continuous_invalidation_falls_back_to_fresh_uncached_read"));
 console.log("SEO uses Cache storage and bounded version admission instead of direct Moka");
+
+const securityRoot = "crates/modules/rustok-security";
+const securityManifest = read(securityRoot + "/Cargo.toml");
+assert(!/^moka\s*=/m.test(securityManifest), "Security must not use evictable Moka admission");
+const securityRuntime = read(securityRoot + "/src/services/mod.rs");
+assert(securityRuntime.includes("CacheRateLimiter::default()"));
+assert(securityRuntime.includes("CacheBruteForceTracker::default()"));
+const rateAdapter = read(securityRoot + "/src/adapters/rate_limiter.rs");
+const lockoutAdapter = read(securityRoot + "/src/adapters/brute_force.rs");
+assert(rateAdapter.includes("BoundedLocalAdmissionState<RateLimitEntry>"));
+assert(rateAdapter.includes("Ok(denied(limit, 0, retry_after_secs))"));
+assert(lockoutAdapter.includes("BoundedLocalAdmissionState<AttemptRecord>"));
+assert(lockoutAdapter.includes("Duration::from_secs(lockout_duration_secs)"));
+assert(lockoutAdapter.includes("CacheBruteForceTracker::key"));
+const localAdmission = read("crates/modules/rustok-cache/src/local_admission_state.rs");
+assert(localAdmission.includes("self.entries.len() >= self.max_entries"));
+assert(localAdmission.includes("self.deadlines.remove(&(entry.expires_at, key))"));
+assert(localAdmission.includes("state.operate(key, Instant::now(), operation)"));
+assert(localAdmission.includes("saturation_never_evicts_live_state_and_only_expiry_reclaims_capacity"));
+for (const entry of readdirSync("crates/modules", { withFileTypes: true })) {
+  if (!entry.isDirectory() || entry.name === "rustok-cache") continue;
+  const moduleSrc = path.join("crates/modules", entry.name, "src");
+  try {
+    for (const file of files(moduleSrc)) {
+      assert(!/\b(redis|moka|deadpool_redis|fred)\s*::/.test(read(file)), file + ": raw cache SDK outside Cache owner");
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+console.log("Security quotas and locks use bounded Cache admission storage, no raw module cache SDK");

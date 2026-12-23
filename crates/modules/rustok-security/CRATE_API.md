@@ -11,7 +11,7 @@ services, or explicit ports. Direct cross-crate SeaORM table access is forbidden
 
 Deliberate public modules and exports:
 
-- `adapters` — `HoneypotVerifier`, `MokaBruteForceTracker`, `MokaRateLimiter`, `NoopCaptchaVerifier`, `RecaptchaVerifier`, `TurnstileVerifier`;
+- `adapters` — `HoneypotVerifier`, CacheBruteForceTracker, CacheRateLimiter (legacy aliases MokaBruteForceTracker, MokaRateLimiter), `NoopCaptchaVerifier`, `RecaptchaVerifier`, `TurnstileVerifier`;
 - `domain` — `SecurityStatus`, `IpRule`, `IpRuleType`, `SecurityAuditLog`, `SecurityPolicy`, `LockoutDecision`, `RateLimitDecision`, `CaptchaProviderKind`;
 - `dto` — `CreateIpRuleInput`, `LogSecurityEventInput`, `UpdateSecurityPolicyInput`, `SecuritySummary`;
 - `error` — `SecurityError`, `SecurityResult`;
@@ -40,6 +40,10 @@ Deliberate public modules and exports:
 ## Platform Capability Bindings
 
 - **Events**: The crate declares event descriptors. Publication through the transactional Events writer is pending.
+- **Cache**: Owns bounded local admission storage; Security retains quota and lockout policy.
+  Saturation never evicts live state. Login callers must reject AdmissionUnavailable; a
+  successful check reserves an identity slot before authentication. The default implementation
+  is explicitly process-local.
 - **rustok-tenant**: Multi-tenant data isolation (`TenantId`)
 
 ## Domain Collaborations

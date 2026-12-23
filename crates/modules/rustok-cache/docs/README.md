@@ -118,6 +118,16 @@ admission is not a health guarantee. Use `read_authoritative_backend_generation(
 for domain-owned generation recovery: it reads the process-local backend state
 or verifies shared authority, never a shared fallback snapshot.
 
+## Admission state
+
+BoundedLocalAdmissionState is an atomic, process-local owner contract for
+custom security counters and lockout policies. Live state cannot be evicted
+under capacity pressure. Each identity has exactly one monotonic expiry index;
+expiry and reset are the only reclamation paths. On exhaustion the caller must
+deny admission, not use an evictable value cache or create fresh local state.
+A distributed policy requires an explicit distributed authority; this type
+does not provide cross-replica enforcement.
+
 ## Observability
 
 `CacheBackend::stats()` reports hits, misses, invalidations and current entries for

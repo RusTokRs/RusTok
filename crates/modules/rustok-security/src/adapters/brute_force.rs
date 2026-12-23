@@ -12,51 +12,65 @@ use crate::domain::LockoutDecision;
 use crate::error::SecurityResult;
 use crate::ports::BruteForceTrackerPort;
 use async_trait::async_trait;
-use chrono::Utc;
-use moka::future::Cache;
-use moka::ops::compute::{CompResult, Op};
+use rustok_cache::{
+    BoundedLocalAdmissionState, LocalAdmissionMutation, fixed_window_reset_seconds,
+};
 use std::net::IpAddr;
-use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 struct AttemptRecord {
     failed_count: u32,
-    locked_until_secs: Option<u64>,
+    max_attempts: u32,
+    locked: bool,
 }
 
-/// In-memory brute force tracker backed by Moka concurrent cache.
+/// Process-local brute-force tracker backed by Cache admission state.
+/// Active lockout expiry is independent of the idle timeout and capacity.
 #[derive(Clone)]
-pub struct MokaBruteForceTracker {
-    cache: Arc<Cache<String, AttemptRecord>>,
+pub struct CacheBruteForceTracker {
+    state: BoundedLocalAdmissionState<AttemptRecord>,
+    idle_ttl: Duration,
 }
 
-impl MokaBruteForceTracker {
+/// Compatibility name; the implementation no longer uses Moka.
+pub type MokaBruteForceTracker = CacheBruteForceTracker;
+
+impl CacheBruteForceTracker {
     pub fn new(max_capacity: u64, ttl: Duration) -> Self {
-        let cache = Cache::builder()
-            .max_capacity(max_capacity)
-            .time_to_live(ttl)
-            .build();
         Self {
-            cache: Arc::new(cache),
+            state: BoundedLocalAdmissionState::new(
+                usize::try_from(max_capacity).unwrap_or(usize::MAX),
+            ),
+            idle_ttl: ttl.max(Duration::from_secs(1)),
         }
     }
 
     fn key(tenant_id: Uuid, identity: &str, ip: &IpAddr) -> String {
-        format!("{}:{}:{}", tenant_id, identity.trim().to_lowercase(), ip)
+        let identity = identity.trim().to_lowercase();
+        // A length prefix disambiguates colons in identities and IPv6 addresses.
+        format!("{}:{}:{}:{}", tenant_id, identity.len(), identity, ip)
     }
 }
 
-impl Default for MokaBruteForceTracker {
+impl Default for CacheBruteForceTracker {
     fn default() -> Self {
-        // Track up to 100,000 attempts, evict entries idle for 1 hour
         Self::new(100_000, Duration::from_secs(3600))
     }
 }
 
+fn decision(record: AttemptRecord, remaining_lockout_secs: Option<u64>) -> LockoutDecision {
+    LockoutDecision {
+        is_locked: record.locked,
+        failed_attempts: record.failed_count,
+        max_attempts: record.max_attempts,
+        remaining_lockout_secs,
+    }
+}
+
 #[async_trait]
-impl BruteForceTrackerPort for MokaBruteForceTracker {
+impl BruteForceTrackerPort for CacheBruteForceTracker {
     async fn check_lockout(
         &self,
         tenant_id: Uuid,
@@ -64,40 +78,29 @@ impl BruteForceTrackerPort for MokaBruteForceTracker {
         ip: &IpAddr,
     ) -> SecurityResult<LockoutDecision> {
         let key = Self::key(tenant_id, identity, ip);
-        let now_secs = Utc::now().timestamp().max(0) as u64;
-
-        if let Some(record) = self.cache.get(&key).await {
-            if let Some(until) = record.locked_until_secs {
-                if until > now_secs {
-                    let remaining = until - now_secs;
-                    return Ok(LockoutDecision {
-                        is_locked: true,
-                        failed_attempts: record.failed_count,
-                        max_attempts: record.failed_count,
-                        remaining_lockout_secs: Some(remaining),
-                    });
+        Ok(self
+            .state
+            .operate(&key, |entry, now| {
+                match entry {
+                    Some((record, deadline)) => {
+                        let remaining = record.locked.then(|| {
+                            fixed_window_reset_seconds(deadline.saturating_duration_since(now))
+                        });
+                        LocalAdmissionMutation::Keep(decision(*record, remaining))
+                    }
+                    None => {
+                        // Reserve state before authenticating. A full registry
+                        // must deny an untracked identity before its first attempt.
+                        let record = AttemptRecord::default();
+                        LocalAdmissionMutation::Set {
+                            value: record,
+                            retain_for: self.idle_ttl,
+                            result: decision(record, None),
+                        }
+                    }
                 }
-                return Ok(LockoutDecision {
-                    is_locked: false,
-                    failed_attempts: 0,
-                    max_attempts: 0,
-                    remaining_lockout_secs: None,
-                });
-            }
-            Ok(LockoutDecision {
-                is_locked: false,
-                failed_attempts: record.failed_count,
-                max_attempts: 0,
-                remaining_lockout_secs: None,
             })
-        } else {
-            Ok(LockoutDecision {
-                is_locked: false,
-                failed_attempts: 0,
-                max_attempts: 0,
-                remaining_lockout_secs: None,
-            })
-        }
+            .await?)
     }
 
     async fn record_failure(
@@ -109,69 +112,40 @@ impl BruteForceTrackerPort for MokaBruteForceTracker {
         lockout_duration_secs: u64,
     ) -> SecurityResult<LockoutDecision> {
         let key = Self::key(tenant_id, identity, ip);
-        let now_secs = Utc::now().timestamp().max(0) as u64;
-        let result = self
-            .cache
-            .entry_by_ref(&key)
-            .and_compute_with(|maybe_entry| async move {
-                let mut record =
-                    maybe_entry
-                        .map(|entry| entry.into_value())
-                        .unwrap_or(AttemptRecord {
-                            failed_count: 0,
-                            locked_until_secs: None,
-                        });
-
-                if let Some(until) = record.locked_until_secs {
-                    if until > now_secs {
-                        return Op::Nop;
-                    }
-                    // Reset stale attempts once the previous lockout window has expired.
-                    record = AttemptRecord {
-                        failed_count: 0,
-                        locked_until_secs: None,
-                    };
+        Ok(self
+            .state
+            .operate(&key, |entry, now| {
+                if let Some((record, deadline)) = entry
+                    && record.locked
+                {
+                    // A denied or late failed attempt must not shorten or extend
+                    // the original lockout. The Cache owner expires it atomically.
+                    let remaining =
+                        fixed_window_reset_seconds(deadline.saturating_duration_since(now));
+                    return LocalAdmissionMutation::Keep(decision(*record, Some(remaining)));
                 }
-
-                record.failed_count = record.failed_count.saturating_add(1);
-                if record.failed_count >= max_attempts {
-                    record.locked_until_secs = Some(now_secs.saturating_add(lockout_duration_secs));
+                let count = entry
+                    .map_or(0, |(record, _)| record.failed_count)
+                    .saturating_add(1);
+                let locked = count >= max_attempts;
+                let record = AttemptRecord {
+                    failed_count: count,
+                    max_attempts,
+                    locked,
+                };
+                LocalAdmissionMutation::Set {
+                    value: record,
+                    // An active lockout lives for the requested lock duration,
+                    // even when it exceeds the ordinary failure-record TTL.
+                    retain_for: if locked {
+                        Duration::from_secs(lockout_duration_secs)
+                    } else {
+                        self.idle_ttl
+                    },
+                    result: decision(record, locked.then_some(lockout_duration_secs)),
                 }
-                Op::Put(record)
             })
-            .await;
-
-        match result {
-            CompResult::Unchanged(entry) => {
-                let record = entry.into_value();
-                let remaining = record
-                    .locked_until_secs
-                    .map(|until| until.saturating_sub(now_secs))
-                    .filter(|secs| *secs > 0);
-                Ok(LockoutDecision {
-                    is_locked: remaining.is_some(),
-                    failed_attempts: record.failed_count,
-                    max_attempts,
-                    remaining_lockout_secs: remaining,
-                })
-            }
-            CompResult::Inserted(entry) | CompResult::ReplacedWith(entry) => {
-                let record = entry.into_value();
-                let is_locked = record.locked_until_secs.is_some();
-                Ok(LockoutDecision {
-                    is_locked,
-                    failed_attempts: record.failed_count,
-                    max_attempts,
-                    remaining_lockout_secs: is_locked.then_some(lockout_duration_secs),
-                })
-            }
-            CompResult::StillNone(_) | CompResult::Removed(_) => Ok(LockoutDecision {
-                is_locked: false,
-                failed_attempts: 0,
-                max_attempts,
-                remaining_lockout_secs: None,
-            }),
-        }
+            .await?)
     }
 
     async fn record_success(
@@ -181,7 +155,9 @@ impl BruteForceTrackerPort for MokaBruteForceTracker {
         ip: &IpAddr,
     ) -> SecurityResult<()> {
         let key = Self::key(tenant_id, identity, ip);
-        self.cache.invalidate(&key).await;
+        self.state
+            .operate(&key, |_, _| LocalAdmissionMutation::Remove(()))
+            .await?;
         Ok(())
     }
 }
@@ -192,7 +168,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_brute_force_lockout_flow() {
-        let tracker = MokaBruteForceTracker::default();
+        let tracker = CacheBruteForceTracker::default();
         let tenant_id = Uuid::new_v4();
         let ip: IpAddr = "192.168.1.50".parse().unwrap();
         let user = "admin@example.com";
@@ -240,7 +216,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_brute_force_resets_after_expired_lockout() {
-        let tracker = MokaBruteForceTracker::default();
+        let tracker = CacheBruteForceTracker::default();
         let tenant_id = Uuid::new_v4();
         let ip: IpAddr = "192.168.1.51".parse().unwrap();
         let user = "expired@example.com";
@@ -262,5 +238,95 @@ mod tests {
             .unwrap();
         assert!(!fresh.is_locked);
         assert_eq!(fresh.failed_attempts, 1);
+    }
+
+    #[tokio::test]
+    async fn cache_brute_force_saturation_denies_untracked_login_and_preserves_lockout() {
+        let tracker: MokaBruteForceTracker = CacheBruteForceTracker::new(1, Duration::ZERO);
+        let tenant = Uuid::new_v4();
+        let ip = "192.0.2.10".parse::<IpAddr>().unwrap();
+        assert!(
+            !tracker
+                .check_lockout(tenant, "first", &ip)
+                .await
+                .unwrap()
+                .is_locked
+        );
+        let capacity = tracker
+            .check_lockout(tenant, "other", &ip)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            capacity,
+            crate::SecurityError::AdmissionUnavailable {
+                retry_after_secs: Some(_)
+            }
+        ));
+        assert!(
+            tracker
+                .record_failure(tenant, "first", &ip, 1, 600)
+                .await
+                .unwrap()
+                .is_locked
+        );
+        let active = tracker.check_lockout(tenant, "first", &ip).await.unwrap();
+        assert!(active.is_locked);
+        assert_eq!(active.failed_attempts, 1);
+        assert!(active.remaining_lockout_secs.unwrap() > 1);
+        // Verify the actual retained deadline, not only the reported lock duration.
+        let key = CacheBruteForceTracker::key(tenant, "first", &ip);
+        let retention = tracker
+            .state
+            .operate(&key, |entry, now| {
+                LocalAdmissionMutation::Keep(entry.unwrap().1.saturating_duration_since(now))
+            })
+            .await
+            .unwrap();
+        assert!(retention > tracker.idle_ttl);
+        assert!(matches!(
+            tracker.record_failure(tenant, "other", &ip, 1, 600).await,
+            Err(crate::SecurityError::AdmissionUnavailable { .. })
+        ));
+        tracker.record_success(tenant, "first", &ip).await.unwrap();
+        assert!(
+            !tracker
+                .check_lockout(tenant, "other", &ip)
+                .await
+                .unwrap()
+                .is_locked
+        );
+    }
+
+    #[tokio::test]
+    async fn cache_brute_force_late_failure_does_not_shorten_an_active_lockout() {
+        let tracker = CacheBruteForceTracker::default();
+        let tenant = Uuid::new_v4();
+        let ip = "192.0.2.11".parse::<IpAddr>().unwrap();
+        tracker
+            .record_failure(tenant, "user", &ip, 1, 600)
+            .await
+            .unwrap();
+        let locked = tracker
+            .record_failure(tenant, "user", &ip, 1, 0)
+            .await
+            .unwrap();
+        assert!(locked.is_locked);
+        assert_eq!(locked.failed_attempts, 1);
+        assert!(locked.remaining_lockout_secs.unwrap() > 1);
+    }
+
+    #[test]
+    fn cache_brute_force_identity_and_ipv6_delimiters_do_not_collide() {
+        let tenant = Uuid::new_v4();
+        let ip_a: IpAddr = "db8::1".parse().unwrap();
+        let ip_b: IpAddr = "2001:db8::1".parse().unwrap();
+        assert_ne!(
+            CacheBruteForceTracker::key(tenant, "user:2001", &ip_a),
+            CacheBruteForceTracker::key(tenant, "user", &ip_b),
+        );
+        assert_eq!(
+            CacheBruteForceTracker::key(tenant, " USER ", &ip_a),
+            CacheBruteForceTracker::key(tenant, "user", &ip_a),
+        );
     }
 }

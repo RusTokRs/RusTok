@@ -20,7 +20,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use crate::adapters::{HoneypotVerifier, MokaBruteForceTracker, MokaRateLimiter};
+use crate::adapters::{CacheBruteForceTracker, CacheRateLimiter, HoneypotVerifier};
 use crate::domain::{
     CaptchaProviderKind, IpNet, IpRule, IpRuleType, LockoutDecision, RateLimitDecision,
     SecurityAuditLog, SecurityEventType, SecurityPolicy, SecuritySeverity,
@@ -48,8 +48,8 @@ impl SecurityService {
     pub fn new(db: Option<DatabaseConnection>) -> Self {
         Self {
             db,
-            rate_limiter: Arc::new(MokaRateLimiter::default()),
-            brute_force_tracker: Arc::new(MokaBruteForceTracker::default()),
+            rate_limiter: Arc::new(CacheRateLimiter::default()),
+            brute_force_tracker: Arc::new(CacheBruteForceTracker::default()),
             captcha_verifier: Arc::new(HoneypotVerifier::default()),
             in_memory_rules: Arc::new(RwLock::new(Vec::new())),
             in_memory_logs: Arc::new(RwLock::new(Vec::new())),

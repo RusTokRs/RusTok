@@ -33,6 +33,7 @@ mod key;
 mod key_generation;
 mod lease;
 mod local;
+mod local_admission_state;
 pub mod module;
 mod negative;
 mod observability;
@@ -133,6 +134,9 @@ pub use key::{
 };
 pub use lease::{CacheLeaseError, CacheLeaseOptions, CacheLeaseOutcome, DistributedCacheLease};
 pub use local::LocalCache;
+pub use local_admission_state::{
+    BoundedLocalAdmissionState, LocalAdmissionMutation, LocalAdmissionStateError,
+};
 pub use negative::{
     DEFAULT_MAX_NEGATIVE_CACHE_BYTES, NegativeCacheEntry, NegativeCacheHit, NegativeCachePolicy,
     NegativeCachePolicyError,
