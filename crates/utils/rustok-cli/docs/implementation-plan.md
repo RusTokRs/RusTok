@@ -14,6 +14,28 @@ The generated registry now contains real owner-local providers, including the
 complete standalone `rustok-modules-cli` authoring command set: `module init`,
 `validate`, `test`, `build`, `package`, `publish`, and `inspect`.
 
+## Operator diagnostics
+
+First operator task for the [platform roadmap](../../../../docs/roadmaps/platform-delivery.md).
+`rustok-cli list --json` inventories commands. `module inspect` and
+`module test` serve artifact authors. Native workspace checks stay in
+[`xtask`](../../../../xtask/docs/implementation-plan.md#isolated-module-checks)
+and repository analysis stays in Doctor.
+
+- [ ] Explain a Digital Keys posting refusal through the
+  [Modules policy projection](../../../modules/rustok-modules/docs/implementation-plan.md#operation-diagnostics)
+  and authorized owner observations. Require an explicit target and
+  appropriate authority. Distinguish a missing binding, tenant withdrawal,
+  refused actor and unreachable instance. A local CLI build cannot attest
+  to another process's registered routes or health.
+- [ ] Register through the selected provider. Test identical redacted
+  reasons and safe next actions in human and structured JSON output,
+  deterministic exit codes and unattended execution. Provide a dry run
+  for supported mutations. Explanation itself remains read-only.
+- [ ] Extend discovery to mounted routes, providers, event listeners,
+  failed deliveries, schedules, workers, migrations and cache health as
+  their owners expose observations. Share authorized reads with Admin.
+
 ## First developer scenario
 
 - [ ] Publish one repeatable path from a fresh checkout to a seeded content

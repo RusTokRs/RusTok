@@ -44,9 +44,33 @@ removed with all repository-owned callers. The shared executor creates one
 complete distribution deployment request and accepts one receipt containing
 exact per-role observations. The server HTTP adapter now resolves a
 host-selected release through the current admitted `rustok-modules` ledger.
-Both monolith and distributed apply now report distribution deployment
-unavailable until the desired/observed rollout controller is composed. The
-standalone CLI fails closed at the same boundary.
+Unbound CLI and HTTP apply refuse deployment before target mutation.
+The [prepared CLI provider](../../rustok-installer-cli/src/lib.rs) has
+completed signed monolith first installs for Core and Digital Case on
+pre-provisioned Linux with PostgreSQL and loopback ingress.
+
+## Pilot acceptance order
+
+Start after [contract migration and build verification](../../../../docs/roadmaps/platform-delivery.md#start-here).
+Use the approved selection and artifacts without resolving new dependencies
+at the target. Exercise tenant withdrawal, restore and replay before sale.
+
+1. Repeat the [two installs](../../../../docs/modules/module-presets-plan.md#first-end-to-end-scenario)
+   for one release candidate from packaged artifacts and documented host
+   prerequisites. Verify preflight, apply, status, restart, artifact identity,
+   migrations, administrator login and bounded refusal of a changed bundle.
+   Hand the installed instance to the [operator scenario](../../../modules/rustok-digital-key/docs/implementation-plan.md#installed-operator-scenario).
+2. Exercise HTTP admission with the same trusted inputs and compare redacted
+   receipts. Test interruption before and after durable writes. Respect
+   [job quarantine](../../../../DECISIONS/2026-11-24-installer-http-job-crash-quarantine.md)
+   and reconcile the target before retry. Prove no duplicated seed, admin
+   or deployment effects. Preserve the unbound refusal tests.
+3. Carry the [Content recovery work](#first-production-distribution-scenario)
+   through authorized cutover and repeat on the pilot with retained user
+   data. Test an incompatible predecessor refusal separately from a
+   compatible rollback and a restore into an isolated database.
+
+## Instance placement
 
 The current plan consumes the one canonical instance placement owned by
 `rustok-runtime`. It accepts one trusted
@@ -300,9 +324,8 @@ performed afterwards.
    shared database; node and role retries must not repeat them. Multi-role
    topology validation rejects a role claiming another role's surface. Static
    build inputs retain exact role runtime modes, generated registries, selected
-   Leptos artifacts, and browser asset manifests. Standalone CLI remains
-   explicitly unavailable until it receives the same deployment control
-   adapter.
+   Leptos artifacts, and browser asset manifests. Multi-role CLI execution
+   still needs a verified deployment adapter for that topology.
    **Done when:** an interrupted deployment resumes one fenced operation, all
    selected roles report the same admitted bundle and composition, and searches
    find no executable per-role active-release path.

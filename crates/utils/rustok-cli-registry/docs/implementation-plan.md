@@ -18,9 +18,10 @@ dependencies.
 
 ## Open results
 
-1. **Complete the selected module authoring provider.** Keep init/validate
-   registered while test/build/package/inspect/publish are added through the
-   same owner adapter without introducing runner/server policy.
+1. **Verify selected providers.** Keep the complete module authoring set
+   registered. For [operator diagnostics](../../rustok-cli/docs/implementation-plan.md#operator-diagnostics),
+   verify discovery with and without the selected owner and reject duplicate
+   registrations. Keep policy in the owner adapter.
    **Verification:** `node scripts/generate/generate-cli-registry.mjs --check`
    and `node scripts/verify/verify-module-authoring-cli.mjs`.
 2. **Collect runtime evidence for the selected media reconciliation command.** Done

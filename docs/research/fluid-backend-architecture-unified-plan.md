@@ -26,11 +26,20 @@ Use the [Distribution queue](../modules/module-presets-plan.md#89-distribution-o
 for migration order and the [optional UI checks](../modules/module-presets-plan.md#810-optional-integrations-in-owner-editors)
 for affected surfaces. Neither depends on a new remote service or package catalog.
 
-**Scope of this phase: stabilize public contracts for existing behavior.**
-Treat the delivered functionality as the MVP baseline. Work only on the
-operations already named by the plan and repair contract defects found by
-the checks; do not make new business features a prerequisite for migration.
-Owner and consumer evidence comes before any scaffolding changes.
+**Current phase.** Cover all [native owners](#public-contract-migration-by-module)
+and their actual consumers. Verify existing operations, including ones
+discovered while tracing a module. Keep isolated contract tests, host
+bindings and affected generator checks in this phase. After the
+[contract criteria](../roadmaps/platform-delivery.md#1-public-contracts-for-every-module)
+are met across the inventory, move to product builds and then installation
+and recovery. New features and remote deployment can wait.
+
+Apply the [API test plan](../roadmaps/platform-delivery.md#api-tests-during-contract-migration)
+as each consumer moves. Record owner contract, mounted API and installed
+host results separately in the same operation record. Test each published
+transport against the same business outcome and its own response format.
+For an internal port or event, exercise the real caller or handler directly.
+Do not add an endpoint solely for testing.
 
 ### First command through the selected provider
 
@@ -65,25 +74,29 @@ checks, replay, and a forced journal-write failure rolling back its receipt,
 sequence, header and postings without changing stock. The Digital Keys
 server feature resolves the Accounting ports package, not the owner runtime.
 
-**Digital Case is the functional MVP for this plan.** Use the existing
-[embedded pilot](../modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table)
-as contract evidence, not as a feature-expansion milestone. Keep existing
-behavior; defer new business scenarios and provider integrations. Any
-remaining checks are for the existing boundary and do not block resuming the
-public-contract queue. The checkmark is not full deployment acceptance.
+Use these command tests as a reference for other bindings. Keep the
+[installed posting scenario](../modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table)
+for the lifecycle stage.
 
 ### Next open binding
 
-[Product and Groups → Taxonomy](../modules/module-presets-plan.md#migration-queue)
-has embedded adapters in source. Verify the selected paths before changing
-their deployment. Record each result under the relevant consumer.
+Follow the [layout findings](#contract-package-layout-checks) with an
+operation trace. Start with **Order → Flex** and compare Product → Flex.
+Identify the transaction participant for attached fields, prove rollback
+with the owner write and separate migration-only dependencies from runtime
+calls. Preserve atomicity when moving any implementation binding to
+composition. Check Pricing's service-only Channel dependency and the
+Social Graph consumer of Events in their actual feature profiles.
 
-Start this binding with Product's portable, read-only `read_term_names`.
-Verify its contract independently before taking on Product's
-transaction-bound tag creation and Groups' scope and transaction cases.
-Those are separate work items, not evidence inherited from the read.
-Do not change scaffolding for a contract that has not passed its owner and
-consumer checks. Keep Events migration out of this slice.
+Then review Channel, Search, Newsletter and Workflow contract dependencies.
+Check Automation's webhook lookup of Tenant alongside its Workflow binding.
+Continue through all remaining owners, including those without a nested
+package. Follow reads, writes, callbacks, jobs, events and projections.
+Use the [Distribution queue](../modules/module-presets-plan.md#migration-queue)
+for existing binding evidence. Reopen tested operations when a contract,
+binding or profile changes.
+
+### Product and Groups → Taxonomy
 
 On 2026-12-19, the [Taxonomy owner read suite](../../crates/modules/rustok-taxonomy/tests/owner_read.rs)
 passed on SQLite (6 executed). The portable read rejects invalid locales
@@ -137,12 +150,11 @@ selected host factory through server composition and did not invoke the
 server fallback. The two build fixes were test-only: feature-gate the
 Product/Flex fixture and complete the Outbox runtime fixture.
 
-The embedded Product and Groups → Taxonomy queue entry is verified. Next
-in the [Distribution queue](../modules/module-presets-plan.md#migration-queue)
-is AI → Order. Keep transaction-bound writes co-located; this result does
-not qualify remote transport, a generated consumer, or full deployment.
+The embedded Product and Groups → Taxonomy queue entry is verified.
+Keep transaction-bound writes co-located. Remote transport, generated
+consumers and full deployment each need separate evidence.
 
-| Consumer path | Existing boundary | Evidence still needed for this entry |
+| Consumer path | Existing boundary | Verification and remaining scope |
 | --- | --- | --- |
 | [Product](../../crates/modules/rustok-distribution/src/product_taxonomy_port.rs) | `read_term_names` uses a portable contract. `resolve_term_names_in_tx` and `ensure_product_tags_in_tx` share the caller transaction. | **Verified on SQLite:** [portable reads](../../crates/modules/rustok-taxonomy/tests/owner_read.rs) (6/6), including tenant scope and locale fallback, and [embedded Product binding](../../crates/modules/rustok-distribution/tests/product_taxonomy.rs) (8/8), including repeated tag creation and rollback after tag creation. The [server composition check](../../apps/server/src/services/commerce_provider_runtime.rs) verified host-factory precedence. The embedded hierarchy check passed on PostgreSQL; no remote claim. |
 | [Groups](../../crates/modules/rustok-distribution/src/groups_taxonomy_port.rs) | `load_categories`, `resolve_term_names` and `ensure_group_tags_in_tx` call the embedded owner. | **Verified on SQLite:** real Groups category admission and directory hydration; direct tag-port reuse, read-your-writes and caller rollback. The current Group commands do not call the tag writer; no new business command is part of this migration. |
@@ -188,8 +200,7 @@ projection and its embedded command port for the write admission check.
 On 2026-12-20 the scoped Distribution test run passed 6/6: four tests
 for Blog, Product and Media, plus both Order regressions. These checks do
 not qualify a remote endpoint, an old installation's cutover, or provider
-execution and billing. The next queue item is standalone Blog scheduled
-writes.
+execution and billing.
 
 ### Standalone Blog scheduled writes
 
@@ -205,7 +216,7 @@ An outbox failure leaves the draft due and rolls back the admission cursor;
 a retry commits one publication and one event. The SQLite verification checks
 both host adapters (four Distribution tests and one integrated-server test on
 2026-12-20). It does not certify PostgreSQL lock contention or a live
-deployment. Next in the queue is Product and Channel → Index.
+deployment.
 
 ### Product and Channel → Index
 
@@ -225,7 +236,7 @@ under an owner change, root freshness, and linked-target filter/order/count
 parity after restarting the query runtime. This closes the embedded owner
 binding only. The standalone ProductVariant replay port is unchanged; neither
 this port nor the embedded tests authorize storefront serving across separate
-owner databases. The next queue item is Localized records → Index.
+owner databases.
 
 ### Localized records → Index
 
@@ -369,19 +380,16 @@ Never regenerate over an existing owner to bring its code up to date.
 
 ### Public contract migration by module
 
-**Current contract inventory, 2026-12-23 (source revision `c6a85ef09b` plus the Product pricing lifecycle cutover).**
-The full metadata inventory contains 70 native owners, 27 nested ports packages,
-55 portable import pairs, and 63 runtime import pairs. The active review below
-excludes Automation and Workflow, which are separate work: 68 owners, 26 nested
-ports packages, 54 portable and 62 runtime import pairs by in-scope consumer.
-The existing Workflow row is retained only as historical context; it is not
-reviewed or included in these counts. Automation is not reviewed here. The
-original reviewed 69-owner baseline at `d122cbaf6b` had 21 nested ports,
-44 portable and 76 runtime imports. The union of stock, Digital Case,
-Marketplace and unselected packages is an inventory, never a deployment recipe.
+**Inventory on 2026-12-23 at `801062e685`.** All 70 native owners are in
+scope, including Automation and Workflow. There are 27 nested ports
+packages, 55 import pairs targeting ports and 63 targeting owner roots.
+These are declarations. Review features and actual calls before classifying
+a root import as implementation coupling. The original baseline at
+`d122cbaf6b` had 69 owners, 21 nested ports, 44 ports imports and 76 root
+imports. Inventory membership does not select a deployment.
 
-**Status:** structural layout passes for 19 of 26 published packages; seven
-have a first layout blocker, and 42 in-scope owners have no nested package.
+The strict layout check passed for 19 of 27 packages. Eight have a first
+blocker and 43 owners have no nested package.
 A missing package can be appropriate when no actual external consumer exists;
 classify its operations before adding one. Cart, Blog, Profiles and Inventory have zero
 direct foreign owner-runtime imports. A layout pass is NOT completion of all
@@ -398,10 +406,10 @@ It does not change delivery order, module selection or FBA readiness.
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 6 | 0 | 1 | 5 |
-| Stock Optional | 45 | 20 | 43 | 51 | 44 |
+| Stock Optional | 47 | 21 | 44 | 52 | 45 |
 | Additional profile owners | 9 | 0 | 17 | 1 | 13 |
 | Outside reviewed profiles | 1 | 0 | 1 | 1 | 0 |
-| **Total** | **68** | **26** | **61** | **54** | **62** |
+| **Total** | **70** | **27** | **62** | **55** | **63** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -428,7 +436,7 @@ registration, delivery and authorized serving evidence.
 - **Layout** is the current strict `xtask module lint <slug> --fba` result.
   `Pass` checks structural package boundaries; `Blocked` has a first finding
   listed below; `No package` requires operation review, not an automatic bug.
-  `Excluded` was deliberately not checked in this slice.
+  Inspect each binding separately from its package layout.
 - **Review status** describes the example or pending check. *Review* has
   a source reference and needs a consumer trace here. *Queued* points to
   [open binding work](../modules/module-presets-plan.md#migration-queue).
@@ -491,6 +499,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`accounting`](../../crates/modules/rustok-accounting/docs/implementation-plan.md) [ports](../../crates/modules/rustok-accounting/ports/Cargo.toml) | [`AccountingDocumentPostingPort`](../../crates/modules/rustok-accounting/ports/src/lib.rs) | — | — | Pass | [Pilot](#first-command-through-the-selected-provider) | Pilot covers posting and repeat delivery. Check journal disclosure separately. |
 | [`ai`](../../crates/modules/rustok-ai/docs/implementation-plan.md) | [`AiOrderStatusReader`](../../crates/modules/rustok-ai/src/ports/order_status_reader.rs) | — | **R** alloy | No package | Queued | Check effective order_status intent and current grants before enrichment. |
 | [`alloy`](../../crates/modules/alloy/docs/implementation-plan.md) | [`AlloyPublishedRhaiSourceProvider`](../../crates/modules/alloy/src/runner/import.rs) | — | **R** modules | No package | Review | Verify only approved revisions run under current grants. |
+| [`automation`](../../crates/modules/rustok-automation/docs/implementation-plan.md) | [Webhook admission](../../crates/modules/rustok-automation/src/webhook.rs) | workflow | **P** workflow / **R** tenant | No package | Review | Check host selection of Tenant lookup, scenario submission, denial and retry after withdrawal. |
 | [`billing`](../../crates/modules/rustok-billing/docs/implementation-plan.md) | [`BillingSearchProjectionSource`](../../crates/modules/rustok-billing/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether billing documents may enter public Search. Verify the approved scope or exclusion. |
 | [`blog`](../../crates/modules/rustok-blog/docs/implementation-plan.md) [ports](../../crates/modules/rustok-blog/ports/Cargo.toml) | [`BlogEditorialDraftPort`](../../crates/modules/rustok-blog/ports/src/editorial_draft.rs) | channel, content, events, taxonomy | **P** channel, comments, newsletter, profiles, reactions, search | Pass | Native tests | Zero direct foreign runtime imports; Channel/Comments/Content/Profiles/Reactions selected contracts and Blog CLI/SSR verified. See owner plan; independent deployment remains open. |
 | [`brand`](../../crates/modules/rustok-brand/docs/implementation-plan.md) | [`BrandReadPort`](../../crates/modules/rustok-brand/src/ports/brand.rs) | product | **P** media | No package | Review | Check scoped brand reads when a Media asset is unavailable. |
@@ -522,7 +531,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`party`](../../crates/modules/rustok-party/docs/implementation-plan.md) | [`PartySearchProjectionSource`](../../crates/modules/rustok-party/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether counterparty data may enter public Search. Verify the approved scope or exclusion. |
 | [`payment`](../../crates/modules/rustok-payment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-payment/ports/Cargo.toml) | [`PaymentCollectionPort`](../../crates/modules/rustok-payment/ports/src/collection.rs) | — | — | Pass | Review | Resolve an uncertain collection by identity before repeating a charge. |
 | [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product, region / **R** channel, product | Blocked | Partial | Native Pricing server feature consumes the host-selected Channel and Region contracts; the standalone service-only Channel dependency and Product runtime remain. Region currency reads and native borrowed snapshot proof are selected explicitly; 108 scoped Rust tests passed, server and four SSR profiles and Commerce/Distribution test targets compile. The reverse Product pricing lifecycle and native SKU reference now use the portable Product ports; 715 owner/Commerce tests passed including transaction/outbox rollback and foreign SKU refusal; strict Clippy, server/four SSR profiles and all selected consumer test targets compile. Direct price commands and native SKU reads now select the public reference and Product revision participant; 718 Rust tests (99 Commerce Pricing) and 17 source-contract tests passed, including canonical write facade, last unscoped event and durable rollback. Clippy, server/four SSR, service and consumer test-target compilation passed. PostgreSQL refresh-ledger test compiles; execution remains open. Forward catalog/replay and Index runtime dependencies remain, as does service-only Channel. Reject stale prices in the Index comparison; bind one channel and currency. |
-| [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductTaxonomyPort`](../../crates/modules/rustok-product/src/ports/taxonomy.rs) | taxonomy | **P** channel, flex, media, pricing, search, taxonomy / **R** events, flex | Blocked | Partial | [Product → Taxonomy](#next-open-binding): portable reads and native SQLite tag reuse and rollback verified; server factory selection and other Product contracts remain open. |
+| [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductTaxonomyPort`](../../crates/modules/rustok-product/src/ports/taxonomy.rs) | taxonomy | **P** channel, flex, media, pricing, search, taxonomy / **R** events, flex | Blocked | Partial | [Product → Taxonomy](#product-and-groups--taxonomy): portable reads and native SQLite tag reuse and rollback verified; server factory selection and other Product contracts remain open. |
 | [`product_bundles`](../../crates/modules/rustok-product-bundles/docs/implementation-plan.md) | [`BundlePort`](../../crates/modules/rustok-product-bundles/src/ports.rs) | product | **R** product | No package | Review | Recheck component eligibility after a Product revision changes. |
 | [`product_relations`](../../crates/modules/rustok-product-relations/docs/implementation-plan.md) | [`ProductRelationsPort`](../../crates/modules/rustok-product-relations/src/ports/mod.rs) | product | **R** pricing, product | No package | Review | Filter hidden related products before pagination and price display. |
 | [`profiles`](../../crates/modules/rustok-profiles/docs/implementation-plan.md) [ports](../../crates/modules/rustok-profiles/ports/Cargo.toml) | [`ProfileSummaryReader`](../../crates/modules/rustok-profiles/ports/src/provider.rs) | media, social_graph, taxonomy | **P** media, social_graph, taxonomy | Pass | Native tests | Selected Social Graph privacy and Taxonomy tag bindings; Forum mention contract. Zero foreign runtime imports; native transaction rechecks remain explicit. Remote deployment separate. |
@@ -532,8 +541,8 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`social_graph`](../../crates/modules/rustok-social-graph/docs/implementation-plan.md) [ports](../../crates/modules/rustok-social-graph/ports/Cargo.toml) | [`SocialGraphPrivacyReadPort`](../../crates/modules/rustok-social-graph/ports/src/lib.rs) | events, index | **R** events, index, outbox | Blocked | Review | Portable privacy read contract; command and revision-bearing follow-state contracts and Events/Index binding remain separate. |
 | [`tasks`](../../crates/modules/rustok-tasks/docs/implementation-plan.md) | [`TasksSearchProjectionSource`](../../crates/modules/rustok-tasks/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether task records may enter public Search. Verify the approved scope or exclusion. |
 | [`tax`](../../crates/modules/rustok-tax/docs/implementation-plan.md) [ports](../../crates/modules/rustok-tax/ports/Cargo.toml) | [`TaxCalculationPort`](../../crates/modules/rustok-tax/ports/src/lib.rs) | — | — | Pass | Native tests | Portable Tax calculation/request/result validation; Cart selects the owner port, fails closed and rolls back. 133 scoped tests including two host cases. Embedded Commerce compatibility explicitly composes native Tax. |
-| [`taxonomy`](../../crates/modules/rustok-taxonomy/docs/implementation-plan.md) [ports](../../crates/modules/rustok-taxonomy/ports/Cargo.toml) | [`EmbeddedTaxonomyOwnerPort`](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | events | **P** search | Pass | Partial | [Product path](#next-open-binding): portable locale fallback and embedded SQLite tag transactions verified. Groups scope and direct tag-port reuse/rollback are verified on SQLite; cross-path tag locking is verified on PostgreSQL. Embedded Category hierarchy contention passed on PostgreSQL, and the focused host factory test passed. Independent and remote evidence remains separate. |
-| [`workflow`](../../crates/modules/rustok-workflow/docs/implementation-plan.md) | [`WorkflowReadPort`](../../crates/modules/rustok-workflow/src/ports.rs) | — | **R** tenant | Excluded (historical) | Review | Check trigger replay and prevent repeated execution of the same effect. |
+| [`taxonomy`](../../crates/modules/rustok-taxonomy/docs/implementation-plan.md) [ports](../../crates/modules/rustok-taxonomy/ports/Cargo.toml) | [`EmbeddedTaxonomyOwnerPort`](../../crates/modules/rustok-taxonomy/src/embedded_owner.rs) | events | **P** search | Pass | Partial | [Product path](#product-and-groups--taxonomy): portable locale fallback and embedded SQLite tag transactions verified. Groups scope and direct tag-port reuse/rollback are verified on SQLite; cross-path tag locking is verified on PostgreSQL. Embedded Category hierarchy contention passed on PostgreSQL, and the focused host factory test passed. Independent and remote evidence remains separate. |
+| [`workflow`](../../crates/modules/rustok-workflow/docs/implementation-plan.md) [ports](../../crates/modules/rustok-workflow/ports/Cargo.toml) | [`ScenarioPort`](../../crates/modules/rustok-workflow/ports/src/lib.rs) | — | — | Blocked | Review | Isolate native factory dependencies. Verify trigger replay and native process execution without Automation. |
 
 #### Digital Case
 
@@ -562,16 +571,17 @@ counting and paging. Include a missing eligible row in the comparison.
 
 #### Contract package layout checks
 
-**Current strict check (2026-12-23, `c6a85ef09b` plus Product pricing lifecycle cutover, ignoring Automation/Workflow):**
-19/26 pass, 7/26 blocked. The first blocker is not a whole-owner review.
+At `801062e685`, `target/debug/xtask module lint <slug> --fba` passed for
+19 of 27 owners with ports packages. Each of the eight failures reports
+only its first blocker. Recheck after each repair.
 
 | Current result | Owners | Next action |
 | --- | --- | --- |
 | Pass (19) | accounting, blog, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, media, payment, profiles, rbac, reactions, region, tax, taxonomy | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
 | Foreign runtime (4) | Order → Flex; Pricing → Channel; Product → Flex; Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. |
 | Storage in ports manifest (2) | Channel; Search | Separate embedded storage adapters from portable contract packages. |
-| Runtime API feature in ports (1) | Newsletter | Separate embedded registration from the portable campaign contract. |
-| No package (42) | See module rows | Check actual consumers before publishing; no empty contract packages. |
+| Runtime API feature in ports (2) | Newsletter, Workflow | Separate embedded registration and factory dependencies from portable contracts. Check Workflow's SeaORM dependency as well. |
+| No package (43) | See module rows | Check actual consumers before publishing; no empty contract packages. |
 
 
 At `d122cbaf6b`, a fresh `xtask module lint <slug> --fba` run passed for
@@ -684,7 +694,7 @@ two callers. If only one caller has passed, binding coverage is 1/2.
 
 | Measure | Numerator or count | Target |
 | --- | --- | ---: |
-| Inventory coverage | Unique rows / tracked native package manifests | 68/68 reviewed rows, 2 separate owners excluded; maintain 100% of scope |
+| Inventory coverage | Unique rows / tracked native package manifests | 70/70 listed, maintain 100% of scope |
 | Owner review | Owners with all incoming and outgoing paths classified and evidenced / all inventoried owners | 100% |
 | Contract migration | Verified consumer paths through published contracts / all inventoried cross-owner paths in scope | 100% |
 | Private access | Confirmed unauthorized reads or writes against another owner's tables, repositories or storage | 0 |
@@ -695,7 +705,7 @@ two callers. If only one caller has passed, binding coverage is 1/2.
 | Optional integrations | Bindings with verified absence, withdrawal, tenant isolation and re-enable behavior / optional bindings in scope | 100% |
 | Independent extensions | Supported extension points passing the [independent supplier procedure](../backend/module-backend-verification.md#external-contract-evidence) / points promised to independent suppliers in that profile | 100% |
 
-Current structural counts are measured above (18/26 published layouts passing).
+See the [current layout results](#contract-package-layout-checks).
 Only inventory coverage is complete by enumeration. Other platform totals
 remain unmeasured until owner records establish their denominators and
 findings. Report passed, failed, skipped and unknown counts separately.
@@ -719,8 +729,8 @@ present in the checkout (including newly generated source). The totals count
 unique consumer/provider pairs per package kind; qualifiers preserve optional,
 build and target-specific declarations. It rejects duplicate or unmatched
 native identities and missing canonical ports workspace members. It does not
-infer runtime readiness, selected feature graphs or enforcement. The current full snapshot is 70/27/55/63; the
-68-owner reviewed snapshot and strict layout counts are above. The December
+infer runtime readiness, selected feature graphs or enforcement. See the [full inventory](#public-contract-migration-by-module) and
+[strict layout results](#contract-package-layout-checks). The December
 22 run reproduced the 69-owner, 21-port, 44 portable-edge and 76 runtime-edge
 baseline. In the actual freshly generated localized dual-owner workspace it
 reported 70 owners, 48 portable edges and still 76 runtime edges: the new

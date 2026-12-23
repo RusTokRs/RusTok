@@ -503,7 +503,7 @@ a selection. A catalog entry does not select a package for the stock build.
 | `calendar` | `rustok-calendar` | — | Calendar & Appointment Scheduling capability module for RusToK |
 | `tasks` | `rustok-tasks` | — | Team Issues & Tasks capability module for RusToK |
 | `digital_key` | `rustok-digital-key` | none | Encrypted stock and acquisition cost, CSV/XLSX/XML imports, invoice intake, and audited issue through embedded HTTP |
-| `digiseller_connector` | `rustok-digiseller-connector` | — | Signed supplier callbacks with tenant and OAuth Service app binding. The [package contract](../../crates/modules/rustok-digiseller-connector/rustok-module.toml) requires `digital_key`. |
+| `digiseller_connector` | `rustok-digiseller-connector` | — | Signed supplier callbacks with tenant and OAuth Service app binding. The [package contract](../../crates/modules/rustok-digiseller-connector/rustok-module.toml) requires `digital_key`. The [project manifest omits that edge](module-presets-plan.md#before-accepting-a-pilot-build). |
 | `automation` | `rustok-automation` | `workflow` | Tenant-authored scenarios and integrations powered by Workflow |
 
 Native Blog, Forum, and Forms Install/Uninstall select runtime and Leptos

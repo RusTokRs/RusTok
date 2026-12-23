@@ -32,6 +32,26 @@ real template with two tenants. Both admin packages passed the Next.js test
 command, ESLint and TypeScript checks. The [Workflow plan](../../rustok-workflow/docs/implementation-plan.md)
 tracks the shared manifest check and outstanding deployment evidence.
 
+## Public contracts
+
+- [ ] [Webhook admission](../src/webhook.rs) constructs an in-process Tenant
+  reader and resolves the Workflow scenario factory from the host. Verify
+  both against selected public contracts. Preserve active-tenant resolution,
+  signature verification and replay identity. Test absence, withdrawal and
+  failure without falling back to a local provider. Coordinate the
+  [Workflow package change](../../rustok-workflow/docs/implementation-plan.md#contract-package).
+
+## Build selection
+
+- [ ] The [Automation preset](../../../../docs/modules/module-presets-plan.md#native-selector-recheck)
+  currently selects Workflow, Flex and Media. The built-in catalog omits
+  `automation`. Reconcile the label and promised authoring operations with
+  the reviewed roots and discovery. Preserve Workflow-only installations.
+- [ ] Compare stock and Marketplace intent with the [Manifest tests](../../../libs/rustok-manifest/docs/implementation-plan.md#profile-verification).
+  Verify both clients can select and run a template when admitted. Check
+  the [Admin feature plans](../../../../docs/modules/admin-parity.md#build-selection)
+  and prove withdrawal leaves native process execution intact.
+
 ## Verification
 
 Use a fresh database and a copy with existing definitions. Confirm the same

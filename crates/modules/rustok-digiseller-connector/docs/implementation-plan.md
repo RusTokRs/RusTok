@@ -66,9 +66,23 @@ verify both execution profiles before promoting readiness.
   authorization; do not replace the existing OAuth client identity with a module ID.
 - [x] Mount callbacks only with an enabled connector and an exact seller / tenant
   binding. Opt the project build in without changing generic Digital Keys or Core.
-- [ ] Run one consolidated scenario: enabled/disabled, valid and invalid callbacks,
-  paid order, pending/insufficient stock, duplicate across cutover, and existing
-  receipt and disclosure audit continuity. Retire the launcher only after validation.
+- [ ] Align [Digital Case](../../../../modules.digital-case.toml) with the
+  [mandatory package dependency](../rustok-module.toml) and runtime metadata.
+  Reject a reviewed connector without Digital Keys before a build is queued.
+  Verify Digital Keys alone, both together and connector opt-out without
+  changing stock or Core defaults. Repeat the [subset check](../../../../docs/modules/module-presets-plan.md#before-accepting-a-pilot-build).
+- [ ] On the [installed pilot](../../rustok-digital-key/docs/implementation-plan.md#installed-operator-scenario),
+  exercise signed stock and order callbacks, invalid signatures, an unbound
+  seller, missing payment, pending issuance and insufficient stock. Disable
+  the connector for one tenant and verify unrelated stock operations continue.
+- [ ] In staging issue a paid order through the standalone launcher. Replay
+  it through the native callback with the same tenant, OAuth Service client,
+  store binding and invoice. Include a lost response and concurrent retries.
+  Verify the original receipt and goods, one allocation and an audit for
+  each authorized disclosure. Keep keys and callback bodies out of evidence.
+- [ ] Verify a new paid order on the native route before switching production
+  traffic. Retire the launcher and update deployment guidance only after
+  the cutover checks pass.
 
 ## Reference verification
 

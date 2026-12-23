@@ -1,5 +1,18 @@
 # rustok-blog implementation plan
 
+## API test reference
+
+- [ ] Replace the [transport fixture](../tests/support/transport.rs)
+  `raw_body` fallback for declared JSON with [strict shared assertions](../../../utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests).
+  A malformed success or error response must fail without exposing its body.
+- [ ] Keep the [edit tests](../tests/post_edit_transport.rs) as the first
+  consumer. Creation returns a JSON UUID under HTTP 201 and a scalar
+  `data.createPost` in GraphQL. Verify draft state through an authorized
+  read. Replay the same edit, then change its payload without changing its
+  identity. Check HTTP conflict, GraphQL rejection semantics, revoked grants
+  and tenant isolation. Verify only one edit and no extra Outbox events.
+  Record schema execution separately from the HTTP GraphQL endpoint.
+
 ## Reference readiness review (2026-11-05)
 
 Blog is enrolled as the physical source reference for the native scaffold.

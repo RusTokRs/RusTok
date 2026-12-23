@@ -1409,6 +1409,31 @@ See the [static lifecycle projection](../../crates/modules/rustok-modules/src/li
 - **Verification:** Unit source tests cover gap, changed/unchanged
   reconciliation, unrelated tenant policies and malformed keys; unrun.
 
+### P-MANIFEST-DEPENDENCY-DRIFT — Compare mandatory edges in both directions
+
+**Build composition.** Preconditions and branch completeness.
+
+[Digital Case](../../modules.digital-case.toml) omits DigiSeller's Digital
+Keys requirement. The [server catalog](../../apps/server/src/modules/manifest/validation.rs)
+adds Customer to Commerce even for guest use. Taking the union before
+comparison hides the omission and preserves the extra requirement.
+
+Compare normalized mandatory slug sets before merging. A complete project
+projection must match in both directions. A partial catalog entry may
+inherit package requirements. Check it for extra mandatory edges and verify
+the final resolved set. Report differences with the profile and consumer.
+Check version constraints separately. Keep co-requisites and operation-level
+bindings distinct. For two Rust `BTreeSet` values, compute both differences.
+
+```rust
+let missing: Vec<_> = required.difference(&declared).collect();
+let extra: Vec<_> = declared.difference(&required).collect();
+```
+
+Locate the cases with `rg -n 'digiseller_connector|digital_key|commerce|customer' modules.digital-case.toml crates/modules/rustok-{digiseller-connector,commerce}/rustok-module.toml apps/server/src/modules/manifest/validation.rs`.
+Repeat the [profile and preview checks](../modules/module-presets-plan.md#module-interaction-review)
+with both missing and unexpected edges.
+
 ### P-MANIFEST-PACKAGE-DISCOVERY — Resolve declared package paths
 
 **Build composition.** Preconditions and branch completeness.

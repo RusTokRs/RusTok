@@ -26,6 +26,11 @@ posting and the journal available. Neither action deletes saved documents.
 
 ## Known limitations
 
+Automatic stock posting defaults to off. A receipt in terminal conflict can
+hold a dependent issue while the receipt lacks a journal ID. Verify the
+[reconciliation path](docs/implementation-plan.md#installed-operator-scenario)
+before enabling automation.
+
 The workspace edits shared text, integer and yes/no fields and localized text.
 Operators can post recorded captures and refunds through the
 [financial facts API](./CRATE_API.md#explicit-capture-and-refund-posting).

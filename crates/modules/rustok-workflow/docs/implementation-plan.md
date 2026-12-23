@@ -10,6 +10,15 @@ with Automation both absent and enabled. Exercise restart, concurrent wake,
 wrong tenant, late signal, version change, failure and compensation. Treat
 prior cron and signal evidence below as evidence for those paths only.
 
+## Contract package
+
+- [ ] The [ports package](../ports/Cargo.toml) enables the API server feature
+  and imports SeaORM. The [native factory](../ports/src/lib.rs) accepts a
+  database connection. Separate composition from the portable scenario
+  contract. Verify a consumer without server or storage dependencies, then
+  check the embedded binding, denied submission and replay with Automation.
+  Rerun the [layout check](../../../../docs/research/fluid-backend-architecture-unified-plan.md#contract-package-layout-checks).
+
 ## Workflow signal delivery verification
 
 On 2026-12-08, the `emit_event` path passed on PostgreSQL 16.13 through

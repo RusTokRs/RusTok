@@ -37,6 +37,12 @@ or omit the tenant binding to leave its callbacks unmounted.
    the previous service before changing any production supplier URL. Keep
    the old launcher available until the consolidated verification passes.
 
+## Known Limitations / Pending Implementation
+
+Digital Case selects both owners but omits the adapter's required
+`digital_key` edge in the project manifest. The [owner plan](docs/implementation-plan.md#local-work-phases)
+tracks early validation and tenant cutover.
+
 ## Verification
 - `cargo xtask module lint digiseller_connector`
 - `cargo xtask module validate digiseller_connector`

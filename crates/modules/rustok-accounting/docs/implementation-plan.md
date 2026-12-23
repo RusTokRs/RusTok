@@ -39,6 +39,12 @@ find and inspect a journal, reverse a posting and request trial balance.
 ## Remaining delivery work
 
 - Publish an Events adapter when a durable consumer is wired and verified.
+- Support the [installed Digital Keys operator scenario](../../rustok-digital-key/docs/implementation-plan.md#installed-operator-scenario)
+  through the existing posting contract. Verify balanced receipt and issue
+  entries in minor units, stable journal and initiator on concurrent retry,
+  and refusal without a rule or permission. Reconcile restored receipt
+  identities and balances before reopening posting. Cost alone cannot
+  establish a customer payment.
 - Establish operator UI parity if a module-owned UI is introduced.
 
 ## Flexible document annotations

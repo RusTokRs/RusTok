@@ -375,6 +375,21 @@ only storefront Search path. No compatibility bridge remains.
       rebuild scope-preservation guard (now pinning one projector instead of the retired
       `projector_legacy` name) and the projection-reconciliation status guard.
 
+## Blog delivery diagnostics
+
+[Ingestion](../src/ingestion.rs) matches Blog lifecycle events even when
+the optional refresh driver is absent. Its empty-driver path can return
+success. Establish which binding was expected before diagnosing a lost update.
+
+- [ ] Compare Blog omitted, disabled for one tenant, selected with a missing
+  required source and selected with a working source. A deliberate skip must
+  be distinguishable from a refreshed document. Surface a missing required
+  source through the owning readiness or failure path.
+- [ ] Through the [delivery diagnostics](../../rustok-events-module/docs/implementation-plan.md#delivery-diagnostics),
+  follow publish, withdrawal, transient failure and replay on PostgreSQL.
+  Check both the stored projection and authorized search results, including
+  tenant isolation. This fixture runs outside the Digital Case build.
+
 ## 2026-10-25 Blog projection cutover
 
 `blog_projector.rs` is deleted. Blog is the fourth owner source that Search stores through

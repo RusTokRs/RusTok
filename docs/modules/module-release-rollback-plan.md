@@ -2095,9 +2095,14 @@ backend preflight.
   its current lease. Its receipt is Preparing, with no changes to the
   observed release, schema, process, or traffic. The rest of the stock
   update path still must invoke the independent owner/supervisor gates.
-  A Digital Case pilot must verify the old installation keeps serving if
-  update admission fails and that the new exact process serves the same
-  database before a successful update receipt is eligible.
+  For [Digital Case launch](../roadmaps/platform-delivery.md#functional-mvp),
+  verify the old installation keeps serving if update admission fails
+  and the exact successor serves the same database before update success.
+  Prove authorized traffic return to the eligible direct predecessor with
+  current data. Refuse the incompatible migration pair described above.
+  Independently restore a backup onto an isolated target and have Digital
+  Keys and Accounting reconcile later issues, disclosures and postings
+  before any return to service. A restored key must never be issued twice.
   Implemented `WaveRolloutCoordinator` in `crates/modules/rustok-modules/src/wave_rollout.rs` (dual pre-staging
   barrier across all nodes before mutation, sequential canary/wave mutation, untouched cohort capacity
   retention, and bounded wave rollback). Status correction (2026-10-21):
