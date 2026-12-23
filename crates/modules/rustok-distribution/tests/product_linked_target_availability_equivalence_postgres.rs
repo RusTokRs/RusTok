@@ -6077,6 +6077,156 @@ mod m8_base_price {
         cleanup
     }
 
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn selected_pricing_product_revision_preserves_exact_refresh_cause_and_atomic_rollback()
+    -> TestResult<()> {
+        let database = TestDatabase::setup()
+            .await?
+            .ok_or("explicit test database required")?;
+        let result = exercise_selected_price_revision(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn exercise_selected_price_revision(database: &TestDatabase) -> TestResult<()> {
+        use rustok_commerce_foundation::dto::PriceInput;
+        use rustok_events::{DomainEvent, EventEnvelope};
+        use rustok_outbox_storage::entity as outbox;
+        use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+
+        let manager = SchemaManager::new(&database.migration);
+        for migration in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+            .chain(rustok_outbox::OutboxModule.migrations())
+        {
+            migration.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        let events = TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(
+            writer.clone(),
+        )));
+        let product =
+            rustok_product::ProductCatalogReadRuntime::in_process(writer.clone(), events.clone());
+        let service =
+            PricingService::new_with_product_catalog_read_runtime(writer.clone(), events, product)
+                .with_channel_runtime(Some(
+                    rustok_distribution::in_process_pricing_channel_runtime(writer.clone()),
+                ));
+        let price = |currency: &str, amount: i64, channel_id: Option<Uuid>| PriceInput {
+            currency_code: currency.into(),
+            amount: Decimal::from(amount),
+            channel_id,
+            channel_slug: None,
+            compare_at_amount: None,
+        };
+        let revision = || async { live_variant_revision(writer, VARIANT_A_ID).await };
+        let counts = || async {
+            let row = writer
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT (SELECT count(*) FROM product_index_refresh_causes) AS causes,
+                        (SELECT count(*) FROM product_variant_index_refresh_ledger) AS targets",
+                ))
+                .await?
+                .ok_or("missing Product refresh counts")?;
+            Ok::<_, Box<dyn Error + Send + Sync>>((
+                row.try_get::<i64>("", "causes")?,
+                row.try_get::<i64>("", "targets")?,
+            ))
+        };
+        let previous = revision().await?;
+        let (causes_before, targets_before) = counts().await?;
+        let actor = Uuid::new_v4();
+        service
+            .set_prices(
+                TENANT_ID,
+                actor,
+                VARIANT_A_ID,
+                vec![
+                    price("USD", 10, None),
+                    price("EUR", 20, None),
+                    price("USD", 30, Some(CHANNEL_A_ID)),
+                ],
+            )
+            .await?;
+        let current = revision().await?;
+        assert_eq!(current, previous + 1);
+        assert_eq!(counts().await?, (causes_before + 1, targets_before + 1));
+
+        let rows = outbox::Entity::find()
+            .filter(outbox::Column::EventType.eq("price.updated"))
+            .all(writer)
+            .await?;
+        assert_eq!(rows.len(), 3);
+        let mut expected_event = None;
+        for row in rows {
+            let envelope: EventEnvelope = serde_json::from_value(row.payload)?;
+            assert_eq!(envelope.actor_id, Some(actor));
+            if matches!(envelope.event, DomainEvent::PriceUpdated { currency, new_amount: 2000, .. } if currency == "EUR")
+            {
+                expected_event = Some(envelope.id);
+            }
+        }
+        let expected_event = expected_event.ok_or("unscoped Pricing event missing")?;
+        let row = writer
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT c.root_event_id, c.product_id, c.variant_id, c.actor_id, l.source_version
+             FROM product_index_refresh_causes c JOIN product_variant_index_refresh_ledger l
+               ON l.root_event_id = c.root_event_id AND l.tenant_id = c.tenant_id
+               AND l.product_id = c.product_id AND l.variant_id = c.variant_id
+             WHERE c.tenant_id = $1 AND c.actor_id = $2",
+                [TENANT_ID.into(), actor.into()],
+            ))
+            .await?
+            .ok_or("missing exact Product cause and target")?;
+        assert_eq!(row.try_get::<Uuid>("", "root_event_id")?, expected_event);
+        assert_eq!(row.try_get::<Uuid>("", "product_id")?, PRODUCT_A_ID);
+        assert_eq!(row.try_get::<Uuid>("", "variant_id")?, VARIANT_A_ID);
+        assert_eq!(row.try_get::<Uuid>("", "actor_id")?, actor);
+        assert_eq!(row.try_get::<i64>("", "source_version")? as u64, current);
+
+        // Refuse the final Product ledger insertion after the revision and cause
+        // were written. All participants must roll back their earlier changes.
+        writer
+            .execute_unprepared(
+                r#"
+            CREATE FUNCTION fixture_reject_pricing_refresh() RETURNS trigger
+            LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture refuses Product refresh'; END; $$;
+            CREATE TRIGGER fixture_reject_pricing_refresh BEFORE INSERT
+            ON product_variant_index_refresh_ledger FOR EACH ROW
+            EXECUTE FUNCTION fixture_reject_pricing_refresh();
+        "#,
+            )
+            .await?;
+        assert!(
+            service
+                .set_prices(
+                    TENANT_ID,
+                    Uuid::new_v4(),
+                    VARIANT_A_ID,
+                    vec![price("USD", 11, None), price("GBP", 40, None),]
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(revision().await?, current);
+        assert_eq!(counts().await?, (causes_before + 1, targets_before + 1));
+        assert_eq!(outbox::Entity::find().count(writer).await?, 3);
+        assert_eq!(
+            service.get_price(TENANT_ID, VARIANT_A_ID, "USD").await?,
+            Some(Decimal::from(10))
+        );
+        assert_eq!(
+            service.get_price(TENANT_ID, VARIANT_A_ID, "GBP").await?,
+            None
+        );
+        Ok(())
+    }
+
     async fn base_revision(db: &DatabaseConnection, variant_id: Uuid) -> TestResult<Option<i64>> {
         let row = db
             .query_one_raw(Statement::from_sql_and_values(

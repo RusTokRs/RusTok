@@ -314,6 +314,23 @@ export function verifyPricingProductIdentityContext(sources) {
     ], "crate::read_storefront_cart_line_quote(", `${name}: shared saved-Cart pricing reader`);
   }
   require(sources.checkoutRuntime, "crate::prepare_storefront_cart_context(", "native context/payment preparation uses selected batch quotes before its single Cart write");
+  require(functionBody(sources.checkoutRuntime, "with_host_pricing_read_port"),
+    "self.with_pricing_read_port(host.shared_get::<Arc<dyn PricingReadPort>>())",
+    "host-selected Pricing capability binding");
+  require(functionBody(sources.checkoutRuntime, "pricing_read_port"),
+    "self.pricing_read_port.as_deref().ok_or_else(",
+    "checkout missing Pricing refuses rather than reconstructing");
+  require(functionBody(sources.checkoutRuntime, "selected_pricing_read_port"),
+    "self.pricing_read_port.clone()",
+    "durable checkout captures the same Pricing authority");
+  const stagedQuote = functionBody(sources.resolver, "resolve_checkout_pricing");
+  before(stagedQuote, "self.pricing.as_deref().ok_or_else(", "read_storefront_cart_line_quote(",
+    "durable checkout repricing requires selected Pricing before quote IO");
+  for (const name of ["checkoutRuntime", "resolver", "staged", "nativePayment", "nativeShipping"]) {
+    forbid(sources[name], "in_process_pricing_read_port(", `${name}: no reconstructed Pricing owner`);
+    forbid(sources[name], "PricingService::new(", `${name}: no reconstructed Pricing service`);
+  }
+
   for (const name of ["restCart", "mutations"]) {
     require(sources[
       name
@@ -338,7 +355,9 @@ export function verifyPricingProductIdentityContext(sources) {
     ["write", sources.write],
   ]) {
     require(wrapper, "product_runtime: rustok_product::ProductCatalogReadRuntime", `mandatory ${kind} composition dependency`);
-    require(wrapper, ".with_product_catalog_read_runtime(product_runtime)", `selected ${kind} service dependency`);
+    require(wrapper, kind === "write"
+      ? "PricingService::new_with_product_catalog_read_runtime(db, event_bus, product_runtime)"
+      : ".with_product_catalog_read_runtime(product_runtime)", `selected ${kind} service dependency`);
     require(
       wrapper,
       `pub fn in_process_pricing_${kind}_port(`,
@@ -399,17 +418,17 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.checkoutRuntime,
-      "in_process_pricing_read_port( runtime.db_clone(), runtime.event_bus(), runtime.product_catalog_read_runtime()",
+      "let pricing = runtime.pricing_read_port()?;",
       "checkout preparation repricing",
     ],
     [
       sources.resolver,
-      "in_process_pricing_read_port( self.db.clone(), self.event_bus.clone(), self.product_catalog_read_runtime.clone()",
+      "let pricing = self.pricing.as_deref().ok_or_else(",
       "durable checkout repricing",
     ],
     [
       sources.staged,
-      "product_catalog_read_runtime.clone()",
+      "StorefrontCheckoutPricingResolver::new(runtime.selected_pricing_read_port(), cart_port_context.clone())",
       "staged resolver capability capture",
     ],
     [
@@ -449,12 +468,12 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.nativePayment,
-      "runtime.with_product_catalog_read_runtime(product)",
+      ".with_host_pricing_read_port(&runtime_ctx)",
       "native payment preparation",
     ],
     [
       sources.nativeShipping,
-      "runtime.with_product_catalog_read_runtime(product)",
+      ".with_host_pricing_read_port(&runtime_ctx)",
       "native shipping repricing",
     ],
   ])

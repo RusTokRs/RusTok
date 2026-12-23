@@ -95,6 +95,23 @@ class FbaContractInventoryTests(unittest.TestCase):
         self.assertTrue(any("Stale scope totals" in error for error in check_contract_table(inventory, table.replace("**2**", "**3**", 1))))
         self.assertTrue(any("Missing owner row: consumer" in error for error in check_contract_table(inventory, table.replace("[`consumer`]", "[`unknown`]"))))
 
+        # A global inventory can account for the separately maintained owner,
+        # while still omitting it from the reviewed row-by-row scope.
+        full = table.replace(
+            "| Outside reviewed profiles | 0 | 0 | 0 | 0 | 0 |",
+            "| Outside reviewed profiles | 1 | 1 | 0 | 0 | 0 |",
+        ).replace(
+            "| **Total** | **2** | **1** | **0** | **1** | **0** |",
+            "| **Total** | **3** | **2** | **0** | **1** | **0** |",
+        )
+        self.assertEqual(check_contract_table(inventory, full), [])
+        self.assertTrue(any("Stale imports: consumer" in error for error in check_contract_table(
+            inventory, full.replace("**P** provider", "**R** provider")
+        )))
+        self.assertTrue(any("Stale scope totals" in error for error in check_contract_table(
+            inventory, full.replace("| Outside reviewed profiles | 1 | 1", "| Outside reviewed profiles | 0 | 0")
+        )))
+
     def test_content_richtext_support_package_is_pure(self):
         content, _ = self.owner("content")
         policy = self.package(self.root / "crates/modules/content/richtext", "rustok-content-richtext")

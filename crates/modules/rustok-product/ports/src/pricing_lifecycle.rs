@@ -89,6 +89,36 @@ pub trait ProductVariantPricingReferencePort: Send + Sync {
     ) -> Result<Option<ProductVariantParentReference>, Self::StorageError>;
 }
 
+/// Exact identity of the last unscoped Pricing event in a successfully admitted
+/// SKU price command. Contextual price changes must not advance the catalog revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProductCatalogPriceRevision {
+    pub tenant_id: Uuid,
+    pub product_id: Uuid,
+    pub variant_id: Uuid,
+    pub price_event_id: Uuid,
+    pub actor_id: Uuid,
+}
+
+/// Product-owned participant in a co-located Pricing transaction. The caller
+/// has already locked and proved the SKU via its selected Product reference
+/// capability and staged the exact PriceUpdated envelope in this transaction.
+/// The owner advances the SKU revision and records the corresponding Index
+/// refresh cause atomically. It must not commit, publish a substitute event,
+/// or replace the caller transaction. Failure aborts the entire price command.
+#[async_trait]
+pub trait ProductCatalogPriceRevisionPort: Send + Sync {
+    type Transaction: Sync;
+    type DatabaseError: Send;
+    type CoreError: Send;
+
+    async fn record_base_price_change_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        change: ProductCatalogPriceRevision,
+    ) -> Result<(), ProductPricingFailure<Self::DatabaseError, Self::CoreError>>;
+}
+
 /// Product page size and per-product variant admission limit bound one list request.
 pub const MAX_STOREFRONT_LIST_PRICE_SKUS: usize =
     crate::MAX_PUBLISHED_PRODUCTS_PER_PAGE as usize * crate::dto::MAX_PRODUCT_VARIANTS;

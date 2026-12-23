@@ -17,7 +17,8 @@ pub use inventory::{
     ProductInventoryDeletionBlocker, ProductInventoryPort, ProductInventoryQuantityBlocker,
 };
 pub use pricing::{
-    AsPricingConnection, CatalogBasePriceSnapshot, InitialPrice, NativeProductPricingPort,
+    AsPricingConnection, CatalogBasePriceSnapshot, InitialPrice,
+    NativeProductCatalogPriceRevisionPort, NativeProductPricingPort,
     NativeProductVariantPricingReferencePort, PricingConnection, ProductPricingPort,
 };
 pub use taxonomy::{

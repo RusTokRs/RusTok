@@ -111,8 +111,8 @@ impl PricingService {
         self
     }
 
-    /// Current SKU mutation/preview helpers lock local Product variant rows. They cannot
-    /// safely execute against a differently selected Product owner until that write protocol exists.
+    /// Legacy preview helpers still require the co-located Product profile.
+    /// Direct price writes additionally require both explicitly selected native participants.
     pub(crate) fn require_embedded_variant_state(&self) -> Result<(), PortError> {
         if self.product_catalog_read_runtime.profile()
             != rustok_product::ProductCatalogReadProfile::EmbeddedNative
@@ -125,6 +125,36 @@ impl PricingService {
             ));
         }
         Ok(())
+    }
+
+    pub(crate) fn require_product_write_capabilities(&self) -> Result<(), PortError> {
+        self.require_embedded_variant_state()?;
+        if self
+            .product_catalog_read_runtime
+            .variant_pricing_reference_port()
+            .is_none()
+            || self
+                .product_catalog_read_runtime
+                .catalog_price_revision_port()
+                .is_none()
+        {
+            return Err(PortError::new(
+                PortErrorKind::Unavailable,
+                "pricing.product_write_capability_unavailable",
+                "SKU price authoring requires selected Product reference and revision capabilities",
+                false,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_product_write_service_capabilities(&self) -> CommerceResult<()> {
+        self.require_embedded_variant_service_state()?;
+        self.require_product_write_capabilities().map_err(|_| {
+            CommerceError::Core(rustok_core::error::Error::External(
+                "Selected Product SKU price authoring capability is unavailable".to_owned(),
+            ))
+        })
     }
 
     pub(crate) fn require_embedded_variant_service_state(&self) -> CommerceResult<()> {

@@ -428,7 +428,10 @@ def check_contract_table(inventory: dict, markdown: str) -> list[str]:
     section = markdown.partition("### Public contract migration by module\n")[2].partition("### Baseline matrix\n")[0]
     if not section:
         return ["Missing Public contract migration by module section"]
-    rows = {row["slug"]: row for row in inventory["owners"] if row["slug"] not in FBA_TABLE_EXCLUDED}
+    # Automation/Workflow are maintained separately. Their declarations can
+    # still appear in the full inventory totals without certifying their rows.
+    all_rows = {row["slug"]: row for row in inventory["owners"]}
+    rows = {slug: row for slug, row in all_rows.items() if slug not in FBA_TABLE_EXCLUDED}
     errors: list[str] = []
     seen: set[str] = set()
     totals: dict[str, list[str]] = {}
@@ -476,8 +479,14 @@ def check_contract_table(inventory: dict, markdown: str) -> list[str]:
             errors.append(f"Inconsistent static layout status: {slug}")
     for slug in sorted(rows.keys() - seen):
         errors.append(f"Missing owner row: {slug}")
+    # Accept either the reviewed-slice aggregate or the complete declared
+    # inventory. All scope totals must use the same population. In both cases
+    # the row-by-row verification remains limited to the reviewed owners.
+    declared_total = totals.get("**Total**", [])
+    full_inventory = bool(declared_total) and declared_total[0].strip("*") == str(len(all_rows))
+    total_rows = all_rows if full_inventory else rows
     for label, scope in scopes.items():
-        group = [row for row in rows.values() if scope is None or row["scope"] == scope]
+        group = [row for row in total_rows.values() if scope is None or row["scope"] == scope]
         expected = [len(group), sum(row["ports"] is not None for row in group),
                     sum(len(row["requires"]) for row in group), sum(len(row["ports_imports"]) for row in group),
                     sum(len(row["runtime_imports"]) for row in group)]

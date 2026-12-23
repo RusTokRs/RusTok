@@ -154,6 +154,7 @@ pub(crate) async fn validate_channel_scope_in_tx(
 }
 
 pub(crate) async fn load_variant_for_update_in_tx(
+    owner: Option<&crate::NativeProductVariantPricingReferencePort>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     variant_id: Uuid,
@@ -163,11 +164,42 @@ pub(crate) async fn load_variant_for_update_in_tx(
             "tenant_id and variant_id must not be nil UUIDs".to_string(),
         ));
     }
-    rustok_product::services::catalog_references::lock_variant_reference_in_tx(
-        txn, tenant_id, variant_id,
+    let owner = owner.ok_or_else(product_reference_unavailable)?;
+    let reference = owner
+        .lock_variant_for_pricing_in_tx(txn, tenant_id, variant_id)
+        .await?
+        .ok_or(CommerceError::VariantNotFound(variant_id))?;
+    validate_pricing_variant_reference(&reference, tenant_id, variant_id)?;
+    Ok(reference.product_id)
+}
+
+#[allow(clippy::result_large_err)]
+pub(crate) fn validate_pricing_variant_reference(
+    reference: &rustok_product_ports::ProductVariantParentReference,
+    tenant_id: Uuid,
+    variant_id: Uuid,
+) -> CommerceResult<()> {
+    if reference.tenant_id != tenant_id
+        || reference.variant_id != variant_id
+        || reference.product_id.is_nil()
+    {
+        return Err(RichError::new(
+            ErrorKind::Internal,
+            "Product pricing reference returned an inconsistent identity",
+        )
+        .with_error_code("PRICING_PRODUCT_REFERENCE_INVALID")
+        .into());
+    }
+    Ok(())
+}
+
+pub(crate) fn product_reference_unavailable() -> CommerceError {
+    RichError::new(
+        ErrorKind::ExternalService,
+        "Selected Product pricing reference is unavailable",
     )
-    .await?
-    .ok_or(CommerceError::VariantNotFound(variant_id))
+    .with_error_code("PRICING_PRODUCT_REFERENCE_UNAVAILABLE")
+    .into()
 }
 
 pub(crate) async fn resolve_active_price_list(

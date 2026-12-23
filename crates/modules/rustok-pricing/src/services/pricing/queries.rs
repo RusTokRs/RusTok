@@ -142,14 +142,19 @@ impl PricingService {
         variant_id: Uuid,
         currency_code: &str,
     ) -> CommerceResult<Option<Decimal>> {
-        self.ensure_variant_tenant(tenant_id, variant_id).await?;
+        let txn = self
+            .begin_price_reference_snapshot(tenant_id, variant_id)
+            .await?;
+        self.ensure_variant_tenant(&txn, tenant_id, variant_id)
+            .await?;
         let mut prices = price::Entity::find()
             .filter(price::Column::VariantId.eq(variant_id))
             .filter(price::Column::CurrencyCode.eq(currency_code))
             .filter(crate::services::bootstrap::catalog_base_scope())
             .limit(2)
-            .all(&self.db)
+            .all(&txn)
             .await?;
+        txn.rollback().await?;
         if prices.len() > 1 {
             return Err(ResolutionError::Ambiguous.into_commerce());
         }
@@ -162,13 +167,48 @@ impl PricingService {
         tenant_id: Uuid,
         variant_id: Uuid,
     ) -> CommerceResult<Vec<price::Model>> {
-        self.ensure_variant_tenant(tenant_id, variant_id).await?;
+        let txn = self
+            .begin_price_reference_snapshot(tenant_id, variant_id)
+            .await?;
+        self.ensure_variant_tenant(&txn, tenant_id, variant_id)
+            .await?;
         let prices = price::Entity::find()
             .filter(price::Column::VariantId.eq(variant_id))
-            .all(&self.db)
+            .all(&txn)
             .await?;
+        txn.rollback().await?;
 
         Ok(prices)
+    }
+
+    async fn begin_price_reference_snapshot(
+        &self,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+    ) -> CommerceResult<DatabaseTransaction> {
+        self.require_embedded_variant_service_state()?;
+        if tenant_id.is_nil() || variant_id.is_nil() {
+            return Err(CommerceError::Validation(
+                "tenant_id and variant_id must not be nil UUIDs".into(),
+            ));
+        }
+        if self
+            .product_catalog_read_runtime
+            .variant_pricing_reference_port()
+            .is_none()
+        {
+            return Err(super::scope::product_reference_unavailable());
+        }
+        match self.db.get_database_backend() {
+            DatabaseBackend::Postgres | DatabaseBackend::MySql => Ok(self
+                .db
+                .begin_with_config(
+                    Some(IsolationLevel::RepeatableRead),
+                    Some(AccessMode::ReadOnly),
+                )
+                .await?),
+            _ => Ok(self.db.begin().await?),
+        }
     }
 
     #[instrument(skip(self, context, pricing, variant_id))]

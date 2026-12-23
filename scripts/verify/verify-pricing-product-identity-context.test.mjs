@@ -86,14 +86,43 @@ test("dropping a canonical read budget is rejected", () => {
 test("durable checkout cannot silently rebuild embedded Product for repricing", () => {
   const sources = changed(
     "resolver",
-    "self.product_catalog_read_runtime.clone()",
-    "local_product_runtime()",
+    "self.pricing.as_deref().ok_or_else(",
+    "local_pricing_runtime().as_deref().ok_or_else(",
   );
   assert.ok(
     verifyPricingProductIdentityContext(sources).some((failure) =>
       failure.includes("durable checkout repricing"),
     ),
   );
+});
+
+test("durable checkout must capture the selected Pricing capability", () => {
+  const sources = changed(
+    "staged",
+    "runtime.selected_pricing_read_port()",
+    "local_pricing_runtime()",
+  );
+  assert.ok(
+    verifyPricingProductIdentityContext(sources).some((failure) =>
+      failure.includes("staged resolver capability capture"),
+    ),
+  );
+});
+
+test("native payment and shipping retain the host-selected Pricing port", () => {
+  for (const [source, label] of [
+    ["nativePayment", "native payment preparation"],
+    ["nativeShipping", "native shipping repricing"],
+  ]) {
+    const sources = changed(
+      source,
+      ".with_host_pricing_read_port(&runtime_ctx)",
+      ".with_pricing_read_port(local_pricing_runtime())",
+    );
+    assert.ok(
+      verifyPricingProductIdentityContext(sources).some((failure) => failure.includes(label)),
+    );
+  }
 });
 
 test("module-path factory cannot bypass the admitted Pricing facade", () => {
@@ -105,6 +134,19 @@ test("module-path factory cannot bypass the admitted Pricing facade", () => {
   assert.ok(
     verifyPricingProductIdentityContext(sources).some((failure) =>
       failure.includes("selected read service dependency"),
+    ),
+  );
+});
+
+test("mounted write facade cannot reconstruct Product instead of using the selected runtime", () => {
+  const sources = changed(
+    "write",
+    "PricingService::new_with_product_catalog_read_runtime(\n                db,\n                event_bus,\n                product_runtime,\n            )",
+    "PricingService::new(db, event_bus)",
+  );
+  assert.ok(
+    verifyPricingProductIdentityContext(sources).some((failure) =>
+      failure.includes("selected write service dependency"),
     ),
   );
 });

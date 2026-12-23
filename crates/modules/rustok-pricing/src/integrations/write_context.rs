@@ -76,9 +76,12 @@ impl InProcessPricingWritePort {
         channel: Option<crate::PricingChannelRuntime>,
     ) -> Self {
         Self {
-            inner: PricingService::new(db, event_bus)
-                .with_product_catalog_read_runtime(product_runtime)
-                .with_channel_runtime(channel),
+            inner: PricingService::new_with_product_catalog_read_runtime(
+                db,
+                event_bus,
+                product_runtime,
+            )
+            .with_channel_runtime(channel),
         }
     }
 

@@ -116,6 +116,7 @@ pub struct ProductCatalogReadRuntime {
     variant_inventory_transaction_port:
         Option<Arc<crate::NativeProductVariantInventoryTransactionPort>>,
     variant_pricing_reference_port: Option<Arc<crate::NativeProductVariantPricingReferencePort>>,
+    catalog_price_revision_port: Option<Arc<crate::NativeProductCatalogPriceRevisionPort>>,
     schema_read_port: Option<Arc<dyn ProductCatalogSchemaReadPort>>,
     storefront_attribute_filter_read_port:
         Option<Arc<dyn ProductStorefrontAttributeFilterReadPort>>,
@@ -140,6 +141,7 @@ impl ProductCatalogReadRuntime {
             variant_inventory_reference_read_port: None,
             variant_inventory_transaction_port: None,
             variant_pricing_reference_port: None,
+            catalog_price_revision_port: None,
             schema_read_port: None,
             storefront_attribute_filter_read_port: None,
             storefront_http_read_port: None,
@@ -227,6 +229,9 @@ impl ProductCatalogReadRuntime {
             .with_variant_pricing_reference_port(
                 crate::in_process_product_variant_pricing_reference_port(),
             )
+            .with_catalog_price_revision_port(
+                crate::in_process_product_catalog_price_revision_port(),
+            )
             .with_attached_values_read_port(catalog)
     }
 
@@ -293,6 +298,20 @@ impl ProductCatalogReadRuntime {
         &self,
     ) -> Option<Arc<crate::NativeProductVariantPricingReferencePort>> {
         self.variant_pricing_reference_port.clone()
+    }
+
+    pub fn with_catalog_price_revision_port(
+        mut self,
+        port: Arc<crate::NativeProductCatalogPriceRevisionPort>,
+    ) -> Self {
+        self.catalog_price_revision_port = Some(port);
+        self
+    }
+
+    pub fn catalog_price_revision_port(
+        &self,
+    ) -> Option<Arc<crate::NativeProductCatalogPriceRevisionPort>> {
+        self.catalog_price_revision_port.clone()
     }
 
     pub fn with_schema_read_port(

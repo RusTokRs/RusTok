@@ -1273,3 +1273,394 @@ async fn batch_base_price_inserts_persist_both_channel_aliases() {
         assert_eq!(row.amount, amount);
     }
 }
+
+// The selected native participant observes the real durable event in the caller
+// transaction, then delegates to the real Product revision writer. Injecting a
+// refusal *after* the owner write proves rollback of both owners and the outbox.
+struct ObservedCatalogPriceRevision {
+    changes: std::sync::Mutex<Vec<rustok_product_ports::ProductCatalogPriceRevision>>,
+    reject_after_record: bool,
+}
+
+#[async_trait::async_trait]
+impl rustok_product_ports::ProductCatalogPriceRevisionPort for ObservedCatalogPriceRevision {
+    type Transaction = sea_orm::DatabaseTransaction;
+    type DatabaseError = sea_orm::DbErr;
+    type CoreError = rustok_core::error::Error;
+
+    async fn record_base_price_change_in_tx(
+        &self,
+        txn: &Self::Transaction,
+        change: rustok_product_ports::ProductCatalogPriceRevision,
+    ) -> Result<(), rustok_product_ports::ProductPricingFailure<Self::DatabaseError, Self::CoreError>>
+    {
+        let row = rustok_outbox::entity::Entity::find_by_id(change.price_event_id)
+            .one(txn)
+            .await?
+            .expect("selected Product participant reads Pricing's uncommitted outbox");
+        let envelope: rustok_events::EventEnvelope = serde_json::from_value(row.payload).unwrap();
+        assert_eq!(row.tenant_id, Some(change.tenant_id));
+        assert_eq!(envelope.id, change.price_event_id);
+        assert_eq!(envelope.actor_id, Some(change.actor_id));
+        assert!(matches!(
+            envelope.event,
+            DomainEvent::PriceUpdated { product_id, variant_id, .. }
+                if product_id == change.product_id && variant_id == change.variant_id
+        ));
+        rustok_product::in_process_product_catalog_price_revision_port()
+            .record_base_price_change_in_tx(txn, change)
+            .await?;
+        self.changes.lock().unwrap().push(change);
+        if self.reject_after_record {
+            return Err(rustok_product_ports::ProductPricingFailure::Core(
+                rustok_core::error::Error::Internal("injected Product revision refusal".into()),
+            ));
+        }
+        Ok(())
+    }
+}
+
+async fn catalog_price_revision_fixture(
+    reject_after_record: bool,
+) -> (
+    DatabaseConnection,
+    PricingService,
+    Uuid,
+    Uuid,
+    Uuid,
+    Arc<ObservedCatalogPriceRevision>,
+) {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema_with_outbox(&db).await;
+    let events = support::outbox_event_bus(&db);
+    let (_, catalog) = pricing_fixture(&db, events.clone());
+    let tenant = Uuid::new_v4();
+    let (product, sku) = create_test_product(&catalog, tenant).await;
+    let revision = Arc::new(ObservedCatalogPriceRevision {
+        changes: Default::default(),
+        reject_after_record,
+    });
+    let runtime = rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone())
+        .with_catalog_price_revision_port(revision.clone());
+    let pricing =
+        PricingService::new_with_product_catalog_read_runtime(db.clone(), events, runtime)
+            .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
+                rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+            )));
+    (db, pricing, tenant, product, sku, revision)
+}
+
+fn batch_price(
+    currency: &str,
+    amount: Decimal,
+    channel: Option<Uuid>,
+) -> rustok_commerce_foundation::dto::PriceInput {
+    rustok_commerce_foundation::dto::PriceInput {
+        currency_code: currency.into(),
+        channel_id: channel,
+        channel_slug: None,
+        amount,
+        compare_at_amount: None,
+    }
+}
+
+#[tokio::test]
+async fn selected_product_revision_references_last_unscoped_batch_event_once() {
+    use rustok_product::entities::product_variant;
+    let (db, service, tenant, product, sku, selected) = catalog_price_revision_fixture(false).await;
+    let channel = Uuid::new_v4();
+    seed_pricing_channel(&db, tenant, channel, "web").await;
+    let before = product_variant::Entity::find_by_id(sku)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let actor = Uuid::new_v4();
+    service
+        .set_prices(
+            tenant,
+            actor,
+            sku,
+            vec![
+                batch_price("USD", dec!(10), None),
+                batch_price("EUR", dec!(20), None),
+                batch_price("USD", dec!(30), Some(channel)),
+            ],
+        )
+        .await
+        .unwrap();
+
+    let changes = selected.changes.lock().unwrap().clone();
+    assert_eq!(changes.len(), 1);
+    let change = changes[0];
+    assert_eq!(
+        (
+            change.tenant_id,
+            change.product_id,
+            change.variant_id,
+            change.actor_id
+        ),
+        (tenant, product, sku, actor)
+    );
+    let event = rustok_outbox::entity::Entity::find_by_id(change.price_event_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let event: rustok_events::EventEnvelope = serde_json::from_value(event.payload).unwrap();
+    assert!(
+        matches!(event.event, DomainEvent::PriceUpdated { currency, new_amount: 2000, .. } if currency == "EUR")
+    );
+    let after = product_variant::Entity::find_by_id(sku)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.revision, before.revision + 1);
+    assert_eq!(after.index_revision, before.index_revision + 1);
+    // Scoped-only authoring still publishes its own Pricing event, but does
+    // not call the Product revision participant or change the catalog counters.
+    service
+        .set_prices(
+            tenant,
+            actor,
+            sku,
+            vec![batch_price("USD", dec!(31), Some(channel))],
+        )
+        .await
+        .unwrap();
+    assert_eq!(selected.changes.lock().unwrap().len(), 1);
+    let scoped = product_variant::Entity::find_by_id(sku)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (scoped.revision, scoped.index_revision),
+        (after.revision, after.index_revision)
+    );
+    assert_eq!(
+        service.get_price(tenant, sku, "USD").await.unwrap(),
+        Some(dec!(10))
+    );
+    assert_eq!(
+        service.get_price(tenant, sku, "EUR").await.unwrap(),
+        Some(dec!(20))
+    );
+
+    // Exercise the canonical in-process write facade with the same selected
+    // Product participant, not just the legacy PricingService entrypoints.
+    let events = support::outbox_event_bus(&db);
+    let runtime = rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone())
+        .with_catalog_price_revision_port(selected.clone());
+    let port = rustok_pricing::in_process_pricing_write_port(db.clone(), events, runtime, None);
+    let context = rustok_api::PortContext::new(
+        tenant.to_string(),
+        rustok_api::PortActor::user(actor.to_string()),
+        "en",
+        "selected-pricing-write",
+    )
+    .with_idempotency_key("selected-pricing-write")
+    .with_deadline(std::time::Duration::from_secs(2));
+    let saved = port
+        .upsert_variant_price(
+            context,
+            rustok_pricing::UpsertVariantPriceRequest {
+                variant_id: sku,
+                price_list_id: None,
+                currency_code: "USD".into(),
+                amount: dec!(12),
+                compare_at_amount: None,
+                channel_id: None,
+                channel_slug: None,
+                min_quantity: None,
+                max_quantity: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved.amount, dec!(12));
+    assert_eq!(selected.changes.lock().unwrap().len(), 2);
+    assert_eq!(
+        service.get_price(tenant, sku, "USD").await.unwrap(),
+        Some(dec!(12))
+    );
+}
+
+#[tokio::test]
+async fn selected_product_revision_failure_rolls_back_single_and_batch_price_outbox_and_revision() {
+    use rustok_product::entities::product_variant;
+    let (db, service, tenant, _, sku, selected) = catalog_price_revision_fixture(true).await;
+    let before = product_variant::Entity::find_by_id(sku)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let event_count = rustok_outbox::entity::Entity::find()
+        .count(&db)
+        .await
+        .unwrap();
+    let actor = Uuid::new_v4();
+    assert!(
+        service
+            .set_price(tenant, actor, sku, "USD", dec!(10), None)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        service.get_price(tenant, sku, "USD").await.unwrap(),
+        Some(dec!(99.99))
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        event_count
+    );
+
+    assert!(
+        service
+            .set_prices(
+                tenant,
+                actor,
+                sku,
+                vec![
+                    batch_price("USD", dec!(11), None),
+                    batch_price("EUR", dec!(20), None),
+                ]
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        service.get_price(tenant, sku, "USD").await.unwrap(),
+        Some(dec!(99.99))
+    );
+    assert_eq!(service.get_price(tenant, sku, "EUR").await.unwrap(), None);
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        event_count
+    );
+    let after = product_variant::Entity::find_by_id(sku)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (after.revision, after.index_revision),
+        (before.revision, before.index_revision)
+    );
+    let changes = selected.changes.lock().unwrap().clone();
+    assert_eq!(changes.len(), 2);
+    for change in changes {
+        assert!(
+            rustok_outbox::entity::Entity::find_by_id(change.price_event_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+struct ForeignPricingReference;
+
+#[async_trait::async_trait]
+impl rustok_product_ports::ProductVariantPricingReferencePort for ForeignPricingReference {
+    type Transaction = sea_orm::DatabaseTransaction;
+    type StorageError = sea_orm::DbErr;
+
+    async fn read_variant_parents_in_tx(
+        &self,
+        _: &Self::Transaction,
+        _: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<rustok_product_ports::ProductVariantParentReference>, Self::StorageError> {
+        Ok(ids
+            .iter()
+            .map(
+                |&variant_id| rustok_product_ports::ProductVariantParentReference {
+                    tenant_id: Uuid::new_v4(),
+                    product_id: Uuid::new_v4(),
+                    variant_id,
+                },
+            )
+            .collect())
+    }
+    async fn lock_variant_for_pricing_in_tx(
+        &self,
+        _: &Self::Transaction,
+        _: Uuid,
+        variant_id: Uuid,
+    ) -> Result<Option<rustok_product_ports::ProductVariantParentReference>, Self::StorageError>
+    {
+        Ok(Some(rustok_product_ports::ProductVariantParentReference {
+            tenant_id: Uuid::new_v4(),
+            product_id: Uuid::new_v4(),
+            variant_id,
+        }))
+    }
+}
+
+#[tokio::test]
+async fn missing_or_foreign_selected_product_authority_never_falls_back_to_local_rows() {
+    let (db, real, tenant, _, sku, selected) = catalog_price_revision_fixture(false).await;
+    let events = support::outbox_event_bus(&db);
+    let catalog = Arc::new(CatalogService::new(db.clone(), events.clone()));
+    let runtime = || {
+        rustok_product::ProductCatalogReadRuntime::new(
+            catalog.clone(),
+            rustok_product::ProductCatalogReadProfile::EmbeddedNative,
+        )
+    };
+    let absent = PricingService::new_with_product_catalog_read_runtime(
+        db.clone(),
+        events.clone(),
+        runtime(),
+    );
+    let missing_revision = PricingService::new_with_product_catalog_read_runtime(
+        db.clone(),
+        events.clone(),
+        runtime().with_variant_pricing_reference_port(
+            rustok_product::in_process_product_variant_pricing_reference_port(),
+        ),
+    );
+    let foreign = PricingService::new_with_product_catalog_read_runtime(
+        db.clone(),
+        events,
+        runtime()
+            .with_variant_pricing_reference_port(Arc::new(ForeignPricingReference))
+            .with_catalog_price_revision_port(selected.clone()),
+    );
+    let before = rustok_outbox::entity::Entity::find()
+        .count(&db)
+        .await
+        .unwrap();
+    let actor = Uuid::new_v4();
+    for rejected in [&absent, &missing_revision, &foreign] {
+        assert!(
+            rejected
+                .set_price(tenant, actor, sku, "USD", dec!(10), None)
+                .await
+                .is_err()
+        );
+    }
+    assert!(absent.get_price(tenant, sku, "USD").await.is_err());
+    assert!(foreign.get_variant_prices(tenant, sku).await.is_err());
+    assert_eq!(
+        real.get_price(tenant, sku, "USD").await.unwrap(),
+        Some(dec!(99.99))
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        before
+    );
+    assert!(selected.changes.lock().unwrap().is_empty());
+}

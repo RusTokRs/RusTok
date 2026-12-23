@@ -1,10 +1,12 @@
 //! Product-owned native Pricing structural and locking authority.
-use crate::NativeProductVariantPricingReferencePort;
 use crate::services::catalog_references;
+use crate::{
+    CommerceError, NativeProductCatalogPriceRevisionPort, NativeProductVariantPricingReferencePort,
+};
 use async_trait::async_trait;
 use rustok_product_ports::{
-    MAX_STOREFRONT_BASE_PRICE_SKUS, ProductVariantParentReference,
-    ProductVariantPricingReferencePort,
+    MAX_STOREFRONT_BASE_PRICE_SKUS, ProductCatalogPriceRevision, ProductCatalogPriceRevisionPort,
+    ProductPricingFailure, ProductVariantParentReference, ProductVariantPricingReferencePort,
 };
 use sea_orm::{DatabaseTransaction, DbErr};
 use std::sync::Arc;
@@ -81,5 +83,48 @@ impl ProductVariantPricingReferencePort for ProductVariantPricingReferenceAdapte
             product_id,
             variant_id,
         }))
+    }
+}
+
+struct ProductCatalogPriceRevisionAdapter;
+
+/// Select the Product revision/Index refresh participant for native Pricing commands.
+pub fn in_process_product_catalog_price_revision_port() -> Arc<NativeProductCatalogPriceRevisionPort>
+{
+    Arc::new(ProductCatalogPriceRevisionAdapter)
+}
+
+#[async_trait]
+impl ProductCatalogPriceRevisionPort for ProductCatalogPriceRevisionAdapter {
+    type Transaction = DatabaseTransaction;
+    type DatabaseError = DbErr;
+    type CoreError = rustok_core::error::Error;
+
+    async fn record_base_price_change_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        change: ProductCatalogPriceRevision,
+    ) -> Result<(), ProductPricingFailure<DbErr, Self::CoreError>> {
+        if change.actor_id.is_nil() {
+            return Err(ProductPricingFailure::Validation(
+                "Catalog base-price revision requires an actor identity".into(),
+            ));
+        }
+        catalog_references::record_catalog_base_price_change_in_tx(
+            txn,
+            change.tenant_id,
+            change.product_id,
+            change.variant_id,
+            change.price_event_id,
+            Some(change.actor_id),
+        )
+        .await
+        .map_err(|error| match error {
+            CommerceError::Database(error) => ProductPricingFailure::Database(error),
+            CommerceError::Core(error) => ProductPricingFailure::Core(error),
+            _ => ProductPricingFailure::Core(rustok_core::error::Error::Internal(
+                "Product catalog price revision could not be recorded".into(),
+            )),
+        })
     }
 }
