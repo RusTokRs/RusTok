@@ -27,7 +27,7 @@ It operates strictly as a transport boundary:
 
 ### Primary public types, traits, and constants
 
-- `ARTIFACT_NODE_AGENT_PROTOCOL_REVISION`: Constant identifying the current external framing revision (`1`).
+- `ARTIFACT_NODE_AGENT_PROTOCOL_REVISION`: Constant identifying the current dynamic agent framing revision (`2`); claim and heartbeat receipts require the database issue sample and persisted expiry.
 - `NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION`: Separate native agent framing revision (`3`).
 - `ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE`: Maximum allowable message size for agent payloads (`1 MiB`).
 - `ARTIFACT_NODE_RECONCILIATION_MAX_MESSAGE_SIZE`: Maximum allowable message size for reconciliation payloads (`1 MiB`).

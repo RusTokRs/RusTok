@@ -1,4 +1,4 @@
-use rustok_api::context::scope_matches;
+use rustok_api::context::{oauth_scope_list_is_bounded, scope_matches};
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
 
@@ -19,9 +19,9 @@ impl OAuthAppService {
         tenant_id: Uuid,
         scopes: Vec<String>,
     ) -> Result<()> {
-        if scopes.is_empty() {
+        if scopes.is_empty() || !oauth_scope_list_is_bounded(&scopes) {
             return Err(Error::BadRequest(
-                "OAuth consent must include at least one scope".to_string(),
+                "OAuth consent scopes are empty, invalid or excessive".to_string(),
             ));
         }
 
@@ -62,22 +62,21 @@ impl OAuthAppService {
                 "OAuth consent authority is inactive or mismatched".to_string(),
             ));
         }
-        if scopes.is_empty() {
+        if scopes.is_empty() || !oauth_scope_list_is_bounded(&scopes) {
             return Err(Error::BadRequest(
-                "OAuth consent must include at least one scope".to_string(),
+                "OAuth consent scopes are empty, invalid or excessive".to_string(),
             ));
         }
         let allowed_scopes = app
             .decoded_scopes()
             .map_err(|_| Error::InternalServerError)?;
+        if !oauth_scope_list_is_bounded(&allowed_scopes) {
+            return Err(Error::BadRequest(
+                "OAuth application scope policy is invalid".into(),
+            ));
+        }
         let mut normalized = Vec::with_capacity(scopes.len());
         for scope in scopes {
-            let scope = scope.trim().to_string();
-            if scope.is_empty() {
-                return Err(Error::BadRequest(
-                    "OAuth consent contains an empty scope".to_string(),
-                ));
-            }
             if !scope_matches(&allowed_scopes, &scope) {
                 return Err(Error::BadRequest(format!(
                     "OAuth consent scope `{scope}` is not allowed by the application"

@@ -3,7 +3,9 @@
 This support crate supplies the typed mTLS gRPC boundaries for the durable
 artifact-node reconciliation owner. `ArtifactNodeService` is the narrow
 deployment node-agent surface: an agent can claim, heartbeat, and report only
-owner-issued assignments. `ArtifactNodeReconciliationService` is a separately
+owner-issued assignments. Dynamic revision 2 includes the final database issue
+sample in claim and heartbeat replies; drain old dynamic agents and upgrade
+controller and agents together. `ArtifactNodeReconciliationService` is a separately
 composed deployment-operator surface for submitting a bounded desired
 topology.
 

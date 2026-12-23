@@ -316,6 +316,10 @@ mod tests {
     fn protocol_revision_fails_closed() {
         assert!(validate_protocol_revision(ARTIFACT_NODE_AGENT_PROTOCOL_REVISION).is_ok());
         assert_eq!(
+            validate_protocol_revision(1).unwrap_err().code(),
+            tonic::Code::FailedPrecondition
+        );
+        assert_eq!(
             validate_protocol_revision(ARTIFACT_NODE_AGENT_PROTOCOL_REVISION + 1)
                 .expect_err("revision mismatch")
                 .code(),

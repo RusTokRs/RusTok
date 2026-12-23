@@ -42,7 +42,14 @@ impl AuthLifecycleService {
         refresh_token: &str,
         expected_session_id: Option<uuid::Uuid>,
     ) -> std::result::Result<(), AuthLifecycleError> {
-        let token_hash = hash_refresh_token(refresh_token);
+        let token_hash =
+            rustok_auth::hash_presented_refresh_token(refresh_token).ok_or_else(|| {
+                if expected_session_id.is_some() {
+                    AuthLifecycleError::SessionLineageMismatch
+                } else {
+                    AuthLifecycleError::InvalidRefreshToken
+                }
+            })?;
         let db = ctx.db();
         // Locate without taking a session lock, then serialize on the user.
         // A digest or expected ID is not proof of ownership until re-read.

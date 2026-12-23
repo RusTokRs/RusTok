@@ -558,6 +558,60 @@ AST failure, exit 0, 1/4 JSON parity; Page Builder corpus also
 identical across worker counts. No new IDs, Product scans, owner-code
 edits or manually dispatched full CI.
 
+### Failure propagation: configured HTTP clients and build-script write evidence — 2026-12-23
+
+Return to error-preservation review outside JSON buffers. Historical
+Modules change `ffff950c8` replaced a configured HTTP capability
+client's build().unwrap_or_default() with a propagated construction
+error. The old builder specified a timeout and redirect policy; a
+default client is not equivalent to the configured one. Exact historical
+parent/repaired capability_http.rs replay changes 0→1 / 0→0 with
+the new scanner. This is a source-level unsafe fallback, not proof of a
+real deployed construction failure.
+
+Existing P-ANTI-SWALLOW now recognizes explicitly configured reqwest
+Client::builder (qualified or direct unrenamed module/root Client import),
+one or more witnessed timeout/redirect steps, build and immediate
+unwrap_or_default. Bounded lexical module/function traversal includes
+real non-test feature-gated constructors. It excludes unconfigured,
+unrelated/custom/unknown chains, local items, shadowing generics,
+renamed conflicting imports, conditional syntax and deferred bodies.
+No blanket builder-name warning, no automatic remediation or new ID.
+The pinned reqwest 0.13.5 implementation confirms that timeout is
+optional by default and Client::default uses Client::new, which constructs
+from fresh defaults and can panic if initialization fails again.
+
+Exact 870d28c vs candidate on Core src 56 files 7→8,
+Security src 21 files 2→4, Modules src 402 files 81→81:
+only three current review sites, Core security/audit.rs:87 and
+Security adapters/captcha.rs:114,172. All other JSON finding objects
+preserved; 0 AST failures. The prior Modules fix stays clean;
+no changes to owner code or business policy.
+
+The build-script-only P-RUST-IO-ERROR-DISCARDED producer now also
+uses the shared bounded selected-root query to annotate exact
+read→write consequence. The actual Pages build.rs finding remains
+one advisory at line 22, additionally demonstrates the same defaulted
+local buffer reaching the standard write at line 23; the preceding
+runtime reproduction (empty derived file on missing read) is reused,
+not repeated. If binding, flow or work is uncertain the ordinary read
+warning remains. Ordinary library scans and other build-script rules
+are unchanged, no whole-file flow when no selected read candidate.
+
+Pinned typed reqwest 0.13.5 reduced control (default features disabled,
+no network request) forces a builder error with an invalid header:
+the failed configured build is an Err; the fallback Debug
+configuration equals an ordinary default and differs from the valid
+client with timeout/redirect configured. Clippy all/pedantic/nursery
+does not report the fallback. This deterministic control does not
+assert that the exact production timeout-only constructors fail
+under ordinary conditions. Fifteen focused tests (7 shared
+flow/root, 8 hygiene), strict Doctor Clippy/fmt and staged
+architecture/remediation passed. Strict five-Rust-file delta:
+one existing finding omitted, 0 new/0 parse, exit 0, worker 1/4
+JSON equal; Security corpus also byte-identical between worker counts.
+No Product scan, owner-code edits, new IDs or manual full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

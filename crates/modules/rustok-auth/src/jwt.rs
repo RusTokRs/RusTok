@@ -1,7 +1,7 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{Duration, Utc};
 use jsonwebtoken::{Algorithm, Header, Validation, decode, encode};
-use rustok_api::{AuthPrincipalKind, context::is_oauth_scope_token};
+use rustok_api::{AuthPrincipalKind, context::oauth_scope_list_is_bounded};
 use rustok_core::UserRole;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -13,9 +13,26 @@ use crate::config::AuthConfig;
 use crate::error::{AuthError, Result};
 use crate::jwt_keyring::{JwtPurpose, ValidatedJwtKeyring};
 
+/// Bound the complete bearer before parsing or signature verification, not just
+/// its small JOSE header. Issuance enforces the same wire contract.
+pub const MAX_AUTH_JWT_BYTES: usize = 16 * 1024;
+
 const DIRECT_GRANT_TYPE: &str = "direct";
 const PASSWORD_RESET_PURPOSE: &str = "password_reset";
 const EMAIL_VERIFICATION_PURPOSE: &str = "email_verification";
+// The bound recovery owner uses a structured subject. Legacy email-only
+// encoders keep their normalization; structured claims preserve exact UUID,
+// revision and fingerprint spellings (never lowercase the entire subject).
+pub(crate) const RECOVERY_SUBJECT_SEPARATOR: char = '\u{001f}';
+
+fn recovery_link_subject(input: &str) -> String {
+    if input.contains(RECOVERY_SUBJECT_SEPARATOR) {
+        input.to_owned()
+    } else {
+        input.trim().to_lowercase()
+    }
+}
+
 const INVITE_PURPOSE: &str = "invite";
 
 // ─── Claims ──────────────────────────────────────────────────────────
@@ -212,10 +229,7 @@ pub fn issue_oauth_access_token(
         || input.tenant_id.is_nil()
         || input.client_id.is_nil()
         || input.token_id.is_nil()
-        || input
-            .scopes
-            .iter()
-            .any(|scope| !is_oauth_scope_token(scope))
+        || !oauth_scope_list_is_bounded(input.scopes)
     {
         return Err(AuthError::TokenEncodingFailed);
     }
@@ -278,6 +292,9 @@ pub struct OauthAccessTokenInput<'a> {
 }
 
 pub fn decode_access_token(config: &AuthConfig, token: &str) -> Result<Claims> {
+    if token.len() > MAX_AUTH_JWT_BYTES {
+        return Err(AuthError::InvalidAccessToken);
+    }
     let token = token.trim();
     if token.is_empty() {
         return Err(AuthError::InvalidAccessToken);
@@ -314,10 +331,7 @@ fn valid_access_subject(claims: &Claims) -> bool {
             claims.client_id.is_some_and(|id| !id.is_nil())
                 && claims.jti.is_some_and(|id| !id.is_nil())
                 && claims.direct_nonce.is_none()
-                && claims
-                    .scopes
-                    .iter()
-                    .all(|scope| is_oauth_scope_token(scope))
+                && oauth_scope_list_is_bounded(&claims.scopes)
         }
         None => false,
     }
@@ -343,8 +357,7 @@ pub fn issue_password_reset_token(
     ttl_seconds: u64,
     deadline: Option<chrono::DateTime<Utc>>,
 ) -> Result<String> {
-    let email = email.trim();
-    if email.is_empty() || tenant_id.is_nil() {
+    if email.len() > MAX_AUTH_JWT_BYTES || email.trim().is_empty() || tenant_id.is_nil() {
         return Err(AuthError::TokenEncodingFailed);
     }
     tracing::debug!(tenant_id = %tenant_id, "Encoding password reset token");
@@ -352,7 +365,7 @@ pub fn issue_password_reset_token(
     let exp = recovery_token_expiration(now, ttl_seconds, deadline)?;
 
     let claims = PasswordResetClaims {
-        sub: email.to_lowercase(),
+        sub: recovery_link_subject(email),
         tenant_id,
         purpose: PASSWORD_RESET_PURPOSE.to_string(),
         iss: config.issuer().to_owned(),
@@ -368,6 +381,9 @@ pub fn decode_password_reset_token(
     config: &AuthConfig,
     token: &str,
 ) -> Result<PasswordResetClaims> {
+    if token.len() > MAX_AUTH_JWT_BYTES {
+        return Err(AuthError::InvalidResetToken);
+    }
     let token = token.trim();
     if token.is_empty() {
         return Err(AuthError::InvalidResetToken);
@@ -406,8 +422,7 @@ pub fn issue_email_verification_token(
     ttl_seconds: u64,
     deadline: Option<chrono::DateTime<Utc>>,
 ) -> Result<String> {
-    let email = email.trim();
-    if email.is_empty() || tenant_id.is_nil() {
+    if email.len() > MAX_AUTH_JWT_BYTES || email.trim().is_empty() || tenant_id.is_nil() {
         return Err(AuthError::TokenEncodingFailed);
     }
     tracing::debug!(tenant_id = %tenant_id, "Encoding email verification token");
@@ -415,7 +430,7 @@ pub fn issue_email_verification_token(
     let exp = recovery_token_expiration(now, ttl_seconds, deadline)?;
 
     let claims = EmailVerificationClaims {
-        sub: email.to_lowercase(),
+        sub: recovery_link_subject(email),
         tenant_id,
         purpose: EMAIL_VERIFICATION_PURPOSE.to_string(),
         iss: config.issuer().to_owned(),
@@ -431,6 +446,9 @@ pub fn decode_email_verification_token(
     config: &AuthConfig,
     token: &str,
 ) -> Result<EmailVerificationClaims> {
+    if token.len() > MAX_AUTH_JWT_BYTES {
+        return Err(AuthError::InvalidVerificationToken);
+    }
     let token = token.trim();
     if token.is_empty() {
         return Err(AuthError::InvalidVerificationToken);
@@ -487,6 +505,9 @@ pub fn encode_invite_token(
 }
 
 pub fn decode_invite_token(config: &AuthConfig, token: &str) -> Result<InviteClaims> {
+    if token.len() > MAX_AUTH_JWT_BYTES {
+        return Err(AuthError::InvalidInviteToken);
+    }
     let token = token.trim();
     if token.is_empty() {
         return Err(AuthError::InvalidInviteToken);
@@ -594,8 +615,12 @@ fn encode_for_purpose<T: Serialize>(
 ) -> Result<String> {
     config.with_jwt_operation(|prepared| {
         let ring = prepared.for_purpose(purpose);
-        encode(&prepared_header(ring, purpose), claims, ring.signing_key())
-            .map_err(|_| AuthError::TokenEncodingFailed)
+        let token = encode(&prepared_header(ring, purpose), claims, ring.signing_key())
+            .map_err(|_| AuthError::TokenEncodingFailed)?;
+        if token.len() > MAX_AUTH_JWT_BYTES {
+            return Err(AuthError::TokenEncodingFailed);
+        }
+        Ok(token)
     })
 }
 
@@ -620,7 +645,31 @@ struct AuthJwtHeader {
 }
 
 fn auth_jwt_header(token: &str) -> Result<AuthJwtHeader> {
-    let (encoded, _) = token.split_once('.').ok_or(AuthError::InvalidAccessToken)?;
+    if token.len() > MAX_AUTH_JWT_BYTES {
+        return Err(AuthError::InvalidAccessToken);
+    }
+    let mut segments = token.split('.');
+    let encoded = segments
+        .next()
+        .filter(|part| !part.is_empty())
+        .ok_or(AuthError::InvalidAccessToken)?;
+    let payload = segments
+        .next()
+        .filter(|part| !part.is_empty())
+        .ok_or(AuthError::InvalidAccessToken)?;
+    let signature = segments
+        .next()
+        .filter(|part| !part.is_empty())
+        .ok_or(AuthError::InvalidAccessToken)?;
+    if segments.next().is_some()
+        || [encoded, payload, signature].iter().any(|part| {
+            !part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        })
+    {
+        return Err(AuthError::InvalidAccessToken);
+    }
     // Every supported header has three small scalar fields. Bound work
     // before allocating or parsing attacker-controlled header JSON.
     if encoded.len() > 1024 {
@@ -1759,6 +1808,31 @@ mod tests {
         assert_eq!(parsed.typ, "JWT");
         let oversized = format!("{}.e30.signature", "a".repeat(1025));
         assert!(auth_jwt_header(&oversized).is_err());
+    }
+
+    #[test]
+    fn jwt_wire_admission_bounds_all_segments_and_issuance() {
+        let config = test_config();
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","typ":"JWT","kid":"a"}"#);
+        for token in [
+            format!("{header}.{}.sig", "x".repeat(MAX_AUTH_JWT_BYTES)),
+            format!("{header}.e30.{}", "x".repeat(MAX_AUTH_JWT_BYTES)),
+            format!("{header}..sig"),
+            format!("{header}.e30."),
+            format!("{header}.e30.sig.extra"),
+            format!("{header}.e30=.sig"),
+        ] {
+            assert!(auth_jwt_header(&token).is_err());
+            assert!(decode_access_token(&config, &token).is_err());
+            assert!(decode_password_reset_token(&config, &token).is_err());
+            assert!(decode_email_verification_token(&config, &token).is_err());
+            assert!(decode_invite_token(&config, &token).is_err());
+        }
+        let huge = serde_json::json!({"sub":"x".repeat(MAX_AUTH_JWT_BYTES)});
+        assert!(matches!(
+            encode_for_purpose(&config, JwtPurpose::Access, &huge),
+            Err(AuthError::TokenEncodingFailed)
+        ));
     }
 
     #[test]

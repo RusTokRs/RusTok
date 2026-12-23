@@ -3968,7 +3968,11 @@ workers, transports, and UI.
   absence or malformed identity cannot authorize replacement. Sequence
   allocation uses history. Stock node monitoring rotates older observations
   and refreshes exact Healthy/Active evidence without granting activation;
-  an unavailable monitor is retried then reported as failure. Physical
+  an unavailable monitor is retried then reported as failure. Dynamic
+  claim/replay and heartbeat expose a final bounded DB-clock window;
+  revision 2 agents deduct full RPC delay, fence new local work and reject
+  late renewals. Coordinate controller/agent upgrade after draining old
+  agents. Physical
   process/traffic proof and lease-loss external fencing remain open.
   The server's non-lifecycle artifact executor now consumes the read-only
   `SeaOrmArtifactNodeReadiness` gate before CAS/sandbox execution. It requires

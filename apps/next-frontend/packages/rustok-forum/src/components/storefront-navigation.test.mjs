@@ -520,3 +520,93 @@ test('published category and topic feed slots reuse the same route workspace', (
   assert.match(native, /data-rustok-forum-part-source=block_layout.topics.then_some\("topics-v1"\)/);
   assert.match(native, /topics=topics_page/);
 });
+
+test('published topic parts stay in the current thread, even in separate layout slots', () => {
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const portal = readFileSync(new URL('../../../rustok-pages/src/components/published-forum-workspace-portal.tsx', import.meta.url), 'utf8');
+  assert.match(portal, /allowThreadParts && marker === "opening-v1"/);
+  assert.match(portal, /allowThreadParts && marker === "replies-v1"/);
+  assert.match(portal, /allowThreadParts && marker === "outline-v1"/);
+  assert.match(detail, /createPortal\(<div ref=\{navigation.openingRef\}/);
+  assert.match(detail, /createPortal\(<div ref=\{navigation.repliesRef\}/);
+  assert.match(detail, /focusForumReplyPost\(anchorId, navigation.repliesRef.current \?\? navigation.postsRef.current\)/);
+  assert.match(native, /thread_reading_position\(posts_root, opening_root, replies_root, replies\)/);
+  assert.match(native, /data-rustok-forum-part-source="opening-v1"/);
+  assert.match(native, /data-rustok-forum-part-source="replies-v1"/);
+  assert.match(native, /block_layout.outline.then_some\("outline-v1"\)/);
+});
+
+test('topic tags can move separately without losing their route filter context', () => {
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const tags = readFileSync(new URL('./topic-tags.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const bridge = readFileSync(new URL('../../../../../../crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', import.meta.url), 'utf8');
+  assert.match(detail, /const topicTags = <TopicTags terms=\{topic.tagTerms\} feedHref=\{discussionHref\}/);
+  assert.match(detail, /slots.tags \? createPortal\(topicTags, slots.tags\) : topicTags/);
+  assert.match(tags, /forumTagHref\(feedHref, id\)/);
+  assert.match(native, /data-rustok-forum-part-source=block_layout.tags.then_some\("tags-v1"\)/);
+  assert.match(native, /forum_storefront_tag_href\(&tag_feed_href, Some\(tag.id\)\)/);
+  assert.ok(bridge.includes('["tags", "opening", "replies", "outline"]'));
+});
+
+test('native placement extracts nested tag chips before moving the opening block', () => {
+  const bridge = readFileSync(new URL('../../../../../../crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', import.meta.url), 'utf8');
+  const start = bridge.indexOf('  function placeForumWorkspace(script) {');
+  const end = bridge.indexOf('  function cartAvailable', start);
+  assert.ok(start >= 0 && end > start);
+
+  function scenario(tagsEnabled) {
+    const htmlNamespace = 'http://www.w3.org/1999/xhtml';
+    const node = (attrs = {}, children = []) => {
+      const n = {
+        attrs, children: [], parentElement: null, textContent: '',
+        namespaceURI: htmlNamespace,
+        getAttribute(key) { return this.attrs[key] ?? null; },
+        matches(selector) { return selector.includes('aside[') && this.attrs.root === 'aside'; },
+        appendChild(child) {
+          if (child.parentElement) {
+            child.parentElement.children = child.parentElement.children.filter((entry) => entry !== child);
+          }
+          this.children.push(child);
+          child.parentElement = this;
+        },
+      };
+      for (const child of children) n.appendChild(child);
+      return n;
+    };
+    const tags = node({ 'data-rustok-forum-part-source': 'tags-v1' });
+    const opening = node({ 'data-rustok-forum-part-source': 'opening-v1' }, [tags]);
+    const aside = node({ root: 'aside' }, [opening]);
+    const source = node({
+      'data-rustok-forum-opening-enabled': 'true',
+      'data-rustok-forum-tags-enabled': tagsEnabled ? 'true' : null,
+    }, [aside]);
+    const tagSlot = node({ 'data-rustok-forum-workspace': 'tags-v1' });
+    const openingSlot = node({ 'data-rustok-forum-workspace': 'opening-v1' });
+    const body = node({}, [openingSlot, tagSlot]);
+    const host = node({}, [body, source]);
+    host.matches = () => true;
+    host.querySelectorAll = (selector) => selector.includes('data-fly-page-body') ? [body] : [source];
+    const descendants = (root) => root.children.flatMap((child) => [child, ...descendants(child)]);
+    const matching = (root, selector) => {
+      const m = selector.match(/\[([^=]+)='([^']+)'\]/);
+      return m ? descendants(root).filter((child) => child.getAttribute(m[1]) === m[2]) : [];
+    };
+    body.querySelectorAll = (selector) => matching(body, selector);
+    source.querySelectorAll = (selector) => matching(source, selector);
+    openingSlot.closest = tagSlot.closest = () => host;
+    const mount = new Function('enabledModules', 'landingRoot',
+      bridge.slice(start, end) + '\nreturn placeForumWorkspace;')(
+      () => new Set(['pages', 'forum']),
+      () => body,
+    );
+    mount({ nonce: 'verified', matches: () => true, parentElement: host });
+    assert.deepEqual(openingSlot.children, [opening]);
+    assert.equal(aside.hidden, true);
+    assert.deepEqual(tagSlot.children, tagsEnabled ? [tags] : []);
+    assert.deepEqual(opening.children, tagsEnabled ? [] : [tags]);
+  }
+  scenario(true);
+  scenario(false);
+});

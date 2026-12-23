@@ -3,7 +3,7 @@
 use super::{
     conditional_attributes, conditional_expression, is_test_item,
     json_size::{self, Encoding, propagated_serializer},
-    local_path_name, path_matches, plain_binding, strip_parens,
+    local_path_name, path_matches, plain_binding, root_import, strip_parens,
 };
 use proc_macro2::{TokenStream, TokenTree};
 use syn::parse::Parser;
@@ -12,23 +12,6 @@ use syn::spanned::Spanned;
 use syn::{
     Block, Expr, GenericParam, Generics, Ident, Item, Lit, PathArguments, Stmt, Token, UseTree,
 };
-
-fn root_import(tree: &UseTree, module: &str, symbol: &str) -> bool {
-    let UseTree::Path(path) = tree else {
-        return false;
-    };
-    if path.ident != module {
-        return false;
-    }
-    match &*path.tree {
-        UseTree::Name(name) => name.ident == symbol,
-        UseTree::Group(group) => group
-            .items
-            .iter()
-            .any(|item| matches!(item, UseTree::Name(name) if name.ident == symbol)),
-        _ => false,
-    }
-}
 
 fn sha256_import(tree: &UseTree) -> bool {
     root_import(tree, "sha2", "Sha256")

@@ -1,6 +1,7 @@
 use super::{AstFinding, Severity, is_test_item};
 
 mod blocking_helpers;
+mod client_builds;
 mod json_digest;
 mod json_size;
 mod linear_lookup;
@@ -36,6 +37,23 @@ use syn::{
 pub(in crate::hygiene) type EvidenceSpans =
     (proc_macro2::Span, proc_macro2::Span, proc_macro2::Span);
 
+fn root_import(tree: &syn::UseTree, module: &str, symbol: &str) -> bool {
+    let syn::UseTree::Path(path) = tree else {
+        return false;
+    };
+    if path.ident != module {
+        return false;
+    }
+    match &*path.tree {
+        syn::UseTree::Name(name) => name.ident == symbol,
+        syn::UseTree::Group(group) => group
+            .items
+            .iter()
+            .any(|item| matches!(item, syn::UseTree::Name(name) if name.ident == symbol)),
+        _ => false,
+    }
+}
+
 pub(super) fn scan_observed(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
@@ -60,7 +78,17 @@ pub(super) fn scan_observed(
             "Review the executing thread and operation size; use tokio::fs or an appropriate blocking executor when needed. Preserve error, cleanup and cancellation semantics.",
         );
     }
-    report_defaulted_file_reads(&mut visitor, file, lines);
+    for line in client_builds::scan(file, lines) {
+        visitor.add(
+            line,
+            ANTI_SWALLOW,
+            "Configured HTTP Client Build Error Replaced by Default",
+            Severity::Medium,
+            "An explicitly configured reqwest client builder uses build().unwrap_or_default(). If construction fails and a default client is created instead, the requested timeout or redirect controls are lost without reporting the error.",
+            "Review the construction error and propagate it rather than silently replacing the configured client. Preserve timeout, redirect and initialization behavior; do not infer that construction has failed in production.",
+        );
+    }
+    report_defaulted_file_reads(&mut visitor, file, lines, false);
     for observation in blocking_helpers::scan(file, lines) {
         let (rule, name) = match observation.context {
             blocking_helpers::Context::Async => {
@@ -193,7 +221,7 @@ pub(super) fn scan_build_io(
         source_lines: lines,
         ..RustPatternVisitor::default()
     };
-    report_defaulted_file_reads(&mut visitor, file, lines);
+    report_defaulted_file_reads(&mut visitor, file, lines, true);
     (visitor.findings, visitor.observations)
 }
 
@@ -201,14 +229,27 @@ fn report_defaulted_file_reads(
     visitor: &mut RustPatternVisitor<'_>,
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
+    trace_writes: bool,
 ) {
-    for line in blocking_helpers::defaulted_file_reads(file, lines) {
+    let observations = blocking_helpers::defaulted_file_reads(file, lines);
+    let writes = if trace_writes && lines.iter().any(|line| line.syntax.contains("write")) {
+        blocking_helpers::defaulted_write_origins(file, &observations).0
+    } else {
+        Vec::new()
+    };
+    for line in observations {
+        let mut message = "A standard filesystem read or read_to_string immediately uses unwrap_or_default(). Missing or unreadable input (and invalid UTF-8 in read_to_string) is indistinguishable from an empty file.".to_owned();
+        if let Some((_, sink)) = writes.iter().find(|(origin, _)| *origin == line) {
+            message = format!(
+                "{message} The same defaulted buffer reaches a standard filesystem write at line {sink}."
+            );
+        }
         visitor.add(
             line,
             RUST_IO_ERROR_DISCARDED,
             "Filesystem Read Error Replaced by Empty Data",
             Severity::Medium,
-            "A standard filesystem read or read_to_string immediately uses unwrap_or_default(). Missing or unreadable input (and invalid UTF-8 in read_to_string) is indistinguishable from an empty file.",
+            message,
             "Review whether absence alone permits empty content. Propagate other I/O errors or explicitly handle the expected error kind; do not publish an empty derived artifact on a failed required read.",
         );
     }

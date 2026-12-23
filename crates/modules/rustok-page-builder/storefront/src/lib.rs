@@ -300,6 +300,10 @@ pub fn StaticLandingStorefront(
     #[prop(optional_no_strip)] forum_workspace: Option<AnyView>,
     #[prop(default = false)] forum_categories_enabled: bool,
     #[prop(default = false)] forum_topics_enabled: bool,
+    #[prop(default = false)] forum_opening_enabled: bool,
+    #[prop(default = false)] forum_replies_enabled: bool,
+    #[prop(default = false)] forum_outline_enabled: bool,
+    #[prop(default = false)] forum_tags_enabled: bool,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| "rustok-page-builder-storefront".to_string());
     let page_id = page_id.unwrap_or_default();
@@ -340,7 +344,11 @@ pub fn StaticLandingStorefront(
             {forum_workspace.map(|body| view! {
                 <div data-rustok-forum-workspace-source="true"
                     data-rustok-forum-categories-enabled=forum_categories_enabled.then_some("true")
-                    data-rustok-forum-topics-enabled=forum_topics_enabled.then_some("true")>{body}</div>
+                    data-rustok-forum-topics-enabled=forum_topics_enabled.then_some("true")
+                    data-rustok-forum-opening-enabled=forum_opening_enabled.then_some("true")
+                    data-rustok-forum-replies-enabled=forum_replies_enabled.then_some("true")
+                    data-rustok-forum-outline-enabled=forum_outline_enabled.then_some("true")
+                    data-rustok-forum-tags-enabled=forum_tags_enabled.then_some("true")>{body}</div>
             })}
             <LandingBridgeFeedback />
             {has_actions.then(|| view! {

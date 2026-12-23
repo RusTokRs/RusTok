@@ -161,6 +161,10 @@ blocks = [
   "rustok.pages.forum_workspace",
   "rustok.pages.forum_categories",
   "rustok.pages.forum_topics",
+  "rustok.pages.forum_opening",
+  "rustok.pages.forum_replies",
+  "rustok.pages.forum_outline",
+  "rustok.pages.forum_tags",
 ]
 
 [fba.builder_consumer.contribution_manifest.admin.messages]

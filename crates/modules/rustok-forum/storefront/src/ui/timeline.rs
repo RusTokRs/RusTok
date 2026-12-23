@@ -12,12 +12,14 @@ use crate::model::ForumReplyPage;
 /// schedule one measurement on the next frame, after the DOM is committed.
 pub(crate) fn thread_reading_position(
     posts_root: NodeRef<leptos::html::Aside>,
+    opening_root: NodeRef<leptos::html::Div>,
+    replies_root: NodeRef<leptos::html::Div>,
     replies: RwSignal<ForumReplyPage>,
 ) -> ReadSignal<u64> {
     let (current, set_current) = signal(1_u64);
     #[cfg(target_arch = "wasm32")]
     {
-        use crate::core::{thread_post_at_offset, thread_reading_line};
+        use crate::core::{thread_post_at_offset, thread_reading_candidate, thread_reading_line};
         use leptos::ev;
         use leptos::leptos_dom::helpers::{request_animation_frame, window_event_listener};
         use leptos::wasm_bindgen::{JsCast, closure::Closure};
@@ -60,7 +62,17 @@ pub(crate) fn thread_reading_position(
                 else {
                     return;
                 };
-                let margin = root
+                let opening = opening_root.get_untracked();
+                let reply_column = replies_root.get_untracked();
+                let opening_parent = opening
+                    .as_ref()
+                    .map(|element| element.unchecked_ref::<web_sys::Element>())
+                    .unwrap_or_else(|| root.unchecked_ref::<web_sys::Element>());
+                let reply_parent = reply_column
+                    .as_ref()
+                    .map(|element| element.unchecked_ref::<web_sys::Element>())
+                    .unwrap_or_else(|| root.unchecked_ref::<web_sys::Element>());
+                let margin = opening_parent
                     .query_selector(":scope > [data-thread-post-number=\"1\"]")
                     .ok()
                     .flatten()
@@ -71,7 +83,7 @@ pub(crate) fn thread_reading_position(
                     return;
                 };
                 let loaded = replies.with_untracked(|page| page.items.len().saturating_add(1));
-                let position = thread_post_at_offset(loaded, line, |post| {
+                let top_at = |post| {
                     // Match only owner-rendered post roots, not arbitrary
                     // nested HTML in a user's message.
                     let selector = if post == 1 {
@@ -81,11 +93,29 @@ pub(crate) fn thread_reading_position(
                             ":scope > [data-forum-thread-replies] > [data-forum-reply-list] > article[data-thread-post-number=\"{post}\"]"
                         )
                     };
-                    root.query_selector(&selector)
+                    let parent = if post == 1 {
+                        opening_parent
+                    } else {
+                        reply_parent
+                    };
+                    parent
+                        .query_selector(&selector)
                         .ok()
                         .flatten()
                         .map(|element| element.get_bounding_client_rect().top())
-                });
+                };
+                let position = if opening.is_some() || reply_column.is_some() {
+                    let first = top_at(1).map(|top| (1, top));
+                    let reply = thread_post_at_offset(
+                        loaded.saturating_sub(1),
+                        line,
+                        |index| top_at(index + 1),
+                    )
+                    .and_then(|index| top_at(index + 1).map(|top| (index + 1, top)));
+                    thread_reading_candidate(first, reply, line)
+                } else {
+                    thread_post_at_offset(loaded, line, top_at)
+                };
                 if let Some(post) = position {
                     let post = post as u64;
                     if current.try_get_untracked() != Some(post) {
@@ -103,6 +133,8 @@ pub(crate) fn thread_reading_position(
         });
         Effect::new(move |_| {
             let root = posts_root.get();
+            let opening = opening_root.get();
+            let reply_column = replies_root.get();
             let layout = root.and_then(|root| {
                 let callback = Closure::<dyn FnMut()>::new(move || schedule());
                 let observer =
@@ -112,6 +144,13 @@ pub(crate) fn thread_reading_position(
                 // The mobile contents disclosure is a sibling of the reading column.
                 if let Some(parent) = element.parent_element() {
                     observer.observe(&parent);
+                }
+                for column in [opening, reply_column].into_iter().flatten() {
+                    let element = column.unchecked_ref::<web_sys::Element>();
+                    observer.observe(element);
+                    if let Some(parent) = element.parent_element() {
+                        observer.observe(&parent);
+                    }
                 }
                 Some(LayoutObservation {
                     observer,
@@ -127,7 +166,7 @@ pub(crate) fn thread_reading_position(
         });
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = (posts_root, replies, set_current);
+    let _ = (posts_root, opening_root, replies_root, replies, set_current);
     current
 }
 

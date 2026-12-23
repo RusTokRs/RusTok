@@ -70,6 +70,31 @@ pub fn auth_purpose_mac(
     hmac_sha256(&key, payload)
 }
 
+/// Verify a fixed-size canonical purpose MAC without exposing derived key
+/// material or comparing attacker-controlled tags with ordinary equality.
+pub fn verify_auth_purpose_mac(
+    config: &AuthConfig,
+    purpose: AuthMacPurpose,
+    payload: &[u8],
+    tag: &str,
+) -> bool {
+    if !is_canonical_auth_mac_tag(tag) {
+        return false;
+    }
+    let mut expected = [0u8; 32];
+    if hex::decode_to_slice(tag, &mut expected).is_err() {
+        return false;
+    }
+    let Ok(key) = derive_key(config, purpose) else {
+        return false;
+    };
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(&key) else {
+        return false;
+    };
+    mac.update(payload);
+    mac.verify_slice(&expected).is_ok()
+}
+
 /// A secret, client-generated 256-bit operation key, not a public request ID.
 /// Never log its value. Clients retain the same key only for an ambiguous
 /// outcome of the same refresh attempt.
@@ -193,7 +218,7 @@ impl std::fmt::Debug for AuthRefreshCookie {
 
 impl AuthRefreshCookie {
     fn valid_secret(value: &str) -> bool {
-        is_canonical_auth_mac_tag(value) && value.bytes().any(|byte| byte != b'0')
+        crate::credentials::is_canonical_opaque_credential(value)
     }
 
     pub fn generate_seed() -> Result<String> {

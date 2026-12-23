@@ -56,21 +56,24 @@ fn login_lockout_deadline_uses_subsecond_precision() {
 async fn unknown_login_still_returns_invalid_credentials_after_dummy_verification() {
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let config = test_auth_config("unknown-account-secret", 3600, 86400);
-    let result = AuthLifecycleService::login_with_config(
-        &outbox_test_context(db.clone(), Default::default()),
-        &config,
-        uuid::Uuid::new_v4(),
-        "unknown@example.com",
-        "NotTheRightPassword123!",
-        None,
-        None,
-        false,
-    )
-    .await;
-    assert!(matches!(
-        result,
-        Err(AuthLifecycleError::InvalidCredentials)
-    ));
+    let oversized = format!("{}@example.com", "x".repeat(4096));
+    for email in ["unknown@example.com", "not-an-email", oversized.as_str()] {
+        let result = AuthLifecycleService::login_with_config(
+            &outbox_test_context(db.clone(), Default::default()),
+            &config,
+            uuid::Uuid::new_v4(),
+            email,
+            "NotTheRightPassword123!",
+            None,
+            None,
+            false,
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(AuthLifecycleError::InvalidCredentials)
+        ));
+    }
 }
 
 #[tokio::test]

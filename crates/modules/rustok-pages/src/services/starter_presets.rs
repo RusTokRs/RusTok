@@ -43,6 +43,27 @@ fn page_starters() -> Vec<PageStarterDescriptor> {
             template_key: "default".to_string(),
         },
         PageStarterDescriptor {
+            id: "forum_home".to_string(),
+            title: "Forum Homepage".to_string(),
+            description: "Movable forum category directory, topic feed and discussion workspace.".to_string(),
+            category: "forum".to_string(),
+            template_key: "default".to_string(),
+        },
+        PageStarterDescriptor {
+            id: "forum_category".to_string(),
+            title: "Forum Category".to_string(),
+            description: "A reusable layout for a category or subcategory and its topic feed.".to_string(),
+            category: "forum".to_string(),
+            template_key: "default".to_string(),
+        },
+        PageStarterDescriptor {
+            id: "forum_topic".to_string(),
+            title: "Forum Topic".to_string(),
+            description: "Topic opening post, tags, replies and a separate reading timeline.".to_string(),
+            category: "forum".to_string(),
+            template_key: "default".to_string(),
+        },
+        PageStarterDescriptor {
             id: "lead_capture".to_string(),
             title: "Lead Generation & Webinar".to_string(),
             description: "Focused conversion landing page with value proposition, contact capture form, and social proof.".to_string(),
@@ -115,6 +136,9 @@ fn build_starter_preset(
         "saas_landing" => build_saas_landing_doc(title),
         "ecommerce_showcase" => build_ecommerce_showcase_doc(title),
         "editorial_blog" => build_editorial_blog_doc(title),
+        "forum_home" => build_forum_home_doc(title),
+        "forum_category" => build_forum_category_doc(title),
+        "forum_topic" => build_forum_topic_doc(title),
         "lead_capture" => build_lead_capture_doc(title),
         "link_in_bio" => build_link_in_bio_doc(title),
         "company_contact" => build_company_contact_doc(title),
@@ -345,6 +369,81 @@ fn build_editorial_blog_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
                 Some("editorial-latest"),
                 BlogEditorialSlot::Latest.default_title()
             )),
+        ],
+    )
+}
+
+fn forum_slot_node(slot: rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot) -> Value {
+    let mut node = json!(slot.component());
+    node["id"] = json!(format!("forum-{}", slot.marker()));
+    node
+}
+
+fn build_forum_home_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
+    use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot as Slot;
+
+    wrap_page_document(
+        title,
+        vec![
+            forum_slot_node(Slot::Categories),
+            json!({
+                "id": "forum-discussions", "type": "container",
+                "style": { "display": "flex", "flex-wrap": "wrap", "gap": "24px", "padding": "24px 0" },
+                "components": [
+                    {
+                        "id": "forum-feed-column", "type": "container",
+                        "style": { "flex": "2 1 28rem", "min-width": "0" },
+                        "components": [forum_slot_node(Slot::Topics)]
+                    },
+                    {
+                        "id": "forum-preview-column", "type": "container",
+                        "style": { "flex": "1 1 18rem", "min-width": "0" },
+                        "components": [forum_slot_node(Slot::Workspace)]
+                    }
+                ]
+            }),
+        ],
+    )
+}
+
+fn build_forum_category_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
+    use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot as Slot;
+
+    // The current category's header, direct children and preview remain in
+    // the workspace, while its cursor-backed feed can be moved independently.
+    wrap_page_document(
+        title,
+        vec![forum_slot_node(Slot::Workspace), forum_slot_node(Slot::Topics)],
+    )
+}
+
+fn build_forum_topic_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
+    use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot as Slot;
+
+    wrap_page_document(
+        title,
+        vec![
+            forum_slot_node(Slot::Workspace),
+            json!({
+                "id": "forum-topic-layout", "type": "container",
+                "style": { "display": "flex", "flex-direction": "row-reverse", "flex-wrap": "wrap", "gap": "24px", "padding": "24px 0" },
+                "components": [
+                    {
+                        "id": "forum-outline-column", "type": "container",
+                        "style": { "flex": "1 1 14rem", "min-width": "0" },
+                        "components": [forum_slot_node(Slot::Outline)]
+                    },
+                    {
+                        "id": "forum-reading-column", "type": "container",
+                        "style": { "flex": "3 1 32rem", "min-width": "0", "display": "flex", "flex-direction": "column", "gap": "24px" },
+                        "components": [
+                            forum_slot_node(Slot::Opening),
+                            forum_slot_node(Slot::Tags),
+                            forum_slot_node(Slot::Replies)
+                        ]
+                    }
+                ]
+            }),
         ],
     )
 }
@@ -796,15 +895,54 @@ mod tests {
     #[test]
     fn starter_catalog_has_all_canonical_presets() {
         let starters = page_starters();
-        assert_eq!(starters.len(), 7);
+        assert_eq!(starters.len(), 10);
         let ids: Vec<&str> = starters.iter().map(|s| s.id.as_str()).collect();
         assert!(ids.contains(&"blank"));
         assert!(ids.contains(&"saas_landing"));
         assert!(ids.contains(&"ecommerce_showcase"));
         assert!(ids.contains(&"editorial_blog"));
+        assert!(ids.contains(&"forum_home"));
+        assert!(ids.contains(&"forum_category"));
+        assert!(ids.contains(&"forum_topic"));
         assert!(ids.contains(&"lead_capture"));
         assert!(ids.contains(&"link_in_bio"));
         assert!(ids.contains(&"company_contact"));
+    }
+
+    #[test]
+    fn forum_starter_layouts_publish_only_their_route_bound_markers() {
+        use rustok_page_builder::forum_workspace_slot::{
+            FORUM_WORKSPACE_ATTRIBUTE, ForumWorkspaceSlot as Slot,
+        };
+
+        for (key, expected) in [
+            (
+                "forum_home",
+                &[Slot::Categories, Slot::Topics, Slot::Workspace][..],
+            ),
+            ("forum_category", &[Slot::Workspace, Slot::Topics][..]),
+            (
+                "forum_topic",
+                &[Slot::Workspace, Slot::Outline, Slot::Opening, Slot::Tags, Slot::Replies][..],
+            ),
+        ] {
+            let project = instantiate_starter_preset(key, "Forum").unwrap();
+            let artifact = publish_starter_fixture(project);
+            let html = &artifact.pages[0].body_html;
+            let mut previous = 0;
+            for slot in expected {
+                let marker = format!(r#"{FORUM_WORKSPACE_ATTRIBUTE}="{}""#, slot.marker());
+                assert_eq!(html.matches(&marker).count(), 1, "{html}");
+                let current = html.find(&marker).unwrap();
+                assert!(current > previous, "{html}");
+                previous = current;
+            }
+            for slot in Slot::ALL.into_iter().filter(|slot| !expected.contains(slot)) {
+                let marker = format!(r#"{FORUM_WORKSPACE_ATTRIBUTE}="{}""#, slot.marker());
+                assert!(!html.contains(&marker), "{html}");
+            }
+            assert!(!html.contains("data-rustok-forum-workspace-source"));
+        }
     }
 
     #[test]

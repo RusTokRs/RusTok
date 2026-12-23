@@ -6,9 +6,10 @@ import { ForumLayoutSlots, type ForumLayoutTargets } from "@/shared/ui/forum-lay
 
 type Targets = ForumLayoutTargets & { workspace?: HTMLDivElement };
 
-export function PublishedForumWorkspacePortal({ children, allowParts = false }: {
+export function PublishedForumWorkspacePortal({ children, allowParts = false, allowThreadParts = false }: {
   children: ReactNode;
   allowParts?: boolean;
+  allowThreadParts?: boolean;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
   const [targets, setTargets] = useState<Targets>({});
@@ -24,9 +25,13 @@ export function PublishedForumWorkspacePortal({ children, allowParts = false }: 
       if (marker === "v1") next.workspace ??= slot;
       if (allowParts && marker === "categories-v1") next.categories ??= slot;
       if (allowParts && marker === "topics-v1") next.topics ??= slot;
+      if (allowThreadParts && marker === "opening-v1") next.opening ??= slot;
+      if (allowThreadParts && marker === "replies-v1") next.replies ??= slot;
+      if (allowThreadParts && marker === "outline-v1") next.outline ??= slot;
+      if (allowThreadParts && marker === "tags-v1") next.tags ??= slot;
     }
     setTargets(next);
-  }, [allowParts]);
+  }, [allowParts, allowThreadParts]);
   // A single route-owned Forum instance supplies all slots via its existing providers.
   return <>
     <span ref={anchor} hidden aria-hidden="true" />

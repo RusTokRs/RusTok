@@ -6,39 +6,12 @@ pub use rustok_auth::{
 };
 
 use crate::error::{Error, Result};
-use rustok_auth::{AuthMacPurpose, auth_purpose_mac, is_canonical_auth_mac_tag};
 use serde::Deserialize;
-use subtle::ConstantTimeEq;
 
-const TOKEN_SUBJECT_SEPARATOR: char = '\u{001f}';
-
-/// Server-owned password reset claims.
-///
-/// The generic auth crate validates the JWT envelope and purpose. The server
-/// additionally binds the token to the user, recovery revision and password
-/// hash that existed when the reset was requested.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PasswordResetClaims {
-    pub sub: String,
-    pub tenant_id: uuid::Uuid,
-    pub user_id: uuid::Uuid,
-    pub recovery_revision: i64,
-    pub credential_fingerprint: String,
-    pub expires_at: chrono::DateTime<chrono::Utc>,
-}
-
-/// Server-owned email verification claims bound to a concrete account id.
-///
-/// Binding the token to the user and durable recovery revision prevents
-/// mailbox reuse and account-state ABA from resurrecting a previous link.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EmailVerificationClaims {
-    pub sub: String,
-    pub tenant_id: uuid::Uuid,
-    pub user_id: uuid::Uuid,
-    pub recovery_revision: i64,
-    pub expires_at: chrono::DateTime<chrono::Utc>,
-}
+pub use rustok_auth::{
+    BoundEmailVerificationClaims as EmailVerificationClaims,
+    BoundPasswordResetClaims as PasswordResetClaims, password_reset_credential_matches,
+};
 
 // ─── Server adapter ───────────────────────────────────────────────────
 // Thin wrappers that convert `rustok_auth::AuthError` to the server error bridge.
@@ -135,41 +108,15 @@ pub fn decode_access_token(config: &AuthConfig, token: &str) -> Result<Claims> {
     rustok_auth::decode_access_token(config, token).map_err(auth_err)
 }
 
-// Closed subject format: user UUID, nonnegative decimal revision and
-// normalized email. Reset appends the existing purpose-separated MAC tag.
-fn recovery_subject(user: &crate::models::users::Model) -> Result<String> {
-    let email = user.email.trim().to_lowercase();
-    if user.id.is_nil()
-        || user.tenant_id.is_nil()
-        || user.recovery_revision < 0
-        || email.is_empty()
-        || email.contains(TOKEN_SUBJECT_SEPARATOR)
-    {
-        return Err(auth_err(AuthError::TokenEncodingFailed));
+// Map persisted account state to Auth's typed recovery contract. The
+// credential binding, wire format and expiry ceilings belong to Auth.
+fn recovery_identity(user: &crate::models::users::Model) -> rustok_auth::RecoveryIdentity<'_> {
+    rustok_auth::RecoveryIdentity {
+        user_id: user.id,
+        tenant_id: user.tenant_id,
+        recovery_revision: user.recovery_revision,
+        email: &user.email,
     }
-    Ok(format!(
-        "{}{TOKEN_SUBJECT_SEPARATOR}{}{TOKEN_SUBJECT_SEPARATOR}{email}",
-        user.id, user.recovery_revision
-    ))
-}
-
-fn parse_recovery_subject(subject: &str) -> Option<(uuid::Uuid, i64, &str)> {
-    let mut fields = subject.split(TOKEN_SUBJECT_SEPARATOR);
-    let raw_id = fields.next()?;
-    let raw_revision = fields.next()?;
-    let email = fields.next()?;
-    let user_id = uuid::Uuid::parse_str(raw_id).ok()?;
-    let revision = raw_revision.parse::<i64>().ok()?;
-    if user_id.is_nil()
-        || user_id.to_string() != raw_id
-        || revision < 0
-        || revision.to_string() != raw_revision
-        || email.is_empty()
-        || fields.next().is_some()
-    {
-        return None;
-    }
-    Some((user_id, revision, email))
 }
 
 pub fn encode_password_reset_token(
@@ -186,65 +133,21 @@ pub(crate) fn encode_password_reset_token_bounded(
     ttl_seconds: u64,
     deadline: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<String> {
-    let prefix = recovery_subject(user)?;
-    let fingerprint = password_reset_credential_fingerprint(config, &user.password_hash)?;
-    let subject = format!("{prefix}{TOKEN_SUBJECT_SEPARATOR}{fingerprint}");
-    rustok_auth::issue_password_reset_token(config, user.tenant_id, &subject, ttl_seconds, deadline)
-        .map_err(auth_err)
+    rustok_auth::issue_bound_password_reset_token(
+        config,
+        recovery_identity(user),
+        &user.password_hash,
+        ttl_seconds,
+        deadline,
+    )
+    .map_err(auth_err)
 }
 
 pub fn decode_password_reset_token(
     config: &AuthConfig,
     token: &str,
 ) -> Result<PasswordResetClaims> {
-    let claims = rustok_auth::decode_password_reset_token(config, token).map_err(auth_err)?;
-    let (prefix, credential_fingerprint) = claims
-        .sub
-        .rsplit_once(TOKEN_SUBJECT_SEPARATOR)
-        .filter(|(_, fingerprint)| is_canonical_auth_mac_tag(fingerprint))
-        .ok_or_else(|| auth_err(AuthError::InvalidResetToken))?;
-    let (user_id, recovery_revision, email) =
-        parse_recovery_subject(prefix).ok_or_else(|| auth_err(AuthError::InvalidResetToken))?;
-
-    Ok(PasswordResetClaims {
-        sub: email.to_string(),
-        tenant_id: claims.tenant_id,
-        user_id,
-        recovery_revision,
-        credential_fingerprint: credential_fingerprint.to_string(),
-        expires_at: signed_recovery_expiry(claims.exp)
-            .ok_or_else(|| auth_err(AuthError::InvalidResetToken))?,
-    })
-}
-
-pub fn password_reset_credential_matches(
-    config: &AuthConfig,
-    password_hash: &str,
-    expected_fingerprint: &str,
-) -> bool {
-    if !is_canonical_auth_mac_tag(expected_fingerprint) {
-        return false;
-    }
-    let Ok(actual) = password_reset_credential_fingerprint(config, password_hash) else {
-        return false;
-    };
-    actual
-        .as_bytes()
-        .ct_eq(expected_fingerprint.as_bytes())
-        .into()
-}
-
-fn password_reset_credential_fingerprint(
-    config: &AuthConfig,
-    password_hash: &str,
-) -> Result<String> {
-    let tag = auth_purpose_mac(
-        config,
-        AuthMacPurpose::PasswordResetCredential,
-        password_hash.as_bytes(),
-    )
-    .map_err(auth_err)?;
-    Ok(hex::encode(tag))
+    rustok_auth::decode_bound_password_reset_token(config, token).map_err(auth_err)
 }
 
 pub fn encode_email_verification_token(
@@ -261,11 +164,9 @@ pub(crate) fn encode_email_verification_token_bounded(
     ttl_seconds: u64,
     deadline: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<String> {
-    let subject = recovery_subject(user)?;
-    rustok_auth::issue_email_verification_token(
+    rustok_auth::issue_bound_email_verification_token(
         config,
-        user.tenant_id,
-        &subject,
+        recovery_identity(user),
         ttl_seconds,
         deadline,
     )
@@ -276,23 +177,7 @@ pub fn decode_email_verification_token(
     config: &AuthConfig,
     token: &str,
 ) -> Result<EmailVerificationClaims> {
-    let claims = rustok_auth::decode_email_verification_token(config, token).map_err(auth_err)?;
-    let (user_id, recovery_revision, email) = parse_recovery_subject(&claims.sub)
-        .ok_or_else(|| auth_err(AuthError::InvalidVerificationToken))?;
-
-    Ok(EmailVerificationClaims {
-        sub: email.to_string(),
-        tenant_id: claims.tenant_id,
-        user_id,
-        recovery_revision,
-        expires_at: signed_recovery_expiry(claims.exp)
-            .ok_or_else(|| auth_err(AuthError::InvalidVerificationToken))?,
-    })
-}
-
-// Retain the authenticated JWT deadline for the post-lock admission check.
-fn signed_recovery_expiry(exp: usize) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::<chrono::Utc>::from_timestamp(i64::try_from(exp).ok()?, 0)
+    rustok_auth::decode_bound_email_verification_token(config, token).map_err(auth_err)
 }
 
 pub fn encode_invite_token(
@@ -348,42 +233,20 @@ pub fn hash_refresh_token(token: &str) -> String {
     rustok_auth::hash_refresh_token(token)
 }
 
-const DUMMY_PASSWORD_VALUE: &str = "rustok-timing-equalization-dummy";
-
-static DUMMY_PASSWORD_HASH: once_cell::sync::OnceCell<String> = once_cell::sync::OnceCell::new();
-
-/// A valid Argon2id hash of a non-credential constant, generated once per
-/// process. Verifying a candidate password against it costs the same as
-/// verifying against a real stored hash, which keeps unknown-email logins
-/// indistinguishable by latency from wrong-password logins.
 pub fn dummy_password_hash() -> Result<String> {
-    if let Some(hash) = DUMMY_PASSWORD_HASH.get() {
-        return Ok(hash.clone());
-    }
-    let generated = hash_password(DUMMY_PASSWORD_VALUE)?;
-    Ok(DUMMY_PASSWORD_HASH.get_or_init(|| generated).clone())
+    rustok_auth::dummy_password_hash().map_err(auth_err)
 }
 
-/// Async initialization uses the same bounded credential admission as every
-/// other hash. The OnceCell only publishes a finished hash, never holds a
-/// blocking initialization lock during Argon2 work. Concurrent cold callers
-/// may generate redundant candidates, but only one value is published and
-/// every candidate is bounded. The host prewarms before serving requests.
 pub async fn dummy_password_hash_async() -> Result<String> {
-    if let Some(hash) = DUMMY_PASSWORD_HASH.get() {
-        return Ok(hash.clone());
-    }
-    let generated = hash_password_async(DUMMY_PASSWORD_VALUE.to_string()).await?;
-    Ok(DUMMY_PASSWORD_HASH.get_or_init(|| generated).clone())
+    rustok_auth::dummy_password_hash_async()
+        .await
+        .map_err(auth_err)
 }
 
-/// Perform a fixed-cost password verification on public account-lookup
-/// paths so an unknown address does not return materially faster than a
-/// known address. The dummy hash is prewarmed during host initialization.
 pub async fn mask_auth_lookup_timing() -> Result<()> {
-    let dummy_hash = dummy_password_hash_async().await?;
-    verify_password_async(DUMMY_PASSWORD_VALUE.to_string(), dummy_hash).await?;
-    Ok(())
+    rustok_auth::mask_auth_lookup_timing()
+        .await
+        .map_err(auth_err)
 }
 
 // ─── Error conversion ────────────────────────────────────────────────
@@ -430,6 +293,9 @@ struct AppSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustok_auth::{AuthMacPurpose, auth_purpose_mac, is_canonical_auth_mac_tag};
+    // Historical wire fixture, deliberately independent of the owner.
+    const TOKEN_SUBJECT_SEPARATOR: char = '\u{001f}';
 
     #[test]
     fn credential_overload_is_not_an_authentication_failure() {
@@ -562,7 +428,9 @@ mod tests {
         let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
         let document = fixture.document(1);
         let config = rsa_test_config(mac_root(), &document);
-        let tag = password_reset_credential_fingerprint(&config, "hash").unwrap();
+        let tag = hex::encode(
+            auth_purpose_mac(&config, AuthMacPurpose::PasswordResetCredential, b"hash").unwrap(),
+        );
         assert!(password_reset_credential_matches(&config, "hash", &tag));
         assert!(!password_reset_credential_matches(
             &config,

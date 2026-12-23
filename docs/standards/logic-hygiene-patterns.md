@@ -2377,6 +2377,17 @@ let category = self.taxonomy()?
      can fail; review the concrete type and preserve a propagated or explicitly
      rejected failure state. Do not presume already-parsed JSON values can
      fail encoding or extend this source shape to arbitrary digest names.
+     A configured reqwest Client builder ending in
+     `build().unwrap_or_default()` also warrants review: a construction
+     failure can silently substitute a client without the requested total
+     timeout or redirect policy. The bounded source check admits the
+     qualified builder or an explicit direct module/root Client import,
+     one or more witnessed timeout/redirect configuration steps, and
+     the immediate default fallback, not arbitrary builder names or
+     unconfigured clients. Preserve the construction error; do not
+     assume failure occurs in a specific deployment. Feature-gated
+     non-test constructors are included; shadows, local items,
+     unknown chains and deferred bodies are not.
   4. For batch or adapter outcomes, inspect both typed errors and successful
      return values containing failure counts or error details. In the installer
      seed workflow, a loader failure with an unknown item count was previously
@@ -3071,7 +3082,7 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-RELEASE-SECURITY-MODE-DRIFT` | Deployment security | Release binaries retain production security gates regardless of environment label | High: `cfg!(debug_assertions)` outside `common/settings.rs` |
 | `P-TENANT-AUTHORITY-TO-HOST-WRITE` | Authorization scope | Tenant grants cannot authorize host-global filesystem mutations | Manual: inspect host-wide side effects |
 | `P-ID-ENTROPY` | Calculation | Effective entropy, uniqueness scope, and collision handling | Heuristic: named widths, UUID compaction, short-ID schema |
-| `P-ANTI-SWALLOW` | Failure paths | Required failures propagate or are handled and observable | Heuristic: discarded call, `black_box`, or a direct empty JSON entry replacing an encoding error |
+| `P-ANTI-SWALLOW` | Failure paths | Required failures propagate or are handled and observable | Heuristic: discarded call, `black_box`, empty JSON entry or default HTTP client replacing a construction error |
 | `P-ZERO-INCLUDE` | Module structure | Handwritten Rust is wired with explicit modules | High: direct literal Rust inclusion outside recognized exemptions |
 | `P-CONFIG-BOUND` | Preconditions | All writers reject invalid combinations and limits | Manual |
 | `P-DEAD-TWIN` | Ownership | Active callers and exports show whether an implementation is redundant | Heuristic: broad inner lint suppression |
@@ -5073,7 +5084,7 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 ### P-RUST-IO-ERROR-DISCARDED — Preserve filesystem error classification
 
 - **Category:** Error semantics. **Failure:** converting an I/O Result directly with ok() erases permission, corruption, missing-file and other error distinctions. Defaulting a standard filesystem read/read_to_string to empty data can also turn a failed input into a persisted empty artifact.
-- **Canonical review:** distinguish expected absence from other errors, or document the intentional best-effort boundary. Propagate required failures.
+- **Canonical review:** distinguish expected absence from other errors, or document the intentional best-effort boundary. Propagate required failures. In actual build scripts the bounded selected-root single-use query additionally annotates the existing defaulted-read advisory when the same buffer reaches an explicit standard filesystem write. No duplicate warning; uncertain flow retains the ordinary read-failure advisory.
 
 ### P-RUST-EAGER-FALLBACK-ALLOCATION — Avoid eagerly allocating an unused fallback
 
@@ -6028,7 +6039,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-DROP-BLOCKING: detects qualified blocking calls in conventional Drop implementations; also reviews a direct unqualified call to a qualifying private synchronous root-file filesystem helper. No receiver type, blocking duration or transitive helper-call graph is resolved.
 - P-RUST-DROP-PANIC: detects explicit standard-spelling panic, assertion, unreachable, todo, unimplemented and qualified panic_any sites in Drop bodies; skips deferred closures, async blocks and nested items. Unwrap/expect are separately reviewed by P-ZERO-PANIC-PROD.
 - P-RUST-BLOCKING-TASK-CANCELLATION: detects direct qualified spawn_blocking handles immediately aborted or passed by value to qualified Tokio timeout/timeout_at. It does not prove task execution began or that cancellation ownership was lost.
-- P-RUST-IO-ERROR-DISCARDED: detects direct ok() conversion on qualified standard filesystem calls and immediate unwrap_or_default on standard fs::read/read_to_string, including unshadowed explicit root std::fs module imports in direct function/method bodies. The latter is also checked in actual build.rs files (not examples or tests); other production AST rules remain excluded from build scripts. Deferred bodies, custom modules, local items, glob/conditional and generic shadowing, and async I/O defaulting remain unassessed. It does not prove every error is required to propagate at that boundary.
+- P-RUST-IO-ERROR-DISCARDED: detects direct ok() conversion on qualified standard filesystem calls and immediate unwrap_or_default on standard fs::read/read_to_string, including unshadowed explicit root std::fs module imports in direct function/method bodies. The latter is also checked in actual build.rs files (not examples or tests); an exact read-to-write local provenance match adds consequence evidence without duplicating the finding. Other production AST rules remain excluded from build scripts. Deferred bodies, custom modules, local items, glob/conditional and generic shadowing, and async I/O defaulting remain unassessed. It does not prove every error is required to propagate at that boundary.
 
 - P-RUST-CLONE-BEFORE-FILTER: detects direct iter().cloned().filter(...) chains. Does not flag copied() or infer Clone cost.
 - P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.

@@ -97,6 +97,13 @@ body. This is not general call-graph or imported-item resolution.
 Direct inline JSON update into a freshly constructed
 SHA-256 hasher is reviewed by the same suffix recognizer without a local
 flow pass, because there is no buffer binding to resolve.
+Actual build scripts also use the common selected-root query to annotate
+a defaulted standard file read when the same named buffer is passed to a
+standard filesystem write. This strengthens the existing I/O observation
+without activating unrelated production rules or adding a duplicate.
+The ordinary error review identifies a configured reqwest builder's
+immediate build().unwrap_or_default() fallback when timeout or redirect
+controls may be discarded; it does not infer a production failure.
 
 Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
 

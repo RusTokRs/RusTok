@@ -1,7 +1,8 @@
 use axum::http::StatusCode;
 use chrono::Utc;
 use rustok_api::context::{
-    parse_oauth_scope_parameter, restrict_permissions_to_scopes, scope_matches,
+    oauth_scope_list_is_bounded, parse_oauth_scope_parameter, restrict_permissions_to_scopes,
+    scope_matches,
 };
 use rustok_auth::{AuthRefreshRetryKey, OauthAccessTokenInput, TokenRequest, TokenResponse};
 use sea_orm::{
@@ -588,7 +589,11 @@ fn validate_scope_subset(
 ) -> Result<(), OAuthTokenProtocolError> {
     // An empty persisted authorization code or refresh grant must not pass
     // a vacuous subset check and be exchanged for a new credential.
-    if !requested.is_empty() && requested.iter().all(|scope| scope_matches(allowed, scope)) {
+    if !requested.is_empty()
+        && oauth_scope_list_is_bounded(allowed)
+        && oauth_scope_list_is_bounded(requested)
+        && requested.iter().all(|scope| scope_matches(allowed, scope))
+    {
         Ok(())
     } else {
         Err(OAuthTokenProtocolError::invalid_scope(
@@ -5142,6 +5147,33 @@ mod tests {
                 "invalid_scope"
             );
         }
+    }
+
+    #[test]
+    fn bounded_scope_budget_rejects_oversized_persisted_policy_and_refresh_grant() {
+        let mut too_many =
+            vec!["catalog:read".to_owned(); rustok_api::context::MAX_OAUTH_SCOPE_COUNT + 1];
+        too_many[0] = "catalog:*".into();
+        let app = app(
+            serde_json::json!(too_many),
+            serde_json::json!(["client_credentials"]),
+        );
+        assert_eq!(
+            validate_requested_scopes(&app, None).unwrap_err().error,
+            "invalid_scope"
+        );
+        assert_eq!(
+            validate_requested_scopes(&app, Some("catalog:read"))
+                .unwrap_err()
+                .error,
+            "invalid_scope"
+        );
+        assert_eq!(
+            scopes_for_refresh(&too_many, Some("catalog:read"))
+                .unwrap_err()
+                .error,
+            "invalid_scope"
+        );
     }
 
     #[test]

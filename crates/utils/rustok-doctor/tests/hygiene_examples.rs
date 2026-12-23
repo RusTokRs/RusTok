@@ -6015,6 +6015,85 @@ use std::{fs::{self as disk, File}, path::Path};"
 }
 
 #[test]
+fn configured_http_client_fallback_requires_real_builder_and_options() {
+    let source = r#"
+use reqwest::{Client, Method};
+fn historical() {
+    let client = Client::builder().timeout(timeout).redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default(); // report
+}
+fn qualified() {
+    let client = reqwest::Client::builder().timeout(timeout).build().unwrap_or_default(); // report
+}
+#[cfg(feature = "http")]
+mod adapter {
+    impl Verifier {
+        fn new() -> Self {
+            Self { client: reqwest::Client::builder().timeout(timeout).build().unwrap_or_default() } // report
+        }
+    }
+}
+fn no_options() { let client = reqwest::Client::builder().build().unwrap_or_default(); }
+fn custom() { let client = custom::Client::builder().timeout(timeout).build().unwrap_or_default(); }
+fn unrelated() { let value = something.build().unwrap_or_default(); }
+fn propagated() { let client = Client::builder().timeout(timeout).build()?; }
+fn generic<Client>() { let client = Client::builder().timeout(timeout).build().unwrap_or_default(); }
+fn local() { use custom::Client; let client = Client::builder().timeout(timeout).build().unwrap_or_default(); }
+#[cfg(test)]
+mod tests { fn fixture() { let client = reqwest::Client::builder().timeout(timeout).build().unwrap_or_default(); } }
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/client.rs"), source)
+            .into_iter()
+            .filter(|finding| {
+                finding.rule_name == "Configured HTTP Client Build Error Replaced by Default"
+            })
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    assert_eq!(scan(source), expected);
+    assert!(scan("fn unimported() { let c = Client::builder().timeout(timeout).build().unwrap_or_default(); }").is_empty());
+    assert!(scan("use custom as reqwest; fn wrong() { let c = reqwest::Client::builder().timeout(timeout).build().unwrap_or_default(); }").is_empty());
+}
+
+#[test]
+fn build_file_read_to_write_keeps_one_finding_with_proven_consequence() {
+    let source = r#"use std::fs;
+fn main() -> Result<(), Error> {
+    let content = fs::read(src).unwrap_or_default();
+    fs::write(dest, content)?;
+    Ok(())
+}
+"#;
+    let scan = |source: &str, path: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|finding| finding.rule_name == "Filesystem Read Error Replaced by Empty Data")
+            .collect::<Vec<_>>()
+    };
+    let findings = scan(source, "build.rs");
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].message.contains("write at line 4"));
+    assert!(!scan(source, "src/lib.rs")[0].message.contains("reaches"));
+    for after in [
+        "audit(&content); fs::write(dest, content)?;",
+        "let content = other(); fs::write(dest, content)?;",
+    ] {
+        let findings = scan(
+            &source.replace("fs::write(dest, content)?;", after),
+            "build.rs",
+        );
+        assert_eq!(findings.len(), 1);
+        assert!(!findings[0].message.contains("reaches"));
+    }
+    assert!(scan(&source.replace(".unwrap_or_default()", "?"), "build.rs").is_empty());
+}
+
+#[test]
 fn file_read_defaults_preserve_error_review_for_explicit_std_imports() {
     let source = r#"use std::{fs::{self as disk, File}, path::Path};
 use std::fs;

@@ -38,7 +38,7 @@ fn crate_api_contract_specification_is_complete() {
 
 #[test]
 fn protocol_constants_invariants() {
-    assert_eq!(ARTIFACT_NODE_AGENT_PROTOCOL_REVISION, 1);
+    assert_eq!(ARTIFACT_NODE_AGENT_PROTOCOL_REVISION, 2);
     assert_eq!(ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE, 1024 * 1024);
     assert_eq!(ARTIFACT_NODE_RECONCILIATION_MAX_MESSAGE_SIZE, 1024 * 1024);
 }

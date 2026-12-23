@@ -709,5 +709,20 @@ test("category and topic markers are independent of the workspace marker", () =>
   assert.deepEqual(readForumWorkspacePlan(
     '<div data-rustok-forum-workspace="categories-v1"></div>' +
     '<div data-rustok-forum-workspace="topics-v1"></div>'
-  ), { workspace: false, categories: true, topics: true });
+  ), { workspace: false, categories: true, topics: true, opening: false, replies: false, outline: false, tags: false });
+});
+
+test("topic opening, replies and outline markers work without a workspace marker", () => {
+  assert.deepEqual(readForumWorkspacePlan(
+    '<div data-rustok-forum-workspace="opening-v1"></div>' +
+    '<div data-rustok-forum-workspace="replies-v1"></div>' +
+    '<div data-rustok-forum-workspace="outline-v1"></div>' +
+    '<div data-rustok-forum-workspace="tags-v1"></div>'
+  ), { workspace: false, categories: false, topics: false, opening: true, replies: true, outline: true, tags: true });
+});
+
+test("a tag-only assignment retains the route-owned workspace", () => {
+  const plan = readForumWorkspacePlan('<div data-rustok-forum-workspace="tags-v1"></div>');
+  assert.equal(plan.tags, true);
+  assert.equal(plan.workspace, false);
 });

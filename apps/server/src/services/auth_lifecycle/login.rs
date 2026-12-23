@@ -128,11 +128,14 @@ impl AuthLifecycleService {
         // Gate before lookup so a clock outage cannot distinguish known emails.
         rustok_auth::application_clock::admit_now(db).await?;
         let admitted_at = Self::credential_now(db, config).await?;
-        // Lookup-only canonicalization: login must not reject malformed
-        // input with a distinct validation error (that would be an account
-        // enumeration oracle), it simply finds no user and fails as
-        // InvalidCredentials below.
-        let email = email.trim().to_lowercase();
+        // Invalid or excessive input follows the unknown-account timing and
+        // error contract; do not allocate or query using an oversized email.
+        let Ok(email) = rustok_auth::normalize_email(email) else {
+            crate::auth::mask_auth_lookup_timing()
+                .await
+                .map_err(AuthLifecycleError::from)?;
+            return Err(AuthLifecycleError::InvalidCredentials);
+        };
         let user = match users::Entity::find_by_email(db, tenant_id, &email)
             .await
             .map_err(AuthLifecycleError::from)?

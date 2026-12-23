@@ -16,14 +16,18 @@ export function useThreadNavigation({
   replies,
   hasMore,
   loadReplies,
+  layoutKey,
 }: {
   scopeKey: string;
   replies: readonly { id: string }[];
   hasMore: boolean;
   loadReplies?: (target: ThreadPostTarget) => Promise<ThreadJump | null>;
+  layoutKey?: string;
 }) {
   const loadedReplies = replies.length;
   const postsRef = useRef<HTMLDivElement>(null);
+  const openingRef = useRef<HTMLDivElement>(null);
+  const repliesRef = useRef<HTMLDivElement>(null);
   const scopeRef = useRef(scopeKey);
   scopeRef.current = scopeKey;
   const requestRef = useRef(0);
@@ -48,27 +52,40 @@ export function useThreadNavigation({
   }, [scopeKey]);
 
   useEffect(() => {
-    const root = postsRef.current;
-    if (!root) return;
-    const posts = root.querySelectorAll<HTMLElement>(
+    const roots = [postsRef.current, openingRef.current, repliesRef.current]
+      .filter((root): root is HTMLDivElement => root !== null);
+    if (!roots.length) return;
+    // Each owner-rendered column is ordered internally. Builder layouts may put
+    // opening and replies in different columns or reverse their visual order.
+    const groups = roots.map((root) => root.querySelectorAll<HTMLElement>(
       forumThreadPostSelector(),
-    );
+    )).filter((posts) => posts.length > 0);
     let frame: number | null = null;
     let disposed = false;
     const measure = () => {
       frame = null;
-      const margin = posts[0]
-        ? Number.parseFloat(window.getComputedStyle?.(posts[0])?.scrollMarginTop ?? '')
+      const first = groups[0]?.[0];
+      const margin = first
+        ? Number.parseFloat(window.getComputedStyle?.(first)?.scrollMarginTop ?? '')
         : NaN;
       const line = forumReadingLine(window.innerHeight, margin);
       if (line === undefined) return;
-      const index = findThreadPostIndex(
-        posts.length,
-        (i) => posts[i].getBoundingClientRect().top,
-        line,
-      );
-      if (index >= 0) {
-        const post = Number(posts[index].dataset.threadPostNumber);
+      let active: { post: number; top: number } | undefined;
+      for (const posts of groups) {
+        const index = findThreadPostIndex(posts.length, (i) => posts[i].getBoundingClientRect().top, line);
+        if (index < 0) continue;
+        const node = posts[index];
+        const top = node.getBoundingClientRect().top;
+        const post = Number(node.dataset.threadPostNumber);
+        if (!Number.isFinite(top) || !Number.isSafeInteger(post) || post < 1) continue;
+        // Compare the candidates from the bounded number of owned roots.
+        // Prefer the closest post already crossed; otherwise the nearest upcoming post.
+        if (!active || (top <= line
+          ? active.top > line || top > active.top
+          : active.top > line && top < active.top)) active = { post, top };
+      }
+      if (active) {
+        const post = active.post;
         setPosition((prior) =>
           prior.key === scopeKey && prior.post === post
             ? prior
@@ -82,9 +99,11 @@ export function useThreadNavigation({
     window.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
-    resize?.observe(root);
-    // A mobile outline can move the whole reading column without resizing its posts.
-    if (root.parentElement) resize?.observe(root.parentElement);
+    for (const root of roots) {
+      resize?.observe(root);
+      // A mobile outline can move the whole reading column without resizing its posts.
+      if (root.parentElement) resize?.observe(root.parentElement);
+    }
     schedule();
     return () => {
       disposed = true;
@@ -93,20 +112,23 @@ export function useThreadNavigation({
       resize?.disconnect();
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [scopeKey, replies]);
+  }, [scopeKey, replies, layoutKey]);
 
   // Paging commits first; scrolling before this effect would address the old DOM.
   useEffect(() => {
     if (!jump || jump.key !== scopeKey || appliedJumpRef.current === jump)
       return;
-    const target = postsRef.current?.querySelector<HTMLElement>(
+    const root = jump.post === 1
+      ? openingRef.current ?? postsRef.current
+      : repliesRef.current ?? postsRef.current;
+    const target = root?.querySelector<HTMLElement>(
       forumThreadPostSelector(jump.post),
     );
     if (target) {
       revealForumPostStart(target);
       appliedJumpRef.current = jump;
     }
-  }, [jump, scopeKey, replies]);
+  }, [jump, scopeKey, replies, layoutKey]);
 
   const jumpToPost = useCallback(
     async (target: ThreadPostTarget) => {
@@ -158,6 +180,8 @@ export function useThreadNavigation({
 
   return {
     postsRef,
+    openingRef,
+    repliesRef,
     currentPost:
       position.key === scopeKey
         ? Math.min(position.post, loadedReplies + 1)

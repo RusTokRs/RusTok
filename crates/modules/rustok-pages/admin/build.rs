@@ -95,8 +95,12 @@ fn main() {
                 "rustok.pages.forum_workspace",
                 "rustok.pages.forum_categories",
                 "rustok.pages.forum_topics",
+                "rustok.pages.forum_opening",
+                "rustok.pages.forum_replies",
+                "rustok.pages.forum_outline",
+                "rustok.pages.forum_tags",
             ]),
-        "Pages Forum workspace must declare workspace, category and topic feed blocks in order"
+        "Pages Forum workspace must declare workspace, feed and thread blocks in order"
     );
     if landing.surface != "admin" || metadata.surface != "admin" {
         panic!(

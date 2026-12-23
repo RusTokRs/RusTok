@@ -235,15 +235,21 @@ pub(crate) fn install_pages_forum_workspace_block(
             .zip(PAGES_FORUM_WORKSPACE_BLOCK_IDS)
         {
             let (label, fallback) = match slot {
-                ForumWorkspaceSlot::Workspace => (
-                    "pages-builder-forum-workspace",
-                    "Live Forum workspace",
-                ),
-                ForumWorkspaceSlot::Categories => (
-                    "pages-builder-forum-categories",
-                    "Forum category directory",
-                ),
+                ForumWorkspaceSlot::Workspace => {
+                    ("pages-builder-forum-workspace", "Live Forum workspace")
+                }
+                ForumWorkspaceSlot::Categories => {
+                    ("pages-builder-forum-categories", "Forum category directory")
+                }
                 ForumWorkspaceSlot::Topics => ("pages-builder-forum-topics", "Forum topic feed"),
+                ForumWorkspaceSlot::Opening => {
+                    ("pages-builder-forum-opening", "Forum opening post")
+                }
+                ForumWorkspaceSlot::Replies => ("pages-builder-forum-replies", "Forum replies"),
+                ForumWorkspaceSlot::Outline => {
+                    ("pages-builder-forum-outline", "Forum topic contents")
+                }
+                ForumWorkspaceSlot::Tags => ("pages-builder-forum-tags", "Forum topic tags"),
             };
             let block = fly::BlockDefinition {
                 id: (*id).to_owned(),
@@ -254,7 +260,7 @@ pub(crate) fn install_pages_forum_workspace_block(
             if let Some(existing) = registries.blocks.get(id) {
                 if existing.component != block.component {
                     return Err(
-                        "Pages Forum workspace conflicts with the active registry".to_owned(),
+                        "Pages Forum workspace conflicts with the active registry".to_owned()
                     );
                 }
             } else {

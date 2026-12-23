@@ -318,6 +318,10 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                             provide_context(rustok_forum_storefront::ForumBlockLayout {
                                 categories: plan.categories,
                                 topics: plan.topics,
+                                opening: plan.opening,
+                                replies: plan.replies,
+                                outline: plan.outline,
+                                tags: plan.tags,
                             });
                             page_render()
                         });

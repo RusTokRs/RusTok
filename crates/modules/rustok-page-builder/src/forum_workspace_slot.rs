@@ -6,16 +6,32 @@ pub enum ForumWorkspaceSlot {
     Workspace,
     Categories,
     Topics,
+    Opening,
+    Replies,
+    Outline,
+    Tags,
 }
 
 impl ForumWorkspaceSlot {
-    pub const ALL: [Self; 3] = [Self::Workspace, Self::Categories, Self::Topics];
+    pub const ALL: [Self; 7] = [
+        Self::Workspace,
+        Self::Categories,
+        Self::Topics,
+        Self::Opening,
+        Self::Replies,
+        Self::Outline,
+        Self::Tags,
+    ];
 
     pub const fn marker(self) -> &'static str {
         match self {
             Self::Workspace => "v1",
             Self::Categories => "categories-v1",
             Self::Topics => "topics-v1",
+            Self::Opening => "opening-v1",
+            Self::Replies => "replies-v1",
+            Self::Outline => "outline-v1",
+            Self::Tags => "tags-v1",
         }
     }
 

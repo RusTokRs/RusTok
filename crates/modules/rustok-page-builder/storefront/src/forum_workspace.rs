@@ -8,11 +8,21 @@ pub struct ForumWorkspacePlan {
     pub workspace: bool,
     pub categories: bool,
     pub topics: bool,
+    pub opening: bool,
+    pub replies: bool,
+    pub outline: bool,
+    pub tags: bool,
 }
 
 impl ForumWorkspacePlan {
     pub fn any(self) -> bool {
-        self.workspace || self.categories || self.topics
+        self.workspace
+            || self.categories
+            || self.topics
+            || self.opening
+            || self.replies
+            || self.outline
+            || self.tags
     }
 }
 
@@ -62,6 +72,10 @@ pub fn discover_forum_workspace_slots(markup: &str) -> ForumWorkspacePlan {
                     ForumWorkspaceSlot::Workspace => plan.workspace = true,
                     ForumWorkspaceSlot::Categories => plan.categories = true,
                     ForumWorkspaceSlot::Topics => plan.topics = true,
+                    ForumWorkspaceSlot::Opening => plan.opening = true,
+                    ForumWorkspaceSlot::Replies => plan.replies = true,
+                    ForumWorkspaceSlot::Outline => plan.outline = true,
+                    ForumWorkspaceSlot::Tags => plan.tags = true,
                 }
             }
         }
@@ -87,6 +101,30 @@ mod tests {
                 workspace: false,
                 categories: true,
                 topics: true,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn thread_slots_are_independent() {
+        let tags_only = discover_forum_workspace_slots(
+            r#"<div data-rustok-forum-workspace="tags-v1"></div>"#,
+        );
+        assert!(tags_only.tags && !tags_only.workspace && tags_only.any());
+        assert_eq!(
+            discover_forum_workspace_slots(
+                r#"<div data-rustok-forum-workspace="opening-v1"></div>
+                   <div data-rustok-forum-workspace="replies-v1"></div>
+                   <div data-rustok-forum-workspace="outline-v1"></div>
+                   <div data-rustok-forum-workspace="tags-v1"></div>"#
+            ),
+            ForumWorkspacePlan {
+                opening: true,
+                replies: true,
+                outline: true,
+                tags: true,
+                ..Default::default()
             }
         );
     }

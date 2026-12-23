@@ -6,6 +6,10 @@ import { createContext, useContext } from "react";
 export type ForumLayoutTargets = {
   categories?: HTMLDivElement;
   topics?: HTMLDivElement;
+  opening?: HTMLDivElement;
+  replies?: HTMLDivElement;
+  outline?: HTMLDivElement;
+  tags?: HTMLDivElement;
 };
 
 export const ForumLayoutSlots = createContext<ForumLayoutTargets>({});

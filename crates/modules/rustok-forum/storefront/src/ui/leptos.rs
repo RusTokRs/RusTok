@@ -95,6 +95,10 @@ fn forum_resource_source(
 pub struct ForumBlockLayout {
     pub categories: bool,
     pub topics: bool,
+    pub opening: bool,
+    pub replies: bool,
+    pub outline: bool,
+    pub tags: bool,
 }
 
 #[component]
@@ -136,11 +140,16 @@ fn ScopedForumView(
     let selected_category_id = read_route_query_value(&route_context, "category");
     let selected_topic_id = read_route_query_value(&route_context, "topic");
     let full_topic = selected_topic_id.is_some() && selected_category_id.is_none();
-    let block_layout = if full_topic {
-        ForumBlockLayout::default()
+    let mut block_layout = use_context::<ForumBlockLayout>().unwrap_or_default();
+    if full_topic {
+        block_layout.categories = false;
+        block_layout.topics = false;
     } else {
-        use_context::<ForumBlockLayout>().unwrap_or_default()
-    };
+        block_layout.opening = false;
+        block_layout.replies = false;
+        block_layout.outline = false;
+        block_layout.tags = false;
+    }
     let locale = route_context.locale.clone();
     let mutation_locale = route_context.locale.clone();
     let badge_label = t(locale.as_deref(), "forum.badge", "forum");
@@ -947,6 +956,7 @@ fn ForumShowcase(
                             </div> })}
                             <ForumThreadPanel
                                 full_topic
+                                block_layout
                                 tag_feed_href=tag_feed_href.clone()
                                 solution_route=solution_route.clone()
                                 topic=selected_topic.clone()
@@ -1312,6 +1322,7 @@ fn ForumCategoryRail(
 #[component]
 fn ForumThreadPanel(
     full_topic: bool,
+    block_layout: ForumBlockLayout,
     tag_feed_href: String,
     solution_route: Option<(uuid::Uuid, String)>,
     topic: Option<ForumTopicDetail>,
@@ -1522,7 +1533,9 @@ fn ForumThreadPanel(
         "More replies remain. Use Jump to end again to keep going.",
     );
     let posts_root = NodeRef::<leptos::html::Aside>::new();
-    let current_post = thread_reading_position(posts_root, replies);
+    let opening_root = NodeRef::<leptos::html::Div>::new();
+    let replies_root = NodeRef::<leptos::html::Div>::new();
+    let current_post = thread_reading_position(posts_root, opening_root, replies_root, replies);
     // Keep the disclosure stable when the reactive reply-page outline is rebuilt.
     let outline_open = RwSignal::new(false);
     let active_outline_id = Memo::new(move |_| {
@@ -1538,53 +1551,10 @@ fn ForumThreadPanel(
         })
     });
 
-    view! {
-        <div class=if full_topic { "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "grid min-w-0 content-start gap-3 xl:self-start" }>
-        {move || {
-            let page = replies.get();
-            let loaded = u64::try_from(page.items.len()).unwrap_or(u64::MAX).saturating_add(1);
-            let has_more = page.has_more();
-            let total = if has_more {
-                replies_total.saturating_add(1).max(loaded.saturating_add(1))
-            } else {
-                loaded
-            };
-            let mut items = vec![TocItem::new("forum-thread-top", outline_title.clone(), 2)];
-            if !page.items.is_empty() {
-                items.push(TocItem::new(FORUM_THREAD_REPLIES_ANCHOR, outline_replies.clone(), 2));
-                items.extend(page.items.iter().enumerate().map(|(index, reply)| {
-                    let number = index + 2;
-                    let accepted = solution_override.with(|current| match current {
-                        Some(solution) => solution.as_deref() == Some(reply.id.as_str()),
-                        None => reply.is_solution,
-                    });
-                    let label = if accepted {
-                        format!("#{number} · {outline_accepted_answer}")
-                    } else {
-                        format!("#{number}")
-                    };
-                    TocItem::new(thread_reply_anchor(&reply.id), label, 3)
-                }));
-            }
-            view! {
-                <div class:hidden=move || !full_topic && total <= 1 && numbered_jump.get().is_none()
-                    class=if full_topic {
-                    "row-start-1 min-w-0 self-start space-y-3 lg:sticky lg:top-20 lg:col-start-2"
-                } else {
-                    "min-w-0 self-start"
-                }>
-                    {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) mobile_open=outline_open title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
-                    <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump compact=true
-                        on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
-                        on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />
-                </div>
-            }
-        }}
-            <aside node_ref=posts_root class=if full_topic {
-                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6 lg:col-start-1 lg:row-start-1"
-            } else {
-                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 overflow-hidden"
-            }>
+    let locale_for_parts = locale.clone();
+    let outline_locale = locale.clone();
+    let opening_view = view! {
+        <>
                 <div class="scroll-mt-24 space-y-3" id="forum-thread-top" node_ref=thread_start data-thread-post-number="1" tabindex="-1">
                 <div class="flex flex-wrap items-center gap-2">
                     <span class=forum_storefront_status_badge_class(status_class)>
@@ -1690,7 +1660,8 @@ fn ForumThreadPanel(
                 view! { <span class="hidden"></span> }.into_any()
             } else {
                 view! {
-                    <div class="flex flex-wrap gap-2">
+                    <div class="flex flex-wrap gap-2" lang=content_lang.clone()
+                        data-rustok-forum-part-source=block_layout.tags.then_some("tags-v1")>
                         {topic.tag_terms.into_iter().map(|tag| view! {
                             <a
                                 href=forum_storefront_tag_href(&tag_feed_href, Some(tag.id))
@@ -1720,6 +1691,10 @@ fn ForumThreadPanel(
                     </a>
                 })
             }}
+        </>
+    };
+    let replies_view = view! {
+        <>
             {move || solution_issue.get().map(|changed| {
                 let label = if changed { solution_changed_label.clone() } else { solution_failed_label.clone() };
                 let topic_id = reload_topic_id.clone();
@@ -1876,6 +1851,71 @@ fn ForumThreadPanel(
                     </a>
                 })}
             </div>
+        </>
+    };
+
+    view! {
+        <div class=if full_topic && (block_layout.outline || (block_layout.opening && block_layout.replies)) { "grid min-w-0 gap-4" } else if full_topic { "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "grid min-w-0 content-start gap-3 xl:self-start" }>
+        {move || {
+            let page = replies.get();
+            let loaded = u64::try_from(page.items.len()).unwrap_or(u64::MAX).saturating_add(1);
+            let has_more = page.has_more();
+            let total = if has_more {
+                replies_total.saturating_add(1).max(loaded.saturating_add(1))
+            } else {
+                loaded
+            };
+            let mut items = vec![TocItem::new("forum-thread-top", outline_title.clone(), 2)];
+            if !page.items.is_empty() {
+                items.push(TocItem::new(FORUM_THREAD_REPLIES_ANCHOR, outline_replies.clone(), 2));
+                items.extend(page.items.iter().enumerate().map(|(index, reply)| {
+                    let number = index + 2;
+                    let accepted = solution_override.with(|current| match current {
+                        Some(solution) => solution.as_deref() == Some(reply.id.as_str()),
+                        None => reply.is_solution,
+                    });
+                    let label = if accepted {
+                        format!("#{number} · {outline_accepted_answer}")
+                    } else {
+                        format!("#{number}")
+                    };
+                    TocItem::new(thread_reply_anchor(&reply.id), label, 3)
+                }));
+            }
+            view! {
+                <div class:hidden=move || !full_topic && total <= 1 && numbered_jump.get().is_none()
+                    lang=outline_locale.clone() data-rustok-forum-part-source=block_layout.outline.then_some("outline-v1")
+                    class=if block_layout.outline || (block_layout.opening && block_layout.replies) {
+                        "min-w-0 self-start space-y-3"
+                    } else if full_topic {
+                    "row-start-1 min-w-0 self-start space-y-3 lg:sticky lg:top-20 lg:col-start-2"
+                } else {
+                    "min-w-0 self-start"
+                }>
+                    {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) mobile_open=outline_open title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
+                    <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump compact=true
+                        on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
+                        on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />
+                </div>
+            }
+        }}
+            <aside node_ref=posts_root data-rustok-forum-thread-root="true" class=if full_topic {
+                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6 lg:col-start-1 lg:row-start-1"
+            } else {
+                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 overflow-hidden"
+            }>
+                {if block_layout.opening {
+                    view! { <div node_ref=opening_root class="space-y-4" lang=locale_for_parts.clone() dir="auto"
+                        data-rustok-forum-part-source="opening-v1">{opening_view}</div> }.into_any()
+                } else {
+                    opening_view.into_any()
+                }}
+                {if block_layout.replies {
+                    view! { <div node_ref=replies_root class="space-y-4" lang=locale_for_parts.clone()
+                        data-rustok-forum-part-source="replies-v1">{replies_view}</div> }.into_any()
+                } else {
+                    replies_view.into_any()
+                }}
         </aside>
     </div>
     }.into_any()
