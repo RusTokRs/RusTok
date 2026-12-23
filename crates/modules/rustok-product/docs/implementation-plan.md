@@ -172,8 +172,19 @@ the graph and compare the actual selected feature profiles before each cutover.
   `1197b4d623` (no OAuth semantics changed); the failed compiler was stopped
   after reporting that blocker. All six directly relevant source guards and
   four new mutation regressions passed; architecture table and staged
-  remediation gate pass. The batched Product/ports/Distribution focused tests
-  are building; no executed test or final server-green claim at this checkpoint.
+  remediation gate pass. The batched Product/ports/Distribution tests completed:
+  337 Product unit tests, 68 portable Product ports tests, 8 real Taxonomy
+  integration tests and 100 Distribution unit tests passed (513 passing total;
+  six ignored). The real category-image integration drives the selected admin
+  port against the existing structural Product row, checks exact CAS conflict
+  and deletion refusal, and retains the lower-level tests; tag insert rollback,
+  category copy/move, and same-ID owner projection are green. One unchanged
+  Distribution Index bridge unit test
+  `selected_product_and_channel_bridge_registers_channel_admission_and_convergence_work`
+  failed expecting 3 admissions, observing 2 in the selected mod-product test
+  profile. No changed registration logic touches that assertion. No PostgreSQL
+  or browser runtime result. Final locked server check after the OAuth
+  error-mapping fix is in progress.
 
 ### Open work (rank by risk and actual consumption, not by import count)
 
