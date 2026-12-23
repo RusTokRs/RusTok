@@ -98,7 +98,8 @@ fn channel_cache_bounds_request_keys_and_negative_results() {
 
 #[test]
 fn redis_rate_limit_operations_are_bounded_and_redacted() {
-    let rate_limit = source("apps/server/src/middleware/rate_limit.rs");
+    let rate_limit = source("crates/modules/rustok-cache/src/fixed_window_counter.rs");
+    let admission = source("crates/modules/rustok-cache/src/admission_counter.rs");
     assert!(
         rate_limit.contains("RATE_LIMIT_REDIS_OPERATION_TIMEOUT"),
         "Redis rate-limit connection, Lua and health operations must retain a deadline"
@@ -116,13 +117,20 @@ fn redis_rate_limit_operations_are_bounded_and_redacted() {
         "Redis rate-limit keys must not contain raw IP, tenant or OAuth identity"
     );
     for required in [
-        ".clamp(MIN_RATE_LIMIT_WINDOW, MAX_RATE_LIMIT_WINDOW)",
+        ".clamp(MIN_FIXED_WINDOW, MAX_FIXED_WINDOW)",
         "window.as_millis().clamp(1, i64::MAX as u128) as i64",
-        "let window_ms = bounded_redis_window_millis(self.config.window)",
+        "fixed_window_millis(self.window)",
+    ] {
+        assert!(
+            admission.contains(required),
+            "Cache counter window must retain the bounded owner contract: {required}"
+        );
+    }
+    for required in [
         ".arg(window_ms)",
         "redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX')",
         "redis.call('PEXPIRE', KEYS[1], ARGV[1])",
-        "decode_redis_rate_limit_result(current, ttl, window_ms)?",
+        "decode_redis_rate_limit_result(current, ttl, window_ms)",
     ] {
         assert!(
             rate_limit.contains(required),

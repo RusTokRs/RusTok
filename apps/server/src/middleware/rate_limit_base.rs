@@ -14,15 +14,21 @@ use rustok_telemetry::metrics::{
 };
 use rustok_web::ErrorBody;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
+use std::time::Duration;
 use tracing::{debug, warn};
 
-use rustok_cache::{CacheService, RedisFixedWindowCounter};
+use rustok_cache::{
+    CacheService, FixedWindowCounter, fixed_window_reset_seconds as rate_limit_reset_after,
+    normalize_fixed_window,
+};
+#[cfg(test)]
+use rustok_cache::{
+    MAX_FIXED_WINDOW as MAX_RATE_LIMIT_WINDOW, MIN_FIXED_WINDOW as MIN_RATE_LIMIT_WINDOW,
+    fixed_window_millis as bounded_redis_window_millis,
+};
 
 use crate::auth::{AuthConfig, decode_access_token};
 use crate::common::{
@@ -77,19 +83,9 @@ impl RateLimitConfig {
     }
 }
 
-const MIN_RATE_LIMIT_WINDOW: Duration = Duration::from_secs(1);
-const MAX_RATE_LIMIT_WINDOW: Duration = Duration::from_secs(365 * 24 * 60 * 60);
-
 fn normalize_rate_limit_config(mut config: RateLimitConfig) -> RateLimitConfig {
     if config.enabled {
-        let bounded = config
-            .window
-            .clamp(MIN_RATE_LIMIT_WINDOW, MAX_RATE_LIMIT_WINDOW);
-        // Redis expiry has millisecond precision. Round up once for both
-        // backends so switching storage cannot shorten the configured window.
-        let millis =
-            bounded.as_millis() + u128::from(!bounded.subsec_nanos().is_multiple_of(1_000_000));
-        let normalized = Duration::from_millis(millis as u64);
+        let normalized = normalize_fixed_window(config.window);
         if normalized != config.window {
             tracing::warn!(
                 configured_window_ms = %config.window.as_millis(),
@@ -102,103 +98,9 @@ fn normalize_rate_limit_config(mut config: RateLimitConfig) -> RateLimitConfig {
     config
 }
 
-#[derive(Clone, Debug)]
-struct RequestCounter {
-    count: usize,
-    window_start: Instant,
-}
-
-/// Advance the fixed window using the time at which the serialized counter
-/// mutation executes, not the time at which a request began waiting for it.
-fn advance_request_counter(
-    previous: Option<RequestCounter>,
-    now: Instant,
-    window: Duration,
-) -> RequestCounter {
-    let mut counter = previous.unwrap_or(RequestCounter {
-        count: 0,
-        window_start: now,
-    });
-    // A window ends at its deadline, not one tick after it.
-    if now.duration_since(counter.window_start) >= window {
-        counter.count = 0;
-        counter.window_start = now;
-    }
-    counter.count = counter.count.saturating_add(1);
-    counter
-}
-
-const MEMORY_BACKEND_MAX_ENTRIES: usize = 100_000;
-
-type MemoryRateLimitKey = [u8; 32];
-
-/// Counters are admission authority, not a best-effort cache. Keep one
-/// deadline per live key and never evict a counter before its fixed window
-/// expires. Deadlines are ordered because every window has the same length
-/// and insertion time is sampled under the same lock.
-struct MemoryRateLimitState {
-    requests: HashMap<MemoryRateLimitKey, RequestCounter>,
-    deadlines: VecDeque<(Instant, MemoryRateLimitKey)>,
-    max_entries: usize,
-}
-
-impl MemoryRateLimitState {
-    fn new(max_entries: usize) -> Self {
-        Self {
-            requests: HashMap::new(),
-            deadlines: VecDeque::new(),
-            max_entries,
-        }
-    }
-
-    fn expire(&mut self, now: Instant) {
-        while self
-            .deadlines
-            .front()
-            .is_some_and(|(deadline, _)| *deadline <= now)
-        {
-            if let Some((_, key)) = self.deadlines.pop_front() {
-                self.requests.remove(&key);
-            }
-        }
-    }
-
-    fn charge(
-        &mut self,
-        key: MemoryRateLimitKey,
-        now: Instant,
-        window: Duration,
-    ) -> Result<RequestCounter, RateLimitCheckError> {
-        self.expire(now);
-        if let Some(counter) = self.requests.get_mut(&key) {
-            *counter = advance_request_counter(Some(counter.clone()), now, window);
-            return Ok(counter.clone());
-        }
-        if self.requests.len() >= self.max_entries {
-            return Err(RateLimitCheckError::BackendUnavailable(
-                "memory rate-limit counter capacity exhausted".to_string(),
-            ));
-        }
-        let counter = advance_request_counter(None, now, window);
-        self.requests.insert(key, counter.clone());
-        self.deadlines.push_back((now + window, key));
-        Ok(counter)
-    }
-}
-
-#[derive(Clone)]
-enum RateLimiterBackend {
-    Memory {
-        requests: Arc<Mutex<MemoryRateLimitState>>,
-    },
-    Redis {
-        counter: RedisFixedWindowCounter,
-    },
-}
-
 #[derive(Clone)]
 pub struct RateLimiter {
-    backend: RateLimiterBackend,
+    counter: FixedWindowCounter,
     config: RateLimitConfig,
     namespace: String,
 }
@@ -210,24 +112,9 @@ impl RateLimiter {
 
     pub fn new_with_namespace(config: RateLimitConfig, namespace: impl Into<String>) -> Self {
         let config = normalize_rate_limit_config(config);
-        let requests = Arc::new(Mutex::new(MemoryRateLimitState::new(
-            MEMORY_BACKEND_MAX_ENTRIES,
-        )));
         Self {
-            backend: RateLimiterBackend::Memory { requests },
+            counter: FixedWindowCounter::memory(config.window),
             config,
-            namespace: namespace.into(),
-        }
-    }
-
-    fn with_distributed_counter(
-        config: RateLimitConfig,
-        counter: RedisFixedWindowCounter,
-        namespace: impl Into<String>,
-    ) -> Self {
-        Self {
-            backend: RateLimiterBackend::Redis { counter },
-            config: normalize_rate_limit_config(config),
             namespace: namespace.into(),
         }
     }
@@ -250,7 +137,7 @@ impl RateLimiter {
     }
 
     pub fn is_distributed(&self) -> bool {
-        matches!(self.backend, RateLimiterBackend::Redis { .. })
+        self.counter.is_distributed()
     }
 
     pub fn namespace(&self) -> &str {
@@ -258,10 +145,7 @@ impl RateLimiter {
     }
 
     pub fn backend_kind(&self) -> &'static str {
-        match self.backend {
-            RateLimiterBackend::Memory { .. } => "memory",
-            RateLimiterBackend::Redis { .. } => "redis",
-        }
+        self.counter.backend_kind()
     }
 
     pub async fn check_rate_limit(&self, key: &str) -> Result<RateLimitInfo, RateLimitCheckError> {
@@ -269,43 +153,20 @@ impl RateLimiter {
             return Ok(RateLimitInfo::unlimited());
         }
 
-        match &self.backend {
-            RateLimiterBackend::Memory { requests } => {
-                self.check_rate_limit_memory(requests, key).await
-            }
-            RateLimiterBackend::Redis { counter } => {
-                self.check_rate_limit_redis(counter, key).await
-            }
-        }
-    }
-
-    async fn check_rate_limit_memory(
-        &self,
-        requests: &Mutex<MemoryRateLimitState>,
-        key: &str,
-    ) -> Result<RateLimitInfo, RateLimitCheckError> {
+        // One owner-controlled atomic admission charge for either backend.
+        // Errors remain fail-closed; HTTP policy never substitutes memory.
+        let (current, reset) = self
+            .counter
+            .charge(key)
+            .await
+            .map_err(|error| RateLimitCheckError::BackendUnavailable(error.to_string()))?;
         let max_requests = self.config.max_requests;
-        let window = self.config.window;
-
-        // A fixed-size digest bounds retained identity memory and uses the
-        // same identity bytes as Redis. No async work or logging occurs
-        // while holding the state lock.
-        let digest: MemoryRateLimitKey = Sha256::digest(key.as_bytes()).into();
-        let (counter, now) = {
-            let mut state = requests.lock().await;
-            let now = Instant::now();
-            (state.charge(digest, now, window)?, now)
-        };
-
-        if counter.count > max_requests {
-            let retry_after = rate_limit_retry_after(
-                window.saturating_sub(now.duration_since(counter.window_start)),
-            );
-            let key_fingerprint = rate_limit_key_fingerprint(key);
+        if current > max_requests {
+            let retry_after = reset.max(1);
             warn!(
-                key_fingerprint = %key_fingerprint,
-                count = counter.count,
+                key_fingerprint = %rate_limit_key_fingerprint(key),
                 limit = max_requests,
+                current,
                 retry_after,
                 "Rate limit exceeded"
             );
@@ -314,88 +175,32 @@ impl RateLimiter {
                 retry_after,
             )));
         }
-
-        let reset_at = counter.window_start + window;
-        let reset_secs = rate_limit_reset_after(reset_at.saturating_duration_since(now));
-
         Ok(RateLimitInfo {
             limit: max_requests,
-            remaining: max_requests.saturating_sub(counter.count),
-            reset: reset_secs,
-        })
-    }
-
-    async fn check_rate_limit_redis(
-        &self,
-        counter: &RedisFixedWindowCounter,
-        key: &str,
-    ) -> Result<RateLimitInfo, RateLimitCheckError> {
-        let (current, reset_after) = counter
-            .charge(key, bounded_redis_window_millis(self.config.window))
-            .await
-            .map_err(|error| RateLimitCheckError::BackendUnavailable(error.to_string()))?;
-        let retry_after = reset_after.max(1);
-
-        if current > self.config.max_requests {
-            warn!(
-                key_fingerprint = %rate_limit_key_fingerprint(key),
-                limit = self.config.max_requests,
-                current,
-                retry_after,
-                "Distributed rate limit exceeded"
-            );
-            return Err(RateLimitCheckError::Exceeded(RateLimitExceeded::new(
-                self.config.max_requests,
-                retry_after,
-            )));
-        }
-
-        Ok(RateLimitInfo {
-            limit: self.config.max_requests,
-            remaining: self.config.max_requests.saturating_sub(current),
-            reset: reset_after,
+            remaining: max_requests.saturating_sub(current),
+            reset,
         })
     }
 
     pub async fn cleanup_expired(&self) {
-        let RateLimiterBackend::Memory { requests } = &self.backend else {
-            return;
-        };
-        let retained = {
-            let mut state = requests.lock().await;
-            state.expire(Instant::now());
-            state.requests.len()
-        };
-        debug!(retained, "Cleaned up expired rate limit entries");
-    }
-
-    pub async fn check_backend_health(&self) -> Result<(), String> {
-        match &self.backend {
-            RateLimiterBackend::Memory { .. } => Ok(()),
-            RateLimiterBackend::Redis { counter } => counter
-                .check_health()
-                .await
-                .map_err(|error| error.to_string()),
+        if let Some(retained) = self.counter.cleanup_expired().await {
+            debug!(retained, "Cleaned up expired rate limit entries");
         }
     }
 
+    pub async fn check_backend_health(&self) -> Result<(), String> {
+        self.counter
+            .check_health()
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn get_stats(&self) -> RateLimitStats {
-        match &self.backend {
-            RateLimiterBackend::Memory { requests } => {
-                let mut state = requests.lock().await;
-                state.expire(Instant::now());
-                let count = state.requests.len();
-                RateLimitStats {
-                    active_clients: count,
-                    total_entries: count,
-                    distributed: false,
-                }
-            }
-            RateLimiterBackend::Redis { .. } => RateLimitStats {
-                active_clients: 0,
-                total_entries: 0,
-                distributed: true,
-            },
+        let count = self.counter.cleanup_expired().await.unwrap_or(0);
+        RateLimitStats {
+            active_clients: count,
+            total_entries: count,
+            distributed: self.counter.is_distributed(),
         }
     }
 
@@ -441,15 +246,19 @@ impl RateLimiter {
             return Ok(Self::new_with_namespace(config, namespace));
         }
 
-        match backend {
-            RateLimitBackendKind::Memory => Ok(Self::new_with_namespace(config, namespace)),
-            RateLimitBackendKind::Redis => {
-                let counter = cache_service
-                    .redis_fixed_window_counter(format!("{redis_key_prefix}:{namespace}"))
-                    .map_err(|error| error.to_string())?;
-                Ok(Self::with_distributed_counter(config, counter, namespace))
-            }
-        }
+        let config = normalize_rate_limit_config(config);
+        let counter = cache_service
+            .fixed_window_counter(
+                backend,
+                format!("{redis_key_prefix}:{namespace}"),
+                config.window,
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            counter,
+            config,
+            namespace: namespace.into(),
+        })
     }
 }
 
@@ -721,16 +530,7 @@ async fn check_http_rate_limit(
     Ok(info)
 }
 
-fn bounded_redis_window_millis(window: Duration) -> i64 {
-    window.as_millis().clamp(1, i64::MAX as u128) as i64
-}
-
-fn rate_limit_reset_after(remaining: Duration) -> u64 {
-    remaining
-        .as_secs()
-        .saturating_add(u64::from(remaining.subsec_nanos() > 0))
-}
-
+#[cfg(test)]
 fn rate_limit_retry_after(remaining: Duration) -> u64 {
     rate_limit_reset_after(remaining).max(1)
 }
@@ -890,54 +690,6 @@ pub async fn rate_limit_for_paths(
             record_rate_limit_backend_unavailable(policy.limiter.namespace());
             Err(rate_limit_backend_unavailable_response())
         }
-    }
-}
-
-#[cfg(test)]
-mod fixed_window_tests {
-    use super::*;
-
-    #[test]
-    fn fixed_window_starts_new_window_at_exact_deadline() {
-        let start = Instant::now();
-        let window = Duration::from_secs(60);
-        let previous = advance_request_counter(None, start, window);
-        assert_eq!(previous.count, 1);
-
-        let before_end = advance_request_counter(
-            Some(previous),
-            start + window - Duration::from_nanos(1),
-            window,
-        );
-        assert_eq!(before_end.count, 2);
-        assert_eq!(before_end.window_start, start);
-
-        let deadline = start + window;
-        let new_window = advance_request_counter(Some(before_end), deadline, window);
-        assert_eq!(new_window.count, 1);
-        assert_eq!(new_window.window_start, deadline);
-    }
-
-    #[test]
-    fn fixed_window_uses_actual_update_instant_for_elapsed_window() {
-        let start = Instant::now();
-        let window = Duration::from_secs(30);
-        let previous = RequestCounter {
-            count: 7,
-            window_start: start,
-        };
-        // The request may have begun waiting before its window expired.
-        // The serialized update must use the later actual update time.
-        let updated = advance_request_counter(
-            Some(previous),
-            start + window + Duration::from_secs(1),
-            window,
-        );
-        assert_eq!(updated.count, 1);
-        assert_eq!(
-            updated.window_start,
-            start + window + Duration::from_secs(1)
-        );
     }
 }
 

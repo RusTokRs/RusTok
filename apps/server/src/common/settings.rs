@@ -730,13 +730,7 @@ pub struct RateLimitMemoryGuardrailSettings {
     pub oauth_critical_entries: usize,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, Default, Eq, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum RateLimitBackendKind {
-    #[default]
-    Memory,
-    Redis,
-}
+pub use rustok_cache::FixedWindowBackend as RateLimitBackendKind;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, Default, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]

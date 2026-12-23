@@ -786,7 +786,7 @@ impl CacheService {
 
     /// Returns a reference to the underlying Redis client, if available.
     #[cfg(feature = "redis-cache")]
-    pub fn redis_client(&self) -> Option<&redis::Client> {
+    pub(crate) fn redis_client(&self) -> Option<&redis::Client> {
         self.target.redis_client.as_ref()
     }
 
