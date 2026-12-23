@@ -133,6 +133,28 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
             .expect("Alloy stage fixture");
 
     let service = SeaOrmModuleGovernanceService::new(database.clone());
+    database.execute_unprepared("UPDATE registry_publish_requests SET status = 'rejected' WHERE id = 'request-alloy-validation'").await.unwrap();
+    let stale = service
+        .claim_validation_job(ModuleValidationJobClaimCommand {
+            validation_job_id: "job-alloy-validation".into(),
+            actor_principal: serde_json::json!({"kind":"service","id":"worker"}),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!stale.should_run);
+    assert!(stale.work_item.is_none());
+    let row = database
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT status FROM registry_validation_jobs WHERE id = 'job-alloy-validation'"
+                .to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<String>("", "status").unwrap(), "queued");
+    database.execute_unprepared("UPDATE registry_publish_requests SET status = 'validating' WHERE id = 'request-alloy-validation'").await.unwrap();
     let claim = service
         .claim_validation_job(ModuleValidationJobClaimCommand {
             validation_job_id: "job-alloy-validation".to_string(),

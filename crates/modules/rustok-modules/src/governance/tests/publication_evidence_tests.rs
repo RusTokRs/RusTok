@@ -285,6 +285,13 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
             .subject_digest_sha256,
         "e".repeat(64)
     );
+    let mut mismatched_media = platform_admission.clone();
+    mismatched_media.evidence.media_type =
+        ArtifactPayloadKind::Rhai.oci_layer_media_type().to_string();
+    assert_eq!(
+        mismatched_media.validate(),
+        Err(ModuleGovernanceError::InvalidPlatformAdmissionCommand)
+    );
     let accepted_fingerprint = platform_admission_evidence_reference(
         &platform_admission.reference,
         &platform_admission.evidence,

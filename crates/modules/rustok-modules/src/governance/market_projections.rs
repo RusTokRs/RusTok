@@ -11,27 +11,63 @@ impl SeaOrmModuleGovernanceService {
     pub async fn published_artifact_contracts(
         &self,
     ) -> Result<Vec<ModulePublishedArtifactContract>, ModuleGovernanceError> {
+        self.published_artifact_contracts_for(None).await
+    }
+
+    /// Exact workspace reads must not materialize every unrelated release or
+    /// trust an artifact row whose embedded descriptor names another release.
+    async fn published_artifact_contracts_for(
+        &self,
+        release: Option<&crate::ArtifactReleaseRef>,
+    ) -> Result<Vec<ModulePublishedArtifactContract>, ModuleGovernanceError> {
         let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_string(
-                backend.db_backend(),
-                "SELECT artifact.release_id, CAST(artifact.artifact AS TEXT) AS artifact, \
+        let (predicate, values) = match release {
+            Some(release) => (
+                format!(
+                    " AND release.slug = {} AND release.version = {}",
+                    backend.placeholder(1),
+                    backend.placeholder(2)
+                ),
+                vec![release.slug.clone().into(), release.version.clone().into()],
+            ),
+            None => (String::new(), Vec::new()),
+        };
+        let rows = self.db.query_all_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT release.id AS release_id, release.request_id AS release_request_id, \
+                 release.slug AS release_slug, release.version AS release_version, release.artifact_origin AS release_origin, \
+                 artifact.request_id AS contract_request_id, CAST(artifact.artifact AS TEXT) AS artifact, \
                  CAST(artifact.descriptor AS TEXT) AS descriptor, CAST(artifact.lineage AS TEXT) AS lineage, \
+                 admission.request_id AS admission_request_id, admission.registry_id, admission.repository, \
+                 admission.manifest_digest, admission.payload_digest, admission.descriptor_digest, \
+                 CAST(admission.descriptor AS TEXT) AS admitted_descriptor, admission.runtime_kind, \
                  admission.media_type AS payload_media_type, release.published_at \
-                 FROM registry_module_release_artifacts AS artifact \
-                 INNER JOIN registry_module_releases AS release \
-                   ON release.id = artifact.release_id \
-                 INNER JOIN registry_publish_platform_admissions AS admission \
-                   ON admission.request_id = artifact.request_id \
-                 WHERE release.status = 'active' \
-                 ORDER BY release.slug, release.version, artifact.release_id"
-                    .to_string(),
-            ))
-            .await
-            .map_err(store_error)?;
+                 FROM registry_module_releases AS release \
+                 LEFT JOIN registry_module_release_artifacts AS artifact ON release.id = artifact.release_id \
+                 LEFT JOIN registry_publish_platform_admissions AS admission ON admission.request_id = artifact.request_id \
+                 WHERE release.status = 'active'{predicate} \
+                 ORDER BY release.slug, release.version, release.id"
+            ), values,
+        )).await.map_err(store_error)?;
         rows.into_iter()
             .map(|row| {
+                let release_request: Option<String> =
+                    row.try_get("", "release_request_id").map_err(store_error)?;
+                let contract_request: Option<String> = row
+                    .try_get("", "contract_request_id")
+                    .map_err(store_error)?;
+                let admission_request: Option<String> = row
+                    .try_get("", "admission_request_id")
+                    .map_err(store_error)?;
+                if release_request.is_none()
+                    || release_request != contract_request
+                    || release_request != admission_request
+                {
+                    return Err(
+                        ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract,
+                    );
+                }
                 let artifact = serde_json::from_str::<crate::ModuleMarketplaceArtifactRelease>(
                     &row.try_get::<String>("", "artifact").map_err(store_error)?,
                 )
@@ -48,8 +84,53 @@ impl SeaOrmModuleGovernanceService {
                 artifact.validate().map_err(|_| {
                     ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract
                 })?;
-                if crate::canonical_artifact_descriptor_digest(&descriptor)
-                    != artifact.descriptor_digest
+                let admitted_descriptor =
+                    serde_json::from_str::<crate::ModuleArtifactDescriptor>(&required_column::<
+                        String,
+                    >(
+                        &row,
+                        "admitted_descriptor",
+                    )?)
+                    .map_err(store_error)?;
+                let payload_media_type = required_column::<String>(&row, "payload_media_type")?;
+                let runtime_matches = matches!(
+                    (descriptor.payload_kind, artifact.runtime_kind),
+                    (
+                        crate::ArtifactPayloadKind::Rhai,
+                        crate::ModuleMarketplaceRuntimeKind::Rhai
+                    ) | (
+                        crate::ArtifactPayloadKind::WasmComponent,
+                        crate::ModuleMarketplaceRuntimeKind::WasmComponent
+                    ) | (
+                        crate::ArtifactPayloadKind::Sidecar,
+                        crate::ModuleMarketplaceRuntimeKind::Sidecar
+                    )
+                );
+                let origin = match artifact.origin {
+                    crate::ModuleMarketplaceArtifactOrigin::PlatformBuilt => "platform_built",
+                    crate::ModuleMarketplaceArtifactOrigin::ExternalPrebuilt => "external_prebuilt",
+                    crate::ModuleMarketplaceArtifactOrigin::AlloyAuthored => "alloy_authored",
+                };
+                if descriptor.validate().is_err()
+                    || descriptor != admitted_descriptor
+                    || descriptor.slug != required_column::<String>(&row, "release_slug")?
+                    || descriptor.version != required_column::<String>(&row, "release_version")?
+                    || origin != required_column::<String>(&row, "release_origin")?
+                    || !runtime_matches
+                    || descriptor.payload_kind.as_str()
+                        != required_column::<String>(&row, "runtime_kind")?
+                    || !descriptor
+                        .payload_kind
+                        .supports_media_type(&payload_media_type)
+                    || artifact.registry_id != required_column::<String>(&row, "registry_id")?
+                    || artifact.repository != required_column::<String>(&row, "repository")?
+                    || artifact.oci_manifest_digest
+                        != required_column::<String>(&row, "manifest_digest")?
+                    || artifact.payload_digest != required_column::<String>(&row, "payload_digest")?
+                    || artifact.descriptor_digest
+                        != required_column::<String>(&row, "descriptor_digest")?
+                    || crate::canonical_artifact_descriptor_digest(&descriptor)
+                        != artifact.descriptor_digest
                     || descriptor.artifact_digest != artifact.payload_digest
                     || lineage.origin != crate::ArtifactOrigin::Marketplace
                     || lineage.source_digest != artifact.source_digest
@@ -69,9 +150,7 @@ impl SeaOrmModuleGovernanceService {
                     artifact,
                     descriptor,
                     lineage,
-                    payload_media_type: row
-                        .try_get::<String>("", "payload_media_type")
-                        .map_err(store_error)?,
+                    payload_media_type,
                     published_at: row
                         .try_get::<chrono::DateTime<chrono::Utc>>("", "published_at")
                         .map_err(store_error)?,
@@ -93,7 +172,7 @@ impl SeaOrmModuleGovernanceService {
             .validate()
             .map_err(|_| ModuleGovernanceError::ReleaseNotFound)?;
         let contract = self
-            .published_artifact_contracts()
+            .published_artifact_contracts_for(Some(release))
             .await?
             .into_iter()
             .find(|contract| {

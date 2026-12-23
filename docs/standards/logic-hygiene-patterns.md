@@ -122,6 +122,45 @@ automatic diagnostic or requires evidence from the owner.
   and [executor regression](../../crates/modules/rustok-modules/src/executor.rs);
   both focused SQLite owner regressions passed locally on 2026-12-23.
 
+### P-REGISTRY-VALIDATION-ADMISSION — Select eligible work and renew only live leases
+
+- **Category / dimensions:** worker lifecycle, concurrency, pagination and arithmetic.
+- **Failure:** remote claim discovery limited stages before checking parent
+  request eligibility, permanently starving later valid work. Local job
+  admission likewise ignored the parent state. Heartbeats compared expiry
+  against time captured before a PostgreSQL row-lock wait, admitting renewal
+  after expiry. Unbounded TTL and at-maximum signed revisions could overflow.
+- **Correction:** filter parent eligibility before discovery limits and
+  recheck it under the owner locks. Sample database wall time after the exact
+  child row is materialized `FOR UPDATE`, and renew only when expiry is still
+  live. Use one SQL-clock expiry calculation, bounded positive TTL and an
+  advancing revision in the signed range. Authorized fresh retries retire
+  obsolete unstarted attempts without granting running-work takeover.
+- **Detection:** `rg -n 'claim_remote_validation_stage|heartbeat_remote_validation_stage|claim_next_validation_job|expected_revision' crates/modules/rustok-modules/src/governance`.
+- **Evidence:** [remote runner](../../crates/modules/rustok-modules/src/governance/remote_runners.rs)
+  and [validation jobs](../../crates/modules/rustok-modules/src/governance/validation_jobs.rs).
+  On 2026-12-23, the Rust PostgreSQL 17.12 lock-wait regression denied
+  renewal of an expired unchanged row, and SQLite owner regressions passed
+  for ineligible queue prefixes, rejected job claim/retry and TTL bounds.
+
+### P-REGISTRY-PUBLISHED-IDENTITY — Bind installation projection to the admitted release
+
+- **Category / dimensions:** identity, provenance, read/write parity and scope.
+- **Failure:** published contract reads joined by release/request but did not
+  verify the release slug/version, admission identity, runtime and media
+  against the embedded descriptor. Workspace retrieval materialized every
+  active contract instead of selecting the requested one. Admission also
+  accepted a non-empty but incompatible media type.
+- **Correction:** validate the complete canonical descriptor and compare
+  the persisted release, request, admission digests, runtime and media type;
+  absent/conflicting active facts fail closed. Select exact slug/version for
+  an individual import before checking its payload digest and CAS bytes.
+- **Detection:** `rg -n 'published_artifact_contracts|published_rhai_workspace|supports_media_type' crates/modules/rustok-modules/src/governance`.
+- **Evidence:** [marketplace projection](../../crates/modules/rustok-modules/src/governance/market_projections.rs)
+  and [owner admission](../../crates/modules/rustok-modules/src/governance/commands.rs).
+  SQLite owner regressions passed locally on 2026-12-23 for contradictory
+  release/admission identity, unrelated invalid release and incompatible media.
+
 ### P-UI-RETIRED-JOURNAL-ACKNOWLEDGEMENT — Fence cleanup before storage mutation
 
 - **Category / dimensions:** UI command recovery, asynchronous ordering and ABA.

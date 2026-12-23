@@ -67,7 +67,7 @@ impl ModuleOwnerTransferCommand {
 impl ModulePublishRequestRejectCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if self.request_id.trim().is_empty()
-            || self.expected_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || self.request_id.len() > MAX_PUBLICATION_REQUEST_ID_BYTES
             || self.request_id.chars().any(char::is_control)
             || self.reason.trim().is_empty()
@@ -89,7 +89,7 @@ impl ModulePublishRequestRejectCommand {
 impl ModulePublishRequestChangesCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if self.request_id.trim().is_empty()
-            || self.expected_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || self.reason.trim().is_empty()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
         {
@@ -109,7 +109,7 @@ impl ModulePublishRequestChangesCommand {
 impl ModulePublishRequestHoldCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if self.request_id.trim().is_empty()
-            || self.expected_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || self.reason.trim().is_empty()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
         {
@@ -127,7 +127,7 @@ impl ModulePublishRequestHoldCommand {
 impl ModulePublishRequestResumeCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if self.request_id.trim().is_empty()
-            || self.expected_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || self.reason.trim().is_empty()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
         {
@@ -168,7 +168,7 @@ impl ModulePublishRequestPublicationCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         let actor_id = self.context.actor_id.to_string();
         if self.request_id.trim().is_empty()
-            || self.expected_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || !self.actor_principal.is_object()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
             || !self.publisher_principal.is_object()
@@ -220,8 +220,7 @@ impl ModuleValidationStageReportCommand {
 
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if self.request_id.trim().is_empty()
-            || self.expected_revision < 1
-            || self.expected_revision == i64::MAX
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || self.stage_key.trim().is_empty()
             || !self.actor_principal.is_object()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
@@ -248,7 +247,10 @@ impl ModuleValidationStageReportCommand {
 
 impl ModuleRemoteValidationHeartbeatCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        if self.claim_id.trim().is_empty() || self.runner_id.trim().is_empty() {
+        if self.claim_id.trim().is_empty()
+            || self.runner_id.trim().is_empty()
+            || !(1..=MAX_REMOTE_VALIDATION_LEASE_TTL_MS).contains(&self.lease_ttl_ms)
+        {
             return Err(ModuleGovernanceError::InvalidRemoteValidationLeaseCommand);
         }
         Ok(())
@@ -259,7 +261,7 @@ impl ModuleRemoteValidationTerminalCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if self.claim_id.trim().is_empty()
             || self.runner_id.trim().is_empty()
-            || self.expected_request_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_request_revision)
         {
             return Err(ModuleGovernanceError::InvalidRemoteValidationLeaseCommand);
         }
@@ -276,7 +278,9 @@ impl ModuleRemoteValidationTerminalCommand {
 
 impl ModuleRemoteValidationClaimCommand {
     pub(crate) fn normalized_supported_stages(&self) -> Result<Vec<String>, ModuleGovernanceError> {
-        if self.runner_id.trim().is_empty() {
+        if self.runner_id.trim().is_empty()
+            || !(1..=MAX_REMOTE_VALIDATION_LEASE_TTL_MS).contains(&self.lease_ttl_ms)
+        {
             return Err(ModuleGovernanceError::InvalidRemoteValidationLeaseCommand);
         }
         let mut normalized = Vec::new();
@@ -303,7 +307,7 @@ impl ModuleRemoteValidationClaimCommand {
 impl ModuleValidationJobEnqueueCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if self.request_id.trim().is_empty()
-            || self.expected_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || !self.actor_principal.is_object()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
         {
@@ -332,7 +336,7 @@ impl ModuleValidationJobResultCommand {
                 || !automated_check_keys.insert(key.to_ascii_lowercase())
         });
         if self.validation_job_id.trim().is_empty()
-            || self.expected_request_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_request_revision)
             || !self.actor_principal.is_object()
             || invalid_automated_checks
             || self
@@ -439,7 +443,7 @@ impl ModuleExternalPrebuiltStageCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         let actor_id = self.context.actor_id.to_string();
         if self.request_id.trim().is_empty()
-            || self.expected_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || receipt_digest_sha256(&self.artifact_digest).is_err()
             || receipt_digest_sha256(&self.provenance_digest).is_err()
             || !self.quarantine_approved_by_principal.is_object()
@@ -505,7 +509,7 @@ impl ModuleAlloyAuthoredStageCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         let actor_id = self.context.actor_id.to_string();
         if self.request_id.trim().is_empty()
-            || self.expected_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || self.context.validate().is_err()
             || self.context.tenant_id != Some(self.alloy_tenant_id)
             || self.alloy_tenant_id.is_nil()
@@ -557,7 +561,7 @@ impl ModuleAlloyAuthoredStageCommand {
 impl ModulePublishArtifactAttachCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if self.request_id.trim().is_empty()
-            || self.expected_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || !is_sha256_hex(&self.checksum_sha256)
             || self.artifact_size < 0
             || self.content_type.trim().is_empty()
@@ -571,7 +575,7 @@ impl ModulePublishArtifactAttachCommand {
 
 impl ModuleAuthorSignatureEvidenceCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        if self.expected_revision < 1
+        if !(1..i64::MAX).contains(&self.expected_revision)
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
         {
             return Err(ModuleGovernanceError::InvalidAuthorSignatureEvidenceCommand);
@@ -613,7 +617,7 @@ impl ModuleMarketplaceApprovalEvidenceCommand {
         if self.request_id.trim().is_empty()
             || self.request_id.len() > MAX_PUBLICATION_REQUEST_ID_BYTES
             || self.request_id.chars().any(char::is_control)
-            || self.expected_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
         {
             return Err(ModuleGovernanceError::InvalidMarketplaceApprovalEvidenceCommand);
@@ -645,7 +649,7 @@ impl ModuleMarketplaceApprovalEvidenceCommand {
 
 impl ModuleBuildServiceAttestationCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        if self.expected_revision < 1
+        if !(1..i64::MAX).contains(&self.expected_revision)
             || self.receipt.signature_authority != ModuleBuildSignatureAuthority::BuildService
         {
             return Err(ModuleGovernanceError::InvalidBuildServiceAttestationCommand);
@@ -690,7 +694,7 @@ impl ModuleBuildServiceAttestationCommand {
 
 impl ModulePlatformAdmissionCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        if self.expected_revision < 1
+        if !(1..i64::MAX).contains(&self.expected_revision)
             || crate::normalize_module_registry_id(&self.registry_id).as_deref()
                 != Some(self.registry_id.as_str())
         {
@@ -707,7 +711,10 @@ impl ModulePlatformAdmissionCommand {
             || self.descriptor.artifact_digest != self.evidence.payload_digest
             || self.descriptor.payload_kind == crate::ArtifactPayloadKind::StaticPromoted
             || !prefixed_sha256_digest(&self.evidence.payload_digest)
-            || self.evidence.media_type.trim().is_empty()
+            || !self
+                .descriptor
+                .payload_kind
+                .supports_media_type(&self.evidence.media_type)
             || self.evidence.media_type.len() > MAX_PLATFORM_ADMISSION_MEDIA_TYPE_BYTES
             || self.evidence.signer_identity.trim().is_empty()
             || self.evidence.signer_identity.len() > MAX_PUBLICATION_EVIDENCE_IDENTITY_BYTES
@@ -761,7 +768,7 @@ impl ModulePublishPlatformBuildStageCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         let actor_id = self.context.actor_id.to_string();
         if self.request_id.trim().is_empty()
-            || self.expected_revision < 1
+            || !(1..i64::MAX).contains(&self.expected_revision)
             || self.build_request_id.is_nil()
             || !self.actor_principal.is_object()
             || self.context.validate().is_err()

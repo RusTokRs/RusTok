@@ -2636,8 +2636,34 @@ Validation claim, remote completion and expired-claim requeue acquire the
 publish request before locking its job/stage, matching manual stage reports
 and enqueue. Locate without locking a child, then re-read it under the exact
 request fence and child row lock; use PostgreSQL read committed and a live
-clock for remote lease predicates. The lock-order regression is authored,
-unrun; broader owner/worker contention evidence remains open.
+clock for remote lease predicates. The remote heartbeat materializes the
+locked child row before sampling PostgreSQL wall time, so a lock wait cannot
+renew an already expired lease. Both SQLite and PostgreSQL claim/heartbeat
+issue expiry from the database clock with a 1 ms–24 h bounded TTL, independent
+of worker clock skew. Discovery filters parent request status and attached
+artifact eligibility before the bounded remote candidate page; the exact
+request and stage are still rechecked under the existing fences. Registry
+mutation commands reserve room for a signed revision successor. The local
+validation job claim requires the parent to remain validating; independent
+worker discovery excludes other requests before its limit. An authorized
+retry of a rejected request terminalizes obsolete queued attempts with an
+owner event before a fresh job is enqueued. It does not take over a running
+attempt or alter its existing recovery boundary. The broader owner/worker
+contention evidence remains open.
+
+Published artifact contract reads check release/request, canonical descriptor,
+platform admission registry/repository, manifest/payload digests, runtime kind,
+media type and lineage consistency. Missing or contradictory active records
+fail closed; the Alloy workspace import selects only the requested release
+slug/version and still requires exact payload digest and canonical CAS bytes.
+Platform admission rejects a media type inconsistent with the descriptor
+payload kind before durable evidence is recorded. The 2026-12-23 targeted
+Rust marketplace/governance and build/publication suites passed locally,
+including PostgreSQL 17.12 heartbeat lock-wait, validation request lock order
+and build settlement fences. The previous platform-build staging fixture now
+includes tenant/project, attempt and canonical request/result hashes required
+by the existing completed-build owner read. Stock distributed rollout and
+mounted operator/client parity are not established by these tests.
 
 Migration 000100 adds request-child and owner-receipt FK guards, including
 review/create/upload/validation receipts, evidence and its receipt, job/stage,

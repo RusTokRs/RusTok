@@ -320,6 +320,26 @@ fn remote_lease_contract_rejects_blank_identity_and_unknown_reason_code() {
         .validate(),
         Err(ModuleGovernanceError::InvalidRemoteValidationLeaseCommand)
     ));
+    for ttl in [0, 86_400_001, u64::MAX] {
+        assert!(matches!(
+            ModuleRemoteValidationHeartbeatCommand {
+                claim_id: "claim-1".into(),
+                runner_id: "runner-1".into(),
+                lease_ttl_ms: ttl,
+            }
+            .validate(),
+            Err(ModuleGovernanceError::InvalidRemoteValidationLeaseCommand)
+        ));
+        assert!(matches!(
+            ModuleRemoteValidationClaimCommand {
+                runner_id: "runner-1".into(),
+                supported_stages: vec!["compile_smoke".into()],
+                lease_ttl_ms: ttl,
+            }
+            .normalized_supported_stages(),
+            Err(ModuleGovernanceError::InvalidRemoteValidationLeaseCommand)
+        ));
+    }
     assert!(matches!(
         ModuleRemoteValidationTerminalCommand {
             claim_id: "claim-1".to_string(),
@@ -413,6 +433,16 @@ async fn remote_validation_claim_and_terminal_result_advance_the_request_revisio
             .expect("schema or fixture");
     }
 
+    // More than the discovery budget of permanently ineligible stages must
+    // not hide the later eligible request. This also exercises the owner's
+    // database-clock expiry values through a real claim and renewal.
+    database.execute_unprepared(
+        "INSERT INTO registry_publish_requests (id, revision, slug, version, status, crate_name, artifact_storage_key, artifact_checksum_sha256) \
+         VALUES ('held-request', 1, 'held_module', '1.0.0', 'on_hold', 'held_module', 'artifact', 'digest'); \
+         WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 129) \
+         INSERT INTO registry_validation_stages (id, request_id, slug, version, stage_key, status, triggered_by, queue_reason, attempt_number, detail, runner_kind, created_at) \
+         SELECT 'blocked-' || n, 'held-request', 'held_module', '1.0.0', 'compile_smoke', 'queued', 'system', 'initial_validation', n, 'Queued.', 'remote', '2000-01-01T00:00:00.000+00:00' FROM seq"
+    ).await.expect("ineligible queue prefix");
     let service = SeaOrmModuleGovernanceService::new(database.clone());
     let claim = service
         .claim_remote_validation_stage(ModuleRemoteValidationClaimCommand {
@@ -424,7 +454,42 @@ async fn remote_validation_claim_and_terminal_result_advance_the_request_revisio
         .expect("claim remote stage")
         .expect("remote claim");
     assert_eq!(claim.request_revision, 6);
+    assert_eq!(claim.request_id, "request-1");
+    let heartbeat = ModuleRemoteValidationHeartbeatCommand {
+        claim_id: claim.claim_id.clone(),
+        runner_id: "runner-1".into(),
+        lease_ttl_ms: 60_000,
+    };
+    assert_eq!(
+        service
+            .heartbeat_remote_validation_stage(heartbeat.clone())
+            .await
+            .unwrap()
+            .status,
+        "running"
+    );
+    database.execute_unprepared("UPDATE registry_validation_stages SET claim_expires_at = '2000-01-01T00:00:00.000+00:00' WHERE id = 'stage-1'").await.unwrap();
+    assert_eq!(
+        service
+            .heartbeat_remote_validation_stage(heartbeat.clone())
+            .await,
+        Err(ModuleGovernanceError::RemoteValidationLeaseExpired)
+    );
+    // Restore the fixture lease solely to exercise completion below.
+    database.execute_unprepared("UPDATE registry_validation_stages SET claim_expires_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', '+60 seconds') WHERE id = 'stage-1'").await.unwrap();
 
+    assert_eq!(
+        ModuleRemoteValidationTerminalCommand {
+            claim_id: claim.claim_id.clone(),
+            runner_id: "runner-1".into(),
+            expected_request_revision: i64::MAX,
+            outcome: ModuleRemoteValidationTerminalOutcome::Passed,
+            detail: None,
+            reason_code: None,
+        }
+        .validate(),
+        Err(ModuleGovernanceError::InvalidRemoteValidationLeaseCommand)
+    );
     let stale_result = service
         .complete_remote_validation_stage(ModuleRemoteValidationTerminalCommand {
             claim_id: claim.claim_id.clone(),
@@ -470,4 +535,79 @@ async fn remote_validation_claim_and_terminal_result_advance_the_request_revisio
             .expect("publish request revision"),
         7
     );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
+async fn postgres_remote_heartbeat_cannot_revive_lease_after_row_lock_wait() {
+    use std::time::Duration;
+    let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+    let single = |url: String| async move {
+        let mut options = sea_orm::ConnectOptions::new(url);
+        options.max_connections(1).min_connections(1);
+        Database::connect(options).await.unwrap()
+    };
+    let owner = single(url.clone()).await;
+    let worker = single(url.clone()).await;
+    let monitor = single(url).await;
+    assert_eq!(owner.get_database_backend(), DbBackend::Postgres);
+    let schema = format!("remote_heartbeat_{}", Uuid::new_v4().simple());
+    owner.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET search_path TO {schema}; \
+        CREATE TABLE registry_validation_stages (id TEXT PRIMARY KEY, claim_id TEXT, claimed_by TEXT, runner_kind TEXT, status TEXT, claim_expires_at TIMESTAMPTZ, last_heartbeat_at TIMESTAMPTZ, updated_at TIMESTAMPTZ); \
+        INSERT INTO registry_validation_stages VALUES ('stage', 'claim', 'runner', 'remote', 'running', clock_timestamp() + INTERVAL '2 seconds', NULL, NULL)")).await.unwrap();
+    worker
+        .execute_unprepared(&format!("SET search_path TO {schema}"))
+        .await
+        .unwrap();
+    let pid: i32 = worker
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid".to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "pid")
+        .unwrap();
+    let tx = owner.begin().await.unwrap();
+    tx.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT id FROM registry_validation_stages WHERE id='stage' FOR UPDATE".to_string(),
+    ))
+    .await
+    .unwrap()
+    .unwrap();
+    let task = tokio::spawn(async move {
+        SeaOrmModuleGovernanceService::new(worker)
+            .heartbeat_remote_validation_stage(ModuleRemoteValidationHeartbeatCommand {
+                claim_id: "claim".into(),
+                runner_id: "runner".into(),
+                lease_ttl_ms: 60_000,
+            })
+            .await
+    });
+    let mut blocked = false;
+    for _ in 0..100 {
+        let row = monitor.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND wait_event_type='Lock') AS blocked", vec![pid.into()])).await.unwrap().unwrap();
+        if row.try_get::<bool>("", "blocked").unwrap() {
+            blocked = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(blocked, "heartbeat must wait for the stage row");
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    tx.commit().await.unwrap();
+    assert_eq!(
+        task.await.unwrap(),
+        Err(ModuleGovernanceError::RemoteValidationLeaseExpired)
+    );
+    let row = owner.query_one_raw(Statement::from_string(DbBackend::Postgres,
+        "SELECT (claim_expires_at < clock_timestamp() AND last_heartbeat_at IS NULL) AS unchanged FROM registry_validation_stages".to_string())).await.unwrap().unwrap();
+    assert!(row.try_get::<bool>("", "unchanged").unwrap());
+    owner
+        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
 }

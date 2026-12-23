@@ -246,6 +246,16 @@ async fn validation_job_enqueue_replays_only_the_exact_command_context() {
         allow_rejected_retry: false,
     };
 
+    for invalid_revision in [0, -1, i64::MAX] {
+        assert_eq!(
+            ModuleValidationJobEnqueueCommand {
+                expected_revision: invalid_revision,
+                ..command.clone()
+            }
+            .validate(),
+            Err(ModuleGovernanceError::InvalidValidationJobEnqueueCommand)
+        );
+    }
     let queued = service
         .enqueue_validation_job(command.clone())
         .await
@@ -294,6 +304,50 @@ async fn validation_job_enqueue_replays_only_the_exact_command_context() {
         .expect("event count");
     assert_eq!(job_count, 1);
     assert_eq!(event_count, 2);
+
+    // An explicitly authorized retry must not revive the obsolete queued job
+    // of a request that was rejected after enqueue.
+    database.execute_unprepared("UPDATE registry_publish_requests SET status = 'rejected', revision = 3 WHERE id = 'request-1'").await.unwrap();
+    assert!(
+        service
+            .claim_next_validation_job(serde_json::json!({"kind":"service","id":"worker"}))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let retry = service
+        .enqueue_validation_job(ModuleValidationJobEnqueueCommand {
+            request_id: "request-1".into(),
+            expected_revision: 3,
+            context: ModuleCommandContext {
+                actor_id,
+                tenant_id: None,
+                trace_id: "test:retry-rejected".into(),
+                correlation_id: Uuid::new_v4(),
+                idempotency_key: Uuid::new_v4(),
+            },
+            actor_principal: serde_json::json!({ "kind": "user", "id": actor_id }),
+            allow_rejected_retry: true,
+        })
+        .await
+        .unwrap();
+    assert!(retry.queued);
+    assert_eq!(retry.request_status, "validating");
+    assert_ne!(retry.validation_job_id, queued.validation_job_id);
+    let old = database
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT status, last_error FROM registry_validation_jobs WHERE id = ?1",
+            vec![queued.validation_job_id.unwrap().into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(old.try_get::<String>("", "status").unwrap(), "failed");
+    assert_eq!(
+        old.try_get::<String>("", "last_error").unwrap(),
+        "validation_request_superseded"
+    );
 }
 
 #[tokio::test]
