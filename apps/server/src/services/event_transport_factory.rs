@@ -7,25 +7,33 @@ use crate::error::{Error, Result};
 #[cfg(test)]
 use async_trait::async_trait;
 use rustok_cache::CacheService;
+use rustok_core::events::EventTransport;
+#[cfg(test)]
+use rustok_core::events::MemoryTransport;
+use rustok_core::events::TransactionalEventBus;
 #[cfg(test)]
 use rustok_core::events::{ContractEventWriteOnceError, EventBus, EventEnvelope, ReliabilityLevel};
-use rustok_core::events::{EventTransport, MemoryTransport};
 #[cfg(test)]
 use rustok_events::ContractEventEnvelope;
 #[cfg(test)]
 use rustok_events::ContractEventPayload;
+#[cfg(test)]
 use rustok_events_module::LocalEventDeliveryTransport;
 use rustok_events_module::outbox_relay_worker::RelayConfig;
 pub use rustok_events_module::outbox_relay_worker::{
     OutboxRelaySupervisorMetricsSnapshot, RelayRuntimeConfig,
     outbox_relay_supervisor_metrics_snapshot, spawn_outbox_relay_worker,
 };
+use rustok_events_module::{
+    DeliveryEffectContext, DeliveryEffects, PreparedEventGraph, RuntimePreparation,
+    RuntimePreparationError,
+};
 pub use rustok_events_module::{
     EventLocalDeliveryMetricsSnapshot, event_local_delivery_metrics_snapshot,
 };
 use rustok_modules::{
-    ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ModuleControlPlane,
-    SeaOrmArtifactEventSubscriptionProjector,
+    ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ControlPlaneInfrastructure,
+    ModuleControlPlane, SeaOrmArtifactEventSubscriptionProjector,
 };
 #[cfg(test)]
 use rustok_outbox::OutboxRelay;
@@ -42,8 +50,6 @@ use crate::services::tenant_cache_generation::{
     TenantCacheGenerationTransport, start_tenant_cache_generation_listener,
 };
 use crate::services::tenant_generation_delivery_gate::TenantGenerationDeliveryGate;
-
-mod iggy;
 
 /// Marker supplied by the host from the validated serving manifest, never
 /// inferred from broker settings, a checkpoint, or an executable on PATH.
@@ -74,6 +80,30 @@ fn require_installed_transport(
 trait EventStartupRegistration: Send + Sync {
     fn publish(self: Box<Self>, ctx: &ServerRuntimeContext);
     async fn abort(&self) -> rustok_core::Result<()>;
+}
+
+#[async_trait::async_trait]
+impl EventStartupRegistration for PreparedEventGraph {
+    fn publish(self: Box<Self>, ctx: &ServerRuntimeContext) {
+        for resource in self.resources {
+            ctx.shared_insert_event_resource(resource);
+        }
+    }
+
+    async fn abort(&self) -> rustok_core::Result<()> {
+        PreparedEventGraph::abort(self).await
+    }
+}
+
+fn map_preparation_error(ctx: &ServerRuntimeContext, error: RuntimePreparationError) -> Error {
+    if let Some(failure) = error.cleanup_failure() {
+        record_startup_cleanup_failure(ctx, failure);
+    }
+    match error {
+        RuntimePreparationError::Stopped => event_runtime_shutdown_error(),
+        RuntimePreparationError::Core(error) => error.into(),
+        other => Error::BadRequest(other.to_string()),
+    }
 }
 
 /// Compensating cleanup is part of the host's shutdown evidence, not just a
@@ -254,123 +284,39 @@ async fn prepare_event_runtime(
             .ok_or_else(event_runtime_shutdown_error)?
             .map_err(|error| Error::BadRequest(error.to_string()))?;
     require_installed_transport(ctx, delivery_profile)?;
-    let channel_capacity = settings.events.channel_capacity;
     let cache = ctx.shared_get::<CacheService>().ok_or_else(|| {
         Error::BadRequest("CacheService must be initialized before the event runtime".to_string())
     })?;
 
-    // Prepare the selected transport before starting shared listeners. A failed
-    // connector must not leave any listener or worker registered.
-    let (runtime, mut registration) = match delivery_profile {
-        EventDeliveryProfile::Iggy => {
-            let (runtime, registration) = iggy::prepare_journal(ctx, stop, &cache).await?;
-            (runtime, Some(registration))
-        }
-        EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {
-            let outbox_transport = await_worker_startup_or_stop(
-                stop,
-                rustok_events_module::outbox_database_transport(ctx.db()),
+    // Events prepares the route and every worker configuration. The host
+    // provides only its effect decorator and owner-admitted subscriptions;
+    // publication and compensation remain fenced by the host lifecycle.
+    let prepared = rustok_events_module::prepare_event_graph(
+        RuntimePreparation {
+            db: ctx.db(),
+            profile: delivery_profile,
+            channel_capacity: settings.events.channel_capacity,
+            background_workers: settings.runtime.runs_background_workers(),
+            relay_interval: Duration::from_millis(settings.events.relay_interval_ms),
+            relay_policy: outbox_relay_config(settings),
+            retention: &settings.events.outbox_retention,
+            connector: crate::services::iggy_connector_settings_service::context(ctx),
+            journal: settings.events.iggy_journal.as_ref(),
+        },
+        &stop.subscribe(),
+        |requirements| prepare_delivery_effects(ctx, &cache, requirements),
+        |journal| {
+            crate::services::event_delivery_settings_service::required_iggy_consumer_groups(
+                journal,
+                Some(ctx),
             )
-            .await
-            .ok_or_else(event_runtime_shutdown_error)??;
-            // Validate local DB-backed components before connecting/starting the external
-            // Iggy transport. A bad retention policy or artifact projector must not leave
-            // a broker process or connector alive after bootstrap fails.
-            let outbox_retention = rustok_events_module::resolve_outbox_retention(
-                ctx.db(),
-                &settings.events.outbox_retention,
-            )?;
-            let relay_policy_config = outbox_relay_config(settings);
-            relay_policy_config
-                .verify_execution_admission(&ctx.db_clone())
-                .await
-                .map_err(|error| Error::BadRequest(error.to_string()))?;
-            // Execution-policy admission can write durable state. Let it
-            // settle, but do not start the transport if stop arrived meanwhile.
-            if stop.is_stopping() {
-                return Err(event_runtime_shutdown_error());
-            }
-            let artifact_projector = ModuleControlPlane::new(ctx.db_clone())
-                .artifact_event_projector(ArtifactEventDeliveryConfig::default())
-                .map_err(|error| {
-                    Error::BadRequest(format!(
-                        "Failed to initialize durable artifact event projection: {error}"
-                    ))
-                })?;
-            let local = MemoryTransport::with_capacity(channel_capacity);
-            let listener_bus = local.event_bus();
-            if delivery_profile == EventDeliveryProfile::OutboxIggy {
-                let (runtime, registration) = iggy::prepare_legacy(
-                    ctx,
-                    stop,
-                    &cache,
-                    iggy::LegacyOutbox {
-                        transport: outbox_transport,
-                        listeners: listener_bus,
-                        projector: artifact_projector,
-                        policy: relay_policy_config,
-                        retention: outbox_retention,
-                    },
-                )
-                .await?;
-                (runtime, Some(registration))
-            } else {
-                if settings.runtime.runs_background_workers() {
-                    await_worker_startup_or_stop(
-                        stop,
-                        rustok_events_module::verify_local_outbox_resume(ctx.db()),
-                    )
-                    .await
-                    .ok_or_else(event_runtime_shutdown_error)?
-                    .map_err(|error| Error::BadRequest(error.to_string()))?;
-                }
-                let target = with_delivery_effects(
-                    ServerRuntimeContextLink::attached(ctx),
-                    &cache,
-                    artifact_projector,
-                    Arc::new(LocalEventDeliveryTransport::new(listener_bus.clone())),
-                    EventDeliveryProfile::Outbox,
-                );
-                let relay = rustok_events_module::local_outbox_relay(ctx.db(), target);
-                let relay_config = RelayRuntimeConfig::new(
-                    Duration::from_millis(settings.events.relay_interval_ms),
-                    relay,
-                    relay_policy_config,
-                );
-
-                (
-                    EventRuntime {
-                        delivery_profile,
-                        iggy_mode: None,
-                        iggy_consumer_runtime: None,
-                        transport: outbox_transport,
-                        listener_bus,
-                        relay_config: Some(relay_config),
-                        outbox_retention,
-                        owner_receipt_retention: None,
-                        channel_capacity,
-                        relay_fallback_active: false,
-                    },
-                    None,
-                )
-            }
-        }
-    };
-
-    if let Some(config) = runtime
-        .relay_config
-        .as_ref()
-        .filter(|_| settings.runtime.runs_background_workers())
-    {
-        let verification = await_worker_startup_or_stop(stop, config.verify_startup_route())
-            .await
-            .ok_or_else(event_runtime_shutdown_error)
-            .and_then(|result| result.map_err(|error| Error::BadRequest(error.to_string())));
-        if let Err(error) = verification {
-            abort_registration(ctx, registration.as_deref()).await;
-            return Err(error);
-        }
-    }
+            .map_err(|error| RuntimePreparationError::Configuration(error.to_string()))
+        },
+    )
+    .await
+    .map_err(|error| map_preparation_error(ctx, error))?;
+    let runtime = prepared.runtime.clone();
+    let mut registration: Option<Box<dyn EventStartupRegistration>> = Some(Box::new(prepared));
 
     if stop.is_stopping() {
         abort_registration(ctx, registration.as_deref()).await;
@@ -441,19 +387,71 @@ fn publish_event_runtime(
     true
 }
 
+fn prepare_delivery_effects(
+    ctx: &ServerRuntimeContext,
+    cache: &CacheService,
+    requirements: DeliveryEffectContext,
+) -> std::result::Result<DeliveryEffects, RuntimePreparationError> {
+    #[cfg(feature = "mod-notifications")]
+    let intake = requirements.independent_consumer_intake
+        && crate::services::notification_outbox_intake_worker::outbox_intake_enabled_from_environment();
+    #[cfg(feature = "mod-notifications")]
+    if intake {
+        ctx.require_worker_owner("notifications", "Notification event intake")
+            .map_err(|error| RuntimePreparationError::Configuration(error.to_string()))?;
+    }
+    let control = match requirements.transactional_writer {
+        Some(transport) => {
+            let writer = TransactionalEventBus::new(transport);
+            let infrastructure = ControlPlaneInfrastructure::default()
+                .with_transactional_event_writer(Arc::new(writer));
+            ModuleControlPlane::with_infrastructure(ctx.db_clone(), infrastructure)
+        }
+        None => ModuleControlPlane::new(ctx.db_clone()),
+    };
+    let projector = control
+        .artifact_event_projector(ArtifactEventDeliveryConfig::default())
+        .map_err(|error| {
+            RuntimePreparationError::Configuration(format!(
+                "Failed to initialize durable artifact event projection: {error}"
+            ))
+        })?;
+    let runtime = ServerRuntimeContextLink::attached(ctx);
+    let cache = cache.clone();
+    let historical_local_drain = requirements.historical_local_drain;
+    #[cfg(feature = "mod-notifications")]
+    let db = ctx.db_clone();
+    Ok(Arc::new(move |downstream| {
+        let downstream = with_delivery_effects(
+            runtime.clone(),
+            &cache,
+            projector.clone(),
+            downstream,
+            historical_local_drain,
+        );
+        #[cfg(feature = "mod-notifications")]
+        if intake {
+            return crate::services::notification_outbox_intake_worker::with_notification_event_intake(
+                db.clone(), downstream,
+            );
+        }
+        downstream
+    }))
+}
+
 fn with_delivery_effects(
     runtime: ServerRuntimeContextLink,
     cache: &CacheService,
     projector: SeaOrmArtifactEventSubscriptionProjector,
     downstream: Arc<dyn EventTransport>,
-    _profile: EventDeliveryProfile,
+    _historical_local_drain: bool,
 ) -> Arc<dyn EventTransport> {
     // Keep cache fencing and artifact projection on the side whose acknowledgement
     // represents completed local delivery. Root and sealed events use the same chain.
     let projected = Arc::new(ArtifactEventProjectionTransport::new(projector, downstream));
     let gate = TenantGenerationDeliveryGate::with_runtime_link(projected, runtime, cache.clone());
     #[cfg(feature = "mod-pages")]
-    let gate = if _profile == EventDeliveryProfile::OutboxIggy {
+    let gate = if _historical_local_drain {
         gate.with_pages_drain()
     } else {
         gate
@@ -796,6 +794,46 @@ mod tests {
         abort_registration(&ctx, registration.as_deref()).await;
         assert!(aborted.load(std::sync::atomic::Ordering::SeqCst));
         assert!(!ctx.shared_contains::<Arc<EventRuntime>>());
+    }
+
+    #[tokio::test]
+    async fn prepared_owner_resources_are_registered_before_graph_publication() {
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        struct ExampleOwnerResource(u64);
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        let runtime = EventRuntime {
+            delivery_profile: EventDeliveryProfile::Outbox,
+            iggy_mode: None,
+            iggy_consumer_runtime: None,
+            transport: Arc::new(MemoryTransport::with_capacity(8)),
+            listener_bus: MemoryTransport::with_capacity(8).event_bus(),
+            relay_config: None,
+            outbox_retention: None,
+            owner_receipt_retention: None,
+            channel_capacity: 8,
+            relay_fallback_active: false,
+        };
+        let prepared = PreparedEventGraph {
+            runtime: runtime.clone(),
+            resources: vec![Arc::new(ExampleOwnerResource(42))],
+        };
+        let mut registration: Option<Box<dyn EventStartupRegistration>> = Some(Box::new(prepared));
+        let stop = StopHandle::ensure(&ctx);
+        assert!(publish_event_runtime(
+            &ctx,
+            &stop,
+            &runtime,
+            &mut registration
+        ));
+        assert!(registration.is_none());
+        assert!(ctx.shared_contains::<Arc<EventRuntime>>());
+        assert_eq!(
+            ctx.shared_take::<ExampleOwnerResource>(),
+            Some(ExampleOwnerResource(42))
+        );
     }
 
     #[tokio::test]
@@ -1617,3 +1655,6 @@ mod contract_delivery_tests {
         running.stop().await.expect("dispatcher stop");
     }
 }
+
+#[cfg(test)]
+mod iggy;

@@ -9,6 +9,8 @@ on:
       - "apps/server/src/services/event_transport_factory.rs"
       - "apps/server/src/services/event_transport_factory/**"
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
+      - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
+      - "apps/server/tests/tenant_generation_delivery_gate_guard.rs"
       - "crates/modules/rustok-events-module/src/lib.rs"
       - "crates/modules/rustok-events-module/src/connector_settings.rs"
       - "crates/modules/rustok-events-module/Cargo.toml"
@@ -29,6 +31,8 @@ on:
       - "apps/server/src/services/event_transport_factory.rs"
       - "apps/server/src/services/event_transport_factory/**"
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
+      - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
+      - "apps/server/tests/tenant_generation_delivery_gate_guard.rs"
       - "crates/modules/rustok-events-module/src/lib.rs"
       - "crates/modules/rustok-events-module/src/connector_settings.rs"
       - "crates/modules/rustok-events-module/Cargo.toml"
@@ -109,6 +113,14 @@ jobs:
           cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib iggy_bootstrap | tee "$RUNNER_TEMP/events-bootstrap.log"
           grep -F 'test event_runtime::tests::stopped_iggy_bootstrap_does_not_attempt_connector_setup ... ok' "$RUNNER_TEMP/events-bootstrap.log"
           grep -F 'test event_runtime::tests::active_iggy_bootstrap_propagates_configuration_failure ... ok' "$RUNNER_TEMP/events-bootstrap.log"
+      - name: Verify Events owns graph admission and compensation
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib runtime_preparation::tests | tee "$RUNNER_TEMP/events-graph.log"
+          grep -F 'test runtime_preparation::tests::stopped_or_closed_admission_never_runs_preparation ... ok' "$RUNNER_TEMP/events-graph.log"
+          grep -F 'test runtime_preparation::tests::compensation_retains_primary_error_and_failed_close ... ok' "$RUNNER_TEMP/events-graph.log"
+          grep -F 'test runtime_preparation::tests::local_graph_never_reads_connector_configuration_or_journal_obligations ... ok' "$RUNNER_TEMP/events-graph.log"
+          grep -F 'test runtime_preparation::tests::invalid_channel_capacity_is_rejected_before_route_admission ... ok' "$RUNNER_TEMP/events-graph.log"
       - name: Verify host preserves Events cleanup outcomes
         shell: bash
         run: |
@@ -117,3 +129,13 @@ jobs:
           grep -F 'test services::event_transport_factory::iggy::tests::events_connector_open_failure_does_not_report_a_failed_close ... ok' "$RUNNER_TEMP/events-host.log"
           cargo test --locked -p rustok-server --no-default-features --test event_bus_runtime_guard configured_event_runtime_is_published_before_dispatcher_startup -- --exact | tee "$RUNNER_TEMP/events-boundary.log"
           grep -F 'test configured_event_runtime_is_published_before_dispatcher_startup ... ok' "$RUNNER_TEMP/events-boundary.log"
+      - name: Verify owner-defined runtime resource registration
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib services::event_transport_factory::tests::prepared_owner_resources_are_registered_before_graph_publication -- --exact | tee "$RUNNER_TEMP/events-registration.log"
+          grep -F 'test services::event_transport_factory::tests::prepared_owner_resources_are_registered_before_graph_publication ... ok' "$RUNNER_TEMP/events-registration.log"
+      - name: Verify every selected route applies the host effect chain
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --test tenant_generation_delivery_gate_guard every_runtime_transport_uses_the_canonical_listener_gate -- --exact | tee "$RUNNER_TEMP/events-effects.log"
+          grep -F 'test every_runtime_transport_uses_the_canonical_listener_gate ... ok' "$RUNNER_TEMP/events-effects.log"

@@ -453,23 +453,21 @@ console.log('Verifying tenant_cache_architecture_guard invariants...');
   assert(effectsStart !== -1, 'must have a shared acknowledged-delivery chain');
   const initializer = factory.slice(0, effectsStart);
   const effects = factory.slice(effectsStart).split('\n#[cfg(test)]')[0];
-  const journalStart = initializer.indexOf('let runtime = match delivery_profile');
-  const outboxStart = initializer.indexOf('EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {', journalStart);
-  const localStart = initializer.indexOf('let (relay, iggy_mode) = if delivery_profile == EventDeliveryProfile::Outbox {', outboxStart);
-  const brokerStart = initializer.indexOf('let iggy_transport = open_configured_iggy', localStart);
-  const runtimeStart = initializer.indexOf('let relay_config = RelayRuntimeConfig::new', brokerStart);
-  assert(journalStart >= 0 && outboxStart > journalStart && localStart > outboxStart && brokerStart > localStart && runtimeStart > brokerStart, 'must compose distinct journal, local, and legacy broker routes');
-
-  const journal = initializer.slice(journalStart, outboxStart);
-  assert(/rustok_events_module::journal_module_delivery\([\s\S]*move \|downstream\| \{\s*let downstream = with_delivery_effects\([\s\S]*?downstream,\s*EventDeliveryProfile::Iggy,/.test(journal),
-    'Iggy journal consumer must apply the shared delivery effects to its downstream');
-  const local = initializer.slice(localStart, brokerStart);
-  assert(/let target = with_delivery_effects\([\s\S]*?LocalEventDeliveryTransport::new\(listener_bus.clone\(\)\)[\s\S]*?rustok_events_module::local_outbox_relay\(ctx.db\(\), target\)/.test(local),
-    'local SQL relay must send to the acknowledged listener through the shared delivery effects');
-  const legacy = initializer.slice(brokerStart, runtimeStart);
-  assert(/rustok_events_module::legacy_iggy_relay\([\s\S]*move \|downstream\| \{\s*with_delivery_effects\([\s\S]*?downstream,\s*EventDeliveryProfile::OutboxIggy,/.test(legacy),
-    'legacy Iggy drain must apply the shared effects in its consumer');
-  assert(initializer.slice(runtimeStart).includes('transport: outbox_transport'), 'outbox must keep transactional appends on the SQL transport');
+  const owner = source('crates/modules/rustok-events-module/src/runtime_preparation.rs');
+  const sqlStart = owner.indexOf('async fn prepare_sql(');
+  const journalStart = owner.indexOf('async fn prepare_journal(');
+  assert(sqlStart >= 0 && journalStart > sqlStart, 'Events must compose distinct journal, local, and legacy broker routes');
+  assert(initializer.includes('rustok_events_module::prepare_event_graph('), 'host must delegate all route selection to Events');
+  assert(initializer.includes('|requirements| prepare_delivery_effects(ctx, &cache, requirements)'), 'host must supply one shared effect decorator');
+  const sql = owner.slice(sqlStart, journalStart);
+  const journal = owner.slice(journalStart);
+  assert(/prepare_effects\(DeliveryEffectContext \{[\s\S]*?independent_consumer_intake: true[\s\S]*?crate::journal_module_delivery\([\s\S]*?move \|downstream\| decorate\(downstream\)/.test(journal),
+    'Journal consumer must apply shared delivery effects to its downstream');
+  assert(/prepare_effects\(DeliveryEffectContext \{[\s\S]*?historical_local_drain: legacy[\s\S]*?crate::legacy_iggy_relay\([\s\S]*?move \|downstream\| decorate\(downstream\)/.test(sql),
+    'legacy drain must apply shared effects in its consumer');
+  assert(/let target =\s*decorate\(Arc::new\(LocalEventDeliveryTransport::new\(\s*listener_bus.clone\(\),?\s*\)\)\);[\s\S]*?crate::local_outbox_relay\(request.db, target\)/.test(sql),
+    'local SQL relay must apply the shared effects to the acknowledged listener');
+  assert(sql.includes('let transport = cancellable(stop, crate::outbox_database_transport(request.db))') && sql.includes('transport,'), 'SQL must keep transactional appends on the admitted database transport');
 
   assert(/let projected = Arc::new\(ArtifactEventProjectionTransport::new\(projector, downstream\)\);[\s\S]*let gate = TenantGenerationDeliveryGate::with_runtime_link\(projected, runtime, cache.clone\(\)\);[\s\S]*TenantCacheGenerationTransport::new\(\s*Arc::new\(gate\),\s*cache.clone\(\),?\s*\)/.test(effects),
     'delivery must rotate tenant generation, gate on listener readiness, and project artifacts before downstream');

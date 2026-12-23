@@ -12,9 +12,10 @@ RabbitMQ must integrate behind Events and satisfy its atomic publication,
 acknowledgement, retry/replay, readiness and cutover contracts. RabbitMQ is
 not currently implemented or selectable.
 
-Current server builds still compile both backends and assemble their workers
-in `event_transport_factory.rs`; mandatory Outbox installation and direct
-host dependencies remain open native composition work. One active route is
+Current server builds still compile both backends. Events now prepares the
+selected delivery graph and returns typed worker resources to the host;
+mandatory Outbox installation and direct host dependencies remain open native
+composition work. One active route is
 not evidence of single-backend build isolation.
 The profile is deployment-wide, never a tenant setting. See the
 [Events adapter plan](../../../crates/modules/rustok-events-module/docs/implementation-plan.md).
@@ -28,8 +29,7 @@ connector setup, configuration resolution, connection probes and unpublished
 cleanup. The connector module owns persistence of its private settings table.
 The host supplies database/deployment context, registered secret authority,
 and the active runtime; it retains the registration fence and ordered shutdown
-of the active connector. A stop
-before connection prevents setup, and a stop during setup or journal admission
+of the active connector. A stop before connection prevents setup, and a stop during setup or journal admission
 prevents the host from starting delivery listeners on that unpublished graph.
 The active profile is read from that graph; persisted desired state does
 not replace it during bootstrap retries.
@@ -49,10 +49,12 @@ Events, and the host's Flex, OAuth and settings operation receipts use Events'
 shared receipt contract. Forum and Social Graph consume poison receipt
 contracts through Events rather than connector-storage imports.
 
-Remaining native composition work includes profile-specific graph preparation
-and host delivery-effect wrappers, worker startup and readiness/metrics
-orchestration, and offline historical cutover/group inventories. These are not
-yet generic backend extensions. The host still links the two implementations;
+Events now owns profile-specific graph preparation, route verification and
+compensating close; the host supplies a backend-neutral acknowledged-effect
+decorator, admitted group declarations and publication fence. Remaining native
+composition work includes profile-specific worker startup, readiness/metrics
+orchestration, installed-module admission, and offline historical cutover/group
+inventories. These are not yet generic backend extensions. The host still links the two implementations;
 test fixtures intentionally exercise backend-specific migrations, replay and
 failure cases. A new backend should require changes to Events and its
 implementation, not to each host worker or domain service.

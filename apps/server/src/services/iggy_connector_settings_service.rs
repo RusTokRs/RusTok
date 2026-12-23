@@ -14,7 +14,7 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 
 pub struct IggyConnectorSettingsService;
 
-fn context(ctx: &ServerRuntimeContext) -> IggyConnectorSettingsContext<'_> {
+pub(crate) fn context(ctx: &ServerRuntimeContext) -> IggyConnectorSettingsContext<'_> {
     IggyConnectorSettingsContext {
         db: ctx.db(),
         deployment: &ctx.settings().events.iggy,

@@ -1335,7 +1335,8 @@ fn event_bus_runtime_is_atomically_owned_and_restartable() {
 #[test]
 fn configured_event_runtime_is_published_before_dispatcher_startup() {
     let factory = include_str!("../src/services/event_transport_factory.rs");
-    let broker = include_str!("../src/services/event_transport_factory/iggy.rs");
+    let owner =
+        include_str!("../../../crates/modules/rustok-events-module/src/runtime_preparation.rs");
     let bootstrap = include_str!("../src/services/app_runtime.rs");
 
     let (build, publication) = factory
@@ -1350,7 +1351,7 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
     assert!(publish_call < factory_return);
 
     let (publication, _) = publication
-        .split_once("\nfn with_delivery_effects(")
+        .split_once("\nfn prepare_delivery_effects(")
         .expect("event runtime publication path");
     let gate = publication
         .find("DirectWorkerRegistrationLock::ensure(ctx)")
@@ -1368,18 +1369,21 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
 
     let shutdown = include_str!("../src/services/app_lifecycle.rs");
     assert!(shutdown.contains("event_runtime.shutdown_iggy()"));
-    assert!(broker.contains("rustok_events_module::open_iggy_transport_with_cleanup_evidence("));
+    assert!(build.contains("rustok_events_module::prepare_event_graph("));
+    assert!(!build.contains("match delivery_profile"));
     assert!(!build.contains("IggyTransport"));
-    assert!(!broker.contains("IggyTransport::new("));
-    assert!(!broker.contains("IggyTransportHandle::new("));
-    assert!(!broker.contains("rustok_iggy::"));
-    assert!(!broker.contains(".shutdown()"));
-    assert!(broker.contains("rustok_events_module::close_iggy_transport("));
-    assert!(broker.contains("IggyTransportOpenError::CleanupFailed("));
-    assert!(broker.contains("IggyTransportOpenError::CleanupTimedOut"));
-    assert!(broker.contains("record_startup_cleanup_failure("));
-    assert!(broker.contains("ctx.shared_insert(self.module_delivery)"));
-    assert!(broker.contains("ctx.shared_insert(config)"));
+    assert!(!build.contains("local_outbox_relay("));
+    assert!(owner.contains("crate::open_iggy_transport_with_cleanup_evidence("));
+    assert!(owner.contains("crate::close_iggy_transport(&broker)"));
+    assert!(owner.contains("compensate(error, graph.abort())"));
+    assert!(owner.contains("IggyTransportOpenError::CleanupFailed("));
+    assert!(owner.contains("IggyTransportOpenError::CleanupTimedOut"));
+    assert!(build.contains("record_startup_cleanup_failure(ctx, failure)"));
+    assert!(build.contains("ctx.shared_insert_event_resource(resource)"));
+    assert!(owner.contains("resources.push(Arc::new(module_delivery))"));
+    assert!(
+        owner.contains("resources: vec![Arc::new(module_delivery), Arc::new(journal_publisher)]")
+    );
     let events = include_str!("../../../crates/modules/rustok-events-module/src/event_runtime.rs");
     let admit = events
         .split_once("async fn open_admitted_iggy_transport<")

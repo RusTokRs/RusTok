@@ -10,9 +10,16 @@
 #[cfg(feature = "connector-settings")]
 mod connector_settings;
 pub mod module;
+#[cfg(feature = "profile-control")]
+mod runtime_preparation;
 #[cfg(feature = "connector-settings")]
 pub use connector_settings::{
     IggyConnectorSettingsContext, IggyConnectorSettingsError, IggyConnectorSettingsService,
+};
+#[cfg(feature = "profile-control")]
+pub use runtime_preparation::{
+    DeliveryEffectContext, DeliveryEffects, MAX_EVENT_CHANNEL_CAPACITY, PreparedEventGraph,
+    RuntimePreparation, RuntimePreparationError, RuntimeResource, prepare_event_graph,
 };
 #[cfg(feature = "connector-settings")]
 pub use rustok_iggy::config::{IggyConfig, IggyMode};
