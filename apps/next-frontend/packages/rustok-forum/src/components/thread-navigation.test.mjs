@@ -288,3 +288,18 @@ test('both timeline forms use the checked post number instead of an ASCII-only i
   assert.doesNotMatch(next, /pattern="\[0-9\]\+"/);
   assert.doesNotMatch(leptos, /pattern="\[0-9\]\+"/);
 });
+
+test('the reading rail tracks actual visible post roots and separates loaded counts', () => {
+  const next = readFileSync(new URL('./timeline-scroller.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/timeline.rs', import.meta.url), 'utf8');
+  const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  assert.match(next, /aria-label=\{forum\('postNumber'\)\} aria-valuemin=\{1\}/);
+  assert.match(leptos, /current_post.get\(\).clamp\(1, loaded_posts.max\(1\)\)/);
+  assert.match(leptos, /aria-valuenow=move \|\| position\(\).to_string\(\)/);
+  assert.match(leptos, /window_event_listener\(ev::scroll/);
+  assert.match(leptos, /scroll.remove\(\);\s+resize.remove\(\);/);
+  assert.ok(leptos.includes(':scope > [data-forum-thread-replies] > [data-forum-reply-list] > article'));
+  assert.match(host, /let current_post = thread_reading_position\(posts_root, replies\)/);
+  assert.match(host, /node_ref=thread_start data-thread-post-number="1"/);
+  assert.match(host, /node_ref=node data-thread-post-number=post_number.to_string\(\)/);
+});

@@ -6,15 +6,93 @@ use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::core::thread_post_number;
 use crate::i18n::{count_message, t};
+use crate::model::ForumReplyPage;
+
+/// Track this mounted thread only. A page append or viewport change schedules
+/// one measurement on the next frame, after the visible reply DOM is committed.
+pub(crate) fn thread_reading_position(
+    posts_root: NodeRef<leptos::html::Aside>,
+    replies: RwSignal<ForumReplyPage>,
+) -> ReadSignal<u64> {
+    let (current, set_current) = signal(1_u64);
+    #[cfg(target_arch = "wasm32")]
+    {
+        use crate::core::thread_post_at_offset;
+        use leptos::ev;
+        use leptos::leptos_dom::helpers::{request_animation_frame, window_event_listener};
+
+        let pending = RwSignal::new(false);
+        let schedule = move || {
+            if pending.try_get_untracked() != Some(false) {
+                return;
+            }
+            pending.set(true);
+            request_animation_frame(move || {
+                // A pending frame may outlive the mounted thread; disposed
+                // signals must not be read or written.
+                if pending.try_get_untracked() != Some(true) {
+                    return;
+                }
+                pending.set(false);
+                let Some(root) = posts_root.get_untracked() else {
+                    return;
+                };
+                let Some(line) = web_sys::window()
+                    .and_then(|window| window.inner_height().ok())
+                    .and_then(|height| height.as_f64())
+                    .map(|height| height * 0.25)
+                else {
+                    return;
+                };
+                let loaded = replies.with_untracked(|page| page.items.len().saturating_add(1));
+                let position = thread_post_at_offset(loaded, line, |post| {
+                    // Match only owner-rendered post roots, not arbitrary
+                    // nested HTML in a user's message.
+                    let selector = if post == 1 {
+                        ":scope > [data-thread-post-number=\"1\"]".to_owned()
+                    } else {
+                        format!(
+                            ":scope > [data-forum-thread-replies] > [data-forum-reply-list] > article[data-thread-post-number=\"{post}\"]"
+                        )
+                    };
+                    root.query_selector(&selector)
+                        .ok()
+                        .flatten()
+                        .map(|element| element.get_bounding_client_rect().top())
+                });
+                if let Some(post) = position {
+                    let post = post as u64;
+                    if current.try_get_untracked() != Some(post) {
+                        let _ = set_current.try_set(post);
+                    }
+                }
+            });
+        };
+        let scroll = window_event_listener(ev::scroll, move |_| schedule());
+        let resize = window_event_listener(ev::resize, move |_| schedule());
+        on_cleanup(move || {
+            scroll.remove();
+            resize.remove();
+        });
+        Effect::new(move |_| {
+            let _ = posts_root.get();
+            let _ = replies.with(|page| page.items.len());
+            schedule();
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (posts_root, replies, set_current);
+    current
+}
 
 /// Read-progress rail for a forum thread.
 ///
-/// `loaded_posts` is how many posts the reader actually has in the document (the topic plus every
-/// reply page appended so far). The loaded window is never presented as the current
-/// reading position. At the end of pagination the action is a plain anchor; otherwise
-/// it follows the owner cursor before scrolling.
+/// The current position is measured in the mounted thread; the loaded count
+/// remains a separate pagination hint. At the end of pagination the action is
+/// a plain anchor; otherwise it follows the owner cursor before scrolling.
 #[component]
 pub fn TimelineScroller(
+    current_post: ReadSignal<u64>,
     loaded_posts: u64,
     total_posts: u64,
     has_more: bool,
@@ -62,10 +140,11 @@ pub fn TimelineScroller(
     );
     let progress_hint = format!("{loaded_hint} \u{00b7} {total_hint}");
 
-    let percentage = if total_posts > 0 {
-        ((loaded_posts as f64 / total_posts as f64) * 100.0).clamp(0.0, 100.0) as u64
-    } else {
-        0
+    let position = move || current_post.get().clamp(1, loaded_posts.max(1));
+    let percentage = move || {
+        ((position() as f64 / total_posts.max(1) as f64) * 100.0)
+            .round()
+            .clamp(0.0, 100.0) as u64
     };
 
     view! {
@@ -83,14 +162,14 @@ pub fn TimelineScroller(
             </a>
 
             <div class="flex flex-col items-center py-1">
-                <span class="text-xs font-bold text-foreground">{loaded_posts}</span>
+                <span class="text-xs font-bold text-foreground">{position}</span>
                 <div
                     class="my-1.5 h-16 w-1 overflow-hidden rounded-full bg-muted"
                     role="progressbar"
-                    aria-valuenow=percentage.to_string()
-                    aria-valuemin="0"
-                    aria-valuemax="100"
-                    aria-label=progress_hint.clone()
+                    aria-valuenow=move || position().to_string()
+                    aria-valuemin="1"
+                    aria-valuemax=total_posts.max(1).to_string()
+                    aria-label=post_label.clone()
                 >
                     <svg
                         aria-hidden="true"
@@ -103,7 +182,7 @@ pub fn TimelineScroller(
                             x="0"
                             y="0"
                             width="4"
-                            height=format!("{percentage}")
+                            height=move || percentage().to_string()
                         />
                     </svg>
                 </div>

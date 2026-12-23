@@ -50,7 +50,7 @@ export function TimelineScroller({
 
       <div className={`flex items-center py-1 ${compact ? "gap-2" : "flex-col"}`}>
         <span className="text-xs font-bold text-foreground">{currentPost}</span>
-        <div role="progressbar" aria-label={forum('replies')} aria-valuemin={1} aria-valuemax={totalPosts} aria-valuenow={currentPost} className={`my-1.5 h-16 w-1 overflow-hidden rounded-full bg-muted ${compact ? "sr-only" : ""}`}>
+        <div role="progressbar" aria-label={forum('postNumber')} aria-valuemin={1} aria-valuemax={totalPosts} aria-valuenow={currentPost} className={`my-1.5 h-16 w-1 overflow-hidden rounded-full bg-muted ${compact ? "sr-only" : ""}`}>
           <svg
             aria-hidden="true"
             className="block h-full w-full"
