@@ -46,7 +46,7 @@ uuid.workspace = true
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["AbortSignal", "Blob", "DomRect", "Element", "File", "FileList", "FormData", "Headers", "HtmlInputElement", "Request", "RequestCache", "RequestCredentials", "RequestInit", "RequestMode", "RequestRedirect", "Response", "Window"] }
+web-sys = { version = "0.3", features = ["AbortSignal", "Blob", "DomRect", "Element", "File", "FileList", "FormData", "Headers", "HtmlInputElement", "Request", "RequestCache", "RequestCredentials", "RequestInit", "RequestMode", "RequestRedirect", "ResizeObserver", "Response", "Window"] }
 
 [dev-dependencies]
 rustok-outbox.workspace = true
