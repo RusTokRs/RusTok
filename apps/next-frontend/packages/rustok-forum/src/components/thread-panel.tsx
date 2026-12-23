@@ -12,6 +12,7 @@ import { canReplyToTopic } from './topic-reply-availability';
 import { focusForumReplyPost } from './reply-anchor';
 import { forumReplyHref, type ForumFeedContext } from './category-route';
 import { TopicTags } from './topic-tags';
+import { ForumTopicCoverBanner } from './category-media';
 import { TopicSolutionLink } from './topic-solution-link';
 import { forumThreadPostNumbers, threadReplyAnchor } from './thread-outline';
 import { ThreadParentLink } from './thread-parent-link';
@@ -157,6 +158,8 @@ export function ThreadPanel({
               ) : <span className="text-xs text-muted-foreground">{forum('repliesClosed')}</span>}
             </div>
           </div>
+
+          <ForumTopicCoverBanner url={topic.coverUrl} />
 
           {/* Opening post body */}
           <div

@@ -22,11 +22,15 @@ function CategoryImage({ url }: { url: string }) {
 }
 
 export function ForumCategoryCover({ url }: { url?: string | null }) {
-  return url ? <CategoryCover key={url} url={url} /> : null;
+  return url ? <CategoryCover key={url} url={url} className="mb-4 h-28 w-full rounded-xl object-cover sm:h-36" /> : null;
 }
 
-function CategoryCover({ url }: { url: string }) {
+export function ForumTopicCoverBanner({ url }: { url?: string | null }) {
+  return url ? <CategoryCover key={url} url={url} className="max-h-64 w-full rounded-xl object-cover" /> : null;
+}
+
+function CategoryCover({ url, className }: { url: string; className: string }) {
   const [failed, setFailed] = useState(false);
   return failed ? null : <img src={url} alt="" loading="lazy" decoding="async"
-    className="mb-4 h-28 w-full rounded-xl object-cover sm:h-36" onError={() => setFailed(true)} />;
+    className={className} onError={() => setFailed(true)} />;
 }

@@ -46,6 +46,7 @@ export interface ForumSavedQuoteReference {
 
 export interface ForumTopicDetail {
   id: string;
+  coverUrl?: string | null;
   quoteRevisionId: string | null;
   savedQuotes: ForumSavedQuoteReference[];
   effectiveLocale: string;
@@ -192,7 +193,7 @@ const STOREFRONT_TOPIC_QUERY = `
     forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) {
       id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug
       body { document html }
-      bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt canManageCover
+      bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt canManageCover coverUrl
     }
   }
 `;
@@ -738,6 +739,7 @@ export async function resolveStorefrontCategoryRoute(options: {
 
 export interface ForumTopicCover {
   mediaId: string | null;
+  coverUrl?: string | null;
   sourceRevision: string;
   relationRevision: string;
 }
@@ -759,7 +761,7 @@ export async function fetchForumTopicCoverEditor(options: ForumCoverRequest): Pr
   const result = await storefrontGraphql<{ forumTopicCoverEditor: ForumTopicCoverEditorState }>({
     query: `query ForumTopicCoverEditor($topicId: UUID!, $locale: String!) {
       forumTopicCoverEditor(topicId: $topicId, locale: $locale) {
-        cover { mediaId sourceRevision relationRevision }
+        cover { mediaId coverUrl sourceRevision relationRevision }
         choices { id originalName } canChoose
       }
     }`,
@@ -781,7 +783,7 @@ export async function saveForumTopicCover(
   const result = await storefrontGraphql<{ setForumTopicCover: ForumTopicCover }>({
     query: `mutation SetForumTopicCover($topicId: UUID!, $locale: String!, $input: SetForumTopicCoverInput!) {
       setForumTopicCover(topicId: $topicId, locale: $locale, input: $input) {
-        mediaId sourceRevision relationRevision
+        mediaId coverUrl sourceRevision relationRevision
       }
     }`,
     tenant: options.tenantSlug,

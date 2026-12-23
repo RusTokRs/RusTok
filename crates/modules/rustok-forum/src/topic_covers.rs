@@ -78,3 +78,42 @@ pub(crate) async fn resolve_topic_covers(
     .filter_map(|(topic_id, images)| images.cover_url.map(|url| (topic_id, url)))
     .collect()
 }
+
+/// Resolve the exact Media ID from a committed, authorized cover receipt.
+/// Unlike a second relation lookup this cannot display a concurrent replacement.
+pub async fn resolve_topic_cover_image_from_host(
+    host: &HostRuntimeContext,
+    tenant_id: Uuid,
+    locale: &str,
+    channel: Option<&str>,
+    media_id: Option<Uuid>,
+) -> Option<String> {
+    resolve_topic_cover_image(
+        host.shared_get::<MediaPublicImageProvider>(),
+        tenant_id,
+        locale,
+        channel,
+        media_id,
+    )
+    .await
+}
+
+pub(crate) async fn resolve_topic_cover_image(
+    provider: Option<MediaPublicImageProvider>,
+    tenant_id: Uuid,
+    locale: &str,
+    channel: Option<&str>,
+    media_id: Option<Uuid>,
+) -> Option<String> {
+    let media_id = media_id?;
+    resolve_category_images(
+        provider,
+        tenant_id,
+        locale,
+        channel,
+        vec![(media_id, None, Some(media_id))],
+    )
+    .await
+    .remove(&media_id)
+    .and_then(|images| images.cover_url)
+}

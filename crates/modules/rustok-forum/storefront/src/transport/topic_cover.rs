@@ -10,6 +10,8 @@ use super::{ForumAudience, ForumAuth, TransportError, graphql_adapter};
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TopicCover {
     pub media_id: Option<String>,
+    #[serde(default)]
+    pub cover_url: Option<String>,
     pub source_revision: String,
     pub relation_revision: String,
 }
@@ -205,8 +207,17 @@ async fn native_cover_editor(
                 (snapshot, Vec::new())
             }
         };
+        let cover_url = rustok_forum::topic_covers::resolve_topic_cover_image_from_host(
+            &host,
+            tenant.id,
+            &locale,
+            request.channel_slug.as_deref(),
+            snapshot.media_id,
+        )
+        .await;
         Ok(TopicCoverEditorState {
             cover: TopicCover {
+                cover_url,
                 media_id: snapshot.media_id.map(|id| id.to_string()),
                 source_revision: snapshot.source_revision.to_string(),
                 relation_revision: snapshot.relation_revision.value().to_string(),

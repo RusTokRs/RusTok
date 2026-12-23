@@ -40,3 +40,15 @@ test('topic cover editor uses explicit clear and owner revision tokens', () => {
   assert.match(editor, /selected \|\| null/);
   assert.match(editor, /auth\.isCurrent\(\)/);
 });
+
+test('full discussion and preview show the admitted cover and update it only after a receipt', () => {
+  const api = readFileSync(new URL('../api/forum.ts', import.meta.url), 'utf8');
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const preview = readFileSync(new URL('./thread-panel.tsx', import.meta.url), 'utf8');
+  const editor = readFileSync(new URL('./topic-cover-editor.tsx', import.meta.url), 'utf8');
+  assert.match(api, /canManageCover coverUrl/);
+  assert.match(api, /mediaId coverUrl sourceRevision relationRevision/);
+  assert.match(detail, /<ForumTopicCoverBanner url=\{coverOverride\?\.key === contentKey/);
+  assert.match(preview, /<ForumTopicCoverBanner url=\{topic\.coverUrl\}/);
+  assert.match(editor, /onCoverChange\(cover\.coverUrl \?\? null\)/);
+});

@@ -31,20 +31,35 @@ impl ForumStorefrontAudienceTopicQuery {
     ) -> Result<Option<GqlForumTopic>> {
         let (tenant_id, topic) =
             load_storefront_audience_topic(ctx, id, tenant_id, locale.as_deref()).await?;
-        Ok(topic.map(|topic| {
-            let can_manage_solution = crate::ModerationService::can_manage_solution_as_author(
+        let Some(topic) = topic else {
+            return Ok(None);
+        };
+        let db = ctx.data::<DatabaseConnection>()?;
+        let channel = public_channel_slug(ctx);
+        let mut covers = crate::topic_covers::resolve_topic_covers(
+            db,
+            super::forum_graphql_runtime(ctx).public_image_provider(),
+            tenant_id,
+            &topic.effective_locale,
+            channel.as_deref(),
+            vec![(topic.id, topic.effective_locale.clone())],
+        )
+        .await;
+        let cover_url = covers.remove(&topic.id);
+        let can_manage_solution = crate::ModerationService::can_manage_solution_as_author(
+            tenant_id,
+            &topic,
+            ctx.data_opt::<AuthContext>(),
+        );
+        let can_manage_cover =
+            crate::ForumAttachmentRelationService::can_manage_cover_as_author(
                 tenant_id,
                 &topic,
                 ctx.data_opt::<AuthContext>(),
             );
-            let can_manage_cover =
-                crate::ForumAttachmentRelationService::can_manage_cover_as_author(
-                    tenant_id,
-                    &topic,
-                    ctx.data_opt::<AuthContext>(),
-                );
-            map_topic_response(topic, can_manage_solution, can_manage_cover)
-        }))
+        let mut result = map_topic_response(topic, can_manage_solution, can_manage_cover);
+        result.cover_url = cover_url;
+        Ok(Some(result))
     }
 
     /// Exact current Forum-owned topic revision for an already-visible
@@ -153,6 +168,7 @@ fn map_topic_response(
 ) -> GqlForumTopic {
     GqlForumTopic {
         id: topic.id,
+        cover_url: None,
         quote_revision_id: topic.quote_revision_id,
         saved_quotes: topic.saved_quotes.into_iter().map(Into::into).collect(),
         requested_locale: topic.requested_locale,

@@ -1598,15 +1598,26 @@ export interface ForumCategoryVisuals {
   canPreview: boolean;
 }
 
-function validateForumCategoryVisuals(value: ForumCategoryVisuals, categoryId: string, tenantId?: string | null) {
-  if (!value || value.categoryId !== categoryId || (tenantId && value.tenantId !== tenantId) ||
-      !/^(0|[1-9][0-9]{0,18})$/.test(value.revision)) {
+function validateForumCategoryVisuals(
+  value: ForumCategoryVisuals,
+  categoryId: string,
+  tenantId?: string | null
+) {
+  if (
+    !value ||
+    value.categoryId !== categoryId ||
+    (tenantId && value.tenantId !== tenantId) ||
+    !/^(0|[1-9][0-9]{0,18})$/.test(value.revision)
+  ) {
     throw new Error('Invalid category presentation receipt');
   }
   return value;
 }
 
-export async function readForumCategoryVisuals(categoryId: string, opts: GqlOpts) {
+export async function readForumCategoryVisuals(
+  categoryId: string,
+  opts: GqlOpts
+) {
   const data = await graphqlRequest<
     { tenantId?: string | null; categoryId: string },
     { forumCategoryVisuals: ForumCategoryVisuals }
@@ -1617,11 +1628,25 @@ export async function readForumCategoryVisuals(categoryId: string, opts: GqlOpts
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
-  return validateForumCategoryVisuals(data.forumCategoryVisuals, categoryId, opts.tenantId);
+  return validateForumCategoryVisuals(
+    data.forumCategoryVisuals,
+    categoryId,
+    opts.tenantId
+  );
 }
 
-export async function saveForumCategoryVisuals(categoryId: string, baseline: ForumCategoryVisuals, imageMediaId: string | null, coverMediaId: string | null, opts: GqlOpts) {
-  const input = { expectedRevision: baseline.revision, imageMediaId, coverMediaId };
+export async function saveForumCategoryVisuals(
+  categoryId: string,
+  baseline: ForumCategoryVisuals,
+  imageMediaId: string | null,
+  coverMediaId: string | null,
+  opts: GqlOpts
+) {
+  const input = {
+    expectedRevision: baseline.revision,
+    imageMediaId,
+    coverMediaId
+  };
   const data = await graphqlRequest<
     { tenantId?: string | null; categoryId: string; input: typeof input },
     { setForumCategoryVisuals: ForumCategoryVisuals }
@@ -1632,8 +1657,15 @@ export async function saveForumCategoryVisuals(categoryId: string, baseline: For
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
-  const receipt = validateForumCategoryVisuals(data.setForumCategoryVisuals, categoryId, opts.tenantId);
-  if (receipt.imageMediaId !== imageMediaId || receipt.coverMediaId !== coverMediaId) {
+  const receipt = validateForumCategoryVisuals(
+    data.setForumCategoryVisuals,
+    categoryId,
+    opts.tenantId
+  );
+  if (
+    receipt.imageMediaId !== imageMediaId ||
+    receipt.coverMediaId !== coverMediaId
+  ) {
     throw new Error('Category presentation saved state could not be confirmed');
   }
   return receipt;

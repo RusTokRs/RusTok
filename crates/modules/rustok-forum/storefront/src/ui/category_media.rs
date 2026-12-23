@@ -32,3 +32,15 @@ pub(super) fn ForumCategoryCover(url: Option<String>) -> impl IntoView {
         })
     }
 }
+
+#[component]
+pub(super) fn ForumTopicCoverBanner(url: String) -> impl IntoView {
+    let failed = RwSignal::new(false);
+    move || {
+        (!failed.get()).then(|| view! {
+            <img src=url.clone() alt="" loading="lazy" decoding="async"
+                class="max-h-64 w-full rounded-xl object-cover"
+                on:error=move |_| failed.set(true) />
+        })
+    }
+}

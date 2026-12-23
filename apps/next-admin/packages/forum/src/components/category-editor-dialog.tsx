@@ -1,7 +1,10 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { CategoryVisualEditor, type ForumVisualPickerProps } from './category-visual-editor';
+import {
+  CategoryVisualEditor,
+  type ForumVisualPickerProps
+} from './category-visual-editor';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import type {
   AdminCategoryTreeNode,
@@ -247,8 +250,14 @@ export function CategoryEditorDialog({
           className='mt-6 flex-1 space-y-4 overflow-y-auto pr-1'
         >
           {isEditing && initialCategory && (
-            <CategoryVisualEditor key={initialCategory.id} categoryId={initialCategory.id} opts={gqlOpts}
-              disabled={submission.submitting} renderImagePicker={renderImagePicker} renderImagePreview={renderImagePreview} />
+            <CategoryVisualEditor
+              key={initialCategory.id}
+              categoryId={initialCategory.id}
+              opts={gqlOpts}
+              disabled={submission.submitting}
+              renderImagePicker={renderImagePicker}
+              renderImagePreview={renderImagePreview}
+            />
           )}
           <fieldset disabled={submission.submitting} className='contents'>
             {/* Locale & Parent Selector */}

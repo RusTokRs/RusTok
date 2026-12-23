@@ -1327,6 +1327,7 @@ fn map_topic(
 ) -> GqlForumTopic {
     GqlForumTopic {
         id: topic.id,
+        cover_url: None,
         quote_revision_id: topic.quote_revision_id,
         saved_quotes: topic.saved_quotes.into_iter().map(Into::into).collect(),
         requested_locale: topic.requested_locale,

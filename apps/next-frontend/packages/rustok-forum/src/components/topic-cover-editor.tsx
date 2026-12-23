@@ -5,8 +5,9 @@ import { useTranslations } from '@rustok/next-fluent';
 import { useStorefrontAuth } from '@/shared/lib/auth-session';
 import { fetchForumTopicCoverEditor, saveForumTopicCover, type ForumTopicCoverEditorState } from '../api/forum';
 
-export function TopicCoverEditor({ topicId, locale, tenantSlug, token }: {
+export function TopicCoverEditor({ topicId, locale, tenantSlug, token, onCoverChange }: {
   topicId: string; locale: string; tenantSlug?: string; token: string;
+  onCoverChange: (url: string | null) => void;
 }) {
   const forum = useTranslations('Forum');
   const auth = useStorefrontAuth();
@@ -26,11 +27,12 @@ export function TopicCoverEditor({ topicId, locale, tenantSlug, token }: {
       .then(editor => {
         if (!current()) return;
         setState(editor); setSelected(editor.cover.mediaId ?? '');
+        onCoverChange(editor.cover.coverUrl ?? null);
       })
       .catch(() => { if (current()) setIssue(true); })
       .finally(() => { if (current()) setBusy(false); });
     return () => { generation.current++; };
-  }, [open, reload, topicId, locale, tenantSlug, token, auth]);
+  }, [open, reload, topicId, locale, tenantSlug, token, auth, onCoverChange]);
 
   async function save() {
     if (!state || busy || issue || !auth.isCurrent()) return;
@@ -44,6 +46,7 @@ export function TopicCoverEditor({ topicId, locale, tenantSlug, token }: {
       if (current()) {
         setState({ ...state, cover });
         setSelected(cover.mediaId ?? '');
+        onCoverChange(cover.coverUrl ?? null);
       }
     } catch {
       if (current()) setIssue(true);

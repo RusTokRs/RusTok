@@ -5,6 +5,7 @@ import Link from '@/shared/locale/shopper-navigation';
 import { useStorefrontAuth } from '@/shared/lib/auth-session';
 import { TopicTags } from './topic-tags';
 import { TopicCoverEditor } from './topic-cover-editor';
+import { ForumTopicCoverBanner } from './category-media';
 import { TopicSolutionLink } from './topic-solution-link';
 import { ThreadParentLink } from './thread-parent-link';
 import { AcceptedAnswerBadge } from './accepted-answer-badge';
@@ -92,6 +93,8 @@ function TopicDetailContent({
   const hostAuth = useStorefrontAuth();
   const token = auth && (!tenantSlug || auth.tenant === tenantSlug) ? auth.token : '';
   const contentKey = `${tenantId ?? ''}:${tenantSlug ?? ''}:${locale}:${topicId}:${token}`;
+  const [coverOverride, setCoverOverride] = useState<{ key: string; url: string | null } | null>(null);
+  const onCoverChange = useCallback((url: string | null) => setCoverOverride({ key: contentKey, url }), [contentKey]);
   const categoryKey = `${tenantId ?? ''}:${tenantSlug ?? ''}:${locale}:${token}`;
 
   const [content, setContent] = useState<{
@@ -568,8 +571,9 @@ function TopicDetailContent({
                 {topic.title}
               </h1>
 
+              <ForumTopicCoverBanner url={coverOverride?.key === contentKey ? coverOverride.url : topic.coverUrl} />
               {token && topic.canManageCover && <TopicCoverEditor key={contentKey} topicId={topic.id}
-                locale={topic.effectiveLocale} tenantSlug={tenantSlug ?? undefined} token={token} />}
+                locale={topic.effectiveLocale} tenantSlug={tenantSlug ?? undefined} token={token} onCoverChange={onCoverChange} />}
               <TopicTags terms={topic.tagTerms} feedHref={discussionHref} locale={topic.effectiveLocale} />
               <TopicSolutionLink topic={{ ...topic, solutionReplyId }} replies={visibleReplies} feedContext={{ ...categoryFilters, category: feedCategory }} />
 

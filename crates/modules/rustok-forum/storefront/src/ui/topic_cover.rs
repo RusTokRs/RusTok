@@ -12,6 +12,7 @@ pub(super) fn TopicCoverEditor(
     topic_id: String,
     topic_locale: String,
     locale: Option<String>,
+    on_cover_change: Callback<Option<String>>,
 ) -> impl IntoView {
     let scope = expect_context::<ForumAuth>();
     let target = StoredValue::new((topic_id, topic_locale));
@@ -51,6 +52,7 @@ pub(super) fn TopicCoverEditor(
                 return;
             }
             if let Ok(editor) = result {
+                on_cover_change.run(editor.cover.cover_url.clone());
                 let _ = selected.try_set(editor.cover.media_id.clone().unwrap_or_default());
                 let _ = state.try_set(Some(editor));
             } else {
@@ -80,6 +82,7 @@ pub(super) fn TopicCoverEditor(
             }
             match result {
                 Ok(cover) => {
+                    on_cover_change.run(cover.cover_url.clone());
                     let _ = selected.try_set(cover.media_id.clone().unwrap_or_default());
                     let _ = state.try_update(|editor| {
                         if let Some(editor) = editor {
