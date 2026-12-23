@@ -24,8 +24,7 @@ base64 = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
 rustok-blog-ports = { workspace = true, optional = true }
-rustok-channel = { workspace = true, optional = true }
-rustok-channel-ports = { workspace = true, optional = true }
+rustok-channel-ports = { workspace = true, features = ["embedded-write"], optional = true }
 rustok-comments = { workspace = true, default-features = false, features = ["ports"], optional = true }
 rustok-content = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
@@ -52,6 +51,7 @@ url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-channel.workspace = true
 rustok-core = { workspace = true, features = ["server"] }
 rustok-outbox.workspace = true
 rustok-modules = { workspace = true, default-features = false }
@@ -78,7 +78,6 @@ server = [
     "dep:rand",
     "dep:rustok-api",
     "dep:rustok-blog-ports",
-    "dep:rustok-channel",
     "dep:rustok-channel-ports",
     "dep:rustok-comments",
     "dep:rustok-content",

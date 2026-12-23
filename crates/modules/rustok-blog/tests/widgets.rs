@@ -269,9 +269,11 @@ async fn public_scope_preview_applies_channel_visibility_before_keyset_limits() 
             .await
             .unwrap();
     }
-    let posts = PostService::new(db.clone(), bus.clone()).with_taxonomy_port(
-        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
-    );
+    let posts = PostService::new(db.clone(), bus.clone())
+        .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
+            db.clone(),
+        ))
+        .with_channel_runtime(support::native_channel_runtime(&db));
     let admin = SecurityContext::new(UserRole::Admin, Some(auth.user_id));
     let mut expected = Vec::new();
     let mut hidden = None;
@@ -312,7 +314,8 @@ async fn public_scope_preview_applies_channel_visibility_before_keyset_limits() 
             hidden = Some(id);
         }
     }
-    let service = BlogWidgetService::new(db, bus);
+    let availability = support::native_channel_runtime(&db).availability();
+    let service = BlogWidgetService::new(db, bus).with_channel_availability(availability);
     let viewer = SecurityContext::from_permissions(
         UserRole::Customer,
         Some(Uuid::new_v4()),

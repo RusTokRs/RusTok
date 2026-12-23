@@ -17,7 +17,7 @@ struct PostTranslationUpsertInput {
 }
 
 use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Patch, Resource};
-use rustok_channel_ports::ChannelPublicModuleReadPort;
+use rustok_channel_ports::{ChannelPublicModuleReadPort, ChannelWriteReferencePort};
 use rustok_content::{
     available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback,
 };
@@ -63,6 +63,7 @@ pub struct PostService {
     event_bus: TransactionalEventBus,
     pub(crate) taxonomy_port: Arc<dyn BlogTaxonomyPort>,
     channel_availability: crate::BlogChannelAvailability,
+    channel_write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
     scheduled_publish_admission: Option<SharedScheduledPublishAdmission>,
 }
 
@@ -103,9 +104,8 @@ mod tests;
 impl PostService {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
-            channel_availability: crate::BlogChannelAvailability::new(Some(
-                rustok_channel::in_process_public_module_read_port(db.clone()),
-            )),
+            channel_availability: crate::BlogChannelAvailability::default(),
+            channel_write_reference: None,
             db,
             event_bus,
             taxonomy_port: Arc::new(NoopBlogTaxonomyPort),
@@ -124,6 +124,13 @@ impl PostService {
 
     pub fn with_taxonomy_port(mut self, port: Arc<dyn BlogTaxonomyPort>) -> Self {
         self.taxonomy_port = port;
+        self
+    }
+
+    /// Compose the selected embedded write participant and portable read provider.
+    pub fn with_channel_runtime(mut self, runtime: crate::BlogChannelRuntime) -> Self {
+        self.channel_availability = runtime.availability();
+        self.channel_write_reference = runtime.write_reference();
         self
     }
 

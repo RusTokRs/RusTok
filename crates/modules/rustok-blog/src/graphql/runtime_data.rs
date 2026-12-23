@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use async_graphql::Context;
 use rustok_api::{SharedStaticModuleSettingsReader, graphql::GraphqlRuntimeInputs};
-use rustok_channel_ports::ChannelPublicModuleReadPort;
 use rustok_comments::CommentsThreadPort;
 use rustok_profiles_ports::ProfileSummaryReader;
 use sea_orm::DatabaseConnection;
@@ -11,8 +10,8 @@ use crate::ports::taxonomy::{
     BlogCategoryDeleteCleanupPort, BlogTaxonomyPort, NoopBlogTaxonomyPort,
 };
 use crate::{
-    BlogChannelAvailability, BlogWidgetService, CategoryService, CommentService, PostService,
-    PreviewTokenService, PublicCommentsSnapshotStore, TagService,
+    BlogChannelAvailability, BlogChannelRuntime, BlogWidgetService, CategoryService,
+    CommentService, PostService, PreviewTokenService, PublicCommentsSnapshotStore, TagService,
 };
 
 /// Manifest-attached Blog GraphQL runtime capabilities.
@@ -30,7 +29,7 @@ pub struct BlogGraphqlRuntimeData {
     profile_summary_reader: Option<Arc<dyn ProfileSummaryReader>>,
     category_delete_cleanup: Option<Arc<dyn BlogCategoryDeleteCleanupPort>>,
     taxonomy_port: Option<Arc<dyn BlogTaxonomyPort>>,
-    channel_availability: BlogChannelAvailability,
+    channel_runtime: BlogChannelRuntime,
 }
 
 /// Error returned when initializing Blog GraphQL runtime data fails.
@@ -66,15 +65,13 @@ pub fn attach_schema_data(
         profile_summary_reader: inputs.shared_get::<Arc<dyn ProfileSummaryReader>>(),
         category_delete_cleanup: inputs.shared_get::<Arc<dyn BlogCategoryDeleteCleanupPort>>(),
         taxonomy_port: inputs.shared_get::<Arc<dyn BlogTaxonomyPort>>(),
-        channel_availability: BlogChannelAvailability::new(
-            inputs.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>(),
-        ),
+        channel_runtime: BlogChannelRuntime::from_runtime(inputs.host()),
     })
 }
 
 impl BlogGraphqlRuntimeData {
     pub(super) fn channel_availability(&self) -> &BlogChannelAvailability {
-        &self.channel_availability
+        self.channel_runtime.availability_ref()
     }
 
     /// Blog runtime capabilities the host attached to this schema.
@@ -82,7 +79,7 @@ impl BlogGraphqlRuntimeData {
     /// Post, tag and category resolvers build their services through this value, so the
     /// Taxonomy port a host publishes reaches GraphQL the same way it reaches the HTTP
     /// controllers. A schema built without the manifest factory gets the unattached value;
-    /// its services keep the port they are constructed with by `new`.
+    /// its Channel integration remains unavailable until a provider is attached.
     pub(crate) fn attached(ctx: &Context<'_>) -> Self {
         ctx.data_opt::<Self>().cloned().unwrap_or_default()
     }
@@ -93,7 +90,7 @@ impl BlogGraphqlRuntimeData {
             self.comments_thread_port.clone(),
             self.settings_reader.clone(),
         )
-        .with_channel_availability(self.channel_availability.clone())
+        .with_channel_availability(self.channel_runtime.availability())
     }
 
     pub(crate) fn category_service(
@@ -116,8 +113,8 @@ impl BlogGraphqlRuntimeData {
         db: DatabaseConnection,
         event_bus: rustok_core::events::TransactionalEventBus,
     ) -> PostService {
-        let mut service = PostService::new(db, event_bus)
-            .with_channel_availability(self.channel_availability.clone());
+        let mut service =
+            PostService::new(db, event_bus).with_channel_runtime(self.channel_runtime.clone());
         if let Some(taxonomy) = self.taxonomy_port.clone() {
             service = service.with_taxonomy_port(taxonomy);
         }
@@ -141,7 +138,9 @@ impl BlogGraphqlRuntimeData {
         db: DatabaseConnection,
         event_bus: rustok_core::events::TransactionalEventBus,
     ) -> BlogWidgetService {
-        BlogWidgetService::new(db, event_bus).with_taxonomy_port(self.taxonomy_port())
+        BlogWidgetService::new(db, event_bus)
+            .with_taxonomy_port(self.taxonomy_port())
+            .with_channel_availability(self.channel_runtime.availability())
     }
 
     pub(crate) fn preview_token_service(

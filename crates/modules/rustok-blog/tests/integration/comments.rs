@@ -298,9 +298,16 @@ async fn test_public_comment_create_rejects_draft_and_hidden_channel() -> TestRe
     let transport = MemoryTransport::new();
     let _receiver = transport.subscribe();
     let event_bus = TransactionalEventBus::new(Arc::new(transport));
-    let post_service = PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(
-        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
-    );
+    let post_service = PostService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
+            db.clone(),
+        ))
+        .with_channel_runtime(rustok_blog::BlogChannelRuntime::new(
+            rustok_blog::BlogChannelAvailability::from_port(
+                rustok_channel::in_process_public_module_read_port(db.clone()),
+            ),
+            Some(rustok_channel::ports::in_process_channel_write_reference_port()),
+        ));
     let comment_service = CommentService::from_runtime_capabilities(
         db.clone(),
         Some(in_process_comments_thread_port(db.clone(), event_bus)),

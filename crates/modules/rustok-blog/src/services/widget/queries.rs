@@ -60,7 +60,8 @@ impl BlogWidgetService {
             })?;
         let locale = props.locale.as_deref().unwrap_or(locale);
         let posts = PostService::new(self.db.clone(), self.event_bus.clone())
-            .with_taxonomy_port(self.taxonomy_port.clone());
+            .with_taxonomy_port(self.taxonomy_port.clone())
+            .with_channel_availability(self.channel_availability.clone());
         response.payload = Some(match response.widget_type.as_str() {
             contract::POST_LIST => BlogWidgetPayload::PostList(
                 posts

@@ -123,13 +123,29 @@ pub fn router(
     tenant: TenantContext,
     auth: Option<AuthContext>,
 ) -> Router {
+    router_with_channel(db, bus, tenant, auth, false)
+}
+
+#[allow(dead_code)]
+pub fn router_with_channel(
+    db: DatabaseConnection,
+    bus: TransactionalEventBus,
+    tenant: TenantContext,
+    auth: Option<AuthContext>,
+    selected: bool,
+) -> Router {
     let cleanup: Arc<dyn rustok_blog::BlogCategoryDeleteCleanupPort> =
         Arc::new(UnusedCategoryCleanup);
     let taxonomy_port = rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone());
-    let host = rustok_api::HostRuntimeContext::new(db)
+    let mut host = rustok_api::HostRuntimeContext::new(db.clone())
         .with_shared_value(bus)
         .with_shared_value(cleanup)
         .with_shared_value(taxonomy_port);
+    if selected {
+        host = host
+            .with_shared_value(rustok_channel::in_process_public_module_read_port(db))
+            .with_shared_value(rustok_channel::ports::in_process_channel_write_reference_port());
+    }
     let router = rustok_blog::controllers::axum_router(&host)
         .unwrap()
         .layer(Extension(rustok_api::context::TenantContextExtension(

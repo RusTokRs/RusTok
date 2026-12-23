@@ -69,9 +69,30 @@ test("reference source guard accepts the unchanged owner snapshot", (t) => {
 
 const regressions = [
   {
+    name: "Blog reconstructs a Channel runtime instead of using the selected provider",
+    path: `${blog}/src/services/post/mod.rs`,
+    before: "channel_availability: crate::BlogChannelAvailability::default(),",
+    after: "channel_availability: crate::BlogChannelAvailability::from_port(rustok_channel::in_process_public_module_read_port(db.clone())),",
+    diagnostic: /forbidden reference-module pattern rustok_channel::/,
+  },
+  {
+    name: "Blog validates a Channel reference using a different transaction",
+    path: `${blog}/src/services/post/repository.rs`,
+    before: ".lock_channel_reference(\n                        txn,",
+    after: ".lock_channel_reference(\n                        other_txn,",
+    diagnostic: /missing reference invariant marker.*lock_channel_reference/,
+  },
+  {
+    name: "Blog stops checking the returned Channel identity",
+    path: `${blog}/src/services/post/repository.rs`,
+    before: "identity.id.is_nil() || identity.slug != *slug",
+    after: "identity.id.is_nil()",
+    diagnostic: /missing reference invariant marker identity.id.is_nil/,
+  },
+  {
     name: "Blog edit admits a receipt before checking that the author may edit",
     path: `${blog}/src/services/post/commands/editorial.rs`,
-    before: "        self.authorize_post_update(tenant_id, post_id, &security).await?;\n        let (operation, rejection)",
+    before: "        self.authorize_post_update(tenant_id, post_id, &security)\n            .await?;\n        let (operation, rejection)",
     after: "        let (operation, rejection)",
     diagnostic: /commands\/editorial\.rs: editing must authorize the post before admitting its receipt/,
   },

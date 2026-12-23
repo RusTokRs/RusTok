@@ -50,6 +50,10 @@ enum BlogGraphqlSurface {
     PostBySlug,
     Posts,
     PublicBlogPosts,
+    StorefrontBlogRssPosts,
+    StorefrontBlogEditorialFeed,
+    StorefrontBlogCategoryDirectory,
+    StorefrontBlogTagDirectory,
     PostByPreviewToken,
     BlogCategory,
     BlogCategories,
@@ -88,6 +92,16 @@ impl BlogGraphqlSurface {
             (OperationType::Query, "postBySlug") => Some(Self::PostBySlug),
             (OperationType::Query, "posts") => Some(Self::Posts),
             (OperationType::Query, "publicBlogPosts") => Some(Self::PublicBlogPosts),
+            (OperationType::Query, "storefrontBlogRssPosts") => Some(Self::StorefrontBlogRssPosts),
+            (OperationType::Query, "storefrontBlogEditorialFeed") => {
+                Some(Self::StorefrontBlogEditorialFeed)
+            }
+            (OperationType::Query, "storefrontBlogCategoryDirectory") => {
+                Some(Self::StorefrontBlogCategoryDirectory)
+            }
+            (OperationType::Query, "storefrontBlogTagDirectory") => {
+                Some(Self::StorefrontBlogTagDirectory)
+            }
             (OperationType::Query, "postByPreviewToken") => Some(Self::PostByPreviewToken),
             (OperationType::Query, "blogCategory") => Some(Self::BlogCategory),
             (OperationType::Query, "blogCategories") => Some(Self::BlogCategories),
@@ -127,6 +141,10 @@ impl BlogGraphqlSurface {
             Self::PostBySlug => "post_by_slug",
             Self::Posts => "posts",
             Self::PublicBlogPosts => "public_blog_posts",
+            Self::StorefrontBlogRssPosts => "storefront_blog_rss_posts",
+            Self::StorefrontBlogEditorialFeed => "storefront_blog_editorial_feed",
+            Self::StorefrontBlogCategoryDirectory => "storefront_blog_category_directory",
+            Self::StorefrontBlogTagDirectory => "storefront_blog_tag_directory",
             Self::PostByPreviewToken => "post_by_preview_token",
             Self::BlogCategory => "blog_category",
             Self::BlogCategories => "blog_categories",
@@ -165,6 +183,10 @@ impl BlogGraphqlSurface {
             | Self::PostBySlug
             | Self::Posts
             | Self::PublicBlogPosts
+            | Self::StorefrontBlogRssPosts
+            | Self::StorefrontBlogEditorialFeed
+            | Self::StorefrontBlogCategoryDirectory
+            | Self::StorefrontBlogTagDirectory
             | Self::PostByPreviewToken
             | Self::BlogCategory
             | Self::BlogCategories
@@ -190,6 +212,10 @@ impl BlogGraphqlSurface {
             | Self::PostBySlug
             | Self::Posts
             | Self::PublicBlogPosts
+            | Self::StorefrontBlogRssPosts
+            | Self::StorefrontBlogEditorialFeed
+            | Self::StorefrontBlogCategoryDirectory
+            | Self::StorefrontBlogTagDirectory
             | Self::PostByPreviewToken
             | Self::BlogCategory
             | Self::BlogCategories
@@ -531,6 +557,31 @@ mod tests {
             client_id: None,
             scopes: Vec::new(),
             grant_type: "direct".to_string(),
+        }
+    }
+
+    #[test]
+    fn storefront_channel_reads_have_distinct_public_read_limits() {
+        for (field, name) in [
+            ("storefrontBlogRssPosts", "storefront_blog_rss_posts"),
+            (
+                "storefrontBlogEditorialFeed",
+                "storefront_blog_editorial_feed",
+            ),
+            (
+                "storefrontBlogCategoryDirectory",
+                "storefront_blog_category_directory",
+            ),
+            (
+                "storefrontBlogTagDirectory",
+                "storefront_blog_tag_directory",
+            ),
+        ] {
+            let surface = BlogGraphqlSurface::from_root_field(OperationType::Query, field)
+                .expect("storefront public read must be rate limited");
+            assert_eq!(surface.name(), name);
+            assert_eq!(surface.operation(), "read");
+            assert_eq!(surface.required_permission(), None);
         }
     }
 

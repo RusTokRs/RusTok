@@ -195,7 +195,10 @@ copy must use the canonical Taxonomy owner contract.
 
 ## Interactions
 
-- Depends on `rustok-channel` for channel-aware public Blog read gating.
+- Uses the selected `rustok-channel-ports` providers for public read gating and
+  co-located transactional visibility reference validation. Unscoped operations
+  need neither provider; scoped operations fail closed if the required provider
+  is unavailable. Channel's runtime is composed by the host, not Blog.
 - Depends on `rustok-content` for shared content helpers and cross-domain
   orchestration primitives.
 - Treat `rustok-comments` as an optional capability provider. Blog publication,

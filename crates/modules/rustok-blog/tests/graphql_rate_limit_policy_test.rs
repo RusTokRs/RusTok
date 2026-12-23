@@ -285,30 +285,35 @@ async fn moderation_uses_the_comments_moderate_grant_and_a_dedicated_surface() {
 }
 
 #[tokio::test]
-async fn selected_operation_keeps_document_wide_fail_closed_accounting() {
+async fn selected_operation_accounts_only_for_the_executed_surface() {
     let tenant_id = Uuid::new_v4();
     let actor = auth(tenant_id, vec![Permission::BLOG_POSTS_CREATE]);
     let actor_id = actor.user_id;
     let limiter = Arc::new(ScriptedLimiter::new(LimiterOutcome::Allow));
     let schema = schema(tenant(tenant_id), Some(actor), None, limiter.clone());
+    let document = r#"
+        query PublicBlog { posts }
+        mutation HiddenCreate { createPost }
+    "#;
 
+    // GraphQL runs exactly operationName. An unselected write must not
+    // charge the actor's write quota or reject an otherwise valid read.
     let response = schema
-        .execute(
-            Request::new(
-                r#"
-                    query PublicBlog {
-                        posts
-                    }
-
-                    mutation HiddenCreate {
-                        createPost
-                    }
-                "#,
-            )
-            .operation_name("PublicBlog"),
-        )
+        .execute(Request::new(document).operation_name("PublicBlog"))
         .await;
+    assert!(response.errors.is_empty());
+    assert_eq!(retry_after(&response), None);
+    assert_eq!(
+        limiter.keys(),
+        vec![format!(
+            "tenant:{tenant_id}:blog:graphql:read:posts:user:{actor_id}"
+        )]
+    );
 
+    // Selecting the mutation in that same document must still charge it.
+    let response = schema
+        .execute(Request::new(document).operation_name("HiddenCreate"))
+        .await;
     assert!(response.errors.is_empty());
     assert_eq!(retry_after(&response), None);
     assert_eq!(

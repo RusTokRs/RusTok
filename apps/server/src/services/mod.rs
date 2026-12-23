@@ -196,6 +196,11 @@ pub mod module_event_dispatcher {
             extensions.get_or_insert_with(|| {
                 rustok_channel::in_process_stored_channel_admission_port(db.clone())
             });
+            use rustok_channel_ports::ChannelPublicModuleReadPort;
+            if let Some(selected) = runtime_ctx.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>()
+            {
+                extensions.insert(selected);
+            }
             extensions.get_or_insert_with(|| {
                 rustok_channel::in_process_public_module_read_port(db.clone())
             });
@@ -226,6 +231,26 @@ pub mod module_event_dispatcher {
             extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_active_selection_port(db.clone())
             });
+        }
+        #[cfg(feature = "mod-blog")]
+        {
+            use rustok_channel_ports::ChannelWriteReferencePort;
+            let selected = runtime_ctx
+                .shared_get::<Arc<dyn ChannelWriteReferencePort>>()
+                .or_else(|| {
+                    extensions
+                        .get::<Arc<dyn ChannelWriteReferencePort>>()
+                        .cloned()
+                });
+            if registry.contains("blog") && registry.contains("channel") {
+                extensions.insert(selected.unwrap_or_else(
+                    rustok_channel::ports::in_process_channel_write_reference_port,
+                ));
+            } else if selected.is_some() {
+                return Err(Error::Message(
+                    "Blog Channel write provider requires both selected owners".into(),
+                ));
+            }
         }
         #[cfg(feature = "mod-blog")]
         let blog_channels = extensions
@@ -602,6 +627,71 @@ pub mod module_event_dispatcher {
         }
 
         Ok(Arc::new(extensions))
+    }
+
+    #[cfg(all(test, feature = "mod-blog"))]
+    mod blog_channel_tests {
+        use super::*;
+        use rustok_channel_ports::{ChannelPublicModuleReadPort, ChannelWriteReferencePort};
+
+        #[tokio::test]
+        async fn blog_channel_provider_matches_selected_distribution() {
+            let settings = RustokSettings::default();
+            let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+            for (blog, channel, explicit) in [
+                (true, true, false),
+                (true, true, true),
+                (true, false, false),
+                (false, true, false),
+                (true, false, true),
+                (false, true, true),
+            ] {
+                let mut registry = ModuleRegistry::new();
+                if blog {
+                    registry = registry.register(rustok_blog::BlogModule);
+                }
+                if channel {
+                    registry = registry.register(rustok_channel::ChannelModule);
+                }
+                let runtime = ServerRuntimeContext::new(db.clone(), settings.clone());
+                let supplied_read = rustok_channel::in_process_public_module_read_port(db.clone());
+                let supplied_write =
+                    rustok_channel::ports::in_process_channel_write_reference_port();
+                if explicit {
+                    runtime.shared_insert(supplied_read.clone());
+                    runtime.shared_insert(supplied_write.clone());
+                }
+                let result = build_shared_runtime_extensions_with_host_providers(
+                    &registry,
+                    &settings,
+                    runtime,
+                    crate::auth::test_auth_config(
+                        "test-secret-key-for-unit-tests-only-32bytes!".into(),
+                    ),
+                );
+                if explicit && !(blog && channel) {
+                    assert!(
+                        result
+                            .err()
+                            .unwrap()
+                            .to_string()
+                            .contains("Blog Channel write provider requires both selected owners")
+                    );
+                    continue;
+                }
+                let extensions = result.unwrap();
+                let host = extensions
+                    .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+                let reader = host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>();
+                let writer = host.shared_get::<Arc<dyn ChannelWriteReferencePort>>();
+                assert_eq!(reader.is_some(), channel);
+                assert_eq!(writer.is_some(), blog && channel);
+                if explicit {
+                    assert!(Arc::ptr_eq(reader.as_ref().unwrap(), &supplied_read));
+                    assert!(Arc::ptr_eq(writer.as_ref().unwrap(), &supplied_write));
+                }
+            }
+        }
     }
 
     #[cfg(all(test, feature = "mod-social_graph"))]

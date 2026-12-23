@@ -5,7 +5,7 @@ use rustok_api::{
 };
 use rustok_channel_ports::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ReadChannelPublicModule,
+    ChannelWriteReferencePort, ReadChannelPublicModule,
 };
 use uuid::Uuid;
 
@@ -89,5 +89,44 @@ impl BlogChannelAvailability {
             },
         )
         .await
+    }
+}
+
+/// Selected Channel dependencies for the embedded Blog post owner. Public
+/// reads remain portable; visibility writes retain the caller's transaction.
+#[derive(Clone, Default)]
+pub struct BlogChannelRuntime {
+    availability: BlogChannelAvailability,
+    write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
+}
+
+impl BlogChannelRuntime {
+    pub fn new(
+        availability: BlogChannelAvailability,
+        write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
+    ) -> Self {
+        Self {
+            availability,
+            write_reference,
+        }
+    }
+
+    pub fn from_runtime(runtime: &HostRuntimeContext) -> Self {
+        Self::new(
+            BlogChannelAvailability::from_runtime(runtime),
+            runtime.shared_get::<Arc<dyn ChannelWriteReferencePort>>(),
+        )
+    }
+
+    pub fn availability(&self) -> BlogChannelAvailability {
+        self.availability.clone()
+    }
+
+    pub(crate) fn availability_ref(&self) -> &BlogChannelAvailability {
+        &self.availability
+    }
+
+    pub(crate) fn write_reference(&self) -> Option<Arc<dyn ChannelWriteReferencePort>> {
+        self.write_reference.clone()
     }
 }

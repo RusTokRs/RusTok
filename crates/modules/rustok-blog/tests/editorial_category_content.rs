@@ -1,24 +1,21 @@
 use std::sync::Arc;
 
 use rustok_blog::{
-    BlogChannelAvailability, BlogModule, CategoryService, CreateCategoryInput, CreatePostInput,
-    PostService, PublicFeaturedSelection, PublicLatestSelection,
+    CategoryService, CreateCategoryInput, CreatePostInput, PostService, PublicFeaturedSelection,
+    PublicLatestSelection,
 };
 use rustok_channel::{BindChannelModuleInput, ChannelService, CreateChannelInput};
-use rustok_core::{MigrationSource, SecurityContext, UserRole};
+use rustok_core::{SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{ConnectionTrait, Statement};
 use uuid::Uuid;
 
-#[path = "support/schema.rs"]
-mod schema;
+mod support;
 
 #[tokio::test]
 async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
     let db = rustok_test_utils::setup_test_db().await;
-    schema::apply_blog_schema(&db, BlogModule.migrations())
-        .await
-        .unwrap();
+    support::apply_blog_schema(&db).await.unwrap();
     let tenant_id = Uuid::new_v4();
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
@@ -65,9 +62,7 @@ async fn editorial_categories_and_tag_feeds_follow_the_public_archive_corpus() {
         CategoryService::new(db.clone(), events.clone()).with_taxonomy_port(taxonomy.clone());
     let posts = PostService::new(db.clone(), events)
         .with_taxonomy_port(taxonomy)
-        .with_channel_availability(BlogChannelAvailability::new(Some(
-            rustok_channel::in_process_public_module_read_port(db.clone()),
-        )));
+        .with_channel_runtime(support::native_channel_runtime(&db));
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let create_category = |slug: &'static str, parent_id, position| {
         categories.create(

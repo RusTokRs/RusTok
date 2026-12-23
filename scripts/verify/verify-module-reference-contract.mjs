@@ -152,15 +152,15 @@ const postUpdateScope = "enforce_scope(security, Resource::BlogPosts, Action::Up
 const postUpdateLookup = "let post = self.find_post(tenant_id, post_id).await?;";
 requireOrdered(postCommandsPath, postUpdateScope, postUpdateLookup, updateAuth);
 requireOrdered(
-  postCommandsPath, postUpdateLookup,
-  "enforce_owned_scope(security, Resource::BlogPosts, Action::Update, post.author_id)?;",
-  updateAuth,
+  postCommandsPath, postUpdateLookup.replace(/\s+/g, ""),
+  "enforce_owned_scope(security,Resource::BlogPosts,Action::Update,post.author_id)?;",
+  updateAuth.replace(/\s+/g, "").replace(/,\)/g, ")"),
 );
 const editorialPath = "crates/modules/rustok-blog/src/services/post/commands/editorial.rs";
-const editorialCommand = maskRustNonCode(read(editorialPath)).split("async fn run_edit_command(")[1] ?? "";
+const editorialCommand = (maskRustNonCode(read(editorialPath)).split("async fn run_edit_command(")[1] ?? "").replace(/\s+/g, "");
 const editorialAdmission = editorialCommand.indexOf("idempotency::admit(");
 const editorialAuthorization = editorialCommand.indexOf(
-  "self.authorize_post_update(tenant_id, post_id, &security).await?;",
+  "self.authorize_post_update(tenant_id,post_id,&security).await?;",
 );
 if (editorialAuthorization < 0 || editorialAdmission <= editorialAuthorization) {
   fail(`${editorialPath}: editing must authorize the post before admitting its receipt`);
@@ -667,9 +667,10 @@ requireAll("crates/modules/rustok-blog/src/integrations/reaction_subject.rs", [
 ]);
 
 requireAll("crates/modules/rustok-blog/src/error/mod.rs", [
-  "rustok_channel::ChannelError::InvalidTargetValue(message)",
-  "rustok_channel::ChannelError::InvalidTargetType(message)",
-  "rustok_channel::ChannelError::Database(error) => Self::Database(error)",
+  "ChannelWriteReferenceError::InvalidReference(message) => Self::Validation(message)",
+  "ChannelWriteReferenceError::RetryTransaction(message) => Self::from(",
+  'rustok_api::PortError::conflict("blog.channel_write_retry", message)',
+  "ChannelWriteReferenceError::Storage(error) => Self::Database(error)",
 ]);
 
 requireAll("crates/modules/rustok-blog/src/integrations/public_comments_snapshot.rs", [
@@ -1145,9 +1146,14 @@ requireAll("crates/modules/rustok-taxonomy/src/services.rs", [
   "allow_create",
 ]);
 
-requireAll("crates/modules/rustok-blog/src/services/post/repository.rs", [
-  "ensure_channel_slugs_exist_for_tenant_in_tx(",
+const blogPostRepository = "crates/modules/rustok-blog/src/services/post/repository.rs";
+requireAll(blogPostRepository, [
+  /\.lock_channel_reference\(\s*txn,\s*tenant_id,\s*rustok_channel_ports::ChannelSelection::Slug\(slug\.clone\(\)\),?\s*\)/,
 ]);
+requireOrdered(blogPostRepository, ".lock_channel_reference(", "blog_post_channel_visibility::Entity::delete_many()");
+forbid(blogPostRepository, ["rustok_channel::", "ChannelService::new"]);
+forbid("crates/modules/rustok-blog/src/services/post/mod.rs", ["rustok_channel::", "in_process_public_module_read_port"]);
+
 
 requireAll("crates/modules/rustok-taxonomy/src/services.rs", [
   "if input.scope_type == TaxonomyScopeType::Module",
@@ -1208,8 +1214,12 @@ requireAll("crates/modules/rustok-blog/src/services/post/repository.rs", [
 ]);
 
 requireAll("crates/modules/rustok-blog/src/services/post/repository.rs", [
-  "ensure_channel_slugs_exist_for_tenant_in_tx(",
+  ".lock_channel_reference(",
+  "txn,",
+  "tenant_id,",
+  "blog.channel_write_provider_unavailable",
   ".map_err(BlogError::from)?;",
+  "identity.id.is_nil() || identity.slug != *slug",
 ]);
 forbid("crates/modules/rustok-blog/src/services/post/repository.rs", [
   "BlogError::validation(error.to_string())",

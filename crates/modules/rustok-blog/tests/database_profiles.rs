@@ -45,7 +45,8 @@ async fn channel_publication_and_locale_contract(db: DatabaseConnection) {
     let posts = PostService::new(
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
-    );
+    )
+    .with_channel_runtime(support::native_channel_runtime(&db));
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let mut expected = Vec::new();
     for (owner, slug, published, channels, visible) in [
@@ -160,6 +161,90 @@ async fn sqlite_shipped_migrations_preserve_channel_publication_and_locale_contr
 async fn postgres_shipped_migrations_preserve_channel_publication_and_locale_contract() {
     with_postgres_database("blog_profiles", |db, _| {
         channel_publication_and_locale_contract(db)
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
+async fn postgres_channel_visibility_lock_conflict_retries_same_command() {
+    with_postgres_database("blog_channel_lock", |db, _| async move {
+        support::apply_blog_schema(&db).await.unwrap();
+        let tenant = insert_tenant(&db).await;
+        let channel = rustok_channel::ChannelService::new(db.clone())
+            .create_channel(rustok_channel::CreateChannelInput {
+                tenant_id: tenant,
+                slug: "web".into(),
+                name: "Web".into(),
+                settings: None,
+            })
+            .await
+            .unwrap();
+        let posts = PostService::new(
+            db.clone(),
+            TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+        )
+        .with_channel_runtime(support::native_channel_runtime(&db));
+        let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+        let count = |table: &'static str| {
+            let db = db.clone();
+            async move {
+                db.query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    format!("SELECT COUNT(*) AS count FROM {table}"),
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get::<i64>("", "count")
+                .unwrap()
+            }
+        };
+        let before_events = count("sys_events").await;
+        let locker = db.begin().await.unwrap();
+        locker
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id FROM channels WHERE id = $1 FOR UPDATE",
+                [channel.id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+
+        let mut input = draft_post("Locked channel visibility");
+        input.channel_slugs = Some(vec!["web".into()]);
+        let failure = tokio::time::timeout(
+            Duration::from_secs(5),
+            posts.create_post(tenant, admin.clone(), input.clone()),
+        )
+        .await
+        .expect("Channel lock admission must not wait for the competing writer")
+        .unwrap_err();
+        assert!(matches!(failure, BlogError::Rich(_)));
+        assert_eq!(
+            rustok_blog::BlogPublicError::from(failure).code,
+            "blog.channel_write_retry"
+        );
+        assert_eq!(count("blog_posts").await, 0);
+        assert_eq!(count("blog_post_channel_visibility").await, 0);
+        assert_eq!(count("sys_events").await, before_events);
+        locker.rollback().await.unwrap();
+
+        let id = posts
+            .create_post(tenant, admin.clone(), input)
+            .await
+            .unwrap();
+        assert_eq!(
+            posts
+                .get_post(tenant, admin, id, "en")
+                .await
+                .unwrap()
+                .channel_slugs,
+            ["web"]
+        );
+        assert_eq!(count("blog_posts").await, 1);
+        assert_eq!(count("blog_post_channel_visibility").await, 1);
     })
     .await;
 }
@@ -516,7 +601,8 @@ async fn newsletter_content_contract(db: DatabaseConnection) {
     let posts = PostService::new(
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
-    );
+    )
+    .with_channel_runtime(support::native_channel_runtime(&db));
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let now = chrono::Utc::now();
     let mut created = Vec::new();

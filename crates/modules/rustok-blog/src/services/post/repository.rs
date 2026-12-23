@@ -200,10 +200,32 @@ impl PostService {
         post_id: Uuid,
         channel_slugs: &[String],
     ) -> BlogResult<()> {
-        rustok_channel::ChannelService::new(self.db.clone())
-            .ensure_channel_slugs_exist_for_tenant_in_tx(txn, tenant_id, channel_slugs)
-            .await
-            .map_err(BlogError::from)?;
+        // Empty visibility is tenant-wide and needs no Channel provider.
+        if !channel_slugs.is_empty() {
+            let provider = self.channel_write_reference.as_ref().ok_or_else(|| {
+                BlogError::from(rustok_api::PortError::unavailable(
+                    "blog.channel_write_provider_unavailable",
+                    "Blog visibility writes are temporarily unavailable",
+                ))
+            })?;
+            // The caller normalized and sorted slugs. Acquire references in that
+            // order using its exact transaction, before replacing visibility.
+            for slug in channel_slugs {
+                let identity = provider
+                    .lock_channel_reference(
+                        txn,
+                        tenant_id,
+                        rustok_channel_ports::ChannelSelection::Slug(slug.clone()),
+                    )
+                    .await
+                    .map_err(BlogError::from)?;
+                if identity.id.is_nil() || identity.slug != *slug {
+                    return Err(BlogError::invariant(
+                        "Channel provider returned a different visibility reference",
+                    ));
+                }
+            }
+        }
 
         blog_post_channel_visibility::Entity::delete_many()
             .filter(blog_post_channel_visibility::Column::TenantId.eq(tenant_id))

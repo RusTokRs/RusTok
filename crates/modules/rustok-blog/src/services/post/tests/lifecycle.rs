@@ -56,7 +56,8 @@ async fn create_and_update_post_store_channel_visibility_in_typed_relation() {
 
     let transport = OutboxTransport::new(db.clone());
     let event_bus = TransactionalEventBus::new(Arc::new(transport));
-    let post_service = PostService::new(db.clone(), event_bus);
+    let post_service =
+        PostService::new(db.clone(), event_bus).with_channel_runtime(native_channel_runtime(&db));
 
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
@@ -928,4 +929,279 @@ async fn ordinary_edit_retry_after_event_failure_uses_original_command() {
         .unwrap();
     assert_eq!(post_edit_persisted_state(&db, post).await, saved);
     assert_eq!(saved.2.len(), original.2.len() + 1);
+}
+
+#[tokio::test]
+async fn missing_channel_provider_rejects_scoped_operations_without_losing_command() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let tenant = Uuid::new_v4();
+    seed_tenant(&db, tenant).await;
+    seed_channel(&db, tenant, "web").await;
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let unattached = PostService::new(db.clone(), events.clone());
+    let attached =
+        PostService::new(db.clone(), events).with_channel_runtime(native_channel_runtime(&db));
+    let mut input = crate::tests::hardening::post_input("channel-retry");
+    input.publish = true;
+    input.channel_slugs = Some(vec!["web".into()]);
+    let failure = unattached
+        .create_post(tenant, admin.clone(), input.clone())
+        .await
+        .unwrap_err();
+    assert!(matches!(failure, BlogError::Rich(_)));
+    assert_eq!(
+        crate::BlogPublicError::from(failure).code,
+        "blog.channel_write_provider_unavailable"
+    );
+    assert!(blog_post::Entity::find().all(&db).await.unwrap().is_empty());
+    assert!(
+        rustok_outbox::entity::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Restore the selected Channel provider, retry the same command ID.
+    let post = attached
+        .create_post(tenant, admin.clone(), input)
+        .await
+        .unwrap();
+    let failure = unattached
+        .get_post_by_slug_on_channel(
+            tenant,
+            SecurityContext::public_read(),
+            "en",
+            "channel-retry",
+            None,
+            Some("web"),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        crate::BlogPublicError::from(failure).code,
+        "blog.channel_provider_unavailable"
+    );
+
+    // A tenant-wide write has no Channel dependency even when clearing visibility.
+    let stored = attached
+        .get_post(tenant, admin.clone(), post, "en")
+        .await
+        .unwrap();
+    let mut edit = post_edit_input(stored.version);
+    edit.channel_slugs = Some(vec![]);
+    unattached
+        .update_post(tenant, post, admin.clone(), Uuid::new_v4(), edit)
+        .await
+        .unwrap();
+    let global = unattached
+        .get_post_by_slug_on_channel(
+            tenant,
+            SecurityContext::public_read(),
+            "en",
+            "channel-retry",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(global.channel_slugs.is_empty());
+}
+
+#[tokio::test]
+async fn foreign_channel_replacement_rolls_back_post_revision_visibility_and_events() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    seed_tenant(&db, tenant).await;
+    seed_tenant(&db, foreign).await;
+    seed_channel(&db, tenant, "web").await;
+    seed_channel(&db, foreign, "zzz-foreign").await;
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let service = PostService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    )
+    .with_channel_runtime(native_channel_runtime(&db));
+    let mut input = crate::tests::hardening::post_input("visibility-rollback");
+    input.channel_slugs = Some(vec!["web".into()]);
+    let id = service
+        .create_post(tenant, admin.clone(), input)
+        .await
+        .unwrap();
+    let before = post_edit_persisted_state(&db, id).await;
+    let mut edit = post_edit_input(before.0.version);
+    edit.locale = Some("en".into());
+    edit.title = Some("Must roll back".into());
+    edit.channel_slugs = Some(vec!["web".into(), "zzz-foreign".into()]);
+    let err = service
+        .update_post(tenant, id, admin.clone(), Uuid::new_v4(), edit)
+        .await
+        .unwrap_err();
+    assert_eq!(crate::BlogPublicError::from(err).status, 400);
+    assert_eq!(post_edit_persisted_state(&db, id).await, before);
+    let post = service.get_post(tenant, admin, id, "en").await.unwrap();
+    assert_eq!(post.channel_slugs, ["web"]);
+}
+
+struct RetryOnceChannelWrite {
+    real: Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>,
+    fail: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl rustok_channel_ports::ChannelWriteReferencePort for RetryOnceChannelWrite {
+    async fn lock_channel_reference(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant: Uuid,
+        selector: rustok_channel_ports::ChannelSelection,
+    ) -> Result<
+        rustok_channel_ports::ChannelIdentity,
+        rustok_channel_ports::ChannelWriteReferenceError,
+    > {
+        // Prove the provider gets the actual Blog transaction: the uncommitted
+        // post is visible through this handle, not another connection.
+        assert_eq!(
+            blog_post::Entity::find()
+                .filter(blog_post::Column::TenantId.eq(tenant))
+                .all(txn)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        if self.fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err(
+                rustok_channel_ports::ChannelWriteReferenceError::RetryTransaction(
+                    "Retry the transaction".into(),
+                ),
+            );
+        }
+        self.real
+            .lock_channel_reference(txn, tenant, selector)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn channel_lock_conflict_retries_the_same_durable_creation_command() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let tenant = Uuid::new_v4();
+    seed_tenant(&db, tenant).await;
+    seed_channel(&db, tenant, "web").await;
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let provider = Arc::new(RetryOnceChannelWrite {
+        real: rustok_channel::ports::in_process_channel_write_reference_port(),
+        fail: std::sync::atomic::AtomicBool::new(true),
+    });
+    let service = PostService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    )
+    .with_channel_runtime(crate::BlogChannelRuntime::new(
+        native_channel_runtime(&db).availability(),
+        Some(provider),
+    ));
+    let mut input = crate::tests::hardening::post_input("visibility-conflict");
+    input.channel_slugs = Some(vec!["web".into()]);
+    let error = service
+        .create_post(tenant, admin.clone(), input.clone())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, BlogError::Rich(_)),
+        "transient conflict cannot finalize a rejection"
+    );
+    let public = crate::BlogPublicError::from(error);
+    assert_eq!(public.status, 409);
+    assert_eq!(public.code, "blog.channel_write_retry");
+    assert!(blog_post::Entity::find().all(&db).await.unwrap().is_empty());
+    assert!(
+        rustok_outbox::entity::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let id = service
+        .create_post(tenant, admin.clone(), input)
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .get_post(tenant, admin, id, "en")
+            .await
+            .unwrap()
+            .channel_slugs,
+        ["web"]
+    );
+}
+
+struct MismatchedChannelWrite;
+
+#[async_trait::async_trait]
+impl rustok_channel_ports::ChannelWriteReferencePort for MismatchedChannelWrite {
+    async fn lock_channel_reference(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant: Uuid,
+        _selector: rustok_channel_ports::ChannelSelection,
+    ) -> Result<
+        rustok_channel_ports::ChannelIdentity,
+        rustok_channel_ports::ChannelWriteReferenceError,
+    > {
+        Ok(rustok_channel_ports::ChannelIdentity {
+            id: Uuid::new_v4(),
+            slug: "wrong".into(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn mismatched_channel_provider_identity_is_not_persisted() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let tenant = Uuid::new_v4();
+    seed_tenant(&db, tenant).await;
+    seed_channel(&db, tenant, "web").await;
+    let service = PostService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    )
+    .with_channel_runtime(crate::BlogChannelRuntime::new(
+        native_channel_runtime(&db).availability(),
+        Some(Arc::new(MismatchedChannelWrite)),
+    ));
+    let mut input = crate::tests::hardening::post_input("visibility-bad-provider");
+    input.channel_slugs = Some(vec!["web".into()]);
+    let error = service
+        .create_post(
+            tenant,
+            SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4())),
+            input,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, BlogError::Invariant(_)));
+    assert!(blog_post::Entity::find().all(&db).await.unwrap().is_empty());
+    assert!(
+        blog_post_channel_visibility::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        rustok_outbox::entity::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

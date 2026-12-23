@@ -60,6 +60,15 @@ async fn seed_channel(db: &DatabaseConnection, tenant_id: Uuid, slug: &str) {
         .expect("channel should be created");
 }
 
+fn native_channel_runtime(db: &DatabaseConnection) -> crate::BlogChannelRuntime {
+    crate::BlogChannelRuntime::new(
+        crate::BlogChannelAvailability::from_port(
+            rustok_channel::in_process_public_module_read_port(db.clone()),
+        ),
+        Some(rustok_channel::ports::in_process_channel_write_reference_port()),
+    )
+}
+
 mod admin_list_filters;
 mod lifecycle;
 mod public_listing;

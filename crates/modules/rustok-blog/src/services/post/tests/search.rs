@@ -8,7 +8,8 @@ async fn search_audience_rechecks_live_publication_and_channel_binding() {
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
     let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let posts = PostService::new(db.clone(), events);
+    let posts =
+        PostService::new(db.clone(), events).with_channel_runtime(native_channel_runtime(&db));
     let tenant = Uuid::new_v4();
     seed_tenant(&db, tenant).await;
     seed_channel(&db, tenant, "web").await;

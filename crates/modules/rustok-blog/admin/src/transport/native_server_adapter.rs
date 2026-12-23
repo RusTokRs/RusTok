@@ -137,6 +137,7 @@ struct NativeContext {
     db: sea_orm::DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
     taxonomy_port: Arc<dyn rustok_blog::BlogTaxonomyPort>,
+    channel_runtime: rustok_blog::BlogChannelRuntime,
     comments_thread_port: Option<Arc<dyn rustok_blog::CommentsThreadPort>>,
     settings_reader: Option<rustok_api::SharedStaticModuleSettingsReader>,
     category_delete_cleanup: Option<Arc<dyn rustok_blog::BlogCategoryDeleteCleanupPort>>,
@@ -164,6 +165,7 @@ impl NativeContext {
     fn post_service(&self) -> rustok_blog::PostService {
         rustok_blog::PostService::new(self.db.clone(), self.event_bus.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
+            .with_channel_runtime(self.channel_runtime.clone())
     }
 }
 
@@ -204,6 +206,7 @@ async fn native_context() -> Result<NativeContext, ServerFnError> {
         db: runtime.db_clone(),
         event_bus,
         taxonomy_port: rustok_blog::blog_taxonomy_from_runtime(&runtime),
+        channel_runtime: rustok_blog::BlogChannelRuntime::from_runtime(&runtime),
         comments_thread_port,
         settings_reader,
         category_delete_cleanup,

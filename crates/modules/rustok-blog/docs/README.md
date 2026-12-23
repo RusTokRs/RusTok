@@ -66,7 +66,7 @@ the Leptos/GraphQL transport relationship.
   share one transaction;
 - moderation REST uses `comments:moderate` and requires the observed
   positive `expected_revision`; GraphQL transmits the revision as a decimal string;
-- channel visibility for publications and integration with `rustok-channel`;
+- channel visibility for publications through selected `rustok-channel-ports`;
 - Blog owns `blog_post_tags` and reads tag labels from the Taxonomy dictionary;
 - a module-scoped tag update, translation, or deletion records a Search refresh
   through Events for each attached post in the owner transaction. Deletion
@@ -227,8 +227,9 @@ and post `blog_posts:*` permissions do not grant Blog Category access.
   remains independent of Comments availability;
 - uses `rustok-profiles` only as optional author presentation enrichment; Blog
   publication reads remain valid without the Profiles module;
-- uses `rustok-channel` for module-level and publication-level public
-  visibility;
+- uses selected `rustok-channel-ports` providers for public visibility and
+  co-located, caller-transaction reference admission. No implicit Channel
+  service construction is performed;
 - uses Events for transactional publication. Blog's listeners and content
   conversion commands receive the publisher selected by the host;
 - uses `rustok-telemetry` for read/write observability;

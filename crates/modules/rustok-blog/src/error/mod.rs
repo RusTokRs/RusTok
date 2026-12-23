@@ -342,28 +342,17 @@ impl From<rustok_api::PortError> for BlogError {
     }
 }
 
-impl From<rustok_channel::ChannelError> for BlogError {
-    fn from(value: rustok_channel::ChannelError) -> Self {
+impl From<rustok_channel_ports::ChannelWriteReferenceError> for BlogError {
+    fn from(value: rustok_channel_ports::ChannelWriteReferenceError) -> Self {
+        use rustok_channel_ports::ChannelWriteReferenceError;
         match value {
-            rustok_channel::ChannelError::Database(error) => Self::Database(error),
-            rustok_channel::ChannelError::Validation(message)
-            | rustok_channel::ChannelError::InvalidTargetType(message)
-            | rustok_channel::ChannelError::InvalidTargetValue(message)
-            | rustok_channel::ChannelError::InvalidPolicyDefinition(message)
-            | rustok_channel::ChannelError::InvalidPolicyOperation(message) => {
-                Self::Validation(message)
-            }
-            rustok_channel::ChannelError::SlugAlreadyExists(message)
-            | rustok_channel::ChannelError::TargetAlreadyExists(_, message)
-            | rustok_channel::ChannelError::PolicySetSlugAlreadyExists(message)
-            | rustok_channel::ChannelError::Conflict(message) => Self::Conflict(message),
-            rustok_channel::ChannelError::NotFound(channel_id)
-            | rustok_channel::ChannelError::InactiveChannel(channel_id) => Self::Invariant(
-                format!("Channel dependency referenced unavailable channel {channel_id}"),
+            ChannelWriteReferenceError::InvalidReference(message) => Self::Validation(message),
+            // A transient owner lock conflict must release the idempotency lease
+            // for the *same* command, rather than finalize a durable rejection.
+            ChannelWriteReferenceError::RetryTransaction(message) => Self::from(
+                rustok_api::PortError::conflict("blog.channel_write_retry", message),
             ),
-            rustok_channel::ChannelError::Serialization(error) => {
-                Self::Invariant(format!("Channel dependency serialization failed: {error}"))
-            }
+            ChannelWriteReferenceError::Storage(error) => Self::Database(error),
         }
     }
 }

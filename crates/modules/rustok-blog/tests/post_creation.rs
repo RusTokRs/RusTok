@@ -153,3 +153,98 @@ async fn postgres_graphql_creation_contract() {
         std::panic::resume_unwind(error.into_panic());
     }
 }
+
+#[tokio::test]
+async fn selected_channel_writer_reaches_rest_and_graphql_creation() {
+    let (db, bus, tenant, auth) = fixture().await;
+    rustok_channel::ChannelService::new(db.clone())
+        .create_channel(rustok_channel::CreateChannelInput {
+            tenant_id: tenant.id,
+            slug: "web".into(),
+            name: "Web".into(),
+            settings: None,
+        })
+        .await
+        .unwrap();
+
+    let rest_input = json!({
+        "command_id": Uuid::new_v4(), "locale": "en", "title":"Scoped REST",
+        "content": RichTextDocument::single_paragraph("Body"), "publish": false,
+        "tags": [], "channel_slugs": ["web"]
+    });
+    let absent = router(db.clone(), bus.clone(), tenant.clone(), Some(auth.clone()));
+    let (status, response) = http(absent, "POST", "/api/blog/posts", rest_input.clone()).await;
+    assert!(status.is_server_error(), "{status}: {response}");
+    let selected = transport::router_with_channel(
+        db.clone(),
+        bus.clone(),
+        tenant.clone(),
+        Some(auth.clone()),
+        true,
+    );
+    let (status, body) = http(selected, "POST", "/api/blog/posts", rest_input).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let input = json!({
+        "commandId": Uuid::new_v4(), "locale": "en", "title":"Scoped GraphQL",
+        "content": RichTextDocument::single_paragraph("Body"), "publish": false,
+        "tags": [], "channelSlugs": ["web"]
+    });
+    let query = || {
+        Request::new("mutation($input: CreatePostInput!) { createPost(input: $input) }")
+            .variables(async_graphql::Variables::from_json(
+                json!({"input": input.clone()}),
+            ))
+            .data(tenant.clone())
+            .data(request_context(&tenant, &auth))
+            .data(auth.clone())
+    };
+    let unattached = Schema::build(BlogQuery, BlogMutation, EmptySubscription)
+        .data(db.clone())
+        .data(bus.clone())
+        .finish();
+    let error = unattached.execute(query()).await;
+    assert_eq!(error.errors.len(), 1);
+    assert_eq!(
+        error.errors[0].extensions.as_ref().unwrap().get("code"),
+        Some(&async_graphql::Value::from(
+            "blog.channel_write_provider_unavailable"
+        ))
+    );
+    assert!(
+        error.errors[0]
+            .extensions
+            .as_ref()
+            .unwrap()
+            .get("outcome")
+            .is_none()
+    );
+
+    let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_channel::in_process_public_module_read_port(
+            db.clone(),
+        ))
+        .with_shared_value(rustok_channel::ports::in_process_channel_write_reference_port());
+    let data = rustok_blog::graphql::attach_schema_data(
+        &rustok_api::graphql::GraphqlRuntimeInputs::new(host),
+    )
+    .unwrap();
+    let attached = Schema::build(BlogQuery, BlogMutation, EmptySubscription)
+        .data(db.clone())
+        .data(bus)
+        .data(data)
+        .finish();
+    let success = attached.execute(query()).await;
+    assert!(success.errors.is_empty(), "{:?}", success.errors);
+    let count = db
+        .query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT COUNT(*) AS count FROM blog_post_channel_visibility WHERE channel_slug = 'web'",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<i64>("", "count")
+        .unwrap();
+    assert_eq!(count, 2);
+}

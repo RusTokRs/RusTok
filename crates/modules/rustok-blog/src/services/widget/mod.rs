@@ -20,6 +20,7 @@ pub struct BlogWidgetService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     taxonomy_port: Arc<dyn BlogTaxonomyPort>,
+    channel_availability: crate::BlogChannelAvailability,
 }
 
 impl BlogWidgetService {
@@ -28,11 +29,20 @@ impl BlogWidgetService {
             db,
             event_bus,
             taxonomy_port: Arc::new(NoopBlogTaxonomyPort),
+            channel_availability: crate::BlogChannelAvailability::default(),
         }
     }
 
     pub fn with_taxonomy_port(mut self, taxonomy_port: Arc<dyn BlogTaxonomyPort>) -> Self {
         self.taxonomy_port = taxonomy_port;
+        self
+    }
+
+    pub fn with_channel_availability(
+        mut self,
+        availability: crate::BlogChannelAvailability,
+    ) -> Self {
+        self.channel_availability = availability;
         self
     }
 

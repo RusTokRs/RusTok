@@ -574,6 +574,13 @@ The Comments projection contract is
 to a Blog service or a host-resolved request. The host supplies the same
 provider to GraphQL, HTTP, native storefront and Search. The availability
 decision is tenant-bound and provider failures remain errors.
+`BlogChannelRuntime` also accepts the Channel owner's existing embedded write
+reference participant. Post creation and visibility replacement validate and pin
+each normalized tenant-owned reference in the caller's transaction; an inactive
+Channel remains valid for editorial visibility. Missing providers reject scoped
+reads or writes, while globally visible posts do not require a Channel provider.
+The Blog server build does not link the Channel runtime; the host supplies both
+participants. The write participant remains co-located, not a remote transaction.
 
 ### Concurrent moderation owner boundary
 

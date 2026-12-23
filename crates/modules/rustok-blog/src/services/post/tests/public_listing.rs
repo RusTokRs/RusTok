@@ -19,7 +19,8 @@ async fn public_visible_listing_filters_by_typed_channel_relation() {
 
     let transport = OutboxTransport::new(db.clone());
     let event_bus = TransactionalEventBus::new(Arc::new(transport));
-    let post_service = PostService::new(db.clone(), event_bus);
+    let post_service =
+        PostService::new(db.clone(), event_bus).with_channel_runtime(native_channel_runtime(&db));
 
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
@@ -232,7 +233,8 @@ async fn public_visible_keyset_keeps_pinned_post_via_cursor_rank() {
 
     let transport = OutboxTransport::new(db.clone());
     let event_bus = TransactionalEventBus::new(Arc::new(transport));
-    let post_service = PostService::new(db.clone(), event_bus);
+    let post_service =
+        PostService::new(db.clone(), event_bus).with_channel_runtime(native_channel_runtime(&db));
 
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
@@ -331,7 +333,8 @@ async fn editorial_latest_is_chronological_and_excludes_only_the_displayed_featu
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PostService::new(db.clone(), event_bus);
+    let service =
+        PostService::new(db.clone(), event_bus).with_channel_runtime(native_channel_runtime(&db));
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
     seed_channel(&db, tenant_id, "web").await;
@@ -456,7 +459,8 @@ async fn customer_list_hides_a_published_post_without_a_publication_timestamp() 
 
     let transport = OutboxTransport::new(db.clone());
     let event_bus = TransactionalEventBus::new(Arc::new(transport));
-    let post_service = PostService::new(db.clone(), event_bus);
+    let post_service =
+        PostService::new(db.clone(), event_bus).with_channel_runtime(native_channel_runtime(&db));
 
     let tenant_id = Uuid::new_v4();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
@@ -607,7 +611,8 @@ async fn reader_lists_skip_untranslated_posts_before_limit() {
     ensure_blog_schema(&db).await;
     let transport = OutboxTransport::new(db.clone());
     let event_bus = TransactionalEventBus::new(Arc::new(transport));
-    let post_service = PostService::new(db.clone(), event_bus);
+    let post_service =
+        PostService::new(db.clone(), event_bus).with_channel_runtime(native_channel_runtime(&db));
     let tenant_id = Uuid::new_v4();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
@@ -706,7 +711,8 @@ async fn customer_channel_scope_applies_before_post_list_keyset() {
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PostService::new(db.clone(), event_bus);
+    let service =
+        PostService::new(db.clone(), event_bus).with_channel_runtime(native_channel_runtime(&db));
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
     seed_channel(&db, tenant_id, "web").await;
@@ -824,7 +830,8 @@ async fn public_comment_target_uses_same_normalized_channel_as_post_listing() {
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
     let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let posts = PostService::new(db.clone(), events);
+    let posts =
+        PostService::new(db.clone(), events).with_channel_runtime(native_channel_runtime(&db));
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
     seed_channel(&db, tenant_id, "web").await;
@@ -874,7 +881,8 @@ async fn public_revision_recheck_rejects_unpublished_and_republished_snapshots()
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PostService::new(db.clone(), event_bus);
+    let service =
+        PostService::new(db.clone(), event_bus).with_channel_runtime(native_channel_runtime(&db));
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));

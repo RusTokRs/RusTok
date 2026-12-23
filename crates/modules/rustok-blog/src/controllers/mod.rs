@@ -52,7 +52,7 @@ pub struct BlogHttpRuntime {
     settings_reader: Option<SharedStaticModuleSettingsReader>,
     category_delete_cleanup: Arc<dyn BlogCategoryDeleteCleanupPort>,
     taxonomy_port: Arc<dyn BlogTaxonomyPort>,
-    channel_availability: crate::BlogChannelAvailability,
+    channel_runtime: crate::BlogChannelRuntime,
 }
 
 impl BlogHttpRuntime {
@@ -81,7 +81,7 @@ impl BlogHttpRuntime {
             self.comments_thread_port.clone(),
             self.settings_reader.clone(),
         )
-        .with_channel_availability(self.channel_availability.clone())
+        .with_channel_availability(self.channel_runtime.availability())
     }
 
     pub(crate) fn tag_service(&self) -> TagService {
@@ -92,12 +92,13 @@ impl BlogHttpRuntime {
     pub(crate) fn post_service(&self) -> PostService {
         PostService::new(self.db_clone(), self.event_bus())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .with_channel_availability(self.channel_availability.clone())
+            .with_channel_runtime(self.channel_runtime.clone())
     }
 
     fn widget_service(&self) -> BlogWidgetService {
         BlogWidgetService::new(self.db_clone(), self.event_bus())
             .with_taxonomy_port(self.taxonomy_port.clone())
+            .with_channel_availability(self.channel_runtime.availability())
     }
 
     fn preview_token_service(&self) -> PreviewTokenService {
@@ -129,7 +130,7 @@ impl BlogHttpRuntime {
             settings_reader: runtime.shared_get::<SharedStaticModuleSettingsReader>(),
             category_delete_cleanup,
             taxonomy_port,
-            channel_availability: crate::BlogChannelAvailability::from_runtime(runtime),
+            channel_runtime: crate::BlogChannelRuntime::from_runtime(runtime),
         })
     }
 }
