@@ -27,7 +27,14 @@
 //! }
 //! ```
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 #[cfg(all(feature = "iggy", not(target_os = "windows")))]
 use std::path::Path;
@@ -2350,6 +2357,11 @@ impl MessageSubscriber for ExternalMessageSubscriber {
 // BundledConnector - manages a native Iggy server process
 // ============================================================================
 
+// Serialize native startup across this process, including the interval between
+// port preflight and the child binding its listener.
+#[cfg(all(feature = "iggy", not(target_os = "windows")))]
+static BUNDLED_STARTUP: Mutex<()> = Mutex::const_new(());
+
 /// A durable single-node Iggy deployment managed by the host application.
 ///
 /// The server itself remains a separate native process. This connector owns
@@ -2357,6 +2369,8 @@ impl MessageSubscriber for ExternalMessageSubscriber {
 /// bundled and external deployments share the same real SDK behaviour.
 #[derive(Debug)]
 pub struct BundledConnector {
+    lifecycle: Mutex<()>,
+    admitted: AtomicBool,
     external: ExternalConnector,
     child: Arc<Mutex<Option<Child>>>,
     config: Arc<RwLock<Option<BundledConnectorConfig>>>,
@@ -2372,9 +2386,19 @@ impl BundledConnector {
     /// Creates a connector that starts one configured native Iggy server.
     pub fn new() -> Self {
         Self {
+            lifecycle: Mutex::new(()),
+            admitted: AtomicBool::new(false),
             external: ExternalConnector::new(),
             child: Arc::new(Mutex::new(None)),
             config: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    fn require_admitted(&self) -> Result<(), ConnectorError> {
+        if self.admitted.load(Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err(ConnectorError::NotConnected)
         }
     }
 
@@ -2413,7 +2437,46 @@ impl BundledConnector {
             )));
         }
 
-        Ok(address.clone())
+        if port == 0 {
+            return Err(ConnectorError::Config(
+                "bundled Iggy requires a nonzero TCP port".into(),
+            ));
+        }
+
+        // The native child binds IPv4 only. Never let localhost resolution or
+        // an IPv6 loopback service select a different process.
+        Ok(format!("127.0.0.1:{port}"))
+    }
+
+    #[cfg(all(feature = "iggy", not(target_os = "windows")))]
+    fn require_free_native_ports(config: &ConnectorConfig) -> Result<(), ConnectorError> {
+        let tcp = config.bundled.tcp_port;
+        let http = config.bundled.http_port;
+        if tcp == 0 || (http != 0 && tcp == http) {
+            return Err(ConnectorError::Config(
+                "bundled Iggy ports must be nonzero and distinct when enabled".into(),
+            ));
+        }
+        // Binding instead of probing a connection also rejects listeners that
+        // accept no connections, and avoids sending credentials to an unrelated
+        // server. Hold both reservations until the preflight completes.
+        let _tcp = std::net::TcpListener::bind(("127.0.0.1", tcp)).map_err(|error| {
+            ConnectorError::Config(format!(
+                "bundled Iggy TCP port {tcp} is unavailable: {error}"
+            ))
+        })?;
+        let _http = if http != 0 {
+            Some(
+                std::net::TcpListener::bind(("127.0.0.1", http)).map_err(|error| {
+                    ConnectorError::Config(format!(
+                        "bundled Iggy HTTP port {http} is unavailable: {error}"
+                    ))
+                })?,
+            )
+        } else {
+            None
+        };
+        Ok(())
     }
 
     #[cfg(all(feature = "iggy", not(target_os = "windows")))]
@@ -2520,6 +2583,126 @@ impl BundledConnector {
     }
 
     #[cfg(all(feature = "iggy", not(target_os = "windows")))]
+    async fn running_child_pid(&self) -> Result<u32, ConnectorError> {
+        let mut child = self.child.lock().await;
+        let child = child.as_mut().ok_or(ConnectorError::NotConnected)?;
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| ConnectorError::Connection(error.to_string()))?
+        {
+            return Err(ConnectorError::Connection(format!(
+                "bundled Iggy process exited before readiness with status {status}"
+            )));
+        }
+        child.id().ok_or(ConnectorError::NotConnected)
+    }
+
+    // On Linux a positive TCP probe is insufficient: the native child must
+    // actually own the listening socket. Inspect only its own descriptor
+    // table and namespace's IPv4 listener table; never signal another process.
+    #[cfg(all(feature = "iggy", target_os = "linux"))]
+    fn owns_native_listener(pid: u32, port: u16) -> Result<bool, ConnectorError> {
+        let table = std::fs::read_to_string(format!("/proc/{pid}/net/tcp")).map_err(|_| {
+            ConnectorError::Connection(
+                "bundled Iggy listener identity could not be inspected".into(),
+            )
+        })?;
+        let loopback = format!("{:08X}", u32::from_ne_bytes([127, 0, 0, 1]));
+        let mut listener_inodes = Vec::new();
+        for line in table.lines().skip(1) {
+            let fields: Vec<_> = line.split_ascii_whitespace().collect();
+            if fields.len() < 10 || fields[3] != "0A" {
+                continue;
+            }
+            let Some((address, encoded_port)) = fields[1].rsplit_once(':') else {
+                continue;
+            };
+            if (address == loopback || address == "00000000")
+                && u16::from_str_radix(encoded_port, 16).ok() == Some(port)
+            {
+                listener_inodes.push((address, fields[9]));
+            }
+        }
+        if listener_inodes.is_empty() {
+            return Ok(false);
+        }
+        // Every matching listener must bind the exact IPv4 loopback endpoint
+        // and belong to the managed child. Multiple sockets owned by the
+        // same server are fine; mixed ownership and wildcard binds are not.
+        if listener_inodes
+            .iter()
+            .any(|(address, _)| *address != loopback)
+        {
+            return Err(ConnectorError::Connection(
+                "bundled Iggy listener identity is ambiguous".into(),
+            ));
+        }
+        let mut expected: std::collections::BTreeSet<_> = listener_inodes
+            .into_iter()
+            .map(|(_, inode)| std::path::PathBuf::from(format!("socket:[{inode}]")))
+            .collect();
+        let entries = std::fs::read_dir(format!("/proc/{pid}/fd")).map_err(|_| {
+            ConnectorError::Connection(
+                "bundled Iggy process descriptors could not be inspected".into(),
+            )
+        })?;
+        for entry in entries {
+            let entry = entry.map_err(|_| {
+                ConnectorError::Connection(
+                    "bundled Iggy process descriptors could not be inspected".into(),
+                )
+            })?;
+            match std::fs::read_link(entry.path()) {
+                Ok(target) => {
+                    expected.remove(&target);
+                    if expected.is_empty() {
+                        return Ok(true);
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => {
+                    return Err(ConnectorError::Connection(
+                        "bundled Iggy process descriptor identity could not be inspected".into(),
+                    ));
+                }
+            }
+        }
+        Err(ConnectorError::Connection(
+            "bundled Iggy TCP listener belongs to a different process".into(),
+        ))
+    }
+
+    #[cfg(all(feature = "iggy", not(target_os = "windows")))]
+    async fn native_listener_ready(&self, port: u16) -> Result<bool, ConnectorError> {
+        let pid = self.running_child_pid().await?;
+        #[cfg(target_os = "linux")]
+        {
+            Self::owns_native_listener(pid, port)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            // Other platforms retain the port preflight and child-liveness
+            // fences. No portable socket-to-process identity proof is available.
+            let _ = (pid, port);
+            Ok(true)
+        }
+    }
+
+    async fn shutdown_locked(&self) -> Result<(), ConnectorError> {
+        self.admitted.store(false, Ordering::Release);
+        let remote_result = self.external.shutdown().await;
+        let shutdown_timeout_ms = self
+            .config
+            .write()
+            .await
+            .take()
+            .map(|config| config.shutdown_timeout_ms)
+            .unwrap_or_else(default_shutdown_timeout_ms);
+        let process_result = self.stop_child(shutdown_timeout_ms).await;
+        remote_result.and(process_result)
+    }
+
+    #[cfg(all(feature = "iggy", not(target_os = "windows")))]
     async fn wait_until_ready(
         &self,
         config: &ConnectorConfig,
@@ -2530,23 +2713,18 @@ impl BundledConnector {
         let mut last_error = None;
 
         loop {
-            if let Some(status) = self
-                .child
-                .lock()
-                .await
-                .as_mut()
-                .ok_or_else(|| ConnectorError::NotConnected)?
-                .try_wait()
-                .map_err(|error| ConnectorError::Connection(error.to_string()))?
+            if self.native_listener_ready(config.bundled.tcp_port).await?
+                && TcpStream::connect(address).await.is_ok()
             {
-                return Err(ConnectorError::Connection(format!(
-                    "bundled Iggy process exited before readiness with status {status}"
-                )));
-            }
-
-            if TcpStream::connect(address).await.is_ok() {
                 match self.external.connect(config).await {
-                    Ok(()) => return Ok(()),
+                    Ok(()) => {
+                        if !self.native_listener_ready(config.bundled.tcp_port).await? {
+                            return Err(ConnectorError::Connection(
+                                "bundled Iggy listener disappeared during connection".into(),
+                            ));
+                        }
+                        return Ok(());
+                    }
                     Err(error) => last_error = Some(error),
                 }
             }
@@ -2590,20 +2768,25 @@ impl IggyConnector for BundledConnector {
         #[cfg(all(not(target_os = "windows"), feature = "iggy"))]
         {
             let address = Self::bundled_address(config)?;
+            let _lifecycle = self.lifecycle.lock().await;
+            let _startup = BUNDLED_STARTUP.lock().await;
             if self.child.lock().await.is_some() {
                 return Err(ConnectorError::Config(
                     "bundled Iggy connector is already managing a process".to_string(),
                 ));
             }
 
-            let child = Self::start_process(config)?;
+            Self::require_free_native_ports(config)?;
+            let mut effective_config = config.clone();
+            effective_config.external.addresses = vec![address.clone()];
+            let child = Self::start_process(&effective_config)?;
             let pid = child.id();
             *self.child.lock().await = Some(child);
             *self.config.write().await = Some(config.bundled.clone());
 
             let readiness = timeout(
                 Duration::from_millis(config.bundled.startup_timeout_ms),
-                self.wait_until_ready(config, &address),
+                self.wait_until_ready(&effective_config, &address),
             )
             .await
             .unwrap_or_else(|_| {
@@ -2615,9 +2798,10 @@ impl IggyConnector for BundledConnector {
             if let Err(error) = readiness {
                 // Shutdown both the SDK client and tracked child. Return
                 // incomplete cleanup as typed evidence, not a log only.
-                return Err(compensate_failed_connect(error, self.shutdown()).await);
+                return Err(compensate_failed_connect(error, self.shutdown_locked()).await);
             }
 
+            self.admitted.store(true, Ordering::Release);
             tracing::info!(
                 ?pid,
                 mode = "bundled",
@@ -2630,10 +2814,11 @@ impl IggyConnector for BundledConnector {
     }
 
     fn is_connected(&self) -> bool {
-        self.external.is_connected()
+        self.admitted.load(Ordering::Acquire) && self.external.is_connected()
     }
 
     async fn publish(&self, request: PublishRequest) -> Result<(), ConnectorError> {
+        self.require_admitted()?;
         self.external.publish(request).await
     }
 
@@ -2643,6 +2828,7 @@ impl IggyConnector for BundledConnector {
         topic: &str,
         partition: u32,
     ) -> Result<Box<dyn MessageSubscriber>, ConnectorError> {
+        self.require_admitted()?;
         self.external.subscribe(stream, topic, partition).await
     }
 
@@ -2652,6 +2838,7 @@ impl IggyConnector for BundledConnector {
         topic: &str,
         group_name: &str,
     ) -> Result<Box<dyn ConsumerCursor>, ConnectorError> {
+        self.require_admitted()?;
         self.external
             .open_consumer_group(stream, topic, group_name)
             .await
@@ -2664,12 +2851,14 @@ impl IggyConnector for BundledConnector {
         partitions: u32,
         replication_factor: u8,
     ) -> Result<(), ConnectorError> {
+        self.require_admitted()?;
         self.external
             .ensure_topology(stream, topics, partitions, replication_factor)
             .await
     }
 
     async fn verify_topology_identity(&self) -> Result<String, ConnectorError> {
+        self.require_admitted()?;
         self.external.verify_topology_identity().await
     }
 
@@ -2679,6 +2868,7 @@ impl IggyConnector for BundledConnector {
         topic: &str,
         group: &str,
     ) -> Result<BTreeMap<u32, u64>, ConnectorError> {
+        self.require_admitted()?;
         self.external
             .committed_group_offsets(stream, topic, group)
             .await
@@ -2690,6 +2880,7 @@ impl IggyConnector for BundledConnector {
         topic: &str,
         group: &str,
     ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        self.require_admitted()?;
         self.external
             .capture_group_boundary(stream, topic, group)
             .await
@@ -2701,6 +2892,7 @@ impl IggyConnector for BundledConnector {
         topic: &str,
         group: &str,
     ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        self.require_admitted()?;
         self.external
             .observe_drain_group(stream, topic, group)
             .await
@@ -2712,6 +2904,7 @@ impl IggyConnector for BundledConnector {
         topic: &str,
         group: &str,
     ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        self.require_admitted()?;
         self.external
             .verify_paused_group_drain(stream, topic, group)
             .await
@@ -2722,6 +2915,7 @@ impl IggyConnector for BundledConnector {
         stream: &str,
         topic: &str,
     ) -> Result<BTreeMap<String, u32>, ConnectorError> {
+        self.require_admitted()?;
         self.external.list_groups(stream, topic).await
     }
 
@@ -2729,6 +2923,7 @@ impl IggyConnector for BundledConnector {
         &self,
         boundary: &ConsumerGroupBoundary,
     ) -> Result<(), ConnectorError> {
+        self.require_admitted()?;
         self.external.initialize_group_boundary(boundary).await
     }
 
@@ -2736,22 +2931,15 @@ impl IggyConnector for BundledConnector {
         &self,
         boundary: &ConsumerGroupBoundary,
     ) -> Result<(), ConnectorError> {
+        self.require_admitted()?;
         self.external
             .verify_initialized_group_boundary(boundary)
             .await
     }
 
     async fn shutdown(&self) -> Result<(), ConnectorError> {
-        let remote_result = self.external.shutdown().await;
-        let shutdown_timeout_ms = self
-            .config
-            .write()
-            .await
-            .take()
-            .map(|config| config.shutdown_timeout_ms)
-            .unwrap_or_else(default_shutdown_timeout_ms);
-        let process_result = self.stop_child(shutdown_timeout_ms).await;
-        remote_result.and(process_result)
+        let _lifecycle = self.lifecycle.lock().await;
+        self.shutdown_locked().await
     }
 }
 
@@ -2846,6 +3034,86 @@ mod tests {
 
     #[cfg(all(feature = "iggy", unix))]
     #[tokio::test]
+    async fn bundled_startup_refuses_existing_tcp_or_http_listener_before_spawn() {
+        let tcp_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let tcp_port = tcp_listener.local_addr().unwrap().port();
+        let http_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let http_port = http_listener.local_addr().unwrap().port();
+        let connector = BundledConnector::new();
+        let mut config = ConnectorConfig {
+            mode: ConnectorMode::Bundled,
+            bundled: BundledConnectorConfig {
+                executable: "/nonexistent-rustok-bundled-test".into(),
+                tcp_port,
+                http_port: 0,
+                ..Default::default()
+            },
+            external: ExternalConnectorConfig {
+                addresses: vec![format!("localhost:{tcp_port}")],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let err = connector.connect(&config).await.unwrap_err();
+        assert!(
+            matches!(err, ConnectorError::Config(message) if message.contains("TCP port") && message.contains("unavailable"))
+        );
+        assert!(connector.child.lock().await.is_none());
+        assert!(connector.config.read().await.is_none());
+        assert!(!connector.is_connected());
+        drop(tcp_listener);
+        config.bundled.http_port = http_port;
+        let err = connector.connect(&config).await.unwrap_err();
+        assert!(
+            matches!(err, ConnectorError::Config(message) if message.contains("HTTP port") && message.contains("unavailable"))
+        );
+        assert!(connector.child.lock().await.is_none());
+        assert!(connector.config.read().await.is_none());
+        assert!(!connector.is_connected());
+        drop(http_listener);
+    }
+
+    #[cfg(all(feature = "iggy", target_os = "linux"))]
+    #[tokio::test]
+    async fn bundled_listener_identity_distinguishes_own_socket_from_unrelated_process() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(BundledConnector::owns_native_listener(std::process::id(), port).unwrap());
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exec sleep 10"])
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let child_pid = child.id().unwrap();
+        let observed = BundledConnector::owns_native_listener(child_pid, port);
+        child.kill().await.unwrap();
+        assert!(
+            matches!(observed, Err(ConnectorError::Connection(message)) if message.contains("different process"))
+        );
+        drop(listener);
+    }
+
+    #[cfg(all(feature = "iggy", unix))]
+    #[tokio::test]
+    async fn bundled_connector_does_not_publish_unadmitted_sdk_connection() {
+        let connector = BundledConnector::new();
+        *connector.external.connected.write().await = true;
+        assert!(!connector.is_connected());
+        assert!(matches!(
+            connector
+                .publish(PublishRequest::simple("key", vec![1], "id"))
+                .await,
+            Err(ConnectorError::NotConnected)
+        ));
+        assert!(matches!(
+            connector.list_groups("stream", "topic").await,
+            Err(ConnectorError::NotConnected)
+        ));
+        connector.shutdown().await.unwrap();
+    }
+
+    #[cfg(all(feature = "iggy", unix))]
+    #[tokio::test]
     async fn bundled_readiness_failure_reaps_the_managed_child() {
         // A deterministic native executable that exits immediately, without
         // requiring a broker or credentials on the CI host.
@@ -2853,7 +3121,9 @@ mod tests {
             std::env::temp_dir().join(format!("rustok-iggy-startup-{}", uuid::Uuid::new_v4()));
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        // Keep the port reserved so the probe cannot reach another process.
+        // Release the unused port before startup; the child exits without
+        // binding it, exercising the post-spawn compensation path.
+        drop(listener);
         let mut config = ConnectorConfig::default();
         config.mode = ConnectorMode::Bundled;
         config.bundled.executable = "/bin/sh".into();
@@ -2863,6 +3133,7 @@ mod tests {
         ];
         config.bundled.data_dir = dir.to_string_lossy().into_owned();
         config.bundled.tcp_port = port;
+        config.bundled.http_port = 0;
         config.bundled.startup_timeout_ms = 1000;
         config.bundled.shutdown_timeout_ms = 1000;
         config.external.addresses = vec![format!("127.0.0.1:{port}")];
@@ -2881,7 +3152,6 @@ mod tests {
         assert!(connector.config.read().await.is_none());
         assert!(!connector.is_connected());
         connector.shutdown().await.unwrap();
-        drop(listener);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3241,6 +3511,13 @@ mod tests {
             BundledConnector::bundled_address(&config).unwrap(),
             "127.0.0.1:18090"
         );
+        for alias in ["localhost:18090", "[::1]:18090"] {
+            config.external.addresses = vec![alias.into()];
+            assert_eq!(
+                BundledConnector::bundled_address(&config).unwrap(),
+                "127.0.0.1:18090"
+            );
+        }
         for invalid in ["192.0.2.1:18090", "127.0.0.1:18091", "[::1]:18091"] {
             config.external.addresses = vec![invalid.into()];
             assert!(matches!(

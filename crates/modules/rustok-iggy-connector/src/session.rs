@@ -17,10 +17,11 @@ pub struct BrokerSession {
 
 impl BrokerSession {
     pub async fn connect(config: &ConnectorConfig) -> Result<Self, ConnectorError> {
+        let mut external = config.external.clone();
         if config.mode == ConnectorMode::Bundled {
-            BundledConnector::bundled_address(config)?;
+            external.addresses = vec![BundledConnector::bundled_address(config)?];
         }
-        let client = ExternalConnector::create_and_connect(&config.external).await?;
+        let client = ExternalConnector::create_and_connect(&external).await?;
         Ok(Self { client })
     }
 

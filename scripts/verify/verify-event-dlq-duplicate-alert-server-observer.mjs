@@ -327,8 +327,8 @@ for (const marker of [
 
 const sessionConnect = connectorSession.split("pub async fn connect(config: &ConnectorConfig)")[1]?.split("pub fn topic_reader(")[0] ?? "";
 const validateBundled = sessionConnect.indexOf("BundledConnector::bundled_address(config)?");
-const connectExternal = sessionConnect.indexOf("ExternalConnector::create_and_connect(&config.external).await?");
-if (!sessionConnect.includes("config.mode == ConnectorMode::Bundled") || validateBundled < 0 || connectExternal <= validateBundled) {
+const connectExternal = sessionConnect.indexOf("ExternalConnector::create_and_connect(&external).await?");
+if (!sessionConnect.includes("config.mode == ConnectorMode::Bundled") || !sessionConnect.includes("external.addresses = vec![BundledConnector::bundled_address(config)?]") || validateBundled < 0 || connectExternal <= validateBundled) {
   fail("read-only session must validate bundled loopback/port before connecting");
 }
 const bundledAddress = connectorSource.split("fn bundled_address(config: &ConnectorConfig)")[1]?.split("fn start_process(")[0] ?? "";
@@ -338,6 +338,7 @@ for (const marker of [
   "config.external.addresses.len() != 1",
   'matches!(host, "127.0.0.1" | "localhost" | "::1")',
   "port != config.bundled.tcp_port",
+  'Ok(format!("127.0.0.1:{port}"))',
 ]) {
   requireText("connector owns bundled address validation", bundledAddress, marker);
 }
