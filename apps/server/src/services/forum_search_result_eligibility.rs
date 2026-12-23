@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use rustok_api::{
-    PortError, PortErrorKind, SharedStaticModuleSettingsReader, is_tenant_module_enabled,
+    PortError, PortErrorKind, SharedStaticModuleSettingsReader,
+    module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_core::SecurityContext;
 use rustok_forum::FORUM_MODULE_SLUG;
@@ -15,6 +16,7 @@ use sea_orm::DatabaseConnection;
 #[derive(Clone)]
 pub(crate) struct ServerForumSearchResultEligibilityPort {
     db: DatabaseConnection,
+    module_policy: SharedModuleEffectivePolicyReader,
     audience_facts: Option<SharedForumAudienceFactsPort>,
     settings_reader: Option<SharedStaticModuleSettingsReader>,
     taxonomy_port: Option<std::sync::Arc<dyn rustok_forum::ForumTaxonomyPort>>,
@@ -23,12 +25,14 @@ pub(crate) struct ServerForumSearchResultEligibilityPort {
 impl ServerForumSearchResultEligibilityPort {
     pub(crate) fn new(
         db: DatabaseConnection,
+        module_policy: SharedModuleEffectivePolicyReader,
         audience_facts: Option<SharedForumAudienceFactsPort>,
         settings_reader: Option<SharedStaticModuleSettingsReader>,
         taxonomy_port: Option<std::sync::Arc<dyn rustok_forum::ForumTaxonomyPort>>,
     ) -> Self {
         Self {
             db,
+            module_policy,
             audience_facts,
             settings_reader,
             taxonomy_port,
@@ -58,7 +62,7 @@ impl ServerForumSearchResultEligibilityPort {
         &self,
         tenant_id: uuid::Uuid,
     ) -> Result<bool, PortError> {
-        ensure_forum_enabled(&self.db, tenant_id).await?;
+        ensure_forum_enabled(&self.module_policy, tenant_id).await?;
         self.service()
             .public_discovery_allowed(tenant_id)
             .await
@@ -72,7 +76,7 @@ impl ServerForumSearchResultEligibilityPort {
         if request.candidates.is_empty() {
             return Ok(Vec::new());
         }
-        ensure_forum_enabled(&self.db, request.tenant_id).await?;
+        ensure_forum_enabled(&self.module_policy, request.tenant_id).await?;
         let locale = request.locale.trim();
         if locale.is_empty() {
             return Err(PortError::validation(
@@ -179,22 +183,26 @@ impl SearchAudiencePolicyPort for ServerForumSearchResultEligibilityPort {
 }
 
 async fn ensure_forum_enabled(
-    db: &DatabaseConnection,
+    module_policy: &SharedModuleEffectivePolicyReader,
     tenant_id: uuid::Uuid,
 ) -> Result<(), PortError> {
-    let enabled = is_tenant_module_enabled(db, tenant_id, FORUM_MODULE_SLUG)
-        .await
-        .map_err(|error| {
-            tracing::error!(
-                tenant_id = %tenant_id,
-                error = ?error,
-                "Failed to resolve tenant Forum module state for Search result eligibility"
-            );
-            PortError::unavailable(
-                "forum.search_result_eligibility.module_state_unavailable",
-                "Forum Search result eligibility is temporarily unavailable",
-            )
-        })?;
+    let enabled = super::effective_module_policy::search_module_is_enabled(
+        module_policy,
+        tenant_id,
+        FORUM_MODULE_SLUG,
+    )
+    .await
+    .map_err(|error| {
+        tracing::error!(
+            tenant_id = %tenant_id,
+            error = ?error,
+            "Failed to resolve tenant Forum module state for Search result eligibility"
+        );
+        PortError::unavailable(
+            "forum.search_result_eligibility.module_state_unavailable",
+            "Forum Search result eligibility is temporarily unavailable",
+        )
+    })?;
     if enabled {
         Ok(())
     } else {
@@ -208,6 +216,9 @@ async fn ensure_forum_enabled(
 fn to_forum_candidate(
     candidate: &rustok_search::SearchCandidateDescriptor,
 ) -> Option<ForumSearchResultCandidate> {
+    if candidate.source_module != FORUM_MODULE_SLUG {
+        return None;
+    }
     let kind = match candidate.entity_type.as_str() {
         "forum_category" => ForumSearchResultCandidateKind::Category,
         "forum_topic" => ForumSearchResultCandidateKind::Topic,
@@ -225,7 +236,6 @@ fn to_forum_candidate(
 fn map_forum_error(error: ForumError) -> PortError {
     let stable_code = error.stable_code().to_ascii_lowercase();
     let retryable = error.is_retryable();
-    let public_message = error.to_string();
 
     match error {
         ForumError::Validation(message) => PortError::validation(stable_code, message),
@@ -243,12 +253,27 @@ fn map_forum_error(error: ForumError) -> PortError {
         | ForumError::Internal(_) => PortError::new(
             PortErrorKind::Unavailable,
             stable_code,
-            public_message,
+            "Forum Search result eligibility is temporarily unavailable",
             retryable,
         ),
         _ => PortError::invariant_violation(
             stable_code,
             "Forum Search result eligibility could not be resolved safely",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forum_search_storage_errors_are_redacted() {
+        let error = map_forum_error(ForumError::Database(sea_orm::DbErr::Custom(
+            "database password=fixture-secret".into(),
+        )));
+        assert_eq!(error.kind, PortErrorKind::Unavailable);
+        assert!(error.retryable);
+        assert!(!error.message.contains("fixture-secret"));
     }
 }

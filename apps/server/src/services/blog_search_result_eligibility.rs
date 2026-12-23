@@ -4,7 +4,7 @@
 //! reads Blog tables and Search never depends on the Blog implementation.
 
 use async_trait::async_trait;
-use rustok_api::{PortError, is_tenant_module_enabled};
+use rustok_api::{PortError, module_policy::SharedModuleEffectivePolicyReader};
 use rustok_search::{SearchAudiencePolicyPort, SearchAudienceRequest};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -13,26 +13,36 @@ use uuid::Uuid;
 pub(crate) struct ServerBlogSearchResultEligibilityPort {
     db: DatabaseConnection,
     channels: rustok_blog::BlogChannelAvailability,
+    module_policy: SharedModuleEffectivePolicyReader,
 }
 
 impl ServerBlogSearchResultEligibilityPort {
     pub(crate) fn new(
         db: DatabaseConnection,
         channels: rustok_blog::BlogChannelAvailability,
+        module_policy: SharedModuleEffectivePolicyReader,
     ) -> Self {
-        Self { db, channels }
+        Self {
+            db,
+            channels,
+            module_policy,
+        }
     }
 
     async fn enabled(&self, tenant_id: Uuid) -> Result<bool, PortError> {
-        is_tenant_module_enabled(&self.db, tenant_id, "blog")
-            .await
-            .map_err(|error| {
-                tracing::error!(%tenant_id, %error, "Blog Search module state unavailable");
-                PortError::unavailable(
-                    "blog.search.module_state_unavailable",
-                    "Blog Search visibility is temporarily unavailable",
-                )
-            })
+        super::effective_module_policy::search_module_is_enabled(
+            &self.module_policy,
+            tenant_id,
+            "blog",
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(%tenant_id, %error, "Blog Search module state unavailable");
+            PortError::unavailable(
+                "blog.search.module_state_unavailable",
+                "Blog Search visibility is temporarily unavailable",
+            )
+        })
     }
 }
 
@@ -109,5 +119,52 @@ impl SearchAudiencePolicyPort for ServerBlogSearchResultEligibilityPort {
                 "Blog Search visibility is temporarily unavailable",
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustok_api::module_policy::{
+        ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+        ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
+        ModuleEffectivePolicyView,
+    };
+
+    struct PolicyReader(bool);
+    #[async_trait]
+    impl ModuleEffectivePolicyReader for PolicyReader {
+        async fn resolve(
+            &self,
+            _tenant_id: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "fixture".into(),
+                decisions: vec![ModuleEffectivePolicyDecisionView {
+                    module_slug: "blog".into(),
+                    enabled: self.0,
+                    selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
+                    policy_revision: "fixture".into(),
+                    denial_reasons: vec![],
+                }],
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn blog_discovery_uses_serving_policy_without_raw_override() {
+        for enabled in [true, false] {
+            let policy =
+                SharedModuleEffectivePolicyReader(std::sync::Arc::new(PolicyReader(enabled)));
+            let port = ServerBlogSearchResultEligibilityPort::new(
+                DatabaseConnection::default(),
+                rustok_blog::BlogChannelAvailability::default(),
+                policy,
+            );
+            assert_eq!(
+                port.public_discovery_allowed(Uuid::new_v4()).await.unwrap(),
+                enabled
+            );
+        }
     }
 }

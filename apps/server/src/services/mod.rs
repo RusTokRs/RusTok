@@ -319,12 +319,21 @@ pub mod module_event_dispatcher {
                 ))
             })?;
 
+        #[cfg(any(feature = "mod-blog", feature = "mod-forum"))]
+        let search_policy = extensions
+            .get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
+            .cloned()
+            .ok_or_else(|| {
+                Error::Message("Search effective module policy reader is unavailable".into())
+            })?;
+
         #[cfg(feature = "mod-blog")]
         audience_registry
             .register(
                 super::blog_search_result_eligibility::ServerBlogSearchResultEligibilityPort::new(
                     db.clone(),
                     blog_channels,
+                    search_policy.clone(),
                 ),
             )
             .map_err(|error| {
@@ -341,6 +350,7 @@ pub mod module_event_dispatcher {
             let category_scope =
                 forum_search_category_scope::ServerForumSearchCategoryScopePort::shared(
                     db.clone(),
+                    search_policy.clone(),
                     audience_facts.clone(),
                     extensions
                         .get::<rustok_api::SharedStaticModuleSettingsReader>()
@@ -356,6 +366,7 @@ pub mod module_event_dispatcher {
             let forum_eligibility =
                 forum_search_result_eligibility::ServerForumSearchResultEligibilityPort::new(
                     db.clone(),
+                    search_policy,
                     audience_facts,
                     extensions
                         .get::<rustok_api::SharedStaticModuleSettingsReader>()

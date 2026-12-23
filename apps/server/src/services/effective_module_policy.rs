@@ -33,6 +33,25 @@ pub(super) struct ModulePolicyAuthorityRevision {
     pub static_intent_generation: u64,
 }
 
+/// The Search adapters must use the same serving decision as GraphQL/native
+/// module admission, not the tenant's stored override (which omits defaults,
+/// dependencies and maintenance). The composed reader is uncached.
+#[cfg(any(test, feature = "mod-blog", feature = "mod-forum"))]
+pub(super) async fn search_module_is_enabled(
+    reader: &SharedModuleEffectivePolicyReader,
+    tenant_id: uuid::Uuid,
+    module_slug: &str,
+) -> Result<bool, ModuleEffectivePolicyReaderError> {
+    if tenant_id.is_nil() {
+        return Err(ModuleEffectivePolicyReaderError::Unavailable);
+    }
+    let view = reader.0.resolve(tenant_id).await?;
+    Ok(view
+        .decisions
+        .iter()
+        .any(|decision| decision.module_slug == module_slug && decision.enabled))
+}
+
 pub struct EffectiveModulePolicyService;
 
 /// Server host adapter for the owner-issued effective-policy view.
@@ -1091,6 +1110,7 @@ mod tests {
             cache.clone(),
         );
         let owners = Arc::new(BTreeMap::new());
+        let search_reader = ServerEffectiveModulePolicyReader::shared(db.clone(), registry.clone());
         assert!(
             reader
                 .0
@@ -1113,6 +1133,18 @@ mod tests {
             )
             .await
             .unwrap();
+
+        // Search must accept the serving manifest default without an override.
+        assert!(
+            search_module_is_enabled(&search_reader, tenant.id, "content")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !search_module_is_enabled(&search_reader, tenant.id, "absent-module")
+                .await
+                .unwrap()
+        );
 
         let now = chrono::Utc::now();
         let mut row = tenant_modules::ActiveModel {
@@ -1196,6 +1228,11 @@ mod tests {
             &db, &registry, &owners, tenant.id
         ).await.unwrap();
         assert!(!live.is_module_enabled("content"));
+        assert!(
+            !search_module_is_enabled(&search_reader, tenant.id, "content")
+                .await
+                .unwrap()
+        );
         let mut change: tenant_modules::ActiveModel = row.into();
         change.enabled = Set(Some(true));
         change.update(&db).await.unwrap();
