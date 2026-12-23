@@ -3,6 +3,8 @@ mod attached_localized_storage;
 mod attached_values;
 pub use attached_values::ProductAttachedValuesWriteAdmission;
 mod attribute_filters;
+mod brand_lifecycle;
+pub(crate) use brand_lifecycle::ProductBrandLifecycleAuthority;
 mod commands;
 pub mod concurrency;
 mod facets;

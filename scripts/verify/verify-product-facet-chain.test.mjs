@@ -567,7 +567,7 @@ async fn product_admin_catalog_facets_native(
     let request_context = require_request_context("admin_catalog_facets").await?;
     let requested_locale = locale
         .map(|value| value.trim().to_string())
-        .unwrap_or(request_context.locale);
+        .unwrap_or_else(|| request_context.locale.clone());
     let list_query = AdminProductListQuery::try_from_transport_with_attribute_filters(
         search,
         status,
@@ -576,8 +576,9 @@ async fn product_admin_catalog_facets_native(
         sort_direction,
         attribute_filters,
     )?;
-    let facets = CatalogService::new(db, bus)
-        .admin_catalog_facets(tenant.id, locale, fallback, &list_query, facet_codes.as_slice())
+    let selected = host.shared_get::<Option<std::sync::Arc<dyn ProductCatalogReadPort>>>().flatten().ok_or_else(error)?;
+    let facets = selected
+        .load_admin_catalog_facets(context, request)
         .await?;
     Ok(map_admin_catalog_facets(facets))
 }

@@ -617,9 +617,21 @@ pub fn attach_commerce_provider_registries(
                         &runtime,
                     );
                 server.shared_insert(list.clone());
-                host.with_shared_value(runtime).with_shared_value(list)
+                // Publish a pure contract binding for consumers that must not
+                // depend on the Product owner runtime. A stale host binding is
+                // cleared when the deployment does not select Product.
+                let selected = host
+                    .shared_get::<rustok_core::ModuleRegistry>()
+                    .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+                    .is_none_or(|registry| registry.contains("product"));
+                let read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>> =
+                    selected.then(|| runtime.read_port());
+                host.with_shared_value(runtime)
+                    .with_shared_value(list)
+                    .with_shared_value(read_port)
             }
-            None => host,
+            None => host
+                .with_shared_value(None::<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>),
         }
     };
 
@@ -1279,6 +1291,20 @@ mod product_catalog_read_port_tests {
         assert_eq!(
             runtime.profile(),
             rustok_product::ProductCatalogReadProfile::External
+        );
+        type ReadPort = Arc<dyn rustok_product_ports::ProductCatalogReadPort>;
+        let selected = attached
+            .shared_get::<Option<ReadPort>>()
+            .flatten()
+            .expect("pure Product read binding must be present");
+        assert!(Arc::ptr_eq(&selected, &runtime.read_port()));
+        let without_product = attached.with_shared_value(rustok_core::ModuleRegistry::new());
+        let deselected = attach_commerce_provider_registries(without_product, &server).unwrap();
+        assert!(
+            deselected
+                .shared_get::<Option<ReadPort>>()
+                .flatten()
+                .is_none()
         );
     }
 }

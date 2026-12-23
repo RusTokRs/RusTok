@@ -114,7 +114,7 @@ before requesting this selector projection.
 
 ### Events / Outbox Side Effects
 
-- Brand mutations (creation, update, deletion) are atomically transacted in PostgreSQL/SQLite.
+- Brand mutations (creation, update, deletion) are atomically transacted in PostgreSQL/SQLite with sealed `BrandLifecycleEvent` facts. Tenant and actor belong to the envelope. The host must supply the selected transactional writer; unavailable publication rolls back. `brand.deleted` requires acknowledged module delivery before the relay settles it.
 
 ---
 

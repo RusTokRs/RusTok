@@ -216,9 +216,14 @@ async fn brand_command_native(
                 ));
             }
         }
-        let service = BrandService::new(runtime.db_clone()).with_logo_provider(
-            runtime.shared_get::<rustok_media_ports::MediaPublicImageProvider>(),
-        );
+        let event_bus = runtime
+            .shared_get::<rustok_core::events::TransactionalEventBus>()
+            .ok_or_else(|| ServerFnError::new("Brand lifecycle publisher is unavailable"))?;
+        let service = BrandService::new(runtime.db_clone())
+            .with_logo_provider(
+                runtime.shared_get::<rustok_media_ports::MediaPublicImageProvider>(),
+            )
+            .with_event_bus(event_bus, Some(auth.user_id));
 
         match command {
             BrandAdminCommand::Create { draft } => {

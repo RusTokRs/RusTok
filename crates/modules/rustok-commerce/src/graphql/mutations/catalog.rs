@@ -431,12 +431,16 @@ fn bundle_command_graphql_error(
 fn brand_logo_write_service(
     ctx: &Context<'_>,
     db: sea_orm::DatabaseConnection,
-) -> rustok_brand::BrandService {
+    actor_id: Uuid,
+) -> Result<rustok_brand::BrandService> {
     let provider = ctx
         .data_opt::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
         .and_then(|extensions| extensions.get::<rustok_media_ports::MediaPublicImageProvider>())
         .cloned();
-    rustok_brand::BrandService::new(db).with_logo_provider(provider)
+    let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
+    Ok(rustok_brand::BrandService::new(db)
+        .with_logo_provider(provider)
+        .with_event_bus(event_bus.clone(), Some(actor_id)))
 }
 
 fn brand_write_error(error: rustok_brand::BrandError) -> async_graphql::Error {
@@ -1071,9 +1075,9 @@ impl CommerceCatalogMutation {
             &[Permission::PRODUCTS_MANAGE],
             "Permission denied: products:manage required",
         )?;
-        let (tenant_id, _) = product_mutation_actor(ctx)?;
+        let (tenant_id, actor_id) = product_mutation_actor(ctx)?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = brand_logo_write_service(ctx, db.clone());
+        let service = brand_logo_write_service(ctx, db.clone(), actor_id)?;
         use rustok_brand::BrandPort;
         let created = service
             .create_brand(
@@ -1109,9 +1113,9 @@ impl CommerceCatalogMutation {
             &[Permission::PRODUCTS_MANAGE],
             "Permission denied: products:manage required",
         )?;
-        let (tenant_id, _) = product_mutation_actor(ctx)?;
+        let (tenant_id, actor_id) = product_mutation_actor(ctx)?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = brand_logo_write_service(ctx, db.clone());
+        let service = brand_logo_write_service(ctx, db.clone(), actor_id)?;
         use rustok_brand::BrandPort;
         let translations = input.name.map(|name| {
             vec![rustok_brand::dto::BrandTranslationInput {
@@ -1150,9 +1154,9 @@ impl CommerceCatalogMutation {
             &[Permission::PRODUCTS_MANAGE],
             "Permission denied: products:manage required",
         )?;
-        let (tenant_id, _) = product_mutation_actor(ctx)?;
+        let (tenant_id, actor_id) = product_mutation_actor(ctx)?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_brand::BrandService::new(db.clone());
+        let service = brand_logo_write_service(ctx, db.clone(), actor_id)?;
         use rustok_brand::BrandPort;
         service
             .delete_brand(tenant_id, id)

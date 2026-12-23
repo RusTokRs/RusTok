@@ -298,29 +298,61 @@ fn ensure_permission(
 }
 
 #[cfg(feature = "ssr")]
-fn product_catalog_service_from_context(
+async fn product_catalog_read_port_from_context(
     owner_operation: &'static str,
     correlation_id: &str,
-) -> Result<rustok_product::CatalogService, ServerFnError> {
-    let runtime_ctx = leptos::prelude::expect_context::<rustok_api::HostRuntimeContext>();
-    let event_bus = runtime_ctx
-        .shared_get::<rustok_core::events::TransactionalEventBus>()
+    tenant_id: uuid::Uuid,
+) -> Result<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>, ServerFnError> {
+    let runtime_ctx = leptos::prelude::use_context::<rustok_api::HostRuntimeContext>()
+        .ok_or_else(|| ServerFnError::new("Product catalog is temporarily unavailable"))?;
+    if !rustok_api::is_tenant_module_enabled(runtime_ctx.db(), tenant_id, "product")
+        .await
+        .map_err(|_| ServerFnError::new("Product catalog is temporarily unavailable"))?
+    {
+        return Err(ServerFnError::new("Product module is not enabled"));
+    }
+    runtime_ctx
+        .shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
+        .flatten()
         .ok_or_else(|| {
             tracing::error!(
                 owner = "rustok_product",
                 consumer = INVENTORY_ADMIN_OWNER,
                 owner_operation,
                 correlation_id,
-                code = "inventory.admin_product_event_bus_unavailable",
+                code = "inventory.admin_product_read_port_unavailable",
                 boundary = INVENTORY_ADMIN_BOUNDARY,
-                "inventory admin Product owner runtime is missing the transactional event bus"
+                "inventory admin selected Product read capability is missing"
             );
             ServerFnError::new("Product catalog is temporarily unavailable")
-        })?;
-    Ok(rustok_product::CatalogService::new(
-        runtime_ctx.db_clone(),
-        event_bus,
-    ))
+        })
+}
+
+#[cfg(feature = "ssr")]
+fn product_catalog_read_context(
+    tenant_id: uuid::Uuid,
+    actor_id: uuid::Uuid,
+    locale: &str,
+    request_context: &rustok_api::RequestContext,
+    permissions: &[rustok_api::Permission],
+) -> Result<rustok_api::PortContext, ServerFnError> {
+    if request_context.tenant_id != tenant_id {
+        return Err(ServerFnError::new(
+            "Inventory request context and current tenant must agree",
+        ));
+    }
+    let mut context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::user(actor_id.to_string()),
+        locale,
+        request_context.correlation_id.clone(),
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    context.channel = request_context.channel_slug.clone();
+    for permission in permissions {
+        context = context.with_claim(permission.to_string());
+    }
+    Ok(context)
 }
 
 #[cfg(feature = "ssr")]
@@ -371,15 +403,15 @@ fn parse_uuid(value: &str, field_name: &str) -> Result<uuid::Uuid, ServerFnError
 #[cfg(feature = "ssr")]
 fn parse_product_status(
     value: Option<String>,
-) -> Result<Option<rustok_product::ProductStatus>, ServerFnError> {
+) -> Result<Option<rustok_product_ports::ProductStatus>, ServerFnError> {
     let Some(value) = crate::core::normalize_status_filter(value) else {
         return Ok(None);
     };
 
     match value.as_str() {
-        "DRAFT" => Ok(Some(rustok_product::ProductStatus::Draft)),
-        "ACTIVE" => Ok(Some(rustok_product::ProductStatus::Active)),
-        "ARCHIVED" => Ok(Some(rustok_product::ProductStatus::Archived)),
+        "DRAFT" => Ok(Some(rustok_product_ports::ProductStatus::Draft)),
+        "ACTIVE" => Ok(Some(rustok_product_ports::ProductStatus::Active)),
+        "ARCHIVED" => Ok(Some(rustok_product_ports::ProductStatus::Archived)),
         _ => Err(ServerFnError::new("Invalid product status")),
     }
 }
@@ -409,12 +441,12 @@ fn map_current_tenant(tenant: &rustok_api::TenantContext) -> crate::model::Curre
 }
 
 #[cfg(feature = "ssr")]
-fn map_status(status: rustok_product::ProductStatus) -> String {
+fn map_status(status: rustok_product_ports::ProductStatus) -> String {
     status.to_string().to_ascii_uppercase()
 }
 
 #[cfg(feature = "ssr")]
-fn map_product_list(value: rustok_product::AdminProductList) -> InventoryProductList {
+fn map_product_list(value: rustok_product_ports::AdminProductList) -> InventoryProductList {
     InventoryProductList {
         items: value.items.into_iter().map(map_product_list_item).collect(),
         total: value.total,
@@ -426,7 +458,7 @@ fn map_product_list(value: rustok_product::AdminProductList) -> InventoryProduct
 
 #[cfg(feature = "ssr")]
 fn map_product_list_item(
-    value: rustok_product::AdminProductListItem,
+    value: rustok_product_ports::AdminProductListItem,
 ) -> crate::model::InventoryProductListItem {
     crate::model::InventoryProductListItem {
         id: value.id.to_string(),
@@ -444,7 +476,7 @@ fn map_product_list_item(
 
 #[cfg(feature = "ssr")]
 fn map_product_detail(
-    value: rustok_product::dto::ProductResponse,
+    value: rustok_product_ports::dto::ProductResponse,
     locale: &str,
 ) -> InventoryProductDetail {
     InventoryProductDetail {
@@ -506,7 +538,10 @@ fn map_release_result(
 }
 
 #[cfg(feature = "ssr")]
-fn resolve_variant_title(value: &rustok_product::dto::VariantResponse, locale: &str) -> String {
+fn resolve_variant_title(
+    value: &rustok_product_ports::dto::VariantResponse,
+    locale: &str,
+) -> String {
     value
         .translations
         .iter()
@@ -523,7 +558,7 @@ fn resolve_variant_title(value: &rustok_product::dto::VariantResponse, locale: &
 
 #[cfg(feature = "ssr")]
 fn map_variant(
-    value: rustok_product::dto::VariantResponse,
+    value: rustok_product_ports::dto::VariantResponse,
     locale: &str,
 ) -> crate::model::InventoryVariant {
     let title = resolve_variant_title(&value, locale);
@@ -612,26 +647,46 @@ async fn inventory_products_native(
             "inventory:list required",
         )?;
         assert_requested_tenant(&tenant, &tenant_id)?;
+        if auth.tenant_id != tenant.id {
+            return Err(ServerFnError::new(
+                "Authenticated actor is not bound to current tenant",
+            ));
+        }
 
         let requested_locale = crate::core::normalize_locale_filter(locale)
             .unwrap_or_else(|| request_context.locale.clone());
-        let query = rustok_product::AdminProductListQuery {
+        let query = rustok_product_ports::AdminProductListQuery {
             search: crate::core::normalize_search_filter(search),
             status: parse_product_status(status)?,
             category_id: None,
-            sort_by: rustok_product::StorefrontProductSortBy::CreatedAt,
-            sort_direction: rustok_product::StorefrontProductSortDirection::Desc,
+            sort_by: rustok_product_ports::StorefrontProductSortBy::CreatedAt,
+            sort_direction: rustok_product_ports::StorefrontProductSortDirection::Desc,
             attribute_filters: Vec::new(),
         };
-        let service = product_catalog_service_from_context(owner_operation, &correlation_id)?;
+        let context = product_catalog_read_context(
+            tenant.id,
+            auth.user_id,
+            &requested_locale,
+            &request_context,
+            &auth.permissions,
+        )?;
+        let service =
+            product_catalog_read_port_from_context(owner_operation, &correlation_id, tenant.id)
+                .await?;
         let products = service
-            .list_admin_products_with_query(
-                tenant.id,
-                requested_locale.as_str(),
-                Some(tenant.default_locale.as_str()),
-                query,
-                1,
-                24,
+            .list_admin_products(
+                context,
+                rustok_product_ports::AdminProductsRequest {
+                    locale: Some(requested_locale),
+                    fallback_locale: Some(tenant.default_locale.clone()),
+                    query,
+                    raw_status: None,
+                    vendor: None,
+                    product_type: None,
+                    empty_missing_title: false,
+                    page: 1,
+                    per_page: 24,
+                },
             )
             .await
             .map_err(|error| {
@@ -648,6 +703,19 @@ async fn inventory_products_native(
                 )
             })?;
 
+        let mut seen = std::collections::HashSet::new();
+        if products.page != 1
+            || products.per_page != 24
+            || products.items.len() > 24
+            || products
+                .items
+                .iter()
+                .any(|item| item.id.is_nil() || !seen.insert(item.id))
+        {
+            return Err(ServerFnError::new(
+                "Inventory products are temporarily unavailable",
+            ));
+        }
         Ok(map_product_list(products))
     }
     #[cfg(not(feature = "ssr"))]
@@ -687,22 +755,43 @@ async fn inventory_product_native(
             "inventory:read required",
         )?;
         assert_requested_tenant(&tenant, &tenant_id)?;
+        if auth.tenant_id != tenant.id {
+            return Err(ServerFnError::new(
+                "Authenticated actor is not bound to current tenant",
+            ));
+        }
 
         let product_id = parse_uuid(&id, "product_id")?;
         let requested_locale = crate::core::normalize_locale_filter(locale)
             .unwrap_or_else(|| request_context.locale.clone());
-        let service = product_catalog_service_from_context(owner_operation, &correlation_id)?;
+        let context = product_catalog_read_context(
+            tenant.id,
+            auth.user_id,
+            &requested_locale,
+            &request_context,
+            &auth.permissions,
+        )?;
+        let service =
+            product_catalog_read_port_from_context(owner_operation, &correlation_id, tenant.id)
+                .await?;
         let product = match service
-            .get_product_with_locale_fallback(
-                tenant.id,
-                product_id,
-                requested_locale.as_str(),
-                Some(tenant.default_locale.as_str()),
+            .read_product_projection(
+                context,
+                rustok_product_ports::ProductProjectionRequest {
+                    product_id,
+                    locale: Some(requested_locale.clone()),
+                    fallback_locale: Some(tenant.default_locale.clone()),
+                },
             )
             .await
         {
-            Ok(product) => product,
-            Err(rustok_product::CommerceError::ProductNotFound(_)) => return Ok(None),
+            Ok(product) if product.tenant_id == tenant.id && product.id == product_id => product,
+            Ok(_) => {
+                return Err(ServerFnError::new(
+                    "Inventory product is temporarily unavailable",
+                ));
+            }
+            Err(error) if error.kind == rustok_api::PortErrorKind::NotFound => return Ok(None),
             Err(error) => {
                 return Err(product_owner_error(
                     error,
@@ -718,6 +807,14 @@ async fn inventory_product_native(
             }
         };
 
+        let mut seen = std::collections::HashSet::new();
+        if product.variants.iter().any(|variant| {
+            variant.product_id != product_id || variant.id.is_nil() || !seen.insert(variant.id)
+        }) {
+            return Err(ServerFnError::new(
+                "Inventory product is temporarily unavailable",
+            ));
+        }
         Ok(Some(map_product_detail(product, requested_locale.as_str())))
     }
     #[cfg(not(feature = "ssr"))]

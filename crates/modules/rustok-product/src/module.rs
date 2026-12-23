@@ -12,7 +12,8 @@ use async_trait::async_trait;
 use rustok_api::Permission;
 use rustok_core::{
     HealthStatus, MigrationDependencyDescriptor, MigrationSafetyMetadata, MigrationSource,
-    ModuleKind, ModuleRuntimeExtensions, RusToKModule,
+    ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleKind, ModuleRuntimeExtensions,
+    RusToKModule,
 };
 use rustok_seo_targets::register_seo_target_provider;
 use sea_orm_migration::MigrationTrait;
@@ -93,6 +94,20 @@ impl RusToKModule for ProductModule {
         &self,
     ) -> &'static [rustok_events::PersistentEventConsumerDeclaration] {
         &[PRODUCT_INDEX_REFRESH_CONSUMER]
+    }
+
+    fn register_event_listeners(
+        &self,
+        registry: &mut ModuleEventListenerRegistry,
+        context: &ModuleEventListenerContext<'_>,
+    ) {
+        if let Some(authority) = context
+            .extensions
+            .get::<Option<crate::services::catalog::ProductBrandLifecycleAuthority>>()
+            .and_then(Option::as_ref)
+        {
+            registry.register(authority.clone());
+        }
     }
 
     fn register_runtime_extensions(

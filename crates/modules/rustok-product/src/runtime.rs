@@ -692,6 +692,19 @@ impl ProductCatalogCommandRuntime {
         self.schema_write_port.clone()
     }
 
+    /// Present only when the host selects this runtime's actual embedded Product owner.
+    pub fn register_brand_lifecycle_authority(&self, extensions: &mut ModuleRuntimeExtensions) {
+        let authority = if self.profile == ProductCatalogCommandProfile::EmbeddedNative {
+            self.embedded_catalog
+                .as_ref()
+                .cloned()
+                .map(crate::services::catalog::ProductBrandLifecycleAuthority::new)
+        } else {
+            None
+        };
+        extensions.insert(authority);
+    }
+
     /// Registers Translation targets only for the embedded owner services this runtime
     /// actually holds. External command/schema owners must register their own targets.
     pub fn register_translation_target_providers(

@@ -553,7 +553,7 @@ requireAll(
     "facet.is_truncated",
     "facet.total_products",
     "value.count",
-    ".admin_catalog_facets(",
+    ".load_admin_catalog_facets(",
     "facet_codes: Vec<String>,",
     "pub(crate) async fn fetch_admin_catalog_facets(",
   ],
@@ -569,7 +569,8 @@ requireAll(
     '"tenant_id does not match current tenant"',
     "AdminProductListQuery::try_from_transport_with_attribute_filters(",
     'require_request_context("admin_catalog_facets").await?;',
-    ".unwrap_or(request_context.locale)",
+    ".unwrap_or_else(|| request_context.locale.clone())",
+    "shared_get::<Option<std::sync::Arc<dyn ProductCatalogReadPort>>>()",
   ],
   "admin native facet endpoint guards",
 );

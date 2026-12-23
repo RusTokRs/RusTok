@@ -3,11 +3,30 @@ use rustok_brand::error::BrandError;
 use rustok_brand::migrations::Migrator;
 use rustok_brand::ports::BrandPort;
 use rustok_brand::services::BrandService;
+use rustok_outbox_storage::{
+    OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus,
+};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
+use sea_orm_migration::MigrationTrait;
 use sea_orm_migration::{MigratorTrait, SchemaManager};
 use uuid::Uuid;
+
+fn brand_writer(db: DatabaseConnection) -> BrandService {
+    BrandService::new(db.clone()).with_event_bus(
+        TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db))),
+        None,
+    )
+}
+
+async fn install_outbox(db: &DatabaseConnection) {
+    SysEventsMigration
+        .up(&SchemaManager::new(db))
+        .await
+        .expect("install actual transactional event store");
+}
 
 async fn setup_test_db() -> DatabaseConnection {
     let db = Database::connect("sqlite::memory:")
@@ -16,11 +35,12 @@ async fn setup_test_db() -> DatabaseConnection {
     Migrator::up(&db, None)
         .await
         .expect("apply the shipped Brand migrations");
+    install_outbox(&db).await;
     db
 }
 
 async fn assert_migrated_owner_behavior(db: &DatabaseConnection) {
-    let service = BrandService::new(db.clone());
+    let service = brand_writer(db.clone());
     let tenant = Uuid::new_v4();
     let other_tenant = Uuid::new_v4();
     let translation = |locale: &str, name: &str| BrandTranslationInput {
@@ -183,7 +203,7 @@ async fn assert_migrated_owner_behavior(db: &DatabaseConnection) {
 async fn assert_category_lists_only_active_brands(db: &DatabaseConnection) {
     use rustok_brand::ports::BrandReadPort;
 
-    let owner = BrandService::new(db.clone());
+    let owner = brand_writer(db.clone());
     let tenant = Uuid::new_v4();
     let foreign_tenant = Uuid::new_v4();
     let category = Uuid::new_v4();
@@ -347,6 +367,7 @@ async fn postgres_migration_and_owner_behavior() {
         Migrator::up(&db, None)
             .await
             .expect("apply the shipped Brand migrations");
+        install_outbox(&db).await;
         assert_migration_cycle(&db).await;
         db.close().await.expect("close isolated connection pool");
     })
@@ -364,7 +385,7 @@ async fn postgres_migration_and_owner_behavior() {
 #[tokio::test]
 async fn creates_and_queries_brand_with_translations() {
     let db = setup_test_db().await;
-    let service = BrandService::new(db);
+    let service = brand_writer(db);
     let tenant_id = Uuid::new_v4();
 
     let created = service
@@ -420,7 +441,7 @@ async fn creates_and_queries_brand_with_translations() {
 #[tokio::test]
 async fn rejects_duplicate_slug_within_tenant() {
     let db = setup_test_db().await;
-    let service = BrandService::new(db);
+    let service = brand_writer(db);
     let tenant_id = Uuid::new_v4();
 
     service
@@ -492,7 +513,7 @@ async fn rejects_duplicate_slug_within_tenant() {
 #[tokio::test]
 async fn updates_brand_and_upserts_translations() {
     let db = setup_test_db().await;
-    let service = BrandService::new(db);
+    let service = brand_writer(db);
     let tenant_id = Uuid::new_v4();
 
     let created = service
@@ -567,7 +588,7 @@ async fn updates_brand_and_upserts_translations() {
 #[tokio::test]
 async fn lists_brands_with_filter() {
     let db = setup_test_db().await;
-    let service = BrandService::new(db);
+    let service = brand_writer(db);
     let tenant_id = Uuid::new_v4();
 
     for slug in ["alpha", "beta", "gamma", "delta"] {
@@ -665,7 +686,7 @@ async fn deletes_brand_with_cascading_category_associations() {
     use rustok_brand::ports::BrandReadPort;
 
     let db = setup_test_db().await;
-    let service = BrandService::new(db);
+    let service = brand_writer(db);
     let tenant_id = Uuid::new_v4();
     let category_id = Uuid::new_v4();
 
@@ -733,7 +754,7 @@ async fn deletes_brand_with_cascading_category_associations() {
 #[tokio::test]
 async fn rejects_nil_uuids() {
     let db = setup_test_db().await;
-    let service = BrandService::new(db);
+    let service = brand_writer(db);
     let valid_id = Uuid::new_v4();
 
     // Nil tenant_id in get_brand
@@ -779,7 +800,7 @@ async fn rejects_nil_uuids() {
 #[tokio::test]
 async fn rejects_invalid_bounds_and_lengths() {
     let db = setup_test_db().await;
-    let service = BrandService::new(db);
+    let service = brand_writer(db);
     let tenant_id = Uuid::new_v4();
 
     // Empty slug
@@ -864,7 +885,7 @@ async fn assigns_and_filters_brand_categories() {
     use rustok_brand::ports::{BrandPort, BrandReadPort};
 
     let db = setup_test_db().await;
-    let service = BrandService::new(db);
+    let service = brand_writer(db);
     let tenant_id = Uuid::new_v4();
 
     let clothing_cat = Uuid::new_v4();
@@ -1080,9 +1101,10 @@ CREATE UNIQUE INDEX uq_product_brands_primary ON product_brands (tenant_id, prod
     Migrator::up(&db, Some(2))
         .await
         .expect("apply initial Brand migrations");
+    install_outbox(&db).await;
 
     let tenant_id = Uuid::new_v4();
-    let service = BrandService::new(db.clone());
+    let service = brand_writer(db.clone());
     let brand_a = service
         .create_brand(
             tenant_id,
@@ -1306,7 +1328,7 @@ CREATE UNIQUE INDEX uq_product_brands_primary ON product_brands (tenant_id, prod
 #[tokio::test]
 async fn suppressed_brand_delete_rolls_back_child_removals() {
     let db = setup_test_db().await;
-    let service = BrandService::new(db.clone());
+    let service = brand_writer(db.clone());
     let tenant = Uuid::new_v4();
     let category = Uuid::new_v4();
     let brand = service
@@ -1382,7 +1404,7 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
         ) -> Result<MediaPublicImageAsset, PortError> {
             assert_eq!(context.tenant_id, self.tenant.to_string());
             if let Some((db, brand_id)) = &self.delete_during_lookup {
-                BrandService::new(db.clone())
+                brand_writer(db.clone())
                     .delete_brand(self.tenant, *brand_id)
                     .await
                     .expect("delete the brand after preflight, before its update transaction");
@@ -1431,14 +1453,14 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
     let tenant = Uuid::new_v4();
     let valid = Uuid::new_v4();
     let wrong_scope = Uuid::new_v4();
-    let service = BrandService::new(db.clone()).with_logo_provider(Some(
-        MediaPublicImageProvider::new(Arc::new(PublicImages {
+    let service = brand_writer(db.clone()).with_logo_provider(Some(MediaPublicImageProvider::new(
+        Arc::new(PublicImages {
             tenant,
             public: valid,
             wrong_scope,
             delete_during_lookup: None,
-        })),
-    ));
+        }),
+    )));
     let input = |logo_media_id| CreateBrandInput {
         slug: "tested-brand".into(),
         logo_media_id,
@@ -1475,7 +1497,7 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
     assert_eq!(current.slug, "tested-brand");
     assert_eq!(current.logo_media_id, Some(valid));
 
-    let without_media = BrandService::new(db.clone());
+    let without_media = brand_writer(db.clone());
     assert!(matches!(
         without_media
             .update_brand(
@@ -1507,7 +1529,7 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
         .unwrap();
     assert_eq!(cleared.logo_media_id, None);
 
-    let racing_media = BrandService::new(db.clone()).with_logo_provider(Some(
+    let racing_media = brand_writer(db.clone()).with_logo_provider(Some(
         MediaPublicImageProvider::new(Arc::new(PublicImages {
             tenant,
             public: valid,
@@ -1540,7 +1562,7 @@ async fn storefront_directory_searches_display_names_without_crossing_tenants_or
     use rustok_brand::ports::BrandReadPort;
 
     let db = setup_test_db().await;
-    let owner = BrandService::new(db);
+    let owner = brand_writer(db);
     let tenant = Uuid::new_v4();
     let other_tenant = Uuid::new_v4();
     let input = |slug: &str, active: bool, fr: &str| CreateBrandInput {
@@ -1617,4 +1639,99 @@ async fn storefront_directory_searches_display_names_without_crossing_tenants_or
         .unwrap();
     assert_eq!(bounded.entries.len(), 24);
     assert!(bounded.has_more);
+}
+
+#[tokio::test]
+async fn lifecycle_events_commit_with_brand_and_unavailable_writer_rolls_back() {
+    use rustok_events::{BrandLifecycleEvent, ContractEventEnvelope, ContractEventPayload};
+    use rustok_outbox_storage::entity::Column as EventColumn;
+    let db = setup_test_db().await;
+    let tenant = Uuid::new_v4();
+    let service = brand_writer(db.clone());
+    let no_writer = BrandService::new(db.clone());
+    let input = CreateBrandInput {
+        slug: "atomic-brand".into(),
+        logo_media_id: None,
+        banner_media_id: None,
+        website_url: None,
+        is_active: Some(true),
+        metadata: None,
+        translations: vec![BrandTranslationInput {
+            locale: "en".into(),
+            name: "Atomic".into(),
+            description: None,
+        }],
+    };
+    assert!(matches!(
+        no_writer.create_brand(tenant, input.clone()).await,
+        Err(BrandError::Outbox(_))
+    ));
+    assert!(
+        service
+            .get_brand_by_slug(tenant, "atomic-brand", None)
+            .await
+            .is_err()
+    );
+    let brand = service.create_brand(tenant, input).await.unwrap();
+    assert!(matches!(
+        no_writer
+            .update_brand(
+                tenant,
+                brand.id,
+                UpdateBrandInput {
+                    slug: Some("changed".into()),
+                    ..Default::default()
+                }
+            )
+            .await,
+        Err(BrandError::Outbox(_))
+    ));
+    assert_eq!(
+        service
+            .get_brand(tenant, brand.id, None)
+            .await
+            .unwrap()
+            .slug,
+        "atomic-brand"
+    );
+    let updated = service
+        .update_brand(
+            tenant,
+            brand.id,
+            UpdateBrandInput {
+                slug: Some("changed".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.slug, "changed");
+    assert!(matches!(
+        no_writer.delete_brand(tenant, brand.id).await,
+        Err(BrandError::Outbox(_))
+    ));
+    assert!(service.get_brand(tenant, brand.id, None).await.is_ok());
+    service.delete_brand(tenant, brand.id).await.unwrap();
+    assert!(matches!(
+        service.delete_brand(tenant, brand.id).await,
+        Err(BrandError::NotFound(_))
+    ));
+    let events = SysEvents::find()
+        .filter(EventColumn::TenantId.eq(tenant))
+        .all(&db)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 3);
+    let deleted = events
+        .iter()
+        .find(|event| event.event_type == "brand.deleted")
+        .unwrap();
+    let envelope: ContractEventEnvelope = serde_json::from_value(deleted.payload.clone()).unwrap();
+    assert_eq!(
+        envelope.payload().unwrap(),
+        &ContractEventPayload::BrandLifecycle(BrandLifecycleEvent::BrandDeleted {
+            brand_id: brand.id
+        })
+    );
+    assert_eq!(envelope.tenant_id(), tenant);
 }

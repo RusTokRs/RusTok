@@ -156,9 +156,18 @@ The native Product write path now checks Brand through the storage-neutral
 `BrandReferenceReadPort<Tx>` in the Product transaction, rather than relying on
 a detached directory lookup. Brand applies the same active tenant predicate
 as its existing read API and takes a shared row/write fence until commit.
-Empty associations require no capability. Brand lifecycle event publication,
-Product-side deletion cleanup, and projection convergence remain outstanding.
-Existing dangling links are not repaired by this admission change.
+Empty associations require no capability. Brand lifecycle create/update/delete facts are published atomically through the
+sealed event family. The tenant and optional actor are envelope fields; the
+payload is Brand-owned identity (and slug for create/update). Required
+BrandDeleted delivery refuses ACK without a selected native Product authority.
+Product cleans matching tenant links in bounded transactions, under the existing
+Product lock. It retains an existing primary or promotes the surviving link with
+lowest position and UUID, advances the document revision, and uses the normal
+ProductUpdated event and durable Index refresh ledger. A retry finds no removed
+link and emits no second revision. The current buyer Brand filter reads Product
+owner membership validated against active Brand; Index does not yet carry a
+separate materialized Brand-ID/name facet, so no such projection is claimed.
+Legacy dangling-link remediation and remote Product lifecycle remain open.
 
 ## Verification
 

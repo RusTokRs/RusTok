@@ -188,7 +188,7 @@ async fn product_admin_catalog_list_native() {
   ${panicHostContext
     ? "expect_context::<rustok_api::HostRuntimeContext>();"
     : "use_context::<rustok_api::HostRuntimeContext>();"}
-  shared_get::<rustok_core::events::TransactionalEventBus>();
+  shared_get::<Option<std::sync::Arc<dyn ProductCatalogReadPort>>>().flatten();
   let _safe = ProductPublicError::internal();
   if auth.tenant_id != tenant.id {}
 }

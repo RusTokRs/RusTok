@@ -31,6 +31,7 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-outbox-storage.workspace = true
 
 [lints]
 workspace = true

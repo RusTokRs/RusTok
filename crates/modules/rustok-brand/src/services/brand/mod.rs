@@ -22,6 +22,8 @@ use crate::{
 pub struct BrandService {
     db: DatabaseConnection,
     logo_provider: Option<MediaPublicImageProvider>,
+    event_bus: rustok_core::events::TransactionalEventBus,
+    actor_id: Option<Uuid>,
 }
 
 impl BrandService {
@@ -29,7 +31,35 @@ impl BrandService {
         Self {
             db,
             logo_provider: None,
+            event_bus: rustok_core::events::TransactionalEventBus::read_only(),
+            actor_id: None,
         }
+    }
+
+    /// The host supplies a transactional publisher for lifecycle mutations.
+    pub fn with_event_bus(
+        mut self,
+        event_bus: rustok_core::events::TransactionalEventBus,
+        actor_id: Option<Uuid>,
+    ) -> Self {
+        self.event_bus = event_bus;
+        self.actor_id = actor_id;
+        self
+    }
+
+    async fn publish_lifecycle(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        event: rustok_events::BrandLifecycleEvent,
+    ) -> BrandResult<()> {
+        self.event_bus
+            .append_contract_in_tx(txn, tenant_id, self.actor_id, event)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "Brand lifecycle publication failed");
+                BrandError::Outbox("Brand lifecycle publisher is unavailable".into())
+            })
     }
 
     pub fn with_logo_provider(mut self, provider: Option<MediaPublicImageProvider>) -> Self {

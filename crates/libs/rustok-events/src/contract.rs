@@ -6,9 +6,9 @@ use ulid::Ulid;
 use uuid::Uuid;
 
 use crate::{
-    AuthRecoveryEmailEvent, BlogCommentsDelegationScheduleAuditEvent, CheckoutOperationEvent,
-    DomainEvent, EventEnvelope, EventValidationError, FormSubmissionEvent, ForumMentionEvent,
-    ForumSearchProjectionEvent, InventoryReservationEvent, InventorySourceEvent,
+    AuthRecoveryEmailEvent, BlogCommentsDelegationScheduleAuditEvent, BrandLifecycleEvent,
+    CheckoutOperationEvent, DomainEvent, EventEnvelope, EventValidationError, FormSubmissionEvent,
+    ForumMentionEvent, ForumSearchProjectionEvent, InventoryReservationEvent, InventorySourceEvent,
     LocalizedIndexRefreshEvent, MarketplaceListingEvent, MarketplaceSellerEvent,
     ProductIndexRefreshEvent, RbacArtifactPermissionEvent, RbacRoleMutationEvent, ReactionsEvent,
     SalesChannelIndexRefreshEvent, SocialGraphRelationEvent, TaxonomyCategoryMediaDetachedEvent,
@@ -42,6 +42,8 @@ pub enum ContractEventPayload {
     Root(DomainEvent),
     #[serde(rename = "blog_comments_delegation_schedule_audit")]
     BlogCommentsDelegationScheduleAudit(BlogCommentsDelegationScheduleAuditEvent),
+    #[serde(rename = "brand_lifecycle")]
+    BrandLifecycle(BrandLifecycleEvent),
     #[serde(rename = "checkout_operation")]
     CheckoutOperation(CheckoutOperationEvent),
     #[serde(rename = "forum_mention")]
@@ -89,6 +91,7 @@ impl ContractEventPayload {
         matches!(
             self,
             Self::InventoryReservation(_)
+                | Self::BrandLifecycle(BrandLifecycleEvent::BrandDeleted { .. })
                 | Self::InventorySource(_)
                 | Self::LocalizedIndexRefresh(_)
                 | Self::SalesChannelIndexRefresh(_)
@@ -102,6 +105,7 @@ impl ContractEventPayload {
         match self {
             Self::Root(event) => event.event_type(),
             Self::BlogCommentsDelegationScheduleAudit(event) => event.event_type(),
+            Self::BrandLifecycle(event) => event.event_type(),
             Self::CheckoutOperation(event) => event.event_type(),
             Self::ForumMention(event) => event.event_type(),
             Self::ForumSearchProjection(event) => event.event_type(),
@@ -128,6 +132,7 @@ impl ContractEventPayload {
         match self {
             Self::Root(event) => event.schema_version(),
             Self::BlogCommentsDelegationScheduleAudit(event) => event.schema_version(),
+            Self::BrandLifecycle(event) => event.schema_version(),
             Self::CheckoutOperation(event) => event.schema_version(),
             Self::ForumMention(event) => event.schema_version(),
             Self::ForumSearchProjection(event) => event.schema_version(),
@@ -156,6 +161,7 @@ impl ValidateEvent for ContractEventPayload {
         match self {
             Self::Root(event) => event.validate(),
             Self::BlogCommentsDelegationScheduleAudit(event) => event.validate(),
+            Self::BrandLifecycle(event) => event.validate(),
             Self::CheckoutOperation(event) => event.validate(),
             Self::ForumMention(event) => event.validate(),
             Self::ForumSearchProjection(event) => event.validate(),

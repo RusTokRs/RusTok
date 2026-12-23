@@ -1,8 +1,8 @@
 {
   "format_version": 1,
-  "registry": "sha256:c161b3755e12a7fb71be73257c453b83480d2dcc2b9edc723d499841b2453463",
+  "registry": "sha256:a02f694ae21b01d38d6f337843a14609d19c949e61976c6d29da1736df8433d2",
   "root_event": "sha256:6ec776101bbfa0740468ddcdac89078984e189ddecb2935d4390e40f2690502a",
   "root_envelope": "sha256:6202ca71450af7bd9e16edca0e73611ce2afeb8b045c1d1c97c8823950d9d41a",
-  "contract_payload": "sha256:91b81a32b016e4ef7d9d49b9863d5dda23865746cad0949e8bae051ba8741f53",
-  "contract_envelope": "sha256:f5471c9e0bf4437b5444014157c9a31b038bde1aba3ff06609330c83fbe5ac9a"
+  "contract_payload": "sha256:9f3107e78cb87c5b969f801ef4835f0b6ec7877255fc89bf0073ac4eb58ceb90",
+  "contract_envelope": "sha256:fb81abd14a7e7394f86b4cdde6f9bb7c6b00c14a4f162edf7532b626d483ad75"
 }

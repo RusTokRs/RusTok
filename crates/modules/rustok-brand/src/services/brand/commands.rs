@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use chrono::Utc;
+use rustok_events::BrandLifecycleEvent;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr,
@@ -98,6 +99,15 @@ impl BrandService {
             trans_models.push(trans_model);
         }
 
+        self.publish_lifecycle(
+            &txn,
+            tenant_id,
+            BrandLifecycleEvent::BrandCreated {
+                brand_id,
+                slug: brand_model.slug.clone(),
+            },
+        )
+        .await?;
         txn.commit().await?;
 
         Ok(assemble_brand_dto(brand_model, trans_models, None))
@@ -211,6 +221,15 @@ impl BrandService {
         // Read back the result before commit so a snapshot error rolls back
         // the update instead of reporting a failure after the write succeeded.
         let all_translations = load_translations(&txn, id).await?;
+        self.publish_lifecycle(
+            &txn,
+            tenant_id,
+            BrandLifecycleEvent::BrandUpdated {
+                brand_id: id,
+                slug: updated_brand.slug.clone(),
+            },
+        )
+        .await?;
         txn.commit().await?;
 
         Ok(assemble_brand_dto(updated_brand, all_translations, None))
@@ -261,6 +280,12 @@ impl BrandService {
             )));
         }
 
+        self.publish_lifecycle(
+            &txn,
+            tenant_id,
+            BrandLifecycleEvent::BrandDeleted { brand_id: id },
+        )
+        .await?;
         txn.commit().await?;
         Ok(())
     }

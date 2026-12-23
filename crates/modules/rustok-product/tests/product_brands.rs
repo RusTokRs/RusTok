@@ -553,7 +553,11 @@ async fn catalog_service_handles_product_brands_lifecycle() -> TestResult<()> {
 
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let owner = BrandService::new(db.clone());
+    let durable_events = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
+        rustok_outbox_storage::OutboxTransport::new(db.clone()),
+    ));
+    let owner =
+        BrandService::new(db.clone()).with_event_bus(durable_events.clone(), Some(actor_id));
     let brand_input = |slug: &str, active| CreateBrandInput {
         slug: slug.into(),
         logo_media_id: None,
@@ -881,15 +885,218 @@ async fn catalog_service_handles_product_brands_lifecycle() -> TestResult<()> {
         .await;
     assert!(nil_result.is_err(), "Expected error on nil brand ID");
 
-    // Removal is safe even when Brand is absent; it neither validates nor
-    // reintroduces an identity. Omitted brands remain an ordinary update.
+    // Real Brand deletion leaves a durable cross-owner fact. It is delivered
+    // via the selected Product module listener and performs Product-owned
+    // cleanup, revision and refresh in one transaction.
+    use rustok_core::{
+        ModuleEventListenerContext, ModuleEventListenerRegistry, ModuleRuntimeExtensions,
+        RusToKModule,
+    };
+    use rustok_events::{BrandLifecycleEvent, ContractEventEnvelope};
+    use rustok_outbox_storage::{SysEvents, entity::Column as EventColumn};
+    use rustok_product::{ProductCatalogCommandRuntime, ProductModule};
+    owner.delete_brand(tenant_id, brand_id_primary).await?;
+    let row = SysEvents::find()
+        .filter(EventColumn::TenantId.eq(tenant_id))
+        .filter(EventColumn::EventType.eq("brand.deleted"))
+        .one(&db)
+        .await?
+        .unwrap();
+    let deleted: ContractEventEnvelope = serde_json::from_value(row.payload)?;
+    assert_eq!(deleted.actor_id(), Some(actor_id));
+    let runtime = ProductCatalogCommandRuntime::in_process(db.clone(), durable_events.clone());
+    let mut extensions = ModuleRuntimeExtensions::default();
+    runtime.register_brand_lifecycle_authority(&mut extensions);
+    let mut listeners = ModuleEventListenerRegistry::new();
+    ProductModule.register_event_listeners(
+        &mut listeners,
+        &ModuleEventListenerContext {
+            db: db.clone(),
+            extensions: &extensions,
+        },
+    );
+    let handlers = listeners.into_handlers();
+    assert_eq!(handlers.len(), 1);
+    assert!(handlers[0].handles_contract(deleted.payload()?));
+
+    // A remote selection must revoke the native listener rather than use the
+    // Product tables as a fallback.
+    ProductCatalogCommandRuntime::external(runtime.command_port())
+        .register_brand_lifecycle_authority(&mut extensions);
+    let mut listeners = ModuleEventListenerRegistry::new();
+    ProductModule.register_event_listeners(
+        &mut listeners,
+        &ModuleEventListenerContext {
+            db: db.clone(),
+            extensions: &extensions,
+        },
+    );
+    assert!(listeners.into_handlers().is_empty());
+    use rustok_core::{
+        EventBus, EventTransport,
+        events::{AcknowledgedModuleDelivery, EventDispatcher},
+    };
+    let empty_bus = EventBus::new();
+    let no_listener = EventDispatcher::new(empty_bus.clone()).start_with_contract_delivery()?;
+    let missing = AcknowledgedModuleDelivery::new(empty_bus)?;
+    assert!(missing.publish_contract(deleted.clone()).await.is_err());
+    no_listener.stop().await?;
+
+    // An unavailable Product event writer must roll back removal AND revision.
+    let mut unavailable_extensions = ModuleRuntimeExtensions::default();
+    ProductCatalogCommandRuntime::in_process(
+        db.clone(),
+        rustok_core::events::TransactionalEventBus::read_only(),
+    )
+    .register_brand_lifecycle_authority(&mut unavailable_extensions);
+    let mut listeners = ModuleEventListenerRegistry::new();
+    ProductModule.register_event_listeners(
+        &mut listeners,
+        &ModuleEventListenerContext {
+            db: db.clone(),
+            extensions: &unavailable_extensions,
+        },
+    );
+    assert!(
+        listeners.into_handlers()[0]
+            .handle_contract(&deleted)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        product::Entity::find_by_id(created.id)
+            .one(&db)
+            .await?
+            .unwrap()
+            .revision,
+        updated.revision
+    );
+    assert_eq!(
+        product_brand::Entity::find()
+            .filter(product_brand::Column::ProductId.eq(created.id))
+            .all(&db)
+            .await?
+            .len(),
+        2
+    );
+
+    // A fact scoped to another tenant is incapable of mutating this Product.
+    let wrong_tenant = ContractEventEnvelope::new(
+        Uuid::new_v4(),
+        None,
+        BrandLifecycleEvent::BrandDeleted {
+            brand_id: brand_id_primary,
+        },
+    )?;
+    let delivery_bus = EventBus::new();
+    let mut dispatcher = EventDispatcher::new(delivery_bus.clone());
+    dispatcher.register_boxed(handlers[0].clone());
+    let running = dispatcher.start_with_contract_delivery()?;
+    let delivery = AcknowledgedModuleDelivery::new(delivery_bus)?;
+    delivery.publish_contract(wrong_tenant).await?;
+    assert_eq!(
+        product::Entity::find_by_id(created.id)
+            .one(&db)
+            .await?
+            .unwrap()
+            .revision,
+        updated.revision
+    );
+    delivery.publish_contract(deleted.clone()).await?;
+    let remaining = product_brand::Entity::find()
+        .filter(product_brand::Column::ProductId.eq(created.id))
+        .all(&db)
+        .await?;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].brand_id, brand_id_collab);
+    assert!(remaining[0].is_primary);
+    let revision = product::Entity::find_by_id(created.id)
+        .one(&db)
+        .await?
+        .unwrap()
+        .revision;
+    assert_eq!(revision, updated.revision + 1);
+    let product_events = SysEvents::find()
+        .filter(EventColumn::TenantId.eq(tenant_id))
+        .filter(EventColumn::EventType.eq("product.updated"))
+        .all(&db)
+        .await?;
+    assert_eq!(product_events.len(), 1);
+    delivery.publish_contract(deleted.clone()).await?;
+    assert_eq!(
+        product::Entity::find_by_id(created.id)
+            .one(&db)
+            .await?
+            .unwrap()
+            .revision,
+        revision
+    );
+    assert_eq!(
+        SysEvents::find()
+            .filter(EventColumn::EventType.eq("product.updated"))
+            .all(&db)
+            .await?
+            .len(),
+        1
+    );
+
+    // Removing the last association leaves no primary (not a dangling Brand).
+    owner.delete_brand(tenant_id, brand_id_collab).await?;
+    let all_deletions = SysEvents::find()
+        .filter(EventColumn::TenantId.eq(tenant_id))
+        .filter(EventColumn::EventType.eq("brand.deleted"))
+        .all(&db)
+        .await?;
+    let last = all_deletions
+        .into_iter()
+        .find(|r| r.id != deleted.id())
+        .unwrap();
+    let last: ContractEventEnvelope = serde_json::from_value(last.payload)?;
+    delivery.publish_contract(last).await?;
+    running.stop().await?;
+    assert!(
+        product_brand::Entity::find()
+            .filter(product_brand::Column::ProductId.eq(created.id))
+            .all(&db)
+            .await?
+            .is_empty()
+    );
+    let revision = product::Entity::find_by_id(created.id)
+        .one(&db)
+        .await?
+        .unwrap()
+        .revision;
+    assert_eq!(revision, updated.revision + 2);
+
+    // Clearing remains safe with Brand absent. Restore a legitimate Brand to
+    // demonstrate the clear behavior, rather than only clearing an empty list.
+    let new_brand = owner
+        .create_brand(tenant_id, brand_input("replacement", true))
+        .await?;
+    let restored = service
+        .update_product(
+            tenant_id,
+            actor_id,
+            created.id,
+            UpdateProductInput {
+                expected_revision: Some(revision),
+                brands: Some(vec![ProductBrandInput {
+                    brand_id: new_brand.id,
+                    is_primary: true,
+                    role: "manufacturer".into(),
+                    position: 0,
+                }]),
+                ..Default::default()
+            },
+        )
+        .await?;
     let cleared = unconfigured
         .update_product(
             tenant_id,
             actor_id,
             created.id,
             UpdateProductInput {
-                expected_revision: Some(updated.revision),
+                expected_revision: Some(restored.revision),
                 brands: Some(vec![]),
                 ..Default::default()
             },

@@ -93,7 +93,9 @@ fn native_read_path_targets_inventory_backend_service() {
         "#[server(prefix = \"/api/fn\", endpoint = \"inventory/bootstrap\")]",
         "#[server(prefix = \"/api/fn\", endpoint = \"inventory/products\")]",
         "#[server(prefix = \"/api/fn\", endpoint = \"inventory/product\")]",
-        "product_catalog_service_from_context",
+        "product_catalog_read_port_from_context",
+        ".list_admin_products(",
+        ".read_product_projection(",
         "assert_requested_tenant",
         "Permission::INVENTORY_LIST",
         "Permission::INVENTORY_READ",
@@ -104,6 +106,17 @@ fn native_read_path_targets_inventory_backend_service() {
             marker
         );
     }
+}
+
+#[test]
+fn product_catalog_has_no_consumer_side_runtime_fallback() {
+    let native = read_source("src/transport/native_server_adapter.rs");
+    assert!(!native.contains("CatalogService::new"));
+    assert!(!native.contains("rustok_product::"));
+    assert!(native.contains("product.tenant_id == tenant.id && product.id == product_id"));
+    let manifest = read_source("Cargo.toml");
+    assert!(manifest.contains("rustok-product-ports ="));
+    assert!(!manifest.contains("rustok-product ="));
 }
 
 #[test]

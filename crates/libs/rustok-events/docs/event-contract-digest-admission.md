@@ -221,3 +221,14 @@ regeneration of registry, typed payload and typed envelope digests. Root digests
 are unchanged by this family. Run the canonical generator and review its exact
 output before enabling publication. No release artifact was manually edited.
 This source change has not been compiled or tested.
+
+
+## Brand lifecycle admission (2026-12-23)
+
+The sealed `BrandLifecycleEvent` family defines `brand.created`,
+`brand.updated`, and `brand.deleted` v1. Creation and update identify the
+Brand UUID and slug; deletion identifies the never-reused UUID. Tenant and
+actor remain in the envelope. Only deletion requires acknowledged module
+delivery, because Product association cleanup is a required owner effect.
+The same canonical Rust generator updates the registry and sealed
+payload/envelope digests; root event representation is unchanged.

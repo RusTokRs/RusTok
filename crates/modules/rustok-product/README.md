@@ -878,6 +878,8 @@ New or replaced nonempty Brand assignments require the selected
 Product transaction. Unknown, inactive, foreign-tenant, or unavailable Brand
 identities cannot be written. Empty associations and updates that omit brands
 do not require Brand. Standalone Product service has no configured native
-Brand authority and refuses new nonempty Brand associations. Durable deletion
-event cleanup, index convergence, and existing invalid link remediation remain
-open in the implementation plan; this is not complete Brand lifecycle evidence.
+Brand authority and refuses new nonempty Brand associations. In native composition,
+required BrandDeleted delivery invokes Product-owned bounded cleanup transactions,
+with deterministic primary promotion and normal Product revision/Index refresh.
+The receipt is idempotent through absence of the deleted link. Legacy dangling links
+and remote Product lifecycle remain open in the implementation plan.

@@ -236,10 +236,12 @@ for (const marker of [
   "use_context::<rustok_api::HostRuntimeContext>()",
   "auth.tenant_id != tenant.id",
   "ProductPublicError::internal()",
-  "shared_get::<rustok_core::events::TransactionalEventBus>()",
+  "shared_get::<Option<std::sync::Arc<dyn ProductCatalogReadPort>>>()",
+  ".flatten()",
 ]) {
   assertContains(adminCatalogNative, marker, `${adminCatalogNativePath}: admin catalog native boundary must retain hardened owner context (${marker})`);
 }
+assertNotContains(adminCatalogNative, "CatalogService::new(", "Product admin catalog reads must use the selected public capability");
 for (const source of [nativeAdapter, adminCatalogNative]) {
   for (const marker of [
     "expect_context::<rustok_api::HostRuntimeContext>()",

@@ -3,7 +3,7 @@
 Canonical FBA contract crate for `rustok-product`.
 
 Publishes:
-- `ProductCatalogReadPort`: Storefront, administrative, and checkout catalog projection reads.
+- `ProductCatalogReadPort`: Storefront, administrative, and checkout catalog projection reads. Native host composition exposes the selected `Option<Arc<dyn ProductCatalogReadPort>>` in `HostRuntimeContext`; absence means unavailable, not permission to construct a local Product owner. Inventory Admin uses only this port package; Product Admin list/facets use the same selected binding.
 - `ProductStorefrontHttpReadPort`: Published catalog list used by Commerce REST.
 - `ProductStorefrontAttributeFilterReadPort`: Storefront attribute terms for Index comparison.
 - `ProductVariantIdentityReadPort`: Tenant-scoped variant identity lookup and enumeration.

@@ -68,7 +68,7 @@ function fixture({
   write(root, "crates/modules/rustok-product/admin/src/catalog_controls.rs", `ProductAdminListInput pub category_id: Option<String> pub sort_by: Option<String> pub sort_direction: Option<String> pub attribute_filters: Vec<String> serialize_attribute_filters`);
   write(root, "crates/modules/rustok-product/admin/src/ui/catalog_admin.rs", `name="category_id" name="sort_by" name="sort_direction" provide_context(catalog_controls) read_route_query_value(&route_context, "attribute_filters") name="attribute_filters"`);
   write(root, "crates/modules/rustok-product/admin/src/catalog_transport.rs", `use_context::<ProductAdminListInput>() admin_catalog_native::fetch_products admin_catalog_graphql::fetch_products`);
-  write(root, "crates/modules/rustok-product/admin/src/transport/admin_catalog_native.rs", `AdminProductListQuery::try_from_transport try_from_transport_with_attribute_filters list_admin_products_with_query attribute_filters: Vec<String>`);
+  write(root, "crates/modules/rustok-product/admin/src/transport/admin_catalog_native.rs", `AdminProductListQuery::try_from_transport try_from_transport_with_attribute_filters list_admin_products( shared_get::<Option<std::sync::Arc<dyn ProductCatalogReadPort>>>() attribute_filters: Vec<String>`);
   write(root, "crates/modules/rustok-product/admin/src/transport/admin_catalog_graphql.rs", `AdminProductCatalogFilter categoryId sortBy sortDirection attributeFilters attribute_filters: controls.attribute_filters`);
   write(root, "crates/modules/rustok-product/src/services/catalog/admin_queries.rs", omitAdminSource
     ? `PrimaryCategoryId.is_in(subtree) order_by_asc order_by_desc load_catalog_attribute_filter_conditions list_query.attribute_filters`

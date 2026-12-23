@@ -55,7 +55,7 @@ the fence. If the brand was deleted during Media lookup, the update returns
 
 ## Integration
 
-- **`rustok-product`**: Owns canonical product-to-brand bindings in `product_brands`; native link writes require the selected `BrandReferenceReadPort` over the same borrowed transaction. PostgreSQL shares a row lock with Brand write/delete admission; SQLite reserves its writer. Directory/copy reads still use the runtime BrandReadPort. Durable deletion coordination is outstanding.
+- **`rustok-product`**: Owns canonical product-to-brand bindings in `product_brands`; native link writes require the selected `BrandReferenceReadPort` over the same borrowed transaction. PostgreSQL shares a row lock with Brand write/delete admission; SQLite reserves its writer. Directory/copy reads still use the runtime BrandReadPort. Brand deletion publishes a required-delivery lifecycle fact in its original transaction; the selected Product owner removes the links and advances its normal revision/index event path. No Product runtime is imported by Brand.
 - **`rustok-media`**: References media assets for logo and banner presentation.
 - **`rustok-commerce`**: Exposes brands through GraphQL queries and mutations.
 - **`rustok-product-admin`**: Embedded brand selector and editor panels.
