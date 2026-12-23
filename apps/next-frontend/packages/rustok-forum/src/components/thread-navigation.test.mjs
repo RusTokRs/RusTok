@@ -314,6 +314,24 @@ test('compact full-topic timelines keep navigation controls and number input in 
     assert.match(source, /\[overflow-wrap:anywhere\]/);
     assert.match(source, /sr-only/);
   }
-  assert.match(host, /<TimelineScroller current_post[^>]*compact=full_topic/);
+  assert.match(host, /<TimelineScroller current_post[^>]*compact=true/);
   assert.match(native, /aria-busy=move \|\| paging_busy.get\(\).to_string\(\)/);
+});
+
+test('thread navigation precedes the reading column without squeezing preview posts', () => {
+  const preview = readFileSync(new URL('./thread-panel.tsx', import.meta.url), 'utf8');
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const panel = host.slice(host.indexOf('fn ForumThreadPanel('), host.indexOf('fn ReplyCard('));
+  for (const source of [preview, panel]) {
+    assert.ok(source.includes('grid min-w-0 content-start gap-3 xl:self-start'));
+    assert.ok(source.includes('bg-card p-4'));
+    assert.doesNotMatch(source, /relative flex gap-3 xl:sticky/);
+  }
+  assert.match(preview, /<TimelineScroller[\s\S]*?\n\s+compact\n\s+\/>/);
+  assert.ok(preview.indexOf('<TimelineScroller') < preview.indexOf('ref={navigation.postsRef}'));
+  assert.ok(detail.indexOf('<TableOfContents') < detail.indexOf('lg:col-start-1 lg:row-start-1'));
+  assert.ok(panel.indexOf('<TimelineScroller') < panel.indexOf('<aside node_ref=posts_root'));
+  assert.match(preview, /onClick=\{\(\) => navigation.jumpToPost\(1\)\}/);
+  assert.match(panel, /full_topic \|\| replies_total > 0/);
 });
