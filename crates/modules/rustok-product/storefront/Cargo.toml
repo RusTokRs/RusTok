@@ -29,6 +29,7 @@ ssr = [
   "dep:rustok-channel-ports",
   "dep:rustok-brand",
   "dep:rustok-product",
+  "dep:rustok-product-ports",
   "dep:rustok-pricing",
   "dep:rustok-core",
   "dep:tokio",
@@ -57,6 +58,7 @@ rustok-brand = { workspace = true, optional = true }
 rustok-product-relations = { workspace = true, optional = true }
 rustok-product-relations-storefront = { workspace = true, default-features = false }
 rustok-product = { workspace = true, optional = true }
+rustok-product-ports = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }

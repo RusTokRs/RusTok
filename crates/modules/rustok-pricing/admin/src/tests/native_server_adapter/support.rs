@@ -27,7 +27,14 @@ pub fn pricing_projection_test_context(tenant_id: Uuid, locale: &str) -> rustok_
 }
 
 pub fn test_app_context(db: sea_orm::DatabaseConnection) -> HostRuntimeContext {
+    let product = rustok_product::ProductCatalogReadRuntime::in_process(
+        db.clone(),
+        mock_transactional_event_bus(),
+    );
     HostRuntimeContext::new(db.clone())
+        .with_shared_value(Some(rustok_pricing::PricingProductReadBindings::from(
+            product,
+        )))
         .with_shared_value(mock_transactional_event_bus())
         .with_shared_value(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db),

@@ -24,7 +24,7 @@ ssr = [
   "dep:rustok-channel-ports",
   "dep:rustok-core",
   "dep:rustok-pricing",
-    "dep:rustok-product",
+    "dep:rustok-product-ports",
   "dep:sea-orm",
   "dep:tokio",
   "rustok-api/server",
@@ -46,7 +46,7 @@ leptos-ui-routing.workspace = true
 rustok-channel-ports = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
-rustok-product = { workspace = true, optional = true }
+rustok-product-ports = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

@@ -19,7 +19,7 @@ ssr = [
   "dep:rustok-channel-ports",
   "dep:rustok-pricing",
   "dep:rustok-core",
-    "dep:rustok-product",
+    "dep:rustok-product-ports",
   "rustok-api/server",
 ]
 
@@ -36,7 +36,7 @@ rustok-ui-i18n.workspace = true
 rustok-channel-ports = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
-rustok-product = { workspace = true, optional = true }
+rustok-product-ports = { workspace = true, optional = true }
 tracing.workspace = true
 serde = { workspace = true, features = ["derive"] }
 chrono.workspace = true

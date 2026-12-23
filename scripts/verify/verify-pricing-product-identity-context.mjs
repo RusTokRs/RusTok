@@ -231,7 +231,7 @@ export function verifyPricingProductIdentityContext(sources) {
     sources.nativeDecrement,
     "storefront_cart_decrement_line_item",
   );
-  require(decrement, "rustok_pricing::in_process_pricing_read_port( scope.host.db_clone(), events.clone(), product", "native decrement selected Pricing facade");
+  require(decrement, "super::buyer_native::selected_cart_workflow(&scope.host, port)", "native decrement selected Pricing facade");
   require(decrement, ".update_line_item_quantity(", "native decrement shared quantity workflow");
   require(decrement, "super::buyer_native::port_context(&scope,", "native decrement actual caller context");
   require(functionBody(
@@ -253,6 +253,20 @@ export function verifyPricingProductIdentityContext(sources) {
     "no native decrement embedded substitution",
   );
   forbid(decrement, '"en"', "no fabricated decrement locale");
+  const workflow = functionBody(sources.nativeCart, "selected_cart_workflow");
+  for (const marker of [
+    "Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>",
+    "Option<Arc<dyn rustok_pricing::PricingReadPort>>",
+    "Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>",
+    ".flatten()", ".ok_or_else(unavailable)?",
+  ]) require(workflow, marker, "native Cart selected owner capabilities");
+  for (const name of ["nativeCart", "nativeDecrement", "nativeBuyer", "nativePricing", "nativeAdmin"]) {
+    forbid(sources[name], "ProductCatalogReadRuntime::in_process(", name + ": no implicit Product owner");
+  }
+  for (const name of ["nativeCart", "nativeDecrement", "nativeBuyer", "nativePricing"]) {
+    forbid(sources[name], "in_process_pricing_read_port(", name + ": no implicit Pricing owner");
+  }
+  require(sources.nativeAdmin, "Option<rustok_pricing::PricingProductReadBindings>", "Pricing Admin selected Product proofs");
   const cartInput = functionBody(sources.resolver, "build_cart_quote_input");
   const cartScope = functionBody(sources.resolver, "cart_pricing_context");
   for (const [marker, label] of [
@@ -332,8 +346,12 @@ export function verifyPricingProductIdentityContext(sources) {
   }
   require(sources.checkoutRuntime, "crate::prepare_storefront_cart_context(", "native context/payment preparation uses selected batch quotes before its single Cart write");
   require(functionBody(sources.checkoutRuntime, "with_host_pricing_read_port"),
-    "self.with_pricing_read_port(host.shared_get::<Arc<dyn PricingReadPort>>())",
+    "host.shared_get::<Option<Arc<dyn PricingReadPort>>>()",
     "host-selected Pricing capability binding");
+  require(functionBody(sources.checkoutRuntime, "with_host_pricing_read_port"),
+    ".unwrap_or_else(|| host.shared_get::<Arc<dyn PricingReadPort>>())",
+    "present None must refuse Pricing; only missing optional slot uses legacy explicit input");
+
   require(functionBody(sources.checkoutRuntime, "pricing_read_port"),
     "self.pricing_read_port.as_deref().ok_or_else(",
     "checkout missing Pricing refuses rather than reconstructing");
@@ -457,17 +475,17 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.nativeBuyer,
-      "product_read_runtime(&scope)",
+      "selected_pricing_read_port(&scope)",
       "Product native buyer quote",
     ],
     [
       sources.nativeCart,
-      "in_process_pricing_read_port(scope.host.db_clone(), events.clone(), product, scope.host.shared_get::<rustok_pricing::PricingChannelRuntime>(), scope.host.shared_get::<rustok_pricing::PricingRegionReadPort>())",
+      "selected_cart_workflow(&scope.host, port)",
       "Cart native add",
     ],
     [
       sources.nativePricing,
-      "shared_get::<rustok_product::ProductCatalogReadRuntime>()",
+      "shared_get::<Option<std::sync::Arc<dyn PricingReadPort>>>()",
       "Pricing native atlas",
     ],
     [

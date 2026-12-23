@@ -160,7 +160,7 @@ pub(crate) async fn pricing_admin_products_native(
         let service = PricingService::new_with_product_catalog_read_runtime(
             app_ctx.db_clone(),
             transactional_event_bus_from_runtime(&app_ctx)?,
-            product_read_runtime(&app_ctx)?,
+            product_read_bindings(&app_ctx)?,
         )
         .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>());
         let status = status
@@ -168,9 +168,9 @@ pub(crate) async fn pricing_admin_products_native(
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(|value| match value {
-                "ACTIVE" => rustok_product::ProductStatus::Active,
-                "ARCHIVED" => rustok_product::ProductStatus::Archived,
-                _ => rustok_product::ProductStatus::Draft,
+                "ACTIVE" => rustok_product_ports::ProductStatus::Active,
+                "ARCHIVED" => rustok_product_ports::ProductStatus::Archived,
+                _ => rustok_product_ports::ProductStatus::Draft,
             });
         let data = service
             .list_admin_product_pricing_with_locale_fallback(
@@ -291,7 +291,7 @@ pub(crate) async fn pricing_admin_product_native(
                 quantity: Some(context.quantity),
             }
         });
-        let product_runtime = product_read_runtime(&app_ctx)?;
+        let product_runtime = product_read_bindings(&app_ctx)?;
         let service = PricingService::new_with_product_catalog_read_runtime(
             app_ctx.db_clone(),
             transactional_event_bus_from_runtime(&app_ctx)?,

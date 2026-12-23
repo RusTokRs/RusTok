@@ -123,17 +123,13 @@ pub(crate) fn transactional_event_bus_from_runtime(
 }
 
 #[cfg(feature = "ssr")]
-pub(crate) fn product_read_runtime(
+pub(crate) fn product_read_bindings(
     app_ctx: &HostRuntimeContext,
-) -> Result<rustok_product::ProductCatalogReadRuntime, ServerFnError> {
-    if let Some(runtime) = app_ctx.shared_get::<rustok_product::ProductCatalogReadRuntime>() {
-        return Ok(runtime);
-    }
-    // Only a host with no selection uses the explicit embedded baseline.
-    Ok(rustok_product::ProductCatalogReadRuntime::in_process(
-        app_ctx.db_clone(),
-        transactional_event_bus_from_runtime(app_ctx)?,
-    ))
+) -> Result<rustok_pricing::PricingProductReadBindings, ServerFnError> {
+    app_ctx
+        .shared_get::<Option<rustok_pricing::PricingProductReadBindings>>()
+        .flatten()
+        .ok_or_else(|| ServerFnError::new("Selected Product pricing capability is unavailable"))
 }
 
 #[cfg(feature = "ssr")]
@@ -166,4 +162,17 @@ pub(crate) fn pricing_admin_read_context(
         .claims
         .extend(auth.permissions.iter().map(ToString::to_string));
     Ok(context)
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod selected_product_tests {
+    use super::product_read_bindings;
+    #[test]
+    fn missing_selected_product_binding_is_unavailable_even_with_event_bus() {
+        let host = rustok_api::HostRuntimeContext::new(sea_orm::DatabaseConnection::default())
+            .with_shared_value(rustok_test_utils::mock_transactional_event_bus());
+        assert!(product_read_bindings(&host).is_err());
+        let host = host.with_shared_value(None::<rustok_pricing::PricingProductReadBindings>);
+        assert!(product_read_bindings(&host).is_err());
+    }
 }

@@ -582,7 +582,8 @@ impl CommerceHttpRuntime {
             region_read_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>(),
             pricing_read_port: runtime
-                .shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>(),
+                .shared_get::<Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>>()
+                .unwrap_or_else(|| runtime.shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>()),
             pricing_channel_runtime: runtime.shared_get::<rustok_pricing::PricingChannelRuntime>(),
             stored_channel_admission: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>(),
             channel_public_module_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>(),

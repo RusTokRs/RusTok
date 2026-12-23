@@ -45,25 +45,6 @@ pub(super) fn auth_context_error<E>(error: E) -> ServerFnError {
     )
 }
 
-pub(super) fn transactional_event_bus_from_runtime(
-    runtime_ctx: &rustok_api::HostRuntimeContext,
-    endpoint: &'static str,
-) -> Result<rustok_core::events::TransactionalEventBus, ServerFnError> {
-    runtime_ctx
-        .shared_get::<rustok_core::events::TransactionalEventBus>()
-        .ok_or_else(|| {
-            tracing::error!(
-                owner = CART_STOREFRONT_NATIVE_OWNER,
-                owner_operation = "resolve_transactional_event_bus",
-                endpoint,
-                code = "cart.storefront_event_bus_unavailable",
-                boundary = CART_STOREFRONT_NATIVE_BOUNDARY,
-                "cart storefront transactional event bus is missing"
-            );
-            ServerFnError::new("Cart runtime is temporarily unavailable")
-        })
-}
-
 fn cart_input_error(
     error: CartCoreError,
     owner_operation: &'static str,
@@ -275,53 +256,7 @@ pub(super) async fn storefront_cart_decrement_line_item(
         .await
         .map_err(super::buyer_native::port_error)?;
     } else {
-        let events = transactional_event_bus_from_runtime(&scope.host, "cart/decrement-line-item")?;
-        let product = scope
-            .host
-            .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-            .unwrap_or_else(|| {
-                rustok_product::ProductCatalogReadRuntime::in_process(
-                    scope.host.db_clone(),
-                    events.clone(),
-                )
-            });
-        let inventory_product = if scope
-            .host
-            .shared_get::<rustok_core::ModuleRegistry>()
-            .is_some_and(|registry| !registry.contains("product"))
-        {
-            rustok_inventory::InventoryProductAvailabilityRuntime::default()
-        } else {
-            scope
-                .host
-                .shared_get::<rustok_inventory::InventoryProductAvailabilityRuntime>()
-                .unwrap_or_else(|| {
-                    rustok_inventory::InventoryProductAvailabilityRuntime::new(
-                        product.variant_inventory_reference_read_port(),
-                    )
-                    .with_native_reference(product.variant_inventory_transaction_port())
-                })
-        };
-        let workflow = rustok_commerce::storefront_cart_runtime::StorefrontCartRuntime::new(
-            product.read_port(),
-            rustok_pricing::in_process_pricing_read_port(
-                scope.host.db_clone(),
-                events.clone(),
-                product,
-                scope
-                    .host
-                    .shared_get::<rustok_pricing::PricingChannelRuntime>(),
-                scope
-                    .host
-                    .shared_get::<rustok_pricing::PricingRegionReadPort>(),
-            ),
-            port,
-            rustok_inventory::in_process_inventory_reservation_port(
-                inventory_product,
-                scope.host.db_clone(),
-                events,
-            ),
-        );
+        let workflow = super::buyer_native::selected_cart_workflow(&scope.host, port)?;
         workflow
             .update_line_item_quantity(
                 super::buyer_native::port_context(&scope, "decrement"),

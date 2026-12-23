@@ -133,7 +133,7 @@ mod-social_graph = ["dep:rustok-social-graph", "dep:rustok-social-graph-ports", 
 mod-groups    = ["dep:rustok-groups", "rustok-groups/graphql", "rustok-distribution/mod-groups"]
 mod-region    = ["dep:rustok-region", "rustok-distribution/mod-region", "rustok-migrations/region-schema"]
 mod-pricing   = ["dep:rustok-pricing", "mod-product", "rustok-distribution/mod-pricing"]
-mod-inventory = ["dep:rustok-inventory", "mod-product", "rustok-distribution/mod-inventory"]
+mod-inventory = ["dep:rustok-inventory", "dep:rustok-inventory-ports", "mod-product", "rustok-distribution/mod-inventory"]
 mod-order     = ["dep:rustok-order", "dep:rustok-order-ports", "rustok-distribution/mod-order", "rustok-admin?/ui-order", "checkout-schema"]
 mod-payment   = ["dep:rustok-payment", "dep:rustok-payment-ports", "rustok-payment/server", "rustok-distribution/mod-payment", "checkout-schema"]
 payment-stripe = ["mod-payment", "rustok-payment/stripe"]
@@ -233,6 +233,7 @@ rustok-groups = { path = "../../crates/modules/rustok-groups", default-features 
 rustok-region    = { workspace = true, optional = true }
 rustok-pricing   = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
+rustok-inventory-ports = { workspace = true, optional = true }
 rustok-order-ports = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true, features = ["server"] }
 rustok-payment-ports = { workspace = true, optional = true }

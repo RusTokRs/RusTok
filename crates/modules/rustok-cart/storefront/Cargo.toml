@@ -26,8 +26,8 @@ ssr = [
   "dep:rustok-cart",
   "dep:rustok-core",
   "dep:rustok-pricing",
-  "dep:rustok-product",
-  "dep:rustok-inventory",
+  "dep:rustok-product-ports",
+  "dep:rustok-inventory-ports",
   "dep:rustok-commerce",
   "dep:rustok-region-ports",
   "dep:sea-orm",
@@ -49,8 +49,8 @@ rustok-ui-transport.workspace = true
 rustok-cart = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
-rustok-product = { workspace = true, optional = true }
-rustok-inventory = { workspace = true, optional = true }
+rustok-product-ports = { workspace = true, optional = true }
+rustok-inventory-ports = { workspace = true, optional = true }
 rustok-commerce = { workspace = true, optional = true, features = ["server"] }
 rustok-region-ports = { workspace = true, optional = true }
 rustok-pricing-storefront = { workspace = true, default-features = false }

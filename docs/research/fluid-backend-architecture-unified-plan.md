@@ -380,13 +380,13 @@ Never regenerate over an existing owner to bring its code up to date.
 
 ### Public contract migration by module
 
-**Inventory on 2026-12-23, including Bundles, Relations and Marketplace Listing → Product cutovers and portable Product schema/Media/Shipping Profile contracts.**
+**Inventory on 2026-12-23, including Bundles, Relations and Marketplace Listing → Product cutovers and portable Product schema/Media/Shipping Profile contracts, and selected native UI Product readers.**
 The full inventory counts 70 native owners (including separately maintained
 Automation and Workflow), 28 nested ports packages, 60 import pairs targeting
 ports and 61 targeting owner roots. The reviewed slice excludes those two
 owners: 68 owners, 27 ports packages, 59 public and 60 runtime import pairs.
 Merged main added SEO → Cache and Security → Cache; this cutover removes
-Pricing → Product from normal/build imports; Product → Brand adds one pure public contract import. Bundles, Relations and Marketplace Listing replace three Product runtime import pairs with public contract pairs. Commerce adds a normal Product ports import for schema, Media and Shipping Profile; its other Product runtime calls remain. These are declarations. Review features and actual calls before classifying
+Pricing → Product from normal/build imports; Product → Brand adds one pure public contract import. Bundles, Relations and Marketplace Listing replace three Product runtime import pairs with public contract pairs. Commerce adds a normal Product ports import for schema, Media and Shipping Profile; its other Product runtime calls remain. Cart Storefront, Pricing Admin and Pricing Storefront no longer directly import Product runtime in normal/build profiles. Cart Storefront also uses Inventory ports. These UI package changes do not change native domain-owner totals. These are declarations. Review features and actual calls before classifying
 a root import as implementation coupling. The original baseline at
 `d122cbaf6b` had 69 owners, 21 nested ports, 44 ports imports and 76 root
 imports. Inventory membership does not select a deployment.

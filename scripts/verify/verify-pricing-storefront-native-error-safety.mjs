@@ -30,7 +30,7 @@ for (const marker of [
   'request_context_rejected = true',
   'leptos_axum::extract::<rustok_api::RequestContext>()', '.map_err(map_request_context_error)?',
   'endpoint = "pricing/storefront-data"', 'expect_context::<HostRuntimeContext>()',
-  'shared_get::<TransactionalEventBus>()', 'InProcessPricingReadPort::from_service(', 'shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>()',
+  'shared_get::<Option<std::sync::Arc<dyn PricingReadPort>>>()', '.flatten()', 'Selected PricingReadPort',
   'normalize_pricing_context(', 'parse_optional_uuid_string(query.channel_id, "channel_id")',
   'shared_get::<std::sync::Arc<dyn ChannelPublicOptionsReadPort>>()',
   '.list_active_channel_options(channel_context)',
@@ -47,7 +47,7 @@ for (const marker of [
   'Storefront pricing is temporarily unavailable', 'Pricing storefront context is unavailable',
 ]) requireText(source, marker, 'native Pricing owner boundary');
 for (const marker of [
-  'record_optional_request_context_error', 'PricingService::new(', 'ChannelService::new(', '.resolve_variant_price(',
+  'record_optional_request_context_error', 'PricingService::new(', 'PricingService::new_with_product_catalog_read_runtime(', 'ProductCatalogReadRuntime::in_process', 'InProcessPricingReadPort::from_service(', 'ChannelService::new(', '.resolve_variant_price(',
   '.list_published_product_pricing_with_locale_fallback(',
   '.get_published_product_pricing(',
   '.map_err(ServerFnError::new)?',
