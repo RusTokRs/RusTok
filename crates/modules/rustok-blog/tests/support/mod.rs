@@ -40,7 +40,7 @@ pub async fn apply_blog_schema(db: &DatabaseConnection) -> Result<(), DbErr> {
 pub fn native_channel_runtime(db: &sea_orm::DatabaseConnection) -> rustok_blog::BlogChannelRuntime {
     rustok_blog::BlogChannelRuntime::new(
         rustok_blog::BlogChannelAvailability::from_port(
-            rustok_channel::in_process_public_module_read_port(db.clone()),
+            rustok_channel::ports::in_process_active_selection_port(db.clone()),
         ),
         Some(rustok_channel::ports::in_process_channel_write_reference_port()),
     )

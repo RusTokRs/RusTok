@@ -96,7 +96,7 @@ test('rejects native comment creation without the tenant check even when storefr
     root,
     'crates/modules/rustok-blog/storefront/src/transport/native_server_adapter.rs',
     (source) => source.replace(
-      'rustok_api::is_tenant_module_enabled(runtime_ctx.db(), tenant.id, MODULE_SLUG).await',
+      'rustok_blog::blog_module_available_from_host(&runtime_ctx, tenant.id).await',
       'Ok::<bool, ServerFnError>(true)',
     ),
   ));

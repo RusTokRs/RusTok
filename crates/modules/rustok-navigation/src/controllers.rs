@@ -15,7 +15,7 @@ use rustok_api::{
     AuthContext, HostRuntimeContext, Permission, RequestContext, TenantContext,
     has_any_effective_permission, module_policy::SharedModuleEffectivePolicyReader,
 };
-use rustok_channel_ports::{ChannelActiveIdentityReadPort, ChannelPublicModuleReadPort};
+use rustok_channel_ports::{ActiveChannelSelectionPort, ChannelActiveIdentityReadPort};
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
 use serde::Deserialize;
@@ -35,7 +35,7 @@ pub struct CreateMenuParams {
 #[derive(Clone)]
 pub struct NavigationHttpRuntime {
     db: DatabaseConnection,
-    channels: Option<Arc<dyn ChannelPublicModuleReadPort>>,
+    channels: Option<Arc<dyn ActiveChannelSelectionPort>>,
     module_policy: Option<SharedModuleEffectivePolicyReader>,
     active_channels: Option<Arc<dyn ChannelActiveIdentityReadPort>>,
 }
@@ -43,7 +43,7 @@ impl NavigationHttpRuntime {
     fn from_host(runtime: &HostRuntimeContext) -> Self {
         Self {
             db: runtime.db_clone(),
-            channels: runtime.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>(),
+            channels: runtime.shared_get::<Arc<dyn ActiveChannelSelectionPort>>(),
             module_policy: runtime.shared_get::<SharedModuleEffectivePolicyReader>(),
             active_channels: runtime.shared_get::<Arc<dyn ChannelActiveIdentityReadPort>>(),
         }
@@ -340,7 +340,7 @@ mod public_channel_tests {
         module_policy::{ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError},
     };
     use rustok_channel_ports::{
-        CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector, ReadChannelPublicModule,
+        ActiveChannelSelection, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
     };
     use rustok_core::{MigrationSource, SecurityContext};
     use sea_orm_migration::SchemaManager;
@@ -374,12 +374,12 @@ mod public_channel_tests {
     }
 
     #[async_trait::async_trait]
-    impl ChannelPublicModuleReadPort for ChannelReply {
-        async fn is_public_module_available(
+    impl ActiveChannelSelectionPort for ChannelReply {
+        async fn resolve_active_selection(
             &self,
             context: PortContext,
-            request: ReadChannelPublicModule,
-        ) -> Result<bool, PortError> {
+            selector: ChannelSelection,
+        ) -> Result<ActiveChannelSelection, PortError> {
             assert_eq!(context.tenant_id, self.tenant_id.to_string());
             assert_eq!(context.actor.kind, PortActorKind::Service);
             assert_eq!(context.correlation_id, "menu-request");
@@ -387,15 +387,28 @@ mod public_channel_tests {
                 context
                     .claims
                     .iter()
-                    .any(|claim| claim == CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+                    .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
             );
             assert_eq!(context.deadline_ms, Some(2_000));
             assert_eq!(
-                request.channel,
-                ChannelPublicModuleSelector::Id(self.channel_id)
+                selector,
+                ChannelSelection::IdAndSlug {
+                    id: self.channel_id,
+                    slug: "web".into()
+                }
             );
-            assert_eq!(request.module_slug, "navigation");
-            self.result.clone()
+            if self.result.clone()? {
+                Ok(ActiveChannelSelection {
+                    tenant_id: self.tenant_id,
+                    id: self.channel_id,
+                    slug: "web".into(),
+                })
+            } else {
+                Err(PortError::not_found(
+                    "channel.inactive",
+                    "Channel not found",
+                ))
+            }
         }
     }
 
@@ -437,7 +450,7 @@ mod public_channel_tests {
             tenant_id,
             user_id: None,
             channel_id: Some(channel_id),
-            channel_slug: None,
+            channel_slug: Some("web".into()),
             channel_resolution_source: None,
             locale: "en".into(),
             correlation_id: "menu-request".into(),
@@ -491,6 +504,7 @@ mod public_channel_tests {
                 None,
                 RequestContext {
                     channel_id: None,
+                    channel_slug: None,
                     ..request.clone()
                 },
                 StatusCode::OK,
@@ -504,7 +518,7 @@ mod public_channel_tests {
                 ))),
             );
             if let Some(result) = reply {
-                let port: Arc<dyn ChannelPublicModuleReadPort> = Arc::new(ChannelReply {
+                let port: Arc<dyn ActiveChannelSelectionPort> = Arc::new(ChannelReply {
                     tenant_id,
                     channel_id,
                     result,

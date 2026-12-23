@@ -20,9 +20,6 @@ use super::ApiError;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 use super::configured_tenant_slug;
 
-#[cfg(feature = "ssr")]
-const MODULE_SLUG: &str = "blog";
-
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 pub async fn fetch_blog(
     request: BlogStorefrontFetchRequest,
@@ -94,7 +91,7 @@ async fn fetch_preview_post_native(
         };
 
         let db = runtime_ctx.db_clone();
-        match rustok_api::is_tenant_module_enabled(&db, tenant_id, MODULE_SLUG).await {
+        match rustok_blog::blog_module_available_from_host(&runtime_ctx, tenant_id).await {
             Ok(true) => {}
             Ok(false) => return Ok(None),
             Err(_) => return Err(public_internal_error()),
@@ -175,7 +172,7 @@ async fn create_blog_comment_native(
         }
 
         let runtime_ctx = use_context::<HostRuntimeContext>().ok_or_else(public_internal_error)?;
-        match rustok_api::is_tenant_module_enabled(runtime_ctx.db(), tenant.id, MODULE_SLUG).await {
+        match rustok_blog::blog_module_available_from_host(&runtime_ctx, tenant.id).await {
             Ok(true) => {}
             Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
             Err(_error) => {
@@ -292,7 +289,7 @@ async fn editorial_scope() -> Result<
     let auth = leptos_axum::extract::<AuthContext>().await.ok();
     ensure_storefront_tenant_binding(auth.as_ref(), tenant.id)?;
 
-    match rustok_api::is_tenant_module_enabled(host.db(), tenant.id, MODULE_SLUG).await {
+    match rustok_blog::blog_module_available_from_host(&host, tenant.id).await {
         Ok(true) => {}
         Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
         Err(_) => {
@@ -302,7 +299,7 @@ async fn editorial_scope() -> Result<
         }
     }
     // The published blocks apply the public channel gate even for signed-in users.
-    if read_blog_channel_binding(&host, tenant.id, Some(&request)).await? == Some(false) {
+    if read_blog_channel_identity(&host, tenant.id, Some(&request)).await? == Some(false) {
         return Err(blog_channel_disabled());
     }
     Ok((host, tenant, request))
@@ -462,7 +459,7 @@ async fn storefront_blog_native(
 
         // Native server functions are callable independently of the host UI
         // registry. Enforce the same tenant module gate as the GraphQL query.
-        match rustok_api::is_tenant_module_enabled(runtime_ctx.db(), tenant_id, MODULE_SLUG).await {
+        match rustok_blog::blog_module_available_from_host(&runtime_ctx, tenant_id).await {
             Ok(true) => {}
             Ok(false) => return Err(ServerFnError::new("Blog module is not enabled")),
             Err(_) => {
@@ -745,7 +742,7 @@ async fn require_blog_comment_channel_enabled(
     tenant_id: uuid::Uuid,
     request_context: Option<&rustok_api::RequestContext>,
 ) -> Result<(), ServerFnError> {
-    match read_blog_channel_binding(runtime_ctx, tenant_id, request_context).await? {
+    match read_blog_channel_identity(runtime_ctx, tenant_id, request_context).await? {
         Some(true) => Ok(()),
         Some(false) => Err(blog_channel_disabled()),
         None => Err(public_internal_error()),
@@ -753,7 +750,7 @@ async fn require_blog_comment_channel_enabled(
 }
 
 #[cfg(feature = "ssr")]
-async fn read_blog_channel_binding(
+async fn read_blog_channel_identity(
     runtime_ctx: &rustok_api::HostRuntimeContext,
     tenant_id: uuid::Uuid,
     request_context: Option<&rustok_api::RequestContext>,
@@ -788,7 +785,7 @@ async fn require_blog_channel_enabled(
     is_authenticated: bool,
 ) -> Result<(), ServerFnError> {
     if !is_authenticated
-        && read_blog_channel_binding(runtime_ctx, tenant_id, request_context).await? == Some(false)
+        && read_blog_channel_identity(runtime_ctx, tenant_id, request_context).await? == Some(false)
     {
         return Err(blog_channel_disabled());
     }

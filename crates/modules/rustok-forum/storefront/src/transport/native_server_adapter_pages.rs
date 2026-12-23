@@ -70,7 +70,7 @@ async fn storefront_forum_topic_page_native(
             .await?
         {
             return Err(ServerFnError::new(
-                "Forum module is not enabled for this channel",
+                "The current Forum channel is unavailable",
             ));
         }
         let event_bus = runtime_ctx
@@ -346,7 +346,7 @@ async fn storefront_forum_reply_page_native(
             .await?
         {
             return Err(ServerFnError::new(
-                "Forum module is not enabled for this channel",
+                "The current Forum channel is unavailable",
             ));
         }
         let event_bus = runtime_ctx

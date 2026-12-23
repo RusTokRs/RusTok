@@ -89,15 +89,13 @@ if ([blogGraphql, blogGraphqlVisibility, blogStorefront].some((source) => source
   fail('Blog GraphQL and storefront must use the host-composed Channel availability port');
 }
 assertAll('crates/modules/rustok-blog/src/integrations/channel_availability.rs', [
-  'ChannelPublicModuleSelector::Id(id)',
-  'ChannelPublicModuleSelector::Slug(slug)',
-  'CHANNEL_PUBLIC_MODULE_READ_CLAIM',
-  '.is_public_module_available(',
+  'ChannelSelection::IdAndSlug',
+  'ChannelSelection::Slug(slug)',
+  'CHANNEL_ACTIVE_SELECTION_CLAIM',
+  'resolve_verified_active_selection(',
 ]);
-// The channel-binding denial proof test lives in the query module's tests file
-// (query.rs declares `mod tests;`).
 assertAll('crates/modules/rustok-blog/src/graphql/query/tests.rs', [
-  'public_request_rejects_disabled_blog_channel_binding',
+  'public_request_rejects_inactive_blog_channel',
 ]);
 assertAll('crates/modules/rustok-blog/src/integrations/seo_targets.rs', [
   // Channel-aware SEO resolution: public loads and route matches expose only
@@ -108,7 +106,7 @@ assertAll('crates/modules/rustok-blog/src/integrations/seo_targets.rs', [
   'request.channel_slug',
 ]);
 assertAll('crates/modules/rustok-blog/README.md', [
-  'channel module bindings',
+  'active Channel identities',
   'rustok-channel',
 ]);
 assertAll('crates/modules/rustok-blog/CRATE_API.md', [
@@ -194,9 +192,9 @@ assertAll('crates/modules/rustok-forum/src/graphql/mod.rs', [
   'ForumChannelAvailability::from_host(inputs.host())',
 ]);
 assertAll('crates/modules/rustok-forum/src/channel_availability.rs', [
-  'ChannelPublicModuleReadPort',
-  '.is_public_module_available(',
-  'module_slug: "forum".into()',
+  'ActiveChannelSelectionPort',
+  'resolve_verified_active_selection(',
+  'ChannelSelection::IdAndSlug',
 ]);
 assertAll('crates/modules/rustok-forum/src/graphql/query_runtime.rs', [
   'require_public_forum_channel_enabled(ctx)',
@@ -230,7 +228,7 @@ assertAll('crates/modules/rustok-forum/README.md', [
 ]);
 assertAll('crates/modules/rustok-forum/docs/README.md', [
   'rustok-channel',
-  'ChannelPublicModuleReadPort',
+  'ActiveChannelSelectionPort',
 ]);
 
 for (const path of [

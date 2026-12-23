@@ -143,7 +143,7 @@ pub fn router_with_channel(
         .with_shared_value(taxonomy_port);
     if selected {
         host = host
-            .with_shared_value(rustok_channel::in_process_public_module_read_port(db))
+            .with_shared_value(rustok_channel::ports::in_process_active_selection_port(db))
             .with_shared_value(rustok_channel::ports::in_process_channel_write_reference_port());
     }
     let router = rustok_blog::controllers::axum_router(&host)

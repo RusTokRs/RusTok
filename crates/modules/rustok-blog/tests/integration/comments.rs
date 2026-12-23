@@ -304,7 +304,7 @@ async fn test_public_comment_create_rejects_draft_and_hidden_channel() -> TestRe
         ))
         .with_channel_runtime(rustok_blog::BlogChannelRuntime::new(
             rustok_blog::BlogChannelAvailability::from_port(
-                rustok_channel::in_process_public_module_read_port(db.clone()),
+                rustok_channel::ports::in_process_active_selection_port(db.clone()),
             ),
             Some(rustok_channel::ports::in_process_channel_write_reference_port()),
         ));
@@ -314,7 +314,7 @@ async fn test_public_comment_create_rejects_draft_and_hidden_channel() -> TestRe
         Some(blog_settings_reader("open")),
     )
     .with_channel_availability(rustok_blog::BlogChannelAvailability::from_port(
-        rustok_channel::in_process_public_module_read_port(db.clone()),
+        rustok_channel::ports::in_process_active_selection_port(db.clone()),
     ));
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;

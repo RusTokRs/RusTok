@@ -746,11 +746,10 @@ The [published package](../ports/README.md) follows the
 [canonical FBA layout](../../../../docs/backend/module-backend-implementation.md#remote-fba-module-layout).
 Its embedded provider binds the same operation to the native storefront and
 the public GraphQL path. The host injects the Channel-owned
-`ChannelPublicModuleReadPort` for GraphQL, HTTP, native storefront, RSS and
-Search. Blog checks the resolved ID for transport admission and the slug for
+`ActiveChannelSelectionPort` for GraphQL, HTTP, native storefront, RSS and
+Search. Blog checks the exact resolved ID and slug for transport admission and the slug for
 post visibility, comment admission and Search. A missing provider fails closed
-when a channel is in scope. Channel reads its active state and module binding in
-the same database statement.
+when a channel is in scope. Channel reads only its active identity; the Module Manager/Tenant owns module eligibility.
 
 The embedded checks passed for the Blog library, the public comment integration
 scenario, storefront SSR, and the server built with only `mod-blog` selected

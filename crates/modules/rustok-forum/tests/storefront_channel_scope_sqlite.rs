@@ -56,7 +56,6 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
     let foreign = Uuid::new_v4();
     let channel = Uuid::new_v4();
     let foreign_channel = Uuid::new_v4();
-    let binding = Uuid::new_v4();
 
     for statement in [
         "CREATE TABLE channels (\
@@ -64,9 +63,6 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
             is_active INTEGER, is_default INTEGER, settings TEXT, \
             created_at TEXT, updated_at TEXT)",
         "CREATE TABLE channel_translations (tenant_id TEXT, channel_id TEXT, locale TEXT, name TEXT)",
-        "CREATE TABLE channel_module_bindings (\
-            id TEXT PRIMARY KEY, channel_id TEXT, module_slug TEXT, is_enabled INTEGER, \
-            settings TEXT, created_at TEXT, updated_at TEXT)",
     ] {
         db.execute_unprepared(statement)
             .await
@@ -75,17 +71,12 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
     for statement in [
         format!(
             "INSERT INTO channels VALUES (\
-            '{channel}', '{tenant}', 'web', 1, 1, '{{}}', \
+            '{channel}', '{tenant}', 'web', 0, 0, '{{}}', \
             '2026-10-15T00:00:00+00:00', '2026-10-15T00:00:00+00:00')"
         ),
         format!(
             "INSERT INTO channels VALUES (\
             '{foreign_channel}', '{foreign}', 'foreign', 1, 1, '{{}}', \
-            '2026-10-15T00:00:00+00:00', '2026-10-15T00:00:00+00:00')"
-        ),
-        format!(
-            "INSERT INTO channel_module_bindings VALUES (\
-            '{binding}', '{channel}', 'forum', 0, '{{}}', \
             '2026-10-15T00:00:00+00:00', '2026-10-15T00:00:00+00:00')"
         ),
     ] {
@@ -114,7 +105,7 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
             .finish()
     };
     let schema = schema_with(host.clone().with_shared_value(
-        rustok_channel::in_process_public_module_read_port(db.clone()),
+        rustok_channel::ports::in_process_active_selection_port(db.clone()),
     ));
     let request_context = |channel_id, user_id| RequestContext {
         tenant_id: tenant,
@@ -133,11 +124,7 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
         .await;
     assert_eq!(guest.data, async_graphql::Value::Null);
     assert_eq!(guest.errors.len(), 1);
-    assert!(
-        guest.errors[0]
-            .message
-            .contains("not enabled for this channel")
-    );
+    assert!(guest.errors[0].message.contains("channel is unavailable"));
 
     let auth = AuthContext {
         user_id: Uuid::new_v4(),
@@ -160,7 +147,7 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
     assert!(
         signed_in.errors[0]
             .message
-            .contains("not enabled for this channel")
+            .contains("channel is unavailable")
     );
 
     let unread = schema.execute(Request::new(
@@ -168,11 +155,7 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
     ).data(request_context(channel, Some(auth.user_id))).data(auth.clone())).await;
     assert_eq!(unread.data, async_graphql::Value::Null);
     assert_eq!(unread.errors.len(), 1);
-    assert!(
-        unread.errors[0]
-            .message
-            .contains("not enabled for this channel")
-    );
+    assert!(unread.errors[0].message.contains("channel is unavailable"));
 
     // A local database with valid Channel tables is not a fallback when the
     // serving host did not register a port.
@@ -187,7 +170,7 @@ async fn disabled_or_foreign_channel_cannot_disclose_storefront_pages_to_any_vie
 
     // Neither a channel owned by another tenant nor an unknown channel may
     // bypass or identify the local Forum. Both receive the same denial as a
-    // disabled local binding, without attempting to read Forum rows.
+    // inactive local identity, without attempting to read Forum rows.
     for other_channel in [foreign_channel, Uuid::new_v4()] {
         let rejected = schema
             .execute(
@@ -208,13 +191,13 @@ struct IndependentChannelProvider {
 }
 
 #[async_trait::async_trait]
-impl rustok_channel_ports::ChannelPublicModuleReadPort for IndependentChannelProvider {
-    async fn is_public_module_available(
+impl rustok_channel_ports::ActiveChannelSelectionPort for IndependentChannelProvider {
+    async fn resolve_active_selection(
         &self,
         context: rustok_api::PortContext,
-        request: rustok_channel_ports::ReadChannelPublicModule,
-    ) -> Result<bool, rustok_api::PortError> {
-        use rustok_channel_ports::{CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector};
+        selector: rustok_channel_ports::ChannelSelection,
+    ) -> Result<rustok_channel_ports::ActiveChannelSelection, rustok_api::PortError> {
+        use rustok_channel_ports::{CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection};
         assert_eq!(context.tenant_id, self.tenant.to_string());
         assert_eq!(context.locale, "en");
         assert_eq!(context.correlation_id, "forum-test-trace");
@@ -225,14 +208,20 @@ impl rustok_channel_ports::ChannelPublicModuleReadPort for IndependentChannelPro
             context
                 .claims
                 .iter()
-                .any(|claim| claim == CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+                .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
         );
         assert_eq!(
-            request.channel,
-            ChannelPublicModuleSelector::Id(self.channel)
+            selector,
+            ChannelSelection::IdAndSlug {
+                id: self.channel,
+                slug: "web".into()
+            }
         );
-        assert_eq!(request.module_slug, "forum");
-        Ok(true)
+        Ok(rustok_channel_ports::ActiveChannelSelection {
+            tenant_id: self.tenant,
+            id: self.channel,
+            slug: "web".into(),
+        })
     }
 }
 
@@ -243,7 +232,7 @@ async fn identical_public_channel_client_uses_the_host_selected_provider_without
     let db = Database::connect("sqlite::memory:").await.expect("sqlite");
     let tenant = Uuid::new_v4();
     let channel = Uuid::new_v4();
-    let port: Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort> =
+    let port: Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort> =
         Arc::new(IndependentChannelProvider { tenant, channel });
     let host = HostRuntimeContext::new(db).with_shared_value(port);
     let reader = ForumChannelAvailability::from_host(&host);
@@ -258,6 +247,12 @@ async fn identical_public_channel_client_uses_the_host_selected_provider_without
     };
     assert!(reader.for_request(tenant, &request).await.unwrap());
     assert!(!reader.for_request(Uuid::new_v4(), &request).await.unwrap());
+    let partial = RequestContext {
+        channel_slug: None,
+        ..request.clone()
+    };
+    assert!(!reader.for_request(tenant, &partial).await.unwrap());
+
     let unscoped = RequestContext {
         channel_id: None,
         channel_slug: None,

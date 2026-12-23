@@ -33,6 +33,7 @@ pub use active_identity::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdent
 pub use active_selection::{
     ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
     ChannelSelection, admit_frontend_channel, normalize_channel_selection_slug,
+    resolve_verified_active_selection,
 };
 
 pub use admin_options::{

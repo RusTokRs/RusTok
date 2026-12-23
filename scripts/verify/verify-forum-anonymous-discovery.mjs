@@ -48,8 +48,8 @@ const settingsCompositionErrors = inspectSettingsComposition(
 if (settingsCompositionErrors.length) throw new Error(settingsCompositionErrors.join('\n'));
 includes(`${forum}/graphql/mod.rs`, 'ForumChannelAvailability::from_host(inputs.host())',
   '.for_request(tenant.id, request)');
-includes(`${forum}/channel_availability.rs`, 'ChannelPublicModuleReadPort',
-  '.is_public_module_available(', 'CHANNEL_PUBLIC_MODULE_READ_CLAIM', 'module_slug: "forum".into()');
+includes(`${forum}/channel_availability.rs`, 'ActiveChannelSelectionPort',
+  'resolve_verified_active_selection(', 'CHANNEL_ACTIVE_SELECTION_CLAIM', 'ChannelSelection::IdAndSlug');
 includes(`${forum}/graphql/storefront_read_state.rs`,
   'super::require_public_forum_channel_enabled(ctx).await?');
 

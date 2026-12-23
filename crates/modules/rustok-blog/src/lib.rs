@@ -70,7 +70,9 @@ pub use error::{BlogError, BlogPublicError, BlogResult};
 #[cfg(feature = "server")]
 pub use graphql::{BlogMutation, BlogQuery};
 #[cfg(feature = "server")]
-pub use integrations::channel_availability::{BlogChannelAvailability, BlogChannelRuntime};
+pub use integrations::channel_availability::{
+    BlogChannelAvailability, BlogChannelRuntime, blog_module_available_from_host,
+};
 #[cfg(feature = "server")]
 pub use integrations::editorial_authors::read_public_editorial_authors;
 #[cfg(feature = "server")]

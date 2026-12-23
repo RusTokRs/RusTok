@@ -592,6 +592,42 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
             })
         }
     }
+    use rustok_channel_ports::resolve_verified_active_selection;
+    let selector = ChannelSelection::IdAndSlug {
+        id: web_channel.id,
+        slug: web_channel.slug.clone(),
+    };
+    assert_eq!(
+        resolve_verified_active_selection(
+            &WrongFrontendOwner,
+            context(),
+            tenant_id,
+            selector.clone()
+        )
+        .await
+        .unwrap_err()
+        .kind,
+        PortErrorKind::InvariantViolation,
+    );
+    assert_eq!(
+        resolve_verified_active_selection(
+            identity.as_ref(),
+            ungranted(),
+            tenant_id,
+            selector.clone()
+        )
+        .await
+        .unwrap_err()
+        .kind,
+        PortErrorKind::Forbidden,
+    );
+    assert_eq!(
+        resolve_verified_active_selection(identity.as_ref(), context(), tenant_id, selector)
+            .await
+            .unwrap()
+            .id,
+        web_channel.id,
+    );
     assert_eq!(
         admit_frontend_channel(Some(&WrongFrontendOwner), context(), &request, Some(&web))
             .await

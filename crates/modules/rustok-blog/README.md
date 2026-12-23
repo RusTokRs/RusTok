@@ -288,7 +288,7 @@ copy must use the canonical Taxonomy owner contract.
   comment-count value. Comment reconciliation does not advance the editorial
   revision; a changed count must therefore independently invalidate a stale
   Search document, while an unchanged-count receipt does not.
-- Public Blog reads honor channel module bindings and typed post visibility
+- Public Blog reads verify active Channel identities and typed post visibility
   allowlists. **Authentication alone does not bypass** that gate: only a
   tenant-wide editor may read posts independently of storefront channels.
   GraphQL and the native storefront call the embedded
