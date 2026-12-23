@@ -2763,6 +2763,164 @@ pub(crate) fn visit_named_call_origins<P: Copy>(
     incomplete
 }
 
+/// A narrow single-use provenance query. Consumers select the sink, the
+/// initializer and exact intervening call identities whose effects are
+/// independently accounted for. The ordinary reaching links are unchanged.
+/// An allowed call is not a general effect summary or a type/purity proof.
+/// Do not allow a call that can hide or alias the selected local's value.
+/// The query verifies one modeled root occurrence and checks hidden effects
+/// on the route to the selected sink; it is not global liveness or a proof
+/// about opaque effects after the sink or other execution roots.
+#[cfg(test)]
+pub(crate) fn visit_single_use_call_origins<'ast>(
+    file: &'ast syn::File,
+    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut classify: impl FnMut(&syn::Expr) -> bool,
+    accounted_calls: &[&'ast syn::Expr],
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr),
+) -> bool {
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    if accounted_calls.len() > 128 {
+        return true;
+    }
+    let allowed: BTreeSet<_> = accounted_calls
+        .iter()
+        .map(|call| std::ptr::from_ref(*call))
+        .collect();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else {
+            continue;
+        };
+        let report = (|| -> Result<bool, Error> {
+            work.charge(analysis.root.uses.len() + analysis.graph.nodes.len())?;
+            let paths: BTreeMap<_, _> = analysis
+                .root
+                .uses
+                .iter()
+                .enumerate()
+                .map(|(index, occurrence)| (occurrence.path, index))
+                .collect();
+            // Only explicitly supplied, exact Call-node identities change
+            // this query's local barrier vector, never the shared state.
+            let mut barriers = analysis.barriers.clone();
+            for (index, node) in analysis.graph.nodes.iter().enumerate() {
+                work.charge(1)?;
+                if let NodeKind::Call(expr) = &node.kind
+                    && allowed.contains(&std::ptr::from_ref(*expr))
+                {
+                    barriers[index] = false;
+                }
+            }
+            let mut partial = false;
+            for (index, node) in analysis.graph.nodes.iter().enumerate() {
+                work.charge(129)?;
+                let NodeKind::Call(call) = &node.kind else {
+                    continue;
+                };
+                let sink = NodeId(index);
+                if !solution.at(sink).is_some_and(State::is_reachable) {
+                    continue;
+                }
+                let Some(expr) = select(call) else {
+                    continue;
+                };
+                let Some(syn::Expr::Path(path)) = transparent(expr, 128) else {
+                    continue;
+                };
+                let Some(&usage) = paths.get(&std::ptr::from_ref(path)) else {
+                    partial = true;
+                    continue;
+                };
+                let occurrence = &analysis.root.uses[usage];
+                let Resolution::Local(binding) = occurrence.resolution else {
+                    partial = true;
+                    continue;
+                };
+                if occurrence.access != Access::Value || root.optional || occurrence.optional {
+                    continue;
+                }
+                let Some(use_node) = analysis.use_nodes[usage] else {
+                    partial = true;
+                    continue;
+                };
+                // Count all modeled occurrences, including detached reads
+                // and writes, rather than guessing the input's ownership.
+                work.charge(analysis.root.uses.len())?;
+                if analysis
+                    .root
+                    .uses
+                    .iter()
+                    .filter(|other| other.resolution == Resolution::Local(binding))
+                    .count()
+                    != 1
+                {
+                    continue;
+                }
+                let (definitions, unknown) = analysis.reaching(
+                    use_node,
+                    binding,
+                    &analysis.at,
+                    &barriers,
+                    &analysis.reachable,
+                    &mut work,
+                )?;
+                let [definition] = definitions.as_slice() else {
+                    partial = true;
+                    continue;
+                };
+                let definition = &analysis.definitions[definition.0];
+                if definition.kind != super::DefinitionKind::Declaration {
+                    continue;
+                }
+                let Some(defined) = analysis.graph.node(definition.node) else {
+                    return Err(super::GraphError::InvalidNode.into());
+                };
+                let Some(origin) =
+                    rhs(&defined.kind, definition.kind).and_then(|expr| transparent(expr, 128))
+                else {
+                    continue;
+                };
+                if !classify(origin) {
+                    continue;
+                }
+                if unknown
+                    || analysis
+                        .root
+                        .optional_expressions
+                        .contains(&std::ptr::from_ref(origin))
+                    || analysis
+                        .root
+                        .optional_expressions
+                        .contains(&std::ptr::from_ref(*call))
+                    || !analysis
+                        .graph
+                        .dominates(definition.node, use_node, &mut work)?
+                    || !analysis.graph.dominates(use_node, sink, &mut work)?
+                    || analysis.graph.hidden_consumer_on_route(
+                        definition.node,
+                        sink,
+                        &analysis.reachable,
+                        &mut work,
+                    )?
+                {
+                    partial = true;
+                    continue;
+                }
+                visit(call, origin);
+            }
+            Ok(partial)
+        })();
+        match report {
+            Ok(partial) => incomplete |= partial,
+            Err(_) => return true,
+        }
+    }
+    incomplete
+}
+
 // D05.1: resolve selected operand identities back to a single field-read
 // expression. Do not equate two separately evaluated projections, even
 // when their names are identical. Only linked local reads participate.

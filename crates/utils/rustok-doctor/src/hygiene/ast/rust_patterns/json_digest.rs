@@ -216,3 +216,190 @@ pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) ->
     }
     output
 }
+
+#[cfg(test)]
+mod flow_preview {
+    use super::*;
+    use crate::dataflow;
+    use std::path::Path;
+
+    fn owner_body<'a>(file: &'a syn::File, name: &str) -> &'a Block {
+        file.items
+            .iter()
+            .find_map(|item| match item {
+                Item::Fn(function) if function.sig.ident == name => Some(function.block.as_ref()),
+                Item::Impl(implementation) => {
+                    implementation.items.iter().find_map(|member| match member {
+                        syn::ImplItem::Fn(method) if method.sig.ident == name => {
+                            Some(&method.block)
+                        }
+                        _ => None,
+                    })
+                }
+                _ => None,
+            })
+            .expect("owner body")
+    }
+
+    // Deliberately test-only owner evidence: select a specific non-conditional
+    // method, explicit SHA-256 import, fresh constructor and a constant byte
+    // prefix. Never blanket-exclude arbitrary intervening calls.
+    fn observe(
+        source: &str,
+        name: &str,
+        account_for_digest_calls: bool,
+    ) -> (Vec<(usize, usize)>, bool) {
+        let file = syn::parse_file(source).expect("valid source");
+        assert!(
+            file.items
+                .iter()
+                .any(|item| matches!(item, Item::Use(import)
+            if import.attrs.is_empty() && sha256_import(&import.tree)))
+        );
+        let body = owner_body(&file, name);
+        let mut accounted = Vec::new();
+        let mut hasher = None;
+        let mut buffer = None;
+        let mut sink = None;
+        for stmt in &body.stmts {
+            match stmt {
+                Stmt::Local(local) if local.attrs.is_empty() => {
+                    let Some(init) = &local.init else {
+                        continue;
+                    };
+                    let syn::Pat::Ident(binding) = &local.pat else {
+                        continue;
+                    };
+                    if propagated_serializer(&init.expr).is_some() {
+                        buffer = Some(&binding.ident);
+                    }
+                    if matches!(strip_parens(&init.expr), Expr::Call(call)
+                        if call.attrs.is_empty() && call.args.is_empty()
+                        && matches!(strip_parens(&call.func), Expr::Path(path)
+                            if path.qself.is_none() && path_matches(&path.path, &["Sha256::new"])))
+                    {
+                        hasher = Some(&binding.ident);
+                        accounted.push(init.expr.as_ref());
+                    }
+                }
+                Stmt::Expr(expr @ Expr::MethodCall(call), Some(_))
+                    if call.attrs.is_empty()
+                        && call.method == "update"
+                        && call.args.len() == 1
+                        && local_path_name(&call.receiver) == hasher
+                        && hasher.is_some() =>
+                {
+                    let argument = call.args.first().expect("one argument");
+                    if local_path_name(argument) == buffer && buffer.is_some() {
+                        sink = Some(expr);
+                    } else if matches!(strip_parens(argument), Expr::Path(path)
+                        if path.qself.is_none()
+                            && path.path.get_ident().is_some_and(|name|
+                                file.items.iter().any(|item| matches!(item,
+                                    Item::Const(constant) if &constant.ident == name
+                                    && constant.attrs.is_empty() && matches!(&*constant.expr,
+                                        Expr::Lit(literal) if matches!(literal.lit, Lit::ByteStr(_)))))))
+                    {
+                        accounted.push(expr);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let sink = sink.expect("selected stateful digest update");
+        if !account_for_digest_calls {
+            accounted.clear();
+        }
+        let select = |expr: &Expr| {
+            // The identity below is only used as a comparison, never dereferenced.
+            std::ptr::eq(expr, sink)
+        };
+        let mut pairs = Vec::new();
+        let incomplete = dataflow::visit_single_use_call_origins(
+            &file,
+            |expr| {
+                if !select(expr) {
+                    return None;
+                }
+                let Expr::MethodCall(call) = expr else {
+                    return None;
+                };
+                call.args.first()
+            },
+            |expr| propagated_serializer(expr).is_some(),
+            &accounted,
+            |sink, origin| {
+                pairs.push((origin.span().start().line, sink.span().start().line));
+            },
+        );
+        (pairs, incomplete)
+    }
+
+    #[test]
+    fn shared_flow_replays_stateful_json_digest_owner_shapes() {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        for (path, method) in [
+            (
+                "crates/utils/rustok-installer/src/receipt.rs",
+                "checksum_json",
+            ),
+            (
+                "crates/workers/rustok-sandbox/src/harness.rs",
+                "canonical_digest",
+            ),
+        ] {
+            let source = std::fs::read_to_string(workspace.join(path)).expect("owner source");
+            let (pairs, incomplete) = observe(&source, method, true);
+            assert!(!incomplete, "{path}: unexpected incomplete flow");
+            assert_eq!(pairs.len(), 1, "{path}: {pairs:?}, incomplete {incomplete}");
+            let (without, incomplete) = observe(&source, method, false);
+            assert!(without.is_empty() && incomplete, "{path}: {without:?}");
+        }
+    }
+
+    #[test]
+    fn shared_flow_digest_retains_uncertainty_and_reuse_boundaries() {
+        let source = r#"use sha2::{Digest, Sha256};
+fn digest(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    Ok(hex::encode(hasher.finalize()))
+}
+"#;
+        assert_eq!(observe(source, "digest", true).0, [(3, 5)]);
+        assert!(observe(source, "digest", false).0.is_empty());
+        let conditional = source.replace("fn digest", "#[cfg(feature = \"optional\")]\nfn digest");
+        assert!(observe(&conditional, "digest", true).0.is_empty());
+        let reassigned = source.replace("let bytes =", "let mut bytes =").replace(
+            "    hasher.update(bytes);",
+            "    if change { bytes = other(); }\n    hasher.update(bytes);",
+        );
+        assert!(observe(&reassigned, "digest", true).0.is_empty());
+        let file = syn::parse_file(source).expect("parse budget fixture");
+        let block = owner_body(&file, "digest");
+        let Stmt::Local(local) = &block.stmts[1] else {
+            panic!("constructor")
+        };
+        let expr = local.init.as_ref().expect("constructor init").expr.as_ref();
+        assert!(dataflow::visit_single_use_call_origins(
+            &file,
+            |_| None,
+            |_| true,
+            &[expr; 129],
+            |_, _| panic!("over-budget query cannot emit")
+        ));
+        for barrier in [
+            "    unrelated();",
+            "    audit(&bytes);",
+            "    observe!(bytes);",
+            "    let bytes = other();",
+        ] {
+            let changed = source.replace(
+                "    hasher.update(bytes);",
+                &format!("{barrier}\n    hasher.update(bytes);"),
+            );
+            assert!(observe(&changed, "digest", true).0.is_empty(), "{barrier}");
+        }
+    }
+}

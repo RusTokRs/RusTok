@@ -143,6 +143,85 @@ no-signal screens. The 2026-12-20 internal release decision remains
 historical; this is an acceptance record, not a claim the full redesign
 is finished.
 
+### D03: shared single-use origins with two real rule consumers — 2026-12-23
+
+[PR #4926](https://github.com/RusTokRs/RusTok/pull/4926) initial head
+`9d47f371477fce3ddd8de3e6ab9624b824f032d2`; refreshed main
+`7bec2fb3702ad433c44c56cc272ef8e4da2d6c4d`. Doctor, dependency/toolchain,
+workflow and the three selected owner source files match the initial base.
+The quality rule set is still frozen: no public producer or rule ID changed.
+Start the next shared-flow slice with real evidence rather than re-running
+the parked SQL/validation, event/cache or join-result discovery.
+
+The existing strict named-origin preview cannot establish the local
+serialized buffer across the unknown call at SHA-256 initialization
+(the first actual Installer replay returned no pairs and incomplete).
+The digest and domain-prefix operations are independent of that buffer
+in these particular owner functions, but the generic engine must not
+globally mark arbitrary calls transparent.
+
+Add a **test-only** bounded single-modeled-use origin query using the
+existing file/root discovery, CFG, reaching definitions and solver
+reachability. A consumer selects a sink operand, classifies its source,
+and supplies at most 128 exact live AST call identities whose effects
+it independently accounts for. A per-query barrier vector recognizes
+only those exact Call nodes; the ordinary reverse links, lattice,
+transfer, unknown call handling and production scan are unchanged.
+Require a direct local value use, a single declaration origin, exactly
+one modeled occurrence of that binding in its root, definition/use/sink
+dominance, no unresolved reaching origin or hidden consumer on the
+route, and no optional/conditional evidence. Bound aggregate query
+work; exhaustion is incomplete, not success. This establishes local
+pre-sink provenance, not global liveness, alias/type inference, or an
+absence of opaque post-sink/deferred effects.
+
+Two distinct rule consumers exercise the same generic mechanism:
+
+| Consumer | Actual owner evidence | Outcome |
+| --- | --- | --- |
+| Existing JSON-buffer/SHA-256 materialization review | Installer receipt.rs:160→162, Sandbox harness.rs:125→128 | Each has one complete origin-to-update witness; without the owner-selected constructor/prefix effects both remain incomplete and emit no pair. |
+| Existing I/O-error discard review | Pages build.rs:22→23 | One complete origin-to-write witness without excluding any calls; propagated-error, extra read, and shadowed-value controls are clean. |
+
+The stateful digest preview considers only explicit root SHA-256 imports
+and the selected real method, fresh constructor, and byte-string
+domain-prefix call. The rule-owned evidence identifies exact calls;
+the generic query contains no SHA/JSON/filesystem logic. Explicit
+unknown calls, modeled repeated reads, hidden macro consumers, shadowing,
+branch replacement, cfg-conditional root and over-budget effect list
+remain excluded. These are two **test-only rule consumers** over three
+real owner locations, not two published production consumers or D03
+exit acceptance. In particular the Pages defect is already reported
+by the shipped source scanner; this replay checks the independently
+useful origin-to-write chain. Owner methods were not edited.
+
+Typed Rust 1.100.1, serde_json 1.0.157, sha2 0.11.3 reduced replay
+preserves the exact SHA-256 with and without the Sandbox domain prefix
+and the error after a deliberately partial failing Serialize; finalize
+only after successful serialization. 13,931,501 encoded bytes, three
+isolated release runs per combination: median peak RSS KiB
+28,432 → 14,644 (plain), 28,432 → 14,608 (domain prefix).
+This is isolated ~13.5 MiB avoided output materialization with identical
+digest/error, not a measured production RSS or an unconditional rewrite.
+Pinned Clippy all/pedantic/nursery emitted no warning.
+
+Six targeted regressions passed: three shared-flow tests (including
+actual corpus and uncertainty/budget controls), two existing native
+JSON digest / file-read-default tests and the CLI catalog test. Strict
+Doctor Clippy, fmt, staged remediation and architecture checks passed.
+Strict delta five Rust files, zero findings / parse failures, exit 0;
+1/4-worker JSON identical. Existing standalone release from integrated
+main and newly built standalone debug reports were byte-identical on
+the three selected owner files (Installer 0, Sandbox 1, Pages 1
+findings; zero parse failures). No owner code or Product edits/scans,
+no manual full CI. D03 production cutover and complete exit remain open.
+
+The next slice must evaluate production eligibility on the complete
+selected roots, prove absence of independently used bytes including
+hidden/deferred effects, preserve domain prefix and error semantics,
+and measure added analysis cost before enabling a rule-owned
+production adapter. Keep the current default scanner and all existing
+diagnostics unchanged until then.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

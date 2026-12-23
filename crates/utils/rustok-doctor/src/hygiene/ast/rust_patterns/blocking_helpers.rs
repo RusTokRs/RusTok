@@ -511,3 +511,70 @@ fn direct_fs_review(
     }
     output
 }
+
+#[cfg(test)]
+mod flow_preview {
+    use super::*;
+    use crate::dataflow;
+    use std::path::Path;
+
+    fn observe(source: &str) -> (Vec<(usize, usize)>, bool) {
+        let file = syn::parse_file(source).expect("parse owner source");
+        let aliases = fs_aliases(&file, true);
+        let mut pairs = Vec::new();
+        let incomplete = dataflow::visit_single_use_call_origins(
+            &file,
+            |expr| {
+                let Expr::Call(call) = expr else {
+                    return None;
+                };
+                if call.args.len() != 2 || !blocking_fs(call, &aliases) {
+                    return None;
+                }
+                let Expr::Path(path) = super::super::strip_parens(&call.func) else {
+                    return None;
+                };
+                if !path
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == "write")
+                {
+                    return None;
+                }
+                call.args.iter().nth(1)
+            },
+            |expr| matches!(expr, Expr::MethodCall(call) if defaulted_file_read(call, &aliases)),
+            &[],
+            |sink, origin| pairs.push((origin.span().start().line, sink.span().start().line)),
+        );
+        pairs.sort_unstable();
+        (pairs, incomplete)
+    }
+
+    #[test]
+    fn shared_flow_replays_build_read_default_at_write_sink() {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let path = "crates/modules/rustok-pages/build.rs";
+        let source = std::fs::read_to_string(workspace.join(path)).expect("owner source");
+        let (pairs, incomplete) = observe(&source);
+        assert_eq!(pairs.len(), 1, "{pairs:?}, incomplete {incomplete}");
+        let lines: Vec<_> = source.lines().collect();
+        let (origin, sink) = pairs[0];
+        assert!(lines[origin - 1].contains("fs::read(&src).unwrap_or_default()"));
+        assert!(lines[sink - 1].contains("fs::write(&bootstrap, content)"));
+        assert!(!incomplete, "{path}: unexpected incomplete flow");
+        let corrected = source.replace("fs::read(&src).unwrap_or_default()", "fs::read(&src)?");
+        assert!(observe(&corrected).0.is_empty());
+        let reused = source.replace(
+            "fs::write(&bootstrap, content)?;",
+            "audit(&content);\n            fs::write(&bootstrap, content)?;",
+        );
+        assert!(observe(&reused).0.is_empty());
+        let shadowed = source.replace(
+            "fs::write(&bootstrap, content)?;",
+            "let content = other();\n            fs::write(&bootstrap, content)?;",
+        );
+        assert!(observe(&shadowed).0.is_empty());
+    }
+}

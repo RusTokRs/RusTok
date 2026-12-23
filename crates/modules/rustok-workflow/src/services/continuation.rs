@@ -43,6 +43,10 @@ struct Progress {
     phase: Phase,
     confirmed: Vec<usize>,
     compensating: Option<Compensation>,
+    // due_at doubles as the worker's next poll time. Preserve the original
+    // wait deadline when authority withdrawal makes a due wait back off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deferred_wait_deadline: Option<Time>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -531,7 +535,7 @@ impl WorkflowEngine {
             None
         };
         Ok(Some(json!({
-            "step_id": step.id, "signal": signal, "wake_at": run.due_at,
+            "step_id": step.id, "signal": signal, "wake_at": run.wait_deadline(),
             "phase": run.progress.phase.name(), "attempt": run.progress.attempts,
             "compensating": run.progress.compensating.is_some(),
         })))
@@ -563,7 +567,7 @@ impl WorkflowEngine {
         let Some(tx) = run.claim(&self.db).await? else {
             return Ok(false);
         };
-        if run.due_at.is_some_and(|time| time <= Utc::now()) {
+        if run.wait_deadline().is_some_and(|time| time <= Utc::now()) {
             tx.rollback().await?;
             return Ok(false);
         }
@@ -607,6 +611,11 @@ impl WorkflowEngine {
     }
 
     async fn can_resume(&self, run: &Run) -> WorkflowResult<bool> {
+        // Native processes have no scenario author, but timers and signals
+        // still require current Workflow authority just like activity dispatch.
+        if run.plan.native_digest.is_some() {
+            return self.modules_enabled(run.tenant, &["workflow"]).await;
+        }
         let Some(author) = &run.plan.author else {
             return Ok(true);
         };
@@ -626,6 +635,9 @@ impl WorkflowEngine {
             // after withdrawal. No new effect may start from a revoked plan.
             if !matches!(run.progress.phase, Phase::Running(_)) && !self.can_resume(&run).await? {
                 if let Some(tx) = run.claim(&self.db).await? {
+                    if matches!(run.progress.phase, Phase::Timer(_) | Phase::Signal(_)) {
+                        run.progress.deferred_wait_deadline = run.wait_deadline();
+                    }
                     run.due_at = Some(Utc::now().fixed_offset() + Duration::seconds(30));
                     run.save(tx).await?;
                 }
@@ -798,6 +810,10 @@ impl Run {
             .ok_or(WorkflowError::ExecutionOutcomeUncertain(self.id))
     }
 
+    fn wait_deadline(&self) -> Option<Time> {
+        self.progress.deferred_wait_deadline.or(self.due_at)
+    }
+
     fn is_done(&self) -> bool {
         self.progress.position == self.steps().len()
     }
@@ -930,6 +946,7 @@ impl Run {
             update_receipt(tx, self.id, id, status, Value::Null, None).await?;
         }
         self.progress.phase = phase;
+        self.progress.deferred_wait_deadline = None;
         self.due_at = due;
         Ok(dispatch)
     }
@@ -947,6 +964,7 @@ impl Run {
         self.progress.position += 1;
         self.progress.attempts = 0;
         self.progress.phase = Phase::Ready;
+        self.progress.deferred_wait_deadline = None;
         self.due_at = Some(Utc::now().fixed_offset());
         if self.is_done() {
             self.finish();
@@ -982,6 +1000,7 @@ impl Run {
                 self.progress.position = 0;
                 self.progress.attempts = 0;
                 self.progress.phase = Phase::Ready;
+                self.progress.deferred_wait_deadline = None;
                 self.due_at = Some(Utc::now().fixed_offset());
                 return Ok(());
             }
@@ -1071,6 +1090,7 @@ impl Run {
                     )
                     .await?;
                     self.progress.phase = Phase::Retry(id);
+                    self.progress.deferred_wait_deadline = None;
                     self.due_at =
                         Some(Utc::now().fixed_offset() + Duration::milliseconds(delay as i64));
                 } else if safe && step.on_error == OnError::Skip {

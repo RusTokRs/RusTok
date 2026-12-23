@@ -1073,11 +1073,37 @@ fn ForumCategoryRail(
         "forum.categories.allTopicsHint",
         "View discussions across all categories",
     );
+    let mobile_open = RwSignal::new(false);
+    let selected_category = selected_category_id
+        .as_ref()
+        .and_then(|id| items.iter().find(|item| &item.id == id));
+    let current_label = selected_category
+        .map(|item| item.name.clone())
+        .unwrap_or_else(|| {
+            if all_topics_active {
+                all_topics_label.clone()
+            } else {
+                categories_label.clone()
+            }
+        });
+    let current_lang = selected_category
+        .map(|item| forum_storefront_content_lang(item.effective_locale.as_str()))
+        .unwrap_or_else(|| ui_content_lang.clone());
+    let mobile_categories_label = categories_label.clone();
 
     view! {
         <aside class="space-y-4 rounded-[1.75rem] border border-border bg-card p-5 shadow-sm xl:sticky xl:top-6 xl:self-start">
-            <div class="flex items-start justify-between gap-2">
-                <div>
+            <div class="flex min-w-0 items-center justify-between gap-2 xl:items-start">
+                <button type="button" aria-expanded=move || mobile_open.get().to_string()
+                    on:click=move |_| mobile_open.update(|open| *open = !*open)
+                    class="flex min-w-0 flex-1 items-center justify-between gap-2 text-start xl:hidden">
+                    <span class="min-w-0">
+                        <span class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{mobile_categories_label}</span>
+                        <bdi lang=current_lang dir="auto" class="block text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{current_label}</bdi>
+                    </span>
+                    <span aria-hidden="true" class="shrink-0 text-lg leading-none text-muted-foreground">{move || if mobile_open.get() { "−" } else { "+" }}</span>
+                </button>
+                <div class="hidden min-w-0 xl:block">
                     <p class="text-xs font-semibold uppercase tracking-[0.22em] text-muted-foreground">
                         {categories_label}
                     </p>
@@ -1096,10 +1122,15 @@ fn ForumCategoryRail(
                 </button>
             </div>
 
-            <div class="space-y-2">
+            <div class=move || if mobile_open.get() {
+                "max-h-[50vh] space-y-2 overflow-y-auto pe-1 xl:max-h-[65vh]"
+            } else {
+                "hidden max-h-[50vh] space-y-2 overflow-y-auto pe-1 xl:block xl:max-h-[65vh]"
+            }>
                 <a
                     href=all_topics_href
                     aria-current=all_topics_active.then_some("page")
+                    on:click=move |_| mobile_open.set(false)
                     class=format!("relative block overflow-hidden rounded-[1.35rem] border p-4 transition {}", forum_storefront_category_card_class(all_topics_active))
                 >
                     <span class=if all_topics_active { "absolute inset-y-0 start-0 w-1.5 bg-primary" } else { "absolute inset-y-0 start-0 w-1.5 bg-transparent" }></span>
@@ -1143,6 +1174,7 @@ fn ForumCategoryRail(
                             )
                             href=card.href
                             aria-current=card.is_active.then_some("page")
+                            on:click=move |_| mobile_open.set(false)
                         >
                             <span class=format!("absolute inset-y-0 start-0 w-1.5 {}", card.accent_class)></span>
                             <div class="ps-3">
