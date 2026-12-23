@@ -7,7 +7,6 @@ license.workspace = true
 description.workspace = true
 repository.workspace = true
 readme = "README.md"
-build = "build.rs"
 
 [package.metadata.docs.rs]
 all-features = true
@@ -17,7 +16,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 rustok-api = { workspace = true, optional = true }
 rustok-content-richtext = { workspace = true, optional = true }
-axum = { workspace = true, optional = true }
 async-graphql = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
@@ -61,10 +59,7 @@ server = [
     "dep:validator",
 ]
 graphql = ["server", "dep:async-graphql", "rustok-api/server"]
-richtext-assets = ["server", "dep:axum", "dep:rustok-web"]
-
-[build-dependencies]
-serde_json.workspace = true
+richtext-assets = ["dep:rustok-web", "rustok-web/richtext-assets"]
 
 [lints]
 workspace = true

@@ -14129,7 +14129,6 @@ version = "0.1.0"
 dependencies = [
  "async-graphql",
  "async-trait",
- "axum",
  "chrono",
  "proptest",
  "rustok-api",

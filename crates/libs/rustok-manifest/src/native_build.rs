@@ -293,6 +293,56 @@ mod-example = []
     }
 
     #[test]
+    fn embedded_admin_richtext_assets_do_not_select_content_runtime() {
+        let graph =
+            ServerFeatureGraph::from_cargo_toml(include_str!("../../../../apps/server/Cargo.toml"))
+                .unwrap();
+        let manifest =
+            crate::parse_modules_manifest(include_str!("../../../../modules.toml")).unwrap();
+        let core = manifest
+            .modules
+            .iter()
+            .filter(|(_, spec)| spec.required)
+            .map(|(slug, _)| slug.clone())
+            .collect::<BTreeSet<_>>();
+        for (name, additions) in [
+            ("core", &[][..]),
+            (
+                "crm",
+                &["party", "customer", "deal", "tasks", "calendar", "media"][..],
+            ),
+            ("blog", &["blog", "content", "taxonomy"][..]),
+        ] {
+            let mut installed = core.clone();
+            installed.extend(additions.iter().map(|slug| (*slug).to_owned()));
+            for (admin, storefront) in [(false, false), (true, false), (false, true), (true, true)]
+            {
+                let roots = graph
+                    .composition_roots(|slug| installed.contains(slug), admin, storefront)
+                    .unwrap();
+                let effective = graph.effective_module_slugs(&roots).unwrap();
+                assert!(
+                    unexpected_module_features(&effective, |slug| installed.contains(slug))
+                        .is_empty(),
+                    "unexpected module in {name} profile (admin={admin}, storefront={storefront}): {effective:?}",
+                );
+                assert!(
+                    graph
+                        .omitted_module_features(&effective, |slug| installed.contains(slug))
+                        .is_empty(),
+                    "selected module missing from {name} profile"
+                );
+                assert_eq!(effective.contains("content"), name == "blog");
+            }
+        }
+        assert!(graph.features["embed-admin"].contains(&"richtext-assets".to_owned()));
+        assert_eq!(
+            graph.features["richtext-assets"],
+            ["rustok-web/richtext-assets"]
+        );
+    }
+
+    #[test]
     fn marketplace_server_features_follow_reviewed_membership() {
         let graph =
             ServerFeatureGraph::from_cargo_toml(include_str!("../../../../apps/server/Cargo.toml"))

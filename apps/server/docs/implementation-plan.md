@@ -85,7 +85,10 @@ The embedded admin shell requests the shared RichText adapter from the
 root-relative `/richtext/frame` path. The server previously mounted the
 content-owned router only through storefront composition, leaving admin-only
 profiles without that route. `embed-admin` now enables `richtext-assets`, and
-the host mounts the owner router exactly once when no storefront is embedded.
+the host mounts the shared router exactly once when no storefront is embedded.
+The browser asset router has since been moved to the neutral `rustok-web`
+feature `richtext-assets`; serving the shared editor must not select the
+Content domain module.
 
 Admin static assets now receive a one-year immutable cache only when their
 filenames carry a content fingerprint. Stable names such as `output.css`,

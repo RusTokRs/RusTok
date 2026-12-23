@@ -1,0 +1,94 @@
+name: Embedded Admin richtext owner boundary
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/server/Cargo.toml"
+      - "apps/server/src/services/app_router.rs"
+      - "crates/libs/rustok-web/**"
+      - "crates/libs/rustok-manifest/src/native_build.rs"
+      - "crates/modules/rustok-content/Cargo.toml"
+      - "packages/richtext/dist/**"
+      - ".github/workflows/embedded-admin-richtext-owner-boundary.yml"
+  pull_request:
+    paths:
+      - "apps/server/Cargo.toml"
+      - "apps/server/src/services/app_router.rs"
+      - "crates/libs/rustok-web/**"
+      - "crates/libs/rustok-manifest/src/native_build.rs"
+      - "crates/modules/rustok-content/Cargo.toml"
+      - "packages/richtext/dist/**"
+      - ".github/workflows/embedded-admin-richtext-owner-boundary.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  selector:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Verify named profile module selection through the real feature graph
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-manifest --lib native_build::tests::embedded_admin_richtext_assets_do_not_select_content_runtime -- --exact | tee "$RUNNER_TEMP/richtext-selector.log"
+          grep -F 'test native_build::tests::embedded_admin_richtext_assets_do_not_select_content_runtime ... ok' "$RUNNER_TEMP/richtext-selector.log"
+
+  admin-router:
+    name: ${{ matrix.profile }} embedded admin editor
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: Core
+            features: "embed-admin,mod-translation"
+            expected_content: "0"
+          - profile: CRM
+            features: "embed-admin,mod-translation,mod-party,mod-customer,mod-deal,mod-tasks,mod-calendar,mod-media"
+            expected_content: "0"
+          - profile: Blog
+            features: "embed-admin,mod-translation,mod-blog"
+            expected_content: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: ${{ matrix.profile }}
+      - name: Record transitive Content features independently of owner selection
+        shell: bash
+        env:
+          PROFILE_FEATURES: ${{ matrix.features }}
+        run: |
+          cargo tree --locked -p rustok-server --no-default-features --features "$PROFILE_FEATURES" -e normal,build,features --prefix none > "$RUNNER_TEMP/server-features.log"
+          grep -E '^rustok-content( |$)' "$RUNNER_TEMP/server-features.log" || true
+      - name: Verify actual registered owner and exact mounted assets
+        shell: bash
+        env:
+          PROFILE_FEATURES: ${{ matrix.features }}
+          RUSTOK_EXPECT_CONTENT_OWNER: ${{ matrix.expected_content }}
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features "$PROFILE_FEATURES" --lib services::app_router::tests::admin_only_profile_serves_root_richtext_frame_assets -- --exact | tee "$RUNNER_TEMP/admin-richtext.log"
+          grep -F 'test services::app_router::tests::admin_only_profile_serves_root_richtext_frame_assets ... ok' "$RUNNER_TEMP/admin-richtext.log"
