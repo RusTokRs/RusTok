@@ -1368,24 +1368,54 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
 
     let shutdown = include_str!("../src/services/app_lifecycle.rs");
     assert!(shutdown.contains("event_runtime.shutdown_iggy()"));
-    assert!(broker.contains("rustok_events_module::open_iggy_transport("));
+    assert!(broker.contains("rustok_events_module::open_iggy_transport_with_cleanup_evidence("));
     assert!(!build.contains("IggyTransport"));
     assert!(!broker.contains("IggyTransport::new("));
+    assert!(!broker.contains("IggyTransportHandle::new("));
+    assert!(!broker.contains("rustok_iggy::"));
+    assert!(!broker.contains(".shutdown()"));
+    assert!(broker.contains("rustok_events_module::close_iggy_transport("));
+    assert!(broker.contains("IggyTransportOpenError::CleanupFailed("));
+    assert!(broker.contains("IggyTransportOpenError::CleanupTimedOut"));
+    assert!(broker.contains("record_startup_cleanup_failure("));
     assert!(broker.contains("ctx.shared_insert(self.module_delivery)"));
     assert!(broker.contains("ctx.shared_insert(config)"));
     let events = include_str!("../../../crates/modules/rustok-events-module/src/event_runtime.rs");
-    let open = events
-        .split_once("pub async fn open_iggy_transport(")
-        .and_then(|(_, tail)| tail.split_once("pub async fn shutdown_unpublished_iggy("))
+    let admit = events
+        .split_once("async fn open_admitted_iggy_transport<")
+        .and_then(|(_, tail)| {
+            tail.split_once("pub async fn open_iggy_transport_with_cleanup_evidence(")
+        })
         .expect("Events owns connector admission and unpublished cleanup")
         .0;
-    let precheck = open.find("may_admit_next_worker_operation(stop)").unwrap();
-    let connect = open.find("IggyTransport::new(config)").unwrap();
-    let postcheck = open.rfind("may_admit_next_worker_operation(stop)").unwrap();
-    let cleanup = open
-        .find("shutdown_unpublished_iggy(Some(&broker))")
+    let precheck = admit.find("may_admit_next_worker_operation(stop)").unwrap();
+    let connect = admit
+        .find("open().await.map_err(IggyTransportOpenError::Open)")
+        .unwrap();
+    let postcheck = admit
+        .rfind("may_admit_next_worker_operation(stop)")
+        .unwrap();
+    let cleanup = admit
+        .find("settle_unpublished_iggy_close(close(broker), grace).await?")
         .unwrap();
     assert!(precheck < connect && connect < postcheck && postcheck < cleanup);
+
+    let open = events
+        .split_once("pub async fn open_iggy_transport_with_cleanup_evidence(")
+        .and_then(|(_, tail)| tail.split_once("pub async fn open_iggy_transport("))
+        .unwrap()
+        .0;
+    assert!(open.contains("open_admitted_iggy_transport("));
+    assert!(open.contains("IggyTransport::new(config)"));
+    assert!(open.contains("close_iggy_transport(&broker).await"));
+    let close = events
+        .split_once("async fn settle_unpublished_iggy_close(")
+        .and_then(|(_, tail)| tail.split_once("async fn open_admitted_iggy_transport<"))
+        .unwrap()
+        .0;
+    assert!(close.contains("tokio::time::timeout(grace, close).await"));
+    assert!(close.contains("IggyTransportOpenError::CleanupFailed(error)"));
+    assert!(close.contains("IggyTransportOpenError::CleanupTimedOut"));
 
     let build = bootstrap
         .find("build_event_runtime(&runtime_ctx).await?")

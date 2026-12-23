@@ -7,6 +7,9 @@ on:
       - "apps/server/src/services/app_runtime.rs"
       - "apps/server/src/services/event_bus.rs"
       - "apps/server/src/services/event_transport_factory.rs"
+      - "apps/server/src/services/event_transport_factory/**"
+      - "crates/modules/rustok-events-module/src/event_runtime.rs"
+      - "crates/modules/rustok-events-module/src/lib.rs"
       - "apps/server/src/services/module_event_dispatcher.rs"
       - "apps/server/src/services/runtime_guardrails.rs"
       - "apps/server/src/services/runtime_guardrails_base.rs"
@@ -18,6 +21,9 @@ on:
       - "apps/server/src/services/app_runtime.rs"
       - "apps/server/src/services/event_bus.rs"
       - "apps/server/src/services/event_transport_factory.rs"
+      - "apps/server/src/services/event_transport_factory/**"
+      - "crates/modules/rustok-events-module/src/event_runtime.rs"
+      - "crates/modules/rustok-events-module/src/lib.rs"
       - "apps/server/src/services/module_event_dispatcher.rs"
       - "apps/server/src/services/runtime_guardrails.rs"
       - "apps/server/src/services/runtime_guardrails_base.rs"
@@ -57,3 +63,36 @@ jobs:
         run: cargo test -p rustok-server event_forwarder --lib
       - name: Clippy
         run: cargo clippy -p rustok-server --lib -- -D warnings
+
+
+  events-connector-admission:
+    name: Events connector admission and cleanup
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Verify Events connector admission under concurrent stop
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib event_runtime::tests::iggy_transport_ | tee "$RUNNER_TEMP/events-open.log"
+          grep -F 'test event_runtime::tests::iggy_transport_stop_after_open_preserves_cleanup_evidence ... ok' "$RUNNER_TEMP/events-open.log"
+          grep -F 'test event_runtime::tests::iggy_transport_open_failure_is_not_masked_by_concurrent_stop ... ok' "$RUNNER_TEMP/events-open.log"
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib iggy_bootstrap | tee "$RUNNER_TEMP/events-bootstrap.log"
+          grep -F 'test event_runtime::tests::stopped_iggy_bootstrap_does_not_attempt_connector_setup ... ok' "$RUNNER_TEMP/events-bootstrap.log"
+          grep -F 'test event_runtime::tests::active_iggy_bootstrap_propagates_configuration_failure ... ok' "$RUNNER_TEMP/events-bootstrap.log"
+      - name: Verify host preserves Events cleanup outcomes
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib services::event_transport_factory::iggy::tests::events_connector_ | tee "$RUNNER_TEMP/events-host.log"
+          grep -F 'test services::event_transport_factory::iggy::tests::events_connector_cleanup_evidence_reaches_host_shutdown ... ok' "$RUNNER_TEMP/events-host.log"
+          grep -F 'test services::event_transport_factory::iggy::tests::events_connector_open_failure_does_not_report_a_failed_close ... ok' "$RUNNER_TEMP/events-host.log"
+          cargo test --locked -p rustok-server --no-default-features --test event_bus_runtime_guard configured_event_runtime_is_published_before_dispatcher_startup -- --exact | tee "$RUNNER_TEMP/events-boundary.log"
+          grep -F 'test configured_event_runtime_is_published_before_dispatcher_startup ... ok' "$RUNNER_TEMP/events-boundary.log"
