@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
 import test from 'node:test';
-import { findThreadPostIndex } from './thread-navigation.ts';
+import { findThreadPostIndex, forumThreadPostSelector } from './thread-navigation.ts';
 
 const source = readFileSync(
   new URL('./use-thread-navigation.ts', import.meta.url),
@@ -24,7 +24,8 @@ function harness(initial) {
     pendingEffects = [];
   const frames = new Map(),
     listeners = new Map(),
-    scrolled = [];
+    scrolled = [],
+    focused = [];
   let stateIndex = 0,
     refIndex = 0,
     effectIndex = 0,
@@ -50,7 +51,10 @@ function harness(initial) {
     removeEventListener: (type, fn) => listeners.get(type)?.delete(fn),
   };
   const root = {
-    querySelectorAll: () => posts,
+    querySelectorAll: (selector) => {
+      assert.equal(selector, forumThreadPostSelector());
+      return posts;
+    },
     querySelector: (selector) => {
       const n = Number(selector.match(/="(\d+)"/)[1]);
       return posts.find((p) => Number(p.dataset.threadPostNumber) === n);
@@ -58,6 +62,7 @@ function harness(initial) {
   };
   const bindings = {
     findThreadPostIndex,
+    forumThreadPostSelector,
     window,
     ResizeObserver: class {
       observe() {}
@@ -95,6 +100,7 @@ function harness(initial) {
   )(...Object.values(bindings));
   return {
     scrolled,
+    focused,
     frames,
     listeners,
     setPosts(tops) {
@@ -103,6 +109,10 @@ function harness(initial) {
           dataset: { threadPostNumber: String(i + 1) },
           getBoundingClientRect() {
             return { top: this.top };
+          },
+          focus: (options) => {
+            assert.deepEqual(options, { preventScroll: true });
+            focused.push(i + 1);
           },
           scrollIntoView: () => scrolled.push(i + 1),
         };
@@ -200,6 +210,7 @@ test('last loads before scrolling, blocks same-tick duplicate clicks, and waits 
   nav = h.render({ loadedReplies: 3, hasMore: false });
   h.commit();
   assert.deepEqual(h.scrolled, [4]);
+  assert.deepEqual(h.focused, [4]);
   assert.equal(nav.isNavigating, false);
 });
 
@@ -266,6 +277,7 @@ test('beginning and an already loaded end need no fetch; invalid positions are i
   h.commit();
   await nav.jumpToPost(-2);
   assert.deepEqual(h.scrolled, [1, 2]);
+  assert.deepEqual(h.focused, [1, 2]);
 });
 
 test('position clamps immediately when a refresh replaces a long prefix', () => {

@@ -3,6 +3,8 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import {
   findThreadPostIndex,
+  forumThreadPostSelector,
+  FORUM_REPLY_POST_SELECTOR,
   loadThreadReplyPages,
   MAX_THREAD_NAVIGATION_PAGES,
   parseThreadPostNumber,
@@ -380,4 +382,26 @@ test('both reading panes offer end continuation and preserve position after a fa
   assert.match(hook, /if \(!result.complete\) setIncomplete[^;]+;\s*\/\/[^\n]+\s*if \(result.failed\) return;/);
   const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
   assert.match(host, /else if target == ForumReplyNavigation::End \{\s*set_jump_incomplete.set\(cursor.is_some\(\)\);\s*if !succeeded \{\s*return;/);
+});
+
+test('post selection only addresses owner-rendered opening and direct reply roots', () => {
+  const opening = ':scope > [data-thread-post-number="1"]';
+  const replies = ':scope > [data-forum-thread-replies] > [data-forum-reply-list] > article[data-thread-post-number]';
+  assert.equal(FORUM_REPLY_POST_SELECTOR, replies);
+  assert.equal(forumThreadPostSelector(), opening + ', ' + replies);
+  assert.equal(forumThreadPostSelector(1), opening);
+  assert.equal(forumThreadPostSelector(7), replies + '[data-thread-post-number="7"]');
+  for (const component of ['thread-panel.tsx', 'topic-detail-view.tsx']) {
+    const source = readFileSync(new URL('./' + component, import.meta.url), 'utf8');
+    assert.match(source, /<div[^>]+data-thread-post-number=\{1\} tabIndex=\{-1\}/);
+    assert.match(source, /<div data-forum-thread-replies=""/);
+    assert.match(source, /<div data-forum-reply-list=""/);
+    assert.doesNotMatch(source, /data-forum-post\s+data-thread-post-number=\{1\}/);
+  }
+  const hook = readFileSync(new URL('./use-thread-navigation.ts', import.meta.url), 'utf8');
+  assert.match(hook, /querySelectorAll<HTMLElement>\(\s*forumThreadPostSelector\(\)/);
+  assert.match(hook, /querySelector<HTMLElement>\(\s*forumThreadPostSelector\(jump.post\)/);
+  assert.match(hook, /target.focus\(\{ preventScroll: true \}\);\s*target.scrollIntoView/);
+  const deepLink = readFileSync(new URL('./reply-anchor.ts', import.meta.url), 'utf8');
+  assert.ok(deepLink.includes(replies + '[data-forum-post]'));
 });
