@@ -1328,3 +1328,14 @@ for non-registry hosts. Full/Worker own recovery; API/SSR admit only.
 The [Email cutover rehearsal and acceptance](../../rustok-email/docs/implementation-plan.md#deployment-cutover-rehearsal-and-acceptance-source-only)
 records coordinated deployment, evidence and failure-handling requirements.
 The existing ADR production gate is unchanged; runtime evidence remains pending.
+
+## Credential admission limits
+
+Auth's 16 KiB complete-token wire limit is shared by issuers, verifiers and
+worker credential consumers. OAuth app policy, consent, code/refresh
+admission and request permission projection use the bounded scope contract
+in `rustok-api`. Existing oversized or malformed persisted policies fail
+closed; no silent truncation or automatic rewriting of authority occurs.
+GraphQL credential-related admin writes and session reads are charged to the
+Auth rate limiter once per distinct alias. Focused regression tests cover the
+wire and parsed-list bounds, malformed principals and GraphQL classification.

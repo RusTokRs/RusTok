@@ -1,20 +1,57 @@
+/// Keep OAuth scope parsing and matching bounded independently of the
+/// transport's body limit. The aggregate budget leaves room for signed JWT
+/// metadata and Base64 expansion within Auth's 16 KiB credential limit.
+pub const MAX_OAUTH_SCOPE_BYTES: usize = 8192;
+pub const MAX_OAUTH_SCOPE_COUNT: usize = 256;
+pub const MAX_OAUTH_SCOPE_TOKEN_BYTES: usize = 512;
+
 /// Validate one OAuth scope token, not a space-delimited scope parameter.
 /// RFC 6749 section 3.3 permits visible ASCII except double quote and backslash.
 pub fn is_oauth_scope_token(scope: &str) -> bool {
     !scope.is_empty()
+        && scope.len() <= MAX_OAUTH_SCOPE_TOKEN_BYTES
         && scope
             .bytes()
             .all(|byte| byte.is_ascii_graphic() && !matches!(byte, 0x22 | 0x5c))
+}
+
+/// Validate the same budget for a parsed list or persisted policy. An empty
+/// list carries no authority; flows that require scopes reject it separately.
+pub fn oauth_scope_list_is_bounded(scopes: &[String]) -> bool {
+    if scopes.len() > MAX_OAUTH_SCOPE_COUNT {
+        return false;
+    }
+    let mut bytes = scopes.len().saturating_sub(1);
+    for scope in scopes {
+        if !is_oauth_scope_token(scope) {
+            return false;
+        }
+        let Some(next) = bytes.checked_add(scope.len()) else {
+            return false;
+        };
+        if next > MAX_OAUTH_SCOPE_BYTES {
+            return false;
+        }
+        bytes = next;
+    }
+    true
 }
 
 /// Parse the RFC 6749 section 3.3 wire value: one or more scope tokens
 /// separated by exactly one ASCII space. An omitted value is handled by
 /// the caller; an empty or malformed supplied value is not a default.
 pub fn parse_oauth_scope_parameter(value: &str) -> Option<Vec<String>> {
-    value
-        .split(' ')
-        .map(|scope| is_oauth_scope_token(scope).then(|| scope.to_owned()))
-        .collect()
+    if value.len() > MAX_OAUTH_SCOPE_BYTES {
+        return None;
+    }
+    let mut scopes = Vec::new();
+    for scope in value.split(' ') {
+        if scopes.len() == MAX_OAUTH_SCOPE_COUNT || !is_oauth_scope_token(scope) {
+            return None;
+        }
+        scopes.push(scope.to_owned());
+    }
+    Some(scopes)
 }
 
 /// Check whether a requested OAuth scope is admitted by an allowed scope list.
@@ -47,7 +84,29 @@ pub fn scope_matches(allowed: &[String], requested: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_oauth_scope_token, scope_matches};
+    use super::*;
+
+    #[test]
+    fn wire_and_list_share_token_count_and_aggregate_limits() {
+        let scopes = vec!["x".to_string(); MAX_OAUTH_SCOPE_COUNT];
+        assert!(oauth_scope_list_is_bounded(&scopes));
+        assert_eq!(
+            parse_oauth_scope_parameter(&scopes.join(" ")),
+            Some(scopes.clone())
+        );
+        let mut too_many = scopes;
+        too_many.push("x".into());
+        assert!(!oauth_scope_list_is_bounded(&too_many));
+        assert!(parse_oauth_scope_parameter(&too_many.join(" ")).is_none());
+        let overlong = "x".repeat(MAX_OAUTH_SCOPE_TOKEN_BYTES + 1);
+        assert!(!is_oauth_scope_token(&overlong));
+        assert!(parse_oauth_scope_parameter(&overlong).is_none());
+        let oversized = vec!["x".repeat(MAX_OAUTH_SCOPE_TOKEN_BYTES); 17];
+        assert!(!oauth_scope_list_is_bounded(&oversized));
+        assert!(parse_oauth_scope_parameter(&oversized.join(" ")).is_none());
+        assert!(parse_oauth_scope_parameter("").is_none());
+        assert!(parse_oauth_scope_parameter("read  write").is_none());
+    }
 
     #[test]
     fn nested_namespace_wildcard_matches_only_its_descendants() {

@@ -88,7 +88,7 @@ pub use crypto::{
 pub use error::AuthError;
 pub use jwt::{
     Claims, EmailVerificationClaims, InviteClaims, IssuedAccessToken, IssuedOauthAccessToken,
-    OauthAccessTokenInput, PasswordResetClaims, decode_access_token,
+    MAX_AUTH_JWT_BYTES, OauthAccessTokenInput, PasswordResetClaims, decode_access_token,
     decode_email_verification_token, decode_invite_token, decode_password_reset_token,
     encode_access_token, encode_email_verification_token, encode_invite_token,
     encode_oauth_access_token, encode_password_reset_token, issue_direct_access_token,

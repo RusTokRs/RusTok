@@ -108,6 +108,12 @@ pub fn normalize_email(raw: &str) -> Result<String> {
             "Email must not contain whitespace or control characters".to_string(),
         ));
     }
+    // Reject grossly oversized input before allocating its lowercase form.
+    if trimmed.len() > MAX_EMAIL_LENGTH_CHARS * 4 {
+        return Err(AuthError::Validation(format!(
+            "Email must be at most {MAX_EMAIL_LENGTH_CHARS} characters"
+        )));
+    }
     let normalized = trimmed.to_lowercase();
     if normalized.chars().count() > MAX_EMAIL_LENGTH_CHARS {
         return Err(AuthError::Validation(format!(

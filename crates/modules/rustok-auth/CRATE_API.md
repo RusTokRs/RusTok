@@ -203,3 +203,15 @@ The administrative user deletion API is deactivation; physical removal is
 staged after owner retention, not an evidence-erasing cascade. The database
 also refuses premature terminal deletion using a conservative database-time
 lower bound; the owner sweep independently verifies time.
+
+### Bounded credential admission
+
+Auth issues and accepts complete JWT wire values of at most 16 KiB for every
+purpose; malformed compact segments are refused before verification. Issuer
+and audience are canonical, bounded deployment values. OAuth scope admission
+uses the shared `rustok-api::context` policy (256 entries, 512 bytes per token,
+8 KiB combined including delimiters). Persisted oversized or malformed scope
+policies fail closed, never truncate; reconfigure such an app before issuing
+new credentials. Empty service scopes still confer no authority. GraphQL
+session listing and credential-producing administrative mutations consume
+the shared Auth ingress budget, including aliases.

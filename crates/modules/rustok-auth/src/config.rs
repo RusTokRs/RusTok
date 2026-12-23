@@ -952,19 +952,24 @@ pub fn build_auth_config_from_document(
 
 /// Validate auth config invariants owned by `rustok-auth`.
 fn validate_auth_policy(config: &AuthConfig) -> Result<()> {
-    tracing::debug!(
-        issuer = %config.issuer,
-        audience = %config.audience,
-        "Validating auth configuration"
-    );
-    if config.issuer.trim().is_empty() {
+    tracing::debug!("Validating auth configuration");
+    // Keep deployment-owned JWT metadata within the shared issuance budget.
+    // Reject padded or control-bearing identities rather than normalizing them.
+    const MAX_JWT_IDENTITY_BYTES: usize = 512;
+    let valid_identity = |value: &str| {
+        !value.is_empty()
+            && value.len() <= MAX_JWT_IDENTITY_BYTES
+            && value.trim() == value
+            && !value.chars().any(char::is_control)
+    };
+    if !valid_identity(&config.issuer) {
         return Err(AuthError::Internal(
-            "JWT issuer must not be empty".to_string(),
+            "JWT issuer is empty, noncanonical or oversized".into(),
         ));
     }
-    if config.audience.trim().is_empty() {
+    if !valid_identity(&config.audience) {
         return Err(AuthError::Internal(
-            "JWT audience must not be empty".to_string(),
+            "JWT audience is empty, noncanonical or oversized".into(),
         ));
     }
     if !(MIN_ACCESS_EXPIRATION_SECS..=MAX_ACCESS_EXPIRATION_SECS)
@@ -1832,6 +1837,10 @@ mod tests {
         assert!(config.clone().with_expiration(0, 900).is_err());
         assert!(config.clone().with_issuer(" ").is_err());
         assert!(config.clone().with_audience("").is_err());
+        assert!(config.clone().with_issuer(" padded").is_err());
+        assert!(config.clone().with_audience("admin\nlog").is_err());
+        assert!(config.clone().with_issuer("x".repeat(513)).is_err());
+        assert!(config.clone().with_audience("x".repeat(513)).is_err());
         assert!(
             config
                 .clone()

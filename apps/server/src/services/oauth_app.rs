@@ -16,7 +16,9 @@ use crate::services::oauth_token_service::{
 use chrono::Utc;
 use reqwest::Url;
 use rustok_api::Permission;
-use rustok_api::context::{is_oauth_scope_token, restrict_permissions_to_scopes, scope_matches};
+use rustok_api::context::{
+    oauth_scope_list_is_bounded, restrict_permissions_to_scopes, scope_matches,
+};
 use rustok_core::{Rbac, UserRole};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -1003,6 +1005,8 @@ impl OAuthAppService {
         }
         let allowed_scopes = app.scopes_list();
         if scopes.is_empty()
+            || !oauth_scope_list_is_bounded(&allowed_scopes)
+            || !oauth_scope_list_is_bounded(&scopes)
             || scopes
                 .iter()
                 .any(|scope| scope.trim().is_empty() || !scope_matches(&allowed_scopes, scope))
@@ -1054,7 +1058,8 @@ impl OAuthAppService {
                     let granted = consent
                         .scopes_list()
                         .map_err(|_| Error::InternalServerError)?;
-                    scopes.iter().all(|scope| scope_matches(&granted, scope))
+                    oauth_scope_list_is_bounded(&granted)
+                        && scopes.iter().all(|scope| scope_matches(&granted, scope))
                 }
                 None => false,
             };
@@ -1098,7 +1103,9 @@ impl OAuthAppService {
             let granted = consent
                 .scopes_list()
                 .map_err(|_| Error::InternalServerError)?;
-            if !scopes.iter().all(|scope| scope_matches(&granted, scope)) {
+            if !oauth_scope_list_is_bounded(&granted)
+                || !scopes.iter().all(|scope| scope_matches(&granted, scope))
+            {
                 return Err(Error::Unauthorized(
                     "OAuth consent no longer covers requested scopes".to_string(),
                 ));
@@ -1379,6 +1386,11 @@ impl OAuthAppService {
 
         if let Some(c) = consent {
             let granted_scopes = c.scopes_list().map_err(|_| Error::InternalServerError)?;
+            if !oauth_scope_list_is_bounded(requested_scopes)
+                || !oauth_scope_list_is_bounded(&granted_scopes)
+            {
+                return Ok(false);
+            }
             // Check if all requested scopes are covered by granted scopes
             for req_scope in requested_scopes {
                 if !scope_matches(&granted_scopes, req_scope) {
@@ -2698,9 +2710,9 @@ fn validate_app_configuration(
         ));
     }
 
-    if scopes.iter().any(|scope| !is_oauth_scope_token(scope)) {
+    if !oauth_scope_list_is_bounded(scopes) {
         return Err(Error::BadRequest(
-            "Each OAuth scope must be one non-empty scope token".to_string(),
+            "OAuth scopes are invalid or exceed the scope list budget".to_string(),
         ));
     }
 

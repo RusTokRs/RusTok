@@ -17,7 +17,10 @@ use axum::{
     routing::{get, post},
 };
 use reqwest::Url;
-use rustok_api::{AuthPrincipalKind, context::parse_oauth_scope_parameter};
+use rustok_api::{
+    AuthPrincipalKind,
+    context::{oauth_scope_list_is_bounded, parse_oauth_scope_parameter},
+};
 pub use rustok_auth::{
     AuthorizeRequest, BrowserAuthorizeRequest, BrowserSessionResponse, ConsentRequest,
     RevokeRequest, TokenErrorResponse, TokenRequest, TokenResponse,
@@ -1217,6 +1220,15 @@ fn validate_authorization_scopes(
         return Err(TokenErrorResponse {
             error: "invalid_scope".to_string(),
             error_description: error_description.to_string(),
+        });
+    }
+
+    if !oauth_scope_list_is_bounded(allowed_scopes)
+        || !oauth_scope_list_is_bounded(&requested_scopes)
+    {
+        return Err(TokenErrorResponse {
+            error: "invalid_scope".into(),
+            error_description: "OAuth scopes are invalid or exceed the scope list budget".into(),
         });
     }
 

@@ -37,7 +37,8 @@ pub trait AuthGraphqlRateLimiter: Send + Sync {
 pub struct AuthGraphqlRateLimiterHandle(pub Arc<dyn AuthGraphqlRateLimiter>);
 
 /// Credential surfaces, including authenticated password changes and session revocation.
-/// The set mirrors credential operations behind the dedicated REST auth limiter.
+/// The set mirrors the dedicated REST credential surface and includes
+/// GraphQL-only administrative operations that issue or rotate credentials.
 /// Each invocation consumes the shared per-IP budget, regardless of credentials,
 /// tenant, or transport.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -54,6 +55,12 @@ enum AuthGraphqlSurface {
     Logout,
     RevokeSession,
     RevokeAllSessions,
+    Sessions,
+    CreateUser,
+    UpdateUser,
+    IssueUserInvite,
+    CreateOAuthApp,
+    RotateOAuthAppSecret,
 }
 
 impl AuthGraphqlSurface {
@@ -71,6 +78,12 @@ impl AuthGraphqlSurface {
             (OperationType::Mutation, "logout") => Some(Self::Logout),
             (OperationType::Mutation, "revokeSession") => Some(Self::RevokeSession),
             (OperationType::Mutation, "revokeAllSessions") => Some(Self::RevokeAllSessions),
+            (OperationType::Query, "sessions") => Some(Self::Sessions),
+            (OperationType::Mutation, "createUser") => Some(Self::CreateUser),
+            (OperationType::Mutation, "updateUser") => Some(Self::UpdateUser),
+            (OperationType::Mutation, "issueUserInvite") => Some(Self::IssueUserInvite),
+            (OperationType::Mutation, "createOAuthApp") => Some(Self::CreateOAuthApp),
+            (OperationType::Mutation, "rotateOAuthAppSecret") => Some(Self::RotateOAuthAppSecret),
             _ => None,
         }
     }
@@ -89,6 +102,12 @@ impl AuthGraphqlSurface {
             Self::Logout => "logout",
             Self::RevokeSession => "revoke_session",
             Self::RevokeAllSessions => "revoke_all_sessions",
+            Self::Sessions => "sessions",
+            Self::CreateUser => "create_user",
+            Self::UpdateUser => "update_user",
+            Self::IssueUserInvite => "issue_user_invite",
+            Self::CreateOAuthApp => "create_oauth_app",
+            Self::RotateOAuthAppSecret => "rotate_oauth_app_secret",
         }
     }
 }
@@ -303,14 +322,13 @@ impl Extension for AuthGraphqlRateLimitPolicyExtension {
                         exceeded.retry_after,
                     );
                 }
-                Err(AuthGraphqlRateLimitError::BackendUnavailable(reason)) => {
+                Err(AuthGraphqlRateLimitError::BackendUnavailable(_)) => {
                     metrics::record_rate_limit_backend_unavailable(limiter.0.namespace());
                     metrics::record_module_error("auth", "rate_limit_backend_unavailable", "error");
                     tracing::error!(
                         operation_name_present = operation_name.is_some(),
                         surface = surface.name(),
                         tenant_id = %tenant.id,
-                        %reason,
                         "Auth GraphQL rate limit backend unavailable"
                     );
                     return error_response(
@@ -433,6 +451,30 @@ mod tests {
                 AuthGraphqlSurface::RevokeSession,
                 AuthGraphqlSurface::RevokeSession,
                 AuthGraphqlSurface::RevokeAllSessions,
+            ]
+        );
+    }
+
+    #[test]
+    fn charges_session_reads_and_administrative_credential_operations_per_alias() {
+        let sessions = parse_query(
+            "query { a:sessions { __typename } b:sessions { __typename } me { __typename } }",
+        )
+        .unwrap();
+        assert_eq!(
+            auth_graphql_fields(&sessions, None),
+            vec![AuthGraphqlSurface::Sessions, AuthGraphqlSurface::Sessions]
+        );
+        let mutations = parse_query("mutation { createUser { __typename } updateUser { __typename } issueUserInvite { __typename } createOAuthApp { __typename } first:rotateOAuthAppSecret { __typename } second:rotateOAuthAppSecret { __typename } }").unwrap();
+        assert_eq!(
+            auth_graphql_fields(&mutations, None),
+            vec![
+                AuthGraphqlSurface::CreateUser,
+                AuthGraphqlSurface::UpdateUser,
+                AuthGraphqlSurface::IssueUserInvite,
+                AuthGraphqlSurface::CreateOAuthApp,
+                AuthGraphqlSurface::RotateOAuthAppSecret,
+                AuthGraphqlSurface::RotateOAuthAppSecret,
             ]
         );
     }

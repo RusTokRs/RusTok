@@ -20,10 +20,14 @@ impl AuthPrincipalKind {
     ) -> Option<Self> {
         match grant_type {
             "direct" if client_id.is_none() && !session_id.is_nil() => Some(Self::DirectUser),
-            "authorization_code" if client_id.is_some() && session_id.is_nil() => {
+            "authorization_code"
+                if client_id.is_some_and(|id| !id.is_nil()) && session_id.is_nil() =>
+            {
                 Some(Self::DelegatedUser)
             }
-            "client_credentials" if client_id.is_some() && session_id.is_nil() => {
+            "client_credentials"
+                if client_id.is_some_and(|id| !id.is_nil()) && session_id.is_nil() =>
+            {
                 Some(Self::Service)
             }
             _ => None,

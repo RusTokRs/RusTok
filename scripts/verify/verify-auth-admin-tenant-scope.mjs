@@ -14,10 +14,10 @@ const fail = (message) => {
 
 for (const marker of [
   'fn require_auth_admin_tenant_scope(',
-  'if auth_tenant_id == resolved_tenant_id',
+  'rustok_auth::require_auth_admin_tenant_match(auth_tenant_id, resolved_tenant_id)',
   'code = "auth.admin_tenant_scope_mismatch"',
   'boundary = "auth_admin_native_transport"',
-  'Err(ServerFnError::new("Auth admin access is denied"))',
+  'ServerFnError::new("Auth admin access is denied")',
   'fn auth_admin_scope_requires_matching_tenant()',
 ]) {
   if (!source.includes(marker)) fail(`auth admin tenant-scope guard missing ${marker}`);
@@ -25,8 +25,8 @@ for (const marker of [
 
 const scopeCall = 'require_auth_admin_tenant_scope(auth.tenant_id, tenant.id)?;';
 const scopeCallCount = source.split(scopeCall).length - 1;
-if (scopeCallCount !== 2) {
-  fail(`auth admin tenant-scope guard must be called exactly twice, found ${scopeCallCount}`);
+if (scopeCallCount !== 3) {
+  fail(`auth admin tenant-scope guard must cover both reads and shared mutation admission, found ${scopeCallCount}`);
 }
 
 for (const [endpoint, permission] of [
@@ -42,6 +42,21 @@ for (const [endpoint, permission] of [
   if (scopeIndex < 0 || permissionIndex < 0 || scopeIndex >= permissionIndex) {
     fail(`${endpoint} must bind authenticated and resolved tenants before RBAC admission`);
   }
+}
+
+const owner = readFileSync(new URL('crates/modules/rustok-auth/src/admin_mutations.rs', root), 'utf8');
+const ownerGuard = owner.slice(owner.indexOf('pub fn require_auth_admin_tenant_match('), owner.indexOf('#[async_trait]', owner.indexOf('pub fn require_auth_admin_tenant_match(')));
+if (!ownerGuard.includes('authenticated_tenant_id.is_nil()') ||
+    !ownerGuard.includes('authenticated_tenant_id != resolved_tenant_id') ||
+    !ownerGuard.includes('AuthAdminMutationError::Unauthorized')) {
+  fail('Auth owner must refuse nil or unequal tenant identities');
+}
+const extractStart = source.indexOf('async fn extract_auth_admin_tenant()');
+const mutationStart = source.indexOf('async fn user_mutation_context(', extractStart);
+if (extractStart < 0 || mutationStart < 0 ||
+    !source.slice(extractStart, mutationStart).includes(scopeCall) ||
+    !source.slice(mutationStart).includes('extract_auth_admin_tenant().await?')) {
+  fail('Auth admin mutation context must reuse owner tenant admission');
 }
 
 console.log(
