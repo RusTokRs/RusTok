@@ -2436,6 +2436,38 @@ prevents jointly stale owner/worker configuration from reverifying newer
 evidence under older revisions. A durable policy authority and explicit
 rollback semantics remain separate owner work.
 
+### Static release and native candidate admission fences
+
+Migration 000343 closes SQLite's explicit-rowid replacement path on the
+immutable native candidate build input; PostgreSQL retains its existing
+immutable-row guards. Candidate lease claim and renewal require a live
+database-clock deadline before commit, including exact retries. These
+fences do not stop external work.
+
+Release admission and revocation authorize on the owner transaction and
+recheck authority before each successful commit, including replay. Admission
+releases the preflight transaction before independent verification, then
+reacquires authority and locks before publishing the decision. Missing or
+invalid rollout singleton state denies new release admission. The shared
+idempotency ledger and exact operation subtype must both exist on replay;
+orphan receipts and contradictory subtypes fail closed. Revocation clears
+matching desired/observed rollout heads, including terminal failed or
+degraded rollouts, without creating a duplicate terminal status event.
+
+Signed bootstrap import requires canonical signature encoding and valid
+signed policy and revision fields. It checks the signed validity window
+against database time after locking both distribution and release state
+and immediately before committing. Concurrent exact imports converge on
+one receipt; replay requires the original signed build, completion and
+release/admission evidence and a still-fresh target. Ordinary release
+admission cannot authorize a signed-bootstrap preparation.
+
+The owner operations do not establish production authorizer/installer
+composition or outside-candidate process observation. Release lineage
+currently records a predecessor on admission; reconciliation with the
+serving predecessor at transition and revocation of a recovery source
+(not just its target) remain open rollout safety work.
+
 ### Schedule digest upgrade note (R3-41)
 
 Schedule binding digests are computed over the canonical six-field cron

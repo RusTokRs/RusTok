@@ -1835,28 +1835,38 @@ pub(crate) async fn revoke_rollouts_for_release(
         if rollout.distribution_release_id != release_id {
             continue;
         }
+        // Clearing head pointers is required even when the rollout already
+        // has a failure/degraded status. Preserve the earlier failure record
+        // instead of rewriting it as a fictitious new status transition.
         let next_status = match rollout.status {
             ModuleStaticDistributionRolloutStatus::Preparing
             | ModuleStaticDistributionRolloutStatus::Activating => {
-                ModuleStaticDistributionRolloutStatus::Failed
+                Some(ModuleStaticDistributionRolloutStatus::Failed)
             }
             ModuleStaticDistributionRolloutStatus::Converged => {
-                ModuleStaticDistributionRolloutStatus::Degraded
+                Some(ModuleStaticDistributionRolloutStatus::Degraded)
             }
-            _ => continue,
+            ModuleStaticDistributionRolloutStatus::Failed
+            | ModuleStaticDistributionRolloutStatus::Degraded
+            | ModuleStaticDistributionRolloutStatus::Superseded => None,
         };
-        let failure = ModuleReconciliationFailure {
-            code: "release_revoked".to_string(),
-            detail: format!("distribution release was revoked under policy `{policy_revision}`"),
-        };
-        update_rollout_status(
-            transaction,
-            rollout.rollout_id,
-            rollout.status,
-            next_status,
-            Some(&failure),
-        )
-        .await?;
+        if let Some(next_status) = next_status {
+            let failure = ModuleReconciliationFailure {
+                code: "release_revoked".to_string(),
+                detail: format!(
+                    "distribution release was revoked under policy `{policy_revision}`"
+                ),
+            };
+            update_rollout_status(
+                transaction,
+                rollout.rollout_id,
+                rollout.status,
+                next_status,
+                Some(&failure),
+            )
+            .await?;
+            status_events.push((rollout.clone(), next_status, failure));
+        }
         next_state_revision = next_state_revision
             .checked_add(1)
             .ok_or(ModuleStaticDistributionRolloutError::RevisionOverflow)?;
@@ -1866,7 +1876,6 @@ pub(crate) async fn revoke_rollouts_for_release(
         if observed_rollout_id == Some(rollout.rollout_id) {
             observed_rollout_id = None;
         }
-        status_events.push((rollout, next_status, failure));
     }
     if next_state_revision != state.revision {
         advance_rollout_state(
@@ -8978,6 +8987,31 @@ mod tests {
             .expect("status row");
         let status: String = row.try_get("", "status").expect("status");
         assert_eq!(status, "failed");
+
+        // A failed desired head may still reference a now-revoked release
+        // in an existing ledger. Clear it without changing its recorded
+        // failure or emitting a second fictitious status transition.
+        database.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_static_distribution_rollout_state SET desired_rollout_id=?1 WHERE state_id='current'",
+            vec![rollout_id.to_string().into()],
+        )).await.unwrap();
+        let transaction = database.begin().await.unwrap();
+        revoke_rollouts_for_release(
+            &transaction,
+            &infrastructure,
+            release_id,
+            &context,
+            "policy-revoked",
+        )
+        .await
+        .unwrap();
+        transaction.commit().await.unwrap();
+        let state = super::load_rollout_state(&database, false).await.unwrap();
+        assert!(state.desired_id.is_none());
+        assert!(state.observed_id.is_none());
+        assert_eq!(state.revision, 3);
+        assert_eq!(event_writer.0.lock().unwrap().len(), 1);
     }
 
     fn digest(character: char) -> String {

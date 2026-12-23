@@ -130,7 +130,16 @@ below wherever they differ.
   priority; busy groups are skipped without attempt charge. This is not
   physical quiescence. Verification transport now bounds connect/readiness/
   verify calls without a shared RPC mutex; static distribution build lease
-  decisions use the database wall clock after build and attempt locks. R3-23 closed: UI collision checks read the admission-time
+  decisions use the database wall clock after build and attempt locks. Native
+  intake migration 000343 closes SQLite explicit-rowid replacement; native
+  lease claims/renewals recheck the deadline before commit. Signed bootstrap
+  uses a database-clock validity window under both state fences and exact
+  concurrent-replay validation. Release admission/revocation require
+  transaction-bound authority and commit checks, with verification outside
+  the owner transaction and consistent common/subtype receipts. Revocation
+  clears matching terminal rollout heads. These changes do not mount
+  production host authority or resolve transition-time predecessor lineage
+  and recovery-source revocation. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in
