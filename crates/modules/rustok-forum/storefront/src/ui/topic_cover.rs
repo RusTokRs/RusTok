@@ -230,8 +230,12 @@ pub(super) fn TopicCoverEditor(
     view! {
         <div class="space-y-2 rounded-xl border border-border p-3">
             <button type="button" aria-expanded=move || open.get()
-                class="text-sm font-semibold hover:underline"
+                disabled=move || busy.get()
+                class="text-sm font-semibold hover:underline disabled:opacity-50"
                 on:click=move |_| {
+                    if busy.get_untracked() {
+                        return;
+                    }
                     let next = !open.get_untracked();
                     open.set(next);
                     if next && state.get_untracked().is_none() {
@@ -294,7 +298,8 @@ pub(super) fn TopicCoverEditor(
                     </button>
                 </Show>
                 <Show when=move || issue.get() || upload_notice.get().is_some_and(|(success, _)| !success)>
-                    <button type="button" class="text-sm underline" on:click=move |_| load.run(())>
+                    <button type="button" disabled=move || busy.get()
+                        class="text-sm underline disabled:opacity-50" on:click=move |_| load.run(())>
                         {reload_label.get_value()}
                     </button>
                 </Show>

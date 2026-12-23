@@ -97,8 +97,9 @@ export function TopicCoverEditor({ topicId, locale, tenantSlug, token, onCoverCh
   }
 
   return <div className="space-y-2 rounded-xl border border-border p-3">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
-      className="text-sm font-semibold hover:underline">
+    <button type="button" aria-expanded={open} disabled={busy}
+      onClick={() => { if (!busy) setOpen(value => !value); }}
+      className="text-sm font-semibold hover:underline disabled:opacity-50">
       {forum('editTopicCover')}
     </button>
     {open && <div className="space-y-2">
@@ -138,7 +139,8 @@ export function TopicCoverEditor({ topicId, locale, tenantSlug, token, onCoverCh
         onClick={() => void save()} className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50">
         {forum('saveTopicCover')}
       </button>}
-      {(issue || uploadStatus === 'pending' || uploadStatus === 'failed') && <button type="button" className="text-sm underline" onClick={() => setReload(value => value + 1)}>
+      {(issue || uploadStatus === 'pending' || uploadStatus === 'failed') && <button type="button" disabled={busy} className="text-sm underline disabled:opacity-50"
+        onClick={() => { if (!busy) setReload(value => value + 1); }}>
         {forum('reloadTopicCover')}
       </button>}
     </div>}

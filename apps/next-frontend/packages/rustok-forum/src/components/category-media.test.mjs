@@ -86,3 +86,12 @@ test('pending uploaded cover is selected only after a later admitted read', () =
   assert.match(leptos, /pending_upload\.try_set\(Some\(uploaded_id\.clone\(\)\)\)/);
   assert.match(leptos, /pending_id\.as_ref\(\)\.is_some_and[\s\S]*editor\.can_choose && editor\.choices\.iter\(\)\.any/);
 });
+
+test('cover editor cannot discard an in-flight upload or save by closing or reloading', () => {
+  const next = readFileSync(new URL('./topic-cover-editor.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/topic_cover.rs', import.meta.url), 'utf8');
+  assert.match(next, /aria-expanded=\{open\} disabled=\{busy\}\s+onClick=\{\(\) => \{ if \(!busy\) setOpen/);
+  assert.match(next, /disabled=\{busy\} className="text-sm underline disabled:opacity-50"\s+onClick=\{\(\) => \{ if \(!busy\) setReload/);
+  assert.match(leptos, /aria-expanded=move \|\| open\.get\(\)\s+disabled=move \|\| busy\.get\(\)[\s\S]*?on:click=move \|_\| \{\s+if busy\.get_untracked\(\) \{\s+return;/);
+  assert.match(leptos, /disabled=move \|\| busy\.get\(\)\s+class="text-sm underline disabled:opacity-50" on:click=move \|_\| load\.run\(\(\)\)/);
+});
