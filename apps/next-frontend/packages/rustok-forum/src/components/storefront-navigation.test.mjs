@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { tocScrollDelta } from '../../../../src/shared/ui/table-of-contents-scroll.ts';
+import { revealScrollportItem, tocScrollDelta } from '../../../../src/shared/ui/table-of-contents-scroll.ts';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
 import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
@@ -44,7 +44,7 @@ test('active outline entries reveal themselves inside the list, never by scrolli
   const nextToc = readFileSync(new URL('../../../../src/shared/ui/table-of-contents.tsx', import.meta.url), 'utf8');
   const leptosToc = readFileSync(new URL('../../../../../../crates/ui/rustok-ui/leptos/src/toc.rs', import.meta.url), 'utf8');
   assert.match(nextToc, /if \(activeItemId === undefined \|\| headings.length < minHeadings\) return/);
-  assert.match(nextToc, /if \(delta !== 0\) list.scrollTop \+= delta/);
+  assert.match(nextToc, /revealScrollportItem\(list,/);
   assert.match(leptosToc, /if let Some\(active\) = active_item_id/);
   assert.match(leptosToc, /list_ref.try_get_untracked\(\).flatten\(\)/);
   assert.match(leptosToc, /list.set_scroll_top\(/);
@@ -334,7 +334,9 @@ test('a forum outline is collapsed on mobile, stays open on desktop and re-revea
   assert.match(toc, /aria-expanded=\{mobileOpen\}/);
   assert.match(toc, /collapseOnMobile && !mobileOpen \? "hidden lg:block"/);
   assert.match(toc, /new ResizeObserver\(revealCurrent\)/);
-  assert.match(toc, /list.clientHeight === 0/);
+  assert.match(toc, /revealScrollportItem\(list,/);
+  const helper = readFileSync(new URL('../../../../src/shared/ui/table-of-contents-scroll.ts', import.meta.url), 'utf8');
+  assert.match(helper, /list.clientHeight === 0/);
   assert.match(host, /let outline_open = RwSignal::new\(false\)/);
   assert.match(host, /<TableOfContents[^>]+mobile_open=outline_open/);
   assert.ok(host.indexOf('let outline_open = RwSignal::new(false)') < host.indexOf('mobile_open=outline_open'));
@@ -365,4 +367,41 @@ test('mobile category rail shows the selected section without moving the entire 
   assert.match(rail, /items.iter\(\).find\(\|item\| &item.id == id\)/);
   assert.match(rail, /aria-expanded=move \|\| mobile_open.get\(\).to_string\(\)/);
   assert.equal((rail.match(/on:click=move \|_\| mobile_open.set\(false\)/g) ?? []).length, 2);
+});
+
+test('shared scrollport reveal brings the selected category into view without page scrolling', () => {
+  const selector = ':scope > a[aria-current="page"]';
+  let top = 200, bottom = 240;
+  const list = {
+    clientHeight: 100,
+    scrollHeight: 400,
+    scrollTop: 40,
+    clientTop: 2,
+    getBoundingClientRect: () => ({ top: 50 }),
+    querySelector: (value) => {
+      assert.equal(value, selector);
+      return { getBoundingClientRect: () => ({ top, bottom }) };
+    },
+  };
+  revealScrollportItem(list, selector);
+  assert.equal(list.scrollTop, 128);
+  top = 80; bottom = 100;
+  revealScrollportItem(list, selector);
+  assert.equal(list.scrollTop, 128);
+  top = 30; bottom = 60;
+  revealScrollportItem(list, selector);
+  assert.equal(list.scrollTop, 106);
+  list.clientHeight = 0;
+  revealScrollportItem(list, selector);
+  assert.equal(list.scrollTop, 106);
+  const next = readFileSync(new URL('./category-rail.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const rail = native.slice(native.indexOf('fn ForumCategoryRail('), native.indexOf('fn ForumThreadPanel('));
+  assert.match(next, /revealScrollportItem\(list, ':scope > a\[aria-current="page"\]'\)/);
+  assert.match(next, /\[mobileOpen, selectedCategoryId, categories\]/);
+  assert.match(next, /resize.disconnect\(\)/);
+  assert.match(rail, /category_list_ref.try_get_untracked\(\).flatten\(\)/);
+  assert.match(rail, /reveal_scrollport_item\(/);
+  assert.ok(rail.includes(':scope > a[aria-current="page"]'));
+  assert.doesNotMatch(rail, /scroll_into_view\(/);
 });

@@ -1090,6 +1090,37 @@ fn ForumCategoryRail(
         .map(|item| forum_storefront_content_lang(item.effective_locale.as_str()))
         .unwrap_or_else(|| ui_content_lang.clone());
     let mobile_categories_label = categories_label.clone();
+    let category_list_ref = NodeRef::<leptos::html::Div>::new();
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        use leptos::ev;
+        use leptos::leptos_dom::helpers::{request_animation_frame, window_event_listener};
+        use leptos::wasm_bindgen::JsCast;
+        use rustok_ui_leptos::toc::reveal_scrollport_item;
+
+        let (viewport_revision, set_viewport_revision) = signal(0_u32);
+        let resize = window_event_listener(ev::resize, move |_| {
+            let _ = set_viewport_revision.try_update(|value| *value = value.wrapping_add(1));
+        });
+        on_cleanup(move || resize.remove());
+        Effect::new(move |_| {
+            let _ = viewport_revision.get();
+            let _ = mobile_open.get();
+            if category_list_ref.get().is_none() {
+                return;
+            }
+            request_animation_frame(move || {
+                let Some(list) = category_list_ref.try_get_untracked().flatten() else {
+                    return;
+                };
+                reveal_scrollport_item(
+                    list.unchecked_ref::<web_sys::Element>(),
+                    r#":scope > a[aria-current="page"]"#,
+                );
+            });
+        });
+    }
 
     view! {
         <aside class="space-y-4 rounded-[1.75rem] border border-border bg-card p-5 shadow-sm xl:sticky xl:top-6 xl:self-start">
@@ -1122,7 +1153,7 @@ fn ForumCategoryRail(
                 </button>
             </div>
 
-            <div class=move || if mobile_open.get() {
+            <div node_ref=category_list_ref class=move || if mobile_open.get() {
                 "max-h-[50vh] space-y-2 overflow-y-auto pe-1 xl:max-h-[65vh]"
             } else {
                 "hidden max-h-[50vh] space-y-2 overflow-y-auto pe-1 xl:block xl:max-h-[65vh]"

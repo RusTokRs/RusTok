@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { revealScrollportItem } from '@/shared/ui/table-of-contents-scroll';
 import Link from '@/shared/locale/shopper-navigation';
 import { ForumCategoryImage } from './category-media';
 import { forumCategoryLink, forumFeedHref } from './category-route';
@@ -47,10 +48,23 @@ export function CategoryRail({
 }: CategoryRailProps) {
   const forum = useTranslations('Forum');
   const [mobileOpen, setMobileOpen] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
   const selectedCategory = categories.find((category) => category.id === selectedCategoryId);
   const currentLabel = selectedCategoryId
     ? selectedCategory?.name ?? forum('categories')
     : forum('allTopics');
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const revealCurrent = () => revealScrollportItem(list, ':scope > a[aria-current="page"]');
+    revealCurrent();
+    if (typeof ResizeObserver === 'undefined') return;
+    const resize = new ResizeObserver(revealCurrent);
+    resize.observe(list);
+    return () => resize.disconnect();
+  }, [mobileOpen, selectedCategoryId, categories]);
+
   return (
     <aside className="space-y-4 rounded-[1.75rem] border border-border bg-card p-5 shadow-sm xl:sticky xl:top-6 xl:self-start">
       <div className="flex min-w-0 items-center justify-between gap-2 xl:items-start">
@@ -87,7 +101,7 @@ export function CategoryRail({
         )}
       </div>
 
-      <div className={`max-h-[50vh] space-y-2 overflow-y-auto pe-1 xl:max-h-[65vh] ${mobileOpen ? "" : "hidden xl:block"}`}>
+      <div ref={listRef} className={`max-h-[50vh] space-y-2 overflow-y-auto pe-1 xl:max-h-[65vh] ${mobileOpen ? "" : "hidden xl:block"}`}>
         {/* All Categories Option */}
         <Link
           href={forumFeedHref(indexHref, tagId, search, tab)}
