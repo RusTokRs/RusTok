@@ -510,7 +510,7 @@ async fn fetch_catalog_page(
     if let Some(offset) = offset {
         request = request.query(&[("limit", REGISTRY_CATALOG_PAGE_SIZE), ("offset", offset)]);
     }
-    let response = request.send().await?.error_for_status()?;
+    let response = require_registry_ok(request.send().await?)?;
     let mut totals = response
         .headers()
         .get_all(REGISTRY_CATALOG_TOTAL_COUNT_HEADER)
@@ -551,7 +551,7 @@ async fn fetch_module_from_path(
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let response = response.error_for_status()?;
+    let response = require_registry_ok(response)?;
     let bytes = read_bounded_response(response, max_response_bytes).await?;
     let module = serde_json::from_slice::<RegistryCatalogModule>(&bytes)?;
     anyhow::ensure!(
@@ -559,6 +559,17 @@ async fn fetch_module_from_path(
         "marketplace registry detail did not match the requested module slug"
     );
     Ok(Some(registry_module_into_catalog(module, registry_id)?))
+}
+
+fn require_registry_ok(response: Response) -> anyhow::Result<Response> {
+    // reqwest's error_for_status accepts 3xx responses. The catalog contract
+    // has no redirect, partial representation or conditional response here.
+    anyhow::ensure!(
+        response.status() == reqwest::StatusCode::OK,
+        "unexpected marketplace registry HTTP status: {}",
+        response.status()
+    );
+    Ok(response)
 }
 
 fn with_registry_locale(
@@ -1081,6 +1092,59 @@ mod tests {
         );
         assert_eq!(provider.provider_health().consecutive_failures, 0);
         assert!(provider.provider_health().last_success_unix_ms.is_some());
+    }
+
+    #[tokio::test]
+    async fn registry_non_ok_responses_cannot_become_successful_catalogs() {
+        use axum::http::StatusCode;
+
+        let app = Router::new()
+            .route(
+                registry_catalog_path(),
+                get(|| async {
+                    (StatusCode::FOUND, Json(catalog_paging_payload(&["alpha"])))
+                }),
+            )
+            .route(
+                registry_catalog_module_path(),
+                get(|| async {
+                    (
+                        StatusCode::PARTIAL_CONTENT,
+                        Json(catalog_paging_payload(&["alpha"]).modules.remove(0)),
+                    )
+                }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let provider = HardenedRegistryMarketplaceProvider::new(
+            Some(base.clone()),
+            client,
+            Duration::from_secs(60),
+            1024 * 1024,
+            64 * 1024,
+            1,
+        );
+
+        let query = MarketplaceCatalogQuery::default();
+        assert!(provider.load_catalog(&base, &query).await.is_err());
+        assert!(
+            provider
+                .fetch_module(&base, "alpha", &query.registry_locale)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            provider.provider_health().status,
+            MarketplaceProviderHealthStatus::Degraded
+        );
+        assert_eq!(provider.provider_health().consecutive_failures, 2);
+        server.abort();
     }
 
     #[tokio::test]

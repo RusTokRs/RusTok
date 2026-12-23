@@ -2758,8 +2758,10 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   still run at the external provider. Paged and legacy unpaged remote responses
   reject duplicate module slugs, noncanonical slug identities and duplicate
   release version identities before caching or recording provider health as
-  ready. A configured fetch capacity above Tokio's semaphore range is a
-  startup configuration error, not a panic.
+  ready. Both remote list and detail require HTTP 200, and only a detail
+  HTTP 404 is an authoritative miss; redirects or partial content are not
+  catalog representations. A configured fetch capacity above Tokio's semaphore
+  range is a startup configuration error, not a panic.
   Local module search uses the name and description in the caller's release
   projection, including locale fallback, not the pre-projection manifest text.
   The reference HTTP catalog uses the same Unicode case-folding with canonical
