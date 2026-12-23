@@ -34,12 +34,13 @@ tracks the shared manifest check and outstanding deployment evidence.
 
 ## Public contracts
 
-- [ ] [Webhook admission](../src/webhook.rs) constructs an in-process Tenant
-  reader and resolves the Workflow scenario factory from the host. Verify
-  both against selected public contracts. Preserve active-tenant resolution,
-  signature verification and replay identity. Test absence, withdrawal and
-  failure without falling back to a local provider. Coordinate the
-  [Workflow package change](../../rustok-workflow/docs/implementation-plan.md#contract-package).
+- [x] [Webhook admission](../src/webhook.rs) resolves the installed Tenant
+  read factory and Workflow scenario factory from host runtime extensions.
+  Tenant lookup has a bounded deadline; a missing provider fails closed
+  rather than falling back to a local reader. The original signed bytes
+  are passed to the Workflow owner. Source regressions cover missing
+  bindings, exact tenant resolution and duplicate signature headers.
+  Runtime execution and webhook deployment evidence still require maintainer tests.
 
 ## Build selection
 
