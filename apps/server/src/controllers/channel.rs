@@ -23,7 +23,6 @@ use crate::context::OptionalChannel;
 use crate::error::{Error, Result, http_error};
 use crate::extractors::{auth::CurrentUser, tenant::CurrentTenant};
 use crate::middleware::channel::invalidate_tenant_channel_cache;
-use crate::models::oauth_apps;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 async fn bootstrap(
@@ -71,7 +70,7 @@ async fn bootstrap(
         .collect::<Vec<_>>();
     available_modules.sort_by(|left, right| left.slug.cmp(&right.slug));
 
-    let mut oauth_apps = oauth_apps::Entity::find_active_hydrated_for_locale_by_tenant(
+    let mut oauth_apps = rustok_auth_ports::embedded::read_active_oauth_application_options(
         ctx.db(),
         tenant.id,
         resolved_locale
@@ -93,7 +92,7 @@ async fn bootstrap(
         name: app.name.clone(),
         slug: app.slug.clone(),
         app_type: app.app_type.clone(),
-        is_active: app.is_active(),
+        is_active: app.is_active,
     })
     .collect::<Vec<_>>();
     oauth_apps.sort_by(|left, right| left.slug.cmp(&right.slug));
@@ -672,10 +671,6 @@ async fn create_resolution_rule(
     ensure_policy_set_belongs_to_tenant(&ctx, tenant.id, policy_set_id).await?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, input.action_channel_id).await?;
 
-    if let Some(oauth_app_id) = input.oauth_app_id {
-        ensure_oauth_app_belongs_to_tenant(&ctx, tenant.id, oauth_app_id).await?;
-    }
-
     let service = ChannelService::new(ctx.db_clone());
     let rule = service
         .create_resolution_rule_for_tenant(
@@ -710,15 +705,6 @@ async fn update_resolution_rule(
 
     if let Some(edit) = &input.action_channel_id {
         ensure_channel_belongs_to_tenant(&ctx, tenant.id, edit.value).await?;
-    }
-
-    if let Some(edit) = &input.oauth_app_id {
-        let trimmed = edit.value.trim();
-        if !trimmed.is_empty() {
-            let app_uuid = Uuid::parse_str(trimmed)
-                .map_err(|_| Error::BadRequest("Invalid oauth_app_id UUID".to_string()))?;
-            ensure_oauth_app_belongs_to_tenant(&ctx, tenant.id, app_uuid).await?;
-        }
     }
 
     let service = ChannelService::new(ctx.db_clone());
@@ -891,26 +877,6 @@ async fn ensure_policy_set_belongs_to_tenant(
         .get_resolution_policy_set_for_tenant(tenant_id, policy_set_id)
         .await
         .map_err(map_channel_error)?;
-    Ok(())
-}
-
-/// Proves the OAuth app is an active app of the caller's tenant.
-///
-/// A foreign or unknown identifier answers `404`, exactly like
-/// `ensure_channel_belongs_to_tenant` and `ensure_policy_set_belongs_to_tenant`:
-/// answering `400` here made the response code itself disclose that the app
-/// exists in another tenant.
-async fn ensure_oauth_app_belongs_to_tenant(
-    ctx: &ServerRuntimeContext,
-    tenant_id: Uuid,
-    oauth_app_id: Uuid,
-) -> Result<()> {
-    let oauth_apps = oauth_apps::Entity::find_active_by_tenant(ctx.db(), tenant_id)
-        .await
-        .map_err(Error::from)?;
-    if !oauth_apps.iter().any(|app| app.id == oauth_app_id) {
-        return Err(Error::NotFound);
-    }
     Ok(())
 }
 

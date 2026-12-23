@@ -301,13 +301,15 @@ impl ChannelService {
             // Channel. Admit the existing tenant before taking any lifecycle,
             // resource, generation or journal lock. KEY SHARE prevents deletion
             // and identity movement without blocking ordinary tenant settings.
-            txn.query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id FROM tenants WHERE id = $1 FOR KEY SHARE",
-                [tenant_id.into()],
-            ))
+            if !rustok_api::storage_namespace::pin_storage_namespace(
+                &txn,
+                tenant_id,
+                rustok_api::storage_namespace::NamespaceLockWait::Wait,
+            )
             .await?
-            .ok_or(ChannelError::NotFound(tenant_id))?;
+            {
+                return Err(ChannelError::NotFound(tenant_id));
+            }
         }
         Ok(txn)
     }
@@ -633,7 +635,7 @@ impl ChannelService {
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let id = channel.id;
-        Self::pin_oauth_cascade_parents(&txn, id, None).await?;
+        Self::pin_oauth_cascade_parents(&txn, tenant_id, id, None).await?;
         let successor = if channel.is_default {
             Self::lock_oldest_active_successor(&txn, tenant_id, id).await?
         } else {
@@ -2027,6 +2029,7 @@ impl ChannelService {
     /// resolution generation, without waiting on a competing Auth deletion.
     async fn pin_oauth_cascade_parents(
         txn: &DatabaseTransaction,
+        tenant_id: Uuid,
         channel_id: Uuid,
         binding_id: Option<Uuid>,
     ) -> ChannelResult<()> {
@@ -2035,28 +2038,35 @@ impl ChannelService {
             // SQLite owner writes already reserve the single writer.
             return Ok(());
         }
-        txn.query_all_raw(Statement::from_sql_and_values(
-            backend,
-            "SELECT app.id FROM oauth_apps app
-             JOIN channel_oauth_apps binding ON binding.oauth_app_id = app.id
-             WHERE binding.channel_id = $1
-               AND ($2::uuid IS NULL OR binding.id = $2)
-             ORDER BY app.id FOR KEY SHARE OF app NOWAIT",
-            [channel_id.into(), binding_id.into()],
-        ))
-        .await
-        .map_err(|error| {
+        let mut selection = channel_oauth_app::Entity::find()
+            .filter(channel_oauth_app::Column::ChannelId.eq(channel_id));
+        if let Some(binding_id) = binding_id {
+            selection = selection.filter(channel_oauth_app::Column::Id.eq(binding_id));
+        }
+        let app_ids = selection
+            .select_only()
+            .column(channel_oauth_app::Column::OauthAppId)
+            .into_tuple::<Uuid>()
+            .all(txn)
+            .await?;
+        let pinned = rustok_auth_ports::embedded::pin_oauth_application_references(
+            txn, tenant_id, &app_ids,
+        ).await.map_err(|error| {
             if PostgresTransactionConflict::classify(backend, &error)
                 == Some(PostgresTransactionConflict::LockUnavailable)
             {
                 ChannelError::Conflict(
-                    "An OAuth application is being removed or its identity changed. Retry the Channel operation."
-                        .into(),
+                    "An OAuth application is being removed or its identity changed. Retry the Channel operation.".into(),
                 )
             } else {
                 ChannelError::Database(error)
             }
         })?;
+        if !pinned {
+            return Err(ChannelError::Conflict(
+                "An OAuth application identity changed. Retry the Channel operation.".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -2071,18 +2081,11 @@ impl ChannelService {
         // Channel already owns lower-ranked resource/lifecycle locks, so never
         // wait for an Auth writer that may need those rows or their cascades.
         let backend = txn.get_database_backend();
-        let query = "SELECT id FROM oauth_apps WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE AND revoked_at IS NULL";
-        let sql = if backend == DbBackend::Postgres {
-            format!("{query} FOR SHARE NOWAIT")
-        } else {
-            // INVARIANT: SQLite transaction uses BEGIN IMMEDIATE.
-            query.to_string()
-        };
-        txn.query_one_raw(Statement::from_sql_and_values(
-            backend,
-            sql,
-            [oauth_app_id.into(), tenant_id.into()],
-        ))
+        let active = rustok_auth_ports::embedded::lock_active_oauth_application(
+            txn,
+            tenant_id,
+            oauth_app_id,
+        )
         .await
         .map_err(|error| {
             if PostgresTransactionConflict::classify(backend, &error)
@@ -2094,8 +2097,10 @@ impl ChannelService {
             } else {
                 ChannelError::Database(error)
             }
-        })?
-        .ok_or(ChannelError::NotFound(oauth_app_id))?;
+        })?;
+        if !active {
+            return Err(ChannelError::NotFound(oauth_app_id));
+        }
         Ok(())
     }
 
@@ -2143,7 +2148,7 @@ impl ChannelService {
             .await?;
         // Unlike a new binding, removal is valid for inactive/revoked apps.
         // Pin only the selected parent, before the cascaded child row.
-        Self::pin_oauth_cascade_parents(&txn, channel_id, Some(binding_id)).await?;
+        Self::pin_oauth_cascade_parents(&txn, tenant_id, channel_id, Some(binding_id)).await?;
         let query = channel_oauth_app::Entity::find_by_id(binding_id)
             .filter(channel_oauth_app::Column::ChannelId.eq(channel_id));
         let binding = Self::lock_channel_child_selection(&txn, query)
@@ -3304,18 +3309,31 @@ impl ChannelService {
         if backend == DbBackend::Postgres {
             // Recheck the entire observed identity under lock: the original
             // nonlocking read may have raced with deletion or key movement.
+            let pinned = rustok_api::storage_namespace::pin_storage_namespace(
+                txn,
+                tenant_id,
+                rustok_api::storage_namespace::NamespaceLockWait::NoWait,
+            )
+            .await
+            .map_err(|error| {
+                if PostgresTransactionConflict::classify(backend, &error).is_some() {
+                    ChannelError::Conflict(
+                        "Channel identity is being modified. Retry the entire write.".into(),
+                    )
+                } else {
+                    ChannelError::Database(error)
+                }
+            })?;
+            if !pinned {
+                return Err(ChannelError::Conflict(
+                    "Channel namespace changed before write admission. Reload and retry.".into(),
+                ));
+            }
             txn.query_one_raw(Statement::from_sql_and_values(
                 backend,
-                "SELECT c.id FROM channels c JOIN tenants t ON t.id = c.tenant_id
-                 WHERE c.tenant_id = $1 AND c.id = $2 AND c.slug = $3
-                 FOR KEY SHARE OF t, c NOWAIT",
-                [
-                    tenant_id.into(),
-                    identity.id.into(),
-                    identity.slug.clone().into(),
-                ],
-            ))
-            .await
+                "SELECT id FROM channels WHERE tenant_id = $1 AND id = $2 AND slug = $3 FOR KEY SHARE NOWAIT",
+                [tenant_id.into(), identity.id.into(), identity.slug.clone().into()],
+            )).await
             .map_err(|error| {
                 if PostgresTransactionConflict::classify(backend, &error).is_some() {
                     ChannelError::Conflict(
@@ -3417,15 +3435,9 @@ async fn tenant_default_locale(
     db: &impl ConnectionTrait,
     tenant_id: Uuid,
 ) -> ChannelResult<TenantLocale> {
-    let row = db
-        .query_one_raw(Statement::from_sql_and_values(
-            db.get_database_backend(),
-            "SELECT default_locale FROM tenants WHERE id = $1",
-            [tenant_id.into()],
-        ))
+    let locale = rustok_api::storage_namespace::read_namespace_default_locale_on(db, tenant_id)
         .await?
-        .ok_or_else(|| ChannelError::Validation("Channel tenant does not exist".to_string()))?;
-    let locale: String = row.try_get("", "default_locale")?;
+        .ok_or_else(|| ChannelError::Validation("Channel namespace does not exist".to_string()))?;
     TenantLocale::new(&locale).map_err(|error| ChannelError::Validation(error.to_string()))
 }
 

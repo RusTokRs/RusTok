@@ -30,6 +30,9 @@ const FIXTURE_FILES = [
   "crates/modules/rustok-channel/src/migrations/m20261213_000018_unique_channel_target_identity.rs",
   "crates/modules/rustok-channel/src/homepage_assignments.rs",
   "crates/modules/rustok-channel/src/homepage_web_routing.rs",
+  "crates/modules/rustok-auth/ports/src/embedded.rs",
+  "crates/modules/rustok-channel/Cargo.toml",
+  "crates/modules/rustok-events-module/Cargo.toml",
 ];
 
 function buildFixture(mutate = () => {}) {
@@ -283,7 +286,7 @@ test("fails when a foreign OAuth app answers 400 instead of 404", () => {
     write(
       CONTROLLER,
       original(CONTROLLER)
-        .replace("    if !oauth_apps.iter().any(|app| app.id == oauth_app_id) {\n        return Err(Error::NotFound);", '    if !oauth_apps.iter().any(|app| app.id == oauth_app_id) {\n        return Err(Error::BadRequest("OAuth app does not belong to the current tenant".to_string()));'),
+        .replace("ChannelError::NotFound(_) => Error::NotFound,", 'ChannelError::NotFound(_) => Error::BadRequest("OAuth app does not belong to the current tenant".to_string()),'),
     );
   }, "must not answer 400");
 });
@@ -391,4 +394,18 @@ test("fails when a stale Web routing target silently inherits", () => {
     const file = "crates/modules/rustok-channel/src/homepage_web_routing.rs";
     write(file, original(file) + "\nenum WebRoutingTargetPolicy { InheritIfMissing }\n");
   }, "stale Web routing target must not inherit");
+});
+
+
+test("fails when Channel depends directly on the Tenant engine", () => {
+  const manifest = "crates/modules/rustok-channel/Cargo.toml";
+  expectFailure(({ write, original }) => {
+    write(manifest, original(manifest).replace("[dependencies]", "[dependencies]\nrustok-tenant.workspace = true"));
+  }, "must not require the Tenant engine");
+});
+
+test("fails when Channel reads Auth storage directly", () => {
+  expectFailure(({ write, original }) => {
+    write(SERVICE, 'const PRIVATE_QUERY: &str = "SELECT id FROM oauth_apps";\n' + original(SERVICE));
+  }, "must not directly query private namespace or Auth tables");
 });

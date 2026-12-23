@@ -456,8 +456,30 @@ const oauthBind = childWrites.get("bind_oauth_app");
 const oauthAppLock = functionBody(service, "async fn lock_active_oauth_app(");
 requireOrder(oauthBind, "Self::lock_active_oauth_app", "exec_without_returning(&txn)",
   "OAuth binding locks the admitted app before the binding upsert");
-requireText(oauthAppLock, "id = $1 AND tenant_id = $2 AND is_active = TRUE", "OAuth app admission is active and tenant-scoped");
-requireText(oauthAppLock, "FOR SHARE", "OAuth app admission blocks concurrent deactivation");
+const authReferences = read("crates/modules/rustok-auth/ports/src/embedded.rs");
+requireText(oauthAppLock, "rustok_auth_ports::embedded::lock_active_oauth_application(", "Channel delegates OAuth admission to the Auth owner");
+requireText(authReferences, "id = $1 AND tenant_id = $2 AND is_active = TRUE AND revoked_at IS NULL", "OAuth app admission is active, unrevoked and namespace-scoped");
+requireText(authReferences, "FOR SHARE NOWAIT", "OAuth app admission blocks concurrent deactivation without deadlock");
+requireText(authReferences, "tenant_id = $1 AND id IN ({binds}) ORDER BY id FOR KEY SHARE NOWAIT", "Auth pins cascade parents in deterministic order");
+requireText(service, "rustok_api::storage_namespace::pin_storage_namespace(", "Channel uses the platform namespace contract");
+requireText(service, "rustok_api::storage_namespace::read_namespace_default_locale_on(", "Channel uses the platform fallback contract");
+const nativeAdmin = read("crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs");
+for (const source of [service.split("#[cfg(test)]")[0], nativeAdmin]) {
+  if (/\b(?:FROM|JOIN)\s+(?:tenants|oauth_apps|oauth_app_translations)\b/i.test(source))
+    problems.push("Channel runtime must not directly query private namespace or Auth tables");
+}
+requireText(nativeAdmin, "rustok_auth_ports::embedded::read_active_oauth_application_options(", "Native admin uses Auth directory");
+const channelManifest = read("crates/modules/rustok-channel/Cargo.toml");
+const eventsManifest = read("crates/modules/rustok-events-module/Cargo.toml");
+const channelTranslation = read("crates/modules/rustok-channel/src/translation_target.rs");
+if (/^rustok-(?:tenant|outbox(?:-storage)?)\s*[.=]/m.test(channelManifest))
+  problems.push("Channel must not require the Tenant engine or a concrete Events backend");
+requireText(channelManifest, 'features = ["owner-operation-receipts"]', "Channel uses the minimal Events receipt contract");
+requireText(eventsManifest, 'owner-operation-receipts = ["dep:rustok-outbox-storage"]', "The Events receipt contract does not install a worker");
+requireText(channelTranslation, "rustok_events_module::owner_operation_receipts", "Channel receipts use the Events contract");
+if (channelTranslation.includes("rustok_outbox_storage"))
+  problems.push("Channel translations must not call concrete Outbox storage");
+requireText(read(CONTROLLER), "rustok_auth_ports::embedded::read_active_oauth_application_options(", "REST admin uses Auth directory");
 for (const name of ["remove_module_binding", "revoke_oauth_app_binding"]) {
   const body = childWrites.get(name);
   requireOrder(body, ".begin_channel_child_write(tenant_id, channel_id)", "Self::lock_channel_child_selection", `${name} rechecks the channel and locks the response row`);
@@ -605,8 +627,8 @@ requireText(ports, "PortErrorKind::Conflict", "ports use PortErrorKind::Conflict
 const controller = read(CONTROLLER);
 requireText(controller, "ChannelError::Conflict(_) =>", "REST maps the conflict");
 requireText(controller, "StatusCode::CONFLICT", "REST answers 409");
-const oauthGuard = functionBody(controller, "async fn ensure_oauth_app_belongs_to_tenant(", "\n}");
-if (!oauthGuard.includes("Error::NotFound"))
+if (!oauthAppLock.includes("ChannelError::NotFound(oauth_app_id)") ||
+    !controller.includes("ChannelError::NotFound(_) => Error::NotFound"))
   problems.push("a foreign OAuth app must answer 404, like a foreign channel or policy set");
 if (/Error::BadRequest\(\s*"OAuth app/.test(controller))
   problems.push("a foreign OAuth app must not answer 400: the status code would disclose that the app exists in another tenant");
