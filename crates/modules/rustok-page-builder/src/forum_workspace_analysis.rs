@@ -1,5 +1,7 @@
 //! Inspect released, artifact-local Forum markers without reading Forum data.
-use crate::forum_workspace_slot::{FORUM_WORKSPACE_ATTRIBUTE, ForumWorkspaceSlot};
+use crate::forum_workspace_slot::{
+    FORUM_WORKSPACE_ATTRIBUTE, ForumSlotPlacement, ForumWorkspaceSlot,
+};
 use html5ever::{QualName, local_name, ns, parse_fragment, tendril::TendrilSink};
 use markup5ever_rcdom::{NodeData, RcDom};
 
@@ -101,15 +103,10 @@ pub fn validate_forum_layout(
         if !inspection.plan.contains(slot) {
             continue;
         }
-        let allowed = match slot {
-            ForumWorkspaceSlot::Workspace => true,
-            ForumWorkspaceSlot::Categories | ForumWorkspaceSlot::Topics => {
-                surface == ForumLayoutSurface::Listing
-            }
-            ForumWorkspaceSlot::Opening
-            | ForumWorkspaceSlot::Replies
-            | ForumWorkspaceSlot::Outline
-            | ForumWorkspaceSlot::Tags => surface == ForumLayoutSurface::Topic,
+        let allowed = match slot.placement() {
+            ForumSlotPlacement::AnyForumPage => true,
+            ForumSlotPlacement::Listing => surface == ForumLayoutSurface::Listing,
+            ForumSlotPlacement::Topic => surface == ForumLayoutSurface::Topic,
         };
         if !allowed {
             return Err(ForumLayoutIssue::WrongSurface(slot));

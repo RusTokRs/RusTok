@@ -227,7 +227,7 @@ pub(crate) fn install_pages_forum_workspace_block(
     controller: &mut AdminCanvasController,
     locale: Option<&str>,
 ) -> Result<(), AdminCanvasError> {
-    use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot;
+    use rustok_page_builder::forum_workspace_slot::{ForumSlotPlacement, ForumWorkspaceSlot};
 
     controller.install_contribution_registries(|registries| {
         for (slot, id) in ForumWorkspaceSlot::ALL
@@ -243,7 +243,18 @@ pub(crate) fn install_pages_forum_workspace_block(
                 ForumWorkspaceSlot::Outline => "pages-builder-forum-outline",
                 ForumWorkspaceSlot::Tags => "pages-builder-forum-tags",
             };
-            let label = crate::i18n::t(locale, message, slot.default_title());
+            let title = crate::i18n::t(locale, message, slot.default_title());
+            let (placement_message, placement_fallback) = match slot.placement() {
+                ForumSlotPlacement::AnyForumPage => {
+                    ("pages-builder-forum-placement-all", "Any Forum page")
+                }
+                ForumSlotPlacement::Listing => {
+                    ("pages-builder-forum-placement-listing", "Forum home / category")
+                }
+                ForumSlotPlacement::Topic => ("pages-builder-forum-placement-topic", "Topic page"),
+            };
+            let placement = crate::i18n::t(locale, placement_message, placement_fallback);
+            let label = format!("{title} · {placement}");
             let block = fly::BlockDefinition {
                 id: (*id).to_owned(),
                 label: label.clone(),
@@ -448,7 +459,7 @@ mod tests {
     #[test]
     fn forum_palette_names_slots_without_changing_their_markers() {
         use rustok_page_builder::forum_workspace_slot::{
-            FORUM_WORKSPACE_ATTRIBUTE, ForumWorkspaceSlot,
+            FORUM_WORKSPACE_ATTRIBUTE, ForumSlotPlacement, ForumWorkspaceSlot,
         };
 
         let mut controller = AdminCanvasController::new(
@@ -466,6 +477,13 @@ mod tests {
             .zip(PAGES_FORUM_WORKSPACE_BLOCK_IDS)
         {
             let block = controller.palette_block(id).unwrap();
+            let placement = match slot.placement() {
+                ForumSlotPlacement::AnyForumPage => "Любая страница форума",
+                ForumSlotPlacement::Listing => "Главная / категория форума",
+                ForumSlotPlacement::Topic => "Страница темы",
+            };
+            assert!(block.label.ends_with(placement), "{}", block.label);
+            assert_eq!(block.category, "forum");
             assert_eq!(block.component, slot.component_with_name(&block.label));
             let insert = controller.insert_palette_block_intent(id).unwrap();
             controller.dispatch(insert).unwrap();

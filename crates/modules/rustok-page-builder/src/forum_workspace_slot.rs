@@ -1,6 +1,15 @@
 //! Inert route-bound Forum slots. No Forum records or credentials.
 pub const FORUM_WORKSPACE_ATTRIBUTE: &str = "data-rustok-forum-workspace";
 
+/// The page family on which a Forum block may be placed. This is an authoring
+/// hint as well as the published-layout validation contract.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ForumSlotPlacement {
+    AnyForumPage,
+    Listing,
+    Topic,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ForumWorkspaceSlot {
     Workspace,
@@ -22,6 +31,14 @@ impl ForumWorkspaceSlot {
         Self::Outline,
         Self::Tags,
     ];
+
+    pub const fn placement(self) -> ForumSlotPlacement {
+        match self {
+            Self::Workspace => ForumSlotPlacement::AnyForumPage,
+            Self::Categories | Self::Topics => ForumSlotPlacement::Listing,
+            Self::Opening | Self::Replies | Self::Outline | Self::Tags => ForumSlotPlacement::Topic,
+        }
+    }
 
     pub const fn marker(self) -> &'static str {
         match self {
@@ -91,6 +108,20 @@ impl ForumWorkspaceSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_placement_is_defined_for_every_forum_slot() {
+        use ForumSlotPlacement as Placement;
+        use ForumWorkspaceSlot as Slot;
+
+        assert_eq!(Slot::Workspace.placement(), Placement::AnyForumPage);
+        for slot in [Slot::Categories, Slot::Topics] {
+            assert_eq!(slot.placement(), Placement::Listing);
+        }
+        for slot in [Slot::Opening, Slot::Replies, Slot::Outline, Slot::Tags] {
+            assert_eq!(slot.placement(), Placement::Topic);
+        }
+    }
 
     #[test]
     fn localized_and_legacy_slots_keep_their_exact_marker() {

@@ -103,8 +103,9 @@ blocks. They retain the one route-owned thread, reply cursor, numbering and
 composer; unplaced parts remain in the workspace. The Forum Homepage, Forum Category
 and Forum Topic starters provide editable layouts using these same slots; publish
 a page and assign it under Pages → Homepages for the desired channel and language.
-The isolated authoring canvas labels empty Forum slots in the editor language;
-these visual placeholders are not included in the published artifact.
+The localized block palette and isolated authoring canvas show which page family
+accepts each Forum slot: any Forum page, home/category, or topic. Canvas labels
+are only editor hints, not included in the published artifact.
 New Forum assignments validate the exact released HTML for the selected route type.
 Duplicate, non-empty, unsupported or incompatible Forum markers are rejected before
 the Channel assignment is changed. Layouts without live markers remain valid
