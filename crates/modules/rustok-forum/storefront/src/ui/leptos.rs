@@ -1197,9 +1197,10 @@ fn ForumRelatedTopics(rows: Vec<ForumRelatedTopicRow>, locale: Option<String>) -
         "forum.thread.relatedTopics",
         "Other topics in this category",
     );
+    let aria_label = heading.clone();
     let replies = t(locale.as_deref(), "forum.thread.repliesTitle", "Replies");
     view! {
-        <section aria-label=heading.clone() class="min-w-0 space-y-3 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6">
+        <section aria-label=aria_label class="min-w-0 space-y-3 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6">
             <h2 class="text-lg font-semibold text-card-foreground">{heading}</h2>
             <ul class="divide-y divide-border">
                 {rows.into_iter().map(|row| view! {
