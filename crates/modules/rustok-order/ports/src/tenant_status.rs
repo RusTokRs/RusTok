@@ -40,9 +40,12 @@ impl OrderStatusSnapshot {
 ///
 /// `admitted_permissions` is the trusted caller's permission ceiling, not a
 /// standalone grant. The owner rechecks persisted grants and role before
-/// reading the tenant-scoped Order. Both the admitted and current persisted
-/// grants must independently allow tenant-wide access; own-row access never
-/// authorizes this port.
+/// reading and before returning the tenant-scoped Order. Both the admitted
+/// and current persisted grants must independently allow tenant-wide access.
+/// This contract lacks authenticated original role/row-scope evidence, so
+/// the admitted ceiling must itself contain an explicit Order staff
+/// capability (such as `orders:manage`), not merely `orders:read` paired
+/// with a current role or agent label. Own-row access never authorizes it.
 #[async_trait]
 pub trait TenantOrderStatusReadPort: Send + Sync {
     async fn read_tenant_order_status(
