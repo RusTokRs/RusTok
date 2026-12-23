@@ -44,20 +44,24 @@ fn source(relative: &str) -> String {
 #[test]
 fn variable_payload_caches_use_weighted_capacity() {
     let weighted_caches = [
-        "apps/server/src/services/field_definition_cache.rs",
+        "apps/server/src/services/field_definition_cache_base.rs",
         "apps/server/src/services/rbac_runtime.rs",
         "apps/server/src/middleware/locale.rs",
         "apps/server/src/middleware/channel.rs",
-        "crates/modules/rustok-seo/src/services/mod.rs",
+        "apps/server/src/services/marketplace_catalog_cache_base.rs",
     ];
 
     for relative in weighted_caches {
         let source = source(relative);
         assert!(
-            source.contains(".weigher("),
-            "variable-size cache must use byte-weighted capacity: {relative}"
+            source.contains("LocalCache::weighted"),
+            "variable-size host cache must use the Cache-owned weighted factory: {relative}"
         );
     }
+    let owner = source("crates/modules/rustok-cache/src/local.rs");
+    assert!(owner.contains(".weigher(move |key, value| weigher(key, value).max(1))"));
+    assert!(owner.contains(".max_capacity(local_capacity(max_weight_bytes))"));
+    assert!(source("crates/modules/rustok-seo/src/services/mod.rs").contains(".weigher("));
 }
 
 #[test]
@@ -91,7 +95,10 @@ fn channel_cache_bounds_request_keys_and_negative_results() {
         "missing channel resolutions must keep an independent short negative TTL"
     );
     assert!(
-        channel.contains("ChannelCacheExpiry"),
+        channel.contains("LocalCache::weighted_with_value_ttl(")
+            && channel.contains("Self::ttl_for")
+            && channel.contains("CachedChannelResolution::Found(_) => CHANNEL_CACHE_TTL")
+            && channel.contains("CachedChannelResolution::Missing => CHANNEL_NEGATIVE_CACHE_TTL"),
         "positive and negative channel resolutions must retain separate expirations"
     );
 }

@@ -363,6 +363,8 @@ rustok-digital-key = { workspace = true, optional = true, features = ["server"] 
 rustok-automation = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Local cache exhaustion injection is available only to host tests.
+rustok-cache = { workspace = true, features = ["test-support"] }
 # Raw Redis access is only for explicit live fixture probes; runtime uses Cache.
 redis = { version = "1.2", features = ["tokio-comp", "connection-manager"] }
 rustok-search-ports = { workspace = true, features = ["embedded"] }

@@ -43,3 +43,22 @@ assert(!counter.includes("fallback_backend("));
 assert(read("crates/modules/rustok-cache/src/service.rs").includes("pub(crate) fn redis_client("));
 assert(read("crates/modules/rustok-cache/src/fixed_window_counter.rs").includes("pub(crate) fn from_client("));
 console.log("Cache exclusively owns production clients, local and distributed counters");
+
+const versions = read("crates/modules/rustok-cache/src/tenant_local_versions.rs");
+const hostRuntime = read(root + "/services/cache_runtime.rs");
+assert(!hostRuntime.includes("struct TenantCacheVersionState"));
+assert(versions.includes("self.next.checked_add(1)"));
+assert(versions.includes("self.exhausted = true"));
+assert(versions.includes("state.default = next;"));
+for (const worker of ["channel.rs", "locale.rs"]) {
+  assert(read(root + "/middleware/" + worker).includes("rustok_cache::TenantCacheVersions"));
+}
+const serverSettings = read(root + "/common/settings.rs");
+const admin = read(root + "/services/settings_service.rs");
+assert(serverSettings.includes("rustok_cache::CacheDeploymentSettings as CacheSettings"));
+assert(serverSettings.includes(".validate_with_rate_limit("));
+assert(admin.includes("rustok_cache::validate_cache_settings_document(settings)"));
+assert(admin.includes(".prepare_settings_audit_mirror(incoming)"));
+assert(!admin.includes("fn cache_target_signature("));
+assert(admin.includes("rustok_cache::redact_cache_document(settings)"));
+console.log("Cache owns local version fencing, deployment validation and credential-free settings mirror");

@@ -39,15 +39,19 @@ console.log('Verifying cache_architecture_guard invariants...');
 
 // 1. variable_payload_caches_use_weighted_capacity
 for (const rel of [
-  'apps/server/src/services/field_definition_cache.rs',
+  'apps/server/src/services/field_definition_cache_base.rs',
   'apps/server/src/services/rbac_runtime.rs',
   'apps/server/src/middleware/locale.rs',
   'apps/server/src/middleware/channel.rs',
-  'crates/modules/rustok-seo/src/services/mod.rs',
+  'apps/server/src/services/marketplace_catalog_cache_base.rs',
 ]) {
   const s = source(rel);
-  assert(s.includes('.weigher('), `variable-size cache must use byte-weighted capacity: ${rel}`);
+  assert(s.includes('LocalCache::weighted'), `variable-size host cache must use the Cache-owned weighted factory: ${rel}`);
 }
+
+assert(source('crates/modules/rustok-cache/src/local.rs').includes('.weigher(move |key, value| weigher(key, value).max(1))'), 'Cache weighted factory must have a byte weigher');
+assert(source('crates/modules/rustok-cache/src/local.rs').includes('.max_capacity(local_capacity(max_weight_bytes))'), 'Cache weighted factory must enforce capacity');
+assert(source('crates/modules/rustok-seo/src/services/mod.rs').includes('.weigher('), 'SEO redirect cache must retain weighting');
 
 // 2. database_backed_hot_misses_are_coalesced
 for (const rel of [
@@ -65,7 +69,7 @@ for (const rel of [
   assert(channel.includes('bounded_cache_component'), 'request-controlled channel selectors must not be stored verbatim in cache keys');
   assert(channel.includes('Sha256::digest'), 'channel selector cache components must remain cryptographically bounded');
   assert(channel.includes('CHANNEL_NEGATIVE_CACHE_TTL'), 'missing channel resolutions must keep an independent short negative TTL');
-  assert(channel.includes('ChannelCacheExpiry'), 'positive and negative channel resolutions must retain separate expirations');
+  assert(channel.includes('LocalCache::weighted_with_value_ttl(') && channel.includes('Self::ttl_for') && channel.includes('CachedChannelResolution::Found(_) => CHANNEL_CACHE_TTL') && channel.includes('CachedChannelResolution::Missing => CHANNEL_NEGATIVE_CACHE_TTL'), 'positive and negative channel resolutions must retain separate expirations');
 }
 
 // 4. redis_rate_limit_operations_are_bounded_and_redacted
