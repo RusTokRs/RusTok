@@ -34,7 +34,7 @@ automatic diagnostic or requires evidence from the owner.
   process-local guard across owner I/O or treat it as distributed authority.
 - **Detection:** `rg -n 'insert_if_current|is_current_hit|lock_current_generation' crates/modules/rustok-modules/src/policy_cache.rs`.
 - **Evidence:** [effective policy cache](../../crates/modules/rustok-modules/src/policy_cache.rs);
-  regression source authored, not executed.
+  nine cache unit tests passed locally on 2026-12-23.
 
 ### P-SEMVER-SNAPSHOT-EXACT-SETS — Match requirements with one canonical predicate
 
@@ -50,7 +50,7 @@ automatic diagnostic or requires evidence from the owner.
   same projected sets.
 - **Detection:** `rg -n 'VersionReq|constraints_for|comparator_range|requirement.matches' crates/modules/rustok-modules/src/resolution.rs`.
 - **Evidence:** [dependency solver](../../crates/modules/rustok-modules/src/resolution.rs);
-  regression sources authored, not executed.
+  13 resolver unit tests passed locally on 2026-12-23.
 
 ### P-CATALOG-WIRE-ADMISSION — Deserialize through the same invariant gate
 
@@ -64,7 +64,28 @@ automatic diagnostic or requires evidence from the owner.
   Structural validity is not evidence of catalog provenance.
 - **Detection:** `rg -n 'deserialize_validated_definitions|ensure_dependency_graph_acyclic' crates/modules/rustok-modules/src/definition.rs`.
 - **Evidence:** [module definition catalog](../../crates/modules/rustok-modules/src/definition.rs);
-  regression sources authored, not executed.
+  eight definition catalog unit tests passed locally on 2026-12-23.
+
+### P-ARTIFACT-LIFECYCLE-IDENTITY — Validate persisted identity before selection
+
+- **Category / dimensions:** durable identity, authorization and read/write parity.
+- **Failure:** artifact projection and delivery compared descriptor identity to
+  persisted scope-selected rows, but activation, rollback, tenant intent and
+  dependent scans consumed separately decoded descriptor JSON. A valid JSON
+  descriptor could disagree with a persisted release or admission digest, yet
+  authorize a selection mutation, permission replay or dependent-absence
+  assertion. A raced admission could also reuse the receipt with newly fetched
+  descriptor metadata for a different release identity.
+- **Correction:** select all immutable identity columns under the existing owner
+  admission fence and use the same `descriptor_with_identity` predicate for
+  new decisions. Treat an inconsistent dependent row as unavailable evidence,
+  not as proof that no dependency exists. Compare a raced fetched descriptor
+  with the exact committed descriptor before registration. Keep immutable
+  exact lifecycle receipt replay distinct from current selection admission.
+- **Detection:** `rg -n 'decode_installed_descriptor|descriptor_with_identity' crates/modules/rustok-modules/src`.
+- **Evidence:** [installation helpers](../../crates/modules/rustok-modules/src/installation/helpers.rs)
+  and [lifecycle regression](../../crates/modules/rustok-modules/src/installation/tests/rollback_and_reverification.rs);
+  all three focused SQLite regressions passed locally on 2026-12-23.
 
 ### P-UI-RETIRED-JOURNAL-ACKNOWLEDGEMENT — Fence cleanup before storage mutation
 

@@ -297,7 +297,9 @@ pub(in super::super) async fn run_real_predecessor_drain(
                 .success()
         );
         assert!(!receipt.exists());
-        println!("PASS: incompatible predecessor rejected before maintenance authorization");
+        emit_stock_evidence(format_args!(
+            "PASS: incompatible predecessor rejected before maintenance authorization"
+        ));
         return None;
     }
     assert!(
@@ -590,9 +592,9 @@ pub(super) async fn verify_recovery_cli(
         load_rollout_state(db, false).await.unwrap().observed_id,
         Some(incumbent_id)
     );
-    println!(
+    emit_stock_evidence(format_args!(
         "PASS: signed Recovery CLI grant accepted and replayed without dispatch; wrong retained artifact rejected"
-    );
+    ));
     if std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_OWNER_DISPATCH").is_some() {
         use crate::ModuleStaticNativeDrainClaimCommand;
         use crate::distribution_rollout::{
@@ -686,9 +688,9 @@ pub(super) async fn verify_recovery_cli(
                 .unwrap(),
             journal
         );
-        println!(
+        emit_stock_evidence(format_args!(
             "PASS: a changed PostgreSQL journal refused both initial Recovery dispatch and redispatch"
-        );
+        ));
 
         let dispatched = db.query_one_raw(grant()).await.unwrap().unwrap();
         assert_eq!(
@@ -702,8 +704,8 @@ pub(super) async fn verify_recovery_cli(
             load_rollout_state(db, false).await.unwrap().observed_id,
             Some(incumbent_id)
         );
-        println!(
+        emit_stock_evidence(format_args!(
             "PASS: Content fixture issued a bounded Recovery dispatch for the live PID; serving stayed on the incumbent"
-        );
+        ));
     }
 }

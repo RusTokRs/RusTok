@@ -23,6 +23,16 @@ use agent_exchange::AgentExchange;
 pub(super) use predecessor_drain::{file_digest, predecessor_binary, run_real_predecessor_drain};
 pub(super) use release_migration::{record_compatible_release_evidence, with_version_migration};
 
+// These opt-in stock fixtures produce explicit PASS records for the rollout
+// evidence collector. Keep the existing stdout protocol in one narrow sink.
+#[expect(
+    clippy::print_stdout,
+    reason = "Stock rollout verification collects these stdout PASS records"
+)]
+fn emit_stock_evidence(args: std::fmt::Arguments<'_>) {
+    println!("{args}");
+}
+
 pub(super) fn with_recovery_cli() -> bool {
     std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_CLI").is_some()
 }
@@ -612,9 +622,9 @@ impl StockActivation {
                                 .unwrap()
                                 .starts_with("sha256:")
                         );
-                        println!(
+                        emit_stock_evidence(format_args!(
                             "PASS: owner persisted the authenticated Recovery exit for the exact dispatch without activating the retained artifact"
-                        );
+                        ));
                         if std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_LAUNCH_CLI").is_some() {
                             self.verify_recovery_launch_cli(
                                 db, fixture, proof, &pending, &incumbent, operator,
@@ -627,9 +637,9 @@ impl StockActivation {
                                 .await
                                 .is_err()
                         );
-                        println!(
+                        emit_stock_evidence(format_args!(
                             "PASS: real Recovery closed ingress and cleanly stopped the exact Content PID; owner heads did not cut over"
-                        );
+                        ));
                     } else {
                         assert!(
                             agent.try_wait().unwrap().is_none(),
@@ -820,9 +830,9 @@ impl StockActivation {
                 .is_none()
         );
         assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
-        println!(
+        emit_stock_evidence(format_args!(
             "PASS: signed Recovery launch bound to durable exit and retained artifact; no dispatch, boot, or cutover"
-        );
+        ));
         let worker_plan = || {
             let mut command = self.cli_command("recovery-worker-plan");
             command
@@ -1165,9 +1175,9 @@ impl StockActivation {
                     .unwrap(),
                 journal
             );
-            println!(
+            emit_stock_evidence(format_args!(
                 "PASS: separately signed Recovery worker admission binds the retained PID; wrong PID and Update evidence refused; no start or cutover"
-            );
+            ));
             if exercise_workers {
                 // Deliver only after verifying that authorization alone
                 // leaves both the durable worker receipt and listener closed.
@@ -1259,10 +1269,10 @@ impl StockActivation {
                         .unwrap(),
                     journal
                 );
-                println!(
+                emit_stock_evidence(format_args!(
                     "PASS: retained Content PID consumed Recovery worker admission once and reported {:?} diagnostics; business routes returned 503; journal and rollout unchanged",
                     observation.status
-                );
+                ));
                 if std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_TRAFFIC").is_some() {
                     let grant = self
                         .verify_recovery_traffic_cli(
@@ -1316,9 +1326,9 @@ impl StockActivation {
                     .await
                     .is_err()
             );
-            println!(
+            emit_stock_evidence(format_args!(
                 "PASS: agent booted and acknowledged the exact retained Content PID with no listener, workers or cutover before worker delivery"
-            );
+            ));
         }
     }
 
@@ -1487,9 +1497,9 @@ impl StockActivation {
             .await
             .unwrap();
         assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
-        println!(
+        emit_stock_evidence(format_args!(
             "PASS: separate Recovery traffic grant recorded for the healthy retained PID, expired and degraded samples denied, Update refused, routes still closed"
-        );
+        ));
         grant
     }
 
@@ -1590,9 +1600,9 @@ impl StockActivation {
                     Utc::now() < grant.expires_at,
                     "controller loss must close the listener before total expiry"
                 );
-                println!(
+                emit_stock_evidence(format_args!(
                     "PASS: Recovery loopback bridge served persisted Content accounts and withdrew on lost controller connection before expiry"
-                );
+                ));
                 return;
             }
         }
@@ -1628,9 +1638,9 @@ impl StockActivation {
                     .await
                     .is_err()
             );
-            println!(
+            emit_stock_evidence(format_args!(
                 "PASS: Recovery loopback bridge served persisted Content accounts and withdrew by its original deadline"
-            );
+            ));
             if std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_CUTOVER").is_some() {
                 let config = self.target.join("recovery-cutover-config.json");
                 for action in ["recovery-cutover-plan", "recovery-cutover-check"] {
@@ -1690,9 +1700,9 @@ impl StockActivation {
                 .is_err()
         );
         assert!(PathBuf::from(format!("/proc/{}", grant.observation.boot.process_id)).is_dir());
-        println!(
+        emit_stock_evidence(format_args!(
             "PASS: exact retained Content PID consumed one loopback traffic grant, served existing accounts, and closed business routes by expiry while diagnostics stayed ok"
-        );
+        ));
     }
 
     async fn verify_recovery_ingress_cli(
@@ -2070,9 +2080,9 @@ impl StockActivation {
                 .await
                 .is_err()
         );
-        println!(
+        emit_stock_evidence(format_args!(
             "PASS: Recovery ingress authorized and dispatched only to the exact executor; observation stays within the original deadline; no listener"
-        );
+        ));
     }
 
     async fn verify_recovery_cutover_preflight(
@@ -2194,9 +2204,9 @@ impl StockActivation {
             .await
             .unwrap();
         assert!(serving.is_none());
-        println!(
+        emit_stock_evidence(format_args!(
             "PASS: independently signed Recovery cutover preflight bound live bridge evidence, actor and deadline without serving lease or release transition"
-        );
+        ));
     }
 
     pub(super) async fn activate(
@@ -2399,8 +2409,10 @@ impl RecoveryControllerRelay {
                     client = listener.accept() => {
                         let (mut client, _) = client.unwrap();
                         connections.spawn(async move {
-                            if let Ok(mut server) = TcpStream::connect(upstream).await {
-                                let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                            if let Ok(mut server) = TcpStream::connect(upstream).await
+                                && let Err(error) = tokio::io::copy_bidirectional(&mut client, &mut server).await
+                            {
+                                tracing::debug!(%error, "Stock Recovery relay connection ended");
                             }
                         });
                     }
@@ -2412,7 +2424,11 @@ impl RecoveryControllerRelay {
 
     async fn disconnect(&mut self) {
         self.task.abort();
-        let _ = (&mut self.task).await;
+        assert!(
+            (&mut self.task)
+                .await
+                .is_err_and(|error| error.is_cancelled())
+        );
     }
 }
 

@@ -16,7 +16,7 @@ use super::super::commands::{
 };
 use super::super::error::ModuleInstallationError;
 use super::super::helpers::{
-    configure_rls_scope, decode_validated_descriptor, installation_scope_predicate,
+    configure_rls_scope, decode_installed_descriptor, installation_scope_predicate,
     load_scoped_installation_slug, optional_uuid_from_row, positive_revision,
     require_activation_permission_registration, required_uuid_from_row,
     scope_kind_and_optional_tenant, validate_lifecycle_command,
@@ -332,8 +332,9 @@ async fn load_activation_candidate(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT installation.slug, installation.registry, installation.repository, \
-                 installation.data_owner_id, installation.settings_instance_id, \
+                "SELECT installation.slug, installation.version, installation.payload_digest, \
+                 admission.payload_digest AS admission_payload_digest, \
+                 installation.registry, installation.repository, installation.data_owner_id, installation.settings_instance_id, \
                  installation.namespace_instance_id, installation.secret_instance_id, \
                  CAST(installation.descriptor AS TEXT) AS descriptor, \
                  admission.status, admission.revision \
@@ -358,9 +359,6 @@ async fn load_activation_candidate(
                 "installation is absent, uninstalled, or outside the requested scope".into(),
             )
         })?;
-    let descriptor_raw: String = candidate
-        .try_get("", "descriptor")
-        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
     Ok(LoadedActivationCandidate {
         slug: candidate
             .try_get("", "slug")
@@ -379,9 +377,9 @@ async fn load_activation_candidate(
             backend,
         )?,
         secret_instance_id: optional_uuid_from_row(&candidate, "secret_instance_id", backend)?,
-        descriptor: decode_validated_descriptor(
-            &descriptor_raw,
-            "candidate installation descriptor is invalid",
+        descriptor: decode_installed_descriptor(
+            &candidate,
+            "candidate installation descriptor does not match its persisted identity",
         )?,
         status: candidate
             .try_get("", "status")
@@ -402,8 +400,9 @@ async fn deprecate_active_predecessor(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT admission.revision, installation.registry, installation.repository, \
-                 installation.manifest_digest, \
+                "SELECT admission.revision, installation.slug, installation.version, \
+                 installation.payload_digest, admission.payload_digest AS admission_payload_digest, \
+                 installation.registry, installation.repository, installation.manifest_digest, \
                  installation.data_owner_id, installation.settings_instance_id, \
                  installation.namespace_instance_id, installation.secret_instance_id, \
                  CAST(installation.descriptor AS TEXT) AS descriptor \
@@ -425,11 +424,10 @@ async fn deprecate_active_predecessor(
     let predecessor_revision: i64 = predecessor
         .try_get("", "revision")
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-    let descriptor_raw: String = predecessor
-        .try_get("", "descriptor")
-        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-    let predecessor_descriptor =
-        decode_validated_descriptor(&descriptor_raw, "serving predecessor descriptor is invalid")?;
+    let predecessor_descriptor = decode_installed_descriptor(
+        &predecessor,
+        "serving predecessor descriptor does not match its persisted identity",
+    )?;
     let predecessor_registry: String = predecessor
         .try_get("", "registry")
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;

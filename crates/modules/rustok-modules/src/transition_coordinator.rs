@@ -521,7 +521,9 @@ impl ModuleTransitionCoordinator {
         let next = current
             .checked_add(1)
             .filter(|next| current != 0 && i64::try_from(*next).is_ok())
-            .ok_or(TransitionCoordinatorError::CheckpointRevisionExhausted(current))?;
+            .ok_or(TransitionCoordinatorError::CheckpointRevisionExhausted(
+                current,
+            ))?;
         self.checkpoint.revision = next;
         Ok(())
     }
@@ -607,7 +609,9 @@ mod tests {
             let mut exhausted = ModuleTransitionCoordinator::new(checkpoint.clone());
             assert_eq!(
                 exhausted.advance_to_prestaging(&registry),
-                Err(TransitionCoordinatorError::CheckpointRevisionExhausted(revision))
+                Err(TransitionCoordinatorError::CheckpointRevisionExhausted(
+                    revision
+                ))
             );
             assert_eq!(exhausted.checkpoint(), &checkpoint);
         }

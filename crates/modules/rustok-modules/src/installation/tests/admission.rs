@@ -521,7 +521,7 @@ async fn admission_replay_heals_pending_permission_registration_without_registry
     let reference = package.reference.clone();
     let tenant_id = Uuid::new_v4();
     let command = admission_command(reference, ModuleInstallationScope::Tenant { tenant_id });
-    let store = SeaOrmArtifactInstallationStore::new(database);
+    let store = SeaOrmArtifactInstallationStore::new(database.clone());
 
     let first = ModuleInstaller::new(
         FixtureRegistry(package),
@@ -553,6 +553,40 @@ async fn admission_replay_heals_pending_permission_registration_without_registry
             if reason == "serving target requires completed artifact permission registration"
     ));
     let registrar = RecordingArtifactPermissionRegistrar::default();
+    // A pending registration replay cannot use a structurally valid but
+    // identity-inconsistent descriptor to register permissions at RBAC.
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_installations SET version = ?1 WHERE installation_id = ?2",
+            vec!["9.0.0".into(), first.installation_id.to_string().into()],
+        ))
+        .await
+        .unwrap();
+    assert!(matches!(
+        ModuleInstaller::new(
+            UnavailableRegistry,
+            store.clone(),
+            InMemoryArtifactBlobStore::default(),
+            trust_verifier(),
+            trust_policy(),
+            registrar.clone(),
+        )
+        .admit(command.clone())
+        .await,
+        Err(ModuleInstallationError::Store(reason))
+            if reason.contains("stored admitted artifact descriptor does not match")
+    ));
+    assert!(registrar.admissions.lock().unwrap().is_empty());
+    assert!(registrar.projections.lock().unwrap().is_empty());
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_installations SET version = ?1 WHERE installation_id = ?2",
+            vec!["1.0.0".into(), first.installation_id.to_string().into()],
+        ))
+        .await
+        .unwrap();
     let replayed = ModuleInstaller::new(
         UnavailableRegistry,
         store.clone(),
@@ -598,4 +632,88 @@ async fn admission_replay_heals_pending_permission_registration_without_registry
         replayed_again.permission_registration,
         ArtifactPermissionRegistrationStatus::Registered
     );
+}
+
+#[tokio::test]
+async fn concurrent_admission_replay_rejects_a_conflicting_fetched_descriptor() {
+    struct SynchronizedRegistry {
+        package: ModuleArtifactPackage,
+        ready: Arc<tokio::sync::Barrier>,
+    }
+    #[async_trait]
+    impl ArtifactRegistry for SynchronizedRegistry {
+        async fn fetch(
+            &self,
+            _reference: &OciArtifactReference,
+            _limits: ArtifactAdmissionLimits,
+        ) -> Result<ModuleArtifactPackage, ModuleInstallationError> {
+            self.ready.wait().await;
+            Ok(self.package.clone())
+        }
+    }
+    let database = Database::connect("sqlite::memory:").await.unwrap();
+    rustok_outbox::SysEventsMigration
+        .up(&SchemaManager::new(&database))
+        .await
+        .unwrap();
+    for migration in crate::ModulesModule.migrations() {
+        migration.up(&SchemaManager::new(&database)).await.unwrap();
+    }
+    let store = SeaOrmArtifactInstallationStore::new(database.clone());
+    let first_package = package(ArtifactPayloadKind::Rhai);
+    // Model two inconsistent responses from a registry adapter to the same
+    // pinned reference. The immutable payload is unchanged, but the metadata
+    // must never be substituted for the winner's committed descriptor.
+    let mut second_package = first_package.clone();
+    second_package.descriptor.version = "2.0.0".into();
+    let command = admission_command(
+        first_package.reference.clone(),
+        ModuleInstallationScope::Platform,
+    );
+    let ready = Arc::new(tokio::sync::Barrier::new(2));
+    let registrar = RecordingArtifactPermissionRegistrar::default();
+    let first = ModuleInstaller::new(
+        SynchronizedRegistry {
+            package: first_package,
+            ready: ready.clone(),
+        },
+        store.clone(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        registrar.clone(),
+    );
+    let second = ModuleInstaller::new(
+        SynchronizedRegistry {
+            package: second_package,
+            ready,
+        },
+        store,
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        registrar.clone(),
+    );
+    let (left, right) = tokio::join!(first.admit(command.clone()), second.admit(command));
+    let (accepted, rejected) = match (left, right) {
+        (Ok(result), Err(error)) | (Err(error), Ok(result)) => (result, error),
+        other => panic!("expected one accepted admission and one conflict, got {other:?}"),
+    };
+    assert!(accepted.created);
+    assert!(matches!(
+        rejected,
+        ModuleInstallationError::AdmissionRevisionConflict(reason)
+            if reason.contains("concurrent admission replay does not match")
+    ));
+    assert_eq!(registrar.admissions.lock().unwrap().len(), 1);
+    assert_eq!(registrar.projections.lock().unwrap().len(), 1);
+    let receipts = database
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM module_artifact_admission_commands",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipts.try_get::<i64>("", "count").unwrap(), 1);
 }

@@ -1472,7 +1472,8 @@ rollback without relying on workspace source composition.
   release identity while ignoring build metadata for requirement precedence.
   Provider self-dependencies are diagnosed before solver insertion. Regressions
   cover exact and strict bounds, transitive matching, maximum version numbers
-  and the bounded queue; execution is pending.
+  and the bounded queue; all 13 resolver unit tests passed locally with
+  Rust 1.100.1 on 2026-12-23.
 - [x] Include platform/runtime ABI, module kind, yanked/revoked status, scope,
   trust policy, and active-release constraints in the provider. The immutable
   snapshot requires the exact deployment platform version and admitted
@@ -1901,6 +1902,16 @@ migrations or arbitrary SQL.
 ### 3.7 Rollback, Uninstall, and Purge
 
 The owner boundary is fixed by the [module artifact rollback ADR](../../DECISIONS/2026-07-13-module-artifact-rollback-boundary.md) as amended by release safety: an explicit CAS-revision command may select only the exact durable direct predecessor fixed from then-serving state, re-evaluates current grants, audits actor/reason, and writes an outbox event in one transaction. Runtime activation and tenant enablement remain downstream operations.
+
+All lifecycle descriptor consumers now use the shared persisted-identity
+validator (slug, version, installation payload and admission payload). This
+includes activation and predecessor selection, rollback target, tenant intent
+reads/writes, permission registration replay and the active dependent scan.
+A mismatched row must not authorize new selection, intent, permission effects
+or destructive lifecycle decisions. A raced post-fetch admission also binds
+the newly fetched descriptor to the exact committed descriptor before RBAC
+registration. This does not change lifecycle receipt replay, storage schema
+or cross-owner authorization semantics.
 
 - [x] The current selection slice can select a previously admitted immutable
   release; that broad target is an explicit atomic-cutover gap, not accepted

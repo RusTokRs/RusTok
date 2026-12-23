@@ -621,7 +621,8 @@ The coordinator uses one positive, at-most-seven-day observation duration
 bound with service admission and installation activation. It derives the
 deadline with checked arithmetic and refuses a revision advance outside the
 positive database range before mutating the checkpoint. This is not evidence
-that the underlying rollout has converged. Regression source is unrun.
+that the underlying rollout has converged. All six coordinator unit tests
+passed locally with Rust 1.100.1 on 2026-12-23.
 
 A transition past the point of no return remains visible and forward-only.
 The watchdog preserves its checkpoint revision, reason, and fences rather
@@ -686,6 +687,38 @@ transition requests with unbound receipts fail closed and require operator
 reconciliation. Drain old writers before migration/cutover. Regression
 execution and PostgreSQL concurrency verification remain pending.
 
+### Immutable descriptor identity in lifecycle admission
+
+The owner applies the shared artifact descriptor identity validator to the
+activation candidate and then-serving predecessor, rollback target, tenant
+intent snapshot and mutation, permission-registration recovery, and
+active-dependent scan before new selection, intent or permission effects.
+A structurally valid descriptor must also
+match the persisted slug, version, installation payload digest and admission
+payload digest. Corruption in the dependent scan cannot prove the absence of
+a dependency. Failed transactions do not advance selection, change intent or
+consume their command keys; exact committed lifecycle receipt replay remains
+separate from new eligibility checks. In the post-fetch admission replay
+race, the fetched reference and descriptor must agree with the committed
+installation before reusing the receipt for RBAC registration. The pre-fetch
+replay still uses the stored descriptor and performs no registry I/O.
+This is structural identity validation, not a
+replacement for registry trust, grant continuity, or dependency-topology
+admission. Owner regressions cover SQLite activation, rollback, tenant
+intent, deactivation, pending permission replay and concurrent conflicting
+provider responses. The three focused owner regressions passed locally with
+Rust 1.100.1 on 2026-12-23. The full installation unit-test subset then
+passed (34 passed, one PostgreSQL test ignored); its serving-closure fixture
+now supplies the descriptor payload digest rather than the OCI manifest digest.
+PostgreSQL runtime verification remains separate.
+
+The stock native-rollout test fixtures use a single narrowly justified stdout
+sink for their 17 existing `PASS:` evidence markers. Fixture bridge shutdown
+asserts cancellation rather than discarding the join result; expected
+connection closure errors are explicitly logged. These test-only changes
+preserve the evidence protocol and are not a claim that the opt-in native
+rollout/Recovery process scenarios have been executed locally.
+
 ### Artifact rollback admission
 
 The direct rollback command discovers the scoped immutable slug, acquires
@@ -694,7 +727,8 @@ admission, predecessor and migration evidence. The target capability-grant
 revision supplied by the caller is a positive expected revision, not a
 grant update: a mismatch is rejected and rollback never rewrites the
 installation grant revision or sandbox policy. The selected predecessor
-descriptor must match the fenced slug. These checks do not replace the
+descriptor must match the fenced slug and its persisted immutable release
+identity. These checks do not replace the
 RBAC-owner grant continuity/epoch gate or the complete governed recovery
 protocol. The extended owner regression is authored, not run; concurrent
 PostgreSQL replay and rollback ordering remain unverified.
@@ -704,7 +738,8 @@ PostgreSQL replay and rollback ordering remain unverified.
 Tenant enable/disable discovers the scoped immutable installation slug before
 acquiring the platform and tenant lifecycle fences. Under those fences it
 rechecks the durable operation receipt, then current installation eligibility
-(including absence of uninstall evidence) and descriptor identity. A delayed
+(including absence of uninstall evidence) and complete persisted descriptor
+identity. The intent snapshot uses the same validator. A delayed
 command cannot recreate tenant intent after a concurrent uninstall commits.
 A concurrent exact retry that reaches the fenced receipt check returns the
 original committed revision without another event or revision increment.
@@ -1020,7 +1055,8 @@ invalidation operations acquire that same generation exclusively before
 accessing entries, so stale fills cannot follow an observed invalidation.
 Delayed or missed events, concurrent database changes, and post-check changes
 remain freshness gaps; TTL is not a transactional authorization guarantee.
-The focused regression is authored; execution is pending. Operator policy transports receive
+All nine effective-policy cache unit tests passed locally with Rust 1.100.1
+on 2026-12-23. Operator policy transports receive
 `rustok_api::ModuleEffectivePolicyView`: its
 policy revision, per-module effective result, a redacted selection source
 derived from that same decision, and stable denial taxonomy. Tenant Admin
@@ -1315,8 +1351,9 @@ services; lifecycle dispatch still resolves the implementation only from the
 compiled registry. Wire decoding uses the same validated insertion path as
 native catalog construction, rejecting duplicate map keys, key/slug mismatch,
 invalid source identity and cycles before the catalog can reach policy.
-Decoding does not establish source provenance. Regression sources are unrun. Admission does not deploy code or mutate the running
-composition. `ModuleControlPlane::static_distribution_rollout` freezes the
+Decoding does not establish source provenance. All eight definition catalog
+unit tests passed locally with Rust 1.100.1 on 2026-12-23.
+Admission does not deploy code or mutate the running composition. `ModuleControlPlane::static_distribution_rollout` freezes the
 then-serving direct predecessor and exact `(node, role)` assignments, persists
 desired/observed rollout, and advances the serving head only after every
 assignment converges healthy. Each agent claims one exact assignment under a

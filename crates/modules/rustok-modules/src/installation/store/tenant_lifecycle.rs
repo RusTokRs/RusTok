@@ -3,8 +3,8 @@ use uuid::Uuid;
 
 use rustok_events::DomainEvent;
 
+use crate::ArtifactModuleKind;
 use crate::backend::SupportedBackend;
-use crate::{ArtifactModuleKind, ModuleArtifactDescriptor};
 
 use super::super::commands::{
     ArtifactTenantDisableRequest, ArtifactTenantDisableResult, ArtifactTenantEnableRequest,
@@ -12,7 +12,8 @@ use super::super::commands::{
 };
 use super::super::error::ModuleInstallationError;
 use super::super::helpers::{
-    bool_from_row, configure_rls_scope, required_uuid_from_row, validate_lifecycle_command,
+    bool_from_row, configure_rls_scope, decode_installed_descriptor, required_uuid_from_row,
+    validate_lifecycle_command,
 };
 use super::super::locks::{
     acquire_artifact_serving_locks, advance_artifact_selection_generation,
@@ -60,7 +61,9 @@ impl SeaOrmArtifactInstallationStore {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT CAST(installation.descriptor AS TEXT) AS descriptor, \
+                    "SELECT installation.slug, installation.version, installation.payload_digest, \
+                            admission.payload_digest AS admission_payload_digest, \
+                            CAST(installation.descriptor AS TEXT) AS descriptor, \
                             lifecycle.enabled, lifecycle.revision \
                      FROM module_artifact_installations installation \
                      JOIN module_artifact_admissions admission \
@@ -89,11 +92,10 @@ impl SeaOrmArtifactInstallationStore {
                 )
             })?;
 
-        let descriptor: ModuleArtifactDescriptor = serde_json::from_str(
-            &row.try_get::<String>("", "descriptor")
-                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?,
-        )
-        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let descriptor = decode_installed_descriptor(
+            &row,
+            "tenant lifecycle descriptor does not match its persisted identity",
+        )?;
         if descriptor.module_kind != ArtifactModuleKind::Optional {
             return Err(ModuleInstallationError::AdmissionRevisionConflict(
                 "tenant lifecycle changes are allowed only for Optional artifacts".into(),
@@ -321,7 +323,9 @@ async fn validate_optional_tenant_artifact(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT installation.slug, CAST(installation.descriptor AS TEXT) AS descriptor \
+                "SELECT installation.slug, installation.version, installation.payload_digest, \
+                 admission.payload_digest AS admission_payload_digest, \
+                 CAST(installation.descriptor AS TEXT) AS descriptor \
                  FROM module_artifact_installations installation \
                  JOIN module_artifact_admissions admission \
                    ON admission.installation_id = installation.installation_id \
@@ -344,12 +348,10 @@ async fn validate_optional_tenant_artifact(
                 "artifact is unavailable in the requested tenant scope".into(),
             )
         })?;
-    let descriptor: ModuleArtifactDescriptor = serde_json::from_str(
-        &artifact
-            .try_get::<String>("", "descriptor")
-            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?,
-    )
-    .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    let descriptor = decode_installed_descriptor(
+        &artifact,
+        "tenant lifecycle descriptor does not match its persisted identity",
+    )?;
     if descriptor.module_kind != ArtifactModuleKind::Optional {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(
             "tenant lifecycle changes are allowed only for Optional artifacts".into(),
