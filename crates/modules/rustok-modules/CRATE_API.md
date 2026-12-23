@@ -291,9 +291,12 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   Filtered absence and malformed installation evidence deny replacement.
   The narrow authenticated
   `artifact_node_agent()` port prioritizes pending/prepared work over
-  healthy/active observation claims on the same node; every claim, heartbeat
-  and report is bound to the exact assignment, original deadline, durable
-  payload locator and persisted receipt. No new deployment or traffic
+  healthy/active observation claims on the same node. Observation claims
+  rotate by oldest report; a leased Healthy refresh retains the recorded
+  Healthy/Active phase and increments the evidence revision, never authorizes
+  Active or repairs a Failed assignment. Every claim, heartbeat and report
+  is bound to the exact assignment, original deadline, durable payload
+  locator and persisted receipt. No new deployment or traffic
   authority is implied by a physical-cache or health observation alone.
 - `ModuleControlPlane::static_distribution_agent()` exposes the
   `ModuleStaticDistributionAgentPort` projection of the same durable owner:

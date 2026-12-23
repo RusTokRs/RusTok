@@ -1849,7 +1849,22 @@ where
                 },
             );
         }
-        validate_transition(assignment.phase, command.phase)?;
+        let settled_phase = settled_assignment_phase(assignment.phase, command.phase)?;
+        if (assignment.phase == ModuleReconciliationPhase::Active
+            && !matches!(
+                reconciliation.status,
+                ModuleArtifactNodeReconciliationStatus::Converged
+                    | ModuleArtifactNodeReconciliationStatus::Degraded
+            ))
+            || (assignment.phase == ModuleReconciliationPhase::Healthy
+                && !matches!(
+                    reconciliation.status,
+                    ModuleArtifactNodeReconciliationStatus::Preparing
+                        | ModuleArtifactNodeReconciliationStatus::Activating
+                ))
+        {
+            return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
+        }
         let observation_revision = assignment
             .observation_revision
             .checked_add(1)
@@ -1857,6 +1872,7 @@ where
         update_assignment(
             &transaction,
             &command,
+            settled_phase,
             observation_revision,
             &request_digest,
             &now,
@@ -2001,7 +2017,7 @@ where
                 row.node_id == command.node_id && row.installation_id == command.installation_id
             })
             .ok_or(ModuleArtifactNodeReconciliationError::AssignmentNotFound)?;
-        reported.phase = command.phase;
+        reported.phase = settled_phase;
         reported.observation_revision = observation_revision;
         reported.health_evidence = command.health_evidence.clone();
         reported.failure = command.failure.clone();
@@ -2406,14 +2422,25 @@ fn validate_report(
     Ok(())
 }
 
-fn validate_transition(
+/// This owner treats a Healthy report of an already healthy/active
+/// assignment as renewed evidence, not an agent-authored phase transition.
+/// An agent never grants Active or restores a Failed assignment.
+fn settled_assignment_phase(
     current: ModuleReconciliationPhase,
     next: ModuleReconciliationPhase,
-) -> Result<(), ModuleArtifactNodeReconciliationError> {
+) -> Result<ModuleReconciliationPhase, ModuleArtifactNodeReconciliationError> {
+    if next == ModuleReconciliationPhase::Healthy
+        && matches!(
+            current,
+            ModuleReconciliationPhase::Healthy | ModuleReconciliationPhase::Active
+        )
+    {
+        return Ok(current);
+    }
     if !current.allows_standard_transition_to(next) {
         return Err(ModuleArtifactNodeReconciliationError::InvalidTransition);
     }
-    Ok(())
+    Ok(next)
 }
 
 /// A deployment revision is derived by the owner, not supplied by a tenant
@@ -2954,6 +2981,7 @@ fn reconciliation_matches_identities(
 async fn update_assignment(
     transaction: &DatabaseTransaction,
     command: &ModuleArtifactNodeAssignmentReport,
+    settled_phase: ModuleReconciliationPhase,
     observation_revision: u64,
     report_digest: &str,
     now: &DateTime<Utc>,
@@ -3022,7 +3050,7 @@ async fn update_assignment(
             ),
             vec![
                 revision_value(observation_revision)?,
-                command.phase.as_str().into(),
+                settled_phase.as_str().into(),
                 command.installation_scope.as_str().into(),
                 command.release_digest.clone().into(),
                 command.payload_digest.clone().into(),
@@ -3666,7 +3694,9 @@ async fn load_next_assignment_for_node(
                AND (active_claim_id IS NULL OR ({canonical} AND (claim_expires_at <= {} \
                     OR (claimed_by_agent = {} AND claim_expires_at > {})))) \
              ORDER BY CASE WHEN phase IN ('pending', 'prepared') THEN 0 ELSE 1 END,
-                      CASE WHEN claimed_by_agent = {} AND claim_expires_at > {} THEN 0 ELSE 1 END, ordinal \
+                      CASE WHEN claimed_by_agent = {} AND claim_expires_at > {} THEN 0 ELSE 1 END,
+                      CASE WHEN phase IN ('healthy', 'active') THEN last_reported_at ELSE NULL END,
+                      CASE WHEN phase IN ('healthy', 'active') THEN observation_revision ELSE 0 END, ordinal \
              LIMIT 1{lock}",
             backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
             backend.placeholder(4), backend.placeholder(5), backend.placeholder(6), backend.placeholder(7),
@@ -4918,6 +4948,34 @@ mod tests {
             ))
             .await
             .unwrap();
+        let refresh_a = service
+            .claim_assignment(ModuleArtifactNodeAssignmentClaimCommand {
+                node_id: node_a,
+                agent_id: "node-agent-a".into(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            refresh_a.assignment.phase,
+            ModuleReconciliationPhase::Healthy
+        );
+        let state_before = service.state().await.unwrap();
+        let renewed = service
+            .report(report_from_work(
+                &refresh_a,
+                ModuleReconciliationPhase::Healthy,
+                evidence(),
+                None,
+                Uuid::new_v4(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            renewed.observation_revision,
+            refresh_a.expected_observation_revision + 1
+        );
+        assert_eq!(service.state().await.unwrap(), state_before);
         let work_b = service
             .claim_assignment(ModuleArtifactNodeAssignmentClaimCommand {
                 node_id: node_b,
@@ -5460,7 +5518,11 @@ mod tests {
             ))
             .await
             .unwrap();
-        let other = service.claim_assignment(claim).await.unwrap().unwrap();
+        let other = service
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(other.assignment.installation_id, second);
         let final_report = report_from_work(
             &other,
@@ -5499,6 +5561,80 @@ mod tests {
                 .iter()
                 .all(|row| row.phase == ModuleReconciliationPhase::Active)
         );
+        // Monitoring prioritizes the oldest observation, with stable
+        // revision/ordinal ties; a health receipt never grants Active.
+        let active_state = service.state().await.unwrap();
+        db.execute_unprepared("UPDATE module_artifact_node_reconciliation_assignments SET last_reported_at = '2000-01-01T00:00:00.000+00:00'").await.unwrap();
+        let monitored_first = service
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(monitored_first.assignment.installation_id, first);
+        assert_eq!(
+            monitored_first.assignment.phase,
+            ModuleReconciliationPhase::Active
+        );
+        let refresh = report_from_work(
+            &monitored_first,
+            ModuleReconciliationPhase::Healthy,
+            evidence(),
+            None,
+            Uuid::new_v4(),
+        );
+        let receipt = service.report(refresh.clone()).await.unwrap();
+        assert_eq!(receipt.phase, ModuleReconciliationPhase::Healthy);
+        assert_eq!(
+            receipt.observation_revision,
+            monitored_first.expected_observation_revision + 1
+        );
+        assert_eq!(
+            receipt.reconciliation_status,
+            ModuleArtifactNodeReconciliationStatus::Converged
+        );
+        assert!(!service.report(refresh).await.unwrap().created);
+        assert_eq!(service.state().await.unwrap(), active_state);
+        assert!(
+            service
+                .get(created.reconciliation_id)
+                .await
+                .unwrap()
+                .assignments
+                .iter()
+                .all(|row| row.phase == ModuleReconciliationPhase::Active)
+        );
+        let monitored_second = service
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(monitored_second.assignment.installation_id, second);
+        let illegal = report_from_work(
+            &monitored_second,
+            ModuleReconciliationPhase::Active,
+            evidence(),
+            None,
+            Uuid::new_v4(),
+        );
+        assert!(matches!(
+            service.report(illegal).await,
+            Err(ModuleArtifactNodeReconciliationError::InvalidCommand)
+        ));
+        let failure = report_from_work(
+            &monitored_second,
+            ModuleReconciliationPhase::Failed,
+            None,
+            Some(ModuleReconciliationFailure {
+                code: "health_observation_unavailable".into(),
+                detail: "current health could not be established".into(),
+            }),
+            Uuid::new_v4(),
+        );
+        assert_eq!(
+            service.report(failure).await.unwrap().reconciliation_status,
+            ModuleArtifactNodeReconciliationStatus::Degraded
+        );
+        assert!(service.state().await.unwrap().converged_id().is_none());
     }
 
     #[tokio::test]

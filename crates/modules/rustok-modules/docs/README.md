@@ -1484,8 +1484,14 @@ the original deadline after the outbox writes, exact assignment and aggregate
 phase/heads, current admitted identity and physical locator, and durable
 idempotency receipt. The authorizer receives the owner transaction, checks
 before owner locks and rechecks before settlement (topology resolution stays
-outside). The stock agent's healthy/active monitoring loop remains a separate
-implementation gap. An authorized fresh topology request may replace an
+outside). Healthy/Active observation claims rotate by oldest report and
+observation revision ties. The same exact live claim may report fresh Healthy
+evidence without changing an existing Healthy/Active owner phase or head.
+Stock monitoring verifies the exact payload/runtime, retries an unavailable
+check once, then reports failure if still unavailable; successful iterations
+yield to a bounded poll. The refreshed observation revision intentionally
+invalidates previously captured exact readiness evidence. Physical process
+quiescence is still not established by a node observation. An authorized fresh topology request may replace an
 in-flight desired set only when a current admitted installation identity
 provably differs or is absent under complete owner visibility. The owner
 fences the union of previous and new installation slugs in lexical order
