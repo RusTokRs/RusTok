@@ -873,6 +873,48 @@ pub fn attach_commerce_provider_registries(
         host.with_shared_value(read).with_shared_value(write)
     };
 
+    #[cfg(feature = "mod-product_bundles")]
+    let host = {
+        use rustok_product_bundles_ports::{ProductBundlesReadPort, ProductBundlesWritePort};
+        type Read = Arc<dyn ProductBundlesReadPort>;
+        type Write = Arc<dyn ProductBundlesWritePort>;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| {
+                registry.contains("product_bundles") && registry.contains("product")
+            });
+        let read_override = host
+            .shared_get::<Read>()
+            .or_else(|| server.shared_get::<Read>());
+        let write_override = host
+            .shared_get::<Write>()
+            .or_else(|| server.shared_get::<Write>());
+        let custom = read_override.is_some() || write_override.is_some();
+        let read = if !enabled {
+            None
+        } else if custom {
+            read_override
+        } else {
+            Some(Arc::new(rustok_product_bundles::BundleService::new(server.db_clone())) as Read)
+        };
+        let write = if !enabled {
+            None
+        } else if custom {
+            write_override
+        } else {
+            let structural = host
+                .shared_get::<Option<Arc<rustok_product::NativeProductStructuralReferencePort>>>()
+                .flatten();
+            // Receipt replay and existing bundle removals are not reinvented by Commerce.
+            Some(Arc::new(
+                rustok_product_bundles::BundleService::new(server.db_clone())
+                    .with_product_reference_port(structural),
+            ) as Write)
+        };
+        host.with_shared_value(read).with_shared_value(write)
+    };
+
     #[cfg(feature = "mod-product")]
     let host = {
         let runtime = host

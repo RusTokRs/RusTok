@@ -410,27 +410,6 @@ fn detached_product_catalog_read_runtime(
     )
 }
 
-fn selected_product_structural_reference_from_host(
-    host: &rustok_api::HostRuntimeContext,
-) -> Option<Arc<rustok_product::NativeProductStructuralReferencePort>> {
-    host.shared_get::<Option<Arc<rustok_product::NativeProductStructuralReferencePort>>>()
-        .unwrap_or_else(|| {
-            host.shared_get::<ProductCatalogReadRuntime>()
-                .and_then(|owner| owner.structural_reference_port())
-        })
-}
-pub(crate) fn selected_product_structural_reference_port(
-    ctx: &Context<'_>,
-) -> Option<Arc<rustok_product::NativeProductStructuralReferencePort>> {
-    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
-        return data.product_structural_reference_port.clone();
-    }
-    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
-        return selected_product_structural_reference_from_host(inputs.host());
-    }
-    Some(rustok_product::in_process_product_structural_reference_port())
-}
-
 type RelationsRead = Arc<dyn rustok_product_relations_ports::ProductRelationsReadPort>;
 type RelationsWrite = Arc<dyn rustok_product_relations_ports::ProductRelationsWritePort>;
 
@@ -467,6 +446,44 @@ pub(crate) fn selected_relations_write_port(ctx: &Context<'_>) -> Option<Relatio
         return selected_relations_write_from_host(inputs.host());
     }
     ctx.data_opt::<RelationsWrite>().cloned()
+}
+
+type BundlesRead = Arc<dyn rustok_product_bundles_ports::ProductBundlesReadPort>;
+type BundlesWrite = Arc<dyn rustok_product_bundles_ports::ProductBundlesWritePort>;
+
+fn selected_bundles_read_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<BundlesRead> {
+    host.shared_get::<Option<BundlesRead>>()
+        .unwrap_or_else(|| host.shared_get::<BundlesRead>())
+}
+fn selected_bundles_write_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<BundlesWrite> {
+    host.shared_get::<Option<BundlesWrite>>()
+        .unwrap_or_else(|| host.shared_get::<BundlesWrite>())
+}
+
+pub(crate) fn selected_bundles_read_port(ctx: &Context<'_>) -> Option<BundlesRead> {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.bundles_read_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_bundles_read_from_host(inputs.host());
+    }
+    // Explicitly detached schemas can supply a public capability, not an
+    // implicit owner runtime. A missing provider is authoritative here too.
+    ctx.data_opt::<BundlesRead>().cloned()
+}
+
+pub(crate) fn selected_bundles_write_port(ctx: &Context<'_>) -> Option<BundlesWrite> {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.bundles_write_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_bundles_write_from_host(inputs.host());
+    }
+    ctx.data_opt::<BundlesWrite>().cloned()
 }
 
 fn detached_product_command_runtime(
@@ -737,8 +754,8 @@ pub struct CommerceGraphqlRuntimeData {
     order_read_runtime: CommerceOrderReadRuntime,
     order_admin_command_runtime: OrderAdminCommandRuntime,
     order_post_order_command_runtime: OrderPostOrderCommandRuntime,
-    product_structural_reference_port:
-        Option<Arc<rustok_product::NativeProductStructuralReferencePort>>,
+    bundles_read_port: Option<BundlesRead>,
+    bundles_write_port: Option<BundlesWrite>,
     relations_read_port: Option<RelationsRead>,
     relations_write_port: Option<RelationsWrite>,
     pricing_write_port: Option<Arc<dyn rustok_pricing_ports::PricingWritePort>>,
@@ -905,9 +922,8 @@ pub fn attach_schema_data(
             ))?,
         relations_read_port: selected_relations_read_from_host(inputs.host()),
         relations_write_port: selected_relations_write_from_host(inputs.host()),
-        product_structural_reference_port: selected_product_structural_reference_from_host(
-            inputs.host(),
-        ),
+        bundles_read_port: selected_bundles_read_from_host(inputs.host()),
+        bundles_write_port: selected_bundles_write_from_host(inputs.host()),
         pricing_write_port: selected_pricing_write_from_host(inputs.host()),
         // Embedded schemas that do not expose the filtered list can omit this
         // capability. The resolver itself fails closed; it never creates a provider.

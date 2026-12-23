@@ -3676,8 +3676,8 @@ pub struct GqlBundleItem {
     pub position: i32,
 }
 
-impl From<rustok_product_bundles::dto::BundleItemDto> for GqlBundleItem {
-    fn from(item: rustok_product_bundles::dto::BundleItemDto) -> Self {
+impl From<rustok_product_bundles_ports::dto::BundleItemDto> for GqlBundleItem {
+    fn from(item: rustok_product_bundles_ports::dto::BundleItemDto) -> Self {
         Self {
             id: item.id,
             bundle_id: item.bundle_id,
@@ -3710,8 +3710,8 @@ pub struct GqlBundle {
     pub updated_at: String,
 }
 
-impl From<rustok_product_bundles::dto::BundleDto> for GqlBundle {
-    fn from(b: rustok_product_bundles::dto::BundleDto) -> Self {
+impl From<rustok_product_bundles_ports::dto::BundleDto> for GqlBundle {
+    fn from(b: rustok_product_bundles_ports::dto::BundleDto) -> Self {
         Self {
             id: b.id,
             tenant_id: b.tenant_id,
