@@ -259,13 +259,20 @@ test('native builder moves only an admitted single forum part source', async () 
   const end = bridge.indexOf('\n  function cartAvailable', start);
   assert.ok(start >= 0 && end > start);
 
-  function scenario(kind, enabled, occupied, duplicate) {
-    const sourceRoot = { parentElement: { matches: () => false } };
+  function scenario(kind, enabled, occupied, duplicate, modules = ['pages', 'forum']) {
+    const grid = {
+      matches: () => kind === 'topics',
+      getAttribute: () => null,
+      classList: { remove() {}, add() {} },
+    };
+    const sourceRoot = { parentElement: grid };
+    const controls = { parentElement: grid };
     const body = {};
     const host = {
       matches: () => true,
       querySelectorAll(selector) {
-        return selector.includes('data-fly-page-body') ? [body] : [source];
+        if (selector.includes('data-fly-page-body')) return [body];
+        return kind === 'workspace' && duplicate ? [source, {}] : [source];
       },
     };
     const slot = {
@@ -275,24 +282,32 @@ test('native builder moves only an admitted single forum part source', async () 
       closest: () => host,
       appendChild(node) { this.children.push(node); node.parentElement = this; },
     };
-    body.querySelectorAll = (selector) => selector.includes(`'${kind}-v1'`) ? [slot] : [];
+    const marker = kind === 'workspace' ? 'v1' : `${kind}-v1`;
+    body.querySelectorAll = (selector) => selector.includes(`'${marker}'`) ? [slot] : [];
     const source = {
       getAttribute: (name) => enabled && name === `data-rustok-forum-${kind}-enabled` ? 'true' : null,
-      querySelectorAll: (selector) => selector.includes(`'${kind}-v1'`)
-        ? (duplicate ? [sourceRoot, {}] : [sourceRoot]) : [],
+      querySelectorAll: (selector) => kind === 'topics' && selector.includes('data-rustok-forum-feed-controls-source')
+        ? [controls]
+        : selector.includes(`'${marker}'`) ? (duplicate ? [sourceRoot, {}] : [sourceRoot]) : [],
     };
     const script = { nonce: 'test', matches: () => true, parentElement: host };
     runInNewContext(bridge.slice(start, end) + '\nplaceForumWorkspace(script);', {
-      script, enabledModules: () => new Set(['pages', 'forum']), landingRoot: () => body,
+      script, enabledModules: () => new Set(modules), landingRoot: () => body,
     });
-    return slot.children.includes(sourceRoot);
+    if (kind === 'workspace') return slot.children.includes(source);
+    return slot.children.includes(sourceRoot) && (kind !== 'topics' || slot.children.includes(controls));
   }
-  for (const kind of ['composer', 'breadcrumbs', 'actions']) {
-    assert.equal(scenario(kind, true, false, false), true);
-    assert.equal(scenario(kind, false, false, false), false);
-    assert.equal(scenario(kind, true, true, false), false);
-    assert.equal(scenario(kind, true, false, true), false);
+  for (const kind of ['categories', 'topics', 'opening', 'replies', 'outline', 'tags', 'composer', 'breadcrumbs', 'actions']) {
+    assert.equal(scenario(kind, true, false, false), true, kind);
+    assert.equal(scenario(kind, false, false, false), false, kind);
+    assert.equal(scenario(kind, true, true, false), false, kind);
+    assert.equal(scenario(kind, true, false, true), false, kind);
+    assert.equal(scenario(kind, true, false, false, ['pages']), false, kind);
   }
+  assert.equal(scenario('workspace', true, false, false), true);
+  assert.equal(scenario('workspace', true, true, false), false);
+  assert.equal(scenario('workspace', true, false, true), false);
+  assert.equal(scenario('workspace', true, false, false, ['pages']), false);
 });
 
 test('topic action block reuses route-owned handlers and gates', () => {

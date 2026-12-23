@@ -926,7 +926,12 @@ mod tests {
         for (key, expected) in [
             (
                 "forum_home",
-                &[Slot::Breadcrumbs, Slot::Categories, Slot::Topics, Slot::Workspace][..],
+                &[
+                    Slot::Breadcrumbs,
+                    Slot::Categories,
+                    Slot::Topics,
+                    Slot::Workspace,
+                ][..],
             ),
             (
                 "forum_category",

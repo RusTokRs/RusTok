@@ -191,6 +191,86 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_forum_block_has_a_complete_surface_and_marker_contract() {
+        use ForumLayoutIssue as Issue;
+        use ForumLayoutSurface as Surface;
+        use ForumWorkspaceSlot as Slot;
+
+        let matrix = [
+            (Slot::Workspace, true, true),
+            (Slot::Categories, true, false),
+            (Slot::Topics, true, false),
+            (Slot::Opening, false, true),
+            (Slot::Replies, false, true),
+            (Slot::Outline, false, true),
+            (Slot::Tags, false, true),
+            (Slot::Composer, false, true),
+            (Slot::Breadcrumbs, true, true),
+            (Slot::Actions, false, true),
+        ];
+        // Explicit matrix, not derived from placement(), so a changed rule
+        // must be deliberately reflected in the independent contract.
+        assert_eq!(matrix.map(|(slot, _, _)| slot), Slot::ALL);
+        for (index, (slot, listing, topic)) in matrix.into_iter().enumerate() {
+            let name = slot.marker();
+            let empty =
+                format!(r#"<div data-rustok-forum-workspace="{name}"> <!-- empty --> </div>"#);
+            let occupied = format!(r#"<div data-rustok-forum-workspace="{name}">authored</div>"#);
+            let wrong_element = format!(r#"<span data-rustok-forum-workspace="{name}"></span>"#);
+            let duplicate = format!("{empty}{empty}");
+            let plan = discover_forum_workspace_slots(&empty);
+            let bits = [
+                plan.workspace,
+                plan.categories,
+                plan.topics,
+                plan.opening,
+                plan.replies,
+                plan.outline,
+                plan.tags,
+                plan.composer,
+                plan.breadcrumbs,
+                plan.actions,
+            ];
+            assert_eq!(bits.iter().filter(|&&set| set).count(), 1, "{name}");
+            assert!(bits[index], "{name}");
+            assert_eq!(
+                discover_forum_workspace_slots(&occupied),
+                ForumWorkspacePlan::default(),
+                "{name}"
+            );
+            assert_eq!(
+                discover_forum_workspace_slots(&format!("<template>{empty}</template>")),
+                ForumWorkspacePlan::default(),
+                "{name}"
+            );
+
+            for (surface, allowed) in [(Surface::Listing, listing), (Surface::Topic, topic)] {
+                let expected = if allowed {
+                    Ok(())
+                } else {
+                    Err(Issue::WrongSurface(slot))
+                };
+                assert_eq!(validate_forum_layout(&empty, surface), expected, "{name}");
+                assert_eq!(
+                    validate_forum_layout(&duplicate, surface),
+                    Err(Issue::Duplicate(slot)),
+                    "{name}"
+                );
+                assert_eq!(
+                    validate_forum_layout(&occupied, surface),
+                    Err(Issue::Occupied(slot)),
+                    "{name}"
+                );
+                assert_eq!(
+                    validate_forum_layout(&wrong_element, surface),
+                    Err(Issue::InvalidElement(slot)),
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn strict_assignment_rejects_wrong_duplicate_and_occupied_slots() {
         use ForumLayoutIssue as Issue;
         use ForumLayoutSurface as Surface;

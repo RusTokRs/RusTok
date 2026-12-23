@@ -747,3 +747,18 @@ test("a topic actions-only layout can mount the existing owner workspace", () =>
   assert.equal(plan.workspace, false);
   assert.equal(readForumWorkspacePlan('<div data-rustok-forum-workspace="actions-v1">occupied</div>').actions, false);
 });
+
+test("all ten independently placed Forum markers survive the public HTML parser", () => {
+  const markers = {
+    workspace: "v1", categories: "categories-v1", topics: "topics-v1",
+    opening: "opening-v1", replies: "replies-v1", outline: "outline-v1",
+    tags: "tags-v1", composer: "composer-v1", breadcrumbs: "breadcrumbs-v1", actions: "actions-v1",
+  };
+  for (const [key, marker] of Object.entries(markers)) {
+    const markup = `<div data-rustok-forum-workspace="${marker}"> <!-- empty --> </div>`;
+    const plan = readForumWorkspacePlan(markup);
+    assert.deepEqual(Object.keys(plan).filter(k => plan[k]), [key]);
+    assert.equal(readForumWorkspacePlan(`<template>${markup}</template>`)[key], false);
+    assert.equal(readForumWorkspacePlan(`<div data-rustok-forum-workspace="${marker}">occupied</div>`)[key], false);
+  }
+});

@@ -173,6 +173,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test -p rustok-page-builder-admin --lib
 
+      - name: Check Forum layout slot contract
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-page-builder --features forum-layout-analysis --lib forum_workspace
+
       - name: Run Pages domain unit tests
         if: ${{ !cancelled() }}
         run: cargo test -p rustok-pages --lib

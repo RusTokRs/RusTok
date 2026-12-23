@@ -147,9 +147,9 @@ fn forum_canvas_styles(canvas: &str, locale: Option<&str>) -> String {
         let placement = crate::i18n::t(locale, placement_message, fallback);
         let hint = format!("{placement} · {hint}");
         let height = match slot {
-            ForumWorkspaceSlot::Tags | ForumWorkspaceSlot::Breadcrumbs | ForumWorkspaceSlot::Actions => {
-                "64px"
-            },
+            ForumWorkspaceSlot::Tags
+            | ForumWorkspaceSlot::Breadcrumbs
+            | ForumWorkspaceSlot::Actions => "64px",
             ForumWorkspaceSlot::Outline => "88px",
             _ => "112px",
         };
@@ -282,7 +282,11 @@ mod tests {
 
         let published =
             render_page(&document, &PageSelection::First, &RenderPolicy::default()).unwrap();
-        assert!(published.html.contains("data-rustok-forum-workspace=\"tags-v1\"></div>"));
+        assert!(
+            published
+                .html
+                .contains("data-rustok-forum-workspace=\"tags-v1\"></div>")
+        );
         assert!(!published.html.contains("Теги темы форума"));
         assert!(!published.html.contains("Страница темы"));
         assert!(!published.css.contains("data-rustok-forum-workspace"));
