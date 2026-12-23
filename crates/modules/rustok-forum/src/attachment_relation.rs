@@ -90,6 +90,7 @@ pub enum ForumAttachmentRelationRevisionError {
 pub enum ForumAttachmentUsage {
     Inline,
     Attachment,
+    TopicCover,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -212,6 +213,12 @@ pub enum ForumAttachmentRelationAdmissionError {
     NilMediaId { position: u16 },
     #[error("Forum attachment relation repeats position {position}")]
     DuplicatePosition { position: u16 },
+    #[error("Only topics may have a cover attachment")]
+    CoverRequiresTopic,
+    #[error("A topic attachment set may contain only one cover")]
+    DuplicateTopicCover,
+    #[error("The topic cover must follow ordinary attachments")]
+    TopicCoverMustBeLast,
     #[error("Forum attachment relation positions must be contiguous from zero")]
     NonContiguousPositions,
     #[error("Forum attachment caption exceeds {max} UTF-8 bytes at position {position}")]
@@ -250,6 +257,7 @@ impl ForumAttachmentRelationPreparer {
         }
 
         let mut positions = BTreeSet::new();
+        let mut has_cover = false;
         let mut attachments = Vec::with_capacity(request.attachments.len());
         for relation in request.attachments {
             if relation.media_id.is_nil() {
@@ -261,6 +269,15 @@ impl ForumAttachmentRelationPreparer {
                 return Err(ForumAttachmentRelationAdmissionError::DuplicatePosition {
                     position: relation.position,
                 });
+            }
+            if relation.usage == ForumAttachmentUsage::TopicCover {
+                if request.target.kind() != ForumContentTargetKind::Topic {
+                    return Err(ForumAttachmentRelationAdmissionError::CoverRequiresTopic);
+                }
+                if has_cover {
+                    return Err(ForumAttachmentRelationAdmissionError::DuplicateTopicCover);
+                }
+                has_cover = true;
             }
             let caption = normalize_caption(relation.caption, relation.position)?;
             attachments.push(ForumPreparedAttachmentRelation {
@@ -281,6 +298,12 @@ impl ForumAttachmentRelationPreparer {
         }
 
         attachments.sort_by_key(|relation| relation.position);
+        if has_cover
+            && attachments.last().map(|relation| relation.usage)
+                != Some(ForumAttachmentUsage::TopicCover)
+        {
+            return Err(ForumAttachmentRelationAdmissionError::TopicCoverMustBeLast);
+        }
         Ok(ForumPreparedAttachmentRelationBatch {
             source: ForumAttachmentSourceRevision {
                 tenant_id: request.tenant_id,
@@ -366,6 +389,36 @@ mod tests {
         assert_eq!(batch.attachments()[1].position, 1);
         assert_eq!(batch.attachments()[1].caption, None);
         assert!(!batch.is_empty());
+    }
+
+    #[test]
+    fn topic_cover_is_unique_and_cannot_belong_to_a_reply() {
+        let preparer = ForumAttachmentRelationPreparer;
+        let mut request = valid_request();
+        request.attachments[1].usage = ForumAttachmentUsage::TopicCover;
+        let batch = preparer.prepare(request.clone()).unwrap();
+        assert_eq!(
+            batch.attachments()[1].usage,
+            ForumAttachmentUsage::TopicCover
+        );
+        let mut wrong_position = request.clone();
+        wrong_position.attachments[0].usage = ForumAttachmentUsage::TopicCover;
+        wrong_position.attachments[1].usage = ForumAttachmentUsage::Attachment;
+        assert_eq!(
+            preparer.prepare(wrong_position).unwrap_err(),
+            ForumAttachmentRelationAdmissionError::TopicCoverMustBeLast
+        );
+        request.target = ForumContentTarget::reply(Uuid::new_v4());
+        assert_eq!(
+            preparer.prepare(request.clone()).unwrap_err(),
+            ForumAttachmentRelationAdmissionError::CoverRequiresTopic
+        );
+        request.target = ForumContentTarget::topic(Uuid::new_v4());
+        request.attachments[0].usage = ForumAttachmentUsage::TopicCover;
+        assert_eq!(
+            preparer.prepare(request).unwrap_err(),
+            ForumAttachmentRelationAdmissionError::DuplicateTopicCover
+        );
     }
 
     #[test]

@@ -721,3 +721,12 @@ Forum-tags = Étiquettes
 Forum-threadContents = Dans cette discussion
 Forum-inReplyToPost = En réponse au message nº{ $number }
 Forum-previewTopic = Aperçu du sujet
+
+Forum-editTopicCover = Modifier la couverture du sujet
+Forum-topicCoverImage = Image
+Forum-topicCoverNone = Sans couverture
+Forum-topicCoverCurrent = Couverture actuelle
+Forum-saveTopicCover = Enregistrer la couverture
+Forum-reloadTopicCover = Recharger l’éditeur
+Forum-topicCoverLoading = Chargement…
+Forum-topicCoverUnavailable = Couverture indisponible ou modifiée. Rechargez avant de réessayer.

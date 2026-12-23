@@ -239,3 +239,14 @@ forum-quotes-openHistory = فتح الاقتباس التاريخي
 forum-quotes-closeHistory = إغلاق الاقتباس التاريخي
 forum-quotes-loadingHistory = جارٍ تحميل الاقتباس التاريخي…
 forum-quotes-unavailableHistory = الاقتباس التاريخي غير متاح.
+
+forum-visuals-title = صور الفئة
+forum-visuals-image = صورة الأيقونة
+forum-visuals-cover = غلاف الفئة
+forum-visuals-clear = إزالة
+forum-visuals-save = حفظ الصور
+forum-visuals-reload = إعادة التحميل
+forum-visuals-loading = جارٍ تحميل الصور…
+forum-visuals-saved = تم حفظ الصور.
+forum-visuals-failed = تعذر تأكيد الصور. أعد التحميل قبل المحاولة مجددًا.
+forum-visuals-none = لا توجد صورة

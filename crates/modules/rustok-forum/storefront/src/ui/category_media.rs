@@ -22,9 +22,13 @@ pub(super) fn ForumCategoryImage(
 #[component]
 pub(super) fn ForumCategoryCover(url: Option<String>) -> impl IntoView {
     let failed = RwSignal::new(false);
-    move || url.clone().filter(|_| !failed.get()).map(|url| view! {
-        <img src=url alt="" loading="lazy" decoding="async"
-            class="mb-4 h-28 w-full rounded-xl object-cover sm:h-36"
-            on:error=move |_| failed.set(true) />
-    })
+    move || {
+        url.clone().filter(|_| !failed.get()).map(|url| {
+            view! {
+                <img src=url alt="" loading="lazy" decoding="async"
+                    class="mb-4 h-28 w-full rounded-xl object-cover sm:h-36"
+                    on:error=move |_| failed.set(true) />
+            }
+        })
+    }
 }

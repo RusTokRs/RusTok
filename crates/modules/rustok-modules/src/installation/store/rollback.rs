@@ -15,7 +15,7 @@ use super::super::commands::{
 };
 use super::super::error::ModuleInstallationError;
 use super::super::helpers::{
-    bool_from_row, configure_rls_scope, decode_validated_descriptor, installation_scope_predicate,
+    bool_from_row, configure_rls_scope, decode_installed_descriptor, installation_scope_predicate,
     optional_uuid_from_row, positive_revision, require_activation_permission_registration,
     required_uuid_from_row, scope_kind_and_optional_tenant, validate_lifecycle_command,
 };
@@ -624,7 +624,8 @@ async fn load_and_validate_rollback_target(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT admission.revision, admission.status, installation.slug, \
+                "SELECT admission.revision, admission.status, installation.slug, installation.version, \
+                 installation.payload_digest, admission.payload_digest AS admission_payload_digest, \
                  installation.capability_grant_revision, \
                  CAST(installation.descriptor AS TEXT) AS descriptor \
                  FROM module_artifact_admissions admission \
@@ -678,12 +679,9 @@ async fn load_and_validate_rollback_target(
             "rollback predecessor capability grant revision is stale".into(),
         ));
     }
-    let descriptor_raw: String = row
-        .try_get("", "descriptor")
-        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-    let target_descriptor = decode_validated_descriptor(
-        &descriptor_raw,
-        "rollback predecessor descriptor is invalid",
+    let target_descriptor = decode_installed_descriptor(
+        &row,
+        "rollback predecessor descriptor does not match its persisted identity",
     )?;
     if target_descriptor.slug != source_facts.slug {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(

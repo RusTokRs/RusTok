@@ -188,6 +188,25 @@ pub(crate) async fn authoritative_permission_availability_for(
         .map(Some)
 }
 
+/// Credential and recipient authorization must observe the serving owner,
+/// not a locally valid TTL entry that may predate a remote module disable.
+pub(super) async fn resolve_authoritative_permission_availability(
+    db: &sea_orm::DatabaseConnection,
+    registry: &ModuleRegistry,
+    ownership: &Arc<BTreeMap<String, String>>,
+    tenant_id: uuid::Uuid,
+) -> Result<PermissionAvailability> {
+    let authority = RequestModulePolicyAuthority::resolve(
+        db,
+        registry.clone(),
+        Arc::clone(ownership),
+        tenant_id,
+        false,
+    )
+    .await?;
+    Ok(authority.availability)
+}
+
 pub(super) async fn resolve_permission_availability(
     db: &sea_orm::DatabaseConnection,
     registry: &ModuleRegistry,

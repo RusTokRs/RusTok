@@ -91,9 +91,10 @@ pub use dto::{
     ApplyExactTaxonomyTranslationInput, CreateTaxonomyTermInput, ListTaxonomyTermsFilter,
     ResolveTaxonomyTermInput, SetTaxonomyCategoryPlacementInput,
     SetTaxonomyCategoryPresentationInput, SetTaxonomyModuleCategoryImageInput,
-    TaxonomyCategoryMediaId, TaxonomyCategoryPlacement, TaxonomyCategoryPresentation,
-    TaxonomyModuleCategoryImageTarget, TaxonomyScopeType, TaxonomyTermKind, TaxonomyTermListItem,
-    TaxonomyTermResponse, TaxonomyTranslationApplyResult, UpdateTaxonomyTermInput,
+    SetTaxonomyModuleCategoryVisualsInput, TaxonomyCategoryMediaId, TaxonomyCategoryPlacement,
+    TaxonomyCategoryPresentation, TaxonomyModuleCategoryImageTarget, TaxonomyScopeType,
+    TaxonomyTermKind, TaxonomyTermListItem, TaxonomyTermResponse, TaxonomyTranslationApplyResult,
+    UpdateTaxonomyTermInput,
 };
 #[cfg(feature = "server")]
 pub use embedded_owner::{

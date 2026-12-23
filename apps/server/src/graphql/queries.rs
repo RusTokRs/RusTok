@@ -1451,47 +1451,60 @@ impl RootQuery {
             .await
             .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
 
-        let user_stats_started_at = Instant::now();
-        let user_stats = dashboard_user_activity::load_user_stats_snapshot(
-            &snapshot,
-            tenant.id,
-            current_period_start,
-            previous_period_start,
-        )
-        .await
-        .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
-        metrics::record_read_path_query(
-            "graphql",
-            "root.dashboard_stats",
-            "users_snapshot",
-            user_stats_started_at.elapsed().as_secs_f64(),
-            user_stats.total_count.max(0) as u64,
-        );
+        // A user-only dashboard must not depend on a healthy Blog or Order
+        // owner (or pay for its aggregate queries). The selected aggregates
+        // still share this one database snapshot.
+        let selection = ctx.look_ahead();
+        let user_stats =
+            if selection.field("totalUsers").exists() || selection.field("usersChange").exists() {
+                let user_stats_started_at = Instant::now();
+                let stats = dashboard_user_activity::load_user_stats_snapshot(
+                    &snapshot,
+                    tenant.id,
+                    current_period_start,
+                    previous_period_start,
+                )
+                .await
+                .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
+                metrics::record_read_path_query(
+                    "graphql",
+                    "root.dashboard_stats",
+                    "users_snapshot",
+                    user_stats_started_at.elapsed().as_secs_f64(),
+                    stats.total_count.max(0) as u64,
+                );
+                stats
+            } else {
+                dashboard_user_activity::DashboardUserStatsSnapshot::default()
+            };
 
         #[cfg(feature = "mod-blog")]
-        let (total_posts, current_posts, previous_posts) = {
-            let post_stats_started_at = Instant::now();
-            let post_stats = rustok_blog::load_blog_post_stats_snapshot(
-                &snapshot,
-                tenant.id,
-                current_period_start,
-                previous_period_start,
-            )
-            .await
-            .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
-            metrics::record_read_path_query(
-                "graphql",
-                "root.dashboard_stats",
-                "posts_snapshot",
-                post_stats_started_at.elapsed().as_secs_f64(),
-                post_stats.total_count.max(0) as u64,
-            );
-            (
-                post_stats.total_count,
-                post_stats.current_count,
-                post_stats.previous_count,
-            )
-        };
+        let (total_posts, current_posts, previous_posts) =
+            if selection.field("totalPosts").exists() || selection.field("postsChange").exists() {
+                let post_stats_started_at = Instant::now();
+                let post_stats = rustok_blog::load_blog_post_stats_snapshot(
+                    &snapshot,
+                    tenant.id,
+                    current_period_start,
+                    previous_period_start,
+                )
+                .await
+                .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
+                metrics::record_read_path_query(
+                    "graphql",
+                    "root.dashboard_stats",
+                    "posts_snapshot",
+                    post_stats_started_at.elapsed().as_secs_f64(),
+                    post_stats.total_count.max(0) as u64,
+                );
+                (
+                    post_stats.total_count,
+                    post_stats.current_count,
+                    post_stats.previous_count,
+                )
+            } else {
+                (0, 0, 0)
+            };
         #[cfg(not(feature = "mod-blog"))]
         let (total_posts, current_posts, previous_posts) = (0, 0, 0);
 
@@ -1503,7 +1516,15 @@ impl RootQuery {
             previous_orders,
             current_revenue,
             previous_revenue,
-        ) = {
+        ) = if [
+            "totalOrders",
+            "totalRevenue",
+            "ordersChange",
+            "revenueChange",
+        ]
+        .iter()
+        .any(|name| selection.field(name).exists())
+        {
             let order_stats_started_at = Instant::now();
             let order_stats = rustok_order::load_order_stats_snapshot(
                 &snapshot,
@@ -1528,6 +1549,8 @@ impl RootQuery {
                 order_stats.current_revenue,
                 order_stats.previous_revenue,
             )
+        } else {
+            (0, 0, 0, 0, 0, 0)
         };
         #[cfg(not(feature = "mod-order"))]
         let (
@@ -1702,6 +1725,94 @@ mod tests {
                 "expected authentication error for {field}: {:?}",
                 response.errors
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn dashboard_user_selection_does_not_read_unselected_owner_tables() {
+        use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
+        use rustok_api::{AuthContext, Permission, TenantContext};
+        use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+        use uuid::Uuid;
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE users (tenant_id BLOB NOT NULL, created_at TEXT NOT NULL)",
+        )
+        .await
+        .unwrap();
+        let tenant_id = Uuid::new_v4();
+        let actor_id = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO users VALUES (?1, ?2)",
+            [tenant_id.into(), chrono::Utc::now().fixed_offset().into()],
+        ))
+        .await
+        .unwrap();
+        let tenant = TenantContext {
+            id: tenant_id,
+            name: "Dashboard tenant".into(),
+            slug: "dashboard-tenant".into(),
+            domain: None,
+            settings: serde_json::json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        };
+        let permissions = vec![Permission::ANALYTICS_READ];
+        let auth = AuthContext {
+            user_id: actor_id,
+            session_id: Uuid::new_v4(),
+            tenant_id,
+            permissions: permissions.clone(),
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".into(),
+        };
+        let scope = RbacRequestScope::new(
+            tenant_id,
+            actor_id,
+            permissions,
+            rustok_core::UserRole::Admin,
+        );
+        let schema = async_graphql::Schema::build(
+            super::RootQuery,
+            async_graphql::EmptyMutation,
+            async_graphql::EmptySubscription,
+        )
+        .data(db)
+        .finish();
+
+        // Aliases and fragment spreads must not bypass the selected aggregate.
+        let result = with_rbac_request_scope(
+            Some(scope.clone()),
+            schema.execute(async_graphql::Request::new(
+                "query { dashboardStats { ...Users } } fragment Users on DashboardStats { count: totalUsers usersChange }"
+            ).data(tenant.clone()).data(auth.clone())),
+        ).await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let data = result.data.into_json().unwrap();
+        assert_eq!(data["dashboardStats"]["count"], 1);
+        assert_eq!(data["dashboardStats"]["usersChange"].as_f64(), Some(100.0));
+
+        // When compiled in, a requested but unavailable owner remains an
+        // error, not a fabricated zero. Missing unrelated tables above are OK.
+        #[cfg(any(feature = "mod-blog", feature = "mod-order"))]
+        {
+            #[cfg(feature = "mod-blog")]
+            let field = "totalPosts";
+            #[cfg(all(not(feature = "mod-blog"), feature = "mod-order"))]
+            let field = "totalOrders";
+            let result = with_rbac_request_scope(
+                Some(scope),
+                schema.execute(
+                    async_graphql::Request::new(format!("{{ dashboardStats {{ {field} }} }}"))
+                        .data(tenant)
+                        .data(auth),
+                ),
+            )
+            .await;
+            assert!(!result.errors.is_empty());
         }
     }
 

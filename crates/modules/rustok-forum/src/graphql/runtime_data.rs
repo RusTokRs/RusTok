@@ -6,7 +6,9 @@ use rustok_api::{
     graphql::GraphqlRuntimeInputs,
 };
 use rustok_core::events::TransactionalEventBus;
-use rustok_media_ports::{MediaAssetReadPort, MediaPublicImageProvider};
+use rustok_media_ports::{
+    MediaAssetPorts, MediaAssetReadPort, MediaOwnReadyImageProvider, MediaPublicImageProvider,
+};
 use rustok_notifications::{
     NotificationInboxReconciliationInspectPort, NotificationInboxReconciliationInspectPortFactory,
 };
@@ -43,6 +45,8 @@ pub struct ForumGraphqlRuntimeData {
     mention_reader: Option<crate::SharedForumMentionReader>,
     profile_summary_reader: Option<Arc<dyn ProfileSummaryReader>>,
     public_images: Option<MediaPublicImageProvider>,
+    cover_media: Option<MediaAssetPorts>,
+    own_images: Option<MediaOwnReadyImageProvider>,
 }
 
 /// Error returned when initializing Forum GraphQL runtime data fails.
@@ -94,6 +98,8 @@ pub fn attach_schema_data(
         mention_reader: inputs.shared_get::<crate::SharedForumMentionReader>(),
         profile_summary_reader: inputs.shared_get::<Arc<dyn ProfileSummaryReader>>(),
         public_images: inputs.shared_get::<MediaPublicImageProvider>(),
+        cover_media: inputs.shared_get::<MediaAssetPorts>(),
+        own_images: inputs.shared_get::<MediaOwnReadyImageProvider>(),
     })
 }
 
@@ -140,6 +146,30 @@ impl ForumGraphqlRuntimeData {
         self.taxonomy_port
             .clone()
             .unwrap_or_else(|| Arc::new(crate::NoopForumTaxonomyPort))
+    }
+
+    pub(crate) fn topic_cover_editor(
+        &self,
+        db: DatabaseConnection,
+        security: rustok_core::SecurityContext,
+        context: rustok_api::PortContext,
+    ) -> Option<(
+        crate::ForumAttachmentRelationService,
+        crate::ForumTopicCoverScope,
+    )> {
+        let media = self.cover_media.as_ref()?;
+        Some((
+            crate::ForumAttachmentRelationService::new(db, media.write())
+                .with_cover_images(media.read()),
+            crate::ForumTopicCoverScope {
+                security,
+                context,
+                settings: self.settings_providers.clone(),
+                audience_facts: self.audience_facts.clone(),
+                taxonomy: self.taxonomy_port(),
+                own_images: self.own_images.clone(),
+            },
+        ))
     }
 
     pub(crate) fn attachment_hold_reconciliation_media(

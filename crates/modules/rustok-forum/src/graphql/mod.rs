@@ -4,6 +4,7 @@ mod category_lifecycle_mutation;
 mod category_policy;
 mod category_route_query;
 mod category_tree_query;
+mod category_visuals;
 mod connection;
 mod content_commands;
 mod error_extension;
@@ -22,6 +23,7 @@ mod storefront_audience_topic;
 mod storefront_audience_topics;
 mod storefront_read_state;
 mod subscription_reconciliation_query;
+mod topic_cover_editor;
 mod topic_fork_mutation;
 mod topic_merge_mutation;
 mod topic_move_mutation;
@@ -96,6 +98,7 @@ pub struct ForumQuery(
     query::ForumContentQuery,
     category_tree_query::ForumCategoryTreeQuery,
     category_policy::ForumCategoryTopicPolicyQuery,
+    category_visuals::ForumCategoryVisualQuery,
     category_route_query::ForumCategoryRouteQuery,
     read_state::ForumReadStateQuery,
     reconciliation_query::ForumReconciliationQuery,
@@ -105,6 +108,7 @@ pub struct ForumQuery(
     reply_audience_query::ForumReplyAudienceQuery,
     storefront_read_state::ForumStorefrontReadStateQuery,
     storefront_audience_topic::ForumStorefrontAudienceTopicQuery,
+    topic_cover_editor::ForumTopicCoverQuery,
     storefront_audience_topics::ForumStorefrontAudienceTopicsQuery,
     topic_route_query::ForumTopicRouteQuery,
     quote_query::ForumQuoteContentQuery,
@@ -114,12 +118,14 @@ pub struct ForumQuery(
 pub struct ForumMutation(
     mutation::ForumContentMutation,
     category_command_mutation::ForumCategoryCommandMutation,
+    category_visuals::ForumCategoryVisualMutation,
     category_lifecycle_mutation::ForumCategoryLifecycleMutation,
     category_policy::ForumCategoryTopicPolicyMutation,
     quote_commands::ForumQuoteCommandMutation,
     content_commands::ForumContentCommandMutation,
     read_state::ForumReadStateMutation,
     storefront_read_state::ForumStorefrontReadStateMutation,
+    topic_cover_editor::ForumTopicCoverMutation,
     topic_fork_mutation::ForumTopicForkMutation,
     topic_merge_mutation::ForumTopicMergeMutation,
     topic_move_mutation::ForumTopicMoveMutation,

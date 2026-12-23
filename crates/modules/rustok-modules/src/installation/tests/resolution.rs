@@ -81,11 +81,9 @@ async fn serving_closure_fences_corequisite_security_and_selection() {
         package.reference.repository = format!("modules/{slug}");
         package.reference.digest = format!("sha256:{}", marker.to_string().repeat(64));
         package.descriptor.slug = slug.to_string();
-        let release = ArtifactReleaseRef {
-            slug: package.descriptor.slug.clone(),
-            version: package.descriptor.version.clone(),
-            digest: package.reference.digest.clone(),
-        };
+        // The runtime release selector uses the descriptor's payload digest,
+        // not the OCI manifest reference used for registry admission.
+        let release = package.descriptor.release_ref();
         let mut command =
             admission_command(package.reference.clone(), ModuleInstallationScope::Platform);
         command.sandbox_policy.grants = vec![CapabilityGrant {

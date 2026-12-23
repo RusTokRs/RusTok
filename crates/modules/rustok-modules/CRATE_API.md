@@ -375,6 +375,15 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   known definitions are rejected; absent dependencies remain effective-policy
   denials rather than catalog errors. Decoding is structural validation, not
   proof of the source's authority.
+- Lifecycle selection validates the admitted descriptor against its persisted
+  slug, version, installation payload digest and admission payload digest.
+  Activation checks both candidate and predecessor; rollback checks the target.
+  Tenant intent reads/writes, pending permission-registration recovery and
+  the active dependent scan use the same gate. Corruption fails closed before
+  new selection, revision, receipt, event or permission effects. A raced
+  admission must also match the committed reference and descriptor before
+  permission registration; exact already-committed lifecycle receipt replay
+  remains independent of current state.
 - Governed transition observation windows are positive and at most seven days
   at the service, activation and coordinator boundaries. Checkpoint revision
   advances reject invalid or exhausted positive database revisions without

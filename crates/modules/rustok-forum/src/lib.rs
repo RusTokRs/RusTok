@@ -88,6 +88,8 @@ pub mod state_machine;
 #[cfg(feature = "server")]
 pub mod subscription;
 #[cfg(feature = "server")]
+pub mod topic_covers;
+#[cfg(feature = "server")]
 pub mod topic_create_transport;
 #[cfg(feature = "server")]
 pub mod topic_read_transport;
@@ -322,12 +324,13 @@ pub use services::{
     ForumSubscriptionReconciliationService, ForumSubscriptionTargetKind,
     ForumTopicAudienceListService, ForumTopicAudiencePage, ForumTopicAudiencePolicy,
     ForumTopicAudiencePolicyService, ForumTopicAudienceReadService, ForumTopicAudienceViewer,
-    ForumTopicAudienceVisibilityService, ForumTopicCanonicalResolution,
-    ForumTopicCreateAudienceAuthorization, ForumTopicCreateAudienceAuthorizationService,
-    ForumTopicCreatesWindowFactPort, ForumTopicForkResult, ForumTopicForkService,
-    ForumTopicMergeAudienceReconciliationResult, ForumTopicMergeAudienceReconciliationService,
-    ForumTopicMergeReadStateReconciliationResult, ForumTopicMergeReadStateReconciliationService,
-    ForumTopicMergeResult, ForumTopicMergeService, ForumTopicMergeSubscriptionReconciliationResult,
+    ForumTopicAudienceVisibilityService, ForumTopicCanonicalResolution, ForumTopicCoverEdit,
+    ForumTopicCoverScope, ForumTopicCoverSnapshot, ForumTopicCreateAudienceAuthorization,
+    ForumTopicCreateAudienceAuthorizationService, ForumTopicCreatesWindowFactPort,
+    ForumTopicForkResult, ForumTopicForkService, ForumTopicMergeAudienceReconciliationResult,
+    ForumTopicMergeAudienceReconciliationService, ForumTopicMergeReadStateReconciliationResult,
+    ForumTopicMergeReadStateReconciliationService, ForumTopicMergeResult, ForumTopicMergeService,
+    ForumTopicMergeSubscriptionReconciliationResult,
     ForumTopicMergeSubscriptionReconciliationService, ForumTopicMergeTagReconciliationResult,
     ForumTopicMergeTagReconciliationService, ForumTopicMergeVoteReconciliationResult,
     ForumTopicMergeVoteReconciliationService, ForumTopicMoveResult, ForumTopicMoveService,

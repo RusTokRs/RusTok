@@ -1346,3 +1346,219 @@ async fn test_transition_rollback_operation_resolves_and_recovers_predecessor() 
         predecessor.installation_id
     );
 }
+
+#[tokio::test]
+async fn lifecycle_rejects_inconsistent_descriptor_identity_before_serving_or_intent_writes() {
+    let database = Database::connect("sqlite::memory:").await.unwrap();
+    rustok_outbox::SysEventsMigration
+        .up(&SchemaManager::new(&database))
+        .await
+        .unwrap();
+    for migration in crate::ModulesModule.migrations() {
+        migration.up(&SchemaManager::new(&database)).await.unwrap();
+    }
+    let store = SeaOrmArtifactInstallationStore::new(database.clone());
+    let first_package = package(ArtifactPayloadKind::Rhai);
+    let mut next_package = first_package.clone();
+    next_package.reference.digest = format!("sha256:{}", "b".repeat(64));
+    next_package.descriptor.version = "2.0.0".into();
+    let mut installations = Vec::new();
+    for package in [first_package.clone(), next_package] {
+        let reference = package.reference.clone();
+        let admitted = ModuleInstaller::new(
+            FixtureRegistry(package),
+            store.clone(),
+            InMemoryArtifactBlobStore::default(),
+            trust_verifier(),
+            trust_policy(),
+            AllowArtifactPermissionRegistrar,
+        )
+        .admit(admission_command(
+            reference,
+            ModuleInstallationScope::Platform,
+        ))
+        .await
+        .unwrap();
+        installations.push(admitted.installation_id);
+    }
+    let [predecessor, candidate] = installations.as_slice() else {
+        panic!("expected the predecessor and candidate installations");
+    };
+    let (predecessor, candidate) = (*predecessor, *candidate);
+
+    async fn set_version(database: &sea_orm::DatabaseConnection, id: Uuid, version: &str) {
+        assert_eq!(
+            database
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "UPDATE module_artifact_installations SET version = ?1 WHERE installation_id = ?2",
+                    vec![version.to_owned().into(), id.to_string().into()],
+                ))
+                .await
+                .unwrap()
+                .rows_affected(),
+            1
+        );
+    }
+    async fn assert_admission(
+        database: &sea_orm::DatabaseConnection,
+        id: Uuid,
+        expected_status: &str,
+        expected_revision: i64,
+    ) {
+        let row = database
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT status, revision FROM module_artifact_admissions WHERE installation_id = ?1",
+                vec![id.to_string().into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.try_get::<String>("", "status").unwrap(),
+            expected_status
+        );
+        assert_eq!(
+            row.try_get::<i64>("", "revision").unwrap(),
+            expected_revision
+        );
+    }
+    let activation = |installation_id| ArtifactActivationRequest {
+        installation_id,
+        scope: ModuleInstallationScope::Platform,
+        expected_revision: 1,
+        context: lifecycle_context(None),
+        reason: "select exact installed artifact".into(),
+    };
+    store
+        .activate_artifact(activation(predecessor))
+        .await
+        .unwrap();
+    let candidate_activation = activation(candidate);
+    set_version(&database, candidate, "9.0.0").await;
+    assert!(matches!(
+        store.activate_artifact(candidate_activation.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason.contains("candidate installation descriptor")
+    ));
+    let tenant_id = Uuid::new_v4();
+    assert!(matches!(
+        store.artifact_tenant_lifecycle_snapshot(candidate, tenant_id).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason.contains("tenant lifecycle descriptor")
+    ));
+    let disable = ArtifactTenantDisableRequest {
+        installation_id: candidate,
+        tenant_id,
+        expected_revision: 1,
+        context: lifecycle_context(Some(tenant_id)),
+        reason: "disable exact installed artifact".into(),
+    };
+    assert!(matches!(
+        store.disable_artifact_for_tenant(disable.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason.contains("tenant lifecycle descriptor")
+    ));
+    assert_admission(&database, predecessor, "active", 2).await;
+    assert_admission(&database, candidate, "admitted", 1).await;
+    set_version(&database, candidate, "2.0.0").await;
+    assert_eq!(
+        store
+            .artifact_tenant_lifecycle_snapshot(candidate, tenant_id)
+            .await
+            .unwrap()
+            .revision,
+        0
+    );
+    // A valid descriptor with different admission-payload evidence must not
+    // authorize deprecating the still-serving predecessor.
+    for (digest, must_reject) in [
+        (format!("sha256:{}", "c".repeat(64)), true),
+        (first_package.descriptor.artifact_digest.clone(), false),
+    ] {
+        database
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE module_artifact_admissions SET payload_digest = ?1 WHERE installation_id = ?2",
+                vec![digest.into(), predecessor.to_string().into()],
+            ))
+            .await
+            .unwrap();
+        if must_reject {
+            assert!(matches!(
+                store.activate_artifact(candidate_activation.clone()).await,
+                Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+                    if reason.contains("serving predecessor descriptor")
+            ));
+            assert_admission(&database, predecessor, "active", 2).await;
+            assert_admission(&database, candidate, "admitted", 1).await;
+        }
+    }
+    // The same commands are still usable; rejected calls did not publish receipts.
+    store.disable_artifact_for_tenant(disable).await.unwrap();
+    store.activate_artifact(candidate_activation).await.unwrap();
+    assert_admission(&database, predecessor, "inactive", 3).await;
+    assert_admission(&database, candidate, "active", 2).await;
+    let rollback = ArtifactRollbackRequest {
+        installation_id: candidate,
+        scope: ModuleInstallationScope::Platform,
+        expected_revision: 2,
+        context: lifecycle_context(None),
+        reason: "restore exact predecessor".into(),
+        target_capability_grant_revision: 1,
+    };
+    set_version(&database, predecessor, "9.0.0").await;
+    assert!(matches!(
+        store.rollback_artifact(rollback.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason.contains("rollback predecessor descriptor")
+    ));
+    assert_admission(&database, predecessor, "inactive", 3).await;
+    assert_admission(&database, candidate, "active", 2).await;
+    set_version(&database, predecessor, "1.0.0").await;
+    store.rollback_artifact(rollback).await.unwrap();
+    assert_admission(&database, predecessor, "active", 4).await;
+    assert_admission(&database, candidate, "rolled_back", 3).await;
+
+    let mut unrelated_package = first_package;
+    unrelated_package.reference.digest = format!("sha256:{}", "d".repeat(64));
+    unrelated_package.reference.repository = "modules/unrelated_module".into();
+    unrelated_package.descriptor.slug = "unrelated_module".into();
+    let reference = unrelated_package.reference.clone();
+    let unrelated = ModuleInstaller::new(
+        FixtureRegistry(unrelated_package),
+        store.clone(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        trust_policy(),
+        AllowArtifactPermissionRegistrar,
+    )
+    .admit(admission_command(
+        reference,
+        ModuleInstallationScope::Platform,
+    ))
+    .await
+    .unwrap();
+    store
+        .activate_artifact(activation(unrelated.installation_id))
+        .await
+        .unwrap();
+    set_version(&database, unrelated.installation_id, "9.0.0").await;
+    let deactivate = ArtifactDeactivationRequest {
+        installation_id: predecessor,
+        scope: ModuleInstallationScope::Platform,
+        expected_revision: 4,
+        context: lifecycle_context(None),
+        reason: "deactivate after dependent validation".into(),
+    };
+    assert!(matches!(
+        store.deactivate_artifact(deactivate.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason.contains("active dependent descriptor")
+    ));
+    assert_admission(&database, predecessor, "active", 4).await;
+    set_version(&database, unrelated.installation_id, "1.0.0").await;
+    store.deactivate_artifact(deactivate).await.unwrap();
+    assert_admission(&database, predecessor, "inactive", 5).await;
+}

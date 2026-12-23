@@ -140,7 +140,7 @@ async fn login_and_read(port: u16, account: &Account) {
     load_account(
         &client,
         port,
-        &account,
+        account,
         result["access_token"].as_str().unwrap(),
     )
     .await;
@@ -407,9 +407,9 @@ impl RetainedPredecessorProbe {
         assert_eq!(migration_journal(db).await, self.journal);
         assert_eq!(load_rollout_state(db, false).await.unwrap(), activation);
         assert_eq!(load_release_state(db, false).await.unwrap(), release);
-        println!(
+        emit_stock_evidence(format_args!(
             "PASS: retained artifact returned {readiness}, read both versions' accounts, wrote a new account and left journal and owner state unchanged"
-        );
+        ));
     }
 }
 

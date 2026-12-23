@@ -1084,11 +1084,13 @@ mod tests {
         let registry = ModuleRegistry::new()
             .register(rustok_events_module::EventsModule)
             .register(OptionalContent);
+        let cache = ModuleEffectivePolicyCache::new();
         let reader = ServerEffectiveModulePolicyReader::shared_cached(
             db.clone(),
-            registry,
-            ModuleEffectivePolicyCache::new(),
+            registry.clone(),
+            cache.clone(),
         );
+        let owners = Arc::new(BTreeMap::new());
         assert!(
             reader
                 .0
@@ -1179,6 +1181,21 @@ mod tests {
                 .contains(&"content".to_owned())
         );
         assert!(!disabled.matches_binding(first.binding()));
+        // Another replica can change the owner without this process receiving
+        // the invalidation yet. Advisory cached reads may still show Content,
+        // but credential/recipient authorities must deny its grants immediately.
+        assert!(
+            cache
+                .get_latest(tenant.id)
+                .unwrap()
+                .0
+                .into_enabled_modules()
+                .contains("content")
+        );
+        let live = crate::services::rbac_module_availability::resolve_authoritative_permission_availability(
+            &db, &registry, &owners, tenant.id
+        ).await.unwrap();
+        assert!(!live.is_module_enabled("content"));
         let mut change: tenant_modules::ActiveModel = row.into();
         change.enabled = Set(Some(true));
         change.update(&db).await.unwrap();

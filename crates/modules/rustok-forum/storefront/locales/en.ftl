@@ -150,3 +150,12 @@ forum-thread-linkedReplyUnavailable = The linked reply is unavailable.
 forum-thread-continueToReply = Continue to linked reply
 forum-thread-replyPermalink = Link to reply
 forum-thread-cursorStalled = The replies cursor did not advance.
+
+forum-cover-edit = Edit topic cover
+forum-cover-image = Image
+forum-cover-none = No cover
+forum-cover-current = Current cover
+forum-cover-save = Save cover
+forum-cover-reload = Reload cover editor
+forum-cover-loading = Loading…
+forum-cover-unavailable = Cover unavailable or changed. Reload before trying again.

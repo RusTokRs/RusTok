@@ -1,4 +1,5 @@
 mod category_dnd;
+mod category_visuals;
 pub mod leptos;
 mod richtext;
 pub mod root;

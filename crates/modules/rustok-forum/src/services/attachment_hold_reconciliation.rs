@@ -667,6 +667,7 @@ mod tests {
             target_id: Uuid::new_v4(),
             locale: "en".to_string(),
             usage: "attachment".to_string(),
+            is_topic_cover: false,
             position: 0,
             caption: None,
             created_at: chrono::Utc::now().into(),

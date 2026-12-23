@@ -103,7 +103,7 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let reply_service = ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
-    let moderation_service = ModerationService::new(db, event_bus);
+    let moderation_service = ModerationService::new(db.clone(), event_bus);
 
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let author_id = Uuid::new_v4();
@@ -170,6 +170,58 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
             Some(&auth),
         ));
     }
+    // The cover editor is a separate author command; a solution permission
+    // hint cannot grant another principal access to cover state.
+    let media = Arc::new(rustok_media::MediaService::new(
+        db.clone(),
+        rustok_storage::StorageRuntime::in_memory(),
+    ));
+    let covers = rustok_forum::ForumAttachmentRelationService::new(db.clone(), media);
+    let cover_scope = |security: SecurityContext| rustok_forum::ForumTopicCoverScope {
+        context: PortContext::new(
+            tenant_id.to_string(),
+            PortActor::user(security.user_id.unwrap().to_string()),
+            "en",
+            "forum-cover-author-test",
+        )
+        .with_deadline(std::time::Duration::from_secs(10)),
+        security,
+        settings: posting_cooldown::zero_cooldown_providers(),
+        taxonomy: Arc::new(rustok_forum::NoopForumTaxonomyPort),
+        audience_facts: None,
+        own_images: None,
+    };
+    let author_cover = cover_scope(author.clone());
+    let snapshot = covers
+        .topic_cover_snapshot(&author_cover, topic.id, "en")
+        .await
+        .expect("the visible author can read the cover editor");
+    assert_eq!(snapshot.media_id, None);
+    for actor in [non_author.clone(), revoked.clone()] {
+        assert!(
+            covers
+                .topic_cover_snapshot(&cover_scope(actor), topic.id, "en")
+                .await
+                .is_err(),
+            "another user or revoked permissions cannot read cover editor state"
+        );
+    }
+    let stale = covers
+        .set_topic_cover(
+            &author_cover,
+            topic.id,
+            "en",
+            rustok_forum::ForumTopicCoverEdit {
+                media_id: None,
+                expected_source_revision: snapshot.source_revision + 1,
+                expected_relation_revision: snapshot.relation_revision,
+            },
+        )
+        .await;
+    assert!(matches!(
+        stale,
+        Err(ForumError::AttachmentSourceRevisionConflict { .. })
+    ));
     let reply = reply_service
         .create(
             tenant_id,

@@ -21,6 +21,7 @@
   - `create_http_job(job_id: Uuid, session_id: Uuid, submitted_at: DateTime<Utc>) -> Result<install_http_job::Model, DbErr>`
   - `get_http_job(job_id: Uuid) -> Result<Option<install_http_job::Model>, DbErr>`
   - `latest_http_job() -> Result<Option<install_http_job::Model>, DbErr>`
+  - `has_succeeded_http_job() -> Result<bool, DbErr>` (historical successful host job, including remote target sessions)
   - `has_running_http_job() -> Result<bool, DbErr>` (legacy narrow query)
   - `has_unresolved_http_job() -> Result<bool, DbErr>` (running or recovery-required)
   - `heartbeat_http_job(job_id: Uuid) -> Result<bool, DbErr>`

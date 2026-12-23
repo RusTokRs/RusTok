@@ -704,7 +704,10 @@ mod tests {
             forum_storefront_linked_reply_href(href, reply),
             Some(format!("{href}&reply={reply}")),
         );
-        assert_eq!(forum_storefront_linked_reply_href(href, "not-a-reply"), None);
+        assert_eq!(
+            forum_storefront_linked_reply_href(href, "not-a-reply"),
+            None
+        );
     }
 
     #[test]

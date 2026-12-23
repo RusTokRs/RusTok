@@ -4,6 +4,7 @@ mod composer_native_server;
 mod graphql_adapter;
 mod native_server_adapter;
 mod native_server_adapter_pages;
+pub(crate) mod topic_cover;
 
 #[cfg(feature = "ssr")]
 pub use native_server_adapter::forum_reactions_enabled_for_tenant;

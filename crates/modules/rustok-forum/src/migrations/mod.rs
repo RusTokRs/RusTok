@@ -81,6 +81,7 @@ mod m20261126_000047_allow_topic_solution_snapshot_replay;
 mod m20261203_000048_retire_forum_outbox_reply_guard;
 mod m20261209_000049_version_forum_route_delete_visibility;
 mod m20261209_000050_allow_archived_subscription_clear;
+mod m20261223_000051_add_forum_topic_cover_role;
 
 use rustok_core::migrations::{
     MigrationPhaseConstraint, MigrationSafetyClass, MigrationSafetyMetadata,
@@ -174,11 +175,16 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261203_000048_retire_forum_outbox_reply_guard::Migration),
         Box::new(m20261209_000049_version_forum_route_delete_visibility::Migration),
         Box::new(m20261209_000050_allow_archived_subscription_clear::Migration),
+        Box::new(m20261223_000051_add_forum_topic_cover_role::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261223_000051_add_forum_topic_cover_role",
+            vec!["m20260924_000036_add_forum_attachment_relations"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261209_000050_allow_archived_subscription_clear",
             vec!["m20260801_000011_add_forum_topic_merge_subscription_reconciliations"],

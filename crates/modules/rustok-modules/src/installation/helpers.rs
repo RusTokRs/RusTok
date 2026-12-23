@@ -96,16 +96,15 @@ pub(super) fn bool_from_row(
     }
 }
 
-pub(super) fn decode_validated_descriptor(
-    raw: &str,
+/// The same immutable descriptor identity gate used by artifact delivery and
+/// active projections, with the lifecycle owner's typed error on inconsistency.
+pub(super) fn decode_installed_descriptor(
+    row: &sea_orm::QueryResult,
     error_message: &str,
 ) -> Result<ModuleArtifactDescriptor, ModuleInstallationError> {
-    let descriptor: ModuleArtifactDescriptor = serde_json::from_str(raw)
-        .map_err(|_| ModuleInstallationError::AdmissionRevisionConflict(error_message.into()))?;
-    descriptor
-        .validate()
-        .map_err(|_| ModuleInstallationError::AdmissionRevisionConflict(error_message.into()))?;
-    Ok(descriptor)
+    crate::installation_selection::descriptor_with_identity(row)
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+        .ok_or_else(|| ModuleInstallationError::AdmissionRevisionConflict(error_message.into()))
 }
 
 pub(super) async fn ensure_no_active_dependents(
@@ -122,7 +121,9 @@ pub(super) async fn ensure_no_active_dependents(
         .query_all_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT CAST(installation.descriptor AS TEXT) AS descriptor \
+                "SELECT installation.slug, installation.version, installation.payload_digest, \
+                 admission.payload_digest AS admission_payload_digest, \
+                 CAST(installation.descriptor AS TEXT) AS descriptor \
                  FROM module_artifact_installations installation \
                  JOIN module_artifact_admissions admission ON admission.installation_id = installation.installation_id \
                  WHERE installation.installation_id <> {} AND {scope_predicate} AND admission.status = 'active'",
@@ -137,12 +138,10 @@ pub(super) async fn ensure_no_active_dependents(
         .await
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
     for dependent in dependents {
-        let descriptor: ModuleArtifactDescriptor = serde_json::from_str(
-            &dependent
-                .try_get::<String>("", "descriptor")
-                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?,
-        )
-        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let descriptor = decode_installed_descriptor(
+            &dependent,
+            "active dependent descriptor does not match its persisted identity",
+        )?;
         if descriptor
             .dependencies
             .iter()
@@ -539,8 +538,9 @@ pub(super) async fn stored_admission_permission_facts<C: ConnectionTrait>(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT installation.registry, installation.repository, \
-                        installation.manifest_digest, \
+                "SELECT installation.registry, installation.repository, installation.manifest_digest, \
+                        installation.slug, installation.version, installation.payload_digest, \
+                        admission.payload_digest AS admission_payload_digest, \
                         CAST(installation.descriptor AS TEXT) AS descriptor, \
                         admission.permission_registration_status \
                  FROM module_artifact_installations installation \
@@ -559,16 +559,13 @@ pub(super) async fn stored_admission_permission_facts<C: ConnectionTrait>(
     let Some(row) = row else {
         return Ok(None);
     };
-    let descriptor: ModuleArtifactDescriptor = serde_json::from_str(
-        &row.try_get::<String>("", "descriptor")
-            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?,
-    )
-    .map_err(|_| {
-        ModuleInstallationError::Store("stored admitted artifact descriptor is invalid".into())
-    })?;
-    descriptor.validate().map_err(|_| {
-        ModuleInstallationError::Store("stored admitted artifact descriptor is invalid".into())
-    })?;
+    let descriptor = crate::installation_selection::descriptor_with_identity(&row)
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+        .ok_or_else(|| {
+            ModuleInstallationError::Store(
+                "stored admitted artifact descriptor does not match its persisted identity".into(),
+            )
+        })?;
     let permission_registration = ArtifactPermissionRegistrationStatus::from_store_str(
         &row.try_get::<String>("", "permission_registration_status")
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?,

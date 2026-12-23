@@ -824,9 +824,7 @@ mod tests {
     fn catalog_wire_decoding_rejects_duplicate_keys_and_untrusted_core_artifacts() {
         let mut definition = ModuleDefinition::from_static_registry_module(&ModulesModule);
         let encoded = serde_json::to_string(&definition).unwrap();
-        let duplicate = format!(
-            r#"{{"definitions":{{"modules":{encoded},"modules":{encoded}}}}}"#
-        );
+        let duplicate = format!(r#"{{"definitions":{{"modules":{encoded},"modules":{encoded}}}}}"#);
         assert!(serde_json::from_str::<ModuleDefinitionCatalog>(&duplicate).is_err());
 
         definition.source = ModuleDefinitionSource::Artifact {

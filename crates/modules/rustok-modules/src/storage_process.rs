@@ -218,10 +218,10 @@ mod tests {
     async fn pid_from(file: &Path) -> u32 {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                if let Ok(raw) = tokio::fs::read_to_string(file).await {
-                    if let Ok(pid) = raw.trim().parse::<u32>() {
-                        return pid;
-                    }
+                if let Ok(raw) = tokio::fs::read_to_string(file).await
+                    && let Ok(pid) = raw.trim().parse::<u32>()
+                {
+                    return pid;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }

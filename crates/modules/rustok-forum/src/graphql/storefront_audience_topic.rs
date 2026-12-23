@@ -37,7 +37,13 @@ impl ForumStorefrontAudienceTopicQuery {
                 &topic,
                 ctx.data_opt::<AuthContext>(),
             );
-            map_topic_response(topic, can_manage_solution)
+            let can_manage_cover =
+                crate::ForumAttachmentRelationService::can_manage_cover_as_author(
+                    tenant_id,
+                    &topic,
+                    ctx.data_opt::<AuthContext>(),
+                );
+            map_topic_response(topic, can_manage_solution, can_manage_cover)
         }))
     }
 
@@ -140,7 +146,11 @@ fn public_channel_slug(ctx: &Context<'_>) -> Option<String> {
         .and_then(|request| request.channel_slug.clone())
 }
 
-fn map_topic_response(topic: TopicResponse, can_manage_solution: bool) -> GqlForumTopic {
+fn map_topic_response(
+    topic: TopicResponse,
+    can_manage_solution: bool,
+    can_manage_cover: bool,
+) -> GqlForumTopic {
     GqlForumTopic {
         id: topic.id,
         quote_revision_id: topic.quote_revision_id,
@@ -167,6 +177,7 @@ fn map_topic_response(topic: TopicResponse, can_manage_solution: bool) -> GqlFor
         is_subscribed: topic.is_subscribed,
         solution_reply_id: topic.solution_reply_id,
         can_manage_solution,
+        can_manage_cover,
         is_pinned: topic.is_pinned,
         is_locked: topic.is_locked,
         reply_count: topic.reply_count,

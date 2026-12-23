@@ -365,9 +365,8 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                 &transaction,
                 backend,
                 command,
+                artifact,
                 staged,
-                scope_kind,
-                &scope_tenant_key,
                 request_digest,
                 committed_at,
             )
@@ -496,22 +495,21 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn replay_committed_admission(
     transaction: &sea_orm::DatabaseTransaction,
     backend: SupportedBackend,
     command: &ArtifactAdmissionCommand,
+    artifact: &InstalledModuleArtifact,
     staged: &StagedArtifactBlob,
-    scope_kind: &str,
-    scope_tenant_key: &str,
     request_digest: &str,
     committed_at: DateTime<Utc>,
 ) -> Result<ArtifactAdmissionResult, ModuleInstallationError> {
+    let (scope_kind, scope_tenant_key) = admission_command_scope(command);
     let existing = existing_admission_command(
         transaction,
         backend,
         scope_kind,
-        scope_tenant_key,
+        &scope_tenant_key,
         command.context.actor_id,
         command.context.idempotency_key,
     )
@@ -539,6 +537,18 @@ async fn replay_committed_admission(
                     "committed admission command is missing its scoped installation".into(),
                 )
             })?;
+    // Unlike the pre-fetch replay, this branch still carries a newly fetched
+    // descriptor. A conflicting provider response must not be passed to the
+    // caller's permission-registration step for an already committed install.
+    if facts.registry != command.reference.registry
+        || facts.repository != command.reference.repository
+        || facts.manifest_digest != command.reference.digest
+        || facts.descriptor != artifact.descriptor
+    {
+        return Err(ModuleInstallationError::AdmissionRevisionConflict(
+            "concurrent admission replay does not match the committed artifact identity".into(),
+        ));
+    }
     fence_blob_gc_candidate_for_admission(transaction, backend, staged, committed_at).await?;
     Ok(ArtifactAdmissionResult {
         installation_id,

@@ -8153,8 +8153,10 @@ mod tests {
                         accepted = ingress.accept() => {
                             let (mut source, _) = accepted.unwrap();
                             handlers.spawn(async move {
-                                if let Ok(mut target) = TcpStream::connect(("127.0.0.1", backend_port)).await {
-                                    let _ = tokio::io::copy_bidirectional(&mut source, &mut target).await;
+                                if let Ok(mut target) = TcpStream::connect(("127.0.0.1", backend_port)).await
+                                    && let Err(error) = tokio::io::copy_bidirectional(&mut source, &mut target).await
+                                {
+                                    tracing::debug!(%error, "Test-owned lease bridge connection ended");
                                 }
                             });
                         }
@@ -8401,7 +8403,7 @@ mod tests {
             .await
             .unwrap();
             bridge.abort();
-            let _ = bridge.await;
+            assert!(bridge.await.is_err_and(|error| error.is_cancelled()));
         }
     }
 

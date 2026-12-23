@@ -321,60 +321,14 @@ impl FlexSchemaTranslationOwnerPort for ServerFlexSchemaTranslationOwner {
             validate_uuid(after, "after")?;
         }
 
-        // Schema name is the required anchor of schema-copy identity. A resource is source
-        // eligible only when that exact source-locale row exists; field maps never invent
-        // a missing source schema name through fallback.
-        let source_schema_ids = sea_orm::sea_query::Query::select()
-            .column(flex_schema_translations::Column::SchemaId)
-            .from(flex_schema_translations::Entity)
-            .and_where(
-                sea_orm::sea_query::Expr::col(flex_schema_translations::Column::Locale)
-                    .eq(source_locale.to_string()),
-            )
-            .to_owned();
-        let mut query = flex_schemas::Entity::find()
-            .filter(flex_schemas::Column::TenantId.eq(tenant_id))
-            .filter(flex_schemas::Column::Id.in_subquery(source_schema_ids))
-            .order_by_asc(flex_schemas::Column::Id);
-        if let Some(after) = after {
-            query = query.filter(flex_schemas::Column::Id.gt(after));
-        }
-
-        let mut schemas = query
-            .limit(u64::from(limit) + 1)
-            .all(&self.db)
+        let txn = super::read_snapshot::begin_read_snapshot(&self.db)
             .await
             .map_err(database_error)?;
-        let has_more = schemas.len() > usize::from(limit);
-        if has_more {
-            schemas.truncate(usize::from(limit));
-        }
-        let next_after = has_more
-            .then(|| schemas.last().map(|schema| schema.id))
-            .flatten();
-        if schemas.is_empty() {
-            return Ok(FlexSchemaTranslationResourcePage {
-                resources: Vec::new(),
-                next_after: None,
-            });
-        }
-
-        let schema_ids = schemas.iter().map(|schema| schema.id).collect::<Vec<_>>();
-        let grouped = load_schema_translation_map(&self.db, &schema_ids).await?;
-        let mut resources = Vec::with_capacity(schemas.len());
-        for schema in schemas {
-            let translations = grouped.get(&schema.id).cloned().unwrap_or_default();
-            resources.push(build_snapshot(
-                &schema,
-                &translations,
-                source_locale,
-                target_locale,
-            )?);
-        }
-        Ok(FlexSchemaTranslationResourcePage {
-            resources,
-            next_after,
-        })
+        let page =
+            list_exact_resources_in(&txn, tenant_id, source_locale, target_locale, after, limit)
+                .await?;
+        txn.commit().await.map_err(database_error)?;
+        Ok(page)
     }
 
     async fn read_exact_locale(
@@ -388,14 +342,13 @@ impl FlexSchemaTranslationOwnerPort for ServerFlexSchemaTranslationOwner {
         validate_uuid(schema_id, "schema_id")?;
         validate_flex_schema_translation_locale_pair(source_locale, target_locale)?;
 
-        let schema = flex_schemas::Entity::find_by_id(schema_id)
-            .filter(flex_schemas::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+        let txn = super::read_snapshot::begin_read_snapshot(&self.db)
             .await
-            .map_err(database_error)?
-            .ok_or(FlexSchemaTranslationError::SchemaNotFound(schema_id))?;
-        let translations = load_schema_translations(&self.db, schema_id).await?;
-        build_snapshot(&schema, &translations, source_locale, target_locale)
+            .map_err(database_error)?;
+        let snapshot =
+            read_exact_locale_in(&txn, tenant_id, schema_id, source_locale, target_locale).await?;
+        txn.commit().await.map_err(database_error)?;
+        Ok(snapshot)
     }
 
     async fn apply_exact_locale(
@@ -450,6 +403,90 @@ impl FlexSchemaTranslationOwnerPort for ServerFlexSchemaTranslationOwner {
         }
         result
     }
+}
+
+/// Both inventory and the exact locale snapshot include parent fields_config
+/// and translation rows. A single read transaction is required so their
+/// resource revision describes a database state that actually committed.
+async fn list_exact_resources_in(
+    txn: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    source_locale: &str,
+    target_locale: &str,
+    after: Option<Uuid>,
+    limit: u16,
+) -> FlexSchemaTranslationResult<FlexSchemaTranslationResourcePage> {
+    // Schema name is the required anchor of schema-copy identity. A resource is source
+    // eligible only when that exact source-locale row exists; field maps never invent
+    // a missing source schema name through fallback.
+    let source_schema_ids = sea_orm::sea_query::Query::select()
+        .column(flex_schema_translations::Column::SchemaId)
+        .from(flex_schema_translations::Entity)
+        .and_where(
+            sea_orm::sea_query::Expr::col(flex_schema_translations::Column::Locale)
+                .eq(source_locale.to_string()),
+        )
+        .to_owned();
+    let mut query = flex_schemas::Entity::find()
+        .filter(flex_schemas::Column::TenantId.eq(tenant_id))
+        .filter(flex_schemas::Column::Id.in_subquery(source_schema_ids))
+        .order_by_asc(flex_schemas::Column::Id);
+    if let Some(after) = after {
+        query = query.filter(flex_schemas::Column::Id.gt(after));
+    }
+
+    let mut schemas = query
+        .limit(u64::from(limit) + 1)
+        .all(txn)
+        .await
+        .map_err(database_error)?;
+    let has_more = schemas.len() > usize::from(limit);
+    if has_more {
+        schemas.truncate(usize::from(limit));
+    }
+    let next_after = has_more
+        .then(|| schemas.last().map(|schema| schema.id))
+        .flatten();
+    if schemas.is_empty() {
+        return Ok(FlexSchemaTranslationResourcePage {
+            resources: Vec::new(),
+            next_after: None,
+        });
+    }
+
+    let schema_ids = schemas.iter().map(|schema| schema.id).collect::<Vec<_>>();
+    let grouped = load_schema_translation_map(txn, &schema_ids).await?;
+    let mut resources = Vec::with_capacity(schemas.len());
+    for schema in schemas {
+        let translations = grouped.get(&schema.id).cloned().unwrap_or_default();
+        resources.push(build_snapshot(
+            &schema,
+            &translations,
+            source_locale,
+            target_locale,
+        )?);
+    }
+    Ok(FlexSchemaTranslationResourcePage {
+        resources,
+        next_after,
+    })
+}
+
+async fn read_exact_locale_in(
+    txn: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    schema_id: Uuid,
+    source_locale: &str,
+    target_locale: &str,
+) -> FlexSchemaTranslationResult<FlexSchemaTranslationExactLocaleSnapshot> {
+    let schema = flex_schemas::Entity::find_by_id(schema_id)
+        .filter(flex_schemas::Column::TenantId.eq(tenant_id))
+        .one(txn)
+        .await
+        .map_err(database_error)?
+        .ok_or(FlexSchemaTranslationError::SchemaNotFound(schema_id))?;
+    let translations = load_schema_translations(txn, schema_id).await?;
+    build_snapshot(&schema, &translations, source_locale, target_locale)
 }
 
 fn build_snapshot(
@@ -906,5 +943,128 @@ fn owner_error_to_port_error(error: &FlexSchemaTranslationError) -> PortError {
             "flex.schema_translation_owner_invariant",
             "Flex schema translation owner state is invalid",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm::{ConnectOptions, Database};
+
+    #[tokio::test]
+    async fn schema_copy_snapshot_keeps_parent_and_translation_on_one_commit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("flex-schema-copy.sqlite");
+        let mut options = ConnectOptions::new(format!("sqlite://{}?mode=rwc", path.display()));
+        options.max_connections(1);
+        let writer = Database::connect(options.clone()).await.unwrap();
+        writer
+            .execute_unprepared("PRAGMA journal_mode = WAL")
+            .await
+            .unwrap();
+        writer
+            .execute_unprepared(
+                "CREATE TABLE flex_schemas (
+                id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, slug TEXT NOT NULL,
+                fields_config TEXT NOT NULL, settings TEXT NOT NULL, is_active BOOLEAN NOT NULL,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )",
+            )
+            .await
+            .unwrap();
+        writer
+            .execute_unprepared(
+                "CREATE TABLE flex_schema_translations (
+                schema_id BLOB NOT NULL, locale TEXT NOT NULL, name TEXT NOT NULL,
+                description TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                PRIMARY KEY (schema_id, locale)
+            )",
+            )
+            .await
+            .unwrap();
+        let tenant_id = Uuid::new_v4();
+        let schema_id = Uuid::new_v4();
+        let now = chrono::Utc::now();
+        let original = flex_schemas::ActiveModel {
+            id: Set(schema_id),
+            tenant_id: Set(tenant_id),
+            slug: Set("before".into()),
+            fields_config: Set(serde_json::json!([])),
+            settings: Set(serde_json::json!({})),
+            is_active: Set(true),
+            created_at: Set(now.into()),
+            updated_at: Set(now.into()),
+        }
+        .insert(&writer)
+        .await
+        .unwrap();
+        let original_copy = flex_schema_translations::ActiveModel {
+            schema_id: Set(schema_id),
+            locale: Set("en".into()),
+            name: Set("Before".into()),
+            description: Set(None),
+            created_at: Set(now.into()),
+            updated_at: Set(now.into()),
+        }
+        .insert(&writer)
+        .await
+        .unwrap();
+
+        let reader = Database::connect(options).await.unwrap();
+        let snapshot = super::super::read_snapshot::begin_read_snapshot(&reader)
+            .await
+            .unwrap();
+        let before = read_exact_locale_in(&snapshot, tenant_id, schema_id, "en", "fr")
+            .await
+            .unwrap();
+
+        // A second connection commits both owner records after the read view
+        // is established. Neither helper may consult the live pool for copy.
+        let mutation = writer.begin().await.unwrap();
+        let mut parent: flex_schemas::ActiveModel = original.into();
+        parent.slug = Set("after".into());
+        parent.update(&mutation).await.unwrap();
+        let mut copy: flex_schema_translations::ActiveModel = original_copy.into();
+        copy.name = Set("After".into());
+        copy.update(&mutation).await.unwrap();
+        mutation.commit().await.unwrap();
+
+        let still_before = read_exact_locale_in(&snapshot, tenant_id, schema_id, "en", "fr")
+            .await
+            .unwrap();
+        let page_before = list_exact_resources_in(&snapshot, tenant_id, "en", "fr", None, 10)
+            .await
+            .unwrap();
+        assert_eq!(still_before.resource_revision, before.resource_revision);
+        assert_eq!(page_before.resources.len(), 1);
+        assert_eq!(
+            page_before.resources[0].resource_revision,
+            before.resource_revision
+        );
+        assert_eq!(page_before.resources[0].slug, "before");
+        assert_eq!(page_before.resources[0].leaves[0].source_value, "Before");
+        snapshot.commit().await.unwrap();
+
+        let owner = ServerFlexSchemaTranslationOwner::new(
+            reader.clone(),
+            TransactionalEventBus::new(std::sync::Arc::new(rustok_outbox::OutboxTransport::new(
+                reader,
+            ))),
+        );
+        let after = owner
+            .read_exact_locale(tenant_id, schema_id, "en", "fr")
+            .await
+            .unwrap();
+        let page_after = owner
+            .list_exact_resources(tenant_id, "en", "fr", None, 10)
+            .await
+            .unwrap();
+        assert_ne!(after.resource_revision, before.resource_revision);
+        assert_eq!(after.slug, "after");
+        assert_eq!(after.leaves[0].source_value, "After");
+        assert_eq!(
+            page_after.resources[0].resource_revision,
+            after.resource_revision
+        );
     }
 }

@@ -1,5 +1,11 @@
 use std::{
-    collections::HashSet, env, fs::File, io::Read, net::SocketAddr, path::Path, sync::Arc,
+    collections::HashSet,
+    env,
+    fs::{File, OpenOptions},
+    io::Read,
+    net::SocketAddr,
+    path::Path,
+    sync::Arc,
     time::Duration,
 };
 
@@ -363,14 +369,39 @@ fn parse_keyring_document(
     ))
 }
 
+/// Reject special files before opening them. On Unix a replacement FIFO
+/// between stat and open must not block startup or a runtime reload worker;
+/// O_NONBLOCK preserves regular-file reads and lets the descriptor-level
+/// metadata checks in each bounded reader reject any raced replacement.
+/// Follow symlinks deliberately: mounted secrets may use atomic symlink swaps.
+pub(super) fn open_keyring_file(file_path: &Path) -> std::result::Result<File, String> {
+    let metadata = std::fs::metadata(file_path).map_err(|_| {
+        format!("{COMMENTS_TCP_DELEGATION_KEYRING_FILE_ENV} metadata could not be read")
+    })?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "{COMMENTS_TCP_DELEGATION_KEYRING_FILE_ENV} must reference a regular file"
+        ));
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    options
+        .open(file_path)
+        .map_err(|_| format!("{COMMENTS_TCP_DELEGATION_KEYRING_FILE_ENV} could not be opened"))
+}
+
 fn read_bounded_keyring_file(file_path: &str) -> std::result::Result<Vec<u8>, String> {
     if file_path.is_empty() {
         return Err(format!(
             "{COMMENTS_TCP_DELEGATION_KEYRING_FILE_ENV} must reference a non-empty file path"
         ));
     }
-    let mut file = File::open(Path::new(file_path))
-        .map_err(|_| format!("{COMMENTS_TCP_DELEGATION_KEYRING_FILE_ENV} could not be opened"))?;
+    let mut file = open_keyring_file(Path::new(file_path))?;
     let metadata = file.metadata().map_err(|_| {
         format!("{COMMENTS_TCP_DELEGATION_KEYRING_FILE_ENV} metadata could not be read")
     })?;
@@ -669,6 +700,46 @@ mod tests {
             }}"#,
         )
         .into_bytes()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keyring_reader_rejects_fifo_without_waiting_for_a_writer() {
+        use std::ffi::CString;
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+        use std::sync::mpsc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let fifo = directory.path().join("keyring-pipe");
+        let c_path = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: c_path lives through the call and is a NUL-terminated path
+        // inside the test-owned temporary directory.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        let link = directory.path().join("mounted-keyring");
+        symlink(&fifo, &link).unwrap();
+        for path in [fifo, link.clone()] {
+            let (send, receive) = mpsc::channel();
+            let reader = std::thread::spawn(move || {
+                let result = read_bounded_keyring_file(path.to_str().unwrap());
+                let _ = send.send(result);
+            });
+            let result = receive
+                .recv_timeout(Duration::from_secs(2))
+                .expect("special files must be rejected without blocking");
+            reader.join().expect("reader task finished");
+            assert!(result.unwrap_err().contains("regular file"));
+        }
+
+        // A normal mounted-secret symlink must still resolve successfully.
+        std::fs::remove_file(&link).unwrap();
+        let regular = directory.path().join("keyring.json");
+        let document = valid_document();
+        std::fs::write(&regular, &document).unwrap();
+        symlink(&regular, &link).unwrap();
+        assert_eq!(
+            read_bounded_keyring_file(link.to_str().unwrap()).unwrap(),
+            document
+        );
     }
 
     #[test]

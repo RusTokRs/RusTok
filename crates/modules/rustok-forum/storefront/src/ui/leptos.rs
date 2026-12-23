@@ -14,6 +14,7 @@ use super::category_overview::CategoryOverview;
 use super::composer::{ComposerSignal, ForumComposer};
 use super::member_card::{ForumAuthorBadge, member_card_context};
 use super::timeline::TimelineScroller;
+use super::topic_cover::TopicCoverEditor;
 use super::topic_feed::{ForumFeedControls, ForumTopicFeed};
 use crate::core::{
     ComposerQuote, ComposerState, ForumReplyCursorWalk, ForumReplyNavigation, ForumTopicFeedMode,
@@ -29,8 +30,9 @@ use crate::core::{
     ForumStorefrontCategoryRailLabels, category_context, category_href, forum_query_uuid,
     forum_storefront_category_card_view_model, forum_storefront_discussion_return_href,
     forum_storefront_feed_href, forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
-    forum_storefront_linked_reply_href, forum_storefront_quote_revision, forum_storefront_search_href,
-    forum_storefront_search_query, forum_storefront_status_badge_class, forum_storefront_tag_href,
+    forum_storefront_linked_reply_href, forum_storefront_quote_revision,
+    forum_storefront_search_href, forum_storefront_search_query,
+    forum_storefront_status_badge_class, forum_storefront_tag_href,
     forum_storefront_topic_accepts_reply, forum_storefront_topic_feed_href, saved_quote_request,
     thread_post_numbers, thread_reply_anchor, thread_reply_index, topic_href, topic_status_class,
     verified_reply_quote_revision, verified_saved_quote_view,
@@ -1215,14 +1217,18 @@ fn ForumThreadPanel(
     let solution_override = RwSignal::new(None::<Option<String>>);
     let initial_solution = StoredValue::new(topic.solution_reply_id.clone());
     let solution_id = Memo::new(move |_| {
-        solution_override.get().unwrap_or_else(|| initial_solution.get_value())
+        solution_override
+            .get()
+            .unwrap_or_else(|| initial_solution.get_value())
     });
     let solution_busy = RwSignal::new(false);
     let solution_issue = RwSignal::new(None::<bool>);
     let change_topic_id = topic_id.clone();
     let reload_topic_id = topic_id.clone();
     let change_solution = Callback::new(move |reply_id: String| {
-        if !can_manage_solution || !scope.can_write() || solution_busy.get_untracked()
+        if !can_manage_solution
+            || !scope.can_write()
+            || solution_busy.get_untracked()
             || solution_issue.get_untracked() == Some(true)
         {
             return;
@@ -1235,9 +1241,13 @@ fn ForumThreadPanel(
             if !scope.can_write() || solution_busy.try_get_untracked().is_none() {
                 return;
             }
-            let result =
-                transport::change_storefront_topic_solution(scope, topic_id, reply_id.clone(), clear)
-                    .await;
+            let result = transport::change_storefront_topic_solution(
+                scope,
+                topic_id,
+                reply_id.clone(),
+                clear,
+            )
+            .await;
             if !scope.can_write() || solution_busy.try_get_untracked().is_none() {
                 return;
             }
@@ -1259,7 +1269,11 @@ fn ForumThreadPanel(
         "forum.topic.errorChangeSolution",
         "Could not update the accepted answer.",
     );
-    let reload_solution_label = t(locale.as_deref(), "forum.topic.reloadSolution", "Reload discussion");
+    let reload_solution_label = t(
+        locale.as_deref(),
+        "forum.topic.reloadSolution",
+        "Reload discussion",
+    );
     let body = topic.body.clone();
     let outline_title = topic.title.clone();
     let outline_label = t(
@@ -1397,6 +1411,10 @@ fn ForumThreadPanel(
                         class="mt-2 text-sm text-muted-foreground"
                     >{slug_label}</p>
                 </div>
+                {(full_topic && topic.can_manage_cover && scope.can_write()).then(|| view! {
+                    <TopicCoverEditor topic_id=topic_id.clone()
+                        topic_locale=topic.effective_locale.clone() locale=locale.clone() />
+                })}
                 <ForumAuthorBadge author_id />
                 <RichTextHtml
                     view=body
@@ -1716,8 +1734,8 @@ fn ReplyCard(
     let quoted_text = reply.content_plain_text.clone();
     let rendered_document = content.document.clone();
     let node = NodeRef::<leptos::html::Article>::new();
-    let permalink = permalink_base
-        .and_then(|path| forum_storefront_linked_reply_href(&path, &reply_id));
+    let permalink =
+        permalink_base.and_then(|path| forum_storefront_linked_reply_href(&path, &reply_id));
     let anchor_id = forum_query_uuid(&reply_id);
     Effect::new(move |_| {
         if anchor_id.is_some() && focus_reply.get() == anchor_id {
@@ -1750,7 +1768,11 @@ fn ReplyCard(
         "forum.reply.acceptedAnswer",
         "Accepted answer",
     );
-    let accept_label = t(route_context.locale.as_deref(), "forum.reply.acceptSolution", "Accept answer");
+    let accept_label = t(
+        route_context.locale.as_deref(),
+        "forum.reply.acceptSolution",
+        "Accept answer",
+    );
     let remove_label = t(
         route_context.locale.as_deref(),
         "forum.reply.removeSolution",

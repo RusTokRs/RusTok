@@ -6,11 +6,19 @@ on:
     paths:
       - "apps/server/Cargo.toml"
       - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/controllers/installer.rs"
+      - "crates/utils/rustok-installer-persistence/src/persistence.rs"
       - "apps/server/src/common/http_entity_tags.rs"
       - "apps/server/src/controllers/marketplace_registry.rs"
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/product_catalog_deployment.rs"
+      - "apps/server/src/services/profile_media_public_image_deployment.rs"
+      - "apps/server/src/services/effective_module_policy.rs"
+      - "apps/server/src/services/rbac_module_availability.rs"
+      - "apps/server/src/services/mcp_host.rs"
+      - "apps/server/src/services/forum_notification_recipient_context.rs"
       - "apps/server/src/services/dashboard_user_activity.rs"
       - "apps/server/tests/module_surface_boundary_guard.rs"
       - "apps/server/src/controllers/users.rs"
@@ -24,11 +32,19 @@ on:
     paths:
       - "apps/server/Cargo.toml"
       - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/controllers/installer.rs"
+      - "crates/utils/rustok-installer-persistence/src/persistence.rs"
       - "apps/server/src/common/http_entity_tags.rs"
       - "apps/server/src/controllers/marketplace_registry.rs"
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
+      - "apps/server/src/services/product_catalog_deployment.rs"
+      - "apps/server/src/services/profile_media_public_image_deployment.rs"
+      - "apps/server/src/services/effective_module_policy.rs"
+      - "apps/server/src/services/rbac_module_availability.rs"
+      - "apps/server/src/services/mcp_host.rs"
+      - "apps/server/src/services/forum_notification_recipient_context.rs"
       - "apps/server/src/services/dashboard_user_activity.rs"
       - "apps/server/tests/module_surface_boundary_guard.rs"
       - "apps/server/src/controllers/users.rs"
@@ -91,3 +107,11 @@ jobs:
           "$RUNNER_TEMP/rustok-dashboard-guards" dashboard_
       - name: Test marketplace registry catalog paging
         run: cargo test --locked -p rustok-server --no-default-features --lib 'services::marketplace_catalog_cache::base::tests::catalog_paging_'
+      - name: Test installer completion admission
+        run: cargo test --locked -p rustok-server --no-default-features --lib 'controllers::installer::tests::installer_remote_completion_fences_late_jobs_and_survives_later_failure'
+      - name: Test live module authorization against a stale local cache
+        run: cargo test --locked -p rustok-server --no-default-features --lib 'services::effective_module_policy::tests::document_policy_observes_durable_continuity_even_when_enabled_set_returns'
+      - name: Test provider deployment admission
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::product_catalog_deployment::tests'
+          cargo test --locked -p rustok-server --no-default-features --lib 'services::profile_media_public_image_deployment::tests'

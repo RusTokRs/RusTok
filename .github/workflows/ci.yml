@@ -422,8 +422,15 @@ jobs:
         working-directory: ${{ matrix.app }}
         run: npm run test:grid
       - name: Format
+        id: format
         working-directory: ${{ matrix.app }}
         run: npm run format:check --if-present
+      - name: Show forum formatting diff
+        if: failure() && matrix.app == 'apps/next-admin' && steps.format.outcome == 'failure'
+        working-directory: apps/next-admin
+        run: |
+          ./node_modules/.bin/prettier --write packages/forum/src/api/forum.ts packages/forum/src/components/category-editor-dialog.tsx packages/forum/src/components/category-visual-editor.test.mjs packages/forum/src/components/category-visual-editor.tsx src/modules/forum-categories-client.tsx
+          git diff -- packages/forum/src/api/forum.ts packages/forum/src/components/category-editor-dialog.tsx packages/forum/src/components/category-visual-editor.test.mjs packages/forum/src/components/category-visual-editor.tsx src/modules/forum-categories-client.tsx
       - name: Lint
         working-directory: ${{ matrix.app }}
         run: npm run lint

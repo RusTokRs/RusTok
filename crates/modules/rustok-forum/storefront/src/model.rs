@@ -224,6 +224,8 @@ pub struct ForumCategoryListItem {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ForumTopicListItem {
     pub id: String,
+    #[serde(default, rename = "coverUrl")]
+    pub cover_url: Option<String>,
     #[serde(rename = "effectiveLocale")]
     pub effective_locale: String,
     #[serde(rename = "categoryId")]
@@ -292,6 +294,8 @@ pub struct ForumTopicDetail {
     pub solution_reply_id: Option<String>,
     #[serde(default, rename = "canManageSolution")]
     pub can_manage_solution: bool,
+    #[serde(default, rename = "canManageCover")]
+    pub can_manage_cover: bool,
     #[serde(default, rename = "tagTerms")]
     pub tag_terms: Vec<ForumTopicTag>,
     #[serde(rename = "isPinned")]

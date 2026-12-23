@@ -4,9 +4,10 @@ import { useCallback } from 'react';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { fetchAdminCategoryTree } from '../api/forum';
+import type { ForumVisualPickerProps } from '../components/category-visual-editor';
 import { CategoryTreeAdmin } from '../components/category-tree-admin';
 
-export function ForumCategories() {
+export function ForumCategories(pickers: ForumVisualPickerProps = {}) {
   const { graphqlScope, scope, loading } = useDashboardSessionScope();
   const load = useCallback(async () => {
     if (!graphqlScope) throw new Error('Sign in to manage forum categories.');
@@ -22,6 +23,7 @@ export function ForumCategories() {
       key={scope?.key}
       initialCategories={result.data}
       gqlOpts={graphqlScope}
+      {...pickers}
     />
   );
 }

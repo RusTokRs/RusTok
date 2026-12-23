@@ -726,3 +726,12 @@ Forum-tags = Tags
 Forum-threadContents = In this discussion
 Forum-inReplyToPost = In reply to post #{ $number }
 Forum-previewTopic = Preview topic
+
+Forum-editTopicCover = Edit topic cover
+Forum-topicCoverImage = Image
+Forum-topicCoverNone = No cover
+Forum-topicCoverCurrent = Current cover
+Forum-saveTopicCover = Save cover
+Forum-reloadTopicCover = Reload cover editor
+Forum-topicCoverLoading = Loading…
+Forum-topicCoverUnavailable = Cover unavailable or changed. Reload before trying again.

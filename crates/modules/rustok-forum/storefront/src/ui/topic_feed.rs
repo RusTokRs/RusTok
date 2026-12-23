@@ -6,8 +6,8 @@ use super::composer::ComposerSignal;
 use super::member_card::ForumAuthorBadge;
 use crate::core::ForumTopicFeedMode;
 use crate::core::{
-    FORUM_THREAD_REPLIES_ANCHOR, forum_storefront_feed_href, forum_storefront_topic_card_view_model,
-    forum_storefront_linked_reply_href, forum_storefront_topic_feed_href,
+    FORUM_THREAD_REPLIES_ANCHOR, forum_storefront_feed_href, forum_storefront_linked_reply_href,
+    forum_storefront_topic_card_view_model, forum_storefront_topic_feed_href,
 };
 use crate::i18n::{count_message, slug_message, t};
 use crate::model::{ForumTopicPage, ForumTopicSelection};
@@ -73,7 +73,11 @@ pub fn ForumTopicFeed(
     let pinned_label = t(locale.as_deref(), "forum.topic.pinned", "Pinned");
     let locked_label = t(locale.as_deref(), "forum.topic.locked", "Locked");
     let solved_label = t(locale.as_deref(), "forum.topic.solved", "Solved");
-    let solution_label = t(locale.as_deref(), "forum.topic.jumpToSolution", "Go to accepted answer");
+    let solution_label = t(
+        locale.as_deref(),
+        "forum.topic.jumpToSolution",
+        "Go to accepted answer",
+    );
     let updated_unread_label = t(locale.as_deref(), "forum.topic.updatedUnread", "Updated");
     let replies_label = t(locale.as_deref(), "forum.topic.replies", "Replies");
     let load_more_label = t(locale.as_deref(), "forum.feed.loadMore", "Load more topics");
@@ -195,6 +199,8 @@ pub fn ForumTopicFeed(
                                 let replies_href = (card.reply_count > 0)
                                     .then(|| format!("{href}#{FORUM_THREAD_REPLIES_ANCHOR}"));
                                 let content_lang = forum_storefront_content_lang(card.effective_locale.as_str());
+                                let cover_url = item.cover_url.clone();
+                                let cover_failed = RwSignal::new(false);
                                 let unread_label = if card.unread_count > 0 {
                                     count_message(
                                         feed_locale.as_deref(),
@@ -307,7 +313,13 @@ pub fn ForumTopicFeed(
                                                 })}
                                                 <ForumAuthorBadge author_id />
                                             </div>
-                                            <div class="text-right">
+                                            <div class="flex shrink-0 items-start gap-3">
+                                                {move || cover_url.clone().filter(|_| !cover_failed.get()).map(|url| view! {
+                                                    <img src=url alt="" loading="lazy" decoding="async"
+                                                        class="h-16 w-24 rounded-lg object-cover sm:h-20 sm:w-28"
+                                                        on:error=move |_| cover_failed.set(true) />
+                                                })}
+                                                <div class="text-right">
                                                 {let count = view! {
                                                     <span class="block text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
                                                         {replies_label.clone()}
@@ -322,6 +334,7 @@ pub fn ForumTopicFeed(
                                                     }.into_any(),
                                                     None => count.into_any(),
                                                 }}
+                                                </div>
                                             </div>
                                         </div>
                                     </article>

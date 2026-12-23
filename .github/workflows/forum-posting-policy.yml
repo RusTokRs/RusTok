@@ -8,6 +8,7 @@ on:
     paths:
       - "crates/modules/rustok-forum/**"
       - "apps/next-frontend/packages/rustok-forum/**"
+      - "apps/next-admin/packages/forum/**"
       - "apps/next-frontend/src/app/*/forum/c/**"
       - "apps/next-frontend/src/app/*/forum/t/**"
       - "apps/next-frontend/src/features/section-home/forum-index.tsx"
@@ -22,6 +23,7 @@ on:
     paths:
       - "crates/modules/rustok-forum/**"
       - "apps/next-frontend/packages/rustok-forum/**"
+      - "apps/next-admin/packages/forum/**"
       - "apps/next-frontend/src/app/*/forum/c/**"
       - "apps/next-frontend/src/app/*/forum/t/**"
       - "apps/next-frontend/src/features/section-home/forum-index.tsx"
@@ -82,6 +84,9 @@ jobs:
       - name: Test forum tag selection forwarding
         run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,api/forum-unread,components/member-avatar,components/category-media,components/topic-feed-selection}.test.mjs
 
+      - name: Test forum admin category image selection
+        run: node --test apps/next-admin/packages/forum/src/components/category-visual-editor.test.mjs
+
       - name: Test forum topic composer drafts and tags
         run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/context/draft-storage.test.mjs
 
@@ -108,6 +113,7 @@ jobs:
         with:
           toolchain: "1.100.1"
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Check Forum formatting
         id: format
@@ -162,6 +168,14 @@ jobs:
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_topic_feed_return 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum --test category_route_storefront_mount_contract 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum --lib forum_category_image_requires_matching_public_media 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-taxonomy --test category_presentation module_category_image_cas_keeps_the_unavailable_cover_and_other_presentation -- --exact 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-forum --lib category_visual_slots_distinguish_explicit_clear_from_omission 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-forum --lib topic_cover_is_unique_and_cannot_belong_to_a_reply 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-forum --lib cover_input_requires_explicit_nullable_slot_and_exact_revision_tokens 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-forum --test attachment_relation_sqlite 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 check --locked -p rustok-forum-admin --features ssr 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 check --locked -p rustok-forum-admin --target wasm32-unknown-unknown --features hydrate 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 check --locked -p rustok-forum-storefront --target wasm32-unknown-unknown --features hydrate 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
       - name: Test forum solution owner and read projections
         id: solution-owner
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}

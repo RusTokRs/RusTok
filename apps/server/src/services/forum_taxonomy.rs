@@ -3,13 +3,18 @@
 use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
+use rustok_forum::category_images::{
+    ForumCategoryVisualScope, ForumCategoryVisualSnapshot, ForumCategoryVisualWrite,
+};
 use rustok_forum::{
     FORUM_MODULE_SLUG, ForumError, ForumTaxonomyCategoryLocaleCopy, ForumTaxonomyCategorySnapshot,
     ForumTaxonomyConnection, ForumTaxonomyPlacement, ForumTaxonomyPort, ForumTaxonomyRouteMatch,
     ForumTaxonomySyncCategoryInput,
 };
 use rustok_taxonomy::{
-    SyncModuleCategoryInput, TaxonomyError, TaxonomyOwnerCategory, TaxonomyOwnerCategoryReader,
+    SetTaxonomyModuleCategoryVisualsInput, SyncModuleCategoryInput, TaxonomyCategoryMediaId,
+    TaxonomyCategoryMediaReferenceValidator, TaxonomyCategoryPresentation, TaxonomyError,
+    TaxonomyModuleCategoryImageTarget, TaxonomyOwnerCategory, TaxonomyOwnerCategoryReader,
     TaxonomyScopeType, TaxonomyService, TaxonomyTermKind,
 };
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
@@ -23,19 +28,59 @@ pub(crate) fn register(
     db: DatabaseConnection,
 ) {
     if registry.contains(FORUM_MODULE_SLUG) && registry.contains("taxonomy") {
-        extensions.insert(ServerForumTaxonomyPort::shared(db));
+        let port: Arc<dyn ForumTaxonomyPort> = Arc::new(ServerForumTaxonomyPort {
+            taxonomy: TaxonomyService::new(db),
+            #[cfg(feature = "mod-media")]
+            retained: extensions
+                .get::<rustok_distribution::TaxonomyCategoryMediaRuntime>()
+                .cloned(),
+        });
+        extensions.insert(port);
     }
 }
 
 pub(crate) struct ServerForumTaxonomyPort {
     taxonomy: TaxonomyService,
+    #[cfg(feature = "mod-media")]
+    retained: Option<rustok_distribution::TaxonomyCategoryMediaRuntime>,
 }
 
 impl ServerForumTaxonomyPort {
+    #[cfg(test)]
     pub(crate) fn shared(db: DatabaseConnection) -> Arc<dyn ForumTaxonomyPort> {
         Arc::new(Self {
             taxonomy: TaxonomyService::new(db),
+            #[cfg(feature = "mod-media")]
+            retained: None,
         })
+    }
+}
+
+struct ForumCategoryMediaValidator<'a>(&'a ForumCategoryVisualScope);
+
+#[async_trait]
+impl TaxonomyCategoryMediaReferenceValidator for ForumCategoryMediaValidator<'_> {
+    async fn validate_public_image_reference(
+        &self,
+        tenant_id: Uuid,
+        media_id: TaxonomyCategoryMediaId,
+    ) -> rustok_taxonomy::TaxonomyResult<()> {
+        if self.0.confirms_media(tenant_id, media_id.into_uuid()).await {
+            Ok(())
+        } else {
+            Err(TaxonomyError::validation(
+                "Media did not confirm a public category image",
+            ))
+        }
+    }
+}
+
+fn visual_snapshot(value: TaxonomyCategoryPresentation) -> ForumCategoryVisualSnapshot {
+    ForumCategoryVisualSnapshot {
+        category_id: value.term_id,
+        image_media_id: value.image_media_id.map(Into::into),
+        cover_media_id: value.cover_media_id.map(Into::into),
+        revision: value.revision,
     }
 }
 
@@ -56,6 +101,97 @@ macro_rules! on_connection {
 
 #[async_trait]
 impl ForumTaxonomyPort for ServerForumTaxonomyPort {
+    async fn read_category_visuals(
+        &self,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        security: rustok_core::SecurityContext,
+    ) -> Result<ForumCategoryVisualSnapshot, ForumError> {
+        let key = format!("forum-category-{category_id}");
+        self.taxonomy
+            .get_module_category_image_presentation(
+                tenant_id,
+                &security,
+                TaxonomyModuleCategoryImageTarget {
+                    term_id: category_id,
+                    module_slug: FORUM_MODULE_SLUG,
+                    canonical_key: &key,
+                },
+            )
+            .await
+            .map(visual_snapshot)
+            .map_err(map_error)
+    }
+
+    async fn write_category_visuals(
+        &self,
+        scope: ForumCategoryVisualScope,
+        category_id: Uuid,
+        input: ForumCategoryVisualWrite,
+    ) -> Result<ForumCategoryVisualSnapshot, ForumError> {
+        let key = format!("forum-category-{category_id}");
+        let target = TaxonomyModuleCategoryImageTarget {
+            term_id: category_id,
+            module_slug: FORUM_MODULE_SLUG,
+            canonical_key: &key,
+        };
+        let input = SetTaxonomyModuleCategoryVisualsInput {
+            image_media_id: input.image_media_id.map(Into::into),
+            cover_media_id: input.cover_media_id.map(Into::into),
+            expected_revision: input.expected_revision,
+        };
+        let validator = ForumCategoryMediaValidator(&scope);
+        let validator = scope
+            .media
+            .as_ref()
+            .map(|_| &validator as &dyn TaxonomyCategoryMediaReferenceValidator);
+        #[cfg(feature = "mod-media")]
+        if let Some(retained) = self.retained.as_ref() {
+            if scope
+                .media
+                .as_ref()
+                .is_some_and(|provider| !retained.matches_public(provider))
+            {
+                return Err(ForumError::capability_unavailable(
+                    "media",
+                    "FORUM_CATEGORY_MEDIA_SCOPE_MISMATCH",
+                ));
+            }
+            let events = scope.events.as_ref().ok_or_else(|| {
+                ForumError::capability_unavailable(
+                    "events",
+                    "FORUM_CATEGORY_MEDIA_EVENTS_UNAVAILABLE",
+                )
+            })?;
+            let retention = retained.retention();
+            return self
+                .taxonomy
+                .set_module_category_visuals(
+                    scope.tenant_id,
+                    &scope.security,
+                    target,
+                    input,
+                    validator,
+                    Some((scope.context.clone(), retention.as_ref(), events)),
+                )
+                .await
+                .map(visual_snapshot)
+                .map_err(map_error);
+        }
+        self.taxonomy
+            .set_module_category_visuals(
+                scope.tenant_id,
+                &scope.security,
+                target,
+                input,
+                validator,
+                None,
+            )
+            .await
+            .map(visual_snapshot)
+            .map_err(map_error)
+    }
+
     async fn lock_category_hierarchy_writer_in_tx(
         &self,
         txn: &DatabaseTransaction,

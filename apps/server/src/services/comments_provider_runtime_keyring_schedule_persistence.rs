@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fmt, fs::File, io::Read, path::Path, sync::Arc, time::Duration};
+use std::{collections::HashSet, fmt, io::Read, path::Path, sync::Arc, time::Duration};
 
 use rustok_comments::{
     CommentsTcpDelegationKeyId, CommentsTcpDelegationKeyringProvider,
@@ -418,12 +418,7 @@ fn read_bounded_schedule_file(file_path: &Path) -> std::result::Result<Vec<u8>, 
             keyring::COMMENTS_TCP_DELEGATION_KEYRING_FILE_ENV
         ));
     }
-    let mut file = File::open(file_path).map_err(|_| {
-        format!(
-            "{} could not be opened",
-            keyring::COMMENTS_TCP_DELEGATION_KEYRING_FILE_ENV
-        )
-    })?;
+    let mut file = keyring::open_keyring_file(file_path)?;
     let metadata = file.metadata().map_err(|_| {
         format!(
             "{} metadata could not be read",
