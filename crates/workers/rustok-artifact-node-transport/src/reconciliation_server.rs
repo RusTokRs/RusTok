@@ -11,7 +11,7 @@ use rustok_modules::{
 use rustok_worker_transport::{
     PeerCertificateFingerprint, WorkerAdmission, peer_certificate_fingerprint,
 };
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
@@ -281,6 +281,7 @@ struct CertificateBoundReconciliationAuthorizer {
 impl ModuleArtifactNodeReconciliationAuthorizer for CertificateBoundReconciliationAuthorizer {
     async fn authorize_request(
         &self,
+        _transaction: &DatabaseTransaction,
         command: &ModuleArtifactNodeReconciliationRequest,
     ) -> Result<(), ModuleArtifactNodeReconciliationError> {
         if command.context.actor_id == self.actor_id {
@@ -295,6 +296,7 @@ impl ModuleArtifactNodeReconciliationAuthorizer for CertificateBoundReconciliati
 
     async fn authorize_assignment_claim(
         &self,
+        _transaction: &DatabaseTransaction,
         _command: &ModuleArtifactNodeAssignmentClaimCommand,
     ) -> Result<(), ModuleArtifactNodeReconciliationError> {
         Err(agent_port_denial())
@@ -302,6 +304,7 @@ impl ModuleArtifactNodeReconciliationAuthorizer for CertificateBoundReconciliati
 
     async fn authorize_assignment_heartbeat(
         &self,
+        _transaction: &DatabaseTransaction,
         _command: &ModuleArtifactNodeAssignmentHeartbeatCommand,
     ) -> Result<(), ModuleArtifactNodeReconciliationError> {
         Err(agent_port_denial())
@@ -309,6 +312,7 @@ impl ModuleArtifactNodeReconciliationAuthorizer for CertificateBoundReconciliati
 
     async fn authorize_report(
         &self,
+        _transaction: &DatabaseTransaction,
         _command: &ModuleArtifactNodeAssignmentReport,
     ) -> Result<(), ModuleArtifactNodeReconciliationError> {
         Err(agent_port_denial())
@@ -463,13 +467,19 @@ mod tests {
                 idempotency_key: Uuid::new_v4(),
             },
         };
-        assert!(authorizer.authorize_request(&request).await.is_err());
+        use sea_orm::TransactionTrait;
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tx = db.begin().await.unwrap();
+        assert!(authorizer.authorize_request(&tx, &request).await.is_err());
         assert!(
             authorizer
-                .authorize_assignment_claim(&ModuleArtifactNodeAssignmentClaimCommand {
-                    node_id: Uuid::new_v4(),
-                    agent_id: "node-agent".to_string(),
-                })
+                .authorize_assignment_claim(
+                    &tx,
+                    &ModuleArtifactNodeAssignmentClaimCommand {
+                        node_id: Uuid::new_v4(),
+                        agent_id: "node-agent".to_string(),
+                    }
+                )
                 .await
                 .is_err()
         );

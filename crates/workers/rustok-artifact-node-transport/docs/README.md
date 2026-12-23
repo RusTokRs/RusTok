@@ -52,7 +52,9 @@ to a request-scoped resolver. The transport copies the snapshot's canonical
 topology digest into the owner command, so it is included in the idempotency
 identity and must equal the resolver output. The owner then reloads the full
 admitted installation identity under transaction before it creates any
-assignment.
+assignment. The certificate-bound authorizer is evaluated against the owner
+transaction again before settlement; the topology resolver still runs outside
+owner locks. This internal owner-port change does not change the wire DTOs.
 
 Claim, report and operator requests use `WorkerAdmission`. Lease heartbeats
 use the listener deadline and per-connection limit without waiting for that

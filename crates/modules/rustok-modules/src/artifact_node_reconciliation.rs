@@ -328,25 +328,32 @@ pub struct ModuleArtifactNodeAssignmentReportReceipt {
     pub created: bool,
 }
 
+/// The authorizer observes or retains current authority on the same owner
+/// transaction, before owner locks and again before successful settlement.
+/// Topology resolution never runs while holding that transaction.
 #[async_trait]
 pub trait ModuleArtifactNodeReconciliationAuthorizer: Send + Sync {
     async fn authorize_request(
         &self,
+        transaction: &DatabaseTransaction,
         command: &ModuleArtifactNodeReconciliationRequest,
     ) -> Result<(), ModuleArtifactNodeReconciliationError>;
 
     async fn authorize_assignment_claim(
         &self,
+        transaction: &DatabaseTransaction,
         command: &ModuleArtifactNodeAssignmentClaimCommand,
     ) -> Result<(), ModuleArtifactNodeReconciliationError>;
 
     async fn authorize_assignment_heartbeat(
         &self,
+        transaction: &DatabaseTransaction,
         command: &ModuleArtifactNodeAssignmentHeartbeatCommand,
     ) -> Result<(), ModuleArtifactNodeReconciliationError>;
 
     async fn authorize_report(
         &self,
+        transaction: &DatabaseTransaction,
         command: &ModuleArtifactNodeAssignmentReport,
     ) -> Result<(), ModuleArtifactNodeReconciliationError>;
 }
@@ -407,6 +414,7 @@ struct AgentPortOnlyTopologyResolver;
 impl ModuleArtifactNodeReconciliationAuthorizer for AgentPortOnlyAuthorizer {
     async fn authorize_request(
         &self,
+        _transaction: &DatabaseTransaction,
         _command: &ModuleArtifactNodeReconciliationRequest,
     ) -> Result<(), ModuleArtifactNodeReconciliationError> {
         Err(ModuleArtifactNodeReconciliationError::AuthorizationDenied(
@@ -416,6 +424,7 @@ impl ModuleArtifactNodeReconciliationAuthorizer for AgentPortOnlyAuthorizer {
 
     async fn authorize_assignment_claim(
         &self,
+        _transaction: &DatabaseTransaction,
         _command: &ModuleArtifactNodeAssignmentClaimCommand,
     ) -> Result<(), ModuleArtifactNodeReconciliationError> {
         Ok(())
@@ -423,6 +432,7 @@ impl ModuleArtifactNodeReconciliationAuthorizer for AgentPortOnlyAuthorizer {
 
     async fn authorize_assignment_heartbeat(
         &self,
+        _transaction: &DatabaseTransaction,
         _command: &ModuleArtifactNodeAssignmentHeartbeatCommand,
     ) -> Result<(), ModuleArtifactNodeReconciliationError> {
         Ok(())
@@ -430,6 +440,7 @@ impl ModuleArtifactNodeReconciliationAuthorizer for AgentPortOnlyAuthorizer {
 
     async fn authorize_report(
         &self,
+        _transaction: &DatabaseTransaction,
         _command: &ModuleArtifactNodeAssignmentReport,
     ) -> Result<(), ModuleArtifactNodeReconciliationError> {
         Ok(())
@@ -1270,12 +1281,20 @@ where
     ) -> Result<ModuleArtifactNodeReconciliationReceipt, ModuleArtifactNodeReconciliationError>
     {
         validate_request(&command)?;
-        self.authorizer.authorize_request(&command).await?;
+        let preflight = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        crate::backend::set_platform_scope(&preflight)
+            .await
+            .map_err(store_error)?;
+        self.authorizer
+            .authorize_request(&preflight, &command)
+            .await?;
         let request_digest =
             crate::idempotency::semantic_request_digest(&command).map_err(digest_error)?;
         let principal_id = command.context.actor_id.to_string();
         if let Some(operation) = load_operation(
-            &self.db,
+            &preflight,
             command.context.idempotency_key,
             "request",
             &request_digest,
@@ -1284,8 +1303,13 @@ where
         )
         .await?
         {
+            self.authorizer
+                .authorize_request(&preflight, &command)
+                .await?;
+            preflight.commit().await.map_err(store_error)?;
             return replay_request(&operation);
         }
+        preflight.commit().await.map_err(store_error)?;
 
         let topology = self
             .topology
@@ -1302,6 +1326,9 @@ where
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_request(&transaction, &command)
+            .await?;
         if let Some(operation) = reserve_operation(
             &transaction,
             command.context.idempotency_key,
@@ -1312,6 +1339,9 @@ where
         )
         .await?
         {
+            self.authorizer
+                .authorize_request(&transaction, &command)
+                .await?;
             transaction.commit().await.map_err(store_error)?;
             return replay_request(&operation);
         }
@@ -1425,8 +1455,8 @@ where
                             .map(|reconciliation| reconciliation.reconciliation_id),
                         reconciliation_revision,
                         reconciliation_state_revision,
-                        topology_digest: topology.topology_digest,
-                        policy_revision: readiness_revision,
+                        topology_digest: topology.topology_digest.clone(),
+                        policy_revision: readiness_revision.clone(),
                         target_assignments: u32::try_from(resolved_assignments.len())
                             .map_err(|_| ModuleArtifactNodeReconciliationError::InvalidTopology)?,
                     },
@@ -1434,6 +1464,63 @@ where
             )
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_request(&transaction, &command)
+            .await?;
+        let persisted_state = load_state(&transaction, true).await?;
+        let persisted = load_reconciliation(&transaction, reconciliation_id, true).await?;
+        if persisted_state
+            != (ModuleDesiredObservedState {
+                revision: reconciliation_state_revision,
+                desired_id: Some(reconciliation_id),
+                observed_id: state.observed_id,
+            })
+            || persisted.reconciliation_revision != reconciliation_revision
+            || persisted.predecessor_reconciliation_id
+                != predecessor.as_ref().map(|row| row.reconciliation_id)
+            || persisted.topology_digest != topology.topology_digest
+            || persisted.topology_reference != topology.topology_reference
+            || persisted.policy_revision != readiness_revision
+            || persisted.requested_by != command.context.actor_id
+            || persisted.status != ModuleArtifactNodeReconciliationStatus::Preparing
+            || persisted.failure.is_some()
+            || !reconciliation_matches_identities(&persisted, &resolved_assignments)
+            || persisted.assignments.iter().any(|row| {
+                row.phase != ModuleReconciliationPhase::Pending
+                    || row.observation_revision != 0
+                    || row.active_claim_id.is_some()
+                    || row.claimed_by_agent.is_some()
+                    || row.claim_expires_at.is_some()
+                    || row.health_evidence.is_some()
+                    || row.failure.is_some()
+                    || row.reported_by.is_some()
+                    || row.last_report_digest.is_some()
+                    || row.policy_revision != readiness_revision
+            })
+            || load_deployment_intent_revision(&transaction, reconciliation_id).await?
+                != command.policy_revision
+        {
+            return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
+        }
+        validate_reconciliation_installation_identities(&transaction, &persisted).await?;
+        let completed = load_operation(
+            &transaction,
+            command.context.idempotency_key,
+            "request",
+            &request_digest,
+            &principal_id,
+            Some(&command.context),
+        )
+        .await?
+        .ok_or(ModuleArtifactNodeReconciliationError::IdempotencyConflict)?;
+        if replay_request(&completed)?
+            != (ModuleArtifactNodeReconciliationReceipt {
+                created: false,
+                ..receipt.clone()
+            })
+        {
+            return Err(ModuleArtifactNodeReconciliationError::IdempotencyConflict);
+        }
         transaction.commit().await.map_err(store_error)?;
         Ok(receipt)
     }
@@ -1446,13 +1533,15 @@ where
     ) -> Result<Option<ModuleArtifactNodeAssignmentWorkItem>, ModuleArtifactNodeReconciliationError>
     {
         validate_assignment_claim(&command)?;
-        self.authorizer.authorize_assignment_claim(&command).await?;
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_assignment_claim(&transaction, &command)
+            .await?;
         let state = lock_desired_state_after_slugs(&transaction).await?;
         let Some(reconciliation_id) = state.desired_id else {
             transaction.commit().await.map_err(store_error)?;
@@ -1484,6 +1573,16 @@ where
         {
             let payload_generation_id =
                 claim_payload_generation(&transaction, reconciliation_id, claim_id).await?;
+            self.authorizer
+                .authorize_assignment_claim(&transaction, &command)
+                .await?;
+            verify_claim_settlement(
+                &transaction,
+                reconciliation_id,
+                &assignment,
+                payload_generation_id,
+            )
+            .await?;
             transaction.commit().await.map_err(store_error)?;
             return Ok(Some(ModuleArtifactNodeAssignmentWorkItem {
                 claim_id,
@@ -1508,6 +1607,16 @@ where
         assignment.claim_expires_at = Some(lease_expires_at);
         let payload_generation_id =
             bind_claim_payload(&transaction, reconciliation_id, claim_id, &assignment).await?;
+        self.authorizer
+            .authorize_assignment_claim(&transaction, &command)
+            .await?;
+        verify_claim_settlement(
+            &transaction,
+            reconciliation_id,
+            &assignment,
+            payload_generation_id,
+        )
+        .await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(Some(ModuleArtifactNodeAssignmentWorkItem {
             claim_id,
@@ -1526,15 +1635,15 @@ where
     ) -> Result<ModuleArtifactNodeAssignmentHeartbeatReceipt, ModuleArtifactNodeReconciliationError>
     {
         validate_assignment_heartbeat(&command)?;
-        self.authorizer
-            .authorize_assignment_heartbeat(&command)
-            .await?;
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_assignment_heartbeat(&transaction, &command)
+            .await?;
         // Resolve and fence the desired installation slugs before the state
         // row, just as claim_assignment does.
         let state = lock_desired_state_after_slugs(&transaction).await?;
@@ -1546,9 +1655,34 @@ where
             return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
         }
         validate_reconciliation_installation_identities(&transaction, &reconciliation).await?;
-        let lease_expires_at =
+        let mut expected = reconciliation
+            .assignments
+            .iter()
+            .find(|row| {
+                row.active_claim_id == Some(command.claim_id)
+                    && row.claimed_by_agent.as_deref() == Some(command.agent_id.as_str())
+            })
+            .cloned()
+            .ok_or(ModuleArtifactNodeReconciliationError::ClaimConflict)?;
+        let (previous_expiry, lease_expires_at) =
             heartbeat_assignment(&transaction, reconciliation_id, &command).await?;
-        claim_payload_generation(&transaction, reconciliation_id, command.claim_id).await?;
+        if expected.claim_expires_at != Some(previous_expiry) {
+            return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+        }
+        expected.claim_expires_at = Some(lease_expires_at);
+        let payload_generation_id =
+            claim_payload_generation(&transaction, reconciliation_id, command.claim_id).await?;
+        self.authorizer
+            .authorize_assignment_heartbeat(&transaction, &command)
+            .await?;
+        verify_claim_settlement(
+            &transaction,
+            reconciliation_id,
+            &expected,
+            payload_generation_id,
+        )
+        .await?;
+        ensure_assignment_lease_live(&transaction, previous_expiry).await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(ModuleArtifactNodeAssignmentHeartbeatReceipt {
             claim_id: command.claim_id,
@@ -1565,27 +1699,17 @@ where
     ) -> Result<ModuleArtifactNodeAssignmentReportReceipt, ModuleArtifactNodeReconciliationError>
     {
         validate_report(&command)?;
-        self.authorizer.authorize_report(&command).await?;
         let request_digest =
             crate::idempotency::semantic_request_digest(&command).map_err(digest_error)?;
-        if let Some(operation) = load_operation(
-            &self.db,
-            command.idempotency_key,
-            "report",
-            &request_digest,
-            &command.agent_id,
-            None,
-        )
-        .await?
-        {
-            return replay_report(&operation);
-        }
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_report(&transaction, &command)
+            .await?;
         if let Some(operation) = reserve_operation(
             &transaction,
             command.idempotency_key,
@@ -1596,6 +1720,9 @@ where
         )
         .await?
         {
+            self.authorizer
+                .authorize_report(&transaction, &command)
+                .await?;
             transaction.commit().await.map_err(store_error)?;
             return replay_report(&operation);
         }
@@ -1623,11 +1750,12 @@ where
         validate_report_identity(&command, &assignment)?;
         validate_current_assignment_identity(&transaction, &assignment, true).await?;
         let now = assignment_lease_database_now(&transaction).await?;
+        let original_expiry = assignment
+            .claim_expires_at
+            .ok_or(ModuleArtifactNodeReconciliationError::ClaimConflict)?;
         if assignment.active_claim_id != Some(command.claim_id)
             || assignment.claimed_by_agent.as_deref() != Some(command.agent_id.as_str())
-            || assignment
-                .claim_expires_at
-                .is_none_or(|expires_at| expires_at <= now)
+            || original_expiry <= now
         {
             return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
         }
@@ -1748,11 +1876,11 @@ where
                         reconciliation_id: reconciliation.reconciliation_id,
                         node_id: command.node_id,
                         installation_id: command.installation_id,
-                        release_digest: command.release_digest,
-                        reporter_id: command.agent_id,
+                        release_digest: command.release_digest.clone(),
+                        reporter_id: command.agent_id.clone(),
                         observation_revision,
                         phase: command.phase.as_str().to_string(),
-                        report_digest: request_digest,
+                        report_digest: request_digest.clone(),
                     },
                 ),
             )
@@ -1771,13 +1899,103 @@ where
                             reconciliation_state_revision,
                             status: next_status.as_str().to_string(),
                             observed_reconciliation_id,
-                            failure_code: status_failure.map(|failure| failure.code),
+                            failure_code: status_failure
+                                .as_ref()
+                                .map(|failure| failure.code.clone()),
                         },
                     ),
                 )
                 .await
                 .map_err(store_error)?;
         }
+        self.authorizer
+            .authorize_report(&transaction, &command)
+            .await?;
+        // The outbox writer is inside the transaction; after it settles the
+        // exact observed rows, heads and operation receipt still must agree.
+        let mut expected = reconciliation.clone();
+        expected.status = next_status;
+        if next_status != reconciliation.status {
+            expected.failure = status_failure;
+        }
+        let reported = expected
+            .assignments
+            .iter_mut()
+            .find(|row| {
+                row.node_id == command.node_id && row.installation_id == command.installation_id
+            })
+            .ok_or(ModuleArtifactNodeReconciliationError::AssignmentNotFound)?;
+        reported.phase = command.phase;
+        reported.observation_revision = observation_revision;
+        reported.health_evidence = command.health_evidence.clone();
+        reported.failure = command.failure.clone();
+        reported.reported_by = Some(command.agent_id.clone());
+        reported.last_report_digest = Some(request_digest.clone());
+        reported.active_claim_id = None;
+        reported.claimed_by_agent = None;
+        reported.claim_expires_at = None;
+        if next_status == ModuleArtifactNodeReconciliationStatus::Converged
+            && reconciliation.status != next_status
+        {
+            for row in &mut expected.assignments {
+                if row.phase == ModuleReconciliationPhase::Healthy {
+                    row.phase = ModuleReconciliationPhase::Active;
+                }
+            }
+        }
+        let persisted = load_reconciliation(&transaction, command.reconciliation_id, true).await?;
+        let persisted_state = load_state(&transaction, true).await?;
+        if persisted != expected
+            || persisted_state
+                != (ModuleDesiredObservedState {
+                    revision: reconciliation_state_revision,
+                    desired_id: state.desired_id,
+                    observed_id: observed_reconciliation_id,
+                })
+        {
+            return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
+        }
+        if next_status == ModuleArtifactNodeReconciliationStatus::Converged
+            && reconciliation.status != next_status
+        {
+            validate_reconciliation_installation_identities(&transaction, &persisted).await?;
+            if let Some(previous) = state
+                .observed_id
+                .filter(|id| *id != reconciliation.reconciliation_id)
+                && load_reconciliation(&transaction, previous, true)
+                    .await?
+                    .status
+                    != ModuleArtifactNodeReconciliationStatus::Superseded
+            {
+                return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
+            }
+        } else {
+            validate_current_assignment_identity(&transaction, &assignment, true).await?;
+        }
+        if current_payload_generation(&transaction, &command.payload_digest).await?
+            != command.payload_generation_id
+        {
+            return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+        }
+        let completed = load_operation(
+            &transaction,
+            command.idempotency_key,
+            "report",
+            &request_digest,
+            &command.agent_id,
+            None,
+        )
+        .await?
+        .ok_or(ModuleArtifactNodeReconciliationError::IdempotencyConflict)?;
+        if replay_report(&completed)?
+            != (ModuleArtifactNodeAssignmentReportReceipt {
+                created: false,
+                ..receipt.clone()
+            })
+        {
+            return Err(ModuleArtifactNodeReconciliationError::IdempotencyConflict);
+        }
+        ensure_assignment_lease_live(&transaction, original_expiry).await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(receipt)
     }
@@ -2142,9 +2360,9 @@ fn deployment_readiness_revision(
     .map_err(digest_error)
 }
 
-/// Reconstruct the digest from the persisted owner-issued set. Old rows
-/// have no deployment intent and cannot satisfy the new serving contract.
-async fn load_deployment_readiness_revision(
+/// Read the frozen deployment intent. A missing historical intent is not
+/// authority for either desired settlement or serving.
+async fn load_deployment_intent_revision(
     db: &impl ConnectionTrait,
     reconciliation_id: Uuid,
 ) -> Result<String, ModuleArtifactNodeReconciliationError> {
@@ -2158,7 +2376,16 @@ async fn load_deployment_readiness_revision(
     let intent: Option<String> = row
         .try_get("", "deployment_intent_revision")
         .map_err(store_error)?;
-    let intent = intent.ok_or(ModuleArtifactNodeReconciliationError::AssignmentUnavailable)?;
+    intent.ok_or(ModuleArtifactNodeReconciliationError::AssignmentUnavailable)
+}
+
+/// Reconstruct the digest from the persisted owner-issued set. Only a
+/// converged observed set can satisfy the serving contract.
+async fn load_deployment_readiness_revision(
+    db: &impl ConnectionTrait,
+    reconciliation_id: Uuid,
+) -> Result<String, ModuleArtifactNodeReconciliationError> {
+    let intent = load_deployment_intent_revision(db, reconciliation_id).await?;
     let reconciliation = load_reconciliation(db, reconciliation_id, false).await?;
     if reconciliation.status != ModuleArtifactNodeReconciliationStatus::Converged {
         return Err(ModuleArtifactNodeReconciliationError::AssignmentUnavailable);
@@ -3044,15 +3271,58 @@ fn assignment_lease_timestamp_is_canonical_sql(backend: SupportedBackend) -> &'s
     }
 }
 
-fn assignment_lease_expiry_sql(backend: SupportedBackend) -> String {
-    match backend {
-        SupportedBackend::Postgres => format!(
-            "clock_timestamp() + interval '{MODULE_ARTIFACT_NODE_ASSIGNMENT_LEASE_SECONDS} seconds'"
-        ),
-        SupportedBackend::Sqlite => format!(
-            "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', '+{MODULE_ARTIFACT_NODE_ASSIGNMENT_LEASE_SECONDS} seconds')"
-        ),
+fn next_assignment_expiry(
+    now: DateTime<Utc>,
+) -> Result<DateTime<Utc>, ModuleArtifactNodeReconciliationError> {
+    now.checked_add_signed(chrono::Duration::seconds(
+        MODULE_ARTIFACT_NODE_ASSIGNMENT_LEASE_SECONDS,
+    ))
+    .ok_or(ModuleArtifactNodeReconciliationError::LeaseOverflow)
+}
+
+async fn ensure_assignment_lease_live(
+    transaction: &DatabaseTransaction,
+    expires_at: DateTime<Utc>,
+) -> Result<(), ModuleArtifactNodeReconciliationError> {
+    if assignment_lease_database_now(transaction).await? >= expires_at {
+        return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
     }
+    Ok(())
+}
+
+async fn verify_claim_settlement(
+    transaction: &DatabaseTransaction,
+    reconciliation_id: Uuid,
+    expected: &ModuleArtifactNodeAssignment,
+    payload_generation_id: Option<Uuid>,
+) -> Result<(), ModuleArtifactNodeReconciliationError> {
+    let persisted = load_assignment(
+        transaction,
+        reconciliation_id,
+        expected.node_id,
+        expected.installation_id,
+        true,
+    )
+    .await?;
+    if persisted != *expected {
+        return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+    }
+    validate_current_assignment_identity(transaction, &persisted, true).await?;
+    let claim_id = persisted
+        .active_claim_id
+        .ok_or(ModuleArtifactNodeReconciliationError::ClaimConflict)?;
+    if claim_payload_generation(transaction, reconciliation_id, claim_id).await?
+        != payload_generation_id
+    {
+        return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+    }
+    ensure_assignment_lease_live(
+        transaction,
+        persisted
+            .claim_expires_at
+            .ok_or(ModuleArtifactNodeReconciliationError::ClaimConflict)?,
+    )
+    .await
 }
 
 async fn assignment_lease_database_now(
@@ -3225,7 +3495,8 @@ async fn load_next_assignment_for_node(
              WHERE reconciliation_id = {} AND node_id = {} AND phase IN ('pending', 'prepared', 'healthy', 'active') \
                AND (active_claim_id IS NULL OR ({canonical} AND (claim_expires_at <= {} \
                     OR (claimed_by_agent = {} AND claim_expires_at > {})))) \
-             ORDER BY CASE WHEN claimed_by_agent = {} AND claim_expires_at > {} THEN 0 ELSE 1 END, ordinal \
+             ORDER BY CASE WHEN phase IN ('pending', 'prepared') THEN 0 ELSE 1 END,
+                      CASE WHEN claimed_by_agent = {} AND claim_expires_at > {} THEN 0 ELSE 1 END, ordinal \
              LIMIT 1{lock}",
             backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
             backend.placeholder(4), backend.placeholder(5), backend.placeholder(6), backend.placeholder(7),
@@ -3246,6 +3517,7 @@ async fn claim_assignment(
 ) -> Result<DateTime<Utc>, ModuleArtifactNodeReconciliationError> {
     let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
     let canonical = assignment_lease_timestamp_is_canonical_sql(backend);
+    let expiry = next_assignment_expiry(assignment_lease_database_now(transaction).await?)?;
     let updated = transaction.execute_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!("UPDATE module_artifact_node_reconciliation_assignments \
@@ -3253,17 +3525,22 @@ async fn claim_assignment(
                  WHERE reconciliation_id = {} AND node_id = {} AND installation_id = {} \
                    AND phase IN ('pending', 'prepared', 'healthy', 'active') AND observation_revision = {} \
                    AND (active_claim_id IS NULL OR ({canonical} AND claim_expires_at <= {}))",
-            backend.placeholder(1), backend.placeholder(2), assignment_lease_expiry_sql(backend),
-            backend.placeholder(3), backend.placeholder(4), backend.placeholder(5), backend.placeholder(6),
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+            backend.placeholder(4), backend.placeholder(5), backend.placeholder(6), backend.placeholder(7),
             backend.lease_now_sql()),
-        vec![backend.uuid_value(claim_id), agent_id.to_owned().into(), backend.uuid_value(reconciliation_id),
+        vec![backend.uuid_value(claim_id), agent_id.to_owned().into(), backend.datetime_value(expiry), backend.uuid_value(reconciliation_id),
             backend.uuid_value(assignment.node_id), backend.uuid_value(assignment.installation_id),
             revision_value(assignment.observation_revision)?],
     )).await.map_err(store_error)?;
     if updated.rows_affected() != 1 {
         return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
     }
-    read_exact_claim_expiry(transaction, reconciliation_id, claim_id, agent_id).await
+    if read_exact_claim_expiry(transaction, reconciliation_id, claim_id, agent_id).await? != expiry
+    {
+        return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+    }
+    ensure_assignment_lease_live(transaction, expiry).await?;
+    Ok(expiry)
 }
 
 async fn read_exact_claim_expiry(
@@ -3292,7 +3569,7 @@ async fn heartbeat_assignment(
     transaction: &DatabaseTransaction,
     reconciliation_id: Uuid,
     command: &ModuleArtifactNodeAssignmentHeartbeatCommand,
-) -> Result<DateTime<Utc>, ModuleArtifactNodeReconciliationError> {
+) -> Result<(DateTime<Utc>, DateTime<Utc>), ModuleArtifactNodeReconciliationError> {
     let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
     let lock = if backend == SupportedBackend::Postgres {
         " FOR UPDATE"
@@ -3303,7 +3580,7 @@ async fn heartbeat_assignment(
     // The update clock is evaluated only after the exact claim row is locked.
     let rows = transaction.query_all_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("SELECT active_claim_id FROM module_artifact_node_reconciliation_assignments \
+        format!("SELECT claim_expires_at FROM module_artifact_node_reconciliation_assignments \
                  WHERE reconciliation_id = {} AND active_claim_id = {} AND claimed_by_agent = {} LIMIT 2{lock}",
             backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
         vec![backend.uuid_value(reconciliation_id), backend.uuid_value(command.claim_id), command.agent_id.clone().into()],
@@ -3311,23 +3588,34 @@ async fn heartbeat_assignment(
     if rows.len() != 1 {
         return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
     }
+    let previous_expiry = backend
+        .datetime_from_row(&rows[0], "claim_expires_at")
+        .map_err(store_error)?;
+    let now = assignment_lease_database_now(transaction).await?;
+    if previous_expiry <= now {
+        return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+    }
+    let expiry = previous_expiry.max(next_assignment_expiry(now)?);
     let updated = transaction
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
                 "UPDATE module_artifact_node_reconciliation_assignments SET claim_expires_at = {} \
                  WHERE reconciliation_id = {} AND active_claim_id = {} AND claimed_by_agent = {} \
-                   AND {canonical} AND claim_expires_at > {}",
-                assignment_lease_expiry_sql(backend),
+                   AND {canonical} AND claim_expires_at = {} AND claim_expires_at > {}",
                 backend.placeholder(1),
                 backend.placeholder(2),
                 backend.placeholder(3),
+                backend.placeholder(4),
+                backend.placeholder(5),
                 backend.lease_now_sql()
             ),
             vec![
+                backend.datetime_value(expiry),
                 backend.uuid_value(reconciliation_id),
                 backend.uuid_value(command.claim_id),
                 command.agent_id.clone().into(),
+                backend.datetime_value(previous_expiry),
             ],
         ))
         .await
@@ -3335,13 +3623,19 @@ async fn heartbeat_assignment(
     if updated.rows_affected() != 1 {
         return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
     }
-    read_exact_claim_expiry(
+    if read_exact_claim_expiry(
         transaction,
         reconciliation_id,
         command.claim_id,
         &command.agent_id,
     )
-    .await
+    .await?
+        != expiry
+    {
+        return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+    }
+    ensure_assignment_lease_live(transaction, previous_expiry).await?;
+    Ok((previous_expiry, expiry))
 }
 
 fn assignment_from_row(
@@ -3973,6 +4267,7 @@ mod tests {
     impl ModuleArtifactNodeReconciliationAuthorizer for AllowAuthorizer {
         async fn authorize_request(
             &self,
+            _transaction: &DatabaseTransaction,
             _command: &ModuleArtifactNodeReconciliationRequest,
         ) -> Result<(), ModuleArtifactNodeReconciliationError> {
             Ok(())
@@ -3980,6 +4275,7 @@ mod tests {
 
         async fn authorize_assignment_claim(
             &self,
+            _transaction: &DatabaseTransaction,
             _command: &ModuleArtifactNodeAssignmentClaimCommand,
         ) -> Result<(), ModuleArtifactNodeReconciliationError> {
             Ok(())
@@ -3987,6 +4283,7 @@ mod tests {
 
         async fn authorize_assignment_heartbeat(
             &self,
+            _transaction: &DatabaseTransaction,
             _command: &ModuleArtifactNodeAssignmentHeartbeatCommand,
         ) -> Result<(), ModuleArtifactNodeReconciliationError> {
             Ok(())
@@ -3994,9 +4291,66 @@ mod tests {
 
         async fn authorize_report(
             &self,
+            _transaction: &DatabaseTransaction,
             _command: &ModuleArtifactNodeAssignmentReport,
         ) -> Result<(), ModuleArtifactNodeReconciliationError> {
             Ok(())
+        }
+    }
+
+    #[derive(Clone)]
+    struct GrantTableAuthorizer;
+
+    impl GrantTableAuthorizer {
+        async fn require(
+            tx: &DatabaseTransaction,
+        ) -> Result<(), ModuleArtifactNodeReconciliationError> {
+            if tx
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Sqlite,
+                    "SELECT 1 FROM fixture_node_grants".to_string(),
+                ))
+                .await
+                .map_err(store_error)?
+                .is_some()
+            {
+                Ok(())
+            } else {
+                Err(ModuleArtifactNodeReconciliationError::AuthorizationDenied(
+                    "fixture node grant revoked".into(),
+                ))
+            }
+        }
+    }
+    #[async_trait]
+    impl ModuleArtifactNodeReconciliationAuthorizer for GrantTableAuthorizer {
+        async fn authorize_request(
+            &self,
+            tx: &DatabaseTransaction,
+            _: &ModuleArtifactNodeReconciliationRequest,
+        ) -> Result<(), ModuleArtifactNodeReconciliationError> {
+            Self::require(tx).await
+        }
+        async fn authorize_assignment_claim(
+            &self,
+            tx: &DatabaseTransaction,
+            _: &ModuleArtifactNodeAssignmentClaimCommand,
+        ) -> Result<(), ModuleArtifactNodeReconciliationError> {
+            Self::require(tx).await
+        }
+        async fn authorize_assignment_heartbeat(
+            &self,
+            tx: &DatabaseTransaction,
+            _: &ModuleArtifactNodeAssignmentHeartbeatCommand,
+        ) -> Result<(), ModuleArtifactNodeReconciliationError> {
+            Self::require(tx).await
+        }
+        async fn authorize_report(
+            &self,
+            tx: &DatabaseTransaction,
+            _: &ModuleArtifactNodeAssignmentReport,
+        ) -> Result<(), ModuleArtifactNodeReconciliationError> {
+            Self::require(tx).await
         }
     }
 
@@ -4357,6 +4711,234 @@ mod tests {
                 .unwrap()
                 .phase,
             ModuleReconciliationPhase::Prepared
+        );
+    }
+
+    #[tokio::test]
+    async fn same_node_forward_work_and_transactional_authority_settlement_are_exact() {
+        let db = database().await;
+        db.execute_unprepared("CREATE TABLE fixture_node_grants (enabled INTEGER); INSERT INTO fixture_node_grants VALUES (1)").await.unwrap();
+        let node = Uuid::new_v4();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        insert_installation(&db, first).await;
+        insert_installation(&db, second).await;
+        db.execute_unprepared(&format!("UPDATE module_artifact_installations SET slug = 'other_module' WHERE installation_id = '{second}'")).await.unwrap();
+        let mut targets = vec![
+            ModuleArtifactNodeAssignmentTarget {
+                node_id: node,
+                installation_id: first,
+            },
+            ModuleArtifactNodeAssignmentTarget {
+                node_id: node,
+                installation_id: second,
+            },
+        ];
+        targets.sort_by_key(assignment_sort_key);
+        let first = targets[0].installation_id;
+        let second = targets[1].installation_id;
+        let topology_digest =
+            module_artifact_node_topology_digest("topology:two-installations", &targets).unwrap();
+        let service = SeaOrmModuleArtifactNodeReconciliationService::with_infrastructure(
+            db.clone(),
+            GrantTableAuthorizer,
+            FixedTopology(ModuleArtifactNodeTopologySnapshot {
+                topology_reference: "topology:two-installations".into(),
+                topology_digest: topology_digest.clone(),
+                assignments: targets,
+            }),
+            ControlPlaneInfrastructure::default()
+                .with_transactional_event_writer(Arc::new(CapturingEventWriter::default())),
+        );
+        let request = ModuleArtifactNodeReconciliationRequest {
+            expected_reconciliation_state_revision: 0,
+            policy_revision: digest('a'),
+            topology_digest,
+            context: ModuleCommandContext {
+                actor_id: Uuid::new_v4(),
+                tenant_id: None,
+                trace_id: "test:dual-installation".into(),
+                correlation_id: Uuid::new_v4(),
+                idempotency_key: Uuid::new_v4(),
+            },
+        };
+        db.execute_unprepared("CREATE TRIGGER fixture_revoke_node_request AFTER INSERT ON module_artifact_node_reconciliations BEGIN DELETE FROM fixture_node_grants; END").await.unwrap();
+        assert!(matches!(
+            service.request(request.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::AuthorizationDenied(
+                _
+            ))
+        ));
+        assert_eq!(service.state().await.unwrap().revision, 0);
+        db.execute_unprepared("DROP TRIGGER fixture_revoke_node_request")
+            .await
+            .unwrap();
+        let created = service.request(request).await.unwrap();
+        let claim = ModuleArtifactNodeAssignmentClaimCommand {
+            node_id: node,
+            agent_id: "node-agent-a".into(),
+        };
+        // A successful claim UPDATE is not settlement if the DB rewrites
+        // an otherwise-valid deadline or the payload binding.
+        db.execute_unprepared("CREATE TRIGGER fixture_rewrite_claim AFTER UPDATE OF active_claim_id ON module_artifact_node_reconciliation_assignments WHEN NEW.active_claim_id IS NOT NULL BEGIN UPDATE module_artifact_node_reconciliation_assignments SET claim_expires_at = '2999-01-01T00:00:00.000+00:00' WHERE reconciliation_id = NEW.reconciliation_id AND installation_id = NEW.installation_id; END").await.unwrap();
+        assert!(matches!(
+            service.claim_assignment(claim.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::ClaimConflict)
+        ));
+        db.execute_unprepared("DROP TRIGGER fixture_rewrite_claim")
+            .await
+            .unwrap();
+        db.execute_unprepared("CREATE TRIGGER fixture_revoke_node_claim AFTER UPDATE OF active_claim_id ON module_artifact_node_reconciliation_assignments WHEN NEW.active_claim_id IS NOT NULL BEGIN DELETE FROM fixture_node_grants; END").await.unwrap();
+        assert!(matches!(
+            service.claim_assignment(claim.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::AuthorizationDenied(
+                _
+            ))
+        ));
+        db.execute_unprepared("DROP TRIGGER fixture_revoke_node_claim")
+            .await
+            .unwrap();
+        let work = service
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(work.assignment.installation_id, first);
+        let heartbeat = ModuleArtifactNodeAssignmentHeartbeatCommand {
+            claim_id: work.claim_id,
+            agent_id: claim.agent_id.clone(),
+        };
+        db.execute_unprepared("CREATE TRIGGER fixture_rewrite_heartbeat AFTER UPDATE OF claim_expires_at ON module_artifact_node_reconciliation_assignments WHEN NEW.active_claim_id IS NOT NULL BEGIN UPDATE module_artifact_node_reconciliation_assignments SET claim_expires_at = '2999-01-01T00:00:00.000+00:00' WHERE reconciliation_id = NEW.reconciliation_id AND installation_id = NEW.installation_id; END").await.unwrap();
+        assert!(matches!(
+            service.heartbeat_assignment(heartbeat.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::ClaimConflict)
+        ));
+        db.execute_unprepared("DROP TRIGGER fixture_rewrite_heartbeat")
+            .await
+            .unwrap();
+        let current = service
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            current, work,
+            "failed heartbeat must not rewrite or consume the original lease"
+        );
+        service.heartbeat_assignment(heartbeat).await.unwrap();
+        let prepared = report_from_work(
+            &work,
+            ModuleReconciliationPhase::Prepared,
+            None,
+            None,
+            Uuid::new_v4(),
+        );
+        db.execute_unprepared(&format!("CREATE TRIGGER fixture_rewrite_report AFTER UPDATE OF observation_revision ON module_artifact_node_reconciliation_assignments BEGIN UPDATE module_artifact_node_reconciliation_assignments SET last_report_digest = '{}' WHERE reconciliation_id = NEW.reconciliation_id AND installation_id = NEW.installation_id; END", digest('f'))).await.unwrap();
+        assert!(matches!(
+            service.report(prepared.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::StaleReconciliation)
+        ));
+        db.execute_unprepared("DROP TRIGGER fixture_rewrite_report")
+            .await
+            .unwrap();
+        db.execute_unprepared("CREATE TRIGGER fixture_rewrite_report_receipt AFTER UPDATE OF completed_at ON module_artifact_node_reconciliation_operations WHEN NEW.operation_kind = 'report' BEGIN UPDATE module_artifact_node_reconciliation_operations SET observation_revision = NEW.observation_revision + 1 WHERE idempotency_key = NEW.idempotency_key; END").await.unwrap();
+        assert!(matches!(
+            service.report(prepared.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::IdempotencyConflict)
+        ));
+        db.execute_unprepared("DROP TRIGGER fixture_rewrite_report_receipt")
+            .await
+            .unwrap();
+        db.execute_unprepared("CREATE TRIGGER fixture_revoke_node_report AFTER UPDATE OF observation_revision ON module_artifact_node_reconciliation_assignments BEGIN DELETE FROM fixture_node_grants; END").await.unwrap();
+        assert!(matches!(
+            service.report(prepared.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::AuthorizationDenied(
+                _
+            ))
+        ));
+        db.execute_unprepared("DROP TRIGGER fixture_revoke_node_report")
+            .await
+            .unwrap();
+        service.report(prepared).await.unwrap();
+        let healthy = service
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(healthy.assignment.installation_id, first);
+        let evidence = || {
+            Some(ModuleReconciliationEvidence {
+                reference: "evidence:dual".into(),
+                digest: digest('e'),
+            })
+        };
+        service
+            .report(report_from_work(
+                &healthy,
+                ModuleReconciliationPhase::Healthy,
+                evidence(),
+                None,
+                Uuid::new_v4(),
+            ))
+            .await
+            .unwrap();
+        let other = service
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            other.assignment.installation_id, second,
+            "healthy ordinal zero must not starve pending ordinal one"
+        );
+        service
+            .report(report_from_work(
+                &other,
+                ModuleReconciliationPhase::Prepared,
+                None,
+                None,
+                Uuid::new_v4(),
+            ))
+            .await
+            .unwrap();
+        let other = service.claim_assignment(claim).await.unwrap().unwrap();
+        assert_eq!(other.assignment.installation_id, second);
+        let final_report = report_from_work(
+            &other,
+            ModuleReconciliationPhase::Healthy,
+            evidence(),
+            None,
+            Uuid::new_v4(),
+        );
+        db.execute_unprepared("CREATE TRIGGER fixture_rewrite_activation AFTER UPDATE OF phase ON module_artifact_node_reconciliation_assignments WHEN NEW.phase = 'active' BEGIN UPDATE module_artifact_node_reconciliation_assignments SET phase = 'healthy' WHERE reconciliation_id = NEW.reconciliation_id AND installation_id = NEW.installation_id; END").await.unwrap();
+        assert!(matches!(
+            service.report(final_report.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::StaleReconciliation)
+        ));
+        assert!(service.state().await.unwrap().converged_id().is_none());
+        db.execute_unprepared("DROP TRIGGER fixture_rewrite_activation")
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .report(final_report)
+                .await
+                .unwrap()
+                .reconciliation_status,
+            ModuleArtifactNodeReconciliationStatus::Converged
+        );
+        assert_eq!(
+            service.state().await.unwrap().converged_id(),
+            Some(created.reconciliation_id)
+        );
+        assert!(
+            service
+                .get(created.reconciliation_id)
+                .await
+                .unwrap()
+                .assignments
+                .iter()
+                .all(|row| row.phase == ModuleReconciliationPhase::Active)
         );
     }
 

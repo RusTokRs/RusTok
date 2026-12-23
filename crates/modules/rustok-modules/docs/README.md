@@ -1473,7 +1473,20 @@ admitted-installation set, including release/payload digests, payload kind,
 admitted payload media type, admission, dependency-graph and capability
 revisions, executor ABI, policy revision,
 fenced claims, observations, and outbox events. The owner alone turns a fully
-healthy set active and advances the observed head. A changed installation
+healthy set active and advances the observed head. Forward work (pending or
+prepared) takes priority over a healthy/active observation claim on the same
+node, including same-agent replay, so a completed first installation cannot
+starve the next installation. Claim and heartbeat deadlines are derived from
+the database clock after row admission and read back exactly with the durable
+assignment and payload locator; a heartbeat cannot settle after its original
+lease expires or shorten it on a backwards clock. Report settlement checks
+the original deadline after the outbox writes, exact assignment and aggregate
+phase/heads, current admitted identity and physical locator, and durable
+idempotency receipt. The authorizer receives the owner transaction, checks
+before owner locks and rechecks before settlement (topology resolution stays
+outside). The stock agent's healthy/active monitoring loop and replacing an
+in-flight stale desired set remain separate implementation gaps.
+A changed installation
 lifecycle identity makes an old desired set stale rather than allowing a node
 cache or sandbox worker to continue it. `SeaOrmArtifactNodeReadiness` is the
 read-only runtime gate for a configured server node: it permits only an active

@@ -280,6 +280,15 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `SeaOrmArtifactDataSnapshotService`, `SeaOrmModulePromotionService`, and
   `SeaOrmModuleStaticDistributionReleaseService` own their respective durable
   state transitions.
+- `ModuleControlPlane::artifact_node_reconciliation()` owns dynamic node
+  desired sets, observations and convergence; its authorizer receives the
+  owner transaction before locks and at settlement. Topology resolution is
+  outside that transaction. The narrow authenticated
+  `artifact_node_agent()` port prioritizes pending/prepared work over
+  healthy/active observation claims on the same node; every claim, heartbeat
+  and report is bound to the exact assignment, original deadline, durable
+  payload locator and persisted receipt. No new deployment or traffic
+  authority is implied by a physical-cache or health observation alone.
 - `ModuleControlPlane::static_distribution_agent()` exposes the
   `ModuleStaticDistributionAgentPort` projection of the same durable owner:
   claim, renew and report one exact native role assignment. Trusted transports
