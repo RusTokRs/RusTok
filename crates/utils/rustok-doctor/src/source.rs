@@ -1,5 +1,29 @@
 //! Lexical views of Rust source used by the hygiene rules.
 
+// Keep full-source lexical views and line indexes within a conservative
+// admission envelope. Hotspots uses its separate streaming reader.
+pub(crate) const MAX_RUST_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_RUST_SOURCE_LINES: usize = 65_536;
+
+pub(crate) fn rust_input_limit(source: &str) -> Option<String> {
+    let reason = if source.len() as u64 > MAX_RUST_SOURCE_BYTES {
+        format!("source exceeds {MAX_RUST_SOURCE_BYTES} byte limit")
+    } else if source
+        .bytes()
+        .filter(|&byte| byte == b'\n')
+        .take(MAX_RUST_SOURCE_LINES)
+        .count()
+        == MAX_RUST_SOURCE_LINES
+    {
+        format!("source exceeds {MAX_RUST_SOURCE_LINES} line limit")
+    } else {
+        return None;
+    };
+    Some(format!(
+        "Rust source skipped before lexical and AST checks: {reason}"
+    ))
+}
+
 /// Use repository separators while preserving literal backslashes in Unix filenames.
 pub(crate) fn report_path(path: &std::path::Path) -> String {
     let name = path.to_string_lossy();
@@ -437,6 +461,25 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
 #[cfg(test)]
 mod tests {
     use super::{MAX_AST_DELIMITER_DEPTH, MAX_AST_RECURSIVE_PUNCTUATION, RustParseError, lex};
+
+    #[test]
+    fn rust_source_admission_checks_size_and_line_boundary() {
+        use super::{MAX_RUST_SOURCE_BYTES, MAX_RUST_SOURCE_LINES, rust_input_limit};
+        let size = "x".repeat(MAX_RUST_SOURCE_BYTES as usize);
+        assert!(rust_input_limit(&size).is_none());
+        assert!(
+            rust_input_limit(&(size + "x"))
+                .unwrap()
+                .contains("byte limit")
+        );
+        let lines = "\n".repeat(MAX_RUST_SOURCE_LINES - 1);
+        assert!(rust_input_limit(&lines).is_none());
+        assert!(
+            rust_input_limit(&(lines + "\n"))
+                .unwrap()
+                .contains("line limit")
+        );
+    }
 
     #[test]
     fn ast_delimiter_limit_counts_only_unmasked_matching_delimiters() {

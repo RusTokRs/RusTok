@@ -314,27 +314,25 @@ fn manifest_context(
     reader: &mut SourceReader<'_>,
     target: &Target,
 ) -> Result<Option<BTreeSet<String>>, String> {
-    reader.with_source(target, |input| {
-        let mut bytes = Vec::new();
-        input.read_to_end(&mut bytes)?;
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            return Ok(None);
-        };
-        match parse_dev_only_crates(text) {
-            Ok(context) => Ok(Some(context)),
-            Err(_) => Ok(None),
-        }
-    })
+    let Admission::Admitted(bytes) = reader.read_bounded_bytes(target, MAX_MANIFEST_BYTES)? else {
+        return Ok(None);
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return Ok(None);
+    };
+    Ok(parse_dev_only_crates(text).ok())
 }
 
 pub(crate) fn read_manifest(root: &Path, path: &Path) -> Result<Option<String>, String> {
     if !is_working_file(root, path)? {
         return Ok(None);
     }
-    let path = root.join(path);
-    fs::read_to_string(&path)
+    SourceReader::new(root)
+        .read(&Target {
+            path: path.to_path_buf(),
+            blob: None,
+        })
         .map(Some)
-        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn baseline_tree_paths<'a>(sources: impl Iterator<Item = &'a Path>) -> Option<BTreeSet<PathBuf>> {
@@ -615,6 +613,41 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
     Ok(selected.into_iter().collect())
 }
 
+// Relevant Cargo manifests are required metadata. An over-limit current
+// manifest cannot establish dependency context and is an operational error.
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+
+pub(crate) enum Admission<T> {
+    Admitted(T),
+    Skipped(String),
+}
+
+fn size_limit(limit: u64) -> String {
+    format!("source exceeds {limit} byte limit")
+}
+
+// Keep filesystem errors typed throughout admission and convert once at the
+// SourceReader's existing operator-report boundary.
+fn read_working_bounded(path: &Path, limit: u64) -> io::Result<Admission<Vec<u8>>> {
+    let file = fs::File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "expected a regular source file",
+        ));
+    }
+    if metadata.len() > limit {
+        return Ok(Admission::Skipped(size_limit(limit)));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Ok(Admission::Skipped(size_limit(limit)));
+    }
+    Ok(Admission::Admitted(bytes))
+}
+
 /// One lazy batch per reader. Working-tree reads never start Git.
 pub(crate) struct SourceReader<'a> {
     root: &'a Path,
@@ -627,17 +660,62 @@ impl<'a> SourceReader<'a> {
     }
 
     pub(crate) fn read(&mut self, target: &Target) -> Result<String, String> {
+        match self.read_bounded_text(target, MAX_MANIFEST_BYTES)? {
+            Admission::Admitted(text) => Ok(text),
+            Admission::Skipped(reason) => Err(format!("{}: {reason}", target.path.display())),
+        }
+    }
+
+    pub(crate) fn read_rust(&mut self, target: &Target) -> Result<Admission<String>, String> {
+        match self.read_bounded_text(target, crate::source::MAX_RUST_SOURCE_BYTES)? {
+            Admission::Admitted(text) => match crate::source::rust_input_limit(&text) {
+                Some(reason) => Ok(Admission::Skipped(reason)),
+                None => Ok(Admission::Admitted(text)),
+            },
+            Admission::Skipped(reason) => Ok(Admission::Skipped(format!(
+                "Rust source skipped before lexical and AST checks: {reason}"
+            ))),
+        }
+    }
+
+    fn read_bounded_text(
+        &mut self,
+        target: &Target,
+        limit: u64,
+    ) -> Result<Admission<String>, String> {
+        match self.read_bounded_bytes(target, limit)? {
+            Admission::Admitted(bytes) => String::from_utf8(bytes)
+                .map(Admission::Admitted)
+                .map_err(|error| format!("{}: {error}", target.path.display())),
+            Admission::Skipped(reason) => Ok(Admission::Skipped(reason)),
+        }
+    }
+
+    fn read_bounded_bytes(
+        &mut self,
+        target: &Target,
+        limit: u64,
+    ) -> Result<Admission<Vec<u8>>, String> {
         let result = (|| {
-            let bytes = if let Some(blob) = &target.blob {
-                self.read_blob(blob, |input| {
+            if let Some(blob) = &target.blob {
+                let value = self.batch()?.read(blob, Some(limit), |input| {
                     let mut bytes = Vec::new();
                     input.read_to_end(&mut bytes)?;
                     Ok(bytes)
-                })?
+                })?;
+                // A rejected Git frame is still pending. Stop/reap the
+                // batch without reading an unbounded payload; a later
+                // accepted object opens a fresh lazy batch.
+                if matches!(value, Admission::Skipped(_))
+                    && let Some(mut batch) = self.batch.take()
+                {
+                    batch.stop()?;
+                }
+                Ok(value)
             } else {
-                fs::read(self.root.join(&target.path)).map_err(|error| error.to_string())?
-            };
-            String::from_utf8(bytes).map_err(|error| error.to_string())
+                read_working_bounded(&self.root.join(&target.path), limit)
+                    .map_err(|error| format!("working-tree read: {error}"))
+            }
         })();
         self.finish_read(target, result)
     }
@@ -670,13 +748,19 @@ impl<'a> SourceReader<'a> {
         blob: &str,
         consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
     ) -> Result<T, String> {
+        match self.batch()?.read(blob, None, consume)? {
+            Admission::Admitted(value) => Ok(value),
+            Admission::Skipped(reason) => Err(reason),
+        }
+    }
+
+    fn batch(&mut self) -> Result<&mut GitBlobBatch, String> {
         if self.batch.is_none() {
             self.batch = Some(GitBlobBatch::start(self.root)?);
         }
         self.batch
             .as_mut()
-            .ok_or("missing Git batch reader")?
-            .read(blob, consume)
+            .ok_or("missing Git batch reader".to_owned())
     }
 
     pub(crate) fn finish(self) -> Result<(), String> {
@@ -714,8 +798,9 @@ impl GitBlobBatch {
     fn read<T>(
         &mut self,
         oid: &str,
+        limit: Option<u64>,
         consume: impl FnOnce(&mut dyn BufRead) -> io::Result<T>,
-    ) -> Result<T, String> {
+    ) -> Result<Admission<T>, String> {
         // Only full object IDs from the index/tree go on the batch request stream.
         if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("invalid Git blob object ID".to_owned());
@@ -745,6 +830,11 @@ impl GitBlobBatch {
             }
             _ => return Err(format!("unexpected Git batch header for blob {oid}")),
         };
+        if let Some(limit) = limit
+            && size > limit
+        {
+            return Ok(Admission::Skipped(size_limit(limit)));
+        }
         // A consumer sees only this blob. Require its entire declared payload
         // before consuming the separator or allowing another request.
         let mut frame = (&mut self.output).take(size);
@@ -757,7 +847,7 @@ impl GitBlobBatch {
         if separator != *b"\n" {
             return Err(format!("invalid Git batch separator for blob {oid}"));
         }
-        Ok(value)
+        Ok(Admission::Admitted(value))
     }
 
     fn finish(mut self) -> Result<(), String> {

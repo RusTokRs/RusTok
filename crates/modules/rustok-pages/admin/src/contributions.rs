@@ -251,9 +251,10 @@ pub(crate) fn install_pages_forum_workspace_block(
                 ForumSlotPlacement::AnyForumPage => {
                     ("pages-builder-forum-placement-all", "Any Forum page")
                 }
-                ForumSlotPlacement::Listing => {
-                    ("pages-builder-forum-placement-listing", "Forum home / category")
-                }
+                ForumSlotPlacement::Listing => (
+                    "pages-builder-forum-placement-listing",
+                    "Forum home / category",
+                ),
                 ForumSlotPlacement::Topic => ("pages-builder-forum-placement-topic", "Topic page"),
             };
             let placement = crate::i18n::t(locale, placement_message, placement_fallback);

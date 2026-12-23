@@ -24,6 +24,7 @@ sea-orm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
@@ -31,7 +32,6 @@ uuid.workspace = true
 async-graphql.workspace = true
 rustok-api = { workspace = true, features = ["server"] }
 rustok-rbac-ports = { workspace = true, features = ["embedded"] }
-tokio.workspace = true
 
 [features]
 default = []

@@ -39,6 +39,9 @@ pub struct RbacPermissionCheckResponse {
 }
 
 /// Transport-neutral owner boundary for RBAC permission decisions.
+/// Context must be supplied by a trusted host after current actor admission;
+/// claims are the credential- and module-policy-narrowed permission ceiling,
+/// not caller assertions or role names. An empty ceiling grants nothing.
 #[async_trait]
 pub trait RbacPermissionDecisionPort: Send + Sync {
     async fn check_permissions(

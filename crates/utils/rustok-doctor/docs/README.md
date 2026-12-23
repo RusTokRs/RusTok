@@ -60,6 +60,21 @@ The selected pagination review applies the same guard to both source and DTO
 files and rejects an over-limit review with exit 2. This does not prove all
 forms of Rust parser recursion bounded.
 
+Hygiene full-source admission caps each current, staged or baseline Rust
+version at 2 MiB and 65,536 lexical lines (including a trailing empty line).
+A rejected version is not parsed, partially scanned or used to validate
+compiler diagnostics. JSON `ast_parse_failures` retains its existing
+schema and marks this case with the optional `lexical_skipped: true`;
+strict and threshold gates return exit 2 and the remaining selected files
+retain their normal findings. Cargo-diagnostic import also returns exit 2
+when an unadmitted current file prevents span verification, without
+discarding valid imports from admitted files. Source-read I/O and invalid UTF-8 errors
+remain operational failures. Required Cargo manifests use a 1 MiB read
+limit and cannot establish dependency context when over limit. A malformed
+or over-limit historical manifest in a current-only comparison still
+selects affected sources for review. Hotspots uses its separate streaming
+source reader without the hygiene full-source cap.
+
 For parsed Rust, line-oriented checks use the bounds of test-only modules,
 functions, and methods. A `test` or `tests` module without conditional
 attributes retains its conventional test treatment. With `cfg` or `cfg_attr`,

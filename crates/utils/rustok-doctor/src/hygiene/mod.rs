@@ -677,6 +677,9 @@ fn scan_crate_source_observed(
         Option<(std::ops::Range<usize>, std::ops::Range<usize>)>,
     ),
 ) -> (Vec<Finding>, Option<String>) {
+    if let Some(reason) = source::rust_input_limit(content) {
+        return (Vec::new(), Some(reason));
+    }
     let file = source::report_path(path);
     let name = path
         .file_name()

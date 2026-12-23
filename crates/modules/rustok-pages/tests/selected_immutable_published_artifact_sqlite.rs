@@ -237,13 +237,7 @@ async fn forum_assignment_revalidates_republished_artifact_without_changing_bind
         if slot == ForumWorkspaceSlot::Replies {
             assert_eq!(
                 service
-                    .storefront_section_home(
-                        tenant_id,
-                        denied,
-                        "en",
-                        "en",
-                        Some(&selection),
-                    )
+                    .storefront_section_home(tenant_id, denied, "en", "en", Some(&selection),)
                     .await?
                     .expect("draft is not public")
                     .artifact_hash,

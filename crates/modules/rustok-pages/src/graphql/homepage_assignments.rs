@@ -1,7 +1,7 @@
 //! Pages operator projection for the Channel-owned homepage assignments.
 use async_graphql::{
-    Context, ErrorExtensions, FieldError, InputObject, MaybeUndefined, Object, Result, SimpleObject,
-    Value,
+    Context, ErrorExtensions, FieldError, InputObject, MaybeUndefined, Object, Result,
+    SimpleObject, Value,
 };
 use rustok_api::{
     AuthContext, ChannelContext, Permission, PortActor, PortContext, RequestContext,
@@ -829,12 +829,13 @@ fn validate_forum_assignment(section: &str, body_html: &str) -> Result<()> {
         _ => return Ok(()),
     };
     section.validate_layout(body_html).map_err(|issue| {
-        async_graphql::Error::new(format!("Forum layout is invalid: {issue}"))
-            .extend_with(|_, extensions| {
+        async_graphql::Error::new(format!("Forum layout is invalid: {issue}")).extend_with(
+            |_, extensions| {
                 extensions.set("code", "PAGES_FORUM_LAYOUT_INVALID");
                 extensions.set("outcome", "rejected");
                 extensions.set("retryable", false);
-            })
+            },
+        )
     })
 }
 
@@ -868,10 +869,13 @@ mod forum_assignment_tests {
         assert!(validate_forum_assignment("blog", replies).is_ok());
         let duplicate = format!("{replies}{replies}");
         assert!(validate_forum_assignment("forum_topic", &duplicate).is_err());
-        assert!(validate_forum_assignment(
-            "forum_topic",
-            r#"<div data-rustok-forum-workspace="tags-v1">occupied</div>"#,
-        ).is_err());
+        assert!(
+            validate_forum_assignment(
+                "forum_topic",
+                r#"<div data-rustok-forum-workspace="tags-v1">occupied</div>"#,
+            )
+            .is_err()
+        );
         assert!(validate_forum_assignment("forum", "<h1>Decoration</h1>").is_ok());
     }
 }

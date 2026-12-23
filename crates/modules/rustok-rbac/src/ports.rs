@@ -5,12 +5,15 @@ pub use rustok_rbac_ports::{
     RbacPermissionDecisionPort,
 };
 use std::fmt::Display;
+use std::time::Duration;
 use uuid::Uuid;
 
 use crate::PermissionResolver;
 
 /// Owner-managed permission-decision provider backed by the authoritative
-/// tenant relation resolver. Consumers never receive RBAC entities or stores.
+/// tenant relation resolver and the host's admitted effective permission ceiling.
+/// Consumers never receive RBAC entities or stores. The host must supply a
+/// currently authenticated actor and claims narrowed by credential and module policy.
 pub struct RbacPermissionDecisionProvider<R> {
     resolver: R,
 }
@@ -43,17 +46,31 @@ where
             permissions_count = request.permissions.len(),
             "Checking permissions via RbacPermissionDecisionPort"
         );
-        let resolution = self
-            .resolver
-            .resolve_permissions(&tenant_id, &user_id)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, "RBAC permission resolution failed");
-                PortError::unavailable(
-                    "rbac.permission_resolution",
-                    "Current permissions are unavailable",
-                )
-            })?;
+        // A supplied deadline is a budget, not merely a required field.
+        // Cap even extreme caller-supplied budgets to keep failures bounded.
+        let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(30_000));
+        let started = tokio::time::Instant::now();
+        let resolution = tokio::time::timeout(
+            budget,
+            self.resolver.resolve_permissions(&tenant_id, &user_id),
+        )
+        .await
+        .map_err(|_| permission_decision_timeout())?
+        .map_err(|error| {
+            tracing::warn!(%error, "RBAC permission resolution failed");
+            PortError::unavailable(
+                "rbac.permission_resolution",
+                "Current permissions are unavailable",
+            )
+        })?;
+        // Relation grants alone cannot authorize a restricted OAuth credential,
+        // or a permission made dormant by the host. Both sets must cover the
+        // same requested permission; do not take the union or reconstruct roles.
+        let admitted_permissions = context
+            .claims
+            .iter()
+            .filter_map(|claim| claim.parse::<rustok_api::Permission>().ok())
+            .collect::<Vec<_>>();
         let matched_permissions = request
             .permissions
             .iter()
@@ -67,6 +84,10 @@ where
                     .parse::<rustok_api::Permission>()
                     .is_ok_and(|parsed| {
                         crate::has_effective_permission_in_set(&resolution.permissions, &parsed)
+                            && crate::has_effective_permission_in_set(
+                                &admitted_permissions,
+                                &parsed,
+                            )
                     })
             })
             .cloned()
@@ -86,6 +107,9 @@ where
             RbacPermissionCheckMode::All => missing_permissions.is_empty(),
         };
 
+        if started.elapsed() >= budget {
+            return Err(permission_decision_timeout());
+        }
         Ok(RbacPermissionCheckResponse {
             allowed,
             matched_permissions,
@@ -93,6 +117,13 @@ where
             reason: (!allowed).then_some("permission_denied".to_string()),
         })
     }
+}
+
+fn permission_decision_timeout() -> PortError {
+    PortError::timeout(
+        "rbac.permission_decision_timeout",
+        "Permission decision timed out",
+    )
 }
 
 /// Embedded uncached owner reader for current grants and optional role scope.
@@ -426,6 +457,7 @@ mod tests {
             "en",
             "corr-decision-manage",
         )
+        .with_claim("users:manage")
         .with_deadline(std::time::Duration::from_secs(5));
 
         let response = provider
@@ -458,6 +490,7 @@ mod tests {
             "en",
             "corr-decision-denies",
         )
+        .with_claim("users:manage")
         .with_deadline(std::time::Duration::from_secs(5));
 
         let response = provider
@@ -493,6 +526,7 @@ mod tests {
             "en",
             "corr-decision-unparsable",
         )
+        .with_claim("users:manage")
         .with_deadline(std::time::Duration::from_secs(5));
 
         let response = provider
@@ -509,6 +543,99 @@ mod tests {
         assert!(!response.allowed);
         assert_eq!(response.matched_permissions, vec!["users:read".to_string()]);
         assert_eq!(response.missing_permissions, vec!["Users:Read".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn decision_port_intersects_live_grants_and_admitted_claims() {
+        let context = || {
+            PortContext::new(
+                Uuid::new_v4().to_string(),
+                PortActor::user(Uuid::new_v4().to_string()),
+                "en",
+                "corr-ceiling",
+            )
+            .with_deadline(Duration::from_secs(5))
+        };
+        let provider = RbacPermissionDecisionProvider::new(MockResolver {
+            permissions: vec![Permission::USERS_MANAGE, Permission::PRODUCTS_READ],
+        });
+        let request = |mode| RbacPermissionCheckRequest {
+            permissions: vec![
+                "users:read".into(),
+                "users:delete".into(),
+                "products:read".into(),
+            ],
+            mode,
+        };
+        let empty = provider
+            .check_permissions(context(), request(RbacPermissionCheckMode::Any))
+            .await
+            .unwrap();
+        assert!(!empty.allowed);
+        let narrowed = context()
+            .with_claim("users:read")
+            .with_claim("orders:manage");
+        let all = provider
+            .check_permissions(narrowed.clone(), request(RbacPermissionCheckMode::All))
+            .await
+            .unwrap();
+        assert!(!all.allowed);
+        assert_eq!(all.matched_permissions, vec!["users:read"]);
+        let any = provider
+            .check_permissions(narrowed, request(RbacPermissionCheckMode::Any))
+            .await
+            .unwrap();
+        assert!(any.allowed);
+        assert_eq!(any.matched_permissions, vec!["users:read"]);
+        // The credential claims a broader permission than the current graph.
+        let provider = RbacPermissionDecisionProvider::new(MockResolver {
+            permissions: vec![Permission::USERS_READ],
+        });
+        let response = provider
+            .check_permissions(
+                context().with_claim("users:manage"),
+                request(RbacPermissionCheckMode::All),
+            )
+            .await
+            .unwrap();
+        assert!(!response.allowed);
+        assert_eq!(response.matched_permissions, vec!["users:read"]);
+    }
+
+    #[tokio::test]
+    async fn decision_port_times_out_a_pending_resolver() {
+        struct PendingResolver;
+        #[async_trait]
+        impl PermissionResolver for PendingResolver {
+            type Error = String;
+            async fn resolve_permissions(
+                &self,
+                _: &Uuid,
+                _: &Uuid,
+            ) -> Result<PermissionResolution, Self::Error> {
+                std::future::pending().await
+            }
+        }
+        let error = RbacPermissionDecisionProvider::new(PendingResolver)
+            .check_permissions(
+                PortContext::new(
+                    Uuid::new_v4().to_string(),
+                    PortActor::user(Uuid::new_v4().to_string()),
+                    "en",
+                    "corr-timeout",
+                )
+                .with_claim("users:read")
+                .with_deadline(Duration::from_millis(1)),
+                RbacPermissionCheckRequest {
+                    permissions: vec!["users:read".into()],
+                    mode: RbacPermissionCheckMode::All,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::Timeout);
+        assert_eq!(error.code, "rbac.permission_decision_timeout");
+        assert!(error.retryable);
     }
 
     #[tokio::test]
@@ -628,6 +755,9 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code, "rbac.permission_resolution");
-        assert_eq!(error.message, "Current permissions are unavailable");
+        assert_eq!(
+            error.message,
+            "the requested capability is temporarily unavailable"
+        );
     }
 }

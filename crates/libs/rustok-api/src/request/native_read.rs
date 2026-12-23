@@ -13,8 +13,8 @@ pub struct NativeReadError;
 
 pub type NativeReadFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Host-owned continuation of an already admitted document request. The
-/// provider must restore the exact original scope while polling the read,
+/// Host-owned continuation of an already admitted authenticated read. The
+/// provider must retain (HTTP) or restore (document) the exact original scope,
 /// revalidate the supplied request before and after the operation, and
 /// refuse if the original lifetime has ended. The operation must be
 /// read-only; this is not owner permission or mutation admission.
@@ -29,6 +29,7 @@ pub trait NativeDocumentReadAuthority: Send + Sync {
 #[derive(Clone)]
 enum Admission {
     Http,
+    AuthenticatedHttp(Arc<dyn NativeDocumentReadAuthority>),
     Document(Arc<dyn NativeDocumentReadAuthority>),
 }
 
@@ -41,6 +42,12 @@ pub struct NativeReadAuthority(Admission);
 impl NativeReadAuthority {
     pub fn http() -> Self {
         Self(Admission::Http)
+    }
+
+    /// A protected server-function read must revalidate the original HTTP
+    /// admission before and after polling the operation.
+    pub fn authenticated_http(authority: Arc<dyn NativeDocumentReadAuthority>) -> Self {
+        Self(Admission::AuthenticatedHttp(authority))
     }
 
     pub fn document(authority: Arc<dyn NativeDocumentReadAuthority>) -> Self {
@@ -69,7 +76,8 @@ impl<S: Send + Sync> FromRequestParts<S> for NativeReadScope {
             .get::<NativeReadAuthority>()
             .ok_or(unavailable)?;
         match (&authority.0, &parts.method) {
-            (Admission::Http, &Method::POST) | (Admission::Document(_), &Method::GET) => {}
+            (Admission::Http | Admission::AuthenticatedHttp(_), &Method::POST)
+            | (Admission::Document(_), &Method::GET) => {}
             _ => return Err(unavailable),
         }
         Ok(Self {
@@ -152,7 +160,18 @@ impl NativeReadScope {
         .map_err(|_| DocumentReadError::Unavailable)?
     }
 
-    /// The HTTP path is already running under the host middleware. The
+    /// Protected reads must not accept a bare anonymous HTTP marker.
+    pub async fn read_authenticated<T: Send>(
+        self,
+        read: impl Future<Output = T> + Send,
+    ) -> Result<T, NativeReadError> {
+        if matches!(&self.admission, Admission::Http) {
+            return Err(NativeReadError);
+        }
+        self.read(read).await
+    }
+
+    /// The authenticated HTTP path retains its already admitted scope. The
     /// document path may be polled in a separate executor task. Do not
     /// expose the result until the original document scope is revalidated.
     pub async fn read<T: Send>(
@@ -161,7 +180,7 @@ impl NativeReadScope {
     ) -> Result<T, NativeReadError> {
         match self.admission {
             Admission::Http => Ok(read.await),
-            Admission::Document(authority) => {
+            Admission::AuthenticatedHttp(authority) | Admission::Document(authority) => {
                 let mut result = None;
                 authority
                     .run(self.parts, Box::pin(async { result = Some(read.await) }))
@@ -246,6 +265,53 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(scope.read(async { 7 }).await, Ok(7));
+    }
+
+    #[tokio::test]
+    async fn protected_http_read_requires_live_admission_and_discards_revoked_output() {
+        let mut http = parts(Method::POST);
+        http.extensions.insert(NativeReadAuthority::http());
+        let read = NativeReadScope::from_request_parts(&mut http, &())
+            .await
+            .unwrap();
+        assert_eq!(
+            read.read_authenticated(async { panic!("bare admission must not run") })
+                .await,
+            Err::<(), _>(NativeReadError)
+        );
+
+        let live = Arc::new(AtomicBool::new(true));
+        http.extensions
+            .insert(NativeReadAuthority::authenticated_http(Arc::new(
+                FixtureAuthority(live.clone()),
+            )));
+        let read = NativeReadScope::from_request_parts(&mut http, &())
+            .await
+            .unwrap();
+        assert_eq!(
+            read.read_authenticated(async { EXACT_SCOPE.with(|value| *value) })
+                .await,
+            Ok(42)
+        );
+        let read = NativeReadScope::from_request_parts(&mut http, &())
+            .await
+            .unwrap();
+        assert_eq!(
+            read.read_authenticated(async {
+                live.store(false, Ordering::Release);
+                7
+            })
+            .await,
+            Err(NativeReadError)
+        );
+        let read = NativeReadScope::from_request_parts(&mut http, &())
+            .await
+            .unwrap();
+        assert_eq!(
+            read.read_authenticated(async { panic!("revoked admission must not run") })
+                .await,
+            Err::<(), _>(NativeReadError)
+        );
     }
 
     #[tokio::test]

@@ -424,9 +424,49 @@ fn dev_only_crates_for_target<'a>(
 struct ScannedFile {
     findings: Vec<Finding>,
     source: Option<String>,
-    ast_error: Option<String>,
+    ast_error: Option<report::AstParseFailure>,
     baseline_error: Option<report::AstParseFailure>,
     existing_findings: usize,
+}
+
+struct ScannedSource {
+    findings: Vec<Finding>,
+    source: Option<String>,
+    failure: Option<report::AstParseFailure>,
+}
+
+fn scan_source_version(
+    reader: &mut discovery::SourceReader<'_>,
+    target: &discovery::Target,
+    dev_only: &BTreeSet<String>,
+    baseline: bool,
+    cargo_diagnostics: Option<&CargoDiagnostics>,
+) -> Result<ScannedSource, String> {
+    let failure = |message, lexical_skipped| report::AstParseFailure {
+        file: crate::source::report_path(&target.path),
+        baseline,
+        lexical_skipped,
+        message,
+    };
+    match reader.read_rust(target)? {
+        discovery::Admission::Skipped(reason) => Ok(ScannedSource {
+            findings: Vec::new(),
+            source: None,
+            failure: Some(failure(reason, true)),
+        }),
+        discovery::Admission::Admitted(source) => {
+            let (mut findings, error) =
+                scan_crate_source_with_status(&target.path, &source, dev_only);
+            if let Some(diagnostics) = cargo_diagnostics {
+                findings.extend(diagnostics.findings(&target.path, &source)?);
+            }
+            Ok(ScannedSource {
+                findings,
+                source: Some(source),
+                failure: error.map(|message| failure(message, false)),
+            })
+        }
+    }
 }
 
 fn in_report_scope(options: &Options, finding: &Finding) -> bool {
@@ -510,30 +550,32 @@ fn scan(
                         let (previous, baseline_error) = if let Some(previous) =
                             baseline.and_then(|base| base.previous.get(&target.path))
                         {
-                            let source = reader.read(previous)?;
                             let dev_only =
                                 dev_only_crates_for_target(&previous.path, baseline_manifests_ref)
                                     .unwrap_or(empty_ref);
-                            let (mut findings, error) =
-                                scan_crate_source_with_status(&previous.path, &source, dev_only);
+                            let ScannedSource {
+                                mut findings,
+                                failure,
+                                ..
+                            } = scan_source_version(&mut reader, previous, dev_only, true, None)?;
                             findings.retain(|finding| in_report_scope(options, finding));
-                            let failure = error.map(|message| report::AstParseFailure {
-                                file: crate::source::report_path(&previous.path),
-                                baseline: true,
-                                message,
-                            });
                             (findings, failure)
                         } else {
                             (Vec::new(), None)
                         };
-                        let source = reader.read(target)?;
                         let dev_only = dev_only_crates_for_target(&target.path, manifests_ref)
                             .unwrap_or(empty_ref);
-                        let (mut findings, ast_error) =
-                            scan_crate_source_with_status(&target.path, &source, dev_only);
-                        if let Some(diagnostics) = cargo_diagnostics {
-                            findings.extend(diagnostics.findings(&target.path, &source)?);
-                        }
+                        let ScannedSource {
+                            mut findings,
+                            source,
+                            failure: ast_error,
+                        } = scan_source_version(
+                            &mut reader,
+                            target,
+                            dev_only,
+                            false,
+                            cargo_diagnostics,
+                        )?;
                         // Compare like scopes before counting or canceling baseline matches.
                         findings.retain(|finding| in_report_scope(options, finding));
                         let existing_findings = remove_existing(&mut findings, &previous);
@@ -541,11 +583,12 @@ fn scan(
                         if findings.len() < findings.capacity() / 2 || findings.is_empty() {
                             findings.shrink_to_fit();
                         }
-                        let source = (options.patch.is_some()
-                            && findings
-                                .iter()
-                                .any(|finding| finding.suggested_fix.is_some()))
-                        .then_some(source);
+                        let source = source.filter(|_| {
+                            options.patch.is_some()
+                                && findings
+                                    .iter()
+                                    .any(|finding| finding.suggested_fix.is_some())
+                        });
                         Ok(ScannedFile {
                             findings,
                             source,
@@ -912,12 +955,8 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         if let Some(failure) = baseline_error {
             baseline_failures.push(failure);
         }
-        if let Some(message) = ast_error {
-            current_failures.push(report::AstParseFailure {
-                file: crate::source::report_path(&targets[index].path),
-                baseline: false,
-                message,
-            });
+        if let Some(failure) = ast_error {
+            current_failures.push(failure);
         }
         if let Some(content) = content {
             sources.insert(targets[index].path.clone(), content);
@@ -929,6 +968,12 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
             " ({existing_findings} matching baseline findings omitted)"
         ));
     }
+    // A Cargo report cannot be validated for a current source version
+    // that was not admitted at all, even in non-gated report mode.
+    let incomplete_compiler_source = cargo_diagnostics.is_some()
+        && current_failures
+            .iter()
+            .any(|failure| failure.lexical_skipped);
     let mut ast_failures = baseline_failures;
     ast_failures.extend(current_failures);
     let fail_on = if options.strict {
@@ -938,7 +983,9 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     };
     // Strict mode deliberately gates only high-confidence findings. Heuristic
     // findings remain visible in reports but do not fail the process exit code.
-    let exit = if build_succeeded == Some(false) || (fail_on.is_some() && !ast_failures.is_empty())
+    let exit = if build_succeeded == Some(false)
+        || incomplete_compiler_source
+        || (fail_on.is_some() && !ast_failures.is_empty())
     {
         2
     } else {

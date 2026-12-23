@@ -882,6 +882,85 @@ Strict delta on three Rust files: exit 0, zero baseline matches,
 new findings and parse failures, worker 1/4 JSON identical.
 No owner code changes, Product scan or manual full CI.
 
+### D09: bound whole-source and manifest admission — 2026-12-23
+
+The integrated input limits bounded recursion but the CLI still read
+entire working-tree files or Git blob payloads before allocating three
+lexical buffers and one line view per physical line. On `483b0de`,
+an 8 MiB comment-only file consumed 51,024 KiB peak RSS, a 1 MiB
+newline-only file consumed 97,020 KiB, and staged review of both plus a
+small Rust source consumed 114,496 KiB (local Debug executable and
+wait4 child-process peak RSS). All returned ordinary exit 0 without
+any admission limit. These are Doctor resource replays, not owner defects.
+The selected real corpus plus Doctor/xtask sources had 1,317 Rust files;
+the largest was 430,918 bytes, well below the chosen envelope.
+
+Full-source hygiene now caps each Rust snapshot version at 2 MiB and
+65,536 lexical lines, before creating lexical views or parsing. Working
+files check open-file metadata then read at most cap+1 bytes, so growth
+after metadata cannot allocate an unbounded input. The existing Git
+batch header supplies the declared blob size before Doctor reads its
+body. An over-limit frame is stopped and reaped without reading the
+payload; the next accepted blob starts a new lazy batch. Normal accepted
+blobs still share the batch. This bounds Doctor's payload allocation;
+it is not a claim about Git's internal implementation memory or all
+downstream AST/diagnostic allocations. The line cap prevents tiny lines
+from amplifying the lexical line-view index. Direct finding-only library
+entry points use the same input admission check; the CLI carries the
+explicit status.
+
+Rejected Rust versions produce an incomplete coverage entry, with
+optional `lexical_skipped: true` in the existing JSON array, not
+partial lexical or compiler findings from truncated source. Other
+versions continue, strict/threshold gates return exit 2, and normal
+reports retain the previous policy for incomplete coverage. In explicit
+Cargo-diagnostic mode an unadmitted current version is an operational
+exit 2 even without a gate, since imported spans cannot be verified;
+admitted files retain their valid diagnostics. Baseline
+and staged flags reflect their selected versions, not the working
+copy. Required current/baseline Cargo manifests use a 1 MiB bound; an
+over-limit required manifest returns an operational error, while
+invalid/over-limit old context in current-only selection cannot prove
+unchanged dependencies. The independent streaming hotspots path is
+unchanged. No new rule or dependency.
+
+Local same-input replay with the admitted-source guard: 8 MiB comment
+file 51,024→7,508 KiB peak RSS; 1 MiB newline file
+97,020→8,252 KiB; staged selection 114,496→15,244 KiB. All three now
+produce an explicit strict exit 2 and coverage failures, with the
+small staged file's include finding preserved. Measured local Debug
+elapsed time 3.90→0.09 s, 5.78→0.11 s, 8.44→0.70 s respectively:
+one replay each, not a general throughput benchmark.
+The initial 23-file serial/parallel working-source regression, oversized
+index/current-versus-baseline and required-manifest tests passed. Corpus
+on the exact previous PR head: 1,172 real Rust files, 274 findings,
+seven byte-identical reports, no AST failures. The final compiler-import
+guard additionally handles source admission failure without silently
+accepting unverified spans. Targeted regression coverage also keeps
+invalid staged UTF-8, malformed/changed manifest contexts, patch/index
+selection, streaming hotspots and Cargo diagnostic joins operational.
+The initial source delta exposed three internal P2 text-conversion
+advisories in the new working-tree reader; the filesystem operations now
+retain typed `io::Result` through admission and convert once at the
+existing operator-report boundary with explicit context, rather than
+erasing each error prematurely. Final focused checks: 20 distinct CLI
+tests (including four new input-admission regressions) and 11 source/
+discovery unit tests passed; the four new tests were replayed after the
+typed-reader refinement. Strict Doctor Clippy, fmt, remediation and
+architecture passed. Final strict delta on six Rust files (eight baseline
+matches omitted) returned exit 0 with no new findings or AST failures,
+byte-identical worker 1/4 JSON. The six refreshed Pages/Page Builder Rust
+files from captured main `25e3238c` retain three identical findings
+and zero parse failures. Latest main `085c8ab7` changes no relevant
+Rust, Doctor dependency, workflow or toolchain input. No Product scan,
+owner edits or manual full CI.
+
+The previous #4927 head `c01ad6e` has a subsequently verified
+[Doctor package job 158926263469, run 51431772783](https://github.com/RusTokRs/RusTok/actions/runs/51431772783/job/158926263469)
+on actual merge checkout `5da78589` into `14bb8024`:
+619 passed, zero failed, six ignored; strict actual-parent gate passed.
+This is earlier-head evidence, not a package run on this candidate.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

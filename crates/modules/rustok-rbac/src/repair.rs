@@ -3,8 +3,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
-    TransactionTrait,
+    AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
+    IsolationLevel, Statement, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -88,7 +88,21 @@ pub async fn repair_system_roles(
             }
         }
     } else {
-        repair_system_roles_on(db, options).await
+        // A dry-run plan must describe one coherent snapshot, not a mixture of
+        // role and vocabulary states from concurrent writes.
+        let tx = if db.get_database_backend() == DbBackend::Postgres {
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await
+        } else {
+            db.begin().await
+        }
+        .map_err(database_error)?;
+        let report = repair_system_roles_on(&tx, options).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(report)
     }
 }
 
@@ -212,7 +226,7 @@ where
         }
     }
 
-    for seed in seeds {
+    for seed in &seeds {
         seed_role(
             db,
             seed,
@@ -222,6 +236,15 @@ where
             &mut planned_permissions,
         )
         .await?;
+    }
+
+    // Later seeds can affect earlier rows (e.g. through installation hooks or
+    // triggers). Verify every role created by this repair after all grant DML,
+    // not only immediately after that individual role's inserts.
+    if options.apply {
+        for seed in &seeds {
+            verify_seed_role(db, seed).await?;
+        }
     }
 
     report.affected_users = affected_users
@@ -323,7 +346,7 @@ fn expected_role_permissions(role: &UserRole) -> BTreeSet<(String, String)> {
 
 async fn seed_role<C>(
     db: &C,
-    seed: RoleSeed,
+    seed: &RoleSeed,
     apply: bool,
     report: &mut RbacSystemRoleRepairReport,
     affected_users: &mut BTreeSet<(Uuid, Uuid)>,
@@ -332,12 +355,9 @@ async fn seed_role<C>(
 where
     C: ConnectionTrait,
 {
-    let RoleSeed {
-        tenant_id,
-        role,
-        role_id,
-    } = seed;
-    let expected_permissions = expected_role_permissions(&role);
+    let tenant_id = seed.tenant_id;
+    let role_id = seed.role_id;
+    let expected_permissions = expected_role_permissions(&seed.role);
 
     let existing_links = match role_id {
         Some(role_id) => load_role_permission_links(db, role_id).await?,
@@ -405,32 +425,43 @@ where
         }
     }
 
-    if apply && let Some(role_id) = role_id {
-        // Repair only seeds roles created by this transaction. Verify the
-        // complete persisted vocabulary before returning a successful report.
-        let links = load_role_permission_links(db, role_id).await?;
-        let actual: BTreeSet<_> = links
-            .iter()
-            .filter_map(|link| {
-                if link.tenant_id != Some(tenant_id) {
-                    return None;
-                }
-                Some((link.resource.clone()?, link.action.clone()?))
-            })
-            .collect();
-        if links.len() != expected_permissions.len() || actual != expected_permissions {
-            return Err(database_error(
-                "system role repair did not persist the exact grant set",
-            ));
-        }
-    }
-
     if role_changed && let Some(role_id) = role_id {
         for user_id in load_role_user_ids(db, role_id).await? {
             affected_users.insert((tenant_id, user_id));
         }
     }
 
+    Ok(())
+}
+
+async fn verify_seed_role<C: ConnectionTrait>(
+    db: &C,
+    seed: &RoleSeed,
+) -> Result<(), RbacSystemRoleRepairError> {
+    let role_id = seed
+        .role_id
+        .ok_or_else(|| database_error("system role repair has no persisted role id"))?;
+    if find_role(db, seed.tenant_id, &seed.role.to_string()).await? != Some((role_id, true)) {
+        return Err(database_error(
+            "system role repair did not persist the exact role identity",
+        ));
+    }
+    let expected_permissions = expected_role_permissions(&seed.role);
+    let links = load_role_permission_links(db, role_id).await?;
+    let actual: BTreeSet<_> = links
+        .iter()
+        .filter_map(|link| {
+            if link.tenant_id != Some(seed.tenant_id) {
+                return None;
+            }
+            Some((link.resource.clone()?, link.action.clone()?))
+        })
+        .collect();
+    if links.len() != expected_permissions.len() || actual != expected_permissions {
+        return Err(database_error(
+            "system role repair did not persist the exact grant set",
+        ));
+    }
     Ok(())
 }
 
@@ -880,6 +911,24 @@ mod tests {
                 .is_empty()
         );
         db.execute_unprepared("DROP TRIGGER suppress_grant")
+            .await
+            .unwrap();
+
+        db.execute_unprepared(
+            "CREATE TRIGGER corrupt_previous_seed AFTER INSERT ON role_permissions
+             WHEN (SELECT slug FROM roles WHERE id = NEW.role_id) = 'super_admin'
+             BEGIN DELETE FROM role_permissions WHERE role_id IN
+               (SELECT id FROM roles WHERE slug = 'admin');
+             END",
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            repair_system_roles(&db, options).await,
+            Err(RbacSystemRoleRepairError::Database(message)) if message.contains("exact grant set")
+        ));
+        assert!(find_role(&db, tenant, "admin").await.unwrap().is_none());
+        db.execute_unprepared("DROP TRIGGER corrupt_previous_seed")
             .await
             .unwrap();
 

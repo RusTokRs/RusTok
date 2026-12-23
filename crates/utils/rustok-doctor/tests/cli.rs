@@ -4313,6 +4313,163 @@ fn pagination_review_rejects_flat_recursive_source_and_dto() {
 }
 
 #[test]
+fn oversized_inputs_preserve_other_findings_and_mark_lexical_skip() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let huge = format!(
+        "include!(\"not-scanned.rs\");\n//{}",
+        "x".repeat(2 * 1024 * 1024)
+    );
+    fs::write(root.join("a-large.rs"), &huge).unwrap();
+    fs::write(root.join("b-lines.rs"), "\n".repeat(65_536)).unwrap();
+    fs::write(root.join("c-small.rs"), "include!(\"local.rs\");").unwrap();
+    for index in 0..20 {
+        fs::write(root.join(format!("clean_{index}.rs")), "fn clean() {}").unwrap();
+    }
+    let normal = doctor(root, &["--path", ".", "--json", "--threads", "1"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let strict = doctor(
+        root,
+        &["--path", ".", "--json", "--threads", "4", "--strict"],
+    );
+    assert_eq!(strict.status.code(), Some(2), "{strict:?}");
+    assert_eq!(normal.stdout, strict.stdout);
+    let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 23);
+    let errors = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(errors.len(), 2);
+    assert!(
+        errors
+            .iter()
+            .all(|error| error["lexical_skipped"] == true && error["baseline"] == false)
+    );
+    assert!(
+        errors[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("2097152 byte limit")
+    );
+    assert!(
+        errors[1]["message"]
+            .as_str()
+            .unwrap()
+            .contains("65536 line limit")
+    );
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["file"], "c-small.rs");
+    assert_eq!(fs::read_to_string(root.join("a-large.rs")).unwrap(), huge);
+}
+
+#[test]
+fn oversized_git_blob_does_not_poison_following_index_or_baseline_reads() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let huge = format!("//{}", "x".repeat(2 * 1024 * 1024));
+    fs::write(root.join("a-large.rs"), &huge).unwrap();
+    fs::write(root.join("b-small.rs"), "include!(\"local.rs\");").unwrap();
+    git(root, &["add", "a-large.rs", "b-small.rs"]);
+    fs::write(root.join("a-large.rs"), "fn clean() {}").unwrap();
+    let staged = doctor(root, &["--staged", "--strict", "--json"]);
+    assert_eq!(staged.status.code(), Some(2), "{staged:?}");
+    let report: Value = serde_json::from_slice(&staged.stdout).unwrap();
+    assert_eq!(report["ast_parse_failures"][0]["file"], "a-large.rs");
+    assert_eq!(report["ast_parse_failures"][0]["baseline"], false);
+    assert_eq!(report["ast_parse_failures"][0]["lexical_skipped"], true);
+    assert_eq!(report["findings"][0]["file"], "b-small.rs");
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "snapshot",
+        ],
+    );
+    fs::write(
+        root.join("b-small.rs"),
+        "include!(\"local.rs\");\ninclude!(\"new.rs\");",
+    )
+    .unwrap();
+    let delta = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(delta.status.code(), Some(2), "{delta:?}");
+    let report: Value = serde_json::from_slice(&delta.stdout).unwrap();
+    assert_eq!(report["ast_parse_failures"][0]["file"], "a-large.rs");
+    assert_eq!(report["ast_parse_failures"][0]["baseline"], true);
+    assert_eq!(report["ast_parse_failures"][0]["lexical_skipped"], true);
+    assert_eq!(report["baseline"]["existing_findings"], 1);
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["file"], "b-small.rs");
+}
+
+#[test]
+fn cargo_diagnostics_fail_closed_for_unadmitted_source() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let line = "pub fn check() {}";
+    fs::write(
+        root.join("large.rs"),
+        format!("{line}\n//{}", "x".repeat(2 * 1024 * 1024)),
+    )
+    .unwrap();
+    fs::write(root.join("small.rs"), line).unwrap();
+    let messages = [
+        compiler_message("let_underscore_lock", Path::new("large.rs"), 1, 1, line),
+        compiler_message("let_underscore_lock", Path::new("small.rs"), 1, 1, line),
+    ];
+    write_cargo_capture(&root.join("cargo.jsonl"), &messages, Some(true));
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            ".",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["ast_parse_failures"][0]["file"], "large.rs");
+    assert_eq!(report["ast_parse_failures"][0]["lexical_skipped"], true);
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["file"], "small.rs");
+    assert_eq!(report["findings"][0]["evidence"]["kind"], "rustc");
+}
+
+#[test]
+fn oversized_manifest_cannot_establish_dependency_context() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "fn clean() {}").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        format!("#{}", "x".repeat(1024 * 1024)),
+    )
+    .unwrap();
+    let working = doctor(root, &["--path", "src/lib.rs", "--json", "--strict"]);
+    assert_eq!(working.status.code(), Some(2), "{working:?}");
+    assert!(String::from_utf8_lossy(&working.stderr).contains("1048576 byte limit"));
+    git(root, &["add", "Cargo.toml", "src/lib.rs"]);
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"small\"\nversion = \"0.1.0\"",
+    )
+    .unwrap();
+    let staged = doctor(root, &["--staged", "--json", "--strict"]);
+    assert_eq!(staged.status.code(), Some(2), "{staged:?}");
+    assert!(String::from_utf8_lossy(&staged.stderr).contains("1048576 byte limit"));
+}
+
+#[test]
 fn incomplete_baseline_ast_cannot_pass_a_new_findings_gate() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

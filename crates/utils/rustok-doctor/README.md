@@ -70,7 +70,16 @@ Attached macro token-tree contents retain the physical-group limit without
 counting their flat punctuation as Rust expression chains.
 Over-limit inputs report incomplete AST coverage instead of running the
 recursive parser. These are conservative lexical limits, not a general
-recursion, type-resolution or Rust-validity guarantee. Findings include both potential
+recursion, type-resolution or Rust-validity guarantee. Full-source hygiene
+admits at most 2 MiB and 65,536 lexical line views per Rust file version.
+Oversized inputs are not partially scanned: their incomplete coverage entry
+has `lexical_skipped: true` (including compiler-source verification), while
+other files retain normal findings and strict gates return exit 2. A
+supplied Cargo capture also returns exit 2 if current source admission
+prevents span verification, even without a gate. Relevant
+Cargo manifests are limited to 1 MiB; an oversized required current or
+baseline manifest is an operational error rather than a guessed context.
+Hotspots retains its independent streaming reader. Findings include both potential
 impact and confidence, along with their evidence source. Only high-confidence
 findings meet a failure threshold.
 The scanner selects full files in Git modes and reads staged content from Git

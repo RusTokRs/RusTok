@@ -91,7 +91,13 @@ watermark, not a complete raw-DML change feed.
   System-role repair (an explicit operator action) restores missing default
   roles with their bootstrap grants and never rewrites an existing role's
   grants, including when a concurrent initializer wins the missing-role
-  insert. Only a successfully inserted role is seeded; single-role vocabulary
+  insert. Dry-run plans and consistency reports use coherent read snapshots.
+  Repair verifies all newly seeded role identities and exact grants after the
+  full grant-write phase. The CLI rejects malformed tenant scope and
+  conflicting apply/dry-run flags before connecting; committed repairs report
+  subsequent report-output failures separately from uncertain commit outcomes.
+  Consistency diagnostics count users lacking a valid tenant-local membership
+  and malformed static permission links on custom as well as system roles. Only a successfully inserted role is seeded; single-role vocabulary
   materialization uses the same ordered (resource, action) keys as control-plane
   grant writes. Repair is not part of the normal request flow, so roles deleted through
   the control plane stay deleted. GraphQL and native role overview use the same
@@ -196,7 +202,12 @@ deletes or hides roles or their grants — the module's grants become
   resolve ownership or effective tenant policy rejects the reads rather than
   presenting every grant as dormant, missing, or core. A deliberately
   uncomposed GraphQL host may omit the provider and use its core catalog.
-  Authentication and write-time policy checks are unchanged.
+  Native bootstrap also uses the host's protected read scope: the original
+  middleware admission is checked before and after catalog loading, including
+  detached SSR document resources. Revoked or missing authority cannot release
+  materialized role data. GraphQL direct control-plane reads require non-nil
+  user and session IDs; HTTP query delivery already revalidates completed
+  reads. Mutations retain their existing commit-time fences and receipts.
 
 ## Known Limitations / Pending Implementation
 

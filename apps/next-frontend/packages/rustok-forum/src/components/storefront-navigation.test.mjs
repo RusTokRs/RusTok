@@ -573,12 +573,12 @@ test('topic tags can move separately without losing their route filter context',
   assert.match(tags, /forumTagHref\(feedHref, id\)/);
   assert.match(native, /data-rustok-forum-part-source=block_layout.tags.then_some\("tags-v1"\)/);
   assert.match(native, /forum_storefront_tag_href\(&tag_feed_href, Some\(tag.id\)\)/);
-  assert.ok(bridge.includes('["tags", "opening", "replies", "outline"]'));
+  assert.match(bridge, /\["tags",\s*"opening",\s*"replies",\s*"outline",/);
 });
 
 test('native placement extracts nested tag chips before moving the opening block', () => {
   const bridge = readFileSync(new URL('../../../../../../crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', import.meta.url), 'utf8');
-  const start = bridge.indexOf('  function placeForumWorkspace(script) {');
+  const start = bridge.indexOf('  function placeForumWorkspace(script, previous) {');
   const end = bridge.indexOf('  function cartAvailable', start);
   assert.ok(start >= 0 && end > start);
 
