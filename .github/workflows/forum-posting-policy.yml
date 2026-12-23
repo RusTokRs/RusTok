@@ -82,7 +82,7 @@ jobs:
           node scripts/verify/verify-forum-reply-anchor-consumer.mjs
           node scripts/verify/verify-forum-category-route-storefront-mount.mjs
       - name: Test forum tag selection forwarding
-        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,api/forum-unread,components/member-avatar,components/category-media,components/topic-feed-selection}.test.mjs
+        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,api/forum-unread,api/forum-cover-upload,components/member-avatar,components/category-media,components/topic-feed-selection}.test.mjs
 
       - name: Test forum admin category image selection
         run: node --test apps/next-admin/packages/forum/src/components/category-visual-editor.test.mjs

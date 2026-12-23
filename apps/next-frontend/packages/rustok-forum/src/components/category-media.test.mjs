@@ -66,3 +66,14 @@ test('topic card images and status badges remain distinct on both storefronts', 
   assert.match(leptos, /<Icon name=IconName::Pin size=12/);
   assert.match(leptos, /<Icon name=IconName::Lock size=12/);
 });
+
+test('upload selects only an image re-admitted by the author editor and never saves a cover automatically', () => {
+  const next = readFileSync(new URL('./topic-cover-editor.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/topic_cover.rs', import.meta.url), 'utf8');
+  const nextUpload = next.slice(next.indexOf('async function upload('), next.indexOf('async function save('));
+  const leptosUpload = leptos.slice(leptos.indexOf('let on_upload = move'), leptos.indexOf('let on_upload = |_'));
+  assert.match(nextUpload, /uploadForumCoverImage[\s\S]*fetchForumTopicCoverEditor[\s\S]*choices\.some\(choice => choice\.id === uploadedId\)/);
+  assert.doesNotMatch(nextUpload, /saveForumTopicCover/);
+  assert.match(leptosUpload, /upload_cover_image[\s\S]*load_cover_editor[\s\S]*choices\.iter\(\)\.any\(\|choice\| choice\.id == uploaded_id\)/);
+  assert.doesNotMatch(leptosUpload, /save_cover\(/);
+});
