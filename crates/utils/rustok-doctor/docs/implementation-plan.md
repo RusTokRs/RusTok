@@ -325,6 +325,51 @@ checks), scoped strict Clippy, formatting and remediation diff/dependency
 checks passed on the recorded input. No Product scan or application edits,
 no new blocking rule or Code Security expansion.
 
+### Maintenance: metadata preflight before a qualified whole-file read
+
+Input main: `3e8b2c7136ad8b8a1b559b75c8c128475c820d3a`. In the current
+`crates/workers/rustok-module-build-worker/src/runner.rs`, three independent
+read paths enforce a metadata size ceiling but subsequently read to EOF:
+isolation attestation (919, 16 KiB, fresh local standard file plus UFCS
+read), OCI receipt (955, 8 KiB, qualified Tokio read), and scenario (1016,
+512 KiB, qualified Tokio read). These are concrete source-review leads, not claims of a
+currently reachable race or runtime failure under owner isolation. The
+scanner rebuilt from the exact input source reports zero for this file;
+the new observation reports exactly those three lines with no parse
+failures. The new targeted regression fails against the exact input
+scanner (zero instead of four expected fixture observations).
+
+A reduced typed standard-file replay reproduces the distinction without
+depending on a race schedule: after checking a one-byte file against a
+1 KiB ceiling, grow it to 2 MiB, then read it. The whole-file helper reads
+2,097,152 bytes; a reader limited to ceiling plus one consumes 1,025 bytes
+and rejects the extra byte. Pinned default Clippy produced no diagnostics,
+and expanded all/pedantic/nursery Clippy produced only two unrelated Result
+documentation warnings. No latency or production exploit claim is made.
+
+Reuse `P-RUST-FULL-STREAM-BUFFER` as an advisory: the same simple path
+binding, qualified std/Tokio metadata and whole-file read (or exact
+standard File::open / empty Vec / UFCS read_to_end), immediate error
+propagation and one to three adjacent returning metadata guards with
+a visible size ceiling. Bound the condition walk to 16 nodes across
+guards. Unknown/intervening operations, distinct paths, non-returning
+conditions, arbitrary stored readers and bounded take adapters are not
+promoted. Direct helper calls without an explicit preflight are not
+newly reported. No new rule, automatic fix or gate change.
+
+On the current input, the complete build-worker scope (9 Rust files)
+yielded precisely the three observations above; the Secrets scope (4 files,
+including the bounded reader introduced by `5f81e9ab`) yielded none.
+Both scopes parsed without failures. Record that negative result; do not
+reopen the other whole-file helper calls without a new witness. No Product
+scan or application code changes. The new fixture checks both sync and
+async forms, including a taken reader, different path, unknown operation,
+absent limit and opaque condition as controls. The prior manual-loop
+regression remains green. Scoped formatting and strict Doctor Clippy
+passed, as did the staged remediation diff/dependency guard. The strict
+new-findings scan of the three touched Rust files returned zero findings
+and zero parse failures.
+
 ### Maintenance: distinguish an encoding failure from an empty JSON entry
 
 Input branch: `e48863190ecf3800618e2dac21618a5e5f0c0c7e` (the prepared stream

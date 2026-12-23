@@ -850,12 +850,22 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.check_logic_block(block);
-        if self.async_context {
-            for (index, statement) in block.stmts.iter().enumerate() {
-                if matches!(statement, syn::Stmt::Expr(Expr::Loop(_), _))
-                    && let Some(line) = stream_limits::metadata_only_buffering(block, index)
-                {
-                    self.add(
+        for (index, statement) in block.stmts.iter().enumerate() {
+            if let Some(line) = stream_limits::metadata_only_full_read(block, index) {
+                self.add(
+                    line,
+                    RUST_FULL_STREAM_BUFFER,
+                    "File Size Preflight Before Whole-File Read",
+                    Severity::Medium,
+                    "A metadata size check precedes a whole-file read on the same visible path. The read itself has no byte limit; metadata does not bound bytes read later.",
+                    "Review an enforceable byte budget on the opened reader. Preserve errors, decoding and independently established immutable-input bounds.",
+                );
+            }
+            if self.async_context
+                && matches!(statement, syn::Stmt::Expr(Expr::Loop(_), _))
+                && let Some(line) = stream_limits::metadata_only_buffering(block, index)
+            {
+                self.add(
                         line,
                         RUST_FULL_STREAM_BUFFER,
                         "File Size Preflight Before Unbounded Stream Accumulation",
@@ -863,7 +873,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                         "A metadata length check precedes buffering a file until EOF; the visible repeated body accumulates each chunk without checking the running byte count. Metadata alone does not bound subsequent reads.",
                         "Review the byte budget while reading, and preserve digest verification, EOF and error semantics. Retain full reads when an independent enforceable bound is established.",
                     );
-                }
             }
         }
         for pair in block.stmts.windows(2) {

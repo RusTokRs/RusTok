@@ -478,6 +478,124 @@ fn reports_metadata_preflight_without_stream_accumulation_bound() {
 }
 
 #[test]
+fn reports_metadata_preflight_before_whole_file_read() {
+    // Real module-build-worker isolation attestation, receipt and scenario.
+    let source = r#"async fn receipt(path: PathBuf) -> Result<(), Error> {
+    let metadata = tokio::fs::symlink_metadata(&path).await.map_err(error)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file()
+        || metadata.len() == 0 || metadata.len() > MAX_RECEIPT_BYTES {
+        return Err(Error::Invalid);
+    }
+    let bytes = tokio::fs::read(&path).await.map_err(error)?;
+    Ok(())
+}
+async fn scenario(path: PathBuf) -> Result<(), Error> {
+    let metadata = tokio::fs::symlink_metadata(&path).await.map_err(error)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() == 0 {
+        return Err(Error::Invalid);
+    }
+    if metadata.len() > MAX_SCENARIO_BYTES { return Err(Error::Limit); }
+    let bytes = tokio::fs::read(&path).await.map_err(error)?;
+    Ok(())
+}
+fn attestation(path: &Path) -> Result<(), Error> {
+    let metadata = std::fs::symlink_metadata(path).map_err(error)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() { return Err(Error::Invalid); }
+    if metadata.len() > MAX_ATTESTATION_BYTES { return Err(Error::Limit); }
+    let mut file = std::fs::File::open(path).map_err(error)?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut bytes).map_err(error)?;
+    Ok(())
+}
+fn text(path: &Path) -> Result<(), Error> {
+    let metadata = std::fs::metadata(path)?;
+    if metadata.len() >= LIMIT { return Err(Error::Limit); }
+    let text = std::fs::read_to_string(path)?;
+    Ok(())
+}"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/runner.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [7, 16, 25, 31]);
+
+    // No inference through a different path, arbitrary guards or reordered
+    // work. A take reader intentionally enforces its own bound.
+    let bounded = source
+        .replace(
+            "tokio::fs::read(&path).await.map_err(error)?",
+            "read_with_byte_limit(&path, LIMIT).await.map_err(error)?",
+        )
+        .replace(
+            "&mut file, &mut bytes",
+            "&mut file.take(LIMIT + 1), &mut bytes",
+        )
+        .replace(
+            "std::fs::read_to_string(path)?",
+            "read_text_with_limit(path, LIMIT)?",
+        );
+    assert!(scan(&bounded).is_empty());
+    let different_path = source
+        .replace("tokio::fs::read(&path)", "tokio::fs::read(&other)")
+        .replace("std::fs::File::open(path)", "std::fs::File::open(other)")
+        .replace(
+            "std::fs::read_to_string(path)",
+            "std::fs::read_to_string(other)",
+        );
+    assert!(scan(&different_path).is_empty());
+    let unknown = source
+        .replace(
+            "let bytes = tokio::fs::read",
+            "inspect(&path); let bytes = tokio::fs::read",
+        )
+        .replace(
+            "let mut file = std::fs::File::open",
+            "inspect(path); let mut file = std::fs::File::open",
+        )
+        .replace(
+            "let text = std::fs::read_to_string",
+            "inspect(path); let text = std::fs::read_to_string",
+        );
+    assert!(scan(&unknown).is_empty());
+    let no_size_gate = source
+        .replace("|| metadata.len() > MAX_RECEIPT_BYTES", "")
+        .replace(
+            "if metadata.len() > MAX_SCENARIO_BYTES { return Err(Error::Limit); }",
+            "",
+        )
+        .replace(
+            "if metadata.len() > MAX_ATTESTATION_BYTES { return Err(Error::Limit); }",
+            "",
+        )
+        .replace(
+            "if metadata.len() >= LIMIT { return Err(Error::Limit); }",
+            "",
+        );
+    assert!(scan(&no_size_gate).is_empty());
+    let opaque_condition = source
+        .replace(
+            "metadata.len() > MAX_RECEIPT_BYTES",
+            "metadata.len() > MAX_RECEIPT_BYTES && owner_check()",
+        )
+        .replace(
+            "metadata.len() > MAX_SCENARIO_BYTES",
+            "metadata.len() > MAX_SCENARIO_BYTES && owner_check()",
+        )
+        .replace(
+            "metadata.len() > MAX_ATTESTATION_BYTES",
+            "metadata.len() > MAX_ATTESTATION_BYTES && owner_check()",
+        )
+        .replace(
+            "metadata.len() >= LIMIT",
+            "metadata.len() >= LIMIT && owner_check()",
+        );
+    assert!(scan(&opaque_condition).is_empty());
+}
+
+#[test]
 fn detects_queries_after_an_inner_loop() {
     let source = "async fn load() {\n for first in items {\n  for second in first.children {\n   inspect(second);\n  }\n  Entity::find().all(db).await;\n }\n}\n";
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
