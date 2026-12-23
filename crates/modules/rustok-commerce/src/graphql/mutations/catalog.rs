@@ -7,7 +7,7 @@ use rustok_api::{
 use std::time::Duration;
 use uuid::Uuid;
 
-use rustok_product_bundles::scoped_caller_idempotency_key as scoped_bundle_caller_key;
+use rustok_product_bundles_ports::scoped_caller_idempotency_key as scoped_bundle_caller_key;
 use rustok_product_ports::{ProductCatalogSchemaWritePort, scoped_caller_idempotency_key};
 use rustok_product_relations_ports::scoped_caller_idempotency_key as scoped_relation_caller_key;
 
@@ -440,19 +440,41 @@ fn relation_write_context(
 
 fn bundle_command_graphql_error(
     operation: &'static str,
-    error: rustok_product_bundles::BundleCommandError,
+    error: PortError,
 ) -> async_graphql::Error {
-    use rustok_product_bundles::BundleCommandError;
-    match error {
-        BundleCommandError::Domain(error) => catalog_write_command_error(
-            CatalogWriteDomain::Bundle,
-            operation,
-            rustok_product_bundles::bundle_command_error(&error),
-        ),
-        BundleCommandError::Receipt(error) => {
-            catalog_write_command_error(CatalogWriteDomain::Bundle, operation, error)
-        }
-    }
+    catalog_write_command_error(CatalogWriteDomain::Bundle, operation, error)
+}
+
+fn bundle_write_port(ctx: &Context<'_>, operation: &'static str) -> Result<std::sync::Arc<dyn rustok_product_bundles_ports::ProductBundlesWritePort>> {
+    crate::graphql_runtime::selected_bundles_write_port(ctx).ok_or_else(|| bundle_command_graphql_error(
+        operation,
+        PortError::unavailable("product_bundle.write_provider_missing", "Product Bundles write provider is unavailable"),
+    ))
+}
+
+fn bundle_write_context(ctx: &Context<'_>, tenant_id: Uuid, user_id: Uuid, key: String, permission: Permission) -> PortContext {
+    let mut context = relation_write_context(ctx, tenant_id, user_id, key);
+    context.claims = vec![permission.to_string()];
+    context
+}
+
+async fn selected_bundle_write<T>(
+    operation: &'static str,
+    future: impl std::future::Future<Output = std::result::Result<T, PortError>>,
+) -> Result<T> {
+    tokio::time::timeout(Duration::from_secs(5), future)
+        .await
+        .map_err(|_| bundle_command_graphql_error(operation, PortError::timeout(
+            "product_bundle.command_timeout",
+            "Product bundle command outcome is unknown; retry with the same identity",
+        )))?
+        .map_err(|error| bundle_command_graphql_error(operation, error))
+}
+
+fn bundle_write_mismatch(operation: &'static str) -> async_graphql::Error {
+    bundle_command_graphql_error(operation, PortError::invariant_violation(
+        "product_bundle.response_mismatch", "Product bundle write result is inconsistent",
+    ))
 }
 
 fn brand_logo_write_service(
@@ -1249,19 +1271,12 @@ impl CommerceCatalogMutation {
         let caller_key = validate_scoped_idempotency_key(&idempotency_key, "Product bundle")?;
         let operation = "create_bundle";
         let scoped_key = scoped_bundle_caller_key(tenant_id, user_id, operation, None, caller_key);
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone())
-            .with_product_reference_port(
-                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
-            );
-        let bundle = service
-            .create_bundle_idempotent(
-                rustok_product_bundles::BundleCommandContext::new(
-                    tenant_id,
-                    Some(user_id),
-                    &scoped_key,
-                ),
-                rustok_product_bundles::dto::CreateBundleInput {
+        let service = bundle_write_port(ctx, operation)?;
+        let expected_slug = input.slug.trim().to_lowercase();
+        let expected_product = input.bundle_product_id;
+        let bundle = selected_bundle_write(operation, service.create_bundle(
+                bundle_write_context(ctx, tenant_id, user_id, scoped_key, Permission::PRODUCTS_MANAGE),
+                rustok_product_bundles_ports::dto::CreateBundleInput {
                     bundle_product_id: input.bundle_product_id,
                     slug: input.slug,
                     bundle_type: input.bundle_type,
@@ -1269,16 +1284,17 @@ impl CommerceCatalogMutation {
                     discount_type: input.discount_type,
                     discount_value: input.discount_value,
                     metadata: input.metadata.map(|j| j.0),
-                    translations: vec![rustok_product_bundles::dto::BundleTranslationInput {
+                    translations: vec![rustok_product_bundles_ports::dto::BundleTranslationInput {
                         locale: locale.unwrap_or_else(|| "en".to_string()),
                         name: input.name,
                         description: input.description,
                     }],
                     items: vec![],
                 },
-            )
-            .await
-            .map_err(|error| bundle_command_graphql_error(operation, error))?;
+            )).await?;
+        if !super::super::product_catalog::valid_bundle_scope(&bundle, tenant_id) || bundle.slug != expected_slug || bundle.bundle_product_id != expected_product {
+            return Err(bundle_write_mismatch(operation));
+        }
         Ok(bundle.into())
     }
 
@@ -1301,25 +1317,18 @@ impl CommerceCatalogMutation {
         let operation = "update_bundle";
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(id), caller_key);
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone())
-            .with_product_reference_port(
-                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
-            );
+        let service = bundle_write_port(ctx, operation)?;
         let translations = bundle_translation_updates(
             input.name,
             input.description,
             locale.unwrap_or_else(|| "en".to_string()),
         )?;
-        let bundle = service
-            .update_bundle_idempotent(
-                rustok_product_bundles::BundleCommandContext::new(
-                    tenant_id,
-                    Some(user_id),
-                    &scoped_key,
-                ),
+        let expected_slug = input.slug.as_ref().map(|slug| slug.trim().to_lowercase());
+        let expected_owner = bundle_product_id_update(input.bundle_product_id.clone());
+        let bundle = selected_bundle_write(operation, service.update_bundle(
+                bundle_write_context(ctx, tenant_id, user_id, scoped_key, Permission::PRODUCTS_UPDATE),
                 id,
-                rustok_product_bundles::dto::UpdateBundleInput {
+                rustok_product_bundles_ports::dto::UpdateBundleInput {
                     bundle_product_id: bundle_product_id_update(input.bundle_product_id),
                     slug: input.slug,
                     bundle_type: input.bundle_type,
@@ -1329,9 +1338,10 @@ impl CommerceCatalogMutation {
                     metadata: bundle_metadata_update(input.metadata),
                     translations,
                 },
-            )
-            .await
-            .map_err(|error| bundle_command_graphql_error(operation, error))?;
+            )).await?;
+        if !super::super::product_catalog::valid_bundle_scope(&bundle, tenant_id) || bundle.id != id || expected_slug.is_some_and(|slug| bundle.slug != slug) || expected_owner.is_some_and(|owner| bundle.bundle_product_id != owner) {
+            return Err(bundle_write_mismatch(operation));
+        }
         Ok(bundle.into())
     }
 
@@ -1352,22 +1362,11 @@ impl CommerceCatalogMutation {
         let operation = "delete_bundle";
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(id), caller_key);
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone())
-            .with_product_reference_port(
-                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
-            );
-        service
-            .delete_bundle_idempotent(
-                rustok_product_bundles::BundleCommandContext::new(
-                    tenant_id,
-                    Some(user_id),
-                    &scoped_key,
-                ),
+        let service = bundle_write_port(ctx, operation)?;
+        selected_bundle_write(operation, service.delete_bundle(
+                bundle_write_context(ctx, tenant_id, user_id, scoped_key, Permission::PRODUCTS_MANAGE),
                 id,
-            )
-            .await
-            .map_err(|error| bundle_command_graphql_error(operation, error))?;
+            )).await?;
         Ok(true)
     }
 
@@ -1389,20 +1388,14 @@ impl CommerceCatalogMutation {
         let operation = "add_bundle_item";
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(bundle_id), caller_key);
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone())
-            .with_product_reference_port(
-                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
-            );
-        let created_item = service
-            .add_bundle_item_idempotent(
-                rustok_product_bundles::BundleCommandContext::new(
-                    tenant_id,
-                    Some(user_id),
-                    &scoped_key,
-                ),
+        let service = bundle_write_port(ctx, operation)?;
+        let expected_product = item.product_id;
+        let expected_variant = item.variant_id;
+        let expected_quantity = item.quantity.unwrap_or(1);
+        let created_item = selected_bundle_write(operation, service.add_bundle_item(
+                bundle_write_context(ctx, tenant_id, user_id, scoped_key, Permission::PRODUCTS_UPDATE),
                 bundle_id,
-                rustok_product_bundles::dto::BundleItemInput {
+                rustok_product_bundles_ports::dto::BundleItemInput {
                     product_id: item.product_id,
                     variant_id: item.variant_id,
                     quantity: item.quantity.unwrap_or(1),
@@ -1410,9 +1403,10 @@ impl CommerceCatalogMutation {
                     discount_rate: item.discount_rate,
                     position: item.position,
                 },
-            )
-            .await
-            .map_err(|error| bundle_command_graphql_error(operation, error))?;
+            )).await?;
+        if created_item.id.is_nil() || created_item.bundle_id != bundle_id || created_item.product_id != expected_product || created_item.variant_id != expected_variant || created_item.quantity != expected_quantity || created_item.position < 0 {
+            return Err(bundle_write_mismatch(operation));
+        }
         Ok(created_item.into())
     }
 
@@ -1434,23 +1428,12 @@ impl CommerceCatalogMutation {
         let operation = "remove_bundle_item";
         let scoped_key =
             scoped_bundle_caller_key(tenant_id, user_id, operation, Some(bundle_id), caller_key);
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone())
-            .with_product_reference_port(
-                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
-            );
-        service
-            .remove_bundle_item_idempotent(
-                rustok_product_bundles::BundleCommandContext::new(
-                    tenant_id,
-                    Some(user_id),
-                    &scoped_key,
-                ),
+        let service = bundle_write_port(ctx, operation)?;
+        selected_bundle_write(operation, service.remove_bundle_item(
+                bundle_write_context(ctx, tenant_id, user_id, scoped_key, Permission::PRODUCTS_UPDATE),
                 bundle_id,
                 item_id,
-            )
-            .await
-            .map_err(|error| bundle_command_graphql_error(operation, error))?;
+            )).await?;
         Ok(true)
     }
 
@@ -2157,7 +2140,7 @@ fn bundle_translation_updates(
     name: MaybeUndefined<String>,
     description: MaybeUndefined<String>,
     locale: String,
-) -> Result<Option<Vec<rustok_product_bundles::dto::BundleTranslationUpdateInput>>> {
+) -> Result<Option<Vec<rustok_product_bundles_ports::dto::BundleTranslationUpdateInput>>> {
     let name = match graphql_patch(name) {
         Patch::Keep => None,
         Patch::Clear => {
@@ -2176,7 +2159,7 @@ fn bundle_translation_updates(
         return Ok(None);
     }
     Ok(Some(vec![
-        rustok_product_bundles::dto::BundleTranslationUpdateInput {
+        rustok_product_bundles_ports::dto::BundleTranslationUpdateInput {
             locale,
             name,
             description,

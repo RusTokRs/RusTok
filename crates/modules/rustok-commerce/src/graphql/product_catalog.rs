@@ -344,11 +344,11 @@ fn require_product_bundle_read(ctx: &Context<'_>) -> Result<()> {
 
 fn bundle_query_error(
     operation: &'static str,
-    error: rustok_product_bundles::BundleError,
+    error: PortError,
 ) -> async_graphql::Error {
-    tracing::error!(%error, operation, "Product Bundle GraphQL query failed");
-    let (message, code, retryable) = match error {
-        rustok_product_bundles::BundleError::InvalidInput(_) => {
+    tracing::error!(kind=?error.kind, operation, "Product Bundle GraphQL query failed");
+    let (message, code, retryable) = match error.kind {
+        PortErrorKind::Validation => {
             ("Invalid bundle query", "BUNDLE_INVALID_QUERY", false)
         }
         _ => (
@@ -361,6 +361,44 @@ fn bundle_query_error(
         extensions.set("code", code);
         extensions.set("retryable", retryable);
     })
+}
+
+fn bundle_read_port(ctx: &Context<'_>, operation: &'static str) -> Result<std::sync::Arc<dyn rustok_product_bundles_ports::ProductBundlesReadPort>> {
+    crate::graphql_runtime::selected_bundles_read_port(ctx).ok_or_else(|| bundle_query_error(operation,
+        PortError::unavailable("product_bundle.read_provider_missing", "Product Bundles read provider is unavailable")))
+}
+
+fn bundle_read_context(ctx: &Context<'_>, tenant: &TenantContext) -> Result<PortContext> {
+    let auth = ctx.data::<rustok_api::AuthContext>()?;
+    let request = ctx.data_opt::<RequestContext>();
+    let mut context = PortContext::new(
+        tenant.id.to_string(), PortActor::user(auth.user_id.to_string()),
+        request.map(|r| r.locale.as_str()).unwrap_or(tenant.default_locale.as_str()),
+        product_catalog_correlation_id(request),
+    ).with_deadline(std::time::Duration::from_secs(2));
+    context.channel = request.and_then(|r| r.channel_slug.clone());
+    context.claims.push(Permission::PRODUCTS_READ.to_string());
+    Ok(context)
+}
+
+async fn selected_bundle_read<T>(
+    future: impl std::future::Future<Output = std::result::Result<T, PortError>>,
+) -> std::result::Result<T, PortError> {
+    tokio::time::timeout(std::time::Duration::from_secs(2), future)
+        .await.map_err(|_| PortError::timeout("product_bundle.read_timeout", "Product bundle data is temporarily unavailable"))?
+}
+
+pub(crate) fn valid_bundle_scope(bundle: &rustok_product_bundles_ports::BundleDto, tenant_id: Uuid) -> bool {
+    let mut positions = std::collections::HashSet::new();
+    let mut items = std::collections::HashSet::new();
+    bundle.tenant_id == tenant_id && !bundle.id.is_nil() &&
+        bundle.items.iter().all(|item| item.bundle_id == bundle.id && !item.id.is_nil() &&
+            !item.product_id.is_nil() && item.quantity > 0 && item.position >= 0 &&
+            items.insert(item.id) && positions.insert(item.position))
+}
+
+fn bundle_read_mismatch(operation: &'static str) -> async_graphql::Error {
+    bundle_query_error(operation, PortError::invariant_violation("product_bundle.response_mismatch", "Product bundle read result is inconsistent"))
 }
 
 #[derive(InputObject, Default)]
@@ -1643,12 +1681,13 @@ impl ProductCatalogQuery {
         require_module_enabled(ctx, "product_bundles").await?;
         require_product_bundle_read(ctx)?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
-        use rustok_product_bundles::{BundleError, ports::BundlePort};
-        match service.get_bundle(tenant.id, id, locale.as_deref()).await {
-            Ok(bundle) => Ok(Some(bundle.into())),
-            Err(BundleError::NotFound(_)) => Ok(None),
+        let operation = "bundle";
+        let service = bundle_read_port(ctx, operation)?;
+        let context = bundle_read_context(ctx, tenant)?;
+        match selected_bundle_read(service.get_bundle(context, id, locale)).await {
+            Ok(bundle) if valid_bundle_scope(&bundle, tenant.id) && bundle.id == id => Ok(Some(bundle.into())),
+            Ok(_) => Err(bundle_read_mismatch(operation)),
+            Err(error) if error.kind == PortErrorKind::NotFound => Ok(None),
             Err(error) => Err(bundle_query_error("bundle", error)),
         }
     }
@@ -1662,15 +1701,15 @@ impl ProductCatalogQuery {
         require_module_enabled(ctx, "product_bundles").await?;
         require_product_bundle_read(ctx)?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
-        use rustok_product_bundles::{BundleError, ports::BundlePort};
-        match service
-            .get_bundle_by_slug(tenant.id, &slug, locale.as_deref())
-            .await
+        let operation = "bundle_by_slug";
+        let service = bundle_read_port(ctx, operation)?;
+        let context = bundle_read_context(ctx, tenant)?;
+        let expected_slug = slug.trim().to_lowercase();
+        match selected_bundle_read(service.get_bundle_by_slug(context, slug, locale)).await
         {
-            Ok(bundle) => Ok(Some(bundle.into())),
-            Err(BundleError::SlugNotFound(_) | BundleError::NotFound(_)) => Ok(None),
+            Ok(bundle) if valid_bundle_scope(&bundle, tenant.id) && bundle.slug == expected_slug => Ok(Some(bundle.into())),
+            Ok(_) => Err(bundle_read_mismatch(operation)),
+            Err(error) if error.kind == PortErrorKind::NotFound => Ok(None),
             Err(error) => Err(bundle_query_error("bundle_by_slug", error)),
         }
     }
@@ -1686,25 +1725,36 @@ impl ProductCatalogQuery {
         require_module_enabled(ctx, "product_bundles").await?;
         require_product_bundle_read(ctx)?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
-        use rustok_product_bundles::ports::BundlePort;
-        let res = service
-            .list_bundles(
-                tenant.id,
-                rustok_product_bundles::dto::BundleFilter {
+        let operation = "bundles";
+        let service = bundle_read_port(ctx, operation)?;
+        let context = bundle_read_context(ctx, tenant)?;
+        let requested_page = page.unwrap_or(1);
+        let requested_size = per_page.unwrap_or(20);
+        let res = selected_bundle_read(service.list_bundles(
+                context,
+                rustok_product_bundles_ports::dto::BundleFilter {
                     search: filter.as_ref().and_then(|f| f.search.clone()),
                     status: filter.as_ref().and_then(|f| f.status.clone()),
                     bundle_type: filter.as_ref().and_then(|f| f.bundle_type.clone()),
                     owner_product_id: filter.as_ref().and_then(|f| f.product_id),
                 },
-                page.unwrap_or(1),
-                per_page.unwrap_or(20),
-                locale.as_deref(),
-            )
+                requested_page,
+                requested_size,
+                locale,
+            ))
             .await
             .map_err(|error| bundle_query_error("bundles", error))?;
 
+        let mut ids = std::collections::HashSet::new();
+        if res.page != requested_page.max(1) || res.per_page != requested_size.clamp(1,100) ||
+            res.items.len() as u64 > res.per_page || res.items.len() as u64 > res.total ||
+            (res.page > res.total.div_ceil(res.per_page) && !res.items.is_empty()) ||
+            res.items.iter().any(|bundle| !valid_bundle_scope(bundle, tenant.id) || !ids.insert(bundle.id) ||
+                filter.as_ref().is_some_and(|f| f.product_id.is_some_and(|product| bundle.bundle_product_id != Some(product)) ||
+                    f.status.as_ref().is_some_and(|status| bundle.status != status.trim().to_ascii_lowercase()) ||
+                    f.bundle_type.as_ref().is_some_and(|kind| bundle.bundle_type != kind.trim().to_ascii_lowercase()))) {
+            return Err(bundle_read_mismatch(operation));
+        }
         Ok(super::GqlBundleListResponse {
             items: res.items.into_iter().map(Into::into).collect(),
             total: res.total,
@@ -1724,13 +1774,15 @@ impl ProductCatalogQuery {
         require_module_enabled(ctx, "product_bundles").await?;
         require_product_bundle_read(ctx)?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let service = rustok_product_bundles::BundleService::new(db.clone());
-        use rustok_product_bundles::ports::BundlePort;
-        let owned_bundle = service
-            .get_owned_bundle_for_product(tenant.id, product_id, locale.as_deref())
+        let operation = "product_bundles";
+        let service = bundle_read_port(ctx, operation)?;
+        let context = bundle_read_context(ctx, tenant)?;
+        let owned_bundle = selected_bundle_read(service.get_owned_bundle_for_product(context, product_id, locale))
             .await
             .map_err(|error| bundle_query_error("product_bundles", error))?;
+        if owned_bundle.as_ref().is_some_and(|bundle| !valid_bundle_scope(bundle, tenant.id) || bundle.bundle_product_id != Some(product_id)) {
+            return Err(bundle_read_mismatch(operation));
+        }
         // This GraphQL field is list-shaped, but its canonical value is the Product-owned bundle
         // (zero or one), never reverse component usage.
         Ok(owned_bundle.into_iter().map(Into::into).collect())
