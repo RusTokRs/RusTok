@@ -936,16 +936,16 @@ fn product_write_context(
             .into());
         }
     };
-    Ok(
-        context.with_idempotency_key(rustok_outbox::idempotency::scoped_caller_idempotency_key(
+    Ok(context.with_idempotency_key(
+        rustok_events_module::owner_operation_receipts::scoped_caller_idempotency_key(
             namespace,
             tenant_id,
             actor_id,
             operation,
             Some(product_id),
             &key,
-        )),
-    )
+        ),
+    ))
 }
 
 #[cfg(feature = "mod-product")]

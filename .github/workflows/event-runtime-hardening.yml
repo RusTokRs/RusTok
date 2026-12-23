@@ -10,6 +10,12 @@ on:
       - "apps/server/src/services/event_transport_factory/**"
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
       - "crates/modules/rustok-events-module/src/lib.rs"
+      - "crates/modules/rustok-events-module/src/connector_settings.rs"
+      - "crates/modules/rustok-events-module/Cargo.toml"
+      - "crates/modules/rustok-iggy-connector/src/settings_store.rs"
+      - "crates/modules/rustok-iggy-connector/Cargo.toml"
+      - "apps/server/src/services/iggy_connector_settings_service.rs"
+      - "scripts/verify/verify-events-host-storage-boundary.mjs"
       - "apps/server/src/services/module_event_dispatcher.rs"
       - "apps/server/src/services/runtime_guardrails.rs"
       - "apps/server/src/services/runtime_guardrails_base.rs"
@@ -24,6 +30,12 @@ on:
       - "apps/server/src/services/event_transport_factory/**"
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
       - "crates/modules/rustok-events-module/src/lib.rs"
+      - "crates/modules/rustok-events-module/src/connector_settings.rs"
+      - "crates/modules/rustok-events-module/Cargo.toml"
+      - "crates/modules/rustok-iggy-connector/src/settings_store.rs"
+      - "crates/modules/rustok-iggy-connector/Cargo.toml"
+      - "apps/server/src/services/iggy_connector_settings_service.rs"
+      - "scripts/verify/verify-events-host-storage-boundary.mjs"
       - "apps/server/src/services/module_event_dispatcher.rs"
       - "apps/server/src/services/runtime_guardrails.rs"
       - "apps/server/src/services/runtime_guardrails_base.rs"
@@ -79,6 +91,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           cache-on-failure: true
+      - name: Verify connector configuration is owned by Events
+        run: node scripts/verify/verify-events-host-storage-boundary.mjs
+      - name: Verify owner connector settings and credential preservation
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib connector_settings::tests | tee "$RUNNER_TEMP/events-config.log"
+          grep -F 'test connector_settings::tests::enabling_local_broker_preserves_external_secret_owner_and_settings ... ok' "$RUNNER_TEMP/events-config.log"
+          grep -F 'test connector_settings::tests::deployment_validation_rejects_connector_incompatible_settings ... ok' "$RUNNER_TEMP/events-config.log"
+          grep -F 'test connector_settings::tests::invalid_address_diagnostics_do_not_echo_credentials ... ok' "$RUNNER_TEMP/events-config.log"
       - name: Verify Events connector admission under concurrent stop
         shell: bash
         run: |

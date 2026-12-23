@@ -18,7 +18,7 @@ use rustok_api::PortError;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition, FlexError};
 use rustok_events::DomainEvent;
-use rustok_outbox::idempotency;
+use rustok_events_module::owner_operation_receipts as idempotency;
 use sea_orm::{AccessMode, DatabaseConnection, IsolationLevel, TransactionTrait};
 use serde::Serialize;
 use serde_json::{Map, Value as JsonValue};

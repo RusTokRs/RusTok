@@ -1,6 +1,6 @@
 use rustok_api::PortError;
 use rustok_auth::{OAuthAppTranslationLifecycle, oauth_app_translation_locale_revision};
-use rustok_outbox::idempotency;
+use rustok_events_module::owner_operation_receipts as idempotency;
 use sea_orm::{
     AccessMode, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
     EntityTrait, FromQueryResult, IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Statement,

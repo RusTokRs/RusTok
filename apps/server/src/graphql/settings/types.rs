@@ -1,5 +1,5 @@
 use async_graphql::{InputObject, SimpleObject};
-use rustok_iggy_connector::{IggyConnectorConfigurationSnapshot, IggyConnectorSettingsInput};
+use rustok_events_module::{IggyConnectorConfigurationSnapshot, IggyConnectorSettingsInput};
 
 /// A single platform settings category and its JSON payload.
 #[derive(Debug, Clone, SimpleObject)]

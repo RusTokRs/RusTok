@@ -1,6 +1,6 @@
 use ipnet::IpNet;
 use rustok_core::tenant_validation::TenantIdentifierValidator;
-use rustok_iggy::IggyConfig;
+use rustok_events_module::IggyConfig;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use uuid::Uuid;

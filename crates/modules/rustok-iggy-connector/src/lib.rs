@@ -52,6 +52,8 @@ pub mod module;
 pub use module::IggyConnectorModule;
 #[cfg(feature = "migrations")]
 pub mod migrations;
+#[cfg(feature = "migrations")]
+pub mod settings_store;
 
 pub use control::{
     IggyConnectorConfigurationSnapshot, IggyConnectorControl, IggyConnectorControlError,

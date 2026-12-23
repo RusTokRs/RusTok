@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use rustok_events_module::IggyRetirementPlan;
 use rustok_events_module::{ProfileChange, desired_profile};
-use rustok_iggy::postgres_journal::{JournalRetirement, PostgresJournalTransport};
 use uuid::Uuid;
 
 use crate::common::settings::EventDeliveryProfile;
@@ -97,7 +97,7 @@ fn reverse_error(error: impl std::fmt::Display) -> EventDeliverySettingsError {
 
 async fn prepare_outbox_return(
     ctx: &ServerRuntimeContext,
-) -> crate::error::Result<(PostgresJournalTransport, JournalRetirement)> {
+) -> crate::error::Result<IggyRetirementPlan> {
     let settings = ctx.settings().events.iggy_journal.as_ref().ok_or_else(|| {
         crate::error::Error::BadRequest("Iggy journal settings are missing".into())
     })?;

@@ -24,8 +24,11 @@ the next controlled server restart. This deliberately prevents a live swap of
 the event transport while an outbox relay is processing records. Repeated
 or concurrent initialization reuses the already published delivery graph,
 including its listener bus and selected transactional transport. Events owns
-connector setup and unpublished cleanup; the host resolves settings and retains
-the registration fence and ordered shutdown of the active connector. A stop
+connector setup, configuration resolution, connection probes and unpublished
+cleanup. The connector module owns persistence of its private settings table.
+The host supplies database/deployment context, registered secret authority,
+and the active runtime; it retains the registration fence and ordered shutdown
+of the active connector. A stop
 before connection prevents setup, and a stop during setup or journal admission
 prevents the host from starting delivery listeners on that unpublished graph.
 The active profile is read from that graph; persisted desired state does
@@ -35,6 +38,24 @@ for an admitted or incomplete Iggy journal before admitting Outbox. Transactiona
 registered transport and reject writes before it is available. A registry-only
 host registers the Events database writer without starting a relay or broker
 consumer.
+
+## Host boundary audit
+
+Names of delivery profiles are part of the existing operator-facing
+configuration contract; removing their names does not remove dependencies.
+The host must not construct a connector or access backend-owned tables
+directly. Connector configuration validation and upsert now live behind
+Events, and the host's Flex, OAuth and settings operation receipts use Events'
+shared receipt contract. Forum and Social Graph consume poison receipt
+contracts through Events rather than connector-storage imports.
+
+Remaining native composition work includes profile-specific graph preparation
+and host delivery-effect wrappers, worker startup and readiness/metrics
+orchestration, and offline historical cutover/group inventories. These are not
+yet generic backend extensions. The host still links the two implementations;
+test fixtures intentionally exercise backend-specific migrations, replay and
+failure cases. A new backend should require changes to Events and its
+implementation, not to each host worker or domain service.
 
 ## Profiles
 

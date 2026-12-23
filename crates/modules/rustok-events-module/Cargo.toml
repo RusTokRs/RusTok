@@ -23,8 +23,9 @@ receipt-retention = ["dep:rustok-outbox-storage", "dep:rustok-runtime", "dep:sea
 # Independent worker implementations; publisher-only clients need neither.
 outbox-worker = ["outbox-publisher", "receipt-retention", "dep:rustok-outbox", "dep:rustok-api", "dep:futures-util", "dep:uuid", "dep:rustok-telemetry"]
 iggy-worker = ["iggy-publisher", "receipt-retention", "dep:uuid", "dep:sha2", "dep:serde_json", "dep:rustok-iggy-connector", "dep:rustok-telemetry"]
+connector-settings = ["iggy-worker", "dep:rustok-secrets", "dep:url", "dep:thiserror"]
 # Full host switching and historical cross-backend cutover.
-profile-control = ["profile-read", "outbox-worker", "iggy-worker", "rustok-outbox/iggy"]
+profile-control = ["connector-settings", "profile-read", "outbox-worker", "iggy-worker", "rustok-outbox/iggy"]
 
 [dependencies]
 async-trait.workspace = true
@@ -38,13 +39,16 @@ rustok-iggy-connector = { workspace = true, optional = true, features = ["migrat
 rustok-outbox = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-runtime = { workspace = true, optional = true }
+rustok-secrets = { workspace = true, optional = true }
 rustok-telemetry = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
