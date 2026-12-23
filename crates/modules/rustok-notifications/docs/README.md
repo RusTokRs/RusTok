@@ -41,8 +41,14 @@ recipient privacy. Delivery modules own channel transports.
 
 `rustok-notifications-api` is the neutral source contract. Producers register
 `NotificationSourceProviderFactory` values through `ModuleRuntimeExtensions`; the
-server materializes them with `HostRuntimeContext`. Duplicate slugs, source identity
-mismatches, and build failures are startup errors.
+server materializes them with `HostRuntimeContext` only when Notifications is selected.
+The native registration helpers bind the source slug to
+`ModuleRuntimeExtensions::registering_module_slug()`; registration outside a module
+hook or a slug claimed on behalf of another module is rejected. Duplicate slugs,
+direct/deferred provider collisions, source identity mismatches, and build failures
+are startup errors. Explicit standalone hosts and detached tests can populate
+`NotificationSourceRegistry` or `NotificationSourceFactoryRegistry` directly;
+that is trusted composition, not a portable module authorization mechanism.
 
 The owner does not decode platform envelopes and does not read producer-private or
 Modules-private tables. The executable server injects envelope decoding and

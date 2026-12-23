@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "crates/modules/rustok-notifications/src/provider.rs"
       - "apps/server/src/services/notification_candidate_worker.rs"
       - "apps/server/src/services/notification_recipient_policy.rs"
       - "apps/server/src/services/module_event_dispatcher.rs"
@@ -11,6 +12,7 @@ on:
       - ".github/workflows/notifications-selected-owner.yml"
   pull_request:
     paths:
+      - "crates/modules/rustok-notifications/src/provider.rs"
       - "apps/server/src/services/notification_candidate_worker.rs"
       - "apps/server/src/services/notification_recipient_policy.rs"
       - "apps/server/src/services/module_event_dispatcher.rs"
@@ -42,6 +44,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           cache-on-failure: true
+      - name: Verify module-bound source registration
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-notifications --lib provider::registration_tests | tee "$RUNNER_TEMP/notification-registration.log"
+          grep -F 'test provider::registration_tests::source_registration_is_bound_to_the_selected_module_identity ... ok' "$RUNNER_TEMP/notification-registration.log"
+          grep -F 'test provider::registration_tests::materialization_rejects_cross_kind_collisions_before_build_and_foreign_result_identity ... ok' "$RUNNER_TEMP/notification-registration.log"
       - name: Verify optional source factories and explicit delivery admission
         shell: bash
         run: |

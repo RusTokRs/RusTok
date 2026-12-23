@@ -2247,13 +2247,14 @@ mod tests {
     #[test]
     fn unselected_notifications_does_not_materialize_source_factories() {
         use super::install_selected_notification_sources;
-        use rustok_core::ModuleRuntimeExtensions;
+        use rustok_core::{MigrationSource, ModuleRuntimeExtensions, RusToKModule};
         use rustok_notifications::api::{
             NotificationProviderError, NotificationProviderResult, NotificationSourceProvider,
             NotificationSourceProviderFactory, NotificationSourceSlug,
             notification_source_registry_from_extensions,
             register_notification_source_provider_factory,
         };
+        use sea_orm_migration::MigrationTrait;
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -2273,18 +2274,44 @@ mod tests {
             }
         }
 
+        struct ExternalSource(Arc<AtomicUsize>);
+        impl MigrationSource for ExternalSource {
+            fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+                Vec::new()
+            }
+        }
+        impl RusToKModule for ExternalSource {
+            fn slug(&self) -> &'static str {
+                "external-source"
+            }
+            fn name(&self) -> &'static str {
+                "External source"
+            }
+            fn description(&self) -> &'static str {
+                "Source registration fixture"
+            }
+            fn version(&self) -> &'static str {
+                "0.1.0"
+            }
+            fn register_runtime_extensions(
+                &self,
+                extensions: &mut ModuleRuntimeExtensions,
+            ) -> rustok_core::Result<()> {
+                register_notification_source_provider_factory(
+                    extensions,
+                    UnavailableFactory(self.0.clone()),
+                )
+                .map_err(|error| rustok_core::Error::Validation(error.to_string()))
+            }
+        }
+
         let db = sea_orm::DatabaseConnection::default();
-        let bare = ModuleRegistry::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let bare = ModuleRegistry::new().register(ExternalSource(calls.clone()));
         let selected = bare
             .clone()
             .register(rustok_notifications::NotificationsModule);
-        let calls = Arc::new(AtomicUsize::new(0));
-        let mut extensions = ModuleRuntimeExtensions::default();
-        register_notification_source_provider_factory(
-            &mut extensions,
-            UnavailableFactory(calls.clone()),
-        )
-        .unwrap();
+        let mut extensions = bare.build_runtime_extensions().unwrap();
         install_selected_notification_sources(&db, &bare, &mut extensions).unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert!(notification_source_registry_from_extensions(&extensions).is_none());
