@@ -124,8 +124,13 @@ below wherever they differ.
   chronological repeated-hour slots and advance even when a cron is sparse. Migration 000341 records retry authority in each
   event/schedule claim; unknown or non-idempotent expired executions are
   dead-lettered instead of replayed, and adapters check claim liveness before
-  dispatch. This is not a physical quiescence or fleet-wide Queue/Allow
-  serialization guarantee. R3-23 closed: UI collision checks read the admission-time
+  dispatch. Migration 000342 indexes an exact running-binding probe; Queue and
+  Forbid serialize claims under a non-waiting PostgreSQL binding gate (SQLite
+  writer reservation), while Allow can overlap. Independent bindings receive
+  priority; busy groups are skipped without attempt charge. This is not
+  physical quiescence. Verification transport now bounds connect/readiness/
+  verify calls without a shared RPC mutex; static distribution build lease
+  decisions use the database wall clock after build and attempt locks. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in

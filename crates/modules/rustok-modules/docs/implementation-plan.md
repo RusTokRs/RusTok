@@ -658,15 +658,20 @@ On 2026-09-03, Bounded Item-Specific Queue Drain and Claim Security Revalidation
   materializer error. Migration 000341 stores the exact claim's retry authority;
   None/unknown expired claims become uncertain dead letters, not automatic
   retries. Dispatch checks the live claim. Lifecycle heartbeat loss preserves
-  the pending post-hook outcome. Remaining work: distinguish Queue/Allow across
-  replicas, establish physical quiescence/effect fences, and integrate the
-  artifact-aware host policy. The migration registration guard preserves the
+  the pending post-hook outcome. Queue/Forbid now share an exact durable
+  binding claim fence across replicas, while Allow permits simultaneous slots.
+  Busy groups are skipped without changing attempts; migration 000342 indexes
+  the running sibling probe. Remaining work: establish physical
+  quiescence/effect fences and integrate the artifact-aware host policy. The migration registration guard preserves the
   three existing full dated identities with ordinal 000001 while rejecting
   any new ordinal collision. UTC-ordered 10,000-minute pages replace the
   ambiguous local-time iterator; repeated-hour and nonexistent-hour cases
   are covered by focused fixtures. The server maintenance loop already isolates
-  its three owner legs; deployment-scale scheduling and shutdown evidence remain
-  separate from these owner tests.
+  its three owner legs; the verifier client now uses bounded independent RPCs
+  rather than a mutex held across verification. Distribution build renew/reclaim
+  and completion use exact build-then-attempt locks and the database wall clock.
+  Deployment-scale scheduling and shutdown evidence, durable newest-policy
+  authority, and physical recovery fencing remain separate from these owner tests.
 - `ModuleControlPlane::queue_drain(authorizer)` requires a transaction-bound host authorization port. Migration 000340 persists the exact bounded result and actor-bound replay identity atomically with the event/schedule cancellation. An unmounted service does not establish production authorization or worker quiescence.
 - Verified by:
   - `cargo test --locked -p rustok-modules --test queue_drain_and_security_revalidation_tests` (2 passed, 0 warnings).

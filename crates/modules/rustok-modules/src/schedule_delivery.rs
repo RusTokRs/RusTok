@@ -25,7 +25,8 @@ use crate::{
     ArtifactBindingDispatch, ArtifactInstallationTarget, ArtifactReleaseRef,
     ArtifactScheduleMaterializationConfig, ArtifactScheduleMaterializer,
     ControlPlaneInfrastructure, ModuleArtifactDescriptor, ModuleRuntimeBinding,
-    ModuleRuntimeBindingKind, SharedArtifactBindingExecutor, SharedArtifactDeliveryTenantSource,
+    ModuleRuntimeBindingKind, ModuleScheduleOverlapPolicy, SharedArtifactBindingExecutor,
+    SharedArtifactDeliveryTenantSource,
     data::{configure_tenant_scope, uuid_from_row},
     schedule_binding_digest,
 };
@@ -33,8 +34,8 @@ use crate::{
 const MAX_BINDING_ID_BYTES: usize = 128;
 const MAX_WORKER_ID_BYTES: usize = 128;
 const MAX_ERROR_CODE_BYTES: usize = 96;
-/// Upper bound on poison/lost-race candidates one `claim_next` call will
-/// skip before reporting no work, so a single poll stays time-bounded.
+/// Upper bound on poison/lost-race candidates or busy binding groups one
+/// claim call will examine before reporting no work.
 const MAX_CANDIDATE_SKIPS_PER_CLAIM: usize = 16;
 
 /// Stable generic-scheduler identity for all artifact Schedule slot work.
@@ -316,33 +317,13 @@ impl SeaOrmArtifactScheduleDeliveryQueue {
         )
         .await
         .map_err(storage_error)?;
-        let lock = if backend == SupportedBackend::Postgres {
-            " FOR UPDATE SKIP LOCKED"
-        } else {
-            ""
-        };
-        // A poison candidate (uninstalled, quarantined, binding or
-        // digest gone) is cancelled and the scan moves on within the
-        // same claim call, bounded so one poll cannot spin forever on a
-        // poisoned backlog. (Previously each poison item ended the
-        // claim with `Ok(None)`, draining one item per poll and
-        // starving the valid work queued behind it.)
+        let mut blocked_bindings = Vec::new();
+        // Select and lock one candidate at a time. Busy groups are excluded
+        // from the rest of this bounded poll, not cancelled or attempt-charged.
         for _skip in 0..MAX_CANDIDATE_SKIPS_PER_CLAIM {
-            let candidate = transaction
-                .query_one_raw(Statement::from_sql_and_values(
-                    backend.db_backend(),
-                    format!(
-                        "SELECT delivery_id, installation_id, binding_id, schedule_digest, scheduled_for \
-                         FROM module_artifact_schedule_deliveries \
-                         WHERE tenant_id = {} AND status = 'pending' AND available_at <= {} \
-                         ORDER BY available_at, delivery_id LIMIT 1{lock}",
-                        backend.placeholder(1),
-                        backend.now_sql(),
-                    ),
-                    vec![backend.uuid_value(tenant_id)],
-                ))
-                .await
-                .map_err(storage_error)?;
+            let candidate =
+                next_schedule_candidate(&transaction, backend, tenant_id, &blocked_bindings)
+                    .await?;
             let Some(candidate) = candidate else {
                 transaction.commit().await.map_err(storage_error)?;
                 return Ok(None);
@@ -389,6 +370,33 @@ impl SeaOrmArtifactScheduleDeliveryQueue {
             if schedule_digest != persisted_digest {
                 cancel_unavailable(&transaction, backend, tenant_id, delivery_id).await?;
                 continue;
+            }
+            let release = descriptor.release_ref();
+            let binding = descriptor
+                .bindings
+                .into_iter()
+                .find(|binding| {
+                    binding.id == binding_id && binding.kind == ModuleRuntimeBindingKind::Schedule
+                })
+                .ok_or(ArtifactScheduleDeliveryError::BindingUnavailable)?;
+            let overlap = binding
+                .schedule
+                .as_ref()
+                .ok_or(ArtifactScheduleDeliveryError::BindingUnavailable)?
+                .overlap;
+            if overlap != ModuleScheduleOverlapPolicy::Allow {
+                let key = ScheduleClaimBinding {
+                    installation_id,
+                    binding_id,
+                    schedule_digest: schedule_digest.clone(),
+                };
+                // Revalidate running siblings after acquiring the exact
+                // group fence. A row lock alone cannot exclude claims of
+                // two different slots of the same binding on PostgreSQL.
+                if !try_admit_serial_schedule_claim(&transaction, backend, tenant_id, &key).await? {
+                    blocked_bindings.push(key);
+                    continue;
+                }
             }
             // This fence is independent of both the attempt budget and any
             // injected deterministic ID source used for durable entity IDs.
@@ -443,14 +451,6 @@ impl SeaOrmArtifactScheduleDeliveryQueue {
                 .map_err(storage_error)?
                 .ok_or(ArtifactScheduleDeliveryError::ClaimLost)
                 .and_then(|row| attempt_from_row(&row, backend))?;
-            let release = descriptor.release_ref();
-            let binding = descriptor
-                .bindings
-                .into_iter()
-                .find(|binding| {
-                    binding.id == binding_id && binding.kind == ModuleRuntimeBindingKind::Schedule
-                })
-                .ok_or(ArtifactScheduleDeliveryError::BindingUnavailable)?;
             if !crate::delivery_lease::record_retry_authority(
                 &transaction,
                 backend,
@@ -1025,6 +1025,108 @@ async fn load_admitted_descriptor<C: ConnectionTrait>(
     })
 }
 
+/// Exact durable binding identity, not a process-local worker identity.
+struct ScheduleClaimBinding {
+    installation_id: Uuid,
+    binding_id: String,
+    schedule_digest: String,
+}
+
+async fn next_schedule_candidate(
+    transaction: &sea_orm::DatabaseTransaction,
+    backend: SupportedBackend,
+    tenant_id: Uuid,
+    blocked: &[ScheduleClaimBinding],
+) -> Result<Option<QueryResult>, ArtifactScheduleDeliveryError> {
+    let mut values = vec![backend.uuid_value(tenant_id)];
+    let mut excluded = String::new();
+    for key in blocked {
+        let next = values.len() + 1;
+        excluded.push_str(&format!(
+            " AND NOT (candidate.installation_id = {} AND candidate.binding_id = {} AND candidate.schedule_digest = {})",
+            backend.placeholder(next), backend.placeholder(next + 1), backend.placeholder(next + 2),
+        ));
+        values.extend([
+            backend.uuid_value(key.installation_id),
+            key.binding_id.clone().into(),
+            key.schedule_digest.clone().into(),
+        ]);
+    }
+    let lock = if backend == SupportedBackend::Postgres {
+        " FOR UPDATE OF candidate SKIP LOCKED"
+    } else {
+        ""
+    };
+    // Prefer independent ready bindings before bindings that already
+    // have a running sibling. Keep each scan in available_at / delivery_id
+    // order instead of sorting the entire due backlog by a computed flag.
+    // This preference is not authority: Allow can still claim concurrently.
+    for has_running in [false, true] {
+        let predicate = if has_running { "EXISTS" } else { "NOT EXISTS" };
+        let candidate = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(), format!(
+                "SELECT candidate.delivery_id, candidate.installation_id, candidate.binding_id, candidate.schedule_digest, candidate.scheduled_for \
+                 FROM module_artifact_schedule_deliveries candidate \
+                 WHERE candidate.tenant_id = {} AND candidate.status = 'pending' AND candidate.available_at <= {}{excluded} \
+                 AND {predicate} (SELECT 1 FROM module_artifact_schedule_deliveries running \
+                   WHERE running.tenant_id = candidate.tenant_id AND running.installation_id = candidate.installation_id \
+                   AND running.binding_id = candidate.binding_id AND running.schedule_digest = candidate.schedule_digest \
+                   AND running.status = 'running') \
+                 ORDER BY candidate.available_at, candidate.delivery_id LIMIT 1{lock}",
+                backend.placeholder(1), backend.now_sql(),
+            ), values.clone(),
+        )).await.map_err(storage_error)?;
+        if candidate.is_some() {
+            return Ok(candidate);
+        }
+    }
+    Ok(None)
+}
+
+/// Serialize Queue and Forbid claim decisions for the exact binding across
+/// replicas, without waiting on a sibling claim's transaction. SQLite's
+/// expire_claims UPDATE has already reserved the single writer in this same
+/// transaction. The running probe is a new READ COMMITTED statement on PG.
+async fn try_admit_serial_schedule_claim(
+    transaction: &sea_orm::DatabaseTransaction,
+    backend: SupportedBackend,
+    tenant_id: Uuid,
+    key: &ScheduleClaimBinding,
+) -> Result<bool, ArtifactScheduleDeliveryError> {
+    if backend == SupportedBackend::Postgres {
+        // Fixed-width UUIDs/digest and a single variable-length binding
+        // segment form an unambiguous namespace. A hash collision only
+        // conservatively delays another group.
+        let identity = format!(
+            "rustok:artifact-schedule-claim:{tenant_id}:{}:{}:{}",
+            key.installation_id, key.schedule_digest, key.binding_id
+        );
+        let acquired = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired",
+                vec![identity.into()],
+            ))
+            .await
+            .map_err(storage_error)?
+            .ok_or_else(|| storage_error("schedule binding lock result missing"))?
+            .try_get::<bool>("", "acquired")
+            .map_err(storage_error)?;
+        if !acquired {
+            return Ok(false);
+        }
+    }
+    let running = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "SELECT delivery_id FROM module_artifact_schedule_deliveries WHERE tenant_id = {} AND installation_id = {} AND binding_id = {} AND schedule_digest = {} AND status = 'running' LIMIT 1",
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4),
+        ),
+        vec![backend.uuid_value(tenant_id), backend.uuid_value(key.installation_id), key.binding_id.clone().into(), key.schedule_digest.clone().into()],
+    )).await.map_err(storage_error)?;
+    Ok(running.is_none())
+}
+
 async fn cancel_unavailable<C: ConnectionTrait>(
     connection: &C,
     backend: SupportedBackend,
@@ -1208,6 +1310,315 @@ pub enum ArtifactScheduleDeliveryError {
 mod lease_clock_tests {
     use super::*;
     use sea_orm::{Database, DbBackend, TransactionTrait};
+
+    async fn setup_schedule_schema(db: &DatabaseConnection) {
+        use sea_orm_migration::SchemaManager;
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        let (id, boolean) = match backend {
+            SupportedBackend::Postgres => ("UUID", "BOOLEAN"),
+            SupportedBackend::Sqlite => ("TEXT", "INTEGER"),
+        };
+        for sql in [
+            format!("CREATE TABLE module_artifact_installations (installation_id {id} PRIMARY KEY, tenant_id {id}, scope_kind TEXT NOT NULL, slug TEXT NOT NULL, version TEXT NOT NULL, payload_digest TEXT NOT NULL, descriptor TEXT NOT NULL)"),
+            format!("CREATE TABLE module_artifact_admissions (installation_id {id} PRIMARY KEY, status TEXT NOT NULL, payload_digest TEXT NOT NULL)"),
+            format!("CREATE TABLE module_artifact_tenant_lifecycle (installation_id {id}, tenant_id {id}, enabled {boolean})"),
+            format!("CREATE TABLE module_artifact_uninstall_operations (installation_id {id})"),
+            format!("CREATE TABLE module_artifact_work_generations (installation_id {id}, retired {boolean})"),
+            "CREATE TABLE module_artifact_security_states (module_slug TEXT, module_version TEXT, payload_digest TEXT, status TEXT)".into(),
+        ] {
+            db.execute_unprepared(&sql).await.unwrap();
+        }
+        let manager = SchemaManager::new(db);
+        for migration in crate::migrations::migrations() {
+            if ["000018", "000019", "000092", "000341", "000342"]
+                .contains(&migration.name().split('_').nth(1).unwrap_or_default())
+            {
+                migration.up(&manager).await.unwrap();
+            }
+        }
+    }
+
+    async fn add_schedule_installation(
+        db: &DatabaseConnection,
+        slug: &str,
+        overlap: ModuleScheduleOverlapPolicy,
+    ) -> (Uuid, String) {
+        let mut descriptor: ModuleArtifactDescriptor = serde_json::from_str(
+            &crate::installation_selection::test_support::descriptor(slug),
+        )
+        .unwrap();
+        let schedule = descriptor
+            .bindings
+            .iter_mut()
+            .find_map(|binding| binding.schedule.as_mut())
+            .unwrap();
+        schedule.overlap = overlap;
+        let digest = schedule_binding_digest(schedule);
+        descriptor.validate().unwrap();
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        let installation = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
+            format!("INSERT INTO module_artifact_installations (installation_id, scope_kind, slug, version, payload_digest, descriptor) VALUES ({}, 'platform', {}, {}, {}, {})",
+                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4), backend.placeholder(5)),
+            vec![backend.uuid_value(installation), slug.to_string().into(), descriptor.version.clone().into(), descriptor.artifact_digest.clone().into(), serde_json::to_string(&descriptor).unwrap().into()],
+        )).await.unwrap();
+        db.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
+            format!("INSERT INTO module_artifact_admissions (installation_id, status, payload_digest) VALUES ({}, 'active', {})",backend.placeholder(1), backend.placeholder(2)),
+            vec![backend.uuid_value(installation), descriptor.artifact_digest.into()],
+        )).await.unwrap();
+        (installation, digest)
+    }
+
+    async fn enqueue_slots(
+        queue: &SeaOrmArtifactScheduleDeliveryQueue,
+        tenant: Uuid,
+        installation: Uuid,
+        first_minute: i64,
+        count: i64,
+    ) {
+        let start = DateTime::parse_from_rfc3339("2020-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        for minute in first_minute..first_minute + count {
+            queue
+                .enqueue(ArtifactScheduleDeliveryRequest {
+                    tenant_id: tenant,
+                    installation_id: installation,
+                    binding_id: "schedule_handler".into(),
+                    scheduled_for: start + chrono::Duration::minutes(minute),
+                })
+                .await
+                .unwrap();
+        }
+    }
+
+    async fn exercise_overlap(
+        first: &SeaOrmArtifactScheduleDeliveryQueue,
+        second: &SeaOrmArtifactScheduleDeliveryQueue,
+        tenant: Uuid,
+        serial: Uuid,
+        allow: Uuid,
+        forbid: Uuid,
+    ) {
+        // More than a poll's candidate budget from one busy binding must
+        // not hide an unrelated binding, including a busy Allow group.
+        enqueue_slots(first, tenant, serial, 0, 25).await;
+        enqueue_slots(first, tenant, forbid, 30, 2).await;
+        enqueue_slots(first, tenant, allow, 40, 2).await;
+        let serial_item = first.claim_next(tenant, "worker-a").await.unwrap().unwrap();
+        assert_eq!(serial_item.installation_id, serial);
+        let forbid_item = second
+            .claim_next(tenant, "worker-b")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(forbid_item.installation_id, forbid);
+        let allow_item = first.claim_next(tenant, "worker-a").await.unwrap().unwrap();
+        assert_eq!(allow_item.installation_id, allow);
+        let allow_second = second
+            .claim_next(tenant, "worker-b")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(allow_second.installation_id, allow);
+        assert_ne!(allow_second.delivery_id, allow_item.delivery_id);
+        assert!(
+            second
+                .claim_next(tenant, "worker-b")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let other_tenant = Uuid::new_v4();
+        enqueue_slots(first, other_tenant, serial, 0, 1).await;
+        assert_eq!(
+            second
+                .claim_next(other_tenant, "worker-b")
+                .await
+                .unwrap()
+                .unwrap()
+                .installation_id,
+            serial
+        );
+        first
+            .complete(
+                tenant,
+                "worker-a",
+                serial_item.delivery_id,
+                serial_item.attempt,
+                serial_item.claim_token,
+                ArtifactScheduleDeliveryOutcome::Succeeded,
+            )
+            .await
+            .unwrap();
+        let next = second
+            .claim_next(tenant, "worker-b")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.installation_id, serial);
+        assert_eq!(next.attempt, 1);
+        assert_ne!(next.delivery_id, serial_item.delivery_id);
+        second
+            .complete(
+                tenant,
+                "worker-b",
+                forbid_item.delivery_id,
+                forbid_item.attempt,
+                forbid_item.claim_token,
+                ArtifactScheduleDeliveryOutcome::Succeeded,
+            )
+            .await
+            .unwrap();
+        let next_forbid = first.claim_next(tenant, "worker-a").await.unwrap().unwrap();
+        assert_eq!(next_forbid.installation_id, forbid);
+        assert_eq!(next_forbid.attempt, 1);
+    }
+
+    #[tokio::test]
+    async fn sqlite_queue_and_forbid_serialize_while_allow_overlaps_and_busy_groups_do_not_block_other_work()
+     {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        setup_schedule_schema(&db).await;
+        let (serial, _) =
+            add_schedule_installation(&db, "queue_module", ModuleScheduleOverlapPolicy::Queue)
+                .await;
+        let (allow, _) =
+            add_schedule_installation(&db, "allow_module", ModuleScheduleOverlapPolicy::Allow)
+                .await;
+        let (forbid, _) =
+            add_schedule_installation(&db, "forbid_module", ModuleScheduleOverlapPolicy::Forbid)
+                .await;
+        let first = SeaOrmArtifactScheduleDeliveryQueue::new(
+            db.clone(),
+            ArtifactScheduleDeliveryConfig::default(),
+        )
+        .unwrap();
+        let second = SeaOrmArtifactScheduleDeliveryQueue::new(
+            db.clone(),
+            ArtifactScheduleDeliveryConfig::default(),
+        )
+        .unwrap();
+        exercise_overlap(&first, &second, Uuid::new_v4(), serial, allow, forbid).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema/role privileges"]
+    async fn postgres_queue_serialization_is_nonwaiting_and_tenant_scoped() {
+        use sea_orm::ConnectOptions;
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+        async fn connection(url: &str) -> DatabaseConnection {
+            let mut options = ConnectOptions::new(url);
+            options
+                .max_connections(1)
+                .min_connections(1)
+                .sqlx_logging(false);
+            Database::connect(options).await.unwrap()
+        }
+        let admin = connection(&url).await;
+        let replica_a = connection(&url).await;
+        let replica_b = connection(&url).await;
+        let schema = format!("schedule_claim_{}", Uuid::new_v4().simple());
+        let role = format!("schedule_worker_{}", Uuid::new_v4().simple());
+        admin
+            .execute_unprepared(&format!(
+                "CREATE SCHEMA {schema}; SET search_path TO {schema}; CREATE ROLE {role} NOLOGIN"
+            ))
+            .await
+            .unwrap();
+        setup_schedule_schema(&admin).await;
+        let (serial, digest) =
+            add_schedule_installation(&admin, "queue_module", ModuleScheduleOverlapPolicy::Queue)
+                .await;
+        let (allow, _) =
+            add_schedule_installation(&admin, "allow_module", ModuleScheduleOverlapPolicy::Allow)
+                .await;
+        let (forbid, _) =
+            add_schedule_installation(&admin, "forbid_module", ModuleScheduleOverlapPolicy::Forbid)
+                .await;
+        admin.execute_unprepared(&format!("GRANT USAGE ON SCHEMA {schema} TO {role}; GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA {schema} TO {role}")).await.unwrap();
+        for replica in [&replica_a, &replica_b] {
+            replica
+                .execute_unprepared(&format!("SET search_path TO {schema}; SET ROLE {role}"))
+                .await
+                .unwrap();
+        }
+        let first = SeaOrmArtifactScheduleDeliveryQueue::new(
+            replica_a.clone(),
+            ArtifactScheduleDeliveryConfig::default(),
+        )
+        .unwrap();
+        let second = SeaOrmArtifactScheduleDeliveryQueue::new(
+            replica_b.clone(),
+            ArtifactScheduleDeliveryConfig::default(),
+        )
+        .unwrap();
+        exercise_overlap(&first, &second, Uuid::new_v4(), serial, allow, forbid).await;
+
+        // Two distinct slots selected by concurrently polling replicas cannot
+        // both become running. The tenant differs from the first exercise.
+        let tenant = Uuid::new_v4();
+        enqueue_slots(&first, tenant, serial, 0, 2).await;
+        let (a, b) = tokio::join!(
+            first.claim_next(tenant, "worker-a"),
+            second.claim_next(tenant, "worker-b")
+        );
+        assert_eq!(
+            usize::from(a.unwrap().is_some()) + usize::from(b.unwrap().is_some()),
+            1
+        );
+
+        // A held group advisory lock cannot block another binding. The
+        // contender must skip all pending siblings and take unrelated work.
+        let tenant = Uuid::new_v4();
+        enqueue_slots(&first, tenant, serial, 0, 25).await;
+        enqueue_slots(&first, tenant, forbid, 40, 1).await;
+        let lock = admin.begin().await.unwrap();
+        assert!(
+            try_admit_serial_schedule_claim(
+                &lock,
+                SupportedBackend::Postgres,
+                tenant,
+                &ScheduleClaimBinding {
+                    installation_id: serial,
+                    binding_id: "schedule_handler".into(),
+                    schedule_digest: digest,
+                }
+            )
+            .await
+            .unwrap()
+        );
+        let item = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            second.claim_next(tenant, "worker-b"),
+        )
+        .await
+        .expect("claim must not wait for busy binding")
+        .unwrap()
+        .unwrap();
+        assert_eq!(item.installation_id, forbid);
+        lock.rollback().await.unwrap();
+        assert_eq!(
+            first
+                .claim_next(tenant, "worker-a")
+                .await
+                .unwrap()
+                .unwrap()
+                .installation_id,
+            serial
+        );
+        for replica in [&replica_a, &replica_b] {
+            replica
+                .execute_unprepared("RESET ROLE; RESET search_path")
+                .await
+                .unwrap();
+        }
+        admin
+            .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE; DROP ROLE {role}"))
+            .await
+            .unwrap();
+    }
 
     #[test]
     fn postgres_schedule_lease_uses_wall_clock() {
