@@ -2,26 +2,10 @@ use std::collections::HashMap;
 
 use rust_decimal::Decimal;
 use rustok_core::money;
-use serde::{Deserialize, Serialize};
 
 use crate::error::{TaxError, TaxResult};
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct TaxPolicySnapshot {
-    pub provider_id: Option<String>,
-    pub channel_provider_id: Option<String>,
-    pub country_code: Option<String>,
-    pub tax_rate: Decimal,
-    pub tax_included: bool,
-    pub country_rules: Vec<TaxPolicyCountryRule>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct TaxPolicyCountryRule {
-    pub country_code: String,
-    pub tax_rate: Decimal,
-    pub tax_included: bool,
-}
+pub use rustok_tax_ports::{TaxPolicyCountryRule, TaxPolicySnapshot};
 
 pub(crate) fn normalize_description(value: Option<String>) -> Option<String> {
     let normalized = value?.trim().to_ascii_lowercase();

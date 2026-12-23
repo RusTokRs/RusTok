@@ -24,7 +24,7 @@ use validator::Validate;
 
 use rustok_core::{generate_id, money};
 use rustok_fulfillment_ports::ShippingOptionReadPort;
-use rustok_tax::{TaxCalculationPort, in_process_tax_calculation_port};
+use rustok_tax_ports::TaxCalculationPort;
 
 use crate::dto::{AddCartLineItemInput, CartResponse, CreateCartInput, SetCartAdjustmentInput};
 use crate::entities;
@@ -41,13 +41,13 @@ pub struct CartService {
 }
 
 impl CartService {
-    /// Creates an unbound Cart; scoped shipping and Region operations require selected readers.
+    /// Creates an unbound Cart; scoped shipping, Region, and tax require selected providers.
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
             shipping_option_read_port: crate::CartShippingRuntime::default().reader(),
             region_tax_policy: crate::CartRegionTaxPolicyRuntime::default(),
             db,
-            tax_calculation_port: in_process_tax_calculation_port(),
+            tax_calculation_port: crate::CartShippingRuntime::default().tax_calculation_port(),
         }
     }
 
@@ -68,11 +68,15 @@ impl CartService {
         self.region_tax_policy.clone()
     }
 
+    pub(crate) fn selected_tax_calculation_port(&self) -> Arc<dyn TaxCalculationPort> {
+        self.tax_calculation_port.clone()
+    }
+
     pub(crate) fn shipping_reader(&self) -> Arc<dyn ShippingOptionReadPort> {
         self.shipping_option_read_port.clone()
     }
 
-    /// Overrides the owner-managed tax provider with an explicitly composed port.
+    /// Selects the explicitly composed Tax provider.
     pub fn with_tax_calculation_port(
         mut self,
         tax_calculation_port: Arc<dyn TaxCalculationPort>,

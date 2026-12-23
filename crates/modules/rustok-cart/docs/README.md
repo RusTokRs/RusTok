@@ -42,7 +42,7 @@ Native module selection requires `tax`, `region`, and `fulfillment`; the package
   shipping discounts live as `cart_adjustments` with `scope=shipping`, not as a hidden mutation of
   `shipping_total` or a separate non-snapshotting side effect.
 - tax calculation is no longer hardcoded directly in `CartService`: the cart runtime now calls
-  `rustok-tax::TaxCalculationPort` with a typed tenant/actor/locale/channel/deadline context, and `cart_tax_lines` carry typed `provider_id`, so that future
+  `rustok-tax-ports::TaxCalculationPort` with a typed tenant/actor/locale/channel/deadline context, and `cart_tax_lines` carry typed `provider_id`, so that future
   external tax engines do not break the cart/order transport contract in a second migration slice.
 - storefront transport parity for this layer is already confirmed: `/store/carts/{id}` and storefront
   GraphQL checkout preserve `shipping_total`, `adjustment_total` and shipping-scoped promotion
@@ -77,6 +77,12 @@ without `region_id` skips the policy read and works without the Region schema.
 Scoped carts require a selected transaction-aware provider and matching tenant,
 region and channel projection. Absence, invalid replies and timeouts fail closed
 and roll back the Cart write.
+
+The host also selects the `TaxCalculationPort` once for storefront, marketplace,
+promotion, checkout and journaled recovery. Cart validates the shared Tax result
+contract, canonical currency precision and payable bounds before retaining the
+new snapshot, with a two-second call budget. Without Region scope no Tax call
+is made. Without a selected Tax provider, a regional recalculation fails closed.
 
 ## Fulfillment capability gap
 

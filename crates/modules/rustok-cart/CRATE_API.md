@@ -29,7 +29,7 @@
 - **`rustok-product`**: Source of truth for stable SKU/Product identity, publication, fulfillment and descriptive titles; not current sale-price authority.
 - **`rustok-pricing`**: Re-pricing port provider for catalog and dynamic promotional discounts.
 - **`rustok-fulfillment-ports`**: Selected shipping option reader for cart delivery groups. Cart never constructs the Fulfillment implementation. The same host binding is retained for totals, guarded promotions, and atomic checkout.
-- **`rustok-tax`**: Tax rate calculation and cart tax line generation.
+- **`rustok-tax-ports`**: Selected tax calculation contract and shared result invariants. Cart adopts validated tax lines inside its writer transaction; it never instantiates the Tax runtime.
 - **`rustok-region-ports`**: Portable Region tax policy projection; `CartRegionTaxPolicyRuntime` is the host-selected native transaction adapter. The base/country policy and selected channel provider are read in the active Cart transaction.
 
 ## Primary Public Types and Signatures
@@ -61,7 +61,7 @@
 - `rustok-cart-ports`
 - `rustok-region-ports`
 - `rustok-fulfillment-ports`
-- `rustok-tax`
+- `rustok-tax-ports`
 
 ## Minimum Contract Set
 

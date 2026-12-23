@@ -37,8 +37,7 @@ pub struct StorefrontCheckoutRuntime {
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
     stored_channel_admission: Option<Arc<dyn StoredChannelAdmissionPort>>,
     event_bus: TransactionalEventBus,
-    shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
-    region_tax_policy: rustok_cart::CartRegionTaxPolicyRuntime,
+    cart_shipping_runtime: rustok_cart::CartShippingRuntime,
     product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
 }
 
@@ -63,8 +62,7 @@ impl StorefrontCheckoutRuntime {
     }
 
     pub(crate) fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
-        rustok_cart::CartShippingRuntime::new(self.shipping_option_read_port.clone())
-            .with_region_tax_policy(self.region_tax_policy.clone())
+        self.cart_shipping_runtime.clone()
     }
 
     pub fn with_shipping_option_read_port(
@@ -76,7 +74,8 @@ impl StorefrontCheckoutRuntime {
             db,
             event_bus,
             rustok_cart::CartShippingRuntime::new(shipping_option_read_port)
-                .with_region_tax_policy(crate::graphql_runtime::native_cart_region_tax_policy()),
+                .with_region_tax_policy(crate::graphql_runtime::native_cart_region_tax_policy())
+                .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port()),
         )
     }
 
@@ -104,8 +103,7 @@ impl StorefrontCheckoutRuntime {
             ),
             db,
             event_bus,
-            shipping_option_read_port: cart.reader(),
-            region_tax_policy: cart.region_tax_policy(),
+            cart_shipping_runtime: cart,
             product_catalog_read_runtime,
         }
     }
@@ -339,7 +337,7 @@ impl StorefrontCheckoutRuntime {
     }
 
     fn shipping_option_read_port(&self) -> &dyn ShippingOptionReadPort {
-        self.shipping_option_read_port.as_ref()
+        self.cart_shipping_runtime.reader_ref()
     }
 }
 

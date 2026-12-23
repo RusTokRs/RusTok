@@ -27,7 +27,7 @@ server = [
     "dep:rustok-api",
     "dep:rustok-cart-ports",
     "dep:rustok-region-ports",
-    "dep:rustok-tax",
+    "dep:rustok-tax-ports",
     "dep:serde",
     "dep:serde_json",
     "dep:sha2",
@@ -49,7 +49,7 @@ rustok-core = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-cart-ports = { workspace = true, optional = true }
 rustok-region-ports = { workspace = true, optional = true }
-rustok-tax = { workspace = true, optional = true }
+rustok-tax-ports = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
@@ -63,6 +63,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-tax.workspace = true
 rustok-region.workspace = true
 rustok-fulfillment.workspace = true
 sea-orm-migration.workspace = true

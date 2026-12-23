@@ -1,0 +1,20 @@
+[package]
+name = "rustok-tax-ports"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Transport-neutral Tax calculation contracts"
+readme = "README.md"
+
+[dependencies]
+async-trait.workspace = true
+rust_decimal.workspace = true
+rustok-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

@@ -41,6 +41,8 @@ server = [
     "dep:rustok-media-ports",
     "dep:rustok-product-bundles",
     "dep:rustok-region",
+    "dep:rustok-tax",
+    "dep:rustok-tax-ports",
     "dep:rustok-pricing",
     "dep:rustok-inventory",
     "dep:rustok-order",
@@ -98,6 +100,8 @@ rustok-brand = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true }
 rustok-product-bundles = { workspace = true, optional = true }
 rustok-region = { workspace = true, optional = true }
+rustok-tax = { workspace = true, optional = true }
+rustok-tax-ports = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
 rustok-inventory-ports = { workspace = true, optional = true }

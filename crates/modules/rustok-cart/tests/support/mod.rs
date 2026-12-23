@@ -118,4 +118,5 @@ pub fn shipping_runtime(db: &DatabaseConnection) -> rustok_cart::CartShippingRun
     .with_region_tax_policy(rustok_cart::CartRegionTaxPolicyRuntime::new(
         rustok_region::read_region_tax_policy_projection_in_tx,
     ))
+    .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port())
 }

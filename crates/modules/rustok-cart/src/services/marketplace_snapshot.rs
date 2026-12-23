@@ -4,7 +4,7 @@ use chrono::Utc;
 use rust_decimal::Decimal;
 use rustok_core::{generate_id, money};
 use rustok_fulfillment_ports::ShippingOptionReadPort;
-use rustok_tax::{TaxCalculationPort, in_process_tax_calculation_port};
+use rustok_tax_ports::TaxCalculationPort;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set,
     TransactionTrait,
@@ -37,13 +37,13 @@ pub struct CartMarketplaceSnapshotService {
 }
 
 impl CartMarketplaceSnapshotService {
-    /// Creates an unbound service, without implicit Fulfillment or Region owners.
+    /// Creates an unbound service, without implicit Fulfillment, Region or Tax owners.
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
             shipping_option_read_port: crate::CartShippingRuntime::default().reader(),
             region_tax_policy: crate::CartRegionTaxPolicyRuntime::default(),
             db,
-            tax_calculation_port: in_process_tax_calculation_port(),
+            tax_calculation_port: crate::CartShippingRuntime::default().tax_calculation_port(),
         }
     }
 

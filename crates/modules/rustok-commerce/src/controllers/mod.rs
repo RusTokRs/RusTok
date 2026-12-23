@@ -166,7 +166,8 @@ impl CommerceHttpRuntime {
 
         let cart_shipping_runtime = shipping_option_read_runtime
             .cart_shipping_runtime()
-            .with_region_tax_policy(crate::graphql_runtime::native_cart_region_tax_policy());
+            .with_region_tax_policy(crate::graphql_runtime::native_cart_region_tax_policy())
+            .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port());
         Self {
             cart_storefront_port: cart_shipping_runtime.storefront_port(db.clone()),
             cart_shipping_runtime,

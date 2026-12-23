@@ -337,6 +337,44 @@ The local CodeGraph index was stale for changed symbols, so call sites and
 impact were reviewed via source/dependency inspection rather than claiming
 complete graph coverage.
 
+**2026-12-23 Tax public-contract follow-up:** `rustok-tax-ports` publishes the
+existing calculation DTOs and port plus shared request admission and provider result validation.
+Cart no longer imports the Tax runtime in normal/build graphs. The host selects
+a Tax reader for the existing Cart dependency bundle and all storefront,
+marketplace, promotion, atomic checkout and recovery paths reuse that exact
+selection. Native embedded Commerce compatibility explicitly composes the
+owner's canonical adapter at its composition helper; mounted hosts never
+construct a fallback. Tax calculations are bounded to two seconds and the
+request is checked for currency, policy rates, country rule uniqueness and
+nonnegative taxable amounts before invoking the provider. The result is checked
+for target/currency identity, exemption, line/total agreement,
+canonical currency precision and payable bounds before the transaction can
+commit. A missing provider fails closed for regional Cart, while unscoped Cart
+remains independent. Cart now has zero normal owner-runtime imports and passes
+strict FBA layout lint. Tax also passes strict FBA layout lint. The global
+inventory remains at 65 runtime edges because the explicit embedded Commerce
+composition adds the native Tax edge removed from the Cart owner; portable
+imports increase to 53. Eighteen of 26 inspected ports packages pass strict FBA
+layout (Automation/Workflow excluded). This is native composition and portable
+contract evidence, not a claim of standalone remote provider deployment.
+
+Verification: all 114 Cart tests and 17 Tax owner tests passed, plus both actual
+server host tests (133 total). The host retains the explicitly selected Tax port
+and does not revive a stale provider when Tax is absent. The Cart regressions
+cover missing provider, mismatched totals/targets/currency, negative amounts,
+precision, exempt customers, invalid input admission and bounded wait, retaining
+prior line and tax snapshots on failure. The portable Tax normal/build tree has
+no SeaORM/SQLx or owner runtime; the entire Cart normal/build tree contains no
+registered owner package except Cart itself. Strict all-targets Clippy and the
+affected Cart/Tax source guards passed. The Commerce server feature and five
+SSR libraries (Commerce Admin, Cart, Order, Payment and Fulfillment storefront)
+compiled on the final source. Three Commerce integration test targets
+compiled (`checkout_service_test`, `fulfillment_read_port_failure_contract`,
+`graphql_runtime_parity_test`); complete Commerce runtime suites were not run.
+The unrelated existing Inventory invocation-trace and Admin checkout-operation
+guard failures remain outside this slice. CodeGraph was stale for modified
+symbols, so the complete call sites and dependency impact were reviewed directly.
+
 ## FFA/FBA boundary
 
 - FFA status: `phase_b_ready`

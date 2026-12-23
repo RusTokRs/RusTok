@@ -13711,6 +13711,7 @@ dependencies = [
  "rustok-region",
  "rustok-region-ports",
  "rustok-tax",
+ "rustok-tax-ports",
  "rustok-tenant",
  "rustok-test-utils",
  "sea-orm",
@@ -14029,6 +14030,8 @@ dependencies = [
  "rustok-product-ports",
  "rustok-product-relations",
  "rustok-region",
+ "rustok-tax",
+ "rustok-tax-ports",
  "rustok-taxonomy",
  "rustok-telemetry",
  "rustok-tenant",
@@ -17802,6 +17805,7 @@ dependencies = [
  "rustok-storefront",
  "rustok-tasks",
  "rustok-tax",
+ "rustok-tax-ports",
  "rustok-taxonomy",
  "rustok-telemetry",
  "rustok-tenant",
@@ -18079,12 +18083,25 @@ dependencies = [
  "rust_decimal",
  "rustok-api",
  "rustok-core",
+ "rustok-tax-ports",
  "sea-orm-migration",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-tax-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rust_decimal",
+ "rustok-api",
+ "serde",
+ "serde_json",
  "uuid",
 ]
 

@@ -165,6 +165,20 @@ require(composition, "with_region_tax_policy(region)", "selected Region tax poli
 require(buyer, "shared_get::<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>()", "native Cart create selects Region read contract");
 forbid(buyer, "rustok_region::RegionService::new(", "native Cart cannot construct Region owner");
 
+require(cartNormalManifest, '"dep:rustok-tax-ports"', "Cart consumes the portable Tax contract");
+for (const marker of ['"dep:rustok-tax"', "rustok-tax =", "rustok-tax.workspace"])
+  forbid(cartNormalManifest, marker, "Cart has no native Tax runtime dependency");
+const cartService = read("crates/modules/rustok-cart/src/services/cart.rs");
+require(cartService, "CartShippingRuntime::default().tax_calculation_port()", "unbound Cart Tax stays unavailable");
+require(shippingRuntime, "cart.tax_unavailable", "no implicit Tax provider");
+require(composition, 'registry.contains("tax")', "Tax owner must be installed before provider selection");
+require(composition, "shipping.with_tax_calculation_port(tax)", "host Tax selection reaches Cart factories");
+require(cartTax, "rustok_tax_ports::validate_calculation_request(", "Cart admits the request before selected Tax calculation");
+require(cartTax, "rustok_tax_ports::validate_calculation_result(", "Cart validates selected Tax result before adoption");
+require(cartTax, "cart.tax_timeout", "selected Tax calculation has bounded wait");
+for (const file of ["shipping_runtime.rs", "services/cart.rs", "services/cart/helpers.rs", "services/marketplace_snapshot.rs"])
+  forbid(read(`crates/modules/rustok-cart/src/${file}`), "in_process_tax_calculation_port(", "Cart cannot instantiate native Tax");
+
 require(safe, ".update_line_item_quantity(", "shared cross-owner workflow");
 require(safe, "CartStorefrontRemoveLineItemRequest", "fenced remove");
 require(safe, "CartPricingContextGuard::capture_removal(&cart,", "original observed basis");

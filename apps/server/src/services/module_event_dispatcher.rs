@@ -695,6 +695,16 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     )?;
     let db = runtime_ctx.db_clone();
 
+    #[cfg(feature = "mod-tax")]
+    if !settings.runtime.is_registry_only() && registry.contains("tax") {
+        type Tax = Arc<dyn rustok_tax_ports::TaxCalculationPort>;
+        let tax = runtime_ctx
+            .shared_get::<Tax>()
+            .or_else(|| extensions.get::<Tax>().cloned())
+            .unwrap_or_else(rustok_tax::in_process_tax_calculation_port);
+        extensions.insert(tax);
+    }
+
     #[cfg(feature = "mod-cart")]
     if !settings.runtime.is_registry_only() && registry.contains("cart") {
         use rustok_cart::CartShippingRuntime;
@@ -744,11 +754,22 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             rustok_cart::CartRegionTaxPolicyRuntime::default()
         };
         extensions.insert(region.clone());
+        let tax = if registry.contains("tax") {
+            extensions
+                .get::<Arc<dyn rustok_tax_ports::TaxCalculationPort>>()
+                .cloned()
+        } else {
+            None
+        };
         let shipping = selected
             .as_ref()
             .map(|binding| CartShippingRuntime::new(binding.storefront.clone()))
             .unwrap_or_default()
             .with_region_tax_policy(region);
+        let shipping = match tax {
+            Some(tax) => shipping.with_tax_calculation_port(tax),
+            None => shipping,
+        };
         if let Some(binding) = selected {
             extensions.insert(binding);
         }

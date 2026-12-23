@@ -7,6 +7,7 @@ use rustok_fulfillment_ports::{
     ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
     ShippingOptionReadPort, ShippingOptionResponse,
 };
+use rustok_tax_ports::{TaxCalculationInput, TaxCalculationPort, TaxCalculationResult};
 use sea_orm::DatabaseConnection;
 
 use crate::services::CartMarketplaceSnapshotService;
@@ -15,13 +16,15 @@ use crate::{
     MarketplaceCartSnapshotCommandPort,
 };
 
-/// The host selects the shipping reader and transaction-aware Region policy
-/// adapter once for Cart mutations and checkout preparation.
+/// The host selects shipping, the transaction-aware Region policy adapter and
+/// Tax once for Cart mutations and checkout preparation. The historical type
+/// name is retained for existing callers.
 /// Unbound capabilities are deliberately unavailable, never native fallbacks.
 #[derive(Clone)]
 pub struct CartShippingRuntime {
     reader: Arc<dyn ShippingOptionReadPort>,
     region: crate::CartRegionTaxPolicyRuntime,
+    tax: Arc<dyn TaxCalculationPort>,
 }
 
 impl Default for CartShippingRuntime {
@@ -35,6 +38,7 @@ impl CartShippingRuntime {
         Self {
             reader,
             region: crate::CartRegionTaxPolicyRuntime::default(),
+            tax: Arc::new(UnavailableTaxCalculationPort),
         }
     }
 
@@ -47,6 +51,19 @@ impl CartShippingRuntime {
         self.region.clone()
     }
 
+    pub fn with_tax_calculation_port(mut self, port: Arc<dyn TaxCalculationPort>) -> Self {
+        self.tax = port;
+        self
+    }
+
+    pub fn tax_calculation_port(&self) -> Arc<dyn TaxCalculationPort> {
+        self.tax.clone()
+    }
+
+    pub fn reader_ref(&self) -> &dyn ShippingOptionReadPort {
+        self.reader.as_ref()
+    }
+
     pub fn reader(&self) -> Arc<dyn ShippingOptionReadPort> {
         self.reader.clone()
     }
@@ -55,12 +72,14 @@ impl CartShippingRuntime {
         CartService::new(db)
             .with_shipping_option_read_port(self.reader())
             .with_region_tax_policy(self.region_tax_policy())
+            .with_tax_calculation_port(self.tax_calculation_port())
     }
 
     pub fn marketplace_service(&self, db: DatabaseConnection) -> CartMarketplaceSnapshotService {
         CartMarketplaceSnapshotService::new(db)
             .with_shipping_option_read_port(self.reader())
             .with_region_tax_policy(self.region_tax_policy())
+            .with_tax_calculation_port(self.tax_calculation_port())
     }
 
     pub fn storefront_port(&self, db: DatabaseConnection) -> Arc<dyn CartStorefrontPort> {
@@ -132,4 +151,20 @@ fn unavailable() -> PortError {
         "cart.fulfillment_unavailable",
         "Cart shipping option provider is unavailable",
     )
+}
+
+struct UnavailableTaxCalculationPort;
+
+#[async_trait]
+impl TaxCalculationPort for UnavailableTaxCalculationPort {
+    async fn calculate_tax(
+        &self,
+        _: PortContext,
+        _: TaxCalculationInput,
+    ) -> Result<TaxCalculationResult, PortError> {
+        Err(PortError::unavailable(
+            "cart.tax_unavailable",
+            "Cart Tax provider is unavailable",
+        ))
+    }
 }

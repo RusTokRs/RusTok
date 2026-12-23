@@ -82,6 +82,7 @@ impl CommerceShippingOptionReadRuntime {
 pub fn native_cart_shipping_runtime(db: DatabaseConnection) -> rustok_cart::CartShippingRuntime {
     rustok_cart::CartShippingRuntime::new(in_process_shipping_option_read_port(db))
         .with_region_tax_policy(native_cart_region_tax_policy())
+        .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port())
 }
 
 pub(crate) fn native_cart_region_tax_policy() -> rustok_cart::CartRegionTaxPolicyRuntime {
@@ -98,7 +99,8 @@ pub fn cart_shipping_runtime_from_host(
     if let Some(runtime) = host.shared_get::<rustok_cart::CartShippingRuntime>() {
         return runtime;
     }
-    host.shared_get::<rustok_fulfillment_ports::ShippingOptionReadBinding>()
+    let runtime = host
+        .shared_get::<rustok_fulfillment_ports::ShippingOptionReadBinding>()
         .map(|binding| rustok_cart::CartShippingRuntime::new(binding.storefront))
         .or_else(|| {
             host.shared_get::<CommerceShippingOptionReadRuntime>()
@@ -108,7 +110,11 @@ pub fn cart_shipping_runtime_from_host(
         .with_region_tax_policy(
             host.shared_get::<rustok_cart::CartRegionTaxPolicyRuntime>()
                 .unwrap_or_default(),
-        )
+        );
+    match host.shared_get::<Arc<dyn rustok_tax_ports::TaxCalculationPort>>() {
+        Some(tax) => runtime.with_tax_calculation_port(tax),
+        None => runtime,
+    }
 }
 
 pub(crate) fn cart_shipping_runtime_from_graphql_context(
@@ -125,6 +131,7 @@ pub(crate) fn cart_shipping_runtime_from_graphql_context(
     shipping_option_read_runtime_for_current_graphql_scope(db)
         .cart_shipping_runtime()
         .with_region_tax_policy(native_cart_region_tax_policy())
+        .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port())
 }
 
 /// Host-selected fulfillment lifecycle projection read port.

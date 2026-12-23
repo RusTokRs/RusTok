@@ -121,7 +121,7 @@ pages-inline-edit = ["embed-storefront", "mod-pages", "rustok-storefront/pages-i
 pages-inline-edit-assets = ["pages-inline-edit", "rustok-pages/inline-edit-assets"]
 # Domain module feature flags — compile the module into the binary;
 # resolvers additionally check is_enabled(tenant_id) at runtime.
-mod-tax       = ["dep:rustok-tax", "rustok-distribution/mod-tax"]
+mod-tax       = ["dep:rustok-tax", "dep:rustok-tax-ports", "rustok-distribution/mod-tax"]
 mod-cart      = ["dep:rustok-cart", "dep:rustok-fulfillment-ports", "mod-tax", "mod-region", "mod-fulfillment", "rustok-distribution/mod-cart"]
 mod-customer  = ["dep:rustok-customer", "rustok-distribution/mod-customer", "rustok-migrations/customer-schema"]
 mod-product   = ["dep:rustok-product", "dep:rustok-product-ports", "mod-taxonomy", "rustok-distribution/mod-product", "checkout-schema"]
@@ -219,6 +219,7 @@ rustok-admin = { path = "../admin", default-features = false, features = ["ssr"]
 rustok-auth-ui = { workspace = true, features = ["ssr"], optional = true }
 rustok-storefront = { path = "../storefront", default-features = false, features = ["ssr"], optional = true }
 rustok-tax       = { workspace = true, optional = true }
+rustok-tax-ports = { workspace = true, optional = true }
 rustok-cart      = { workspace = true, optional = true }
 rustok-customer  = { workspace = true, optional = true }
 rustok-product   = { workspace = true, optional = true }
