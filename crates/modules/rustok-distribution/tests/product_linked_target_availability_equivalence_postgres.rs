@@ -998,7 +998,7 @@ async fn run_product_search_catalog_evidence(
         rustok_outbox::OutboxTransport::new(database.work.clone()),
     ));
     let pricing = rustok_pricing::in_process_product_pricing_port(
-        database.work.clone(),
+        Some(rustok_product::in_process_product_variant_pricing_reference_port()),
         events.clone(),
         Some(rustok_distribution::in_process_pricing_channel_runtime(
             database.work.clone(),
@@ -2815,7 +2815,7 @@ async fn run_product_search_catalog_evidence(
                 Some("beta"),
             )
             .await,
-        Err(rustok_product::CommerceError::Conflict(_))
+        Err(rustok_product_ports::ProductPricingFailure::Conflict(_))
     ));
     txn.rollback().await?;
 

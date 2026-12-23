@@ -24,7 +24,8 @@ const commands = read('crates/modules/rustok-product/src/services/catalog/comman
 const inventoryPort = read('crates/modules/rustok-product/ports/src/inventory_lifecycle.rs');
 const inventoryAdapter = read('crates/modules/rustok-inventory/src/product_inventory_port.rs');
 const inventoryBootstrap = read('crates/modules/rustok-inventory/src/services/bootstrap.rs');
-const pricingPort = read('crates/modules/rustok-product/src/ports/pricing.rs');
+const pricingPort = read('crates/modules/rustok-product/ports/src/pricing_lifecycle.rs');
+const pricingReferenceOwner = read('crates/modules/rustok-product/src/variant_pricing_reference_port.rs');
 const pricingAdapter = read('crates/modules/rustok-pricing/src/integrations/product_pricing_port.rs');
 const manifestCorequisites = read('apps/server/src/modules/manifest/corequisites.rs');
 const manifestManager = read('apps/server/src/modules/manifest/mod.rs');
@@ -131,6 +132,11 @@ for (const [source, value, label] of [
   [catalog, 'pub fn with_pricing_port(', 'Product pricing port configuration'],
   [pricingPort, 'pub trait ProductPricingPort: Send + Sync', 'Product pricing port contract'],
   [pricingAdapter, 'impl ProductPricingPort for PricingProductPricingPortAdapter', 'Pricing adapter port implementation'],
+  [pricingPort, 'pub trait ProductVariantPricingReferencePort: Send + Sync', 'selected Product SKU proof contract'],
+  [pricingReferenceOwner, 'catalog_references::lock_variant_reference_in_tx(', 'Product owner lock'],
+  [pricingReferenceOwner, 'catalog_references::verify_variant_with_parent_in_conn(', 'Product parent proof'],
+  [pricingAdapter, 'self.product_reference()?', 'selected Pricing Product proof'],
+  [pricingAdapter, 'self.prove_variant_parents(', 'Pricing exact scope proof'],
   [commands, '.bootstrap_variants_in_tx(', 'initial inventory bootstrap collaboration'],
   [commands, '.create_initial_prices_in_tx(&txn, tenant_id, actor_id, initial_prices)', 'tenant-scoped initial price collaboration'],
   [commands, '.delete_records_for_variants_in_tx(', 'inventory cleanup collaboration'],
@@ -219,6 +225,9 @@ for (const [source, value, label] of [
   [commands, 'INTO inventory_', 'direct Inventory SQL write'],
   [commands, 'FROM prices', 'direct Pricing SQL'],
   [commands, 'INTO prices', 'direct Pricing SQL write'],
+  [pricingPort, 'use sea_orm::', 'portable Pricing lifecycle storage coupling'],
+  [pricingPort, 'rustok_core::', 'portable Pricing lifecycle core coupling'],
+  [pricingAdapter, 'rustok_product::', 'Pricing reverse-lifecycle owner runtime coupling'],
 ]) forbidText(source, value, label);
 
 if (evidence.status !== 'product_lifecycle_staged_recovery_source_complete_unvalidated') {

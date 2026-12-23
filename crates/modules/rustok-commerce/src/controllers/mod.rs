@@ -137,7 +137,7 @@ impl CommerceHttpRuntime {
             shipment_projector.clone(),
         );
         let product_pricing = rustok_pricing::in_process_product_pricing_port(
-            db.clone(),
+            Some(rustok_product::in_process_product_variant_pricing_reference_port()),
             event_bus.clone(),
             crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
         );

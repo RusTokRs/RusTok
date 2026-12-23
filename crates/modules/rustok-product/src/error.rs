@@ -67,6 +67,24 @@ impl From<rustok_product_ports::ProductInventoryFailure<sea_orm::DbErr>> for Com
     }
 }
 
+impl From<rustok_product_ports::ProductPricingFailure<sea_orm::DbErr, CoreError>>
+    for CommerceError
+{
+    fn from(error: rustok_product_ports::ProductPricingFailure<sea_orm::DbErr, CoreError>) -> Self {
+        use rustok_product_ports::ProductPricingFailure;
+        match error {
+            ProductPricingFailure::Database(error) => Self::Database(error),
+            ProductPricingFailure::VariantNotFound(id) => Self::VariantNotFound(id),
+            ProductPricingFailure::Validation(message) => Self::Validation(message),
+            ProductPricingFailure::Conflict(message) => Self::Conflict(message),
+            ProductPricingFailure::Core(error) => Self::Core(error),
+            ProductPricingFailure::Unavailable => Self::Core(CoreError::External(
+                "Transaction-bound storefront SKU Pricing is unavailable".into(),
+            )),
+        }
+    }
+}
+
 pub type CommerceResult<T> = Result<T, CommerceError>;
 
 fn inventory_deletion_error_policy(

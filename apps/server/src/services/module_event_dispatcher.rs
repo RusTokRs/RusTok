@@ -1029,7 +1029,7 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
                     crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
                 #[cfg(feature = "mod-pricing")]
                 let product_pricing = Some(rustok_pricing::in_process_product_pricing_port(
-                    db.clone(),
+                    Some(rustok_product::in_process_product_variant_pricing_reference_port()),
                     event_bus.clone(),
                     extensions
                         .get::<rustok_pricing::PricingChannelRuntime>()

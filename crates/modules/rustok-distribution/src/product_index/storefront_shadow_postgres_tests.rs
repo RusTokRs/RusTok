@@ -194,7 +194,7 @@ async fn product_storefront_card_details_match_pricing_owner_for_channel_and_cur
 async fn seed_storefront_card_prices(
     database: &TestDatabase,
     events: TransactionalEventBus,
-) -> TestResult<Arc<dyn rustok_product::ports::ProductPricingPort>> {
+) -> TestResult<Arc<rustok_product::ports::NativeProductPricingPort>> {
     use rust_decimal::Decimal;
     use rustok_product::InitialPrice;
     use sea_orm::TransactionTrait;
@@ -214,7 +214,7 @@ async fn seed_storefront_card_prices(
         vec![variant.into(), PRODUCT_A.into(), TENANT_ID.into()],
     )).await?;
     let pricing = rustok_pricing::in_process_product_pricing_port(
-        database.owner.clone(),
+        Some(rustok_product::in_process_product_variant_pricing_reference_port()),
         events,
         Some(crate::in_process_pricing_channel_runtime(
             database.owner.clone(),

@@ -1,5 +1,43 @@
 # Implementation Plan for `rustok-pricing`
 
+## Portable Product pricing lifecycle and selected structural reference — 2026-12-23
+
+The reverse catalog collaboration now implements the generic `ProductPricingPort`
+in `rustok-product-ports`; storage and platform errors remain typed through
+host-selected handles. Product maps collaboration failures back to its existing
+domain errors at its owner boundary. Initial price creation, replacement, cleanup
+and public/catalog price projections retain the caller transaction and event writer.
+The selected Product reference owner proves exact tenant/parent/SKU identity and
+locks the SKU before Pricing effects; missing, malformed or foreign proof fails
+closed. Legacy catalog/detail and storefront summary reads now carry explicit
+tenant/parent scope, and pool reads use a short snapshot rather than substituting
+for a borrowed transaction. Native host, detached compatibility and fixtures select
+the authority explicitly. Mounted host selection keeps a supplied Product
+reference capability and refuses an absent Product registration or an external
+Product profile without a native participant. The Pricing reverse adapter has no Product runtime
+imports. The forward PricingService, catalog revision and Index paths still have
+Product runtime references, so strict FBA and dependency counts do not change.
+
+Verification so far: 98 Pricing, 342 Product and 56 Product ports library tests passed
+(two preexisting Product cases ignored), plus 123 Commerce Catalog and 96 Commerce
+Pricing integration cases. The real embedded fixture checks Product parent proof,
+price create/replace/delete and validated PriceUpdated outbox events in the same
+transaction, then rolls everything back. A selected fake authority can read Pricing
+without Product tables, while missing/malformed proof refuses reads and deletes.
+The legacy nullable Variant fixture now separately tests refusal of a weight with
+nine fractional digits and accepts the existing NUMERIC(20,6) limit; production
+validation was not weakened. Product ports base and gRPC-client trees exclude
+owner runtime/ORM. The table guard and five inventory tests passed. A fresh in-scope strict layout
+run remains 19/26: Pricing is blocked first by Channel runtime and Product by
+Flex. This validates layout independently of completed operations. No remote
+transaction claim. Strict Clippy for Product ports, Product and Pricing passed.
+The Commerce server and four SSR profiles compile. Commerce, Distribution and
+Pricing Admin test targets type-checked; the existing service binary and its
+separate-process test and PostgreSQL zero-migration smoke target compile without
+executing external deployment or PostgreSQL. Cargo
+normal/build graphs checked separately: both Pricing server and service retain
+Product runtime, and only the legacy service retains direct Channel runtime.
+
 ## Selected Region currency authority — 2026-12-23
 
 Pricing consumes `rustok-region-ports` in its normal/build graph. The Region
@@ -34,13 +72,17 @@ Pricing providers. The focused server unit regression passed: composing a fresh 
 Region reader creates a new Pricing adapter while an explicitly supplied Pricing
 provider remains authoritative. Total 108 executed Rust tests.
 
-Next Product runtime work must preserve the actual native price lifecycle:
-`ProductPricingPort` still lives in the Product runtime and carries native
-connection/error types. The Product SKU reference and price-revision journal
-need selected transaction participants; the Product live-SKU PostgreSQL
-projection must remain owned by Product and be bound in composition. Moving
-only DTO imports or only the ordinary catalog reader would leave runtime
-coupling and mutation semantics unresolved.
+The subsequent reverse Product lifecycle cutover above resolves the original
+concrete `ProductPricingPort` coupling. The next forward Product reference and
+price-revision work must preserve the native transaction invariant: preflight
+all batch rows before publishing; advance the catalog/SKU revision once for
+unscoped prices and persist the exact **last unscoped** PriceUpdated envelope
+ID in the Product refresh cause, not a later scoped event. Contextual prices
+must not advance that revision. Force a selected Product participant failure
+and verify price rows, outbox, revision and refresh cause roll back together.
+The Product live-SKU PostgreSQL projection must stay owner-owned and selected
+by composition. Ordinary catalog/replay reads and standalone Product wrapper
+also remain separate runtime dependencies.
 
 ## Selected native Channel runtime — 2026-12-23
 

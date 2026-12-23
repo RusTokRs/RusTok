@@ -657,7 +657,7 @@ async fn quantity_later_product_publication_failure_rolls_back_stock_price_and_v
     let events = super::support::outbox_event_bus(&db);
     let catalog = CatalogService::new(db.clone(), events.clone())
         .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
-            db.clone(),
+            Some(rustok_product::in_process_product_variant_pricing_reference_port()),
             events.clone(),
             Some(rustok_pricing::PricingChannelRuntime::from(
                 rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),

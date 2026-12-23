@@ -7,7 +7,10 @@ pub mod translation_target;
 pub mod write_context;
 
 pub use price_list_owner::in_process_price_list_owner_port;
-pub use product_pricing_port::{PricingProductPricingPortAdapter, in_process_product_pricing_port};
+pub use product_pricing_port::{
+    NativeProductPricingPort, NativeProductVariantPricingReferencePort,
+    PricingProductPricingPortAdapter, in_process_product_pricing_port,
+};
 pub use read_context::{InProcessPricingReadPort, in_process_pricing_read_port};
 pub use schema::ensure_pricing_tables;
 pub(crate) use translation_changes::record_price_list_translation_change_in_tx;

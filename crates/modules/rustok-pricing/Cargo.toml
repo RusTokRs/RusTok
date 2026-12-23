@@ -25,6 +25,7 @@ server = [
     "dep:rustok-outbox-storage",
     "dep:rustok-pricing-ports",
     "dep:rustok-product",
+    "dep:rustok-product-ports",
     "dep:rustok-region-ports",
     "dep:rustok-translation-targets",
     "rustok-translation-targets/native-runtime",
@@ -38,7 +39,7 @@ service = [
     "server",
     "dep:rustok-channel",
     "dep:anyhow",
-    "dep:rustok-product-ports",
+    "rustok-product-ports/grpc-client",
     "dep:tonic",
     "dep:tokio-stream",
     "dep:url",
@@ -54,7 +55,7 @@ workspace = true
 
 [dependencies]
 anyhow = { workspace = true, optional = true }
-rustok-product-ports = { workspace = true, optional = true, features = ["grpc-client"] }
+rustok-product-ports = { workspace = true, optional = true }
 tonic = { workspace = true, optional = true, features = ["tls-ring", "tls-webpki-roots"] }
 tokio-stream = { version = "0.1", optional = true, features = ["net"] }
 url = { workspace = true, optional = true }

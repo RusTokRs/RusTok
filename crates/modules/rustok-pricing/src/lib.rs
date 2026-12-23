@@ -34,7 +34,8 @@ mod tests;
 pub use error::{PricingPublicError, map_pricing_port_error, map_pricing_service_error};
 #[cfg(feature = "server")]
 pub use integrations::{
-    InProcessPricingReadPort, InProcessPricingWritePort, PriceListTranslationChangeLifecycle,
+    InProcessPricingReadPort, InProcessPricingWritePort, NativeProductPricingPort,
+    NativeProductVariantPricingReferencePort, PriceListTranslationChangeLifecycle,
     PriceListTranslationChangeRecord, PriceListTranslationTargetProvider,
     PricingProductPricingPortAdapter, ensure_pricing_tables, in_process_price_list_owner_port,
     in_process_pricing_read_port, in_process_pricing_write_port, in_process_product_pricing_port,

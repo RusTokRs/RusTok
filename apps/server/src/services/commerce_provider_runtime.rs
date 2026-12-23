@@ -500,6 +500,24 @@ pub fn attach_commerce_provider_registries(
     };
 
     #[cfg(feature = "mod-product")]
+    let existing_product_catalog = host
+        .shared_get::<rustok_product::ProductCatalogReadRuntime>()
+        .or_else(|| server.shared_get::<rustok_product::ProductCatalogReadRuntime>());
+
+    #[cfg(all(feature = "mod-product", feature = "mod-pricing"))]
+    let product_pricing_reference = if host
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .is_some_and(|registry| !registry.contains("product"))
+    {
+        None
+    } else {
+        match existing_product_catalog.as_ref() {
+            Some(runtime) => runtime.variant_pricing_reference_port(),
+            None => Some(rustok_product::in_process_product_variant_pricing_reference_port()),
+        }
+    };
+
+    #[cfg(feature = "mod-product")]
     let product_pricing = {
         #[cfg(feature = "mod-pricing")]
         {
@@ -507,7 +525,7 @@ pub fn attach_commerce_provider_registries(
                 .shared_get::<rustok_core::events::TransactionalEventBus>()
                 .map(|event_bus| {
                     rustok_pricing::in_process_product_pricing_port(
-                        server.db_clone(),
+                        product_pricing_reference.clone(),
                         event_bus,
                         host.shared_get::<rustok_pricing::PricingChannelRuntime>()
                             .or_else(|| {
@@ -521,11 +539,6 @@ pub fn attach_commerce_provider_registries(
             None
         }
     };
-
-    #[cfg(feature = "mod-product")]
-    let existing_product_catalog = host
-        .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-        .or_else(|| server.shared_get::<rustok_product::ProductCatalogReadRuntime>());
 
     #[cfg(feature = "mod-product")]
     let product_transaction_reference = match existing_product_catalog.as_ref() {

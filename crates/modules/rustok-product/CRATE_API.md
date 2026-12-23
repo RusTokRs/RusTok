@@ -81,7 +81,7 @@ Some admin paths construct local services directly. The
 [coverage inventory](docs/implementation-plan.md#fba-deployment-scope-review-2026-11-06)
 is the scope of the present claim, not all Product API entries in this document.
 
-`ProductPricingPort` and bootstrap interfaces taking `DatabaseTransaction` are native
+`rustok-product-ports::ProductPricingPort` declares the generic lifecycle; `NativeProductPricingPort` and bootstrap interfaces taking `DatabaseTransaction` are native
 transaction-participant contracts. Their signatures are not remotely callable. Published
 contract types currently live here. The [FBA target](../../../docs/backend/module-backend-implementation.md#remote-fba-module-layout)
 moves them into `rustok-product-ports` with a runtime-independent build.
@@ -89,7 +89,7 @@ moves them into `rustok-product-ports` with a runtime-independent build.
 ## Domain Collaborations
 
 - **Taxonomy**: Product categorization, hierarchical taxonomy tree bindings, and storefront breadcrumbs. Distribution selects the native adapter through `ProductTaxonomyPortFactory`; native SSR category directories, effective forms, category-filtered catalog lists/facets, and tag-name reads consume the injected provider.
-- **Pricing Collaboration**: Transaction-aware initial price creation, base-price replacement, cleanup, and catalog projections via `ProductPricingPort`. Write calls forward the initiating actor and share the host-selected transactional Events writer; Pricing emits a validated `PriceUpdated` event for each persisted initial/replacement row in the same transaction. Product/Variant lifecycle events cover complete base-price clears and price-row deletion. Co-located direct Pricing base-price writers use `services::catalog_references::record_catalog_base_price_change_in_tx` with the locked Variant and exact `PriceUpdated` envelope to advance the catalog predecessor and refresh ledger atomically.
+- **Pricing Collaboration**: Transaction-aware initial price creation, base-price replacement, cleanup, and tenant/parent-scoped catalog projections via `rustok-product-ports::ProductPricingPort`. The selected Product owner supplies `ProductVariantPricingReferencePort`, which checks SKU/parent identities and locks in the caller transaction. Concrete native handle/error aliases remain at the owner boundary. Write calls forward the initiating actor and share the host-selected transactional Events writer; Pricing emits a validated `PriceUpdated` event for each persisted initial/replacement row in the same transaction. Product/Variant lifecycle events cover complete base-price clears and price-row deletion. Co-located direct Pricing base-price writers use `services::catalog_references::record_catalog_base_price_change_in_tx` with the locked Variant and exact `PriceUpdated` envelope to advance the catalog predecessor and refresh ledger atomically.
   Search's native base-price batch accepts up to 256 exact SKU/parent pairs
   for one tenant and optional channel, in the caller's transaction. Existing
   providers may use the default per-Product adapter; the native Pricing

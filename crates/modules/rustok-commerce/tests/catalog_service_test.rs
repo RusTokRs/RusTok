@@ -73,7 +73,7 @@ async fn setup() -> (DatabaseConnection, CatalogService) {
             owner_events.clone(),
         ))
         .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
-            db.clone(),
+            Some(rustok_product::in_process_product_variant_pricing_reference_port()),
             owner_events,
             Some(rustok_pricing::PricingChannelRuntime::from(
                 rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
@@ -3490,12 +3490,28 @@ async fn nullable_variant_patches_preserve_clear_set_and_replay_without_shipping
         "Keep and Clear must not call Shipping"
     );
     policy.mode.store(0, Ordering::SeqCst);
+    // NUMERIC(20,6) rejects the former nine-fractional-digit fixture before Shipping IO.
+    let invalid_weight = UpdateVariantInput {
+        expected_revision: Some(cleared.revision.clone()),
+        weight: Patch::Set(Decimal::from_str("0.000000001").unwrap()),
+        ..Default::default()
+    };
+    let rejected = ProductCatalogCommandPort::update_variant(
+        &service,
+        catalog_receipt_context(tenant, actor, "variant-invalid-weight"),
+        id,
+        invalid_weight,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(rejected.kind, rustok_api::PortErrorKind::Validation);
+    assert_eq!(policy.calls.load(Ordering::SeqCst), 1);
     let set = UpdateVariantInput {
         expected_revision: Some(cleared.revision),
         sku: Patch::Set("NEW-SKU".into()),
         barcode: Patch::Set("0456".into()),
         shipping_profile_slug: Patch::Set(" EXPRESS ".into()),
-        weight: Patch::Set(Decimal::from_str("0.000000001").unwrap()),
+        weight: Patch::Set(Decimal::from_str("0.000001").unwrap()),
         weight_unit: Patch::Set("kg".into()),
         ..Default::default()
     };
@@ -3507,10 +3523,7 @@ async fn nullable_variant_patches_preserve_clear_set_and_replay_without_shipping
     assert_eq!(updated.sku.as_deref(), Some("NEW-SKU"));
     assert_eq!(updated.barcode.as_deref(), Some("0456"));
     assert_eq!(updated.shipping_profile_slug.as_deref(), Some("express"));
-    assert_eq!(
-        updated.weight,
-        Some(Decimal::from_str("0.000000001").unwrap())
-    );
+    assert_eq!(updated.weight, Some(Decimal::from_str("0.000001").unwrap()));
     assert_eq!(updated.weight_unit.as_deref(), Some("kg"));
     assert_eq!(policy.calls.load(Ordering::SeqCst), 2);
     policy.mode.store(2, Ordering::SeqCst);

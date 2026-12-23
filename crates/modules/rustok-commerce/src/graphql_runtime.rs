@@ -444,7 +444,7 @@ pub(crate) fn product_catalog_read_runtime_for_current_graphql_scope(
         .try_with(Clone::clone)
         .unwrap_or_else(|_| {
             let pricing = rustok_pricing::in_process_product_pricing_port(
-                db.clone(),
+                Some(rustok_product::in_process_product_variant_pricing_reference_port()),
                 event_bus.clone(),
                 pricing_channel_runtime_for_current_graphql_scope(db.clone()),
             );
@@ -471,7 +471,7 @@ pub(crate) fn product_catalog_command_runtime_for_current_graphql_scope(
         .try_with(Clone::clone)
         .unwrap_or_else(|_| {
             let pricing =
-                rustok_pricing::in_process_product_pricing_port(db.clone(), event_bus.clone(), pricing_channel_runtime_for_current_graphql_scope(db.clone()));
+                rustok_pricing::in_process_product_pricing_port(Some(rustok_product::in_process_product_variant_pricing_reference_port()), event_bus.clone(), pricing_channel_runtime_for_current_graphql_scope(db.clone()));
             let inventory = rustok_inventory::in_process_product_inventory_port(crate::services::context::embedded_inventory_transaction_reference(), db.clone(), event_bus.clone());
             let runtime = ProductCatalogCommandRuntime::in_process_with_collaborators(
                 db.clone(),

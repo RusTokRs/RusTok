@@ -369,7 +369,7 @@ Never regenerate over an existing owner to bring its code up to date.
 
 ### Public contract migration by module
 
-**Current contract inventory, 2026-12-23 (source revision `07db5ff445` plus the Pricing/Region cutover).**
+**Current contract inventory, 2026-12-23 (source revision `c6a85ef09b` plus the Product pricing lifecycle cutover).**
 The full metadata inventory contains 70 native owners, 27 nested ports packages,
 55 portable import pairs, and 63 runtime import pairs. The active review below
 excludes Automation and Workflow, which are separate work: 68 owners, 26 nested
@@ -521,7 +521,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`pages`](../../crates/modules/rustok-pages/docs/implementation-plan.md) | [`PageCacheInvalidationPort`](../../crates/modules/rustok-pages/src/cache_invalidation.rs) | content, events, page_builder | **P** channel, search / **R** channel, content, page_builder, tenant | No package | Review | Verify published revisions after invalidation and reject expired previews. |
 | [`party`](../../crates/modules/rustok-party/docs/implementation-plan.md) | [`PartySearchProjectionSource`](../../crates/modules/rustok-party/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether counterparty data may enter public Search. Verify the approved scope or exclusion. |
 | [`payment`](../../crates/modules/rustok-payment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-payment/ports/Cargo.toml) | [`PaymentCollectionPort`](../../crates/modules/rustok-payment/ports/src/collection.rs) | — | — | Pass | Review | Resolve an uncertain collection by identity before repeating a charge. |
-| [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product, region / **R** channel, product | Blocked | Partial | Native Pricing server feature consumes the host-selected Channel and Region contracts; the standalone service-only Channel dependency and Product runtime remain. Region currency reads and native borrowed snapshot proof are selected explicitly; 108 scoped Rust tests passed, server and four SSR profiles and Commerce/Distribution test targets compile. Reject stale prices in the Index comparison; bind one channel and currency. |
+| [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product, region / **R** channel, product | Blocked | Partial | Native Pricing server feature consumes the host-selected Channel and Region contracts; the standalone service-only Channel dependency and Product runtime remain. Region currency reads and native borrowed snapshot proof are selected explicitly; 108 scoped Rust tests passed, server and four SSR profiles and Commerce/Distribution test targets compile. The reverse Product pricing lifecycle and native SKU reference now use the portable Product ports; 715 owner/Commerce tests passed including transaction/outbox rollback and foreign SKU refusal; strict Clippy, server/four SSR profiles and all selected consumer test targets compile. Forward catalog, price-revision and Index dependencies remain. Reject stale prices in the Index comparison; bind one channel and currency. |
 | [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductTaxonomyPort`](../../crates/modules/rustok-product/src/ports/taxonomy.rs) | taxonomy | **P** channel, flex, media, pricing, search, taxonomy / **R** events, flex | Blocked | Partial | [Product → Taxonomy](#next-open-binding): portable reads and native SQLite tag reuse and rollback verified; server factory selection and other Product contracts remain open. |
 | [`product_bundles`](../../crates/modules/rustok-product-bundles/docs/implementation-plan.md) | [`BundlePort`](../../crates/modules/rustok-product-bundles/src/ports.rs) | product | **R** product | No package | Review | Recheck component eligibility after a Product revision changes. |
 | [`product_relations`](../../crates/modules/rustok-product-relations/docs/implementation-plan.md) | [`ProductRelationsPort`](../../crates/modules/rustok-product-relations/src/ports/mod.rs) | product | **R** pricing, product | No package | Review | Filter hidden related products before pagination and price display. |
@@ -562,7 +562,7 @@ counting and paging. Include a missing eligible row in the comparison.
 
 #### Contract package layout checks
 
-**Current strict check (2026-12-23, `07db5ff445` plus Pricing/Region cutover, ignoring Automation/Workflow):**
+**Current strict check (2026-12-23, `c6a85ef09b` plus Product pricing lifecycle cutover, ignoring Automation/Workflow):**
 19/26 pass, 7/26 blocked. The first blocker is not a whole-owner review.
 
 | Current result | Owners | Next action |

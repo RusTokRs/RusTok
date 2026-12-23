@@ -123,7 +123,7 @@ async fn run(db: &TestDatabase) -> TestResult<()> {
     }
     let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.owner.clone())));
     let pricing = rustok_pricing::in_process_product_pricing_port(
-        db.owner.clone(),
+        Some(rustok_product::in_process_product_variant_pricing_reference_port()),
         events.clone(),
         Some(crate::in_process_pricing_channel_runtime(db.owner.clone())),
     );

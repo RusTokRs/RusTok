@@ -82,6 +82,10 @@ mod translation_target;
 #[cfg(feature = "server")]
 mod variant_identity_read_port;
 #[cfg(feature = "server")]
+mod variant_pricing_reference_port;
+#[cfg(feature = "server")]
+pub use variant_pricing_reference_port::in_process_product_variant_pricing_reference_port;
+#[cfg(feature = "server")]
 mod variant_inventory_reference_read_port;
 #[cfg(feature = "server")]
 pub use variant_inventory_reference_read_port::{
@@ -134,11 +138,12 @@ pub use ports::{
     InventoryConnection, LegacyAdminProductsRequest, LegacyStorefrontProductList,
     LegacyStorefrontProductListItem, LegacyStorefrontProductsRequest, MAX_ADMIN_PRODUCTS_PER_PAGE,
     MAX_CATALOG_DELETE_VARIANTS, MAX_PUBLISHED_PRODUCTS_PER_PAGE, NativeProductInventoryPort,
-    NoopProductInventoryPort, NoopProductTaxonomyPort, PricingConnection, ProductCatalogReadPort,
-    ProductInitialInventory, ProductInventoryDeletionBlocker, ProductInventoryPort,
-    ProductInventoryQuantityBlocker, ProductPricingPort, ProductProjectionRequest,
-    ProductTaxonomyCategorySnapshot, ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort,
-    PublishedProductsRequest, StorefrontCatalogFacetsRequest, StorefrontProductProjectionRequest,
+    NativeProductPricingPort, NativeProductVariantPricingReferencePort, NoopProductInventoryPort,
+    NoopProductTaxonomyPort, PricingConnection, ProductCatalogReadPort, ProductInitialInventory,
+    ProductInventoryDeletionBlocker, ProductInventoryPort, ProductInventoryQuantityBlocker,
+    ProductPricingPort, ProductProjectionRequest, ProductTaxonomyCategorySnapshot,
+    ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort, PublishedProductsRequest,
+    StorefrontCatalogFacetsRequest, StorefrontProductProjectionRequest,
     StorefrontProductProjectionSubject, StorefrontVariantProductProjectionRequest,
     TaxonomyConnection, VariantProductProjectionRequest,
 };

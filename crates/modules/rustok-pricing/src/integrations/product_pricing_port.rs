@@ -1,4 +1,4 @@
-//! Adapter implementing `rustok_product::ProductPricingPort` for the Product catalog.
+//! Adapter implementing `rustok_product_ports::ProductPricingPort` for the Product catalog.
 //!
 //! Provides transactional price authoring/cleanup and catalog price projections without
 //! exposing private Pricing persistence entities or table structures to Product.
@@ -12,14 +12,14 @@ use rustok_events::DomainEvent;
 
 use async_trait::async_trait;
 use rustok_commerce_foundation::CommerceError as PricingError;
-use rustok_product::CommerceError as ProductError;
-use rustok_product::StorefrontProductListPrice;
-use rustok_product::ports::pricing::{
-    CatalogBasePriceSnapshot, InitialPrice, MAX_STOREFRONT_BASE_PRICE_SKUS, PricingConnection,
-    ProductPricingPort,
+use rustok_product_ports::{
+    CatalogBasePriceSnapshot, InitialPrice, MAX_STOREFRONT_BASE_PRICE_SKUS,
+    MAX_STOREFRONT_LIST_PRICE_SKUS, ProductPricingFailure, ProductPricingPort,
+    ProductVariantPricingReferencePort, StorefrontProductListPrice,
 };
 use sea_orm::{
-    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
+    AccessMode, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
+    EntityTrait, IsolationLevel, QueryFilter, QuerySelect, TransactionTrait,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -27,6 +27,18 @@ use uuid::Uuid;
 
 use crate::entities::price;
 use crate::services::bootstrap::{BootstrapService, catalog_base_scope};
+
+type ProductError = ProductPricingFailure<DbErr, rustok_core::error::Error>;
+type PricingConnection<'a> =
+    rustok_product_ports::PricingConnection<'a, DatabaseConnection, DatabaseTransaction>;
+pub type NativeProductPricingPort = dyn ProductPricingPort<
+        Connection = DatabaseConnection,
+        Transaction = DatabaseTransaction,
+        DatabaseError = DbErr,
+        CoreError = rustok_core::error::Error,
+    >;
+pub type NativeProductVariantPricingReferencePort =
+    dyn ProductVariantPricingReferencePort<Transaction = DatabaseTransaction, StorageError = DbErr>;
 
 const PRIMARY_CATALOG_CURRENCY_CODE: &str = "USD";
 
@@ -121,16 +133,19 @@ fn canonicalize_initial_price_channel_scope(
 
 /// Adapter providing ProductPricingPort backed by the native Pricing database.
 pub struct PricingProductPricingPortAdapter {
-    _db: DatabaseConnection,
+    product_reference: Option<Arc<NativeProductVariantPricingReferencePort>>,
     channel_reference_read: Option<Arc<dyn ChannelReferenceReadPort>>,
     channel_write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
     event_bus: TransactionalEventBus,
 }
 
 impl PricingProductPricingPortAdapter {
-    pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
+    pub fn new(
+        product_reference: Option<Arc<NativeProductVariantPricingReferencePort>>,
+        event_bus: TransactionalEventBus,
+    ) -> Self {
         Self {
-            _db: db,
+            product_reference,
             channel_reference_read: None,
             channel_write_reference: None,
             event_bus,
@@ -173,13 +188,19 @@ impl PricingProductPricingPortAdapter {
         let _event_id = self
             .event_bus
             .publish_in_tx_with_envelope_id(txn, tenant_id, Some(actor_id), event)
-            .await?;
+            .await
+            .map_err(ProductError::Core)?;
         Ok(())
     }
 }
 
 #[async_trait]
 impl ProductPricingPort for PricingProductPricingPortAdapter {
+    type Connection = DatabaseConnection;
+    type Transaction = DatabaseTransaction;
+    type DatabaseError = DbErr;
+    type CoreError = rustok_core::error::Error;
+
     async fn create_initial_prices_in_tx(
         &self,
         txn: &DatabaseTransaction,
@@ -193,14 +214,9 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
             if let std::collections::hash_map::Entry::Vacant(entry) =
                 variant_products.entry(price.variant_id)
             {
-                let variant_product_id =
-                    crate::services::pricing::scope::load_variant_for_update_in_tx(
-                        txn,
-                        tenant_id,
-                        price.variant_id,
-                    )
-                    .await
-                    .map_err(map_catalog_scope_error)?;
+                let variant_product_id = self
+                    .lock_variant_for_pricing(txn, tenant_id, price.variant_id)
+                    .await?;
                 entry.insert(variant_product_id);
             }
             let channel_scope = crate::services::pricing::scope::resolve_channel_scope_in_tx(
@@ -329,11 +345,9 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
         variant_id: Uuid,
         prices: Vec<InitialPrice>,
     ) -> Result<(), ProductError> {
-        let variant_product_id = crate::services::pricing::scope::load_variant_for_update_in_tx(
-            txn, tenant_id, variant_id,
-        )
-        .await
-        .map_err(map_catalog_scope_error)?;
+        let variant_product_id = self
+            .lock_variant_for_pricing(txn, tenant_id, variant_id)
+            .await?;
         if prices.iter().any(|price| {
             price.variant_id != variant_id
                 || price.channel_id.is_some()
@@ -423,62 +437,54 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         variant_ids: &[Uuid],
-    ) -> Result<(), rustok_product::CommerceError> {
+    ) -> Result<(), ProductError> {
         let mut validated_variants = HashSet::new();
         for variant_id in variant_ids {
             if validated_variants.insert(*variant_id) {
-                crate::services::pricing::scope::load_variant_for_update_in_tx(
-                    txn,
-                    tenant_id,
-                    *variant_id,
-                )
-                .await
-                .map_err(map_catalog_scope_error)?;
+                self.lock_variant_for_pricing(txn, tenant_id, *variant_id)
+                    .await?;
             }
         }
         BootstrapService::delete_prices_for_variants_in_tx(txn, variant_ids)
             .await
-            .map_err(rustok_product::CommerceError::from)
+            .map_err(ProductError::from)
     }
 
     async fn load_catalog_base_prices_for_variants(
         &self,
         conn: PricingConnection<'_>,
+        tenant_id: Uuid,
+        product_id: Uuid,
         variant_ids: &[Uuid],
-    ) -> Result<Vec<CatalogBasePriceSnapshot>, rustok_product::CommerceError> {
-        if variant_ids.is_empty() {
-            return Ok(Vec::new());
+    ) -> Result<Vec<CatalogBasePriceSnapshot>, ProductError> {
+        let requested = variant_ids
+            .iter()
+            .map(|&sku| (sku, product_id))
+            .collect::<HashMap<_, _>>();
+        if product_id.is_nil()
+            || requested.len() != variant_ids.len()
+            || requested.len() > MAX_STOREFRONT_BASE_PRICE_SKUS
+        {
+            return Err(ProductError::Validation(
+                "Invalid catalog base price scope".into(),
+            ));
         }
-
-        let mut models = match conn {
-            PricingConnection::Connection(c) => {
-                price::Entity::find()
-                    .filter(price::Column::VariantId.is_in(variant_ids.iter().copied()))
-                    .filter(catalog_base_scope())
-                    .all(c)
-                    .await?
+        match conn {
+            PricingConnection::Transaction(txn) => {
+                self.load_catalog_base_prices_in_tx(txn, tenant_id, &requested, variant_ids)
+                    .await
             }
-            PricingConnection::Transaction(tx) => {
-                price::Entity::find()
-                    .filter(price::Column::VariantId.is_in(variant_ids.iter().copied()))
-                    .filter(catalog_base_scope())
-                    .all(tx)
-                    .await?
+            PricingConnection::Connection(db) => {
+                let txn = begin_pricing_read(db).await?;
+                let result = self
+                    .load_catalog_base_prices_in_tx(&txn, tenant_id, &requested, variant_ids)
+                    .await;
+                let rollback = txn.rollback().await;
+                let prices = result?;
+                rollback?;
+                Ok(prices)
             }
-        };
-
-        sort_catalog_base_prices(&mut models);
-
-        Ok(models
-            .into_iter()
-            .map(|model| CatalogBasePriceSnapshot {
-                id: model.id,
-                variant_id: model.variant_id,
-                currency_code: model.currency_code,
-                amount: model.amount,
-                compare_at_amount: model.compare_at_amount,
-            })
-            .collect())
+        }
     }
 
     async fn load_storefront_variant_base_prices_in_tx(
@@ -511,34 +517,16 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
         variant_to_product: &HashMap<Uuid, Uuid>,
         public_channel_slug: Option<&str>,
     ) -> Result<Vec<CatalogBasePriceSnapshot>, ProductError> {
-        use rustok_product::services::catalog_references::find_variant_references_in_conn;
-
-        if tenant_id.is_nil()
-            || variant_to_product.len() > MAX_STOREFRONT_BASE_PRICE_SKUS
-            || variant_to_product
-                .iter()
-                .any(|(sku, product)| sku.is_nil() || product.is_nil())
-        {
+        if variant_to_product.len() > MAX_STOREFRONT_BASE_PRICE_SKUS {
             return Err(ProductError::Validation(
                 "Invalid storefront SKU base price scope".into(),
             ));
         }
-        if variant_to_product.is_empty() {
-            return Ok(Vec::new());
-        }
         let variant_ids: Vec<_> = variant_to_product.keys().copied().collect();
-        let references = find_variant_references_in_conn(txn, tenant_id, &variant_ids).await?;
-        let mut observed = HashSet::new();
-        if references.len() != variant_ids.len()
-            || references.iter().any(|sku| {
-                sku.tenant_id != tenant_id
-                    || variant_to_product.get(&sku.variant_id) != Some(&sku.product_id)
-                    || !observed.insert(sku.variant_id)
-            })
-        {
-            return Err(ProductError::Conflict(
-                "Storefront SKU Pricing ownership could not be verified".into(),
-            ));
+        self.prove_variant_parents(txn, tenant_id, variant_to_product, &variant_ids)
+            .await?;
+        if variant_ids.is_empty() {
+            return Ok(Vec::new());
         }
 
         let channel = if let Some(slug) = public_channel_slug {
@@ -562,7 +550,7 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
 
         // INVARIANT: every requested SKU and its parent were proved tenant-scoped
         // above in the same caller-owned transaction; prices have no tenant column.
-        let row_limit = variant_ids.len() * rustok_product::dto::MAX_VARIANT_PRICE_ROWS;
+        let row_limit = variant_ids.len() * rustok_product_ports::dto::MAX_VARIANT_PRICE_ROWS;
         let prices = price::Entity::find()
             .filter(price::Column::VariantId.is_in(variant_ids.iter().copied()))
             .filter(price::Column::PriceListId.is_null())
@@ -582,7 +570,7 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
         for row in &prices {
             let count = counts.entry(row.variant_id).or_default();
             *count += 1;
-            if *count > rustok_product::dto::MAX_VARIANT_PRICE_ROWS {
+            if *count > rustok_product_ports::dto::MAX_VARIANT_PRICE_ROWS {
                 return Err(ProductError::Conflict(
                     "Storefront SKU Pricing exceeds its read bound".into(),
                 ));
@@ -599,86 +587,218 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
     async fn load_storefront_list_prices(
         &self,
         conn: PricingConnection<'_>,
+        tenant_id: Uuid,
         variant_to_product: &HashMap<Uuid, Uuid>,
         variant_ids: &[Uuid],
         currency_code: Option<&str>,
         public_channel_slug: Option<&str>,
-    ) -> Result<HashMap<Uuid, StorefrontProductListPrice>, rustok_product::CommerceError> {
+    ) -> Result<HashMap<Uuid, StorefrontProductListPrice>, ProductError> {
+        match conn {
+            PricingConnection::Transaction(txn) => {
+                self.load_storefront_list_prices_in_tx(
+                    txn,
+                    tenant_id,
+                    variant_to_product,
+                    variant_ids,
+                    currency_code,
+                    public_channel_slug,
+                )
+                .await
+            }
+            PricingConnection::Connection(db) => {
+                let txn = begin_pricing_read(db).await?;
+                let result = self
+                    .load_storefront_list_prices_in_tx(
+                        &txn,
+                        tenant_id,
+                        variant_to_product,
+                        variant_ids,
+                        currency_code,
+                        public_channel_slug,
+                    )
+                    .await;
+                let rollback = txn.rollback().await;
+                let prices = result?;
+                rollback?;
+                Ok(prices)
+            }
+        }
+    }
+}
+
+async fn begin_pricing_read(db: &DatabaseConnection) -> Result<DatabaseTransaction, ProductError> {
+    match db.get_database_backend() {
+        DbBackend::Postgres | DbBackend::MySql => Ok(db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?),
+        DbBackend::Sqlite => Ok(db.begin().await?),
+        _ => Err(ProductError::Unavailable),
+    }
+}
+
+impl PricingProductPricingPortAdapter {
+    fn product_reference(&self) -> Result<&NativeProductVariantPricingReferencePort, ProductError> {
+        self.product_reference
+            .as_deref()
+            .ok_or(ProductError::Unavailable)
+    }
+
+    async fn lock_variant_for_pricing(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        variant_id: Uuid,
+    ) -> Result<Uuid, ProductError> {
+        if tenant_id.is_nil() || variant_id.is_nil() {
+            return Err(ProductError::Validation(
+                "tenant_id and variant_id must not be nil UUIDs".into(),
+            ));
+        }
+        let proof = self
+            .product_reference()?
+            .lock_variant_for_pricing_in_tx(txn, tenant_id, variant_id)
+            .await?
+            .ok_or(ProductError::VariantNotFound(variant_id))?;
+        if proof.tenant_id != tenant_id
+            || proof.variant_id != variant_id
+            || proof.product_id.is_nil()
+        {
+            return Err(ProductError::Conflict(
+                "Pricing SKU ownership could not be verified".into(),
+            ));
+        }
+        Ok(proof.product_id)
+    }
+
+    async fn prove_variant_parents(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        requested: &HashMap<Uuid, Uuid>,
+        variant_ids: &[Uuid],
+    ) -> Result<(), ProductError> {
+        if tenant_id.is_nil()
+            || requested.len() != variant_ids.len()
+            || variant_ids.len() > MAX_STOREFRONT_LIST_PRICE_SKUS
+            || requested
+                .iter()
+                .any(|(sku, parent)| sku.is_nil() || parent.is_nil())
+            || variant_ids.iter().copied().collect::<HashSet<_>>().len() != variant_ids.len()
+            || variant_ids.iter().any(|id| !requested.contains_key(id))
+        {
+            return Err(ProductError::Validation("Invalid Pricing SKU scope".into()));
+        }
+        if requested.is_empty() {
+            return Ok(());
+        }
+        let owner = self.product_reference()?;
+        for batch in variant_ids.chunks(MAX_STOREFRONT_BASE_PRICE_SKUS) {
+            let proof = owner
+                .read_variant_parents_in_tx(txn, tenant_id, batch)
+                .await?;
+            let expected = batch.iter().copied().collect::<HashSet<_>>();
+            let mut observed = HashSet::new();
+            if proof.len() != batch.len()
+                || proof.iter().any(|row| {
+                    row.tenant_id != tenant_id
+                        || !expected.contains(&row.variant_id)
+                        || requested.get(&row.variant_id) != Some(&row.product_id)
+                        || !observed.insert(row.variant_id)
+                })
+            {
+                return Err(ProductError::Conflict(
+                    "Storefront SKU Pricing ownership could not be verified".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    async fn load_catalog_base_prices_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        requested: &HashMap<Uuid, Uuid>,
+        variant_ids: &[Uuid],
+    ) -> Result<Vec<CatalogBasePriceSnapshot>, ProductError> {
+        self.prove_variant_parents(txn, tenant_id, requested, variant_ids)
+            .await?;
+        if variant_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut models = price::Entity::find()
+            .filter(price::Column::VariantId.is_in(variant_ids.iter().copied()))
+            .filter(catalog_base_scope())
+            .all(txn)
+            .await?;
+        sort_catalog_base_prices(&mut models);
+        Ok(models
+            .into_iter()
+            .map(|model| CatalogBasePriceSnapshot {
+                id: model.id,
+                variant_id: model.variant_id,
+                currency_code: model.currency_code,
+                amount: model.amount,
+                compare_at_amount: model.compare_at_amount,
+            })
+            .collect())
+    }
+
+    async fn load_storefront_list_prices_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        requested: &HashMap<Uuid, Uuid>,
+        variant_ids: &[Uuid],
+        currency_code: Option<&str>,
+        public_channel_slug: Option<&str>,
+    ) -> Result<HashMap<Uuid, StorefrontProductListPrice>, ProductError> {
+        self.prove_variant_parents(txn, tenant_id, requested, variant_ids)
+            .await?;
         if variant_ids.is_empty() {
             return Ok(HashMap::new());
         }
-
-        let prices = match conn {
-            PricingConnection::Connection(c) => {
-                price::Entity::find()
-                    .filter(price::Column::VariantId.is_in(variant_ids.iter().copied()))
-                    .all(c)
-                    .await?
-            }
-            PricingConnection::Transaction(tx) => {
-                price::Entity::find()
-                    .filter(price::Column::VariantId.is_in(variant_ids.iter().copied()))
-                    .all(tx)
-                    .await?
-            }
-        };
-
-        // Product supplies a tenant-filtered Variant set. Resolve its channel
-        // on the same connection/snapshot before admitting any scoped price.
+        let mut prices = Vec::new();
+        for batch in variant_ids.chunks(MAX_STOREFRONT_BASE_PRICE_SKUS) {
+            let rows = price::Entity::find()
+                .filter(price::Column::VariantId.is_in(batch.iter().copied()))
+                .filter(price::Column::PriceListId.is_null())
+                .filter(price::Column::RegionId.is_null())
+                .filter(price::Column::MinQuantity.is_null())
+                .filter(price::Column::MaxQuantity.is_null())
+                .all(txn)
+                .await?;
+            prices.extend(rows);
+        }
         let channel = if let Some(slug) = public_channel_slug
             && prices
                 .iter()
                 .any(|price| price.channel_id.is_some() || price.channel_slug.is_some())
         {
-            resolve_storefront_list_channel(
+            crate::services::pricing::scope::resolve_channel_identity(
                 self.channel_reference_read.as_deref(),
-                conn,
-                variant_ids[0],
-                slug,
+                ChannelReferenceConnection::Transaction(txn),
+                tenant_id,
+                None,
+                Some(slug),
             )
-            .await?
+            .await
+            .map_err(map_catalog_scope_error)?
         } else {
             None
         };
         Ok(project_storefront_list_prices(
             &prices,
-            variant_to_product,
+            requested,
             currency_code,
             channel
                 .as_ref()
                 .map(|channel| (channel.id, channel.slug.as_str())),
         ))
     }
-}
-
-async fn resolve_storefront_list_channel(
-    owner: Option<&dyn ChannelReferenceReadPort>,
-    conn: PricingConnection<'_>,
-    variant_id: Uuid,
-    slug: &str,
-) -> Result<Option<rustok_channel_ports::ChannelIdentity>, ProductError> {
-    use rustok_product::services::catalog_references::variant_tenant_in_conn;
-
-    let (tenant_id, view) = match conn {
-        PricingConnection::Connection(db) => (
-            variant_tenant_in_conn(db, variant_id).await?,
-            ChannelReferenceConnection::Connection(db),
-        ),
-        PricingConnection::Transaction(txn) => (
-            variant_tenant_in_conn(txn, variant_id).await?,
-            ChannelReferenceConnection::Transaction(txn),
-        ),
-    };
-    let tenant_id = tenant_id.ok_or(ProductError::VariantNotFound(variant_id))?;
-    crate::services::pricing::scope::resolve_channel_identity(
-        owner,
-        view,
-        tenant_id,
-        None,
-        Some(slug),
-    )
-    .await
-    .map_err(map_catalog_scope_error)
 }
 
 pub(crate) fn project_storefront_list_prices(
@@ -855,11 +975,14 @@ fn select_storefront_list_price_candidates<'a>(
 
 /// Creates an in-process adapter implementing `ProductPricingPort`.
 pub fn in_process_product_pricing_port(
-    db: DatabaseConnection,
+    product_reference: Option<Arc<NativeProductVariantPricingReferencePort>>,
     event_bus: TransactionalEventBus,
     channel: Option<crate::PricingChannelRuntime>,
-) -> Arc<dyn ProductPricingPort> {
-    Arc::new(PricingProductPricingPortAdapter::new(db, event_bus).with_channel_runtime(channel))
+) -> Arc<NativeProductPricingPort> {
+    Arc::new(
+        PricingProductPricingPortAdapter::new(product_reference, event_bus)
+            .with_channel_runtime(channel),
+    )
 }
 
 #[cfg(test)]

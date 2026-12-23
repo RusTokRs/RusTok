@@ -115,6 +115,7 @@ pub struct ProductCatalogReadRuntime {
         Option<Arc<dyn ProductVariantInventoryReferenceReadPort>>,
     variant_inventory_transaction_port:
         Option<Arc<crate::NativeProductVariantInventoryTransactionPort>>,
+    variant_pricing_reference_port: Option<Arc<crate::NativeProductVariantPricingReferencePort>>,
     schema_read_port: Option<Arc<dyn ProductCatalogSchemaReadPort>>,
     storefront_attribute_filter_read_port:
         Option<Arc<dyn ProductStorefrontAttributeFilterReadPort>>,
@@ -138,6 +139,7 @@ impl ProductCatalogReadRuntime {
             variant_identity_read_port: None,
             variant_inventory_reference_read_port: None,
             variant_inventory_transaction_port: None,
+            variant_pricing_reference_port: None,
             schema_read_port: None,
             storefront_attribute_filter_read_port: None,
             storefront_http_read_port: None,
@@ -157,7 +159,7 @@ impl ProductCatalogReadRuntime {
     pub fn in_process_with_pricing(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        pricing_port: Option<Arc<dyn crate::ProductPricingPort>>,
+        pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
     ) -> Self {
         Self::in_process_with_collaborators(db, event_bus, pricing_port, None, None)
     }
@@ -166,7 +168,7 @@ impl ProductCatalogReadRuntime {
     pub fn in_process_with_collaborators(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        pricing_port: Option<Arc<dyn crate::ProductPricingPort>>,
+        pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
         inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
         taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
     ) -> Self {
@@ -183,7 +185,7 @@ impl ProductCatalogReadRuntime {
     pub fn in_process_with_flex_schema(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        pricing_port: Option<Arc<dyn crate::ProductPricingPort>>,
+        pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
         inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
         taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
         flex_schema: Option<Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>,
@@ -221,6 +223,9 @@ impl ProductCatalogReadRuntime {
             )
             .with_variant_inventory_transaction_port(
                 crate::in_process_product_variant_inventory_transaction_port(),
+            )
+            .with_variant_pricing_reference_port(
+                crate::in_process_product_variant_pricing_reference_port(),
             )
             .with_attached_values_read_port(catalog)
     }
@@ -274,6 +279,20 @@ impl ProductCatalogReadRuntime {
         &self,
     ) -> Option<Arc<crate::NativeProductVariantInventoryTransactionPort>> {
         self.variant_inventory_transaction_port.clone()
+    }
+
+    pub fn with_variant_pricing_reference_port(
+        mut self,
+        port: Arc<crate::NativeProductVariantPricingReferencePort>,
+    ) -> Self {
+        self.variant_pricing_reference_port = Some(port);
+        self
+    }
+
+    pub fn variant_pricing_reference_port(
+        &self,
+    ) -> Option<Arc<crate::NativeProductVariantPricingReferencePort>> {
+        self.variant_pricing_reference_port.clone()
     }
 
     pub fn with_schema_read_port(
@@ -524,7 +543,7 @@ impl ProductCatalogCommandRuntime {
     pub fn in_process_with_pricing(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        pricing_port: Option<Arc<dyn crate::ProductPricingPort>>,
+        pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
     ) -> Self {
         Self::in_process_with_collaborators(db, event_bus, pricing_port, None, None)
     }
@@ -533,7 +552,7 @@ impl ProductCatalogCommandRuntime {
     pub fn in_process_with_collaborators(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        pricing_port: Option<Arc<dyn crate::ProductPricingPort>>,
+        pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
         inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
         taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
     ) -> Self {
