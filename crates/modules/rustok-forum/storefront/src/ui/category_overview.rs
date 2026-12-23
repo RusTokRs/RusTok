@@ -222,7 +222,7 @@ pub fn CategoryOverview(
     view! {
         <div class="space-y-6">
             // Header stats banner and search input
-            <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-border bg-card p-4 shadow-sm">
+            <div class="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between rounded-2xl border border-border bg-card p-4 shadow-sm">
                 <div class="flex flex-wrap items-center gap-3 text-xs font-medium text-muted-foreground">
                     <span class="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 font-semibold text-primary">
                         <span class="h-2 w-2 rounded-full bg-primary"></span>
@@ -245,7 +245,7 @@ pub fn CategoryOverview(
                     </span>
                 </div>
 
-                <div class="relative min-w-64 max-w-sm">
+                <div class="relative w-full min-w-0 max-w-sm sm:flex-1 sm:basis-48">
                     <input
                         type="search"
                         placeholder="Filter categories or subcategories…"
@@ -292,26 +292,26 @@ pub fn CategoryOverview(
                                 let content_lang = forum_storefront_content_lang(category.effective_locale.as_str());
 
                                 view! {
-                                    <div class="group relative flex flex-col justify-between overflow-hidden rounded-[1.75rem] border border-border bg-card p-6 shadow-sm transition hover:border-primary/40 hover:shadow-md">
+                                    <div class="group relative flex min-w-0 flex-col justify-between overflow-hidden rounded-[1.75rem] border border-border bg-card p-4 shadow-sm transition hover:border-primary/40 hover:shadow-md sm:p-6">
                                         <span class=format!("absolute inset-y-0 left-0 w-1.5 transition-all group-hover:w-2 {accent_class}")></span>
 
                                         <div class="pl-3">
                                             <ForumCategoryCover url=category.cover_url.clone() />
-                                            <div class="flex items-start justify-between gap-4">
-                                                <div class="flex items-start gap-3">
+                                            <div class="flex flex-wrap items-start justify-between gap-3">
+                                                <div class="flex min-w-0 grow basis-40 items-start gap-3">
                                                     <ForumCategoryImage url=category.image_url.clone() fallback=icon_display
                                                         class="h-11 w-11 rounded-2xl bg-primary/10 text-lg font-bold text-primary shadow-sm".to_string() />
-                                                    <div>
+                                                    <div class="min-w-0 flex-1">
                                                         <CategoryOverviewLink
                                                             href=href.clone()
                                                             category_id=cat_id
                                                             on_select=on_select_category
-                                                            class="text-left text-lg font-semibold text-card-foreground transition hover:text-primary"
+                                                            class="text-start text-lg font-semibold text-card-foreground transition hover:text-primary [overflow-wrap:anywhere]"
                                                         >
                                                             {category.name.clone()}
                                                         </CategoryOverviewLink>
                                                         <div class="mt-0.5 flex items-center gap-2">
-                                                            <span class="font-mono text-xs text-muted-foreground">
+                                                            <span class="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
                                                                 {format!("/{}", category.slug)}
                                                             </span>
                                                         </div>
@@ -322,13 +322,13 @@ pub fn CategoryOverview(
                                                     href
                                                     category_id=browse_id
                                                     on_select=on_select_category
-                                                    class="shrink-0 rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted"
+                                                    class="ms-auto max-w-full rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:border-primary hover:bg-muted [overflow-wrap:anywhere]"
                                                 >
                                                     "Browse →"
                                                 </CategoryOverviewLink>
                                             </div>
 
-                                            <p class="mt-3 text-sm leading-6 text-muted-foreground line-clamp-2">
+                                            <p class="mt-3 text-sm leading-6 text-muted-foreground line-clamp-2 [overflow-wrap:anywhere]">
                                                 {category.description.clone().unwrap_or_else(|| "No description provided for this section.".to_string())}
                                             </p>
 
@@ -352,13 +352,13 @@ pub fn CategoryOverview(
                                                                         href
                                                                         category_id=sub_id
                                                                         on_select=on_select_category
-                                                                        class="group/sub inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
+                                                                        class="group/sub inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-muted hover:shadow-sm"
                                                                     >
                                                                         <ForumCategoryImage url=category.image_url.clone()
                                                                             fallback=category.icon.clone().unwrap_or_else(|| category.name.chars().take(1).collect::<String>().to_uppercase())
                                                                             class=format!("h-5 w-5 rounded-full text-[10px] text-primary-foreground {sub_accent}") />
-                                                                        <span>{display_name}</span>
-                                                                        <span class="text-[10px] text-muted-foreground">
+                                                                        <span class="min-w-0 [overflow-wrap:anywhere]">{display_name}</span>
+                                                                        <span class="shrink-0 text-[10px] text-muted-foreground">
                                                                             {category.topic_count}
                                                                         </span>
                                                                     </CategoryOverviewLink>
@@ -372,8 +372,8 @@ pub fn CategoryOverview(
                                             }}
                                         </div>
 
-                                        <div class="mt-6 flex items-center justify-between border-t border-border/40 pl-3 pt-4 text-xs font-medium text-muted-foreground">
-                                            <div class="flex items-center gap-4">
+                                        <div class="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pl-3 pt-4 text-xs font-medium text-muted-foreground">
+                                            <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
                                                 <span class="flex items-center gap-1">
                                                     <span class="font-semibold text-foreground">{total_topics}</span>
                                                     " topics"

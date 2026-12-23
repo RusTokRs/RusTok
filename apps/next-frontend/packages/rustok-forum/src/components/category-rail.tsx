@@ -117,22 +117,22 @@ export function CategoryRail({
               />
               <div className="pl-3">
                 <div className="flex items-start justify-between gap-3">
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <h4 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
                       {isSubcategory && <span className="text-xs text-muted-foreground">↳</span>}
                       <ForumCategoryImage url={category.imageUrl} fallback={category.icon || category.name.slice(0, 1).toUpperCase()} className="h-6 w-6 rounded-md bg-primary/10 text-xs text-primary" />
-                      <span>{category.name}</span>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{category.name}</span>
                     </h4>
-                    <p className="mt-1 text-xs text-muted-foreground" dir="ltr">
+                    <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" dir="ltr">
                       c/{category.slug}
                     </p>
                   </div>
-                  <span className="rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground" title={forum('categoryTopicsTotal')} aria-label={`${category.topicCount} ${forum('categoryTopicsTotal')}`}>
+                  <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground" title={forum('categoryTopicsTotal')} aria-label={`${category.topicCount} ${forum('categoryTopicsTotal')}`}>
                     {category.topicCount}
                   </span>
                 </div>
                 {category.description && (
-                  <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">
+                  <p className="mt-2 line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">
                     {category.description}
                   </p>
                 )}

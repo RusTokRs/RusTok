@@ -95,3 +95,24 @@ test('cover editor cannot discard an in-flight upload or save by closing or relo
   assert.match(leptos, /aria-expanded=move \|\| open\.get\(\)\s+disabled=move \|\| busy\.get\(\)[\s\S]*?on:click=move \|_\| \{\s+if busy\.get_untracked\(\) \{\s+return;/);
   assert.match(leptos, /disabled=move \|\| busy\.get\(\)\s+class="text-sm underline disabled:opacity-50" on:click=move \|_\| load\.run\(\(\)\)/);
 });
+
+test('category cards keep their image, long labels and counters within narrow layouts', () => {
+  const next = readFileSync(new URL('./category-overview.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/category_overview.rs', import.meta.url), 'utf8');
+  for (const source of [next, leptos]) {
+    assert.match(source, /relative w-full min-w-0 max-w-sm sm:flex-1 sm:basis-48/);
+    assert.match(source, /flex min-w-0 grow basis-40 items-start gap-3/);
+    assert.match(source, /ms-auto max-w-full rounded-full/);
+    assert.match(source, /group\/sub inline-flex min-w-0 max-w-full/);
+    assert.match(source, /min-w-0 \[overflow-wrap:anywhere\]/);
+    assert.match(source, /flex flex-wrap items-center justify-between gap-2 border-t/);
+  }
+  const rail = readFileSync(new URL('./category-rail.tsx', import.meta.url), 'utf8');
+  const section = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
+  const rustSection = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  assert.match(rail, /min-w-0 \[overflow-wrap:anywhere\][^>]*>\{category.name\}/);
+  assert.match(rail, /shrink-0 rounded-full border border-border px-2/);
+  assert.match(section, /min-w-0 \[overflow-wrap:anywhere\][^>]*>\{child.name\}/);
+  assert.match(rustSection, /min-w-0 \[overflow-wrap:anywhere\][^>]*>\{card.name\}/);
+  assert.match(rustSection, /min-w-0 \[overflow-wrap:anywhere\][^>]*>\{category.name\}/);
+});

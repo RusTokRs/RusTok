@@ -397,7 +397,7 @@ export function ForumSection({
           <ForumCategoryCover url={category?.coverUrl} />
           {/* Header & View Switcher */}
           <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-            <div className="max-w-3xl space-y-3">
+            <div className="min-w-0 max-w-3xl space-y-3">
               <span className="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1 text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
                 <span className="h-2 w-2 rounded-full bg-amber-500" />
                 <Link href={searchIndexHref}>{forum('forumIndex')}</Link>
@@ -415,13 +415,13 @@ export function ForumSection({
                 <h1 className="text-3xl font-semibold text-card-foreground" lang={category.effectiveLocale} dir="auto">
                   <span className="flex items-center gap-3">
                     <ForumCategoryImage url={category.imageUrl} fallback={category.icon || category.name.slice(0, 2).toUpperCase()} className="h-12 w-12 rounded-xl bg-primary/10 text-primary" />
-                    {category.name}
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{category.name}</span>
                   </span>
                 </h1>
               ) : (
                 <h2 className="text-3xl font-semibold text-card-foreground">{forum('sectionSubtitle')}</h2>
               )}
-              <p className="text-sm leading-6 text-muted-foreground" lang={category?.effectiveLocale} dir="auto">
+              <p className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]" lang={category?.effectiveLocale} dir="auto">
                 {category ? category.description : forum('sectionDescription')}
               </p>
             </div>
@@ -461,12 +461,12 @@ export function ForumSection({
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {children.map(child => (
                   <Link key={child.id} href={forumCategoryLink(child, indexHref, tagId, normalizedSearchQuery, activeTab)} lang={child.effectiveLocale} dir="auto"
-                    className="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
+                    className="min-w-0 rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
                     <span className="flex items-center gap-2 text-sm font-semibold">
                       <ForumCategoryImage url={child.imageUrl} fallback={child.icon || child.name.slice(0, 2).toUpperCase()} className="h-8 w-8 rounded-lg bg-primary/10 text-xs text-primary" />
-                      {child.name}
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{child.name}</span>
                     </span>
-                    {child.description && <p className="mt-1 text-xs text-muted-foreground">{child.description}</p>}
+                    {child.description && <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{child.description}</p>}
                   </Link>
                 ))}
               </div>
