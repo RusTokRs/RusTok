@@ -335,15 +335,9 @@ async fn storefront_forum_native(
             }
             None => None,
         };
-        let resolved_category_id =
-            match exact_selected_category.as_ref().map(|category| category.id) {
-                Some(id) => Some(id),
-                None if selection.has_explicit_filter() => None,
-                None => parse_optional_uuid(
-                    categories.first().map(|category| category.id.as_str()),
-                    "category_id",
-                )?,
-            };
+        // An unscoped feed must remain all topics. Only an explicitly requested
+        // or topic-derived, audience-visible category can narrow the owner read.
+        let resolved_category_id = exact_selected_category.as_ref().map(|category| category.id);
         let topic_filter = ListTopicsFilter {
             search: None,
             order: Default::default(),

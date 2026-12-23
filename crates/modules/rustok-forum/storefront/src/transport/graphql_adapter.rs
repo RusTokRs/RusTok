@@ -416,19 +416,13 @@ pub async fn fetch_storefront_forum_graphql(
         None
     };
 
-    let resolved_category_id = selected_category_id
-        .or_else(|| {
-            selected_topic
-                .as_ref()
-                .map(|topic| topic.category_id.clone())
-        })
-        .or_else(|| {
-            if selection.has_explicit_filter() {
-                None
-            } else {
-                categories.items.first().map(|item| item.id.clone())
-            }
-        });
+    // No requested category means the all-topics feed, not the first category.
+    // A directly opened topic can still provide its own category context.
+    let resolved_category_id = selected_category_id.or_else(|| {
+        selected_topic
+            .as_ref()
+            .map(|topic| topic.category_id.clone())
+    });
 
     let personalized = request_raw::<_, StorefrontForumUnreadTopicsResponse>(
         scope,

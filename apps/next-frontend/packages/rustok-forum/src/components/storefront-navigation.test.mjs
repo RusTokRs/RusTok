@@ -473,3 +473,17 @@ test('feed topic cards use compact author identity and keep reply links outside 
     assert.doesNotMatch(source, /mt-1 block text-2xl font-semibold text-foreground/);
   }
 });
+
+test('Leptos all-topics transport does not silently select the first visible category', () => {
+  const graphql = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/transport/graphql_adapter.rs', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs', import.meta.url), 'utf8');
+  const graphqlScope = graphql.slice(graphql.indexOf('let resolved_category_id ='), graphql.indexOf('let personalized =', graphql.indexOf('let resolved_category_id =')));
+  const nativeScope = native.slice(native.indexOf('let requested_category_id ='), native.indexOf('let topic_filter =', native.indexOf('let requested_category_id =')));
+  assert.match(graphqlScope, /selected_category_id.or_else/);
+  assert.match(graphqlScope, /selected_topic\s+\.as_ref\(\)\s+\.map\(\|topic\| topic.category_id.clone\(\)\)/);
+  assert.doesNotMatch(graphqlScope, /categories.items.first\(\)/);
+  assert.match(nativeScope, /requested_category_id\s+\.or_else\(\|\| selected_topic.as_ref\(\).map\(\|topic\| topic.category_id\)\)/);
+  assert.match(nativeScope, /load_audience_visible_category/);
+  assert.match(nativeScope, /let resolved_category_id = exact_selected_category.as_ref\(\).map\(\|category\| category.id\)/);
+  assert.doesNotMatch(nativeScope, /categories.first\(\)/);
+});
