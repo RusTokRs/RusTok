@@ -37,8 +37,10 @@ redesign is not a prerequisite for shipping the already working quality tool.
   passed **572 / 0 / 6**, including 108 named dataflow unit tests, and
   strict PR review found zero new findings. This is Doctor evidence,
   not overall repository CI or a new release decision.
-- The next sequential batch is saved on the prepared branch at
-  `d16824c518979dc179bdf9de74f729ea46c77f3b`: three existing-rule
+- The next sequential batch, prepared at
+  `d16824c518979dc179bdf9de74f729ea46c77f3b`, is integrated in main
+  via [PR #4924](https://github.com/RusTokRs/RusTok/pull/4924) as
+  `0590131b29c074d02c0d0287cbcae1aec4e1ec92`: three existing-rule
   maintenance changes, nine actual source-review observations
   (three metadata-only reads, four blocking helper calls, two
   quadratic Vec dedup paths), with typed negative/Clippy controls.
@@ -48,7 +50,7 @@ redesign is not a prerequisite for shipping the already working quality tool.
   parse failures, and returned identical JSON at one and four workers.
   Candidate catalog coverage: 220 source, 10 compiler, 592 owner review
   (older base). No new executable IDs, Product edits or manual full
-  CI dispatch; do not claim this packet is in main yet.
+  CI dispatch; earlier candidate counts above are historical.
 
 ### Reconciled PR candidate — 2026-12-23
 
@@ -102,6 +104,53 @@ integrated-revision acceptance remain separate; do not infer them from
 the focused results. Previous unrelated workspace CI failures do not
 constitute Doctor regressions or permission to modify other owners.
 
+### Actual integrated quality-scope acceptance candidate — 2026-12-23
+
+The maintainer integrated #4924 into main as
+`0590131b29c074d02c0d0287cbcae1aec4e1ec92` (parents
+`ccd7835e9603dbcaa207f3f2a6479ceea9f51584` and
+`8a86f59e2fdb61487e705c928ac7b4da9378f41a`).
+Its Doctor executable and test inputs, Cargo manifest/lock, xtask,
+toolchain and Doctor CI workflow match the tested PR head. The catalog
+has one concurrent owner-guidance text edit, verified by coverage.
+Retain the 22/22 focused tests and strict fmt/Clippy/remediation results
+as exact-input pre-merge evidence, not a new package-suite run.
+
+On the integrated SHA, locked offline Rust 1.100.1 builds of standalone
+Doctor and xtask succeeded. Actual entry points agree byte-for-byte
+on catalog JSON (831 entries: 220 native, 10 compiler imports, 601 owner
+review; 70 native contract-review-only), strict PR delta against the
+first parent (4 Rust files, 0 new findings, 0 AST failures, exit 0),
+and the Module Build Worker source report (9 files, 9 findings, 0 AST
+failures). Standalone one/four-worker and xtask four-worker output
+match. In a fresh temporary Git fixture, both entry points returned
+0/1/2 for clean, added high-confidence include and malformed source.
+A staged 80-finding Unicode/CRLF fixture produced byte-identical JSON,
+CSV, Markdown and advisory patch across the same three runs, passed
+`git apply --cached --check`, and preserved the different working-tree
+file. A 3,501-line source retained the last-line finding with identical
+JSON and GitHub annotation output. No patch applied, Product scanned or
+manual full CI dispatched.
+
+The prior locked release measurement below remains applicable evidence:
+all 61 resolved Doctor lock package records (including development
+dependencies) match the rehearsal main, the tested detector/CLI blobs
+match the two integrated PR heads, build profile/toolchain and xtask
+source were retained, and the measured Blog/Module Build Worker/Core
+Rust corpus is unchanged (only Blog migration README differs).
+Reuse the measured numbers and their noise caveat rather than claiming
+a fresh release measurement. No new executable IDs or production
+performance claims.
+
+**Outstanding acceptance:** the maintainer's locked Doctor package suite
+on the integrated revision, or the automatically triggered equivalent
+Doctor job on that exact commit. The [existing main CI run](https://github.com/RusTokRs/RusTok/actions/runs/51335877069)
+was pending when checked. No new full CI was dispatched. After a verified
+package result, complete the D00.3 quality baseline acceptance and record
+the quality-scope D09 decision; the wider dataflow/security redesign and
+stress/security exit criteria remain open. Retain the original internal
+release pin `f2fb4367` and freeze new speculative checks.
+
 ### Plan status and release boundary
 
 | Phase | Current status |
@@ -116,11 +165,10 @@ constitute Doctor regressions or permission to modify other owners.
 
 ### Next actions, in order
 
-1. With #4923 integrated, deliver the three verified maintenance changes
-   in one subsequent ordinary PR from refreshed main. Preserve concurrent catalog,
-   source and dependency changes. Reuse verification only where the relevant
-   exact inputs match; no forced merges, additional parallel PR workflows,
-   Product scans or full manual workspace CI.
+1. #4923 and #4924 are integrated. Preserve concurrent catalog, source
+   and dependency changes. Reuse verification only where the relevant
+   exact inputs match; no additional parallel PR workflows, Product scans
+   or full manual workspace CI.
 2. Freeze the active quality rule set for an acceptance revision. Collect
    one named, reproducible packet: catalog and compiler overlap accounting;
    scoped maintainer package tests, format/Clippy and remediation gate;
