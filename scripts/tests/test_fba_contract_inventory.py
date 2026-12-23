@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.architecture_dependency_guard import ROOT, contract_inventory
+from scripts.architecture_dependency_guard import (
+    ROOT, check_content_richtext_boundary, contract_inventory,
+)
 
 
 class FbaContractInventoryTests(unittest.TestCase):
@@ -68,6 +70,23 @@ class FbaContractInventoryTests(unittest.TestCase):
         self.assertEqual(rows["generated"]["scope"], "stock_optional")
         self.assertEqual(rows["provider"]["scope"], "stock_core")
         self.assertEqual(rows["unselected"]["scope"], "unselected")
+
+    def test_content_richtext_support_package_is_pure(self):
+        content, _ = self.owner("content")
+        policy = self.package(self.root / "crates/modules/content/richtext", "rustok-content-richtext")
+        api = self.package(self.root / "crates/libs/api", "rustok-api")
+        self.dependency(policy, api)
+        errors = []
+        check_content_richtext_boundary(self.metadata, errors)
+        self.assertEqual(errors, [])
+
+        self.dependency(policy, content, optional=True)
+        policy["dependencies"][0]["features"] = ["runtime"]
+        errors = []
+        check_content_richtext_boundary(self.metadata, errors)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("runtime features", errors[0])
+        self.assertIn("non-policy dependency", errors[1])
 
     def test_duplicate_slugs_and_missing_workspace_ports_are_refused(self):
         self.owner("same")

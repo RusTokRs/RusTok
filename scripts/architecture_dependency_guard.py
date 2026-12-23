@@ -88,6 +88,24 @@ def check_app_workspace_rules(metadata: dict, rules: dict, errors: list[str]) ->
             )
 
 
+def check_content_richtext_boundary(metadata: dict, errors: list[str]) -> None:
+    """The Content-owned policy must remain usable without any owner runtime."""
+    package = package_by_name(metadata).get("rustok-content-richtext")
+    if package is None:
+        errors.append("The portable rustok-content-richtext package is missing.")
+        return
+    allowed = {"rustok-api", "serde", "serde_json", "thiserror", "url"}
+    for dep in package.get("dependencies", []):
+        if not kind_is_runtime(dep):
+            continue
+        if dep["name"] not in allowed:
+            errors.append(f"rustok-content-richtext has non-policy dependency {dep['name']!r}.")
+        if dep["name"] == "rustok-api" and (
+            dep.get("uses_default_features", False) or set(dep.get("features", [])) & {"server", "runtime"}
+        ):
+            errors.append("rustok-content-richtext enables rustok-api runtime features.")
+
+
 def normalize_edge(edge: str) -> tuple[str, str]:
     lhs, rhs = [p.strip() for p in edge.split("->", 1)]
     return lhs, rhs
@@ -427,6 +445,7 @@ def main() -> int:
     check_app_workspace_rules(metadata, rules, errors)
     check_standalone_tools(metadata, rules, errors)
     check_domain_edges(metadata, rules, errors)
+    check_content_richtext_boundary(metadata, errors)
     check_internal_module_imports(metadata, rules, errors)
 
     if errors:

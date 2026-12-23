@@ -6,7 +6,8 @@ conversion contracts that domain modules rely on.
 
 For the active richtext boundary, neutral wire types live in
 `rustok-api::richtext`; this module owns executable profiles, validation,
-normalization, safe HTML rendering, and plain-text extraction. Domain modules
+normalization, safe HTML rendering, and plain-text extraction in the portable
+`rustok-content-richtext` package. Domain modules
 retain their locale rows and body storage. The obsolete core richtext/format
 implementation and generic shared-node service have been removed under the
 [central plan](../../../../docs/modules/rich-text-implementation-plan.md).
@@ -32,7 +33,9 @@ implementation and generic shared-node service have been removed under the
 
 ## Integration
 
-- used by `rustok-blog`, `rustok-forum`, `rustok-pages` and `rustok-comments` as a shared helper/orchestration contract;
+- Blog, Forum and Comments use the portable policy and API locale helpers;
+  the existing Blog/Forum host composition retains Content for cross-owner
+  orchestration. Pages retains its own Content runtime dependency;
 - `rustok-content-orchestration` holds the integration bridge and GraphQL mutations conversion path;
 - `apps/server` assembles GraphQL roots; the dashboard reads post counts from Blog;
 - `rustok-index` depends on canonical URL and reindex semantics, but does not become the owner of orchestration logic;

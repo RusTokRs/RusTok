@@ -22,7 +22,7 @@
 
 ## Domain Collaborations
 
-- **`rustok-content`**: Node-based backing storage for forum content items (`forum_category`, `forum_topic`, `forum_reply`).
+- **`rustok-content-richtext` / `rustok-api::locale`**: Portable Discussion profile and canonical locale selection. Forum owns its category, topic, and reply storage.
 - **Media via `rustok-media-ports`**: Attachment retention and release use the owner write port; hold inspection uses the owner read port supplied by the host. The Media implementation is a Forum test dependency only.
 - **Taxonomy owner via `ForumTaxonomyPort`**: Shared category route descriptors, localization projections, hierarchy and topic tag associations. `rustok-taxonomy` is a test-only Cargo dependency; the joint Forum+Taxonomy server distribution registers an in-process owner adapter before consumer snapshots; Rust/runtime verification remains pending.
 - **`rustok-reactions`**: Pluggable engagement provider based on the `forum.useReactions` setting.
@@ -511,7 +511,7 @@ notification source events to Notifications asynchronously.
 - Run `node scripts/verify/verify-forum-owner-boundary.mjs` after changing topic/reply service visibility or workspace consumers.
 
 ## Dependencies on Other RusToK Crates
-- `rustok-content`
+- `rustok-content-richtext` and `rustok-api::locale`
 - `rustok-core`
 - `rustok-taxonomy` for canonical Category identity/copy/hierarchy/routes/presentation and the Media owner’s `rustok-media-ports` for Forum attachment reference retention
 - `rustok-events` for the sealed Forum mention event family

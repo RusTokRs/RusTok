@@ -13,8 +13,8 @@ use crate::import_write_preparation::{
 };
 use crate::state_machine::ReplyStatus;
 use chrono::{DateTime, Utc};
+use rustok_api::locale::normalize_locale_code;
 use rustok_api::{Action, Resource};
-use rustok_content::normalize_locale_code;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};

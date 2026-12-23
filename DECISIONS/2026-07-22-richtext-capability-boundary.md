@@ -54,16 +54,21 @@ versioned runtime path.
 - `rustok-api::richtext` owns transport-neutral document, profile-identifier,
   and read-projection types plus optional transport adapters behind existing
   feature boundaries.
-- `rustok-content::richtext` owns profiles, strict structural validation,
+- The Content capability owns profiles, strict structural validation,
   normalization, safe semantic HTML rendering, plain-text extraction, limits,
-  and shared behavioral fixtures.
+  and shared behavioral fixtures in its portable `rustok-content-richtext`
+  support package. It depends only on neutral API types and pure libraries,
+  not on the Content owner runtime, storage, or module registration.
+  `rustok-content::richtext` re-exports the same policy for Content runtime
+  callers; domain consumers import the support package directly.
 - Blog, Forum, Comments, and future consumers own their fields, tables, locale
   rows/effective selection, RBAC, lifecycle, revisions, events, profile
   selection, and transport while reusing the canonical shared locale contract.
 - `rustok-core::rt_json` and the generic legacy content-format helper are
   removed after repository-owned callers move.
-- No new tenant module, module slug, shared richtext table, or standalone
-  richtext backend crate is introduced.
+- No new tenant module, module slug, shared richtext table, or independent
+  richtext backend authority is introduced. The Content-owned support package
+  is a dependency boundary, not a separately installed capability.
 
 The production read renderer is implemented once in Rust. It returns a derived
 safe HTML projection to both Next and Leptos and a shared plain-text projection
@@ -137,9 +142,9 @@ and calendar deadline.
 
 ## Rejected alternatives
 
-- **Standalone `rustok-richtext` backend crate:** rejected because accepted
-  ownership already places shared behavior in `rustok-content` and neutral
-  types in `rustok-api`.
+- **Independent `rustok-richtext` backend authority:** rejected because shared
+  behavior belongs to Content and neutral types to `rustok-api`. A portable
+  Content-owned support package preserves that authority while avoiding runtime coupling.
 - **All layers inside `rustok-content`:** rejected because browser framework
   adapters and neutral public types have separate dependency boundaries.
 - **Full Rust editor:** rejected because it would duplicate a mature browser

@@ -11,7 +11,7 @@ const temporary = await mkdtemp(resolve(tmpdir(), 'rustok-richtext-contracts-'))
 try {
   const cargo = spawnSync(
     'cargo',
-    ['run', '--quiet', '-p', 'rustok-content', '--example', 'export_richtext_contracts', '--', temporary],
+    ['run', '--quiet', '-p', 'rustok-content-richtext', '--example', 'export_richtext_contracts', '--', temporary],
     { cwd: repositoryRoot, stdio: 'inherit', shell: process.platform === 'win32' }
   );
   if (cargo.status !== 0) process.exit(cargo.status ?? 1);

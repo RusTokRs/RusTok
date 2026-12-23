@@ -18,7 +18,6 @@ pub(crate) fn blog_error_to_content_error(
         rustok_blog::BlogError::PostNotFound(id) => {
             rustok_content::ContentError::node_not_found(id)
         }
-        rustok_blog::BlogError::Content(error) => error,
         rustok_blog::BlogError::Core(error) => rustok_content::ContentError::Core(error),
         other => rustok_content::ContentError::validation(other.to_string()),
     }
@@ -30,7 +29,6 @@ pub(crate) fn forum_error_to_content_error(
 ) -> rustok_content::ContentError {
     match error {
         rustok_forum::ForumError::Database(error) => rustok_content::ContentError::Database(error),
-        rustok_forum::ForumError::Content(error) => error,
         rustok_forum::ForumError::Internal(error) => rustok_content::ContentError::Core(error),
         other => rustok_content::ContentError::validation(other.to_string()),
     }

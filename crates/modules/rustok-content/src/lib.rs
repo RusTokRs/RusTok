@@ -31,7 +31,7 @@ pub mod migrations;
 #[cfg(feature = "server")]
 pub mod module;
 #[cfg(feature = "server")]
-pub mod richtext;
+pub use rustok_content_richtext as richtext;
 #[cfg(feature = "richtext-assets")]
 #[cfg(feature = "server")]
 pub mod richtext_assets;

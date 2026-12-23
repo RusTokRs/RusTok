@@ -13265,6 +13265,7 @@ dependencies = [
  "rustok-comments-ports",
  "rustok-content",
  "rustok-content-orchestration",
+ "rustok-content-richtext",
  "rustok-core",
  "rustok-events",
  "rustok-migrations",
@@ -13921,7 +13922,7 @@ dependencies = [
  "chrono",
  "rustok-api",
  "rustok-comments-ports",
- "rustok-content",
+ "rustok-content-richtext",
  "rustok-core",
  "rustok-events",
  "rustok-outbox",
@@ -14131,6 +14132,7 @@ dependencies = [
  "chrono",
  "proptest",
  "rustok-api",
+ "rustok-content-richtext",
  "rustok-core",
  "rustok-events",
  "rustok-outbox",
@@ -14144,7 +14146,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "url",
  "utoipa",
  "uuid",
  "validator",
@@ -14188,6 +14189,17 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "rustok-content-richtext"
+version = "0.1.0"
+dependencies = [
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]
@@ -14821,7 +14833,7 @@ dependencies = [
  "rustok-api",
  "rustok-channel",
  "rustok-channel-ports",
- "rustok-content",
+ "rustok-content-richtext",
  "rustok-core",
  "rustok-events",
  "rustok-media",

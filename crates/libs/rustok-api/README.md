@@ -65,7 +65,7 @@
 - `rustok-api::normalize_locale_tag` is the host/storage projection over the canonical `rustok-ui-i18n` Unicode/CLDR normalizer and enforces the platform's 32-byte normalized locale width; it does not implement a second locale grammar.
 - `RequestContext` is a projection of trusted request extensions; it never reconstructs tenant or effective-locale authority when upstream middleware evidence is missing.
 - Richtext executable policy, profile definitions, validation, rendering, and
-  plain-text extraction belong in `rustok-content::richtext`, not here.
+  plain-text extraction belong in `rustok-content-richtext`, not here.
 
 ## Entry points
 

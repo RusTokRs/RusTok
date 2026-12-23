@@ -15,7 +15,7 @@
 - **Core Module Registration**: Exposes `ContentModule` implementing `RusToKModule` (slug `"content"`) and `MigrationSource`.
 - **Shared Content Helpers**:
   - `locale`: Resolved locale handling, normalization, fallback resolution across content entities.
-  - `richtext`: RichText parsing, schema validation, profile manifests, HTML rendering, and limits.
+  - `richtext`: re-export of the portable Content-owned `rustok-content-richtext` policy. Domain consumers import that package directly.
   - `analytics`: Historical generic Content-node counts, not live Blog dashboard counts.
   - `state_machine`: Typestate transition lifecycle for content nodes (`Draft`, `Published`, `Archived`).
 - **Cross-Domain Orchestration Core**:

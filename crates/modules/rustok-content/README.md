@@ -6,7 +6,8 @@
 
 The target richtext boundary keeps neutral document/read-projection types in
 `rustok-api::richtext` and executable profiles, validation, safe HTML rendering,
-and plain-text extraction in `rustok-content::richtext`. Blog, Forum, Comments,
+and plain-text extraction in the Content-owned `rustok-content-richtext`
+support package (re-exported by the Content runtime). Blog, Forum, Comments,
 and future consumers continue to own their localized rows and revisions. See
 the [central implementation plan](../../../docs/modules/rich-text-implementation-plan.md).
 
@@ -35,8 +36,9 @@ the [central implementation plan](../../../docs/modules/rich-text-implementation
 - Depends on `rustok-api` for shared tenant/auth/request and GraphQL helper contracts.
 - Exposes only its shared canonical-route GraphQL query; product CRUD GraphQL,
   REST, admin, and storefront entry points remain domain-owned.
-- Used as a shared helper dependency by `rustok-blog`, `rustok-forum`,
-  `rustok-comments`, and `rustok-pages`.
+- Blog, Forum and Comments use the portable policy package and
+  `rustok-api::locale` directly, not this owner runtime. Pages retains its
+  separate Content status/storage dependency.
 - Declares permissions via `rustok-core::Permission`.
 - `ContentOrchestrationService` enforces orchestration permissions from
   `AuthContext.permissions`, persists idempotency/audit state, and publishes

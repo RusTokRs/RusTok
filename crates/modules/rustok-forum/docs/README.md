@@ -83,7 +83,7 @@ solution reconciliation uses the same topic visibility rule.
 
 ## Integration
 
-- uses `rustok-content` only as a shared helper/orchestration dependency;
+- uses the portable `rustok-content-richtext` policy and `rustok-api::locale`, not the Content runtime;
 - uses `rustok-taxonomy` as the canonical Category owner (identity, localized copy, hierarchy, routes and presentation);
 - uses `rustok-taxonomy` as a shared dictionary for tag identity;
 - uses `rustok-media-ports` for attachment reference retention, release and reconciliation; Forum does not read Media tables or link the Media implementation in production. The host still composes the Media provider.

@@ -1,5 +1,5 @@
 use rustok_api::{RichTextDocument, RichTextView};
-use rustok_content::richtext::{
+use rustok_content_richtext::{
     RichTextError, RichTextProfile, canonical_json, parse_json, plain_text, project,
     validate_and_normalize,
 };

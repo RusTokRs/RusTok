@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustok_content::normalize_locale_code;
+use rustok_api::locale::normalize_locale_code;
 use rustok_profiles_ports::normalize_profile_handle;
 use thiserror::Error;
 use uuid::Uuid;

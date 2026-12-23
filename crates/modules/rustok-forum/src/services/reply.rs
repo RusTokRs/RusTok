@@ -8,10 +8,10 @@ use sea_orm::{
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
-use rustok_content::{
+use rustok_api::locale::{
     available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback,
 };
+use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
@@ -595,7 +595,7 @@ fn resolve_reply_body<'a>(
     bodies: &'a [forum_reply_body::Model],
     locale: &str,
     fallback_locale: Option<&str>,
-) -> rustok_content::ResolvedLocale<'a, forum_reply_body::Model> {
+) -> rustok_api::locale::ResolvedLocale<'a, forum_reply_body::Model> {
     resolve_by_locale_with_fallback(bodies, locale, fallback_locale, |body| body.locale.as_str())
 }
 

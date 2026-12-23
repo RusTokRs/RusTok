@@ -17,9 +17,9 @@ status representations and persistence. The existing TCP wire contract is unchan
   while keeping persistence and domain services private to Comments.
 - Publish the module-owned Leptos admin moderation UI crate `rustok-comments-admin`.
 - Accept only `rustok-api::RichTextDocument` for comment writes, enforce the
-  server-selected `rustok-content::richtext` `comment` profile, and return
+  server-selected `rustok-content-richtext` `comment` profile, and return
   `RichTextView` plus server-derived plain text.
-- Reuse shared locale fallback semantics from `rustok-content` so comment reads match other localized content modules.
+- Reuse shared locale fallback semantics from `rustok-api::locale` so comment reads match other localized content modules.
 - Emit module-level entrypoint/error metrics and bounded read-path telemetry for the comments service surface.
 - Enforce thread and moderation status rules in the service layer instead of treating them as storage-only fields.
 - Full owner moderation queues (`list_comments_for_target`, `list_threads`,
@@ -135,7 +135,7 @@ are not claimed as executed.
 ## Interactions
 
 - Depends on `rustok-core` for module contracts and permission vocabulary.
-- Depends on `rustok-content` for shared rich-text and locale-resolution helpers.
+- Uses `rustok-content-richtext` for shared richtext policy and `rustok-api::locale` for locale resolution; no Content runtime dependency.
 - Stores canonical ProseMirror/Tiptap root JSON in owner-local localized body
   rows; locale remains row context and there is no content-format selector.
 - Integrates with `rustok-blog` today.

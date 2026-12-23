@@ -35,7 +35,7 @@ owner request or translation row, and the owner selects one fixed
 
 ```rust
 use rustok_api::RichTextDocument;
-use rustok_content::richtext::{RichTextProfile, validate_and_normalize};
+use rustok_content_richtext::{RichTextProfile, validate_and_normalize};
 
 fn validate_article(document: RichTextDocument) -> Result<RichTextDocument, String> {
     validate_and_normalize(document, RichTextProfile::Article)
@@ -100,7 +100,7 @@ Every public write surface should cover:
 - transport parity for GraphQL and native/REST surfaces where both exist.
 
 Shared richtext fixtures live under
-`crates/modules/rustok-content/fixtures/richtext/`. Pages tests use canonical Page
+`crates/modules/rustok-content/richtext/fixtures/`. Pages tests use canonical Page
 Builder documents and must not restore format aliases or alternate body modes.
 
 ## Related documents

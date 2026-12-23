@@ -16,11 +16,11 @@ struct PostTranslationUpsertInput {
     now: chrono::DateTime<chrono::Utc>,
 }
 
-use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Patch, Resource};
-use rustok_channel_ports::{ChannelPublicModuleReadPort, ChannelWriteReferencePort};
-use rustok_content::{
+use rustok_api::locale::{
     available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback,
 };
+use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Patch, Resource};
+use rustok_channel_ports::{ChannelPublicModuleReadPort, ChannelWriteReferencePort};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;

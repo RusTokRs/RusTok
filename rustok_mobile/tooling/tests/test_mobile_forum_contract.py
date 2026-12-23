@@ -46,7 +46,7 @@ NEXT_MESSAGES = "apps/next-frontend/messages/en.ftl"
 OWNER_CONTENT_COMMANDS = "crates/modules/rustok-forum/src/graphql/content_commands.rs"
 OWNER_READ_STATE = "crates/modules/rustok-forum/src/graphql/storefront_read_state.rs"
 OWNER_API_RICHTEXT = "crates/libs/rustok-api/src/richtext.rs"
-OWNER_RICHTEXT_PROFILE = "crates/modules/rustok-content/src/richtext/profile.rs"
+OWNER_RICHTEXT_PROFILE = "crates/modules/rustok-content/richtext/src/profile.rs"
 
 FORBIDDEN_DOCUMENT_MARKERS = ("/api/flutter", "/api/mobile", "tenantId:", "$tenantId", "$tenantSlug")
 

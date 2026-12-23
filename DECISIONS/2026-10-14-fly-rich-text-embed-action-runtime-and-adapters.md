@@ -13,7 +13,7 @@
 The 2026-10-14 deep audit found rich text disconnected (P0-4), custom actions inert
 on published pages (P0-5), no embed block (P2-14), and framework adapters that were
 empty shells (P0-1). The rich-text capability boundary is already decided
-(`DECISIONS/2026-07-22-richtext-capability-boundary.md`): `rustok-content::richtext`
+(`DECISIONS/2026-07-22-richtext-capability-boundary.md`): `rustok-content-richtext`
 is the platform's single production renderer and browser editors are preview only.
 
 ## Decision
@@ -69,7 +69,7 @@ is the platform's single production renderer and browser editors are preview onl
 ## Sources of truth and ownership
 
 - Rich text storage contract and payload validation: `crates/ui/fly`.
-- Production rich-text semantic HTML rendering: `rustok-content::richtext` via host consumer port `RichTextHtmlRenderer`.
+- Production rich-text semantic HTML rendering: `rustok-content-richtext` via host consumer port `RichTextHtmlRenderer`.
 - Embed provider registry and sandboxing: `crates/ui/fly`.
 - Action execution runtime: `crates/ui/fly/browser/fly-actions.js`.
 - View-model flattening and editor workspaces: `crates/ui/fly/ui`, `crates/ui/fly/leptos`, `crates/ui/fly/dioxus`.

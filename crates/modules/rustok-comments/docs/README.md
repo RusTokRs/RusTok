@@ -42,7 +42,7 @@
   `scripts/verify/verify-comments-port-boundary.mjs`; all eight inventoried operations, shared
   read/write policy, typed errors, richtext, and approved-only public reads are
   locked while the remote adapter and runtime evidence remain pending;
-- shared rich-text/body-format and locale fallback contract are aligned with `rustok-content`;
+- shared richtext policy comes from `rustok-content-richtext`, locale fallback from `rustok-api::locale`;
 - thread status contract is no longer decorative: `closed` actually blocks new
   create-path, and terminal comment statuses (`spam`, `trash`) require moderation scope;
 - runtime-composed public-port lifecycle writes publish `comment.created`,

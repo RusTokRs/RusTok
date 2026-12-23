@@ -468,7 +468,6 @@ fn map_forum_error(error: ForumError) -> ReactionProviderError {
             // closed instead of being reported as transient outages.
             retryable: matches!(error, rustok_core::Error::External(_)),
         },
-        ForumError::Content(_) => ReactionProviderError::Internal { retryable: false },
         _ => ReactionProviderError::Unavailable,
     }
 }

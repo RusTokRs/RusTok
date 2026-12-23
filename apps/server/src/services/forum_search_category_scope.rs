@@ -177,7 +177,6 @@ fn map_forum_error(error: ForumError) -> PortError {
         ForumError::CapabilityUnavailable { .. }
         | ForumError::CapabilityFailure { .. }
         | ForumError::Database(_)
-        | ForumError::Content(_)
         | ForumError::Internal(_) => PortError::new(
             PortErrorKind::Unavailable,
             stable_code,

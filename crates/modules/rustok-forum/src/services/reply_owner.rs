@@ -529,8 +529,8 @@ use sea_orm::{
 use tracing::instrument;
 use uuid::Uuid;
 
+use rustok_api::locale::normalize_locale_code;
 use rustok_api::{Action, PortContext, Resource};
-use rustok_content::normalize_locale_code;
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;

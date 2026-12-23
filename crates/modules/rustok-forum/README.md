@@ -47,7 +47,7 @@ and Pages and does not change the website homepage.
 
 ## Interactions
 
-- Depends on `rustok-content` for shared rich-text, locale, and future orchestration helpers.
+- Uses `rustok-content-richtext` and `rustok-api::locale` directly; orchestration is composed outside Forum, without a direct Content runtime dependency. The existing host profile still selects Content for cross-owner flows.
 - Collaborates with the Taxonomy owner through `ForumTaxonomyPort` for canonical Category identity, localized copy, hierarchy, routes/presentation and topic tags. `rustok-taxonomy` is a test-only Cargo dependency. The joint Forum+Taxonomy server distribution registers an in-process owner-API adapter; the Noop standalone fallback is not canonical Taxonomy behavior. Adapter Rust/runtime verification remains pending.
 - Category slugs are translation-local. `ForumCategoryRouteService` owns the
   transport-neutral flat `/{locale}/forum/c/{slug}` identity, shared locale

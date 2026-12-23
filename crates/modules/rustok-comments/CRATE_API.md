@@ -23,7 +23,7 @@ Deliberate public modules and exports:
 ## Domain Collaborations
 - Serves as canonical storage owner for blog comments and opt-in non-forum discussion surfaces.
 - Implements `CommentsThreadPort` provider boundary for cross-module comment access.
-- Collaborates with `rustok-content` for rich text schema validation and locale fallback.
+- Uses `rustok-content-richtext` for the fixed Comment profile and `rustok-api::locale` for fallback, without the Content runtime.
 - Publishes comment lifecycle events through the supplied transactional Events writer.
 - Distinct from `rustok-forum`: does not share tables or domain logic with forum topics/replies.
 

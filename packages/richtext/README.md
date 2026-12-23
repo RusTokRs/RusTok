@@ -44,7 +44,7 @@ authoritative.
 ## Interactions
 
 The generated contract mirrors `rustok-api::RichTextDocument` and
-`rustok-content::richtext` profiles. Both Next hosts reuse
+`rustok-content-richtext` profiles. Both Next hosts reuse
 `@rustok/richtext/next`; Leptos hosts serve the same files from `dist/` with the
 headers documented in the central
 [richtext implementation plan](../../docs/modules/rich-text-implementation-plan.md).

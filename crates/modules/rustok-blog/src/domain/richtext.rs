@@ -1,6 +1,6 @@
 use crate::error::{BlogError, BlogResult};
 use rustok_api::{RichTextDocument, RichTextView};
-use rustok_content::{
+use rustok_content_richtext::{
     RichTextProfile, canonical_json, plain_text, project, validate_and_normalize,
 };
 

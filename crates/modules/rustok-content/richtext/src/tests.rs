@@ -22,16 +22,16 @@ fn document(value: Value) -> RichTextDocument {
 
 #[test]
 fn article_fixture_has_one_canonical_projection() {
-    let raw = include_str!("../../fixtures/richtext/article.json");
+    let raw = include_str!("../fixtures/article.json");
     let document = parse_json(raw, RichTextProfile::Article).expect("valid article fixture");
 
     assert_eq!(
         render_html(&document, RichTextProfile::Article).expect("render"),
-        include_str!("../../fixtures/richtext/article.html").trim_end()
+        include_str!("../fixtures/article.html").trim_end()
     );
     assert_eq!(
         plain_text(&document, RichTextProfile::Article).expect("plain text"),
-        include_str!("../../fixtures/richtext/article.txt").trim_end()
+        include_str!("../fixtures/article.txt").trim_end()
     );
 
     let view = project(&document, RichTextProfile::Article).expect("projection");
@@ -89,9 +89,8 @@ fn editor_block_defaults_do_not_change_the_canonical_document() {
 
 #[test]
 fn profile_manifest_matches_the_shared_fixture() {
-    let expected: Value =
-        serde_json::from_str(include_str!("../../fixtures/richtext/profiles.json"))
-            .expect("valid profile fixture");
+    let expected: Value = serde_json::from_str(include_str!("../fixtures/profiles.json"))
+        .expect("valid profile fixture");
     let actual = serde_json::to_value(all_profile_manifests()).expect("serialize manifest");
     assert_eq!(actual, expected);
 }

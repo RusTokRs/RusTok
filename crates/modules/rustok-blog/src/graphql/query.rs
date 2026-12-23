@@ -94,8 +94,7 @@ impl BlogQuery {
             .await
         {
             Ok(post) => post,
-            Err(BlogError::PostNotFound(_))
-            | Err(BlogError::Content(rustok_content::ContentError::NodeNotFound(_))) => {
+            Err(BlogError::PostNotFound(_)) => {
                 return Ok(None);
             }
             // A caller who may not read the post must not learn that it exists:
@@ -158,8 +157,7 @@ impl BlogQuery {
                 .await
             {
                 Ok(post) => post.map(GqlPost::from),
-                Err(BlogError::PostNotFound(_) | BlogError::Forbidden(_))
-                | Err(BlogError::Content(rustok_content::ContentError::NodeNotFound(_))) => None,
+                Err(BlogError::PostNotFound(_) | BlogError::Forbidden(_)) => None,
                 Err(error) => return Err(crate::error::public::to_graphql_error(error)),
             }
         } else {

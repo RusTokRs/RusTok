@@ -7,7 +7,7 @@
 //! `UrlAliasPurged` events that SEO consumes.
 
 use chrono::Utc;
-use rustok_content::normalize_locale_code;
+use rustok_api::locale::normalize_locale_code;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
 use sea_orm::{
@@ -29,7 +29,7 @@ pub fn forum_topic_route(topic_id: Uuid) -> String {
 }
 
 /// Redirect row for one locale, as stored. Locale fallback is applied by the
-/// caller through `rustok_content::resolve_by_locale`.
+/// caller through `rustok_api::locale::resolve_by_locale`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForumTopicRedirect {
     pub locale: String,

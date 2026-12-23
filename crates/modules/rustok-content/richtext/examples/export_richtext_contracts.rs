@@ -1,7 +1,7 @@
 use std::{env, fs, path::PathBuf};
 
 use rustok_api::document_json_schema;
-use rustok_content::richtext::all_profile_manifests;
+use rustok_content_richtext::all_profile_manifests;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output_dir = env::args_os()

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::RichTextDocument;
-use rustok_content::normalize_locale_code;
+use rustok_api::locale::normalize_locale_code;
 use serde_json::Value;
 use thiserror::Error;
 use uuid::Uuid;

@@ -9,6 +9,7 @@ use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     EntityTrait, PaginatorTrait, Schema, Statement, TransactionTrait,
 };
+use sea_orm_migration::SchemaManager;
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
@@ -41,11 +42,23 @@ async fn fixture() -> (DatabaseConnection, TestTaxonomy, forum_topic::Model) {
     db.execute_unprepared("CREATE TABLE forum_topic_move_locks (tenant_id BLOB PRIMARY KEY, touched_at TEXT NOT NULL);
         CREATE TABLE forum_topic_merge_locks (tenant_id BLOB PRIMARY KEY, touched_at TEXT NOT NULL);
         CREATE TABLE forum_topic_solution_locks (tenant_id BLOB, topic_id BLOB, touched_at TEXT NOT NULL, PRIMARY KEY (tenant_id, topic_id));
-        CREATE TABLE forum_topic_route_tombstone_visibility (tenant_id BLOB, topic_id BLOB, publicly_disclosable BOOLEAN NOT NULL, route_channel_restricted BOOLEAN NOT NULL, route_channel_count BIGINT NOT NULL, route_channel_digest TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (tenant_id, topic_id));
-        CREATE TABLE forum_topic_route_tombstone_channels (tenant_id BLOB, topic_id BLOB, channel_slug TEXT NOT NULL, PRIMARY KEY (tenant_id, topic_id, channel_slug));
+        CREATE UNIQUE INDEX fixture_forum_topics_identity ON forum_topics (tenant_id, id);
         CREATE TABLE observed_topic_writes (topic_id BLOB);
         CREATE TRIGGER observe_topic_writes AFTER UPDATE ON forum_topics BEGIN INSERT INTO observed_topic_writes VALUES (NEW.id); END;")
         .await.unwrap();
+    // Use both real snapshot migrations: disclosure is generation-bound and
+    // append-only, not the former single-row test approximation.
+    let schema_manager = SchemaManager::new(&db);
+    for name in [
+        "m20260806_000025_add_forum_topic_route_tombstone_visibility",
+        "m20261209_000049_version_forum_route_delete_visibility",
+    ] {
+        let migration = crate::migrations::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == name)
+            .expect("Forum snapshot owner migration should be registered");
+        migration.up(&schema_manager).await.unwrap();
+    }
     let mut port = TestTaxonomy::new();
     port.tenant = tenant;
     port.category = category;
@@ -241,6 +254,19 @@ async fn move_rolls_back_placement_when_selected_post_write_policy_fails() {
 #[tokio::test]
 async fn merge_rolls_back_target_when_selected_post_write_policy_fails() {
     let (db, mut port, source) = fixture().await;
+    // The owner merge allocates after the persisted reply-position watermark.
+    // Its migrations own both initial and moved-position advancement.
+    let schema_manager = SchemaManager::new(&db);
+    for name in [
+        "m20260713_000010_harden_forum_wave_invariants",
+        "m20260804_000023_advance_forum_reply_range_move_positions",
+    ] {
+        let migration = crate::migrations::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == name)
+            .expect("Forum position owner migration should be registered");
+        migration.up(&schema_manager).await.unwrap();
+    }
     let reply = forum_reply::ActiveModel {
         id: Set(Uuid::new_v4()),
         tenant_id: Set(port.tenant),
@@ -282,13 +308,16 @@ async fn merge_rolls_back_target_when_selected_post_write_policy_fails() {
             },
         )
         .await;
-    assert!(matches!(
-        result,
-        Err(ForumError::CapabilityFailure {
-            retryable: true,
-            ..
-        })
-    ));
+    assert!(
+        matches!(
+            result,
+            Err(ForumError::CapabilityFailure {
+                retryable: true,
+                ..
+            })
+        ),
+        "expected the selected post-write policy failure, got {result:?}"
+    );
     assert_eq!(*port.calls.lock().unwrap(), vec!["parents"; 3]);
     assert_eq!(
         forum_topic::Entity::find_by_id(source.id)
@@ -376,6 +405,17 @@ async fn tombstone_snapshot_reads_selected_base_and_richer_ancestor_in_writer_tr
         Tombstones::record_locked_delete_snapshot_in_tx(&port, &txn, port.tenant, &topic)
             .await
             .unwrap();
+        // The lifecycle owner marks deletion in the same transaction.
+        // A snapshot alone must never authorize a public Gone response.
+        let marked = txn
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                "UPDATE forum_topics SET deleted_at = CURRENT_TIMESTAMP WHERE tenant_id = ? AND id = ?",
+                [port.tenant.into(), topic.id.into()],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(marked.rows_affected(), 1);
         txn.commit().await.unwrap();
         assert!(
             Tombstones::new(db)

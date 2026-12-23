@@ -36,7 +36,7 @@ historical positions, enforce `UNIQUE(thread_id, position)`, and create the uniq
 identity-lock key `(tenant_id, target_type, target_id)` for PostgreSQL and SQLite.
 
 The shared `rustok-api::richtext` document contract and
-`rustok-content::richtext` `comment` profile are implemented and Comments is
+`rustok-content-richtext` `comment` profile are implemented and Comments is
 the first owner cut over to them. `CreateCommentInput` and
 `UpdateCommentInput` accept only `RichTextDocument`; `CommentRecord` returns
 `RichTextView` plus the server-derived plain-text projection. Comment body rows

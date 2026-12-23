@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
+use rustok_api::locale::normalize_locale_code;
 use rustok_api::{Action, Resource};
-use rustok_content::normalize_locale_code;
 use rustok_core::{PermissionScope, SecurityContext};
 use thiserror::Error;
 use uuid::Uuid;

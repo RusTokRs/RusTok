@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rustok_api::PLATFORM_FALLBACK_LOCALE;
-use rustok_content::normalize_locale_code;
+use rustok_api::locale::normalize_locale_code;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 use uuid::Uuid;
 

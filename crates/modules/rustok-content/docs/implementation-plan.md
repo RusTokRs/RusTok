@@ -3,13 +3,13 @@
 ## Current state
 
 `rustok-content` is the shared orchestration layer, not a product-storage
-owner. Blog, forum, and pages retain their domain CRUD. This module owns shared
-rich-text and locale contracts, canonical-route mapping, conversion
-orchestration, and audit/idempotency state. The legacy Content counts are
+owner. Blog, forum, and pages retain their domain CRUD. This module owns the
+richtext policy, canonical-route mapping, conversion orchestration, and
+audit/idempotency state; shared locale selection belongs to `rustok-api`. The legacy Content counts are
 not the dashboard post source; `apps/server` composes the Blog-owned reader.
 
 The accepted architecture assigns executable richtext policy to this module,
-and the first target policy is now implemented in `src/richtext/`: the
+and the first target policy is now implemented in the portable `richtext/` support package: the
 `article`, `discussion`, and `comment` profiles validate the full initial
 tree grammar, reject unknown structure/attributes, normalize Tiptap default
 attributes and mark order, enforce raw/typed size limits, render escaped
@@ -22,6 +22,24 @@ schemas are canonical and their corrective migration/conversion artifacts are
 deleted. The obsolete `rustok-core` richtext/format helpers, generic
 format-bearing `NodeService`, unused entity DataLoaders, and Pages format input
 have also been removed.
+
+The portable dependency cutover removes the direct Content runtime imports
+from Blog, Comments, and Forum. Their normal dependency graphs use
+`rustok-content-richtext` and `rustok-api::locale`; the richtext package's own
+normal graph contains no ORM, SQLx, or owner runtime. Existing Blog and Forum
+host profiles still select Content for cross-owner orchestration, which is
+outside the pure policy boundary. Comments now passes the strict FBA package
+layout check; the remaining Blog Reactions edge and Forum owner bindings are
+separate work. The architecture guard rejects reintroduction of these Content
+runtime edges or non-policy dependencies in the portable package.
+Local cutover evidence (2026-12-23): 700 passing scoped Rust unit tests
+(Blog 241, Comments 36, Content 66, portable richtext 10, Forum 347;
+one Blog test ignored), the selected server profile, five SSR packages,
+and Blog CLI compile; browser schema/profile generation reproduces the exact
+Rust exports. The Forum test fixtures now apply the actual Flex cache,
+position-watermark, and versioned route-snapshot prerequisites. The richtext
+policy implementations and fixtures are unchanged byte-for-byte. No external
+provider deployment or full workspace test run is implied.
 
 The canonical URL guard already rejects cross-target canonical/alias conflicts
 before state or outbox mutations; aliases are resolved before canonical routes.
@@ -49,7 +67,7 @@ procedure.
    persisted orchestration state or outbox side effect.
 
 3. **Keep the atomic richtext boundary cutover closed.** Preserve the
-   `rustok-content::richtext` policy and neutral `rustok-api::richtext` types.
+   `rustok-content-richtext` policy and neutral `rustok-api::richtext` types.
    Do not restore core format helpers, generic shared-node CRUD/DataLoaders, or
    caller-selected Pages formats. Pages remains on its owner-owned Page
    Builder/Fly document; a Page body never routes through richtext. Direct

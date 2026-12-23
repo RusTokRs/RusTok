@@ -65,8 +65,7 @@ impl BlogPublishedPostReadPort for PostService {
         })?;
         match post {
             Ok(post) => post.map(published_post).transpose(),
-            Err(BlogError::PostNotFound(_))
-            | Err(BlogError::Content(rustok_content::ContentError::NodeNotFound(_))) => Ok(None),
+            Err(BlogError::PostNotFound(_)) => Ok(None),
             Err(error) => Err(published_post_error(error)),
         }
     }

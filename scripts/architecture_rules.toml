@@ -19,6 +19,7 @@ allowed_internal_dep_exceptions = [
 [domain]
 crates = [
   "rustok-blog",
+  "rustok-comments",
   "rustok-commerce",
   "rustok-content",
   "rustok-forum",
@@ -28,8 +29,6 @@ crates = [
   "rustok-tenant",
 ]
 allowed_edges = [
-  "rustok-blog -> rustok-content",
-  "rustok-forum -> rustok-content",
   "rustok-pages -> rustok-content",
   "rustok-pages -> rustok-tenant",
   # Commerce resolves tenant locale policy exclusively through tenant owner ports.

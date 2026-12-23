@@ -1,37 +1,76 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "RichTextDocument",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["type", "content"],
-  "properties": {
-    "type": { "const": "doc" },
-    "content": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/RichTextNode" }
+  "$defs": {
+    "RichTextMark": {
+      "additionalProperties": false,
+      "description": "A structural ProseMirror/Tiptap mark.",
+      "properties": {
+        "attrs": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "RichTextNode": {
+      "additionalProperties": false,
+      "description": "A structural ProseMirror/Tiptap node.\n\nAttributes remain structurally neutral here because their allowed keys and\nvalues differ by server-selected profile. The policy layer rejects every\nattribute that is not explicitly registered for a node.",
+      "properties": {
+        "attrs": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "content": {
+          "items": {
+            "$ref": "#/$defs/RichTextNode"
+          },
+          "type": "array"
+        },
+        "marks": {
+          "items": {
+            "$ref": "#/$defs/RichTextMark"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
     }
   },
-  "$defs": {
-    "RichTextNode": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["type"],
-      "properties": {
-        "type": { "type": "string" },
-        "attrs": { "type": "object" },
-        "content": { "type": "array", "items": { "$ref": "#/$defs/RichTextNode" } },
-        "marks": { "type": "array", "items": { "$ref": "#/$defs/RichTextMark" } },
-        "text": { "type": "string" }
-      }
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Canonical ProseMirror/Tiptap root document transported across RusToK\nboundaries.\n\nThe executable node, mark, attribute, and size policy intentionally lives\nin `rustok-content-richtext`; this type only defines the neutral wire\nshape. Locale and schema versions are owner context, not document fields.",
+  "properties": {
+    "content": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/RichTextNode"
+      },
+      "type": "array"
     },
-    "RichTextMark": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["type"],
-      "properties": {
-        "type": { "type": "string" },
-        "attrs": { "type": "object" }
-      }
+    "type": {
+      "type": "string"
     }
-  }
+  },
+  "required": [
+    "type"
+  ],
+  "title": "RichTextDocument",
+  "type": "object"
 }

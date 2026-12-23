@@ -316,7 +316,6 @@ pub(crate) fn map_forum_error(error: crate::ForumError) -> HttpError {
             HttpError::bad_request(code, "The forum relation target is unavailable")
         }
         ForumError::Database(_)
-        | ForumError::Content(_)
         | ForumError::Internal(_)
         | ForumError::AttachmentRelationInvariant
         | ForumError::AttachmentRelationRevisionExhausted

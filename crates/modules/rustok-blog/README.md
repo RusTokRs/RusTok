@@ -199,8 +199,10 @@ copy must use the canonical Taxonomy owner contract.
   co-located transactional visibility reference validation. Unscoped operations
   need neither provider; scoped operations fail closed if the required provider
   is unavailable. Channel's runtime is composed by the host, not Blog.
-- Depends on `rustok-content` for shared content helpers and cross-domain
-  orchestration primitives.
+- Uses the Content-owned `rustok-content-richtext` portable policy and
+  `rustok-api::locale` without a Content runtime dependency; cross-domain
+  orchestration is composed outside Blog. The existing host profile still
+  selects Content for those cross-owner flows.
 - Treat `rustok-comments` as an optional capability provider. Blog publication,
   category, tag, and post serving do not depend on Comments being enabled.
 - Blog comment writes consume `RichTextDocument`; moderation reads consume the

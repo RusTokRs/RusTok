@@ -90,7 +90,7 @@ result. SEO resolution and editorial reads use the same underlying service.
 
 ## Domain Collaborations
 
-- **`rustok-content`**: Shared locale, richtext and route-resolution contracts. Blog derives canonical post routes from its slug and owns retired-route redirects through `BlogPostRouteOwner`.
+- **`rustok-content-richtext` / `rustok-api::locale`**: Portable Content policy and canonical locale selection. Blog derives canonical post routes from its slug and owns retired-route redirects through `BlogPostRouteOwner`.
 - **`rustok-taxonomy`**: Shared taxonomy terms and category localization projection for blog category and tag relations.
 - **`rustok-comments-ports`**: Consumed through `CommentsThreadPort` facade; provides thread moderation, comment counts, and public comment snapshots.
 - **`rustok-reactions`**: Provides reaction subject metadata and reaction availability checks.

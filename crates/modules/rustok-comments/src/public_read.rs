@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use rustok_content::{normalize_locale_code, resolve_by_locale_with_fallback};
+use rustok_api::locale::{normalize_locale_code, resolve_by_locale_with_fallback};
 use sea_orm::{
     AccessMode, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
     IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,

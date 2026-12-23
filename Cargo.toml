@@ -34,6 +34,7 @@ members = [
     "crates/modules/rustok-mcp/admin",
     "crates/modules/rustok-comments/admin",
     "crates/modules/rustok-comments/ports",
+    "crates/modules/rustok-content/richtext",
     "crates/modules/rustok-comments/storefront",
     "crates/modules/rustok-blog/storefront",
     "crates/modules/rustok-commerce/admin",
@@ -439,6 +440,7 @@ rustok-fulfillment-storefront = { path = "crates/modules/rustok-fulfillment/stor
 rustok-blog = { path = "crates/modules/rustok-blog" }
 rustok-blog-ports = { path = "crates/modules/rustok-blog/ports" }
 rustok-content = { path = "crates/modules/rustok-content" }
+rustok-content-richtext = { path = "crates/modules/rustok-content/richtext" }
 rustok-content-portability = { path = "crates/libs/rustok-content-portability" }
 rustok-reactions = { path = "crates/modules/rustok-reactions", default-features = false }
 rustok-content-orchestration = { path = "crates/modules/rustok-content-orchestration" }

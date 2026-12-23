@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rustok_content::normalize_locale_code;
+use rustok_api::locale::normalize_locale_code;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

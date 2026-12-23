@@ -8,6 +8,8 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+//! Content-owned portable richtext policy.
+
 mod error;
 mod plain_text;
 mod profile;

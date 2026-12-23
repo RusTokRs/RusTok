@@ -21,10 +21,10 @@ The code-facing concept stem is `richtext`:
 - no `rt_json_v1`, `rt_json`, `rich_text_v1`, schema version envelope, or
   version suffix in the target contract.
 
-There is no new tenant module and no standalone richtext backend crate. Neutral
+There is no new tenant module or independent richtext backend authority. Neutral
 wire types belong to `rustok-api`; executable server policy belongs to
-`rustok-content`; each domain continues to own its rows, locale selection,
-permissions, revisions, events, and business rules.
+Content in the portable `rustok-content-richtext` package; each domain continues
+to own its rows, locale selection, permissions, revisions, events, and business rules.
 
 ## Implementation status
 
@@ -34,11 +34,11 @@ The boundary ADR is accepted. The first server foundation is implemented:
   unversioned profile identifier, read-only view, Serde rejection of the
   removed envelope/unknown structural fields, and the optional `RichText`
   GraphQL scalar;
-- `rustok-content::richtext` owns the initial `article`, `discussion`, and
+- `rustok-content-richtext` owns the initial `article`, `discussion`, and
   `comment` manifests, strict tree/attribute/link policy, deterministic
   normalization, one safe HTML renderer, and one plain-text extractor;
 - shared fixtures live in
-  `crates/modules/rustok-content/fixtures/richtext/`, with a committed profile
+  `crates/modules/rustok-content/richtext/fixtures/`, with a committed profile
   manifest and article HTML/plain-text projections.
 
 The foundation is active. Comments, Blog articles, and Forum topics/replies
@@ -117,7 +117,7 @@ Blog supplies the exact target-bound commands for the first composition.
    than an invalid zero-child root. There is no outer RusToK envelope or
    handwritten snake-case-to-Tiptap tree codec. RusToK's server profiles, not
    Tiptap defaults, define which nodes and attributes are valid.
-5. **One canonical read renderer.** `rustok-content::richtext` produces safe
+5. **One canonical read renderer.** `rustok-content-richtext` produces safe
    semantic HTML and plain text. Next and Leptos consume the same server-owned
    projection; they do not maintain independent production renderers.
 6. **One browser runtime.** `@rustok/richtext` uses vanilla Tiptap and owns the
@@ -211,7 +211,7 @@ flowchart TB
 
     subgraph Contract["Shared contract and policy"]
         API["rustok-api::richtext<br/>RichTextDocument / RichTextProfileId / RichTextView"]
-        CONTENT["rustok-content::richtext<br/>validate / normalize / render HTML / extract text"]
+        CONTENT["rustok-content-richtext<br/>validate / normalize / render HTML / extract text"]
         FIX["Shared schema, profile manifest, and fixtures"]
         CONTENT --> API
         JS -.->|"generated types + conformance"| FIX
@@ -256,16 +256,16 @@ flowchart TB
 | Layer | Owns | Must not own |
 | --- | --- | --- |
 | `rustok-api::richtext` | dependency-neutral document/node/mark types, `RichTextProfileId`, generated schema, `RichTextView`, optional GraphQL scalar adapters behind the existing feature boundary | validation policy, rendering, editor code, domain profile definitions |
-| `rustok-content::richtext` | profile registry, structural validation, canonical normalization, safe HTML rendering, plain-text extraction, limits, URL policy, shared fixtures; existing shared locale helpers remain outside the document | Blog/Forum/Comments tables, owner locale rows/routing decisions, media persistence, UI |
+| `rustok-content-richtext` | profile registry, structural validation, canonical normalization, safe HTML rendering, plain-text extraction, limits, URL policy, shared fixtures; existing shared locale helpers remain outside the document | Blog/Forum/Comments tables, owner locale rows/routing decisions, media persistence, UI |
 | Domain module | field-to-profile assignment, tenant/RBAC, locale rows and effective content-locale selection through the shared locale contract, storage, revisions, lifecycle, events, transport, autosave/concurrency | a local richtext schema, renderer, or editor implementation |
 | `@rustok/richtext` | vanilla Tiptap runtime, exact extension set, toolbar, browser preview, generated TS types, frame protocol and assets | persistence, locale selection, GraphQL/REST, uploads, mention/media lookup, production SSR rendering |
 | Leptos/React adapter | mount/unmount, controlled value, dirty/focus state, localized messages, typed intents | editor commands/schema copies, owner business logic, transport fallback |
 
 The accepted dependency direction remains `rustok-core -> rustok-api`.
-`rustok-content` consumes `rustok-api`; `rustok-core` contains no richtext or
-generic content-format implementation. A separate
-`rustok-richtext` backend crate would split the already assigned owner and is
-not planned.
+The Content-owned `rustok-content-richtext` package consumes neutral `rustok-api`
+types without runtime or persistence dependencies. Domain owners import it
+directly; Content runtime re-exports the same implementation. `rustok-core`
+contains no richtext or generic content-format implementation.
 
 If the Leptos lifecycle adapter is large enough to justify extraction, create
 `rustok-richtext-editor-support` as a support crate. It is not a tenant module,
@@ -317,7 +317,7 @@ registry entries when it is actually created.
 ### Server validation and normalization
 
 Every write, including direct Comments ports and orchestration conversions,
-passes the owner-selected profile to `rustok-content::richtext`.
+passes the owner-selected profile to `rustok-content-richtext`.
 
 The server must:
 
@@ -355,8 +355,8 @@ machine-readable profile manifest before the cutover; Tiptap defaults do not
 implicitly expand the server schema.
 
 The initial manifest is now committed at
-`crates/modules/rustok-content/fixtures/richtext/profiles.json`. Its limits are
-enforced by `rustok-content::richtext`; changing a node, mark, attribute, URL
+`crates/modules/rustok-content/richtext/fixtures/profiles.json`. Its limits are
+enforced by `rustok-content-richtext`; changing a node, mark, attribute, URL
 rule, or limit requires updating that fixture, the Rust policy tests, the
 browser extension manifest, and the owner migration evidence together.
 
@@ -455,7 +455,7 @@ changes:
 
 ## Read and projection contract
 
-`rustok-content::richtext` is the only production renderer. It emits escaped,
+`rustok-content-richtext` is the only production renderer. It emits escaped,
 semantic, class-based HTML with no inline styles or event attributes. Domain
 read services return that derived HTML next to the canonical document when a
 consumer needs both.
@@ -620,7 +620,7 @@ Deliverables:
 - add neutral types/schema adapters to `rustok-api::richtext` (complete for
   Serde, structural schema, and the optional GraphQL scalar);
 - implement strict profiles, normalization, HTML rendering, and plain-text
-  extraction in `rustok-content::richtext` (complete for the initial manifest);
+  extraction in `rustok-content-richtext` (complete for the initial manifest);
 - add property/fuzz/size-limit/security tests and cross-language fixtures
   (size-limit, security, projection, and shared manifest fixtures are
   complete; property/fuzz and browser conformance remain pending);
@@ -816,7 +816,7 @@ Minimum gates for the cutover:
 Targeted commands will be added with implementation. The baseline set includes:
 
 - `cargo test -p rustok-api` for schema/Serde/GraphQL adapters;
-- `cargo test -p rustok-content` for validation/render/plain text;
+- `cargo test -p rustok-content-richtext` for validation/render/plain text;
 - owner tests for Blog, Forum, Comments, orchestration, Search, and Index;
 - `cargo xtask module validate content|blog|forum|comments`;
 - `npm run verify:i18n:ui` and `npm run verify:i18n:contract`;

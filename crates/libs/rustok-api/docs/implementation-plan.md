@@ -82,7 +82,7 @@ endpoint URLs and provider error text. `rustok-modules` owns the catalog port;
    `RichTextView`, generated schema, and optional transport adapters without
    importing Tiptap or executable content policy. Validation, rendering,
    profile definitions, and plain-text extraction remain in
-   `rustok-content::richtext`.
+   `rustok-content-richtext`.
    **Depends on:** deletion of the old core/generic format paths under the
    [central Richtext plan](../../../../docs/modules/rich-text-implementation-plan.md)
    and synchronized Blog/Forum/Comments transports.

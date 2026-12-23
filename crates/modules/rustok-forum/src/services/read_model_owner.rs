@@ -7,10 +7,10 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
-use rustok_content::{
+use rustok_api::locale::{
     available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback,
 };
+use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
 use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
 
 use crate::dto::{

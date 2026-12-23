@@ -83,9 +83,6 @@ pub enum BlogError {
     #[error("Forbidden: {0}")]
     Forbidden(String),
 
-    #[error("Content error: {0}")]
-    Content(#[from] rustok_content::ContentError),
-
     #[error("Comments capability is unavailable")]
     CommentsUnavailable,
 
@@ -230,7 +227,6 @@ impl From<BlogError> for RichError {
             }
             BlogError::Forbidden(msg) => RichError::new(ErrorKind::Forbidden, msg)
                 .with_user_message("You do not have permission to perform this action"),
-            BlogError::Content(content_err) => content_err.into(),
             BlogError::CommentsUnavailable => RichError::new(
                 ErrorKind::ExternalService,
                 "Comments capability is unavailable",

@@ -7,8 +7,8 @@ use std::{collections::HashMap, time::Instant};
 use tracing::instrument;
 use uuid::Uuid;
 
+use rustok_api::locale::{normalize_locale_code, resolve_by_locale_with_fallback};
 use rustok_api::{Action, Resource};
-use rustok_content::{normalize_locale_code, resolve_by_locale_with_fallback};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
 use rustok_events::DomainEvent;

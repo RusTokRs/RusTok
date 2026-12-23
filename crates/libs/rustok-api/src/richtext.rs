@@ -22,7 +22,7 @@ use utoipa::ToSchema;
 /// boundaries.
 ///
 /// The executable node, mark, attribute, and size policy intentionally lives
-/// in `rustok-content::richtext`; this type only defines the neutral wire
+/// in `rustok-content-richtext`; this type only defines the neutral wire
 /// shape. Locale and schema versions are owner context, not document fields.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -149,7 +149,7 @@ pub struct RichTextMark {
 /// Stable identifier for a server-owned richtext profile.
 ///
 /// Profile definitions are deliberately not represented by this type. They
-/// remain executable policy in `rustok-content`.
+/// remain executable policy in `rustok-content-richtext`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema, ToSchema)]
 #[serde(transparent)]
 #[schemars(transparent)]
@@ -255,7 +255,7 @@ pub struct RichTextView {
 
 /// Return the generated structural JSON schema used by browser contract
 /// generation. Executable profile constraints are exported separately by
-/// `rustok-content::richtext`.
+/// `rustok-content-richtext`.
 pub fn document_json_schema() -> JsonValue {
     // INVARIANT: RichTextDocument generates a valid schema that always serializes to JsonValue
     serde_json::to_value(schemars::schema_for!(RichTextDocument))

@@ -13,9 +13,6 @@ pub enum ForumError {
     #[error("Forum persistence operation failed")]
     Database(#[source] sea_orm::DbErr),
 
-    #[error("Forum content operation failed")]
-    Content(#[from] rustok_content::ContentError),
-
     #[error("Forum internal operation failed")]
     Internal(#[from] rustok_core::Error),
 
@@ -277,7 +274,7 @@ impl ForumError {
             Self::Validation(_) => "FORUM_VALIDATION_FAILED",
             Self::RateLimited { .. } => "FORUM_RATE_LIMITED",
             Self::Forbidden(_) => "FORUM_FORBIDDEN",
-            Self::Database(_) | Self::Content(_) | Self::Internal(_) => "FORUM_INTERNAL_ERROR",
+            Self::Database(_) | Self::Internal(_) => "FORUM_INTERNAL_ERROR",
             Self::InvalidTopicTransition(_) => "FORUM_TOPIC_TRANSITION_INVALID",
             Self::InvalidReplyTransition(_) => "FORUM_REPLY_TRANSITION_INVALID",
         }
