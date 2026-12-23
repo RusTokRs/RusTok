@@ -3862,7 +3862,7 @@ mod marketplace_registry_tests {
     }
 
     #[tokio::test]
-    async fn catalog_owner_failure_does_not_publish_cacheable_manifest_fallback() {
+    async fn catalog_cache_owner_failure_does_not_publish_cacheable_manifest_fallback() {
         use crate::common::settings::{RuntimeHostMode, RustokSettings};
         use crate::services::marketplace_catalog_adapter::localized_release_fixture;
         use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
@@ -3900,7 +3900,7 @@ mod marketplace_registry_tests {
     }
 
     #[tokio::test]
-    async fn catalog_if_match_takes_precedence_over_weak_cache_revalidation() {
+    async fn catalog_cache_if_match_takes_precedence_over_weak_cache_revalidation() {
         use axum::http::header::{CACHE_CONTROL, ETAG, IF_MATCH};
 
         let payload = serde_json::json!({"modules": []});
