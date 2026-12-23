@@ -75,7 +75,7 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
                 id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL, \
                 revision INTEGER NOT NULL, status TEXT NOT NULL, artifact_origin TEXT NOT NULL, \
                 artifact_checksum_sha256 TEXT NULL, requested_by_principal JSON NOT NULL, \
-                publisher_principal JSON NULL, updated_at TEXT NOT NULL\
+                publisher_principal JSON NULL, submitted_at TEXT NOT NULL DEFAULT '2000-01-01T00:00:00.000+00:00', updated_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publish_build_staging (\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, expected_revision INTEGER NOT NULL, \
@@ -91,16 +91,21 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
         "CREATE TABLE registry_module_owners (slug TEXT PRIMARY KEY, owner_principal JSON NOT NULL)",
         "CREATE TABLE registry_module_releases (\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, slug TEXT NOT NULL, version TEXT NOT NULL, \
-                checksum_sha256 TEXT NOT NULL, status TEXT NOT NULL, artifact_origin TEXT NOT NULL\
+                checksum_sha256 TEXT NOT NULL, status TEXT NOT NULL, artifact_origin TEXT NOT NULL, \
+                crate_name TEXT NULL, entry_type TEXT NULL, published_at TEXT NULL\
              )",
-        "CREATE TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY)",
+        "CREATE TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, request_id TEXT NULL, artifact JSON NULL, descriptor JSON NULL, lineage JSON NULL)",
         "CREATE TABLE registry_publish_platform_admissions (\
-                request_id TEXT PRIMARY KEY, runtime_kind TEXT NOT NULL\
+                request_id TEXT PRIMARY KEY, runtime_kind TEXT NOT NULL, registry_id TEXT, repository TEXT, manifest_digest TEXT, \
+                payload_digest TEXT, descriptor_digest TEXT, descriptor JSON, media_type TEXT\
              )",
+        "CREATE TABLE module_external_prebuilt_ingress (release_digest TEXT, scope_kind TEXT, scope_tenant_key TEXT)",
         "CREATE TABLE registry_validation_stages (\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, stage_key TEXT NOT NULL, \
                 status TEXT NOT NULL, attempt_number INTEGER NOT NULL, queue_reason TEXT NOT NULL, \
-                runner_kind TEXT NULL, created_at TEXT NOT NULL\
+                runner_kind TEXT NULL, created_at TEXT NOT NULL, detail TEXT NULL, started_at TEXT NULL, \
+                finished_at TEXT NULL, last_error TEXT NULL, claim_id TEXT NULL, claimed_by TEXT NULL, \
+                claim_expires_at TEXT NULL, last_heartbeat_at TEXT NULL, updated_at TEXT NULL\
              )",
         "CREATE TABLE registry_governance_events (\
                 id TEXT PRIMARY KEY, slug TEXT NOT NULL, request_id TEXT NULL, release_id TEXT NULL, \
@@ -278,12 +283,31 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
         parent.digest
     );
 
+    // A later stage attempt is not part of this already-committed staging
+    // command. Replaying the old key must not silently pass it without CAS.
+    database.execute_unprepared("INSERT INTO registry_validation_stages (id,request_id,stage_key,status,attempt_number,queue_reason,runner_kind,created_at) VALUES ('later-stage','request-1','compile_smoke','queued',2,'requeued','owner_evidence',datetime('now'))").await.unwrap();
     let replay = service
         .stage_platform_build(command.clone())
         .await
         .expect("exact replay");
     assert!(!replay.created);
     assert_eq!(replay.staging_id, first.staging_id);
+    let later = database
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT status FROM registry_validation_stages WHERE id='later-stage'".to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(later.try_get::<String>("", "status").unwrap(), "queued");
+    // The OCI identities are part of the immutable staging receipt too.
+    database.execute_unprepared("UPDATE registry_publish_build_staging SET signature_manifest_digest='sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd'").await.unwrap();
+    assert_eq!(
+        service.stage_platform_build(command.clone()).await,
+        Err(ModuleGovernanceError::PlatformBuildStageIdempotencyConflict)
+    );
+    database.execute_unprepared("UPDATE registry_publish_build_staging SET signature_manifest_digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'").await.unwrap();
 
     let mut changed_trace = command.clone();
     changed_trace.context.trace_id = "test:changed-trace".to_string();
@@ -301,6 +325,75 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
         service.stage_platform_build(changed_privilege).await,
         Err(ModuleGovernanceError::PlatformBuildStageIdempotencyConflict)
     );
+
+    // The uploaded source checksum ('a') is NOT the compiled component ('c')
+    // or OCI manifest ('f'). Promotion must resolve the published artifact
+    // identity and immutable owner build pair, not conflate these digests.
+    let mut descriptor = alloy_descriptor("sample_module", "1.1.0", 'c');
+    descriptor.payload_kind = ArtifactPayloadKind::WasmComponent;
+    descriptor.runtime_abi = MODULE_BUILD_RUNTIME_ABI.to_string();
+    descriptor.entrypoint = "run".into();
+    descriptor.validate().unwrap();
+    let artifact = ModuleMarketplaceArtifactRelease {
+        registry_id: "local".into(),
+        repository: "modules/sample_module".into(),
+        origin: ModuleMarketplaceArtifactOrigin::PlatformBuilt,
+        runtime_kind: crate::ModuleMarketplaceRuntimeKind::WasmComponent,
+        oci_manifest_digest: stage_digest('f'),
+        payload_digest: stage_digest('c'),
+        descriptor_digest: crate::canonical_artifact_descriptor_digest(&descriptor),
+        source_reference: build_request.source.reference.clone(),
+        source_digest: build_request.source.digest.clone(),
+        evidence: [
+            ModuleMarketplaceEvidenceKind::AuthorSignature,
+            ModuleMarketplaceEvidenceKind::BuildServiceAttestation,
+            ModuleMarketplaceEvidenceKind::Sbom,
+            ModuleMarketplaceEvidenceKind::Provenance,
+            ModuleMarketplaceEvidenceKind::PlatformAdmission,
+            ModuleMarketplaceEvidenceKind::MarketplaceApproval,
+        ]
+        .into_iter()
+        .map(|kind| ModuleMarketplaceEvidenceReference {
+            reference: format!("evidence://{kind:?}"),
+            digest: stage_digest('d'),
+            kind,
+        })
+        .collect(),
+    };
+    let lineage = crate::ArtifactSourceLineage {
+        origin: crate::ArtifactOrigin::Marketplace,
+        source_digest: artifact.source_digest.clone(),
+        parent_release: Some(parent),
+    };
+    database.execute_unprepared("UPDATE registry_publish_requests SET status='published' WHERE id='request-1'; INSERT INTO registry_module_releases (id,request_id,slug,version,checksum_sha256,status,artifact_origin,crate_name,entry_type,published_at) VALUES ('native-candidate','request-1','sample_module','1.1.0','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','active','platform_built','sample-module','crate::runtime::SampleModule',datetime('now'))").await.unwrap();
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO registry_module_release_artifacts VALUES ('native-candidate','request-1',?,?,?)",
+        vec![Value::Json(Some(Box::new(serde_json::to_value(&artifact).unwrap()))), Value::Json(Some(Box::new(serde_json::to_value(&descriptor).unwrap()))), Value::Json(Some(Box::new(serde_json::to_value(&lineage).unwrap())))])).await.unwrap();
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO registry_publish_platform_admissions (request_id,runtime_kind,registry_id,repository,manifest_digest,payload_digest,descriptor_digest,descriptor,media_type) VALUES ('request-1','wasm_component',?,?,?,?,?,?,?)",
+        vec![artifact.registry_id.clone().into(), artifact.repository.clone().into(), artifact.oci_manifest_digest.clone().into(), artifact.payload_digest.clone().into(), artifact.descriptor_digest.clone().into(), Value::Json(Some(Box::new(serde_json::to_value(&descriptor).unwrap()))), descriptor.payload_kind.oci_layer_media_type().into()])).await.unwrap();
+    let tx = database.begin().await.unwrap();
+    let pinned = crate::promotion::load_platform_build_evidence(&tx, "native-candidate")
+        .await
+        .unwrap();
+    assert_eq!(pinned.source_digest, artifact.source_digest);
+    assert_eq!(
+        pinned.dependency_lock_digest,
+        build_request.dependency_policy.lock_digest
+    );
+    tx.rollback().await.unwrap();
+    // A typed JSON pair that validates is still not the immutable admitted
+    // build if its durable identity/hash has been tampered with.
+    database
+        .execute_unprepared("UPDATE module_build_requests SET result_hash='invalid'")
+        .await
+        .unwrap();
+    let tx = database.begin().await.unwrap();
+    assert!(matches!(
+        crate::promotion::load_platform_build_evidence(&tx, "native-candidate").await,
+        Err(crate::ModuleStaticPromotionError::BuildEvidenceMissing)
+    ));
+    tx.rollback().await.unwrap();
 }
 
 #[test]

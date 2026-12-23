@@ -161,6 +161,44 @@ automatic diagnostic or requires evidence from the owner.
   SQLite owner regressions passed locally on 2026-12-23 for contradictory
   release/admission identity, unrelated invalid release and incompatible media.
 
+### P-PUBLICATION-REPLAY-REVISION — Preserve the reviewed CAS and do not repeat stage effects
+
+- **Category / dimensions:** idempotency, ownership, transactional effects and state transitions.
+- **Failure:** the publication receipt omitted its expected request revision,
+  so another CAS value could replay the same key. Registry staging replay
+  also reconciled later validation stages without the current revision CAS;
+  the platform-build receipt did not compare stored OCI manifest identities.
+- **Correction:** persist the reviewed revision at first commit, compare it
+  on replay after matching owner authority, and fail closed for historical
+  receipts without revision evidence. The old key returns the existing
+  staging result without writing later stage effects. Recheck the immutable
+  manifest and signature receipt; only an advancing command under current
+  revision may change owner stage state.
+- **Detection:** `rg -n 'registry_publication_operations|created: false|artifact_manifest_digest|signature_manifest_digest' crates/modules/rustok-modules/src/governance`.
+- **Evidence:** [publication](../../crates/modules/rustok-modules/src/governance/publication.rs)
+  and [platform staging](../../crates/modules/rustok-modules/src/governance/staging.rs).
+  SQLite owner and migration regressions, and PostgreSQL 17.12 receipt
+  migration regression, passed locally on 2026-12-23.
+
+### P-PROMOTION-ADMITTED-BUILD-IDENTITY — Source checksum is not component identity
+
+- **Category / dimensions:** provenance, immutable selection, tenant scope and read parity.
+- **Failure:** static promotion treated the registry release's uploaded input
+  checksum as the compiled component digest. It queried stored build JSON
+  without the build owner's independent tenant/project/request/result hashes
+  and did not compare the signature receipt or source reference/parent lineage.
+- **Correction:** re-read the same validated published release/admission
+  projection consumed by marketplace, select its exact staged component and
+  manifest for the current submission, and validate the tenant-scoped build
+  request/result via the owner readers inside the existing transaction. Compare
+  source reference/digest, lineage and both OCI receipt identities before
+  promotion or distribution selection.
+- **Detection:** `rg -n 'load_platform_build_evidence|published_artifact_contracts_for|read_build_request|read_build_result' crates/modules/rustok-modules/src`.
+- **Evidence:** [promotion](../../crates/modules/rustok-modules/src/promotion.rs)
+  and [build staging regression](../../crates/modules/rustok-modules/src/governance/tests/staging_platform_tests.rs).
+  SQLite regression passed for distinct input/component/manifest identities
+  and invalid build-result hash on 2026-12-23.
+
 ### P-UI-RETIRED-JOURNAL-ACKNOWLEDGEMENT — Fence cleanup before storage mutation
 
 - **Category / dimensions:** UI command recovery, asynchronous ordering and ABA.

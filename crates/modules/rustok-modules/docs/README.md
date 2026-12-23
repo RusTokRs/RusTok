@@ -103,6 +103,27 @@ shared digest for commands whose top-level context/reason fields follow this
 contract; owners with a narrower identity define an explicit fingerprint
 instead of hashing arbitrary nested payload conventions.
 
+Registry publication now persists the exact reviewed `expected_revision` with
+its operation receipt and verifies it, the actor, semantic evidence, and the
+same request–release–artifact identity on replay. Migration 000338 preserves
+older receipt audit records with an unknown revision instead of reconstructing
+it from current request state; those keys fail closed and require operator
+reconciliation. New receipt writes require a positive, incrementable signed
+revision, and that recorded revision is immutable. Drain old publication
+writers before applying this migration. No releases or historical receipts
+are deleted or rewritten.
+
+Platform-build, Alloy and external-prebuilt staging retries keep the current
+owner authorization and eligibility checks, but return the existing receipt
+and locked request revision without reapplying stage effects. A new owner
+command must satisfy the current revision CAS before advancing later stages.
+The platform-build receipt compares both the OCI manifest and signature
+manifest identities. Owner-evidence attempt numbering uses the checked
+successor and rejects exhausted attempts rather than overflowing. On
+2026-12-23 scoped governance/build/promotion/distribution and installation
+migration smoke tests passed, including the SQLite and PostgreSQL 17.12
+publication-receipt migration. This is not distributed rollout evidence.
+
 ### Private artifact object storage identity
 
 Direct object uploads and staged upload chunks use create-only storage
@@ -1315,7 +1336,14 @@ approval path. A request is eligible only for an active platform-built release;
 the owner reloads its platform build staging row and completed tenant-scoped
 build request/result, then binds the exact source reference, source digest,
 dependency-lock digest, Cargo package, normalized crate-local native entry type,
-component digest, and OCI publication receipt. Source identity must be the exact
+component digest, and OCI publication receipt. The release's uploaded input
+checksum is not the compiled component digest: promotion and distribution use
+the canonical published descriptor/admission projection's payload and OCI
+manifest instead. The staging row must belong to the current submitted request
+and bind its exact source reference, lineage, component, manifest and signature
+identity. The tenant-scoped completed build is re-read through the build
+owner's request/result digest, project, attempt and idempotency validation,
+not only JSON structure. Source identity must be the exact
 `cas://sha256:<hex>` reference. Approval
 requires immutable ownership, dependency-audit, test, and static-review evidence
 plus revision CAS, exact-replay idempotency, and separate fail-closed host

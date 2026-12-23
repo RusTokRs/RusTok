@@ -88,7 +88,7 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT CAST(actor_principal AS TEXT) AS actor_principal, \
+                    "SELECT expected_revision, CAST(actor_principal AS TEXT) AS actor_principal, \
                      CAST(publisher_principal AS TEXT) AS publisher_principal, \
                      CAST(allow_owner_rebind AS TEXT) AS allow_owner_rebind, \
                      CAST(approval_override AS TEXT) AS approval_override, \
@@ -142,7 +142,11 @@ impl SeaOrmModuleGovernanceService {
             } else {
                 "0"
             };
-            if stored_actor != command.actor_principal
+            let stored_expected_revision: Option<i64> = operation
+                .try_get("", "expected_revision")
+                .map_err(store_error)?;
+            if stored_expected_revision != Some(command.expected_revision)
+                || stored_actor != command.actor_principal
                 || stored_publisher != command.publisher_principal
                 || stored_allow_owner_rebind != expected_allow_owner_rebind
                 || stored_override != command_approval_override
@@ -158,10 +162,11 @@ impl SeaOrmModuleGovernanceService {
                         "SELECT release.id FROM registry_module_releases AS release \
                          INNER JOIN registry_module_release_artifacts AS artifact \
                            ON artifact.release_id = release.id \
-                         WHERE release.id = {} LIMIT 1",
-                        mark(1)
+                         WHERE release.id = {} AND release.request_id = {} \
+                         AND artifact.request_id = release.request_id AND release.slug = {} AND release.version = {} LIMIT 1",
+                        mark(1), mark(2), mark(3), mark(4)
                     ),
-                    vec![release_id.into()],
+                    vec![release_id.into(), command.request_id.clone().into(), fenced_slug.clone().into(), fenced_version.clone().into()],
                 ))
                 .await
                 .map_err(store_error)?
@@ -439,10 +444,10 @@ impl SeaOrmModuleGovernanceService {
             backend.db_backend(),
             format!(
                 "INSERT INTO registry_publication_operations \
-                 (operation_id, request_id, idempotency_key, actor_id, trace_id, correlation_id, \
+                 (operation_id, request_id, idempotency_key, expected_revision, actor_id, trace_id, correlation_id, \
                   actor_principal, publisher_principal, allow_owner_rebind, approval_override, \
                   release_id, committed_at) \
-                 VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now})",
+                 VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now})",
                 mark(1),
                 mark(2),
                 mark(3),
@@ -454,11 +459,13 @@ impl SeaOrmModuleGovernanceService {
                 mark(9),
                 mark(10),
                 mark(11),
+                mark(12),
             ),
             vec![
                 backend.uuid_value(self.infrastructure.new_id()),
                 command.request_id.clone().into(),
                 backend.uuid_value(command.context.idempotency_key),
+                command.expected_revision.into(),
                 backend.uuid_value(command.context.actor_id),
                 command.context.trace_id.clone().into(),
                 backend.uuid_value(command.context.correlation_id),
