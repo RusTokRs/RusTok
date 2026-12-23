@@ -11,7 +11,7 @@ use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 use crate::models::_entities::users;
 use crate::services::rbac_module_availability::{
-    permission_ownership, resolve_permission_availability,
+    permission_ownership, resolve_authoritative_permission_availability,
 };
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
@@ -28,7 +28,6 @@ const RECIPIENT_DEPENDENCY_CODE: &str =
 pub(crate) struct ServerForumNotificationRecipientContextPort {
     db: DatabaseConnection,
     registry: ModuleRegistry,
-    policy_cache: rustok_modules::ModuleEffectivePolicyCache,
     permission_owners: Arc<BTreeMap<String, String>>,
 }
 
@@ -42,7 +41,6 @@ impl ServerForumNotificationRecipientContextPort {
         Ok(Arc::new(Self {
             db: runtime_ctx.db_clone(),
             registry: registry.clone(),
-            policy_cache: runtime_ctx.effective_policy_cache(),
             permission_owners: permission_ownership(runtime_ctx, registry)?,
         }))
     }
@@ -58,28 +56,9 @@ impl ForumNotificationRecipientContextPort for ServerForumNotificationRecipientC
         validate_request(&caller_context, &request)?;
 
         let db = &self.db;
-        let active_recipient = users::Entity::find()
-            .filter(users::Column::TenantId.eq(request.tenant_id))
-            .filter(users::Column::Id.eq(request.recipient_id))
-            .filter(users::Column::Status.eq(UserStatus::Active))
-            .one(db)
-            .await
-            .map_err(|_| dependency_unavailable())?;
-        if active_recipient.is_none() {
-            return Err(recipient_unavailable());
-        }
-
-        let permissions = RbacService::get_user_permissions_authoritative(
-            db,
-            &request.tenant_id,
-            &request.recipient_id,
-        )
-        .await
-        .map_err(|_| dependency_unavailable())?;
-        let availability = resolve_permission_availability(
+        let availability = resolve_authoritative_permission_availability(
             db,
             &self.registry,
-            &self.policy_cache,
             &self.permission_owners,
             request.tenant_id,
         )
@@ -93,11 +72,42 @@ impl ForumNotificationRecipientContextPort for ServerForumNotificationRecipientC
             );
             dependency_unavailable()
         })?;
+
+        // Identity status, persisted grants and role hierarchy must come
+        // from the same DB observation, not separate read-committed snapshots.
+        let tx = super::read_snapshot::begin_read_snapshot(db)
+            .await
+            .map_err(|_| dependency_unavailable())?;
+        let active_recipient = users::Entity::find()
+            .filter(users::Column::TenantId.eq(request.tenant_id))
+            .filter(users::Column::Id.eq(request.recipient_id))
+            .filter(users::Column::Status.eq(UserStatus::Active))
+            .one(&tx)
+            .await
+            .map_err(|_| dependency_unavailable())?;
+        if active_recipient.is_none() {
+            return Err(recipient_unavailable());
+        }
+
+        let permissions = RbacService::get_user_permissions_authoritative(
+            &tx,
+            &request.tenant_id,
+            &request.recipient_id,
+        )
+        .await
+        .map_err(|_| dependency_unavailable())?;
         let permissions = filter_active_permissions(permissions, Some(availability));
-        let role =
-            RbacService::get_user_role_authoritative(db, &request.tenant_id, &request.recipient_id)
-                .await
-                .map_err(|_| dependency_unavailable())?;
+        // A custom role's hierarchy must be inferred from effective grants,
+        // never grants that became dormant when the owning module was disabled.
+        let role = rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+            &tx,
+            request.tenant_id,
+            request.recipient_id,
+            &permissions,
+        )
+        .await
+        .map_err(|_| dependency_unavailable())?;
+        tx.commit().await.map_err(|_| dependency_unavailable())?;
 
         build_recipient_context(&caller_context, &request, role, permissions)
     }

@@ -11,7 +11,6 @@ use rustok_mcp::persistence::{
 use rustok_mcp::{
     AlloyScaffoldError, ApplyModuleScaffoldResponse, McpManagementRuntime, StagedModuleScaffold,
 };
-use rustok_modules::ModuleEffectivePolicyCache;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
@@ -19,7 +18,9 @@ use super::mcp_scaffold_workspace::{
     McpScaffoldWorkspaceLock, apply_mcp_scaffold_atomically, authorize_mcp_scaffold_workspace,
     lock_mcp_scaffold_workspace, validate_mcp_scaffold_target_path,
 };
-use super::rbac_module_availability::{permission_ownership, resolve_permission_availability};
+use super::rbac_module_availability::{
+    permission_ownership, resolve_authoritative_permission_availability,
+};
 use super::rbac_service::RbacService;
 use super::server_runtime_context::ServerRuntimeContext;
 use crate::error::{Error, Result};
@@ -35,7 +36,6 @@ pub(super) fn compose(
     let host = Arc::new(ServerMcpHost {
         db: db.clone(),
         registry: registry.clone(),
-        policy_cache: ctx.effective_policy_cache(),
         permission_owners: permission_ownership(ctx, registry)?,
     });
     Ok(Arc::new(McpPersistence::new(db, host)))
@@ -63,7 +63,6 @@ pub(crate) fn management(ctx: &ServerRuntimeContext) -> Result<McpManagementRunt
 struct ServerMcpHost {
     db: DatabaseConnection,
     registry: ModuleRegistry,
-    policy_cache: ModuleEffectivePolicyCache,
     permission_owners: Arc<BTreeMap<String, String>>,
 }
 
@@ -78,9 +77,15 @@ impl McpHostServices for ServerMcpHost {
         tenant_id: Uuid,
         user_id: Uuid,
     ) -> OwnerResult<McpDelegatedPrincipal> {
+        let tx = super::read_snapshot::begin_read_snapshot(&self.db)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "Failed to start delegated MCP authority snapshot");
+                McpPersistenceError::InternalServerError
+            })?;
         let user = users::Entity::find_by_id(user_id)
             .filter(users::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(&tx)
             .await
             .map_err(|error| {
                 tracing::error!(%error, "Failed to load the delegated MCP user");
@@ -92,13 +97,18 @@ impl McpHostServices for ServerMcpHost {
         if !user.is_active() {
             return Ok(McpDelegatedPrincipal::Inactive);
         }
-        RbacService::get_user_permissions_authoritative(&self.db, &tenant_id, &user_id)
-            .await
-            .map(McpDelegatedPrincipal::Active)
-            .map_err(|error| {
-                tracing::error!(%error, "Failed to resolve delegated MCP user permissions");
-                McpPersistenceError::InternalServerError
-            })
+        let permissions =
+            RbacService::get_user_permissions_authoritative(&tx, &tenant_id, &user_id)
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, "Failed to resolve delegated MCP user permissions");
+                    McpPersistenceError::InternalServerError
+                })?;
+        tx.commit().await.map_err(|error| {
+            tracing::error!(%error, "Failed to finish delegated MCP authority snapshot");
+            McpPersistenceError::InternalServerError
+        })?;
+        Ok(McpDelegatedPrincipal::Active(permissions))
     }
 
     async fn active_permissions(
@@ -106,10 +116,9 @@ impl McpHostServices for ServerMcpHost {
         tenant_id: Uuid,
         permissions: Vec<Permission>,
     ) -> OwnerResult<Vec<Permission>> {
-        let policy = resolve_permission_availability(
+        let policy = resolve_authoritative_permission_availability(
             &self.db,
             &self.registry,
-            &self.policy_cache,
             &self.permission_owners,
             tenant_id,
         )
