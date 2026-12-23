@@ -36,6 +36,16 @@ impl RusToKModule for AlloyModule {
         env!("CARGO_PKG_VERSION")
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        extensions
+            .get_or_insert_with::<rustok_runtime::ModuleWorkRegistrations, _>(Default::default)
+            .register(std::sync::Arc::new(crate::scheduler::AlloyWorkRegistration));
+        Ok(())
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::SCRIPTS_CREATE,

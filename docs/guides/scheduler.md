@@ -42,8 +42,10 @@ The host runs one generic `rustok-runtime::ModuleWorkScheduler` for registered
 module work. Workflow registers its cron and continuation poll through
 `ModuleWorkRegistrations`; its database claims, firings and reconciliation
 remain Workflow-owned. The standalone Workflow entry points delegate to
-the same runtime. Alloy currently retains a separate script scheduler
-pending migration to the shared runtime.
+the same runtime. Alloy registers `alloy_cron` through the same contract;
+its durable cursor owns per-tenant/script dispatch fencing and recovers
+from a matching terminal script execution log. Missing or uncertain
+completion evidence blocks new runs rather than replaying a script.
 
 A module registers a worker under a stable slug. The host owns lifecycle and
 cadence; it does not import the module's schedule types. Disable a registered

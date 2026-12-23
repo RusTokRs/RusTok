@@ -171,6 +171,7 @@ dependencies = [
  "rustok-module-sdk",
  "rustok-module-template",
  "rustok-modules",
+ "rustok-runtime",
  "rustok-sandbox",
  "rustok-telemetry",
  "rustok-web",

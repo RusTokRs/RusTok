@@ -168,3 +168,7 @@ execution first.
 - Public API contract: [CRATE_API.md](./CRATE_API.md)
 - [Module docs](./docs/README.md)
 - [Platform docs index](../../../docs/index.md)
+
+## Scheduled scripts
+
+Alloy registers `alloy_cron` with the common `rustok-runtime::ModuleWorkScheduler` when the isolated scripting runtime is available. No script timer is spawned when constructing request runtime capabilities. Worker hosts scan active cron scripts using bounded pages and current tenant module policy; an API-only host does not dispatch cron. Inspect owner table `alloy_cron_cursors` and the associated `script_executions` row by tenant, script and execution ID. Each claim commits before execution, under the current source revision lock. The latest recent occurrence is coalesced within a one-minute window; no historical backlog is replayed. Replicas cannot claim the same slot or overlap an unresolved claim. A matching terminal execution log closes the fence automatically; without evidence, the script remains fenced and requires owner reconciliation, never blind retry. Stop and fence old workers before upgrading or downgrading; the migration refuses to drop unresolved cursors. The standalone embedded scheduler is an in-memory compatibility API, not the host's durable multi-replica path. Disable the production worker through generic `disabled_module_workers: [alloy_cron]`.
