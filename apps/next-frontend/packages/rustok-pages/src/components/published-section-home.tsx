@@ -22,6 +22,8 @@ const sectionModules: Record<StorefrontSection, readonly string[]> = {
   SHOP: ["commerce", "product"],
   BLOG: ["blog"],
   FORUM: ["forum"],
+  FORUM_CATEGORY: ["forum"],
+  FORUM_TOPIC: ["forum"],
 };
 
 function catalogSlots(markup: string, locale: string, content: ShopCatalogBlocks): PublishedShopCatalogSlots | null {

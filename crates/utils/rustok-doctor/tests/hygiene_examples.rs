@@ -2788,6 +2788,10 @@ fn stateful(value: &Value) -> Result<String, Error> {
     hasher.update(bytes);
     Ok(hex::encode(hasher.finalize()))
 }
+fn size(value: &Value) -> Result<u64, Error> {
+    let encoded = serde_json::to_vec(value)?;
+    u64::try_from(encoded.len()).map_err(storage_error)
+}
 "#
     );
     let findings = rustok_doctor::scan_source(Path::new("src/mixed_digest.rs"), &mixed);
@@ -2803,8 +2807,81 @@ fn stateful(value: &Value) -> Result<String, Error> {
             .iter()
             .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
             .count(),
-        1
+        2
     );
+}
+
+#[test]
+fn checked_json_byte_count_requires_single_visible_use() {
+    let source = r#"
+fn size(value: &Value) -> Result<u64, Error> {
+    let encoded = serde_json::to_vec(value).map_err(storage_error)?;
+    u64::try_from(encoded.len()).map_err(|_| Error::Overflow)
+}
+fn copy(records: &[Record]) -> Result<(), Error> {
+    for record in records {
+        let encoded = serde_json::to_string(&record.value).map_err(storage_error)?;
+        let size = u64::try_from(encoded.len()).map_err(storage_error)?;
+        if let Some(existing) = find(record)? {
+            let stored: u64 = existing.read::<u64>()?;
+            if stored != size { return Err(Error::Conflict); }
+        } else {
+            write(vec![record.key.clone(), size.to_string()])?;
+        }
+    }
+    Ok(())
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/counts.rs"), source)
+            .into_iter()
+            .filter(|finding| {
+                finding.rule_name == "JSON Buffer Retained Only for a Checked Byte Count"
+            })
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [3, 8]);
+    for (before, after) in [
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "write(vec![encoded, size.to_string()])?",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "write(vec![r#encoded, size.to_string()])?",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "write(vec![other!(), size.to_string()])?",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "opaque!(encoded)",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "write(r#encoded)?",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "write(encoded.len())?",
+        ),
+        (
+            "write(vec![record.key.clone(), size.to_string()])?",
+            "let nested = async { consume(encoded); }",
+        ),
+        ("let size =", "audit(&encoded); let size ="),
+        ("let size =", "#[cfg(feature = \"optional\")] let size ="),
+    ] {
+        assert_eq!(
+            scan(&source.replace(before, after)),
+            [3],
+            "{before} -> {after}"
+        );
+    }
+    let reused = source.replace("Error::Overflow)", "Error::with_payload(encoded))");
+    assert_eq!(scan(&reused), [8]);
 }
 
 #[test]

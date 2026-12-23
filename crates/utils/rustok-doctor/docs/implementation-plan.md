@@ -310,6 +310,55 @@ before/after/current file replays used exact prior PR head `6b7ab31`
 and candidate binaries: no existing JSON finding changed, no AST
 failure. No Product or owner edits, no full CI.
 
+### D03: third selected-root consumer — checked JSON byte count — 2026-12-23
+
+Existing P-RUST-INTERMEDIATE-COLLECT now detects the witnessed named
+`serde_json::to_vec/to_string(...)?` buffer consumed only by
+`u64::try_from(buffer.len()).map_err(...)` at a direct function/method
+tail or adjacent propagated local declaration (including a direct for
+loop). The result is an integer length, not the encoded data. The common
+selected-root single-use query verifies the exact declaration→len use
+and shared budgets. The existing lexical LengthUses review is reused
+with a separate checked-count mode: 32 statements/512 units, plain
+typed bindings, type-only generic arguments, explicit local closure
+bodies, simple optional patterns, and bounded conventional vec! tokens.
+Unknown/deferred execution outside that admitted syntax, raw-spelling
+reuse, extra reads, independent byte consumers, unknown/nested macros,
+conditional roots and exhausted work withhold the advisory. Ordinary
+size-guard behavior and its old budget are unchanged.
+
+All three consumer families now share one selected-root discovery,
+bindings, CFG and fixpoint pass per file; deduplicate roots and retain
+64 candidates/128 accounted-call limits. Files without a qualified
+serializer and explicit checked u64 signature are not admitted to the
+new flow work. No new rule IDs; no owner source change.
+
+Exact previous PR head `710babf` versus candidate on eleven real
+non-Product files: two new source review locations:
+`rustok-modules/src/data/validation.rs:61` (size helper),
+`rustok-modules/src/data_copier.rs:717` (inside record-copy loop).
+The existing data copier observation at 625 is unchanged. Nine controls
+remain byte-identical as individual JSON finding objects: Modules
+principal history, Pages cache, backup archive, release overlay, AI
+agent safety, Worker artifact descriptor, Page Builder publish runtime,
+Sandbox harness and Installer receipt. Zero AST failures. No
+independently retained buffers were newly reported on this corpus.
+
+Ten targeted regressions (six hygiene and four shared-flow/root tests)
+passed, including all three selected consumers in one mixed file and
+post-count reuse/hidden macro/conditional controls. Doctor-only strict
+Clippy and fmt passed. A freshly typed locked Rust 1.100.1 /
+serde_json 1.0.157 reduced replay kept `u64::try_from` in both variants:
+20,006,011 encoded bytes and identical encoding error on a non-string-key
+map. Three isolated debug process runs per variant, median peak RSS
+KiB 52,088 → 32,572 (~19 MiB avoided). Clippy all/pedantic/nursery
+reported no warning. This is an isolated allocation measurement,
+not a production RSS prediction or a mandatory fix.
+
+Complete Modules src scoped source scan (workers=4): 402 files,
+77→79 findings, exactly those two additions, no lost finding or AST
+failure. No Product scan, no owner edits, no manually dispatched full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

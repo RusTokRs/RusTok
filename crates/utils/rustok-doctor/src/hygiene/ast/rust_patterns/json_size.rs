@@ -67,7 +67,7 @@ pub(super) fn propagated_serializer(expression: &Expr) -> Option<&Expr> {
     (kind == Encoding::Vec).then_some(serializer)
 }
 
-fn propagated_encoding(expression: &Expr) -> Option<(&Expr, Encoding)> {
+pub(super) fn propagated_encoding(expression: &Expr) -> Option<(&Expr, Encoding)> {
     let Expr::Try(propagated) = strip_parens(expression) else {
         return None;
     };
@@ -155,6 +155,7 @@ pub(super) fn guarded_length(block: &Block, index: usize) -> Option<(usize, Enco
         remaining: 512,
         length: false,
         unknown: false,
+        count_conversion: false,
     };
     for statement in suffix {
         uses.visit_stmt(statement);
@@ -166,12 +167,87 @@ pub(super) fn guarded_length(block: &Block, index: usize) -> Option<(usize, Enco
         .then_some((serializer.span().start().line, kind))
 }
 
+/// The witnessed checked scalar conversion consumes the byte count, not
+/// the encoded document. The lexical suffix check complements the root-local
+/// flow proof, which cannot establish absence of opaque post-sink captures.
+pub(super) fn checked_count_candidate(block: &Block, index: usize) -> Option<(&Expr, &Expr)> {
+    let Stmt::Local(local) = block.stmts.get(index)? else {
+        return None;
+    };
+    if !local.attrs.is_empty() {
+        return None;
+    }
+    let binding = plain_binding(&local.pat)?;
+    if binding.to_string().starts_with("r#") {
+        return None;
+    }
+    let init = local.init.as_ref()?;
+    if init.diverge.is_some() || propagated_encoding(&init.expr).is_none() {
+        return None;
+    }
+    let suffix = block.stmts.get(index + 1..)?;
+    if suffix.len() > 32 {
+        return None;
+    }
+    let next = match suffix.first()? {
+        Stmt::Expr(expr, None) => expr,
+        Stmt::Local(count) if count.attrs.is_empty() && plain_binding(&count.pat).is_some() => {
+            let init = count.init.as_ref()?;
+            if init.diverge.is_some() {
+                return None;
+            }
+            let Expr::Try(propagated) = strip_parens(&init.expr) else {
+                return None;
+            };
+            if !propagated.attrs.is_empty() {
+                return None;
+            }
+            &propagated.expr
+        }
+        _ => return None,
+    };
+    let Expr::MethodCall(mapped) = strip_parens(next) else {
+        return None;
+    };
+    if mapped.method != "map_err"
+        || !mapped.attrs.is_empty()
+        || mapped.turbofish.is_some()
+        || mapped.args.len() != 1
+        || !single_argument_call(&mapped.receiver, &["u64::try_from"])
+    {
+        return None;
+    }
+    let Expr::Call(conversion) = strip_parens(&mapped.receiver) else {
+        return None;
+    };
+    let sink = strip_parens(conversion.args.first()?);
+    if !matches!(sink, Expr::MethodCall(call) if is_length(call, binding)) {
+        return None;
+    }
+    let mut uses = LengthUses {
+        binding,
+        name: binding.to_string(),
+        remaining: 512,
+        length: false,
+        unknown: false,
+        count_conversion: true,
+    };
+    for statement in suffix {
+        uses.visit_stmt(statement);
+        if uses.unknown {
+            return None;
+        }
+    }
+    uses.length.then_some((strip_parens(&init.expr), sink))
+}
+
 struct LengthUses<'a> {
     binding: &'a Ident,
     name: String,
     remaining: usize,
     length: bool,
     unknown: bool,
+    count_conversion: bool,
 }
 
 impl LengthUses<'_> {
@@ -181,6 +257,34 @@ impl LengthUses<'_> {
             return false;
         }
         self.remaining -= 1;
+        true
+    }
+    // A conventional vec! has explicit tokens, not implicit formatting.
+    // Do not parse or expand arbitrary macros; reject nested invocations,
+    // possible captures, and budget exhaustion before walking the suffix.
+    fn explicit_vec_tokens(&mut self, tokens: proc_macro2::TokenStream) -> bool {
+        for token in tokens {
+            if !self.spend() {
+                return false;
+            }
+            match token {
+                proc_macro2::TokenTree::Group(group) => {
+                    if !self.explicit_vec_tokens(group.stream()) {
+                        return false;
+                    }
+                }
+                proc_macro2::TokenTree::Ident(ident)
+                    if ident.to_string().trim_start_matches("r#") == self.name =>
+                {
+                    return false;
+                }
+                proc_macro2::TokenTree::Punct(punct) if punct.as_char() == '!' => return false,
+                proc_macro2::TokenTree::Literal(lit) if lit.to_string().contains(&self.name) => {
+                    return false;
+                }
+                _ => {}
+            }
+        }
         true
     }
 }
@@ -204,7 +308,10 @@ impl<'ast> Visit<'ast> for LengthUses<'_> {
         // with unparsed arguments) cannot establish length-only usage.
         let supported = match expr {
             Expr::Call(call) => call.args.len() <= self.remaining,
-            Expr::MethodCall(call) => call.turbofish.is_none() && call.args.len() <= self.remaining,
+            Expr::MethodCall(call) => {
+                (call.turbofish.is_none() || self.count_conversion)
+                    && call.args.len() <= self.remaining
+            }
             Expr::Tuple(tuple) => tuple.elems.len() <= self.remaining,
             Expr::Array(array) => array.elems.len() <= self.remaining,
             Expr::Struct(value) => value.fields.len() <= self.remaining,
@@ -224,6 +331,7 @@ impl<'ast> Visit<'ast> for LengthUses<'_> {
             | Expr::Block(_)
             | Expr::Index(_)
             | Expr::Macro(_) => true,
+            Expr::Let(_) | Expr::Closure(_) if self.count_conversion => true,
             _ => false,
         };
         if !supported {
@@ -250,6 +358,9 @@ impl<'ast> Visit<'ast> for LengthUses<'_> {
         if !self.spend()
             || !matches!(pat, syn::Pat::Ident(value) if value.subpat.is_none() && value.attrs.is_empty() )
                 && !matches!(pat, syn::Pat::Wild(_))
+                && !(self.count_conversion
+                    && (matches!(pat, syn::Pat::Type(_))
+                        || matches!(pat, syn::Pat::TupleStruct(value) if value.elems.len() <= self.remaining)))
         {
             self.unknown = true;
             return;
@@ -258,19 +369,69 @@ impl<'ast> Visit<'ast> for LengthUses<'_> {
     }
 
     fn visit_path(&mut self, path: &'ast syn::Path) {
-        if !self.spend()
-            || path.segments.len() > self.remaining
-            || path
+        if !self.spend() || path.segments.len() > self.remaining {
+            self.unknown = true;
+            return;
+        }
+        if !self.count_conversion {
+            self.unknown = path
                 .segments
                 .iter()
-                .any(|segment| !matches!(segment.arguments, syn::PathArguments::None))
-        {
-            self.unknown = true;
+                .any(|segment| !matches!(segment.arguments, syn::PathArguments::None));
+            return;
+        }
+        for segment in &path.segments {
+            if !self.spend() {
+                return;
+            }
+            match &segment.arguments {
+                syn::PathArguments::None => {}
+                syn::PathArguments::AngleBracketed(args) if self.count_conversion => {
+                    self.visit_angle_bracketed_generic_arguments(args);
+                }
+                _ => {
+                    self.unknown = true;
+                    return;
+                }
+            }
         }
     }
 
-    fn visit_type(&mut self, _: &'ast syn::Type) {
-        self.unknown = true;
+    fn visit_angle_bracketed_generic_arguments(
+        &mut self,
+        args: &'ast syn::AngleBracketedGenericArguments,
+    ) {
+        if !self.count_conversion || !self.spend() || args.args.len() > self.remaining {
+            self.unknown = true;
+            return;
+        }
+        for arg in &args.args {
+            let syn::GenericArgument::Type(ty) = arg else {
+                self.unknown = true;
+                return;
+            };
+            self.visit_type(ty);
+        }
+    }
+
+    fn visit_type(&mut self, ty: &'ast syn::Type) {
+        if !self.count_conversion || !self.spend() {
+            self.unknown = true;
+            return;
+        }
+        if let syn::Type::Path(path) = ty
+            && path.qself.is_none()
+            && path.path.segments.len() <= self.remaining
+            && path
+                .path
+                .segments
+                .iter()
+                .all(|segment| matches!(segment.arguments, syn::PathArguments::None))
+        {
+            self.visit_path(&path.path);
+        } else {
+            self.unknown = true;
+        }
     }
 
     fn visit_local(&mut self, local: &'ast syn::Local) {
@@ -290,7 +451,13 @@ impl<'ast> Visit<'ast> for LengthUses<'_> {
     }
 
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
-        if path.qself.is_none() && path.path.is_ident(self.binding) {
+        if path.qself.is_none()
+            && (path.path.is_ident(self.binding)
+                || (self.count_conversion
+                    && path.path.get_ident().is_some_and(|ident| {
+                        ident.to_string().trim_start_matches("r#") == self.name
+                    })))
+        {
             self.unknown = true;
         } else {
             visit::visit_expr_path(self, path);
@@ -298,7 +465,10 @@ impl<'ast> Visit<'ast> for LengthUses<'_> {
     }
 
     fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
-        if &pat.ident == self.binding {
+        if &pat.ident == self.binding
+            || (self.count_conversion
+                && pat.ident.to_string().trim_start_matches("r#") == self.name)
+        {
             self.unknown = true;
         } else {
             visit::visit_pat_ident(self, pat);
@@ -306,6 +476,12 @@ impl<'ast> Visit<'ast> for LengthUses<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if self.count_conversion && path_matches(&mac.path, &["vec", "std::vec", "alloc::vec"]) {
+            if !self.spend() || !self.explicit_vec_tokens(mac.tokens.clone()) {
+                self.unknown = true;
+            }
+            return;
+        }
         // The real rejecting guards use literal-only format! messages. Decode
         // the literal and reject even possible implicit captures. All other
         // macros and explicit format arguments remain unknown.
@@ -328,8 +504,16 @@ impl<'ast> Visit<'ast> for LengthUses<'_> {
     fn visit_item(&mut self, _: &'ast syn::Item) {
         self.unknown = true;
     }
-    fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {
-        self.unknown = true;
+    fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
+        if self.count_conversion
+            && closure.attrs.is_empty()
+            && closure.asyncness.is_none()
+            && closure.inputs.len() <= 1
+        {
+            visit::visit_expr_closure(self, closure);
+        } else {
+            self.unknown = true;
+        }
     }
     fn visit_expr_async(&mut self, _: &'ast syn::ExprAsync) {
         self.unknown = true;

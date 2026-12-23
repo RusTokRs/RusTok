@@ -76,7 +76,7 @@ pub(super) fn scan_observed(
             "Move blocking work to an appropriate blocking executor or an explicit asynchronous cleanup path; review caller and cancellation semantics before changing behavior.",
         );
     }
-    let (direct_digests, stateful_digests, defaulted_fingerprints) = json_digest::scan(file, lines);
+    let (direct_digests, json_flow) = json_digest::scan(file, lines);
     for line in direct_digests {
         visitor.add(
             line,
@@ -87,7 +87,7 @@ pub(super) fn scan_observed(
             "Consider serializing the same value and JSON representation into a writer that updates SHA-256 incrementally, then finalize only after successful serialization. Verify byte-identical digests, error behavior and any canonical serialization/ordering contract. Keep a buffer if its bytes are independently required.",
         );
     }
-    for line in stateful_digests {
+    for line in json_flow.stateful {
         visitor.add(
             line,
             RUST_INTERMEDIATE_COLLECT,
@@ -97,7 +97,7 @@ pub(super) fn scan_observed(
             "Consider streaming the same serialization into the fresh hasher, preserving any domain prefix and finalizing only after successful serialization. Verify exact bytes, error behavior and the canonical digest contract.",
         );
     }
-    for line in defaulted_fingerprints {
+    for line in json_flow.fingerprints {
         visitor.add(
             line,
             ANTI_SWALLOW,
@@ -105,6 +105,19 @@ pub(super) fn scan_observed(
             Severity::Medium,
             "A qualified serde_json::to_vec error is replaced with empty bytes, then the only modeled use borrows those bytes into an imported ProjectHash fingerprint returned as hex. If encoding fails, unrelated failed inputs receive the same ordinary fingerprint.",
             "Review whether the concrete serialization can fail. Preserve the error or return an explicitly rejected fingerprint state; verify callers do not accept failed encodings as valid identities.",
+        );
+    }
+    for (line, encoding) in json_flow.counts {
+        visitor.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "JSON Buffer Retained Only for a Checked Byte Count",
+            Severity::Medium,
+            match encoding {
+                json_size::Encoding::Vec => "A named serde_json::to_vec result is only read by len() before a checked u64 conversion. The buffer itself is not consumed.",
+                json_size::Encoding::String => "A named serde_json::to_string result is only read by len() before a checked u64 conversion. The encoded text itself is not consumed.",
+            },
+            "Review counting serialization through a writer. Preserve exact byte count, serialization failures and checked integer conversion errors.",
         );
     }
     for line in stream_limits::imported_file_preflights(file, lines) {

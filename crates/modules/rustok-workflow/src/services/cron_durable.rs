@@ -970,6 +970,42 @@ mod tests {
         (db, wf, pending)
     }
 
+    #[tokio::test]
+    async fn cron_downgrade_refuses_pending_or_reviewed_firings() {
+        let (db, wf, pending) = cron_fixture().await;
+        let migration = crate::migrations::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == "m20261123_000009_add_durable_cron")
+            .unwrap();
+        let manager = SchemaManager::new(&db);
+        assert!(migration.down(&manager).await.is_err());
+        // All slots are now terminal; review evidence is a separate blocker.
+        firing::Entity::update_many()
+            .col_expr(firing::Column::Status, Expr::value(firing::COMPLETED))
+            .exec(&db)
+            .await
+            .unwrap();
+        review::Entity::insert(review::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            firing_id: Set(pending[0].id),
+            tenant_id: Set(wf.tenant_id),
+            actor_id: Set(Uuid::new_v4()),
+            decision: Set("confirm_terminal".into()),
+            evidence: Set("An independently accounted operator decision.".into()),
+            previous_attempt_token: Set(None),
+            created_at: Set(at(Utc::now())),
+        })
+        .exec(&db)
+        .await
+        .unwrap();
+        assert!(migration.down(&manager).await.is_err());
+        assert_eq!(review::Entity::find().all(&db).await.unwrap().len(), 1);
+        assert_eq!(
+            firing::Entity::find().all(&db).await.unwrap().len(),
+            pending.len()
+        );
+    }
+
     struct RevokeAuthorAction {
         db: DatabaseConnection,
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,

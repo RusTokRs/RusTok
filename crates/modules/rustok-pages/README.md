@@ -90,7 +90,11 @@ channel boundaries. A channel with no applicable assignment keeps its normal
 built-in view. Non-web targets can inspect inheritance but this workspace does not
 promise a Page Builder renderer for them or expose web URL settings.
 
-Shop, Blog, Forum and category decoration appear only if the required modules are
+Forum has separate assignments for its homepage, category/subcategory layout and
+topic layout. Each uses the same channel, target and language rules. The category
+and topic layouts currently render published Page Builder content alongside the
+live Forum surface; route-bound interactive block placement remains a separate
+step. Shop, Blog, Forum and category decoration appear only if the required modules are
 enabled in the selected channel. These assignments do not change Product,
 navigation, checkout or existing URLs. Channel owns the stored configuration and
 the revision used for updates; Pages owns the published artifact and rechecks its

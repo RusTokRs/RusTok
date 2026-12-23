@@ -473,3 +473,32 @@ test('feed topic cards use compact author identity and keep reply links outside 
     assert.doesNotMatch(source, /mt-1 block text-2xl font-semibold text-foreground/);
   }
 });
+
+test('Leptos all-topics transport does not silently select the first visible category', () => {
+  const graphql = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/transport/graphql_adapter.rs', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs', import.meta.url), 'utf8');
+  const graphqlScope = graphql.slice(graphql.indexOf('let resolved_category_id ='), graphql.indexOf('let personalized =', graphql.indexOf('let resolved_category_id =')));
+  const nativeScope = native.slice(native.indexOf('let requested_category_id ='), native.indexOf('let topic_filter =', native.indexOf('let requested_category_id =')));
+  assert.match(graphqlScope, /selected_category_id.or_else/);
+  assert.match(graphqlScope, /selected_topic\s+\.as_ref\(\)\s+\.map\(\|topic\| topic.category_id.clone\(\)\)/);
+  assert.doesNotMatch(graphqlScope, /categories.items.first\(\)/);
+  assert.match(nativeScope, /requested_category_id\s+\.or_else\(\|\| selected_topic.as_ref\(\).map\(\|topic\| topic.category_id\)\)/);
+  assert.match(nativeScope, /load_audience_visible_category/);
+  assert.match(nativeScope, /let resolved_category_id = exact_selected_category.as_ref\(\).map\(\|category\| category.id\)/);
+  assert.doesNotMatch(nativeScope, /categories.first\(\)/);
+});
+
+test('forum category and topic routes mount independent Pages publications', () => {
+  const index = readFileSync(new URL('../../../../src/features/section-home/forum-index.tsx', import.meta.url), 'utf8');
+  const topic = readFileSync(new URL('../../../../src/app/[locale]/forum/t/[...slug]/page.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../apps/storefront/src/lib.rs', import.meta.url), 'utf8');
+  assert.match(index, /<PublishedSectionHome section="FORUM_CATEGORY"/);
+  assert.match(index, /<ForumSection/);
+  assert.match(topic, /<PublishedSectionHome section="FORUM_TOPIC"/);
+  assert.match(topic, /<TopicDetailView/);
+  assert.ok(topic.indexOf('if (!topic)') < topic.indexOf('<PublishedSectionHome section="FORUM_TOPIC"'));
+  const binding = native.slice(native.indexOf('fn section_home_for_document('), native.indexOf('struct SectionDocumentLinks'));
+  assert.match(binding, /StorefrontSection::ForumCategory/);
+  assert.match(binding, /StorefrontSection::ForumTopic/);
+  assert.match(binding, /enabled\(section.module_slug\(\)\)/);
+});

@@ -52,7 +52,7 @@ impl WorkflowQuery {
         let workflows = service
             .list(tenant.id)
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(workflows.into_iter().map(Into::into).collect())
     }
@@ -71,7 +71,7 @@ impl WorkflowQuery {
         match service.get(tenant.id, id).await {
             Ok(workflow) => Ok(Some(workflow.into())),
             Err(crate::WorkflowError::NotFound(_)) => Ok(None),
-            Err(err) => Err(async_graphql::Error::new(err.to_string())),
+            Err(err) => Err(super::workflow_graphql_error(err)),
         }
     }
 
@@ -93,7 +93,7 @@ impl WorkflowQuery {
         let executions = service
             .list_executions(tenant.id, workflow_id)
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(executions.into_iter().map(Into::into).collect())
     }
@@ -116,7 +116,7 @@ impl WorkflowQuery {
         match service.get_execution(tenant.id, execution_id).await {
             Ok(execution) => Ok(Some(execution.into())),
             Err(crate::WorkflowError::ExecutionNotFound(_)) => Ok(None),
-            Err(err) => Err(async_graphql::Error::new(err.to_string())),
+            Err(err) => Err(super::workflow_graphql_error(err)),
         }
     }
 
@@ -184,7 +184,7 @@ impl WorkflowQuery {
         let versions = service
             .list_versions(tenant.id, workflow_id)
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(versions.into_iter().map(Into::into).collect())
     }
@@ -207,7 +207,10 @@ impl WorkflowQuery {
         let service = WorkflowService::new(db.clone());
         match service.get_version(tenant.id, workflow_id, version).await {
             Ok(version) => Ok(Some(version.into())),
-            Err(_) => Ok(None),
+            Err(
+                crate::WorkflowError::NotFound(_) | crate::WorkflowError::VersionNotFound(_, _),
+            ) => Ok(None),
+            Err(err) => Err(super::workflow_graphql_error(err)),
         }
     }
 }

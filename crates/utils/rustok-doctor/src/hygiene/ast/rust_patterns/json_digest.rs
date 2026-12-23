@@ -1,7 +1,8 @@
-//! Narrow JSON digest materialization and failure-to-fingerprint review.
+//! Selected-root JSON byte-count, digest and failure-to-fingerprint review.
 //! The owner still decides whether a streaming digest preserves its byte contract.
 use super::{
-    conditional_attributes, conditional_expression, is_test_item, json_size::propagated_serializer,
+    conditional_attributes, conditional_expression, is_test_item,
+    json_size::{self, Encoding, propagated_serializer},
     local_path_name, path_matches, plain_binding, strip_parens,
 };
 use proc_macro2::{TokenStream, TokenTree};
@@ -190,19 +191,20 @@ fn root_body(block: &Block, imported: bool) -> Option<usize> {
 // The shared flow query verifies the initializer identity and single use;
 // this adapter accounts for the otherwise opaque constructor/prefix effects
 // and excludes any independent post-sink or deferred consumer.
-enum DigestUse<'a> {
+enum JsonUse<'a> {
     Stateful {
         constructor: &'a Expr,
         prefix: Option<&'a Expr>,
     },
     DefaultedFingerprint,
+    CheckedCount,
 }
 
-struct DigestCandidate<'a> {
+struct JsonCandidate<'a> {
     root: &'a Block,
     sink: &'a Expr,
     origin: &'a Expr,
-    kind: DigestUse<'a>,
+    kind: JsonUse<'a>,
 }
 
 fn call_argument<'a>(expr: &'a Expr, names: &[&str]) -> Option<&'a Expr> {
@@ -328,7 +330,7 @@ fn stateful_candidate<'a>(
     sig: &syn::Signature,
     block: &'a Block,
     outer: Option<&Generics>,
-) -> Option<DigestCandidate<'a>> {
+) -> Option<JsonCandidate<'a>> {
     // At most one constant domain-prefix update between construction and
     // the selected byte update; no opaque statements after that update.
     let Stmt::Expr(tail, semicolon) = block.stmts.last()? else {
@@ -399,11 +401,11 @@ fn stateful_candidate<'a>(
         } else {
             None
         };
-        return Some(DigestCandidate {
+        return Some(JsonCandidate {
             root: block,
             sink,
             origin: strip_parens(&init.expr),
-            kind: DigestUse::Stateful {
+            kind: JsonUse::Stateful {
                 constructor: &constructor.expr,
                 prefix,
             },
@@ -431,7 +433,7 @@ fn defaulted_json_bytes(expr: &Expr) -> Option<&Expr> {
     Some(strip_parens(&fallback.receiver))
 }
 
-fn fingerprint_candidate(block: &Block) -> Option<DigestCandidate<'_>> {
+fn fingerprint_candidate(block: &Block) -> Option<JsonCandidate<'_>> {
     let [.., Stmt::Local(bytes), Stmt::Expr(tail, None)] = block.stmts.as_slice() else {
         return None;
     };
@@ -467,21 +469,36 @@ fn fingerprint_candidate(block: &Block) -> Option<DigestCandidate<'_>> {
     {
         return None;
     }
-    Some(DigestCandidate {
+    Some(JsonCandidate {
         root: block,
         sink,
         origin: strip_parens(&init.expr),
-        kind: DigestUse::DefaultedFingerprint,
+        kind: JsonUse::DefaultedFingerprint,
     })
 }
 
-// Both rule-owned shapes share one selected-root discovery and bounded
-// analysis pass, even when a file contains both families.
-fn flow_findings(file: &syn::File, candidates: &[DigestCandidate<'_>]) -> (Vec<usize>, Vec<usize>) {
+#[derive(Default)]
+pub(super) struct FlowFindings {
+    pub(super) stateful: Vec<usize>,
+    pub(super) fingerprints: Vec<usize>,
+    pub(super) counts: Vec<(usize, Encoding)>,
+}
+
+// All rule-owned shapes share one selected-root discovery and bounded
+// analysis pass, even when a file contains multiple families.
+fn flow_findings(file: &syn::File, candidates: &[JsonCandidate<'_>]) -> FlowFindings {
     if candidates.is_empty() || candidates.len() > 64 {
-        return (Vec::new(), Vec::new());
+        return FlowFindings::default();
     }
-    let roots: Vec<_> = candidates.iter().map(|candidate| candidate.root).collect();
+    let mut root_ids = std::collections::BTreeSet::new();
+    let roots: Vec<_> = candidates
+        .iter()
+        .filter_map(|candidate| {
+            root_ids
+                .insert(std::ptr::from_ref(candidate.root))
+                .then_some(candidate.root)
+        })
+        .collect();
     let by_sink: std::collections::BTreeMap<_, _> = candidates
         .iter()
         .map(|candidate| (std::ptr::from_ref(candidate.sink), candidate))
@@ -489,34 +506,39 @@ fn flow_findings(file: &syn::File, candidates: &[DigestCandidate<'_>]) -> (Vec<u
     let accounted: Vec<_> = candidates
         .iter()
         .flat_map(|candidate| match candidate.kind {
-            DigestUse::Stateful {
+            JsonUse::Stateful {
                 constructor,
                 prefix,
             } => [Some(constructor), prefix],
-            DigestUse::DefaultedFingerprint => [None, None],
+            JsonUse::DefaultedFingerprint | JsonUse::CheckedCount => [None, None],
         })
         .flatten()
         .collect();
-    let mut stateful = Vec::new();
-    let mut fingerprints = Vec::new();
+    let mut findings = FlowFindings::default();
     crate::dataflow::visit_single_use_call_origins(
         file,
         Some(&roots),
         |expr| {
             let candidate = by_sink.get(&std::ptr::from_ref(expr))?;
             match candidate.kind {
-                DigestUse::Stateful { .. } => {
+                JsonUse::Stateful { .. } => {
                     let Expr::MethodCall(call) = expr else {
                         return None;
                     };
                     call.args.first()
                 }
-                DigestUse::DefaultedFingerprint => {
-                    call_argument(expr, &["ProjectHash::from_bytes"])
+                JsonUse::DefaultedFingerprint => call_argument(expr, &["ProjectHash::from_bytes"]),
+                JsonUse::CheckedCount => {
+                    let Expr::MethodCall(call) = expr else {
+                        return None;
+                    };
+                    Some(&call.receiver)
                 }
             }
         },
-        |expr| propagated_serializer(expr).is_some() || defaulted_json_bytes(expr).is_some(),
+        |expr| {
+            json_size::propagated_encoding(expr).is_some() || defaulted_json_bytes(expr).is_some()
+        },
         &accounted,
         |sink, origin| {
             let Some(candidate) = by_sink.get(&std::ptr::from_ref(sink)) else {
@@ -526,41 +548,93 @@ fn flow_findings(file: &syn::File, candidates: &[DigestCandidate<'_>]) -> (Vec<u
                 return;
             }
             match candidate.kind {
-                DigestUse::Stateful { .. } => {
+                JsonUse::Stateful { .. } => {
                     if let Some(serializer) = propagated_serializer(origin) {
-                        stateful.push(serializer.span().start().line);
+                        findings.stateful.push(serializer.span().start().line);
                     }
                 }
-                DigestUse::DefaultedFingerprint => {
+                JsonUse::DefaultedFingerprint => {
                     if let Some(serializer) = defaulted_json_bytes(origin) {
-                        fingerprints.push(serializer.span().start().line);
+                        findings.fingerprints.push(serializer.span().start().line);
+                    }
+                }
+                JsonUse::CheckedCount => {
+                    if let Some((serializer, encoding)) = json_size::propagated_encoding(origin) {
+                        findings
+                            .counts
+                            .push((serializer.span().start().line, encoding));
                     }
                 }
             }
         },
     );
-    (stateful, fingerprints)
+    findings
+}
+
+// The checked-size witnesses occur in a direct function body and a direct
+// for-loop body. Do not cross nested execution roots. Candidate admission
+// and the common query retain a fixed file and lexical-suffix budget.
+fn count_candidates<'a>(root: &'a Block, candidates: &mut Vec<JsonCandidate<'a>>) {
+    if root.stmts.len() > 256 || root.stmts.iter().any(|stmt| matches!(stmt, Stmt::Item(_))) {
+        return;
+    }
+    for block in std::iter::once(root).chain(root.stmts.iter().filter_map(|stmt| {
+        let Stmt::Expr(Expr::ForLoop(loop_), _) = stmt else {
+            return None;
+        };
+        (!conditional_attributes(&loop_.attrs)).then_some(&loop_.body)
+    })) {
+        if block.stmts.len() > 256 || block.stmts.iter().any(|stmt| matches!(stmt, Stmt::Item(_))) {
+            continue;
+        }
+        for index in 0..block.stmts.len() {
+            if candidates.len() > 64 {
+                return;
+            }
+            if let Some((origin, sink)) = json_size::checked_count_candidate(block, index) {
+                candidates.push(JsonCandidate {
+                    root,
+                    sink,
+                    origin,
+                    kind: JsonUse::CheckedCount,
+                });
+            }
+        }
+    }
 }
 
 pub(super) fn scan<'ast>(
     file: &'ast syn::File,
     lines: &[crate::source::SourceLine<'_>],
-) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-    if is_test_item(&file.attrs) || !lines.iter().any(|line| line.syntax.contains("to_vec")) {
-        return (Vec::new(), Vec::new(), Vec::new());
+) -> (Vec<usize>, FlowFindings) {
+    let has_vec = lines.iter().any(|line| line.syntax.contains("to_vec"));
+    let has_string = lines
+        .iter()
+        .any(|line| line.syntax.contains("serde_json::to_string"));
+    if is_test_item(&file.attrs) || (!has_vec && !has_string) {
+        return (Vec::new(), FlowFindings::default());
     }
-    let sha_enabled = lines.iter().any(|line| line.syntax.contains("Sha256"))
+    let sha_enabled = has_vec
+        && lines.iter().any(|line| line.syntax.contains("Sha256"))
         && !file
             .items
             .iter()
             .any(|item| matches!(item, Item::Mod(module) if module.ident == "sha2"));
-    let fingerprint_enabled = lines.iter().any(|line| line.syntax.contains("ProjectHash"))
+    let fingerprint_enabled = has_vec && lines.iter().any(|line| line.syntax.contains("ProjectHash"))
         && lines.iter().any(|line| line.syntax.contains("unwrap_or_default"))
         && !file.items.iter().any(|item| matches!(item, Item::Mod(module) if module.ident == "fly"))
         && file.items.iter().any(|item| matches!(item, Item::Use(item) if item.attrs.is_empty()
             && (root_import(&item.tree, "crate", "ProjectHash") || root_import(&item.tree, "fly", "ProjectHash"))));
-    if !sha_enabled && !fingerprint_enabled {
-        return (Vec::new(), Vec::new(), Vec::new());
+    let count_enabled = (has_string
+        || lines
+            .iter()
+            .any(|line| line.syntax.contains("serde_json::to_vec")))
+        && lines
+            .iter()
+            .any(|line| line.syntax.contains("u64::try_from"))
+        && lines.iter().any(|line| line.syntax.contains("len"));
+    if !sha_enabled && !fingerprint_enabled && !count_enabled {
+        return (Vec::new(), FlowFindings::default());
     }
     let imported = file.items.iter().any(|item| matches!(item, Item::Use(item) if item.attrs.is_empty() && sha256_import(&item.tree)));
     let mut output = Vec::new();
@@ -582,6 +656,9 @@ pub(super) fn scan<'ast>(
         {
             candidates.push(candidate);
         }
+        if count_enabled && unshadowed(&["u64", "serde_json"]) {
+            count_candidates(block, &mut candidates);
+        }
     };
     let supported =
         |attrs: &[syn::Attribute]| !is_test_item(attrs) && !conditional_attributes(attrs);
@@ -602,8 +679,7 @@ pub(super) fn scan<'ast>(
             _ => {}
         }
     }
-    let (stateful, fingerprints) = flow_findings(file, &candidates);
-    (output, stateful, fingerprints)
+    (output, flow_findings(file, &candidates))
 }
 
 #[cfg(test)]

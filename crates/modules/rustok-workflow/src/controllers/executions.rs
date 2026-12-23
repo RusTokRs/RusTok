@@ -138,12 +138,14 @@ pub async fn list_executions(
     auth: AuthContext,
     Path(workflow_id): Path<Uuid>,
 ) -> HttpResult<Json<Vec<WorkflowExecutionResponse>>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_execution_permission(
         &auth,
         &[Permission::WORKFLOW_EXECUTIONS_LIST],
         "Permission denied: workflow_executions:list required",
     )?;
 
+    runtime.require_workflow(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     let executions = service
         .list_executions(tenant.id, workflow_id)
@@ -166,12 +168,14 @@ pub async fn get_execution(
     auth: AuthContext,
     Path(execution_id): Path<Uuid>,
 ) -> HttpResult<Json<WorkflowExecutionResponse>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_execution_permission(
         &auth,
         &[Permission::WORKFLOW_EXECUTIONS_READ],
         "Permission denied: workflow_executions:read required",
     )?;
 
+    runtime.require_workflow(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     let execution = service
         .get_execution(tenant.id, execution_id)
@@ -195,11 +199,13 @@ pub async fn list_unconfirmed_executions(
     tenant: TenantContext,
     auth: AuthContext,
 ) -> HttpResult<Json<Vec<WorkflowUnconfirmedExecutionItem>>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_execution_permission(
         &auth,
         &[Permission::WORKFLOW_EXECUTIONS_LIST],
         "Permission denied: workflow_executions:list required",
     )?;
+    runtime.require_workflow(tenant.id).await?;
     let items =
         crate::services::unconfirmed_executions_for_tenant(&runtime.db_clone(), tenant.id, 100)
             .await
@@ -221,12 +227,14 @@ pub async fn list_cron_reconciliation(
     tenant: TenantContext,
     auth: AuthContext,
 ) -> HttpResult<Json<Vec<WorkflowCronReconciliationItem>>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_execution_permission(
         &auth,
         &[Permission::WORKFLOW_EXECUTIONS_LIST],
         "Permission denied: workflow_executions:list required",
     )?;
 
+    runtime.require_workflow(tenant.id).await?;
     let items =
         crate::services::reconciliation_required_for_tenant(&runtime.db_clone(), tenant.id, 100)
             .await
@@ -261,11 +269,13 @@ pub async fn reconcile_cron_firing(
     Path(firing_id): Path<Uuid>,
     Json(request): Json<CronReconciliationRequest>,
 ) -> HttpResult<Json<WorkflowCronReconciliationItem>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_execution_permission(
         &auth,
         &[Permission::WORKFLOWS_MANAGE],
         "Permission denied: workflows:manage required",
     )?;
+    runtime.require_workflow(tenant.id).await?;
     let actor_id = auth.human_user_id().ok_or_else(|| {
         HttpError::forbidden(
             "workflow_reconciliation_actor_required",
@@ -323,22 +333,9 @@ async fn control_engine(
     auth: &AuthContext,
     permission: Permission,
 ) -> HttpResult<crate::WorkflowEngine> {
+    super::require_request_tenant(auth, tenant)?;
     ensure_execution_permission(auth, &[permission], "Workflow permission required")?;
-    if auth.tenant_id != tenant
-        || !runtime
-            .execution_service()
-            .engine()
-            .modules_enabled(tenant, &["workflow"])
-            .await
-            .map_err(|_| {
-                HttpError::forbidden("workflow_policy_failed", "Workflow policy unavailable")
-            })?
-    {
-        return Err(HttpError::forbidden(
-            "workflow_disabled",
-            "Workflow unavailable",
-        ));
-    }
+    runtime.require_workflow(tenant).await?;
     Ok(runtime.execution_service().engine())
 }
 

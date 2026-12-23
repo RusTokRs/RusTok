@@ -136,6 +136,7 @@ pub async fn add_step(
     Path(id): Path<Uuid>,
     Json(input): Json<CreateWorkflowStepInput>,
 ) -> HttpResult<Json<serde_json::Value>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_workflow_permission(&auth)?;
 
     runtime.require_author(tenant.id).await?;
@@ -154,6 +155,7 @@ pub async fn update_step(
     Path((id, step_id)): Path<(Uuid, Uuid)>,
     Json(input): Json<UpdateWorkflowStepInput>,
 ) -> HttpResult<Json<serde_json::Value>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_workflow_permission(&auth)?;
 
     runtime.require_author(tenant.id).await?;
@@ -173,6 +175,7 @@ pub async fn delete_step(
     auth: AuthContext,
     Path((id, step_id)): Path<(Uuid, Uuid)>,
 ) -> HttpResult<Json<serde_json::Value>> {
+    super::require_request_tenant(&auth, tenant.id)?;
     ensure_workflow_permission(&auth)?;
 
     runtime.require_author(tenant.id).await?;

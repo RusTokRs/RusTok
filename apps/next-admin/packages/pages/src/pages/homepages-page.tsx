@@ -289,6 +289,10 @@ function WorkspaceEditor({
         return t('blog');
       case 'forum':
         return t('forum');
+      case 'forum_category':
+        return t('forumCategory');
+      case 'forum_topic':
+        return t('forumTopic');
       case 'category':
         return t('category');
       default:

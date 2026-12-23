@@ -1,6 +1,6 @@
 import { Suspense, type ReactNode } from 'react';
 import { PublishedSectionHome } from '@rustok/pages-frontend';
-import { ForumSection, normalizeForumFeedTab, normalizeForumSearch } from '@rustok/forum-frontend';
+import { ForumSection, normalizeForumFeedTab, normalizeForumQueryUuid, normalizeForumSearch } from '@rustok/forum-frontend';
 import { getStorefrontTenantId, getStorefrontTenantSlug } from '@/shared/api/modules';
 import { getSectionIndexHref, type SectionQuery } from './routes';
 
@@ -33,6 +33,11 @@ export async function renderForumIndex(locale: string, resolvedSearchParams: Sec
     <main className="min-h-screen bg-background py-8">
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
         {languageLinks}
+        {normalizeForumQueryUuid(category ?? undefined) && (
+          <Suspense fallback={null}>
+            <PublishedSectionHome section="FORUM_CATEGORY" locale={locale} tenantSlug={tenantSlug} />
+          </Suspense>
+        )}
         <ForumSection
           key={JSON.stringify([locale, category, topic, reply, tagId, search, tab, view])}
           tenantId={tenantId}

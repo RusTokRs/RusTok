@@ -35,6 +35,27 @@ impl WorkflowHttpRuntime {
         }
     }
 
+    async fn require_workflow(&self, tenant: uuid::Uuid) -> rustok_web::HttpResult<()> {
+        if !self
+            .execution_service()
+            .engine()
+            .modules_enabled(tenant, &["workflow"])
+            .await
+            .map_err(|_| {
+                rustok_web::HttpError::forbidden(
+                    "workflow_policy_failed",
+                    "Workflow policy unavailable",
+                )
+            })?
+        {
+            return Err(rustok_web::HttpError::forbidden(
+                "workflow_disabled",
+                "Workflow unavailable",
+            ));
+        }
+        Ok(())
+    }
+
     async fn require_author(&self, tenant: uuid::Uuid) -> rustok_web::HttpResult<()> {
         if !self
             .execution_service()
@@ -61,6 +82,21 @@ impl WorkflowHttpRuntime {
             .with_event_bus(self.events.clone())
             .with_extensions(&self.extensions)
     }
+}
+
+/// Tenant and auth extractors read separate extensions. Bind them explicitly
+/// inside the Workflow transport rather than relying on host middleware.
+fn require_request_tenant(
+    auth: &rustok_api::AuthContext,
+    tenant: uuid::Uuid,
+) -> rustok_web::HttpResult<()> {
+    if tenant.is_nil() || auth.tenant_id != tenant {
+        return Err(rustok_web::HttpError::forbidden(
+            "workflow_tenant_mismatch",
+            "Authenticated tenant does not match the request tenant",
+        ));
+    }
+    Ok(())
 }
 
 pub fn axum_router(runtime: &HostRuntimeContext) -> WorkflowResult<axum::Router> {
@@ -124,4 +160,29 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> WorkflowResult<axum::Router>
             post(executions::cancel),
         )
         .with_state(state))
+}
+
+#[cfg(test)]
+mod tenant_binding_tests {
+    use super::*;
+    use rustok_api::{AuthContext, Permission};
+    use uuid::Uuid;
+
+    #[test]
+    fn all_rest_boundaries_can_reject_cross_tenant_principals_before_owner_access() {
+        let tenant = Uuid::new_v4();
+        let auth = AuthContext {
+            user_id: Uuid::new_v4(),
+            tenant_id: tenant,
+            session_id: Uuid::new_v4(),
+            grant_type: "password".into(),
+            client_id: None,
+            scopes: vec![],
+            permissions: vec![Permission::WORKFLOWS_MANAGE],
+        };
+        assert!(require_request_tenant(&auth, tenant).is_ok());
+        let error = require_request_tenant(&auth, Uuid::new_v4()).unwrap_err();
+        assert_eq!(error.code, "workflow_tenant_mismatch");
+        assert!(require_request_tenant(&auth, Uuid::nil()).is_err());
+    }
 }

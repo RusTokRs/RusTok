@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { PublishedSectionHome } from "@rustok/pages-frontend";
 import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { getSectionIndexHref } from "@/features/section-home/routes";
 import type { Metadata } from 'next';
@@ -182,6 +184,9 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
   return (
     <main className="min-h-screen bg-background py-8">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <Suspense fallback={null}>
+          <PublishedSectionHome section="FORUM_TOPIC" locale={locale} tenantSlug={tenantSlug} />
+        </Suspense>
         <TopicDetailView
           tenantId={tenantId}
           tenantSlug={tenantSlug}

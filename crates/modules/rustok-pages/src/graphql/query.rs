@@ -28,6 +28,8 @@ pub enum GqlStorefrontSection {
     Shop,
     Blog,
     Forum,
+    ForumCategory,
+    ForumTopic,
 }
 
 impl From<GqlStorefrontSection> for crate::StorefrontSection {
@@ -36,6 +38,8 @@ impl From<GqlStorefrontSection> for crate::StorefrontSection {
             GqlStorefrontSection::Shop => Self::Shop,
             GqlStorefrontSection::Blog => Self::Blog,
             GqlStorefrontSection::Forum => Self::Forum,
+            GqlStorefrontSection::ForumCategory => Self::ForumCategory,
+            GqlStorefrontSection::ForumTopic => Self::ForumTopic,
         }
     }
 }
