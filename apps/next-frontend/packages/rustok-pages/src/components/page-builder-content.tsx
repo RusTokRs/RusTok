@@ -43,6 +43,7 @@ export interface PageBuilderContentProps {
   blogEditorial?: BlogEditorialContent | null;
   forumWorkspace?: ReactNode;
   allowForumParts?: boolean;
+  allowForumThreadParts?: boolean;
 }
 
 export function PageBuilderContent({
@@ -55,6 +56,7 @@ export function PageBuilderContent({
   blogEditorial,
   forumWorkspace,
   allowForumParts,
+  allowForumThreadParts,
 }: PageBuilderContentProps) {
   // Pure derivation: this component is rendered as a Server Component on the
   // published page, where client hooks are unavailable. It is cheap enough to
@@ -75,7 +77,7 @@ export function PageBuilderContent({
         lang={contentLocale}
         dangerouslySetInnerHTML={{ __html: html }}
       />
-      {forumWorkspace ? <PublishedForumWorkspacePortal allowParts={allowForumParts}>{forumWorkspace}</PublishedForumWorkspacePortal> : null}
+      {forumWorkspace ? <PublishedForumWorkspacePortal allowParts={allowForumParts} allowThreadParts={allowForumThreadParts}>{forumWorkspace}</PublishedForumWorkspacePortal> : null}
       {blogEditorial ? <PublishedBlogEditorialPortal sections={blogEditorial} /> : null}
       {shopCatalog ? (
         <PublishedShopCatalogPortal {...shopCatalog} />

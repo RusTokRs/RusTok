@@ -430,6 +430,29 @@ pub(crate) fn thread_post_at_offset(
     Some(low.max(1))
 }
 
+/// Compare the nearest candidates from independently placed opening/reply columns.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn thread_reading_candidate(
+    opening: Option<(usize, f64)>,
+    reply: Option<(usize, f64)>,
+    line: f64,
+) -> Option<usize> {
+    let opening = opening.filter(|(_, top)| top.is_finite());
+    let reply = reply.filter(|(_, top)| top.is_finite());
+    match (opening, reply) {
+        (Some((opening_post, opening_top)), Some((reply_post, reply_top))) => {
+            let choose_reply = if reply_top <= line {
+                opening_top > line || reply_top > opening_top
+            } else {
+                opening_top > line && reply_top < opening_top
+            };
+            Some(if choose_reply { reply_post } else { opening_post })
+        }
+        (Some((post, _)), None) | (None, Some((post, _))) => Some(post),
+        (None, None) => None,
+    }
+}
+
 pub(crate) fn thread_reply_index(post: NonZeroUsize) -> Option<usize> {
     post.get().checked_sub(2)
 }
@@ -914,6 +937,22 @@ mod tests {
         assert_eq!(forum_storefront_quote_revision(None), None);
         assert!(forum_storefront_composer_has_text(" a "));
         assert!(!forum_storefront_composer_has_text("   \n "));
+    }
+
+    #[test]
+    fn reply_cursor_walk_separate_thread_columns_follow_visual_order() {
+        assert_eq!(
+            thread_reading_candidate(Some((1, 600.0)), Some((2, 50.0)), 200.0),
+            Some(2)
+        );
+        assert_eq!(
+            thread_reading_candidate(Some((1, 96.0)), Some((4, 350.0)), 97.0),
+            Some(1)
+        );
+        assert_eq!(
+            thread_reading_candidate(Some((1, 600.0)), Some((2, 300.0)), 200.0),
+            Some(2)
+        );
     }
 
     #[test]

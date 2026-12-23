@@ -160,6 +160,17 @@
         if (grid.getAttribute("data-rustok-forum-has-rail") === "true") grid.classList.add("xl:grid-cols-[16rem_minmax(0,1fr)]");
       }
     }
+    // The full-thread parts are admitted separately by the route. Only exact,
+    // unique owner roots are moved; the existing navigation refs remain attached.
+    ["opening", "replies", "outline"].forEach(function (kind) {
+      if (source.getAttribute("data-rustok-forum-" + kind + "-enabled") !== "true") return;
+      var slot = target(kind + "-v1");
+      var parts = source.querySelectorAll("div[data-rustok-forum-part-source='" + kind + "-v1']");
+      if (!slot || parts.length !== 1) return;
+      var parent = parts[0].parentElement;
+      slot.appendChild(parts[0]);
+      if (parent?.matches("aside[data-rustok-forum-thread-root='true']") && !parent.children.length) parent.hidden = true;
+    });
     // A workspace marker remains optional: unplaced content stays visible below the artifact.
     if (workspace) workspace.appendChild(source);
   }

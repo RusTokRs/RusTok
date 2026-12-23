@@ -65,6 +65,18 @@ function harness(initial) {
       return posts.find((p) => Number(p.dataset.threadPostNumber) === n);
     },
   };
+  function partRoot(first, end) {
+    return {
+      parentElement: {},
+      querySelectorAll: () => posts.slice(first, end),
+      querySelector: (selector) => {
+        const n = Number(selector.match(/="(\d+)"/)[1]);
+        return posts.slice(first, end).find((p) => Number(p.dataset.threadPostNumber) === n);
+      },
+    };
+  }
+  const openingRoot = partRoot(0, 1);
+  const repliesRoot = partRoot(1);
   const bindings = {
     findThreadPostIndex,
     forumReadingLine,
@@ -154,7 +166,9 @@ function harness(initial) {
         );
       stateIndex = refIndex = effectIndex = 0;
       const result = useNavigation(props);
-      result.postsRef.current = root;
+      result.postsRef.current = initial.split ? null : root;
+      result.openingRef.current = initial.split ? openingRoot : null;
+      result.repliesRef.current = initial.split ? repliesRoot : null;
       return result;
     },
     commit() {
@@ -419,4 +433,21 @@ test('aligned short posts remain active and a reduced-motion jump starts at the 
   assert.equal(h.render().currentPost, 2);
   assert.deepEqual(h.scrolled, [2]);
   assert.deepEqual(h.focused, [2]);
+});
+
+test('separate opening and replies resolve by visual position and keep numeric jumps scoped', async () => {
+  const h = harness({ scopeKey: 'viewer:split', loadedReplies: 2, hasMore: false, split: true });
+  h.setPosts([600, 50, 300]);
+  let nav = h.render();
+  h.commit();
+  h.measure();
+  assert.equal(h.render().currentPost, 2);
+  await nav.jumpToPost(1);
+  h.render();
+  h.commit();
+  assert.deepEqual(h.scrolled, [1]);
+  await h.render().jumpToPost(3);
+  h.render();
+  h.commit();
+  assert.deepEqual(h.scrolled, [1, 3]);
 });

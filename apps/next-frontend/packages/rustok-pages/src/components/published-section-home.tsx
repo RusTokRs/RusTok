@@ -73,8 +73,9 @@ export async function PublishedSectionHome({
     const editorial = blogPlan?.slots.length ? blogEditorial?.(blogPlan) ?? null : null;
     const plan = workspace ? readForumWorkspacePlan(landing.html) : null;
     const allowForumParts = section === "FORUM" || section === "FORUM_CATEGORY";
-    const placedForum = plan && (plan.workspace || (allowForumParts && (plan.categories || plan.topics)))
-      ? workspace : null;
+    const allowForumThreadParts = section === "FORUM_TOPIC";
+    const placedForum = plan && (plan.workspace || (allowForumParts && (plan.categories || plan.topics)) ||
+      (allowForumThreadParts && (plan.opening || plan.replies || plan.outline))) ? workspace : null;
     const content = (
       <PageBuilderContent
         key={section === "SHOP" || editorial || placedForum ? landing.artifactHash : undefined}
@@ -85,6 +86,7 @@ export async function PublishedSectionHome({
         blogEditorial={editorial}
         forumWorkspace={placedForum ? <div lang={locale}>{placedForum}</div> : null}
         allowForumParts={allowForumParts}
+        allowForumThreadParts={allowForumThreadParts}
         className={editorial ? "mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8" : undefined}
         shopCatalog={section === "SHOP" && shopCatalog
           ? catalogSlots(landing.html, locale, shopCatalog)

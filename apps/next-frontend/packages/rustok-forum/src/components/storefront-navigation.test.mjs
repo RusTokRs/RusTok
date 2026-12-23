@@ -520,3 +520,19 @@ test('published category and topic feed slots reuse the same route workspace', (
   assert.match(native, /data-rustok-forum-part-source=block_layout.topics.then_some\("topics-v1"\)/);
   assert.match(native, /topics=topics_page/);
 });
+
+test('published topic parts stay in the current thread, even in separate layout slots', () => {
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const portal = readFileSync(new URL('../../../rustok-pages/src/components/published-forum-workspace-portal.tsx', import.meta.url), 'utf8');
+  assert.match(portal, /allowThreadParts && marker === "opening-v1"/);
+  assert.match(portal, /allowThreadParts && marker === "replies-v1"/);
+  assert.match(portal, /allowThreadParts && marker === "outline-v1"/);
+  assert.match(detail, /createPortal\(<div ref=\{navigation.openingRef\}/);
+  assert.match(detail, /createPortal\(<div ref=\{navigation.repliesRef\}/);
+  assert.match(detail, /focusForumReplyPost\(anchorId, navigation.repliesRef.current \?\? navigation.postsRef.current\)/);
+  assert.match(native, /thread_reading_position\(posts_root, opening_root, replies_root, replies\)/);
+  assert.match(native, /data-rustok-forum-part-source="opening-v1"/);
+  assert.match(native, /data-rustok-forum-part-source="replies-v1"/);
+  assert.match(native, /block_layout.outline.then_some\("outline-v1"\)/);
+});

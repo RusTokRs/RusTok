@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useForumLayoutSlots } from '@/shared/ui/forum-layout-slots';
 import Link from '@/shared/locale/shopper-navigation';
 import { useStorefrontAuth } from '@/shared/lib/auth-session';
 import { TopicTags } from './topic-tags';
@@ -88,6 +90,8 @@ function TopicDetailContent({
   focusReplyId = null,
 }: TopicDetailViewProps) {
   const forum = useTranslations('Forum');
+  const slots = useForumLayoutSlots();
+  const layoutKey = JSON.stringify([Boolean(slots.opening), Boolean(slots.replies), Boolean(slots.outline)]);
   const { openReply } = useComposer();
   const auth = useForumAuth(tenantSlug);
   const hostAuth = useStorefrontAuth();
@@ -380,16 +384,16 @@ function TopicDetailContent({
   }, [loadData, loadCategories, markTopicRead]);
 
   const navigation = useThreadNavigation({
-    scopeKey: contentKey, replies,
+    scopeKey: contentKey, replies, layoutKey,
     hasMore: Boolean(repliesCursor), loadReplies: loadMoreReplies,
   });
 
   useEffect(() => {
     if (!anchorId || content?.key !== contentKey || !replies.some((reply) => reply.id === anchorId)) return;
-    const key = `${contentKey}:${anchorId}`;
+    const key = `${contentKey}:${anchorId}:${layoutKey}`;
     if (anchorAppliedRef.current === key) return;
-    if (focusForumReplyPost(anchorId, navigation.postsRef.current)) anchorAppliedRef.current = key;
-  }, [anchorId, content?.key, contentKey, navigation.postsRef, replies]);
+    if (focusForumReplyPost(anchorId, navigation.repliesRef.current ?? navigation.postsRef.current)) anchorAppliedRef.current = key;
+  }, [anchorId, content?.key, contentKey, navigation.postsRef, navigation.repliesRef, replies, layoutKey]);
 
   const getAuthorHandle = (authorId: string | null | undefined): string | undefined => {
     if (!authorId) return undefined;
@@ -470,6 +474,270 @@ function TopicDetailContent({
   const showTimeline = replies.length > 0 || Boolean(repliesCursor) ||
     navigation.pendingPost !== undefined || navigation.postUnavailable;
 
+  const hasInlinePosts = !slots.opening || !slots.replies;
+  const outlineBlock = (
+    <div className={slots.outline ? "space-y-3" : "space-y-3 lg:sticky lg:top-20"}>
+      <TableOfContents items={outline} activeItemId={forumThreadActiveAnchor(visibleReplies, navigation.currentPost)} sticky={false} collapseOnMobile title={forum('threadContents')} className="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]" />
+      <TimelineScroller
+        currentPost={navigation.currentPost}
+        totalPosts={threadPostTotal(replies.length, repliesTotal, Boolean(repliesCursor))}
+        pendingPost={navigation.pendingPost}
+        postUnavailable={navigation.postUnavailable}
+        onJumpToPost={navigation.jumpToPost}
+        isNavigating={navigation.isNavigating || loadingReplies}
+        compact
+      />
+    </div>
+  );
+  const openingBlock = (
+    <>
+      {/* Topic Title and Status Pillbox */}
+      <div id={THREAD_START} data-thread-post-number={1} tabIndex={-1} className="scroll-mt-24 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+            <TopicStatusLabel status={topic.status} />
+          </span>
+          <span
+            dir="ltr"
+            className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+          >
+            {topic.effectiveLocale}
+          </span>
+          {topic.isPinned && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+              <Pin className="h-3 w-3" /> {forum('pinned')}
+            </span>
+          )}
+          {topic.isLocked && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2.5 py-0.5 text-[11px] font-medium text-destructive">
+              <Lock className="h-3 w-3" /> {forum('locked')}
+            </span>
+          )}
+        </div>
+
+        <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+          {topic.title}
+        </h1>
+
+        <ForumTopicCoverBanner url={coverOverride?.key === contentKey ? coverOverride.url : topic.coverUrl} />
+        {token && topic.canManageCover && <TopicCoverEditor key={contentKey} topicId={topic.id}
+          locale={topic.effectiveLocale} tenantSlug={tenantSlug ?? undefined} token={token} onCoverChange={onCoverChange} />}
+        <TopicTags terms={topic.tagTerms} feedHref={discussionHref} locale={topic.effectiveLocale} />
+        <TopicSolutionLink topic={{ ...topic, solutionReplyId }} replies={visibleReplies} feedContext={{ ...categoryFilters, category: feedCategory }} />
+
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+          <div className="flex items-center gap-3">
+            <AuthorBadge authorId={topic.authorId} />
+            <span className="text-xs text-muted-foreground">
+              {forum('postedOn', { date: new Date(topic.createdAt).toLocaleDateString() })}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <span>
+              <strong className="text-foreground">{repliesTotal}</strong> {forum('repliesCount')}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Original Post (OP) */}
+      <article
+        data-forum-post
+        data-target-kind="TOPIC"
+        data-target-id={topic.id}
+        data-content-locale={topic.effectiveLocale}
+        data-quote-revision-id={topic.quoteRevisionId ?? undefined}
+        data-quote-document={JSON.stringify(topic.body.document)}
+        data-quote-title={topic.title}
+        data-author-handle={getAuthorHandle(topic.authorId)}
+          className="rounded-[1.75rem] border border-border bg-card p-6 shadow-sm"
+      >
+        <div data-forum-quote-body className="prose prose-sm max-w-none text-foreground dark:prose-invert">
+          <RichTextHtml view={topic.body} contentLocale={topic.effectiveLocale} />
+        </div>
+        <SavedForumQuotes
+          key={JSON.stringify([contentKey, topic.quoteRevisionId, topic.effectiveLocale])}
+          references={topic.savedQuotes}
+          tenantId={tenantId} tenantSlug={tenantSlug} ready={auth !== null} token={token}
+        />
+
+        <div className="mt-6 flex items-center justify-between border-t border-border/60 pt-4">
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+              #1 OP
+            </span>
+          </div>
+          {canReply && (
+            <button
+              type="button"
+              onClick={() => openReply({ topicId: topic.id, topicTitle: topic.title })}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
+            >
+              <ReplyIcon className="h-3.5 w-3.5" />
+              {forum('replyToTopic')}
+            </button>
+          )}
+        </div>
+      </article>
+    </>
+  );
+  const repliesBlock = (
+    <>
+      {/* Replies List */}
+      <div data-forum-thread-replies="" className="space-y-6">
+      {anchorMissing && (repliesCursor ? (
+        <button type="button" disabled={loadingReplies}
+          onClick={() => void loadMoreReplies(undefined, anchorId)}
+          className="rounded-xl border border-border px-4 py-2 text-sm disabled:opacity-60">
+          {forum('continueToLinkedPost')}
+        </button>
+      ) : (
+        <p role="status" className="rounded-xl border border-dashed border-border px-4 py-2 text-center text-xs text-muted-foreground">
+          {forum('linkedPostUnavailable')}
+        </p>
+      ))}
+      <h2 id={THREAD_REPLIES} tabIndex={-1} className="scroll-mt-24 text-lg font-semibold text-foreground">
+        {forum('replies')} ({repliesTotal})
+      </h2>
+      {currentSolutionChange?.issue && (
+        <div className="space-y-1">
+          <p role="status" className="text-sm text-destructive">
+            {forum(currentSolutionChange.issue === 'changed' ? 'solutionChanged' : 'errorChangeSolution')}
+          </p>
+          {currentSolutionChange.issue === 'changed' && (
+            <button type="button" className="text-xs underline" onClick={() => window.location.reload()}>
+              {forum('reloadSolution')}
+            </button>
+          )}
+        </div>
+      )}
+      {visibleReplies.length > 0 && (
+        <div data-forum-reply-list="" className="space-y-4">
+          {visibleReplies.map((reply, idx) => {
+            const permalink = forumReplyHref(topic, reply.id);
+            return (
+            <article
+              key={reply.id}
+              id={threadReplyAnchor(reply.id)}
+              tabIndex={-1}
+              data-forum-post
+              data-thread-post-number={idx + 2}
+              data-target-kind="REPLY"
+              data-target-id={reply.id}
+              data-content-locale={reply.effectiveLocale}
+              data-quote-revision-id={reply.quoteRevisionId ?? undefined}
+              data-quote-document={JSON.stringify(reply.content.document)}
+              data-author-handle={getAuthorHandle(reply.authorId)}
+                      className="scroll-mt-24 rounded-[1.75rem] border border-border bg-card p-6 shadow-sm target:ring-2 target:ring-primary/40 data-[focused=true]:border-primary/60 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/40"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
+                <div className="flex items-center gap-3">
+                  <AuthorBadge authorId={reply.authorId} />
+                  <span className="text-xs text-muted-foreground">
+                    {new Date(reply.createdAt).toLocaleDateString()}
+                  </span>
+                </div>
+                {permalink ? (
+                  <a href={permalink} title={forum('replyPermalink')}
+                    className="rounded-full bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:underline">
+                    #{idx + 2}
+                  </a>
+                ) : <span className="text-xs text-muted-foreground">#{idx + 2}</span>}
+              </div>
+
+              <AcceptedAnswerBadge accepted={reply.isSolution} />
+              <ThreadParentLink parentId={reply.parentReplyId} postNumbers={postNumbers} />
+              <div data-forum-quote-body className="prose prose-sm mt-4 max-w-none text-foreground dark:prose-invert">
+                <RichTextHtml view={reply.content} contentLocale={reply.effectiveLocale} />
+              </div>
+              <SavedForumQuotes
+                key={JSON.stringify([contentKey, reply.id, reply.quoteRevisionId, reply.effectiveLocale])}
+                references={reply.savedQuotes}
+                tenantId={tenantId} tenantSlug={tenantSlug} ready={auth !== null} token={token}
+              />
+
+              {(canReply || (canManageSolution && reply.status === 'approved')) && (
+                <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border/40 pt-3">
+                  {canManageSolution && reply.status === 'approved' && (
+                    <button
+                      type="button"
+                      disabled={loading || currentSolutionChange?.pending || currentSolutionChange?.issue === 'changed'}
+                      onClick={() => void changeSolution(reply.id, solutionReplyId === reply.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs font-medium hover:bg-muted disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      {forum(solutionReplyId === reply.id ? 'removeSolution' : 'acceptSolution')}
+                    </button>
+                  )}
+                  {canReply && <button
+                    type="button"
+                    onClick={() => openReply({
+                      topicId: topic.id, topicTitle: topic.title, parentReplyId: reply.id,
+                    })}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                  >
+                    <ReplyIcon className="h-3 w-3" />
+                    {forum('reply')}
+                  </button>}
+                </div>
+              )}
+            </article>
+            );
+          })}
+        </div>
+      )}
+
+      {navigation.navigationIncomplete && (
+        <ThreadEndContinuation busy={navigation.isNavigating || loadingReplies}
+          onResume={() => void navigation.jumpToPost('last')} />
+      )}
+      {repliesCursor && (
+        <button
+          type="button"
+          onClick={() => void loadMoreReplies()}
+          disabled={loadingReplies}
+          className="w-full rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground transition hover:bg-muted disabled:opacity-50"
+        >
+          {loadingReplies ? forum('loading') : forum('loadMoreReplies')}
+        </button>
+      )}
+
+      {showTimeline && (
+        <div className="flex justify-end lg:hidden">
+          <button type="button" onClick={() => navigation.jumpToPost(1)}
+            disabled={navigation.isNavigating}
+            className="rounded-xl border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50">
+            {forum('jumpToBeginning')}
+          </button>
+        </div>
+      )}
+
+      {/* Quick Reply Trigger Bar */}
+      {canReply ? (
+        <div className="rounded-[1.75rem] border border-dashed border-border bg-muted/20 p-6 text-center">
+          <h4 className="text-base font-semibold text-foreground">{forum('joinTheConversation')}</h4>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {forum('joinTheConversationHint')}
+          </p>
+          <button
+            type="button"
+            onClick={() => openReply({ topicId: topic.id, topicTitle: topic.title })}
+            className="mt-4 inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
+          >
+            <MessageSquare className="h-4 w-4" />
+            {forum('replyToTopic')}
+          </button>
+        </div>
+      ) : (
+        <p className="rounded-[1.75rem] border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+          {forum('repliesClosed')}
+        </p>
+      )}
+      </div>
+    </>
+  );
+
   return (
     <MemberCardProvider cards={memberCards}>
       <div className="space-y-6">
@@ -541,265 +809,13 @@ function TopicDetailContent({
         </div>
 
         {/* Main Thread Content & Timeline Scroller */}
-        <div className={`relative grid gap-6 ${showTimeline ? "lg:grid-cols-[minmax(0,1fr)_15rem]" : ""}`}>
-          {showTimeline && (
-            <div className="row-start-1 min-w-0 lg:col-start-2">
-              <div className="space-y-3 lg:sticky lg:top-20">
-                <TableOfContents items={outline} activeItemId={forumThreadActiveAnchor(visibleReplies, navigation.currentPost)} sticky={false} collapseOnMobile title={forum('threadContents')} className="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]" />
-                <TimelineScroller
-                  currentPost={navigation.currentPost}
-                  totalPosts={threadPostTotal(replies.length, repliesTotal, Boolean(repliesCursor))}
-                  pendingPost={navigation.pendingPost}
-                  postUnavailable={navigation.postUnavailable}
-                  onJumpToPost={navigation.jumpToPost}
-                  isNavigating={navigation.isNavigating || loadingReplies}
-                  compact
-                />
-              </div>
-            </div>
-          )}
-          <div ref={navigation.postsRef} className="min-w-0 space-y-6 lg:col-start-1 lg:row-start-1">
-            {/* Topic Title and Status Pillbox */}
-            <div id={THREAD_START} data-thread-post-number={1} tabIndex={-1} className="scroll-mt-24 space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                  <TopicStatusLabel status={topic.status} />
-                </span>
-                <span
-                  dir="ltr"
-                  className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground"
-                >
-                  {topic.effectiveLocale}
-                </span>
-                {topic.isPinned && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                    <Pin className="h-3 w-3" /> {forum('pinned')}
-                  </span>
-                )}
-                {topic.isLocked && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2.5 py-0.5 text-[11px] font-medium text-destructive">
-                    <Lock className="h-3 w-3" /> {forum('locked')}
-                  </span>
-                )}
-              </div>
-
-              <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-                {topic.title}
-              </h1>
-
-              <ForumTopicCoverBanner url={coverOverride?.key === contentKey ? coverOverride.url : topic.coverUrl} />
-              {token && topic.canManageCover && <TopicCoverEditor key={contentKey} topicId={topic.id}
-                locale={topic.effectiveLocale} tenantSlug={tenantSlug ?? undefined} token={token} onCoverChange={onCoverChange} />}
-              <TopicTags terms={topic.tagTerms} feedHref={discussionHref} locale={topic.effectiveLocale} />
-              <TopicSolutionLink topic={{ ...topic, solutionReplyId }} replies={visibleReplies} feedContext={{ ...categoryFilters, category: feedCategory }} />
-
-              <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-                <div className="flex items-center gap-3">
-                  <AuthorBadge authorId={topic.authorId} />
-                  <span className="text-xs text-muted-foreground">
-                    {forum('postedOn', { date: new Date(topic.createdAt).toLocaleDateString() })}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                  <span>
-                    <strong className="text-foreground">{repliesTotal}</strong> {forum('repliesCount')}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Original Post (OP) */}
-            <article
-              data-forum-post
-              data-target-kind="TOPIC"
-              data-target-id={topic.id}
-              data-content-locale={topic.effectiveLocale}
-              data-quote-revision-id={topic.quoteRevisionId ?? undefined}
-              data-quote-document={JSON.stringify(topic.body.document)}
-              data-quote-title={topic.title}
-              data-author-handle={getAuthorHandle(topic.authorId)}
-                className="rounded-[1.75rem] border border-border bg-card p-6 shadow-sm"
-            >
-              <div data-forum-quote-body className="prose prose-sm max-w-none text-foreground dark:prose-invert">
-                <RichTextHtml view={topic.body} contentLocale={topic.effectiveLocale} />
-              </div>
-              <SavedForumQuotes
-                key={JSON.stringify([contentKey, topic.quoteRevisionId, topic.effectiveLocale])}
-                references={topic.savedQuotes}
-                tenantId={tenantId} tenantSlug={tenantSlug} ready={auth !== null} token={token}
-              />
-
-              <div className="mt-6 flex items-center justify-between border-t border-border/60 pt-4">
-                <div className="flex items-center gap-2">
-                  <span className="rounded-full bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                    #1 OP
-                  </span>
-                </div>
-                {canReply && (
-                  <button
-                    type="button"
-                    onClick={() => openReply({ topicId: topic.id, topicTitle: topic.title })}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted"
-                  >
-                    <ReplyIcon className="h-3.5 w-3.5" />
-                    {forum('replyToTopic')}
-                  </button>
-                )}
-              </div>
-            </article>
-
-            {/* Replies List */}
-            <div data-forum-thread-replies="" className="space-y-6">
-            {anchorMissing && (repliesCursor ? (
-              <button type="button" disabled={loadingReplies}
-                onClick={() => void loadMoreReplies(undefined, anchorId)}
-                className="rounded-xl border border-border px-4 py-2 text-sm disabled:opacity-60">
-                {forum('continueToLinkedPost')}
-              </button>
-            ) : (
-              <p role="status" className="rounded-xl border border-dashed border-border px-4 py-2 text-center text-xs text-muted-foreground">
-                {forum('linkedPostUnavailable')}
-              </p>
-            ))}
-            <h2 id={THREAD_REPLIES} tabIndex={-1} className="scroll-mt-24 text-lg font-semibold text-foreground">
-              {forum('replies')} ({repliesTotal})
-            </h2>
-            {currentSolutionChange?.issue && (
-              <div className="space-y-1">
-                <p role="status" className="text-sm text-destructive">
-                  {forum(currentSolutionChange.issue === 'changed' ? 'solutionChanged' : 'errorChangeSolution')}
-                </p>
-                {currentSolutionChange.issue === 'changed' && (
-                  <button type="button" className="text-xs underline" onClick={() => window.location.reload()}>
-                    {forum('reloadSolution')}
-                  </button>
-                )}
-              </div>
-            )}
-            {visibleReplies.length > 0 && (
-              <div data-forum-reply-list="" className="space-y-4">
-                {visibleReplies.map((reply, idx) => {
-                  const permalink = forumReplyHref(topic, reply.id);
-                  return (
-                  <article
-                    key={reply.id}
-                    id={threadReplyAnchor(reply.id)}
-                    tabIndex={-1}
-                    data-forum-post
-                    data-thread-post-number={idx + 2}
-                    data-target-kind="REPLY"
-                    data-target-id={reply.id}
-                    data-content-locale={reply.effectiveLocale}
-                    data-quote-revision-id={reply.quoteRevisionId ?? undefined}
-                    data-quote-document={JSON.stringify(reply.content.document)}
-                    data-author-handle={getAuthorHandle(reply.authorId)}
-                            className="scroll-mt-24 rounded-[1.75rem] border border-border bg-card p-6 shadow-sm target:ring-2 target:ring-primary/40 data-[focused=true]:border-primary/60 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/40"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
-                      <div className="flex items-center gap-3">
-                        <AuthorBadge authorId={reply.authorId} />
-                        <span className="text-xs text-muted-foreground">
-                          {new Date(reply.createdAt).toLocaleDateString()}
-                        </span>
-                      </div>
-                      {permalink ? (
-                        <a href={permalink} title={forum('replyPermalink')}
-                          className="rounded-full bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:underline">
-                          #{idx + 2}
-                        </a>
-                      ) : <span className="text-xs text-muted-foreground">#{idx + 2}</span>}
-                    </div>
-
-                    <AcceptedAnswerBadge accepted={reply.isSolution} />
-                    <ThreadParentLink parentId={reply.parentReplyId} postNumbers={postNumbers} />
-                    <div data-forum-quote-body className="prose prose-sm mt-4 max-w-none text-foreground dark:prose-invert">
-                      <RichTextHtml view={reply.content} contentLocale={reply.effectiveLocale} />
-                    </div>
-                    <SavedForumQuotes
-                      key={JSON.stringify([contentKey, reply.id, reply.quoteRevisionId, reply.effectiveLocale])}
-                      references={reply.savedQuotes}
-                      tenantId={tenantId} tenantSlug={tenantSlug} ready={auth !== null} token={token}
-                    />
-
-                    {(canReply || (canManageSolution && reply.status === 'approved')) && (
-                      <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border/40 pt-3">
-                        {canManageSolution && reply.status === 'approved' && (
-                          <button
-                            type="button"
-                            disabled={loading || currentSolutionChange?.pending || currentSolutionChange?.issue === 'changed'}
-                            onClick={() => void changeSolution(reply.id, solutionReplyId === reply.id)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs font-medium hover:bg-muted disabled:opacity-60"
-                          >
-                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                            {forum(solutionReplyId === reply.id ? 'removeSolution' : 'acceptSolution')}
-                          </button>
-                        )}
-                        {canReply && <button
-                          type="button"
-                          onClick={() => openReply({
-                            topicId: topic.id, topicTitle: topic.title, parentReplyId: reply.id,
-                          })}
-                          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
-                        >
-                          <ReplyIcon className="h-3 w-3" />
-                          {forum('reply')}
-                        </button>}
-                      </div>
-                    )}
-                  </article>
-                  );
-                })}
-              </div>
-            )}
-
-            {navigation.navigationIncomplete && (
-              <ThreadEndContinuation busy={navigation.isNavigating || loadingReplies}
-                onResume={() => void navigation.jumpToPost('last')} />
-            )}
-            {repliesCursor && (
-              <button
-                type="button"
-                onClick={() => void loadMoreReplies()}
-                disabled={loadingReplies}
-                className="w-full rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground transition hover:bg-muted disabled:opacity-50"
-              >
-                {loadingReplies ? forum('loading') : forum('loadMoreReplies')}
-              </button>
-            )}
-
-            {showTimeline && (
-              <div className="flex justify-end lg:hidden">
-                <button type="button" onClick={() => navigation.jumpToPost(1)}
-                  disabled={navigation.isNavigating}
-                  className="rounded-xl border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50">
-                  {forum('jumpToBeginning')}
-                </button>
-              </div>
-            )}
-
-            {/* Quick Reply Trigger Bar */}
-            {canReply ? (
-              <div className="rounded-[1.75rem] border border-dashed border-border bg-muted/20 p-6 text-center">
-                <h4 className="text-base font-semibold text-foreground">{forum('joinTheConversation')}</h4>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {forum('joinTheConversationHint')}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => openReply({ topicId: topic.id, topicTitle: topic.title })}
-                  className="mt-4 inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
-                >
-                  <MessageSquare className="h-4 w-4" />
-                  {forum('replyToTopic')}
-                </button>
-              </div>
-            ) : (
-              <p className="rounded-[1.75rem] border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-                {forum('repliesClosed')}
-              </p>
-            )}
-            </div>
+        <div className={`relative grid gap-6 ${showTimeline && !slots.outline && hasInlinePosts ? "lg:grid-cols-[minmax(0,1fr)_15rem]" : ""}`}>
+          {showTimeline && (slots.outline
+            ? createPortal(<div lang={locale}>{outlineBlock}</div>, slots.outline)
+            : <div className={hasInlinePosts ? "row-start-1 min-w-0 lg:col-start-2" : "min-w-0"}>{outlineBlock}</div>)}
+          <div ref={navigation.postsRef} className={hasInlinePosts ? "min-w-0 space-y-6 lg:col-start-1 lg:row-start-1" : "contents"}>
+            {slots.opening ? createPortal(<div ref={navigation.openingRef} lang={locale} className="space-y-6">{openingBlock}</div>, slots.opening) : openingBlock}
+            {slots.replies ? createPortal(<div ref={navigation.repliesRef} lang={locale}>{repliesBlock}</div>, slots.replies) : repliesBlock}
           </div>
         </div>
 
