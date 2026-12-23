@@ -1,5 +1,6 @@
 use super::{AstFinding, Severity, is_test_item};
 
+mod blocking_helpers;
 mod logic;
 mod stream_limits;
 use crate::catalog::rule::*;
@@ -45,6 +46,21 @@ pub(super) fn scan_observed(
         ..RustPatternVisitor::default()
     };
     visitor.visit_file(file);
+    for observation in blocking_helpers::scan(file, lines) {
+        let (rule, name) = match observation.context {
+            blocking_helpers::Context::Async => {
+                (BLOCKING_IO_IN_ASYNC, "Blocking File Helper in Async Code")
+            }
+            blocking_helpers::Context::Drop => {
+                (RUST_DROP_BLOCKING, "Blocking File Helper in Destructor")
+            }
+        };
+        visitor.add(
+            observation.line, rule, name, Severity::High,
+            format!("The directly called private synchronous helper '{}' performs standard filesystem I/O in the same file. The call may block the current thread.", observation.helper),
+            "Move blocking work to an appropriate blocking executor or an explicit asynchronous cleanup path; review caller and cancellation semantics before changing behavior.",
+        );
+    }
     (visitor.findings, visitor.observations)
 }
 
@@ -850,12 +866,32 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.check_logic_block(block);
-        if self.async_context {
-            for (index, statement) in block.stmts.iter().enumerate() {
-                if matches!(statement, syn::Stmt::Expr(Expr::Loop(_), _))
-                    && let Some(line) = stream_limits::metadata_only_buffering(block, index)
-                {
-                    self.add(
+        for (index, statement) in block.stmts.iter().enumerate() {
+            if let Some(line) = stream_limits::metadata_only_full_read(block, index) {
+                self.add(
+                    line,
+                    RUST_FULL_STREAM_BUFFER,
+                    "File Size Preflight Before Whole-File Read",
+                    Severity::Medium,
+                    "A metadata size check precedes a whole-file read on the same visible path. The read itself has no byte limit; metadata does not bound bytes read later.",
+                    "Review an enforceable byte budget on the opened reader. Preserve errors, decoding and independently established immutable-input bounds.",
+                );
+            }
+            if let Some(line) = growing_vec_dedup(block, index) {
+                self.add(
+                    line,
+                    RUST_SLICE_MEMBERSHIP_IN_LOOP,
+                    "Growing Vec Membership Before Ordered Deduplication",
+                    Severity::Medium,
+                    "A fresh Vec grows whenever a linear membership search misses. With distinct elements this can compare every pair; maintaining a separate cloned membership Vec also duplicates accepted values.",
+                    "Review input cardinality and an order-preserving indexed dedup strategy if appropriate. Preserve equality, first occurrence order, memory use and any generic type or Clone constraints; keep small bounded cases simple.",
+                );
+            }
+            if self.async_context
+                && matches!(statement, syn::Stmt::Expr(Expr::Loop(_), _))
+                && let Some(line) = stream_limits::metadata_only_buffering(block, index)
+            {
+                self.add(
                         line,
                         RUST_FULL_STREAM_BUFFER,
                         "File Size Preflight Before Unbounded Stream Accumulation",
@@ -863,7 +899,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                         "A metadata length check precedes buffering a file until EOF; the visible repeated body accumulates each chunk without checking the running byte count. Metadata alone does not bound subsequent reads.",
                         "Review the byte budget while reading, and preserve digest verification, EOF and error semantics. Retain full reads when an independent enforceable bound is established.",
                     );
-                }
             }
         }
         for pair in block.stmts.windows(2) {
@@ -3142,6 +3177,167 @@ fn local_path_name(expression: &Expr) -> Option<&syn::Ident> {
         return None;
     }
     path.path.get_ident()
+}
+
+// Recognize the adjacent fresh Vec / contains / push ordered-dedup shape.
+// Do not infer unknown collection types, evaluate fixed array/range iterators,
+// or treat arbitrary loop bodies as proof that membership work is redundant.
+fn fresh_ordered_vec(statement: &syn::Stmt) -> Option<&syn::Ident> {
+    if conditional_statement(statement) {
+        return None;
+    }
+    let syn::Stmt::Local(local) = statement else {
+        return None;
+    };
+    let syn::Pat::Ident(binding) = &local.pat else {
+        return None;
+    };
+    if !local.attrs.is_empty()
+        || !binding.attrs.is_empty()
+        || binding.by_ref.is_some()
+        || binding.subpat.is_some()
+        || binding.mutability.is_none()
+    {
+        return None;
+    }
+    let init = local.init.as_ref()?;
+    if init.diverge.is_some() {
+        return None;
+    }
+    let Expr::Call(call) = strip_parens(&init.expr) else {
+        return None;
+    };
+    let Expr::Path(path) = strip_parens(&call.func) else {
+        return None;
+    };
+    (call.args.is_empty()
+        && path.qself.is_none()
+        && call.attrs.is_empty()
+        && path_matches(
+            &path.path,
+            &["Vec::new", "std::vec::Vec::new", "alloc::vec::Vec::new"],
+        ))
+    .then_some(&binding.ident)
+}
+
+fn ordered_push(statement: &syn::Stmt) -> Option<(&syn::Ident, &Expr)> {
+    if conditional_statement(statement) {
+        return None;
+    }
+    let syn::Stmt::Expr(Expr::MethodCall(call), _) = statement else {
+        return None;
+    };
+    if !call.attrs.is_empty()
+        || call.method != "push"
+        || call.turbofish.is_some()
+        || call.args.len() != 1
+    {
+        return None;
+    }
+    Some((
+        local_path_name(&call.receiver)?,
+        strip_parens(&call.args[0]),
+    ))
+}
+
+fn growing_vec_dedup(block: &syn::Block, index: usize) -> Option<usize> {
+    let statement = block.stmts.get(index)?;
+    let syn::Stmt::Expr(Expr::ForLoop(repeated), _) = statement else {
+        return None;
+    };
+    if conditional_statement(statement) || repeated.label.is_some() {
+        return None;
+    }
+    let item = plain_binding(&repeated.pat)?;
+    // The real witnesses consume a local input or the result of a simple call.
+    // In particular, fixed literal arrays, ranges and derived fallback chains
+    // are not promoted.
+    let source = strip_parens(&repeated.expr);
+    if !(local_path_name(source).is_some_and(|name| {
+        !name
+            .to_string()
+            .chars()
+            .all(|ch| ch.is_ascii_uppercase() || ch == '_' || ch.is_ascii_digit())
+    }) || matches!(source, Expr::Call(call) if !call.args.is_empty()
+            && matches!(strip_parens(&call.func), Expr::Path(path) if path.qself.is_none())))
+    {
+        return None;
+    }
+    let [guard] = repeated.body.stmts.as_slice() else {
+        return None;
+    };
+    if conditional_statement(guard) {
+        return None;
+    }
+    let syn::Stmt::Expr(Expr::If(guard), _) = guard else {
+        return None;
+    };
+    if !guard.attrs.is_empty() || guard.else_branch.is_some() {
+        return None;
+    }
+    let Expr::Unary(negated) = strip_parens(&guard.cond) else {
+        return None;
+    };
+    if !matches!(negated.op, UnOp::Not(_)) || !negated.attrs.is_empty() {
+        return None;
+    }
+    let Expr::MethodCall(contains) = strip_parens(&negated.expr) else {
+        return None;
+    };
+    if !contains.attrs.is_empty()
+        || contains.method != "contains"
+        || contains.turbofish.is_some()
+        || contains.args.len() != 1
+    {
+        return None;
+    }
+    let seen = local_path_name(&contains.receiver)?;
+    if item == seen {
+        return None;
+    }
+    let Expr::Reference(reference) = strip_parens(&contains.args[0]) else {
+        return None;
+    };
+    if reference.mutability.is_some() || local_path_name(&reference.expr) != Some(item) {
+        return None;
+    }
+    let prior = block.stmts.get(index.checked_sub(1)?)?;
+    let prior_vec = fresh_ordered_vec(prior)?;
+    match guard.then_branch.stmts.as_slice() {
+        [only] => {
+            let (output, value) = ordered_push(only)?;
+            if output != seen || prior_vec != seen || local_path_name(value) != Some(item) {
+                return None;
+            }
+        }
+        [first, second] => {
+            // Core's generic dedup maintains a second vector, cloning into the
+            // growing membership vector while moving the original to output.
+            let (membership, value) = ordered_push(first)?;
+            let (output, original) = ordered_push(second)?;
+            let Expr::MethodCall(clone) = value else {
+                return None;
+            };
+            let other_vec = fresh_ordered_vec(block.stmts.get(index.checked_sub(2)?)?)?;
+            if membership != seen
+                || output == seen
+                || output == item
+                || other_vec == prior_vec
+                || ![prior_vec, other_vec].contains(&seen)
+                || ![prior_vec, other_vec].contains(&output)
+                || clone.method != "clone"
+                || !clone.args.is_empty()
+                || clone.turbofish.is_some()
+                || !clone.attrs.is_empty()
+                || local_path_name(&clone.receiver) != Some(item)
+                || local_path_name(original) != Some(item)
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    Some(contains.span().start().line)
 }
 
 fn sort_statement(statement: &syn::Stmt) -> Option<&ExprMethodCall> {

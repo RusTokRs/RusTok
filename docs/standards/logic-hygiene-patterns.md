@@ -4105,7 +4105,7 @@ async fn load_template(path: &Path) -> Result<String, Error> {
 ```
 
 Detection: `cargo xtask doctor hygiene --crate <crate>`.
-Doctor flags direct calls to `std::fs::` inside functions declared with `async fn`.
+Doctor flags supported direct calls to `std::fs::` inside async bodies. It also reviews one direct unqualified call from a root-file async function/method to a private synchronous root-file helper containing a supported qualified or explicitly root-imported standard filesystem operation. The bounded syntax check excludes potential local shadows, conditional statements, nested items, deferred bodies and transitive calls; it does not resolve an arbitrary call graph or infer runtime latency.
 
 ## P-STALE-ALLOW-LINT — Require a scope and reason for code-completeness exceptions
 
@@ -4967,7 +4967,7 @@ Reference: [Serde field attributes](https://serde.rs/field-attrs.html).
 - **Category:** Resource lifecycle. **Logic dimensions:** lifecycle and failure-path completeness.
 - **Failure:** Drop cannot be async. Blocking I/O, thread::sleep, JoinHandle::join, block_on, or indefinite lock waits in a destructor can stall an executor or shutdown path. Panicking in Drop during an existing unwind can abort the process.
 - **Canonical remediation:** provide explicit close/shutdown methods that return a result and can be awaited. Keep Drop as a short, best-effort, non-blocking fallback that does not panic.
-- **Doctor detection:** a heuristic AST review candidate recognizes qualified standard blocking filesystem, sleep, park, join and lock calls, and qualified executor block_on, in conventional Drop::drop bodies. Nested closures, async blocks and items are excluded. Actual duration and method receiver types are unresolved. Explicit panic sites are tracked separately by P-RUST-DROP-PANIC.
+- **Doctor detection:** a heuristic AST review candidate recognizes qualified standard blocking filesystem, sleep, park, join and lock calls, and qualified executor block_on, in conventional Drop::drop bodies. Nested closures, async blocks and items are excluded. One direct unqualified call to a qualifying private synchronous root-file helper with an explicit standard filesystem call is also reviewed, subject to the same bounded scope/shadowing controls as blocking I/O in async code. Actual duration and method receiver types are unresolved. Explicit panic sites are tracked separately by P-RUST-DROP-PANIC.
 - **Regression:** verify explicit shutdown waits and reports failures, while dropping an unclosed value does not block an executor thread or panic.
 
 Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api-guidelines/dependability.html#c-dtor-block-c-dtor-fail).
@@ -5020,6 +5020,7 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 - **Category:** Resource bounds. **Failure:** reading a file or socket until EOF can consume unbounded memory or wait indefinitely for a peer to close.
 - **Canonical review:** apply byte budgets, framing and suitable deadlines where the input can be large or untrusted. Retain full reads under proven external limits.
 - **Additional source evidence:** a checked metadata length used as a Vec's initial capacity is not a bound on later reads. The narrow manual-loop observation tracks the same reader, metadata and accumulator, an EOF break and slice append without a visible running-byte check. Extra statements, a distinct reader, bounded-reader setup and digest-only loops are not promoted. This reports a review lead, not proof that the external input is unbounded.
+- **Whole-file preflight evidence:** a qualified std/Tokio metadata length guard returning before a read on the same visible path does not constrain the bytes actually consumed by a later qualified whole-file helper or by the exact freshly opened local standard reader / empty Vec / UFCS read shape. The syntax check admits only adjacent returning metadata guards with a visible upper bound and a bounded predicate walk. Additional operations, different paths, opaque predicates, bounded take adapters and general stored readers remain outside this observation. Review owner-proven immutable or externally bounded inputs; no race or contract violation is inferred solely from this source shape.
 
 ### P-RUST-HTTP-FULL-BODY-BUFFER — Bound full HTTP response materialization
 
@@ -5251,6 +5252,7 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Algorithmic cost. **Failure:** repeated slice membership checks can scan a sequence for every query.
 - **Canonical review:** consider an appropriate reusable membership index for large workloads. Preserve equality, freshness, memory limits and small-input performance.
+- **Growing ordered dedup evidence:** the adjacent fresh Vec / negated contains(&item) / push(item) loop, including the witnessed second Vec receiving the original while the membership Vec receives its clone, can compare every distinct pair. The narrow syntax check excludes fixed literal arrays/ranges, unknown loop bodies, different operands and indexed collections. Review actual cardinality, first-occurrence order, generic Eq/Hash/Clone semantics and small workloads before changing the algorithm. No unconditional rewrite.
 
 ### P-RUST-LINEAR-MEMBERSHIP-FILTER — Review nested membership work during filtering
 
@@ -5970,7 +5972,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-RUNTIME-CREATION-IN-LOOP: detects qualified Tokio Runtime::new calls in repeated loop regions.
 - P-RUST-THREAD-SPAWN-IN-LOOP: detects qualified std::thread::spawn calls in repeated loop regions. No thread count or lifecycle proof is implied.
 
-- P-RUST-DROP-BLOCKING: detects qualified blocking calls in conventional Drop implementations; no receiver type, blocking duration or helper-call graph is resolved.
+- P-RUST-DROP-BLOCKING: detects qualified blocking calls in conventional Drop implementations; also reviews a direct unqualified call to a qualifying private synchronous root-file filesystem helper. No receiver type, blocking duration or transitive helper-call graph is resolved.
 - P-RUST-DROP-PANIC: detects explicit standard-spelling panic, assertion, unreachable, todo, unimplemented and qualified panic_any sites in Drop bodies; skips deferred closures, async blocks and nested items. Unwrap/expect are separately reviewed by P-ZERO-PANIC-PROD.
 - P-RUST-BLOCKING-TASK-CANCELLATION: detects direct qualified spawn_blocking handles immediately aborted or passed by value to qualified Tokio timeout/timeout_at. It does not prove task execution began or that cancellation ownership was lost.
 - P-RUST-IO-ERROR-DISCARDED: detects direct ok() conversion on qualified standard filesystem calls. It does not prove an error is required to propagate at that boundary.
@@ -6019,9 +6021,9 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-SEQUENTIAL-HTTP-GET: detects adjacent attribute-free immutable local bindings of reqwest::get(literal).await? for distinct literal URLs and distinct names. Remote effects, independence and actual overlap benefits remain unresolved.
 - P-RUST-REPEATED-FILE-READ: detects qualified std/Tokio read, read_to_string and File::open with a literal path in repeated loop regions. File freshness, cursor and replacement semantics remain unresolved.
 - P-RUST-FILE-SYNC-IN-LOOP: detects qualified std/Tokio File::sync_all and sync_data in repeated loop regions. Does not establish whether synchronization can be batched without weakening durability.
-- P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Also reviews the exact metadata-preflight/Vec-capacity/EOF accumulation shape described above; other stored readers, take adapters and limits are not resolved.
+- P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Also reviews the exact metadata-preflight/Vec-capacity/EOF accumulation and qualified metadata-preflight/whole-file read shapes described above; other stored readers, take adapters and limits are not resolved.
 
-- P-RUST-SLICE-MEMBERSHIP-IN-LOOP: detects local as_slice().contains(...) calls in repeated loop regions. No input size, actual complexity or receiver type is established.
+- P-RUST-SLICE-MEMBERSHIP-IN-LOOP: detects local as_slice().contains(...) calls in repeated loop regions, and the exact adjacent fresh Vec ordered-dedup shape described above. No actual input size or production latency is established.
 - P-RUST-LINEAR-MEMBERSHIP-FILTER: detects iter().filter with a single-binding closure directly testing another local as_slice().contains(*binding). Indexed membership and unresolved predicates are excluded.
 - P-RUST-CLONE-BEFORE-SEARCH: detects clone().into_iter() immediately consumed by find, find_map, position, any or all. Collection and Clone costs are unresolved.
 - P-RUST-ALLOCATING-SORT-KEY: detects sort_by_key/sort_unstable_by_key closures returning binding.to_string(). Cached keys, other key expressions and actual allocation costs are unresolved.

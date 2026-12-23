@@ -478,6 +478,184 @@ fn reports_metadata_preflight_without_stream_accumulation_bound() {
 }
 
 #[test]
+fn reports_metadata_preflight_before_whole_file_read() {
+    // Real module-build-worker isolation attestation, receipt and scenario.
+    let source = r#"async fn receipt(path: PathBuf) -> Result<(), Error> {
+    let metadata = tokio::fs::symlink_metadata(&path).await.map_err(error)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file()
+        || metadata.len() == 0 || metadata.len() > MAX_RECEIPT_BYTES {
+        return Err(Error::Invalid);
+    }
+    let bytes = tokio::fs::read(&path).await.map_err(error)?;
+    Ok(())
+}
+async fn scenario(path: PathBuf) -> Result<(), Error> {
+    let metadata = tokio::fs::symlink_metadata(&path).await.map_err(error)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() == 0 {
+        return Err(Error::Invalid);
+    }
+    if metadata.len() > MAX_SCENARIO_BYTES { return Err(Error::Limit); }
+    let bytes = tokio::fs::read(&path).await.map_err(error)?;
+    Ok(())
+}
+fn attestation(path: &Path) -> Result<(), Error> {
+    let metadata = std::fs::symlink_metadata(path).map_err(error)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() { return Err(Error::Invalid); }
+    if metadata.len() > MAX_ATTESTATION_BYTES { return Err(Error::Limit); }
+    let mut file = std::fs::File::open(path).map_err(error)?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut bytes).map_err(error)?;
+    Ok(())
+}
+fn text(path: &Path) -> Result<(), Error> {
+    let metadata = std::fs::metadata(path)?;
+    if metadata.len() >= LIMIT { return Err(Error::Limit); }
+    let text = std::fs::read_to_string(path)?;
+    Ok(())
+}"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/runner.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [7, 16, 25, 31]);
+
+    // No inference through a different path, arbitrary guards or reordered
+    // work. A take reader intentionally enforces its own bound.
+    let bounded = source
+        .replace(
+            "tokio::fs::read(&path).await.map_err(error)?",
+            "read_with_byte_limit(&path, LIMIT).await.map_err(error)?",
+        )
+        .replace(
+            "&mut file, &mut bytes",
+            "&mut file.take(LIMIT + 1), &mut bytes",
+        )
+        .replace(
+            "std::fs::read_to_string(path)?",
+            "read_text_with_limit(path, LIMIT)?",
+        );
+    assert!(scan(&bounded).is_empty());
+    let different_path = source
+        .replace("tokio::fs::read(&path)", "tokio::fs::read(&other)")
+        .replace("std::fs::File::open(path)", "std::fs::File::open(other)")
+        .replace(
+            "std::fs::read_to_string(path)",
+            "std::fs::read_to_string(other)",
+        );
+    assert!(scan(&different_path).is_empty());
+    let unknown = source
+        .replace(
+            "let bytes = tokio::fs::read",
+            "inspect(&path); let bytes = tokio::fs::read",
+        )
+        .replace(
+            "let mut file = std::fs::File::open",
+            "inspect(path); let mut file = std::fs::File::open",
+        )
+        .replace(
+            "let text = std::fs::read_to_string",
+            "inspect(path); let text = std::fs::read_to_string",
+        );
+    assert!(scan(&unknown).is_empty());
+    let no_size_gate = source
+        .replace("|| metadata.len() > MAX_RECEIPT_BYTES", "")
+        .replace(
+            "if metadata.len() > MAX_SCENARIO_BYTES { return Err(Error::Limit); }",
+            "",
+        )
+        .replace(
+            "if metadata.len() > MAX_ATTESTATION_BYTES { return Err(Error::Limit); }",
+            "",
+        )
+        .replace(
+            "if metadata.len() >= LIMIT { return Err(Error::Limit); }",
+            "",
+        );
+    assert!(scan(&no_size_gate).is_empty());
+    let opaque_condition = source
+        .replace(
+            "metadata.len() > MAX_RECEIPT_BYTES",
+            "metadata.len() > MAX_RECEIPT_BYTES && owner_check()",
+        )
+        .replace(
+            "metadata.len() > MAX_SCENARIO_BYTES",
+            "metadata.len() > MAX_SCENARIO_BYTES && owner_check()",
+        )
+        .replace(
+            "metadata.len() > MAX_ATTESTATION_BYTES",
+            "metadata.len() > MAX_ATTESTATION_BYTES && owner_check()",
+        )
+        .replace(
+            "metadata.len() >= LIMIT",
+            "metadata.len() >= LIMIT && owner_check()",
+        );
+    assert!(scan(&opaque_condition).is_empty());
+}
+
+#[test]
+fn growing_vec_dedup_reviews_real_order_preserving_membership_work() {
+    // Real core dedup and Blog CSV tag parsing. Fixed literal inputs,
+    // indexed membership and unrelated membership/output stay out.
+    let source = r#"fn dedup<T: Eq + Clone>(input: Vec<T>) -> Vec<T> {
+    let mut seen = Vec::new();
+    let mut result = Vec::new();
+    for item in input {
+        if !seen.contains(&item) {
+            seen.push(item.clone());
+            result.push(item);
+        }
+    }
+    result
+}
+fn parse_tags(raw: &str) -> Vec<String> {
+    let mut tags = Vec::new();
+    for tag in parse_ui_csv(raw) {
+        if !tags.contains(&tag) { tags.push(tag); }
+    }
+    tags
+}
+fn fixed() {
+    let mut bases = Vec::new();
+    for item in [1, 2, 3] { if !bases.contains(&item) { bases.push(item); } }
+}
+fn indexed(input: Vec<String>) {
+    let mut seen = HashSet::new();
+    for item in input { if !seen.contains(&item) { seen.insert(item); } }
+}
+fn unrelated(input: Vec<String>) {
+    let mut seen = Vec::new();
+    for item in input { if !seen.contains(&other) { seen.push(item); } }
+}
+fn unknown(input: Vec<String>) {
+    let mut seen = Vec::new();
+    for item in input { inspect(&item); if !seen.contains(&item) { seen.push(item); } }
+}
+fn bounded(input: Vec<String>) {
+    let mut seen = Vec::new();
+    for item in input { if seen.len() == 8 { break; } if !seen.contains(&item) { seen.push(item); } }
+}
+fn constant() {
+    let mut seen = Vec::new();
+    for item in FIXED { if !seen.contains(&item) { seen.push(item); } }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/util.rs"), source);
+    let mut lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-SLICE-MEMBERSHIP-IN-LOOP")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            finding.line
+        })
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [5, 15]);
+}
+
+#[test]
 fn detects_queries_after_an_inner_loop() {
     let source = "async fn load() {\n for first in items {\n  for second in first.children {\n   inspect(second);\n  }\n  Entity::find().all(db).await;\n }\n}\n";
     let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
@@ -4589,6 +4767,74 @@ fn sync() {
             .collect();
         assert_eq!(lines, expected, "{rule}");
     }
+}
+
+#[test]
+fn local_blocking_helpers_are_reviewed_at_async_and_drop_call_sites() {
+    // Build worker materializer and job directory cleanup.
+    let source = r#"use std::{fs, path::Path};
+fn prepare(path: &Path) { fs::create_dir(path); }
+fn walk(path: &Path) { for entry in fs::read_dir(path) {} }
+fn cleanup(path: &Path) { fs::remove_dir_all(path); }
+fn qualified(path: &Path) { std::fs::read(path); }
+fn deferred(path: &Path) { let later = || fs::read(path); }
+fn unrelated(path: &Path) { tokio::fs::read(path); }
+fn transitive(path: &Path) { walk(path); }
+async fn direct(path: &Path) {
+    prepare(path);
+    walk(path);
+    qualified(path);
+    deferred(path);
+    unrelated(path);
+    transitive(path);
+    tokio::task::spawn_blocking(|| walk(path)).await;
+    let later = || walk(path);
+}
+impl Worker {
+    async fn materialize(&self, path: &Path) { walk(path); }
+    fn sync(&self, path: &Path) { walk(path); }
+}
+impl Drop for Workspace {
+    fn drop(&mut self) { cleanup(&self.path); }
+}
+async fn shadowed(path: &Path) {
+    let walk = |_| ();
+    walk(path);
+}
+async fn local_item(path: &Path) {
+    fn walk(_path: &Path) {}
+    walk(path);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/worker.rs"), source);
+    let scan = |rule| {
+        let mut lines: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                finding.line
+            })
+            .collect();
+        lines.sort_unstable();
+        lines
+    };
+    assert_eq!(scan("P-BLOCKING-IO-IN-ASYNC"), [10, 11, 12, 20]);
+    assert_eq!(scan("P-RUST-DROP-BLOCKING"), [24]);
+}
+
+#[test]
+fn blocking_helper_imports_are_not_guessed_or_followed_through_local_items() {
+    let source = r#"use tokio::fs;
+fn read(path: &Path) { fs::read(path); }
+fn alternate(path: &Path) { use std::fs; fs::read(path); }
+async fn run(path: &Path) { read(path); alternate(path); }
+"#;
+    assert!(
+        !rustok_doctor::scan_source(Path::new("src/worker.rs"), source)
+            .iter()
+            .any(|f| f.pattern_id == "P-BLOCKING-IO-IN-ASYNC")
+    );
 }
 
 #[test]
