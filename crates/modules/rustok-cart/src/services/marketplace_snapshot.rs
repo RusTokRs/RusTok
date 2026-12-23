@@ -33,16 +33,23 @@ pub struct CartMarketplaceSnapshotService {
     db: DatabaseConnection,
     tax_calculation_port: Arc<dyn TaxCalculationPort>,
     shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
+    region_tax_policy: crate::CartRegionTaxPolicyRuntime,
 }
 
 impl CartMarketplaceSnapshotService {
-    /// Creates an unbound service, without an implicit Fulfillment owner.
+    /// Creates an unbound service, without implicit Fulfillment or Region owners.
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
             shipping_option_read_port: crate::CartShippingRuntime::default().reader(),
+            region_tax_policy: crate::CartRegionTaxPolicyRuntime::default(),
             db,
             tax_calculation_port: in_process_tax_calculation_port(),
         }
+    }
+
+    pub fn with_region_tax_policy(mut self, region: crate::CartRegionTaxPolicyRuntime) -> Self {
+        self.region_tax_policy = region;
+        self
     }
 
     pub fn with_shipping_option_read_port(
@@ -160,6 +167,7 @@ impl CartMarketplaceSnapshotService {
             &transaction,
             self.tax_calculation_port.as_ref(),
             self.shipping_option_read_port.as_ref(),
+            &self.region_tax_policy,
             cart,
         )
         .await?;

@@ -605,14 +605,27 @@ pub fn attach_commerce_provider_registries(
     };
 
     #[cfg(feature = "mod-region")]
-    let host = {
+    let host = if host
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .is_some_and(|registry| !registry.contains("region"))
+    {
+        host
+    } else {
         type Region = std::sync::Arc<dyn rustok_region::RegionReadPort>;
         let port = host
             .shared_get::<Region>()
             .or_else(|| server.shared_get::<Region>())
             .unwrap_or_else(|| rustok_region::in_process_region_read_port(server.db_clone()));
         server.shared_insert(port.clone());
-        host.with_shared_value(port)
+        type RegionTaxPolicy = std::sync::Arc<dyn rustok_region::RegionTaxPolicyReadPort>;
+        let policy = host
+            .shared_get::<RegionTaxPolicy>()
+            .or_else(|| server.shared_get::<RegionTaxPolicy>())
+            .unwrap_or_else(|| {
+                rustok_region::in_process_region_tax_policy_read_port(server.db_clone())
+            });
+        server.shared_insert(policy.clone());
+        host.with_shared_value(port).with_shared_value(policy)
     };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-pricing"))]

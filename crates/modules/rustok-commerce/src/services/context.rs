@@ -57,7 +57,7 @@ impl StoreContextService {
         Self::with_optional_region_read_port(db, Some(region_read_port))
     }
 
-    pub(crate) fn with_optional_region_read_port(
+    pub fn with_optional_region_read_port(
         db: sea_orm::DatabaseConnection,
         region_read_port: Option<Arc<dyn RegionReadPort>>,
     ) -> Self {

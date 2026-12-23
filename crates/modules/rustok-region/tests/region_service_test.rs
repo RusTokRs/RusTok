@@ -250,6 +250,41 @@ async fn assert_region_create_and_read(db: DatabaseConnection) {
             .is_none()
     );
 
+    let context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::service("region-test"),
+        "en",
+        "region-tax-projection",
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    let request = rustok_region_ports::RegionTaxPolicyReadRequest {
+        region_id: created.id,
+        channel_id: Some(channel_id),
+    };
+    let public = rustok_region::in_process_region_tax_policy_read_port(db.clone());
+    let projection = public
+        .read_tax_policy(context.clone(), request.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(projection.tenant_id, tenant_id);
+    assert_eq!(projection.region_id, created.id);
+    assert_eq!(projection.channel_id, Some(channel_id));
+    assert_eq!(projection.policy.tax_rate, created.tax_rate);
+    assert_eq!(
+        projection.policy.channel_provider_id.as_deref(),
+        Some("region_default")
+    );
+    let mut foreign_context = context.clone();
+    foreign_context.tenant_id = other_tenant.to_string();
+    assert!(
+        public
+            .read_tax_policy(foreign_context, request.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
+
     let tx = db.begin().await.unwrap();
     let policy = RegionService::read_tax_policy_in_tx(&tx, tenant_id, created.id, Some(channel_id))
         .await
@@ -304,6 +339,11 @@ async fn assert_region_create_and_read(db: DatabaseConnection) {
             .tax_rate,
         Decimal::from(12)
     );
+    let projection = rustok_region::read_region_tax_policy_projection_in_tx(&tx, context, request)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(projection.policy.tax_rate, Decimal::from(12));
     tx.execute_unprepared("DELETE FROM region_country_tax_policies")
         .await
         .unwrap();

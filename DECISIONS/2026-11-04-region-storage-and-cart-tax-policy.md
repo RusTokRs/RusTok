@@ -22,18 +22,22 @@ Region owns private mappings for `regions`, `region_translations`, and
 `region_country_tax_policies`. Consumer fixtures apply Region migrations and
 create records through `RegionService`.
 
-For native composition sharing a database, Cart calls
-`RegionService::read_tax_policy_in_tx` with its current `DatabaseTransaction`,
-the admitted Cart tenant, the selected region, and the saved channel. The
-owner returns `RegionTaxPolicy`. A tenant-filtered left join reads the base
+For native composition sharing a database, Cart passes its current
+`DatabaseTransaction`, admitted tenant, selected region, and saved channel to
+its host-selected `CartRegionTaxPolicyRuntime`. The host binds the Region
+owner adapter `read_region_tax_policy_projection_in_tx`, which calls
+`RegionService::read_tax_policy_in_tx` on that exact transaction. The public
+`rustok-region-ports` contract supplies `RegionTaxPolicyReadRequest` and
+`RegionTaxPolicyProjection`, without SeaORM or the owner runtime. A tenant-filtered left join reads the base
 policy and country rules in one statement. Region resolves the channel
 provider map into the typed projection. Tax owns provider validation and tax
 calculation.
 
 The caller retains transaction ownership. The query returns `None` for a
-missing or foreign region and propagates `DbErr` for storage failure. Cart
-preserves its existing missing-region validation and database error handling.
-Both failures roll back the Cart command through its existing transaction.
+missing or foreign region and propagates `DbErr` for storage failure internally.
+The selected adapter maps storage failure to a typed unavailable port error.
+Cart preserves missing-region validation and rolls back on missing, mismatched,
+unavailable or timed-out policy reads. An unscoped cart skips the Region call.
 
 This entrypoint describes the local shared-database deployment profile.
 Separately deployed consumers use owner ports with explicit snapshot and
@@ -62,7 +66,7 @@ adoption semantics before replacing the local transaction boundary.
 
 ## Data, transaction, and concurrency boundary
 
-In native composition sharing a database, Cart passes its active `DatabaseTransaction` to `RegionService::read_tax_policy_in_tx`. All reads occur within Cart's transaction isolation level. Database-enforced foreign keys and unique constraints in `rustok-region` migrations guarantee regional integrity. In distributed deployment profiles (FBA), an explicit asynchronous/cached snapshot port is used instead of direct in-tx execution.
+In native composition sharing a database, the selected native adapter borrows the active Cart `DatabaseTransaction` and invokes the owner query without a second transaction. All reads occur within Cart's transaction isolation level. Database-enforced foreign keys and unique constraints in `rustok-region` migrations guarantee regional integrity. In distributed deployment profiles (FBA), an explicit asynchronous/cached snapshot port is used instead of direct in-tx execution.
 
 ## Context dimensions
 
@@ -77,7 +81,7 @@ Region mutations produce domain events (`RegionUpdated`, `TaxPolicyChanged`) for
 
 ## Failure semantics
 
-Missing region, tenant mismatch, or database storage errors fail closed and return `None` or propagate `DbErr`, causing transaction rollback of the Cart command.
+Missing or foreign region returns `None`; storage failures return a typed unavailable port error through the native adapter. Mismatched projection identity and provider unavailability/timeout also cause transaction rollback of the Cart command.
 
 ## Migration and cutover
 
@@ -94,4 +98,4 @@ Run scoped Region and Cart suites, including Cart provider override and discount
 
 ## Consequences
 
-Cart depends on the Region owner crate for the native query. The shared foundation loses the Region entity API. Consumer fixtures use generated owner identities and the shipped schema. A remote profile needs a separate explicit adoption contract before it can provide the same workflow guarantees.
+As refined on 2026-12-23, Cart depends on `rustok-region-ports`, not the Region owner runtime. The host composes the native transaction adapter; portable `RegionTaxPolicyReadPort` supports separate owner reads but does not establish atomic remote adoption. The shared foundation loses the Region entity API. Consumer fixtures use generated owner identities and the shipped schema. A remote profile needs a separate explicit adoption contract before it can provide the same workflow guarantees.

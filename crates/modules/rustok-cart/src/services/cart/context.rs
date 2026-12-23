@@ -227,6 +227,7 @@ impl CartService {
             &txn,
             self.tax_calculation_port.as_ref(),
             self.shipping_option_read_port.as_ref(),
+            &self.region_tax_policy,
             updated,
         )
         .await?;

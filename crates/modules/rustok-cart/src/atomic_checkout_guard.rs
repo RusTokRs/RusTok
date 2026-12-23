@@ -38,6 +38,7 @@ pub struct AtomicCartCheckoutBinding {
 impl AtomicCartCheckoutHandle {
     pub fn shipping_runtime(&self) -> crate::CartShippingRuntime {
         crate::CartShippingRuntime::new(self.inner.service().shipping_reader())
+            .with_region_tax_policy(self.inner.service().selected_region_tax_policy())
     }
 
     pub fn cart_id(&self) -> Uuid {

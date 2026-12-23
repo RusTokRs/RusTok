@@ -58,8 +58,9 @@ The native Cart module declares Tax, Region and Fulfillment as ordinary required
 - Keeps tax provider identity explicit in cart tax-line snapshots, so future
   external tax engines can replace the default runtime without breaking the
   downstream cart/order contract.
-- Reads native Region tax policy through the Region owner service in the Cart
-  write transaction, preserving rollback of line and tax snapshot changes.
+- Consumes `rustok-region-ports` through the selected `CartRegionTaxPolicyRuntime`
+  in the same Cart write transaction, preserving rollback of line and tax snapshots.
+  Cart never instantiates the Region runtime; native composition binds the owner adapter.
 - Carts without a selected Region recalculate without accessing Region storage.
   A configured missing or foreign Region refuses the mutation atomically.
 - Persists discounted add-to-cart snapshots atomically, so a storefront line item is

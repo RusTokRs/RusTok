@@ -13709,6 +13709,7 @@ dependencies = [
  "rustok-fulfillment",
  "rustok-fulfillment-ports",
  "rustok-region",
+ "rustok-region-ports",
  "rustok-tax",
  "rustok-tenant",
  "rustok-test-utils",
@@ -13754,7 +13755,7 @@ dependencies = [
  "rustok-pricing",
  "rustok-pricing-storefront",
  "rustok-product",
- "rustok-region",
+ "rustok-region-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-leptos",
@@ -17238,6 +17239,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-outbox-storage",
+ "rustok-region-ports",
  "rustok-test-utils",
  "rustok-translation-targets",
  "sea-orm",
@@ -17267,6 +17269,20 @@ dependencies = [
  "rustok-ui-i18n",
  "serde",
  "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-region-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rust_decimal",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "utoipa",
  "uuid",
 ]
 

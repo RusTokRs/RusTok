@@ -54,6 +54,7 @@ members = [
     "crates/modules/rustok-product/storefront",
     "crates/modules/rustok-customer/admin",
     "crates/modules/rustok-customer/ports",
+    "crates/modules/rustok-region/ports",
     "crates/modules/rustok-region/admin",
     "crates/modules/rustok-region/storefront",
     "crates/modules/rustok-order/admin",
@@ -424,6 +425,7 @@ rustok-social-graph-ports = { path = "crates/modules/rustok-social-graph/ports" 
 rustok-comments = { path = "crates/modules/rustok-comments", default-features = false }
 rustok-comments-ports = { path = "crates/modules/rustok-comments/ports" }
 rustok-region = { path = "crates/modules/rustok-region" }
+rustok-region-ports = { path = "crates/modules/rustok-region/ports" }
 rustok-pricing = { path = "crates/modules/rustok-pricing" }
 rustok-pricing-ports = { path = "crates/modules/rustok-pricing/ports" }
 rustok-pricing-storefront = { path = "crates/modules/rustok-pricing/storefront", default-features = false }

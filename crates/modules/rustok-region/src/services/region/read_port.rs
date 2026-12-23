@@ -78,6 +78,82 @@ impl RegionReadPort for crate::RegionService {
     }
 }
 
+/// Native future borrowing the caller's snapshot; not part of the portable port.
+pub type RegionTaxPolicyTransactionFuture<'a> = std::pin::Pin<
+    Box<
+        dyn std::future::Future<
+                Output = Result<Option<rustok_region_ports::RegionTaxPolicyProjection>, PortError>,
+            > + Send
+            + 'a,
+    >,
+>;
+
+/// Explicit native adapter for consumers that must retain their write snapshot.
+/// The transaction is borrowed and never committed, rolled back or replaced here.
+pub fn read_region_tax_policy_projection_in_tx<'a>(
+    tx: &'a sea_orm::DatabaseTransaction,
+    context: PortContext,
+    request: rustok_region_ports::RegionTaxPolicyReadRequest,
+) -> RegionTaxPolicyTransactionFuture<'a> {
+    Box::pin(async move {
+        let operation = "read_region_tax_policy";
+        require_region_read_policy(&context, operation)?;
+        let tenant_id = parse_tenant_id(&context, operation)?;
+        if request.region_id.is_nil() || request.channel_id.is_some_and(|id| id.is_nil()) {
+            return Err(PortError::validation(
+                "region.tax_policy_selector_invalid",
+                "region tax policy selector is invalid",
+            ));
+        }
+        let policy = crate::RegionService::read_tax_policy_in_tx(
+            tx,
+            tenant_id,
+            request.region_id,
+            request.channel_id,
+        )
+        .await
+        .map_err(|error| {
+            map_region_error(&context, operation, crate::RegionError::Database(error))
+        })?;
+        Ok(
+            policy.map(|policy| rustok_region_ports::RegionTaxPolicyProjection {
+                tenant_id,
+                region_id: request.region_id,
+                channel_id: request.channel_id,
+                policy,
+            }),
+        )
+    })
+}
+
+pub fn in_process_region_tax_policy_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn rustok_region_ports::RegionTaxPolicyReadPort> {
+    std::sync::Arc::new(crate::RegionService::new(db))
+}
+
+#[async_trait]
+impl rustok_region_ports::RegionTaxPolicyReadPort for crate::RegionService {
+    async fn read_tax_policy(
+        &self,
+        context: PortContext,
+        request: rustok_region_ports::RegionTaxPolicyReadRequest,
+    ) -> Result<Option<rustok_region_ports::RegionTaxPolicyProjection>, PortError> {
+        let operation = "read_region_tax_policy";
+        require_region_read_policy(&context, operation)?;
+        parse_tenant_id(&context, operation)?;
+        let tx = self.begin_projection_read().await.map_err(|error| {
+            map_region_error(&context, operation, crate::RegionError::Database(error))
+        })?;
+        let projection =
+            read_region_tax_policy_projection_in_tx(&tx, context.clone(), request).await?;
+        tx.commit().await.map_err(|error| {
+            map_region_error(&context, operation, crate::RegionError::Database(error))
+        })?;
+        Ok(projection)
+    }
+}
+
 struct RegionReadContextFacts {
     tenant_id_length: usize,
     actor_kind: &'static str,

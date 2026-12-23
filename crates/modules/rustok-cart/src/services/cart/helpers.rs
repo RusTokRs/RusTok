@@ -18,7 +18,7 @@ use rustok_core::{generate_id, money};
 use rustok_fulfillment_ports::{
     ReadShippingOptionProjectionRequest, ShippingOptionReadPort, ShippingOptionResponse,
 };
-use rustok_region::RegionService;
+use rustok_region_ports::RegionTaxPolicyReadRequest;
 use rustok_tax::{
     TaxCalculationInput, TaxCalculationPort, TaxPolicyCountryRule, TaxPolicySnapshot, TaxableAmount,
 };
@@ -1033,6 +1033,7 @@ pub async fn load_shipping_total(
 async fn recalculate_tax_lines(
     conn: &DatabaseTransaction,
     tax_calculation_port: &dyn TaxCalculationPort,
+    region_tax_policy: &crate::CartRegionTaxPolicyRuntime,
     cart: &entities::cart::Model,
     line_items: &[entities::cart_line_item::Model],
     adjustments: &[entities::cart_adjustment::Model],
@@ -1047,10 +1048,36 @@ async fn recalculate_tax_lines(
         return Ok((Decimal::ZERO, false));
     };
 
-    let policy =
-        RegionService::read_tax_policy_in_tx(conn, cart.tenant_id, region_id, cart.channel_id)
-            .await?
-            .ok_or_else(|| CartError::Validation("Region not found for cart".to_string()))?;
+    let projection = tokio::time::timeout(
+        Duration::from_secs(2),
+        region_tax_policy.read_in(
+            conn,
+            cart_tax_port_context(cart),
+            RegionTaxPolicyReadRequest {
+                region_id,
+                channel_id: cart.channel_id,
+            },
+        ),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(PortError::timeout(
+            "cart.region_policy_timeout",
+            "Region tax policy read timed out",
+        ))
+    })
+    .map_err(cart_tax_port_error)?
+    .ok_or_else(|| CartError::Validation("Region not found for cart".to_string()))?;
+    if projection.tenant_id != cart.tenant_id
+        || projection.region_id != region_id
+        || projection.channel_id != cart.channel_id
+    {
+        return Err(cart_tax_port_error(PortError::invariant_violation(
+            "cart.region_policy_mismatch",
+            "Region returned a mismatched tax policy projection",
+        )));
+    }
+    let policy = projection.policy;
     let now = Utc::now();
     let mut taxable_amounts = Vec::new();
 
@@ -1187,6 +1214,7 @@ pub(crate) async fn recalculate_totals(
     conn: &DatabaseTransaction,
     tax_calculation_port: &dyn TaxCalculationPort,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
+    region_tax_policy: &crate::CartRegionTaxPolicyRuntime,
     cart: entities::cart::Model,
 ) -> CartResult<()> {
     let cart = entities::cart::Entity::find_by_id(cart.id)
@@ -1227,6 +1255,7 @@ pub(crate) async fn recalculate_totals(
     let (tax_total, tax_included) = recalculate_tax_lines(
         conn,
         tax_calculation_port,
+        region_tax_policy,
         &cart,
         &line_items,
         &adjustments,

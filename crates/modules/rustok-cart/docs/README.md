@@ -64,19 +64,19 @@ Native module selection requires `tax`, `region`, and `fulfillment`; the package
   cookie without `Secure`. Browser/header exposure, HTTPS deployment policy and real guest-cart
   restoration must be reviewed and verified before the shared buyer is considered ready.
 
-Tax recalculation reads `RegionTaxPolicy` through
-`RegionService::read_tax_policy_in_tx` in the active Cart write transaction.
+Tax recalculation reads the public `RegionTaxPolicyProjection` from the host-selected
+`CartRegionTaxPolicyRuntime` in the active Cart write transaction.
 Region owns country rules, channel-provider map interpretation, and private
 table mappings. Cart adapts the typed policy into `TaxCalculationInput` and
 retains transaction rollback on missing/foreign regions or storage failure.
 The [native Region boundary](../../../../DECISIONS/2026-11-04-region-storage-and-cart-tax-policy.md)
 defines the shared-database profile.
 
-The Region crate dependency supplies the native owner entrypoint. It does not
-make Region a mandatory runtime dependency for carts without `region_id`.
-That branch skips the policy read and works without the Region schema. A cart
-with a selected Region requires its schema and tenant-scoped record. Missing
-records and storage errors refuse the Cart command and roll back its writes.
+Cart depends on `rustok-region-ports`, not the Region owner runtime. A cart
+without `region_id` skips the policy read and works without the Region schema.
+Scoped carts require a selected transaction-aware provider and matching tenant,
+region and channel projection. Absence, invalid replies and timeouts fail closed
+and roll back the Cart write.
 
 ## Fulfillment capability gap
 

@@ -62,10 +62,11 @@ translation rows, country policy, and translation change journal. Return the
 response after commit succeeds. Read callers outside the module should use
 `RegionReadPort` for the tenant-scoped projection.
 
-Native Cart recalculation uses `RegionService::read_tax_policy_in_tx` with its
-active write transaction. The Region query reads the tenant-scoped base policy
+Native Cart recalculation uses the host-selected `read_region_tax_policy_projection_in_tx`
+adapter with its active write transaction. The portable Region tax-policy projection
+and read port are defined in `rustok-region-ports`. The Region query reads the tenant-scoped base policy
 and country rules in one left join and resolves the channel provider map.
-Cart retains its missing-region validation and database failure handling.
+Cart retains missing-region validation and rollback for typed provider failures.
 The [ownership decision](../../../../DECISIONS/2026-11-04-region-storage-and-cart-tax-policy.md)
 defines this shared-database contract.
 

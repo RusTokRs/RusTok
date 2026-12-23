@@ -48,6 +48,10 @@ pub mod services;
 mod shipping_runtime;
 #[cfg(feature = "server")]
 pub use shipping_runtime::CartShippingRuntime;
+#[cfg(feature = "server")]
+mod region_runtime;
+#[cfg(feature = "server")]
+pub use region_runtime::{CartRegionPolicyFuture, CartRegionTaxPolicyRuntime};
 
 #[cfg(feature = "server")]
 pub use atomic_checkout_guard::{

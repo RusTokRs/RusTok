@@ -37,16 +37,23 @@ pub struct CartService {
     db: DatabaseConnection,
     tax_calculation_port: Arc<dyn TaxCalculationPort>,
     shipping_option_read_port: Arc<dyn ShippingOptionReadPort>,
+    region_tax_policy: crate::CartRegionTaxPolicyRuntime,
 }
 
 impl CartService {
-    /// Creates an unbound Cart; shipping operations require a selected reader.
+    /// Creates an unbound Cart; scoped shipping and Region operations require selected readers.
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
             shipping_option_read_port: crate::CartShippingRuntime::default().reader(),
+            region_tax_policy: crate::CartRegionTaxPolicyRuntime::default(),
             db,
             tax_calculation_port: in_process_tax_calculation_port(),
         }
+    }
+
+    pub fn with_region_tax_policy(mut self, region: crate::CartRegionTaxPolicyRuntime) -> Self {
+        self.region_tax_policy = region;
+        self
     }
 
     pub fn with_shipping_option_read_port(
@@ -55,6 +62,10 @@ impl CartService {
     ) -> Self {
         self.shipping_option_read_port = shipping_option_read_port;
         self
+    }
+
+    pub(crate) fn selected_region_tax_policy(&self) -> crate::CartRegionTaxPolicyRuntime {
+        self.region_tax_policy.clone()
     }
 
     pub(crate) fn shipping_reader(&self) -> Arc<dyn ShippingOptionReadPort> {
@@ -395,6 +406,7 @@ impl CartService {
             &txn,
             self.tax_calculation_port.as_ref(),
             self.shipping_option_read_port.as_ref(),
+            &self.region_tax_policy,
             cart,
         )
         .await?;
@@ -487,6 +499,7 @@ impl CartService {
             &txn,
             self.tax_calculation_port.as_ref(),
             self.shipping_option_read_port.as_ref(),
+            &self.region_tax_policy,
             cart,
         )
         .await?;
@@ -538,6 +551,7 @@ impl CartService {
             &txn,
             self.tax_calculation_port.as_ref(),
             self.shipping_option_read_port.as_ref(),
+            &self.region_tax_policy,
             cart,
         )
         .await?;

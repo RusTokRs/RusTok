@@ -727,10 +727,28 @@ pub fn build_shared_runtime_extensions_with_host_providers(
         } else {
             None
         };
+        let region = if registry.contains("region") {
+            runtime_ctx
+                .shared_get::<rustok_cart::CartRegionTaxPolicyRuntime>()
+                .or_else(|| {
+                    extensions
+                        .get::<rustok_cart::CartRegionTaxPolicyRuntime>()
+                        .cloned()
+                })
+                .unwrap_or_else(|| {
+                    rustok_cart::CartRegionTaxPolicyRuntime::new(
+                        rustok_region::read_region_tax_policy_projection_in_tx,
+                    )
+                })
+        } else {
+            rustok_cart::CartRegionTaxPolicyRuntime::default()
+        };
+        extensions.insert(region.clone());
         let shipping = selected
             .as_ref()
             .map(|binding| CartShippingRuntime::new(binding.storefront.clone()))
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .with_region_tax_policy(region);
         if let Some(binding) = selected {
             extensions.insert(binding);
         }

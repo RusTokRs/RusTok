@@ -1,4 +1,4 @@
-//! Explicit Fulfillment shipping-option capability selected by the Cart host.
+//! Explicit Cart owner capabilities selected at host composition.
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -15,11 +15,13 @@ use crate::{
     MarketplaceCartSnapshotCommandPort,
 };
 
-/// The host selects one read provider for all mutations and checkout preparation.
-/// The default is deliberately unavailable, never a database-backed fallback.
+/// The host selects the shipping reader and transaction-aware Region policy
+/// adapter once for Cart mutations and checkout preparation.
+/// Unbound capabilities are deliberately unavailable, never native fallbacks.
 #[derive(Clone)]
 pub struct CartShippingRuntime {
     reader: Arc<dyn ShippingOptionReadPort>,
+    region: crate::CartRegionTaxPolicyRuntime,
 }
 
 impl Default for CartShippingRuntime {
@@ -30,7 +32,19 @@ impl Default for CartShippingRuntime {
 
 impl CartShippingRuntime {
     pub fn new(reader: Arc<dyn ShippingOptionReadPort>) -> Self {
-        Self { reader }
+        Self {
+            reader,
+            region: crate::CartRegionTaxPolicyRuntime::default(),
+        }
+    }
+
+    pub fn with_region_tax_policy(mut self, region: crate::CartRegionTaxPolicyRuntime) -> Self {
+        self.region = region;
+        self
+    }
+
+    pub fn region_tax_policy(&self) -> crate::CartRegionTaxPolicyRuntime {
+        self.region.clone()
     }
 
     pub fn reader(&self) -> Arc<dyn ShippingOptionReadPort> {
@@ -38,11 +52,15 @@ impl CartShippingRuntime {
     }
 
     pub fn cart_service(&self, db: DatabaseConnection) -> CartService {
-        CartService::new(db).with_shipping_option_read_port(self.reader())
+        CartService::new(db)
+            .with_shipping_option_read_port(self.reader())
+            .with_region_tax_policy(self.region_tax_policy())
     }
 
     pub fn marketplace_service(&self, db: DatabaseConnection) -> CartMarketplaceSnapshotService {
-        CartMarketplaceSnapshotService::new(db).with_shipping_option_read_port(self.reader())
+        CartMarketplaceSnapshotService::new(db)
+            .with_shipping_option_read_port(self.reader())
+            .with_region_tax_policy(self.region_tax_policy())
     }
 
     pub fn storefront_port(&self, db: DatabaseConnection) -> Arc<dyn CartStorefrontPort> {

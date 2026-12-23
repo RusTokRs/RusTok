@@ -251,11 +251,10 @@ fn host_runtime_without_product_commands(
     #[cfg(feature = "marketplace-financial")]
     let host = host.with_shared_value(MarketplaceFinancialRuntime::in_process(db.clone()));
     let payment_provider_registry = PaymentProviderRegistry::with_manual_provider();
+    let cart = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone());
     host.with_shared_value(payment_provider_registry.clone())
-        .with_shared_value(
-            rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
-                .storefront_port(db.clone()),
-        )
+        .with_shared_value(cart.storefront_port(db.clone()))
+        .with_shared_value(cart)
         .with_shared_value(CommercePaymentReadRuntime::in_process(db.clone()))
         .with_shared_value(CommercePaymentCommandRuntime::in_process(
             db.clone(),

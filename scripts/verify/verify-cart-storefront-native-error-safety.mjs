@@ -154,6 +154,17 @@ require(shippingRuntime, "Self::new(Arc::new(UnavailableShippingOptionReader))",
 for (const file of ["shipping_runtime.rs", "services/cart.rs", "services/marketplace_snapshot.rs"])
   forbid(read(`crates/modules/rustok-cart/src/${file}`), "in_process_shipping_option_read_port(", "Cart cannot instantiate a native Fulfillment reader");
 
+require(cartNormalManifest, '"dep:rustok-region-ports"', "Cart consumes the portable Region projection");
+for (const marker of ['"dep:rustok-region"', "rustok-region =", "rustok-region.workspace"])
+  forbid(cartNormalManifest, marker, "Cart has no native Region runtime dependency");
+const cartTax = read("crates/modules/rustok-cart/src/services/cart/helpers.rs");
+require(cartTax, "region_tax_policy.read_in(", "Cart reads Region via selected caller transaction adapter");
+forbid(cartTax, "RegionService::read_tax_policy_in_tx(", "Cart cannot invoke Region owner runtime directly");
+require(composition, 'registry.contains("region")', "Region owner must be installed before native Cart binding");
+require(composition, "with_region_tax_policy(region)", "selected Region tax policy reaches all Cart factories");
+require(buyer, "shared_get::<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>()", "native Cart create selects Region read contract");
+forbid(buyer, "rustok_region::RegionService::new(", "native Cart cannot construct Region owner");
+
 require(safe, ".update_line_item_quantity(", "shared cross-owner workflow");
 require(safe, "CartStorefrontRemoveLineItemRequest", "fenced remove");
 require(safe, "CartPricingContextGuard::capture_removal(&cart,", "original observed basis");

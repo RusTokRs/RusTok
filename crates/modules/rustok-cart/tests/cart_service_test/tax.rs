@@ -104,7 +104,7 @@ async fn region_policy_storage_failure_preserves_cart_and_tax_snapshot() {
         service
             .add_line_item(tenant_id, cart.id, line_item_input())
             .await,
-        Err(CartError::Database(_))
+        Err(CartError::TaxBoundary { ref code, .. }) if code == "region.read_failed"
     ));
     let persisted = service.get_cart(tenant_id, cart.id).await.unwrap();
     assert_eq!(persisted.line_items.len(), saved.line_items.len());
@@ -642,4 +642,166 @@ async fn tax_calculated_on_net_discounted_line_item_price() {
 
     assert_eq!(updated.tax_total, Decimal::from_str("8.00").unwrap());
     assert_eq!(updated.total_amount, Decimal::from_str("88.00").unwrap());
+}
+
+#[tokio::test]
+async fn regional_cart_without_selected_reader_fails_closed_even_with_owner_tables() {
+    let (db, _) = setup_with_db().await;
+    let tenant_id = support::TEST_TENANT_ID;
+    let region_id = insert_region(&db, tenant_id, "USD", "US", None, serde_json::json!({})).await;
+    let service = CartService::new(db.clone());
+    let cart = service
+        .create_cart(
+            tenant_id,
+            CreateCartInput {
+                region_id: Some(region_id),
+                ..create_cart_input()
+            },
+        )
+        .await
+        .unwrap();
+    let error = service
+        .add_line_item(tenant_id, cart.id, line_item_input())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, CartError::TaxBoundary { ref code, .. } if code == "cart.region_policy_unavailable")
+    );
+    let saved = service.get_cart(tenant_id, cart.id).await.unwrap();
+    assert!(saved.line_items.is_empty());
+    assert!(saved.tax_lines.is_empty());
+    assert_eq!(saved.total_amount, Decimal::ZERO);
+}
+
+fn selected_policy_in_cart_transaction<'a>(
+    tx: &'a sea_orm::DatabaseTransaction,
+    context: rustok_api::PortContext,
+    request: rustok_region_ports::RegionTaxPolicyReadRequest,
+) -> rustok_cart::CartRegionPolicyFuture<'a> {
+    Box::pin(async move {
+        use rustok_cart::entities::cart_line_item;
+        use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+        let cart_id =
+            Uuid::parse_str(context.correlation_id.strip_prefix("cart-tax:").unwrap()).unwrap();
+        assert_eq!(
+            cart_line_item::Entity::find()
+                .filter(cart_line_item::Column::CartId.eq(cart_id))
+                .count(tx)
+                .await
+                .unwrap(),
+            1,
+            "reader sees the uncommitted line inside Cart writer snapshot"
+        );
+        Ok(Some(rustok_region_ports::RegionTaxPolicyProjection {
+            tenant_id: Uuid::parse_str(&context.tenant_id).unwrap(),
+            region_id: request.region_id,
+            channel_id: request.channel_id,
+            policy: rustok_region_ports::RegionTaxPolicy {
+                provider_id: None,
+                channel_provider_id: None,
+                tax_rate: Decimal::from(7),
+                tax_included: false,
+                country_rules: vec![],
+            },
+        }))
+    })
+}
+
+#[tokio::test]
+async fn selected_region_reader_observes_cart_transaction_without_owner_schema() {
+    let (db, _) = setup_with_db().await;
+    let schema = SchemaManager::new(&db);
+    for migration in rustok_region::RegionModule.migrations().into_iter().rev() {
+        migration.down(&schema).await.unwrap();
+    }
+    let service = CartService::new(db.clone()).with_region_tax_policy(
+        rustok_cart::CartRegionTaxPolicyRuntime::new(selected_policy_in_cart_transaction),
+    );
+    let tenant_id = support::TEST_TENANT_ID;
+    let cart = service
+        .create_cart(
+            tenant_id,
+            CreateCartInput {
+                region_id: Some(Uuid::new_v4()),
+                ..create_cart_input()
+            },
+        )
+        .await
+        .unwrap();
+    let updated = service
+        .add_line_item(
+            tenant_id,
+            cart.id,
+            AddCartLineItemInput {
+                unit_price: Decimal::from(100),
+                quantity: 1,
+                ..line_item_input()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.tax_total, Decimal::from(7));
+    assert_eq!(updated.total_amount, Decimal::from(107));
+}
+
+fn mismatched_region_policy<'a>(
+    tx: &'a sea_orm::DatabaseTransaction,
+    context: rustok_api::PortContext,
+    request: rustok_region_ports::RegionTaxPolicyReadRequest,
+) -> rustok_cart::CartRegionPolicyFuture<'a> {
+    Box::pin(async move {
+        let mut projection = selected_policy_in_cart_transaction(tx, context, request)
+            .await?
+            .unwrap();
+        projection.tenant_id = Uuid::new_v4();
+        Ok(Some(projection))
+    })
+}
+
+fn stalled_region_policy<'a>(
+    _: &'a sea_orm::DatabaseTransaction,
+    _: rustok_api::PortContext,
+    _: rustok_region_ports::RegionTaxPolicyReadRequest,
+) -> rustok_cart::CartRegionPolicyFuture<'a> {
+    Box::pin(std::future::pending())
+}
+
+#[tokio::test]
+async fn invalid_or_stalled_region_reader_rolls_back_cart_write() {
+    for (reader, expected) in [
+        (
+            rustok_cart::CartRegionTaxPolicyRuntime::new(mismatched_region_policy),
+            "cart.region_policy_mismatch",
+        ),
+        (
+            rustok_cart::CartRegionTaxPolicyRuntime::new(stalled_region_policy),
+            "cart.region_policy_timeout",
+        ),
+    ] {
+        let (db, _) = setup_with_db().await;
+        let service = CartService::new(db).with_region_tax_policy(reader);
+        let tenant_id = support::TEST_TENANT_ID;
+        let cart = service
+            .create_cart(
+                tenant_id,
+                CreateCartInput {
+                    region_id: Some(Uuid::new_v4()),
+                    ..create_cart_input()
+                },
+            )
+            .await
+            .unwrap();
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            service.add_line_item(tenant_id, cart.id, line_item_input()),
+        )
+        .await
+        .expect("reader must release transaction")
+        .unwrap_err();
+        assert!(matches!(error, CartError::TaxBoundary { ref code, .. } if code == expected));
+        let saved = service.get_cart(tenant_id, cart.id).await.unwrap();
+        assert!(saved.line_items.is_empty());
+        assert!(saved.tax_lines.is_empty());
+        assert_eq!(saved.total_amount, Decimal::ZERO);
+    }
 }

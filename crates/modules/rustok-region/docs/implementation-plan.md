@@ -23,7 +23,7 @@ adapters bind and render prepared state.
 - FFA status: `in_progress`
 - FBA status: `boundary_ready`
 - Structural shape: `core_transport_ui`
-- FBA provider contract: `RegionReadPort` / `region.read_projection` in
+- FBA provider contract: `RegionReadPort`, `RegionTaxPolicyReadPort` / `region.read_projection` in
   `crates/modules/rustok-region/contracts/region-fba-registry.json`.
 - Owner read-port error safety: `source_closed_unvalidated`; public validation
   messages and owner diagnostics are bounded by
@@ -83,17 +83,31 @@ the owner migration list and verify country resolution, locale fallback, and
 tenant isolation. A SQLite fault test inserts a journal entry, injects a
 readback failure, and verifies that the entire update rolls back.
 
-Cart tax recalculation now reads `RegionTaxPolicy` through the native
-`RegionService::read_tax_policy_in_tx` entrypoint. The private Region mappings
+Cart tax recalculation reads the portable `RegionTaxPolicyProjection` through
+a host-selected native transaction adapter. The Region adapter uses the existing
+`RegionService::read_tax_policy_in_tx` entrypoint in the caller's transaction. The private Region mappings
 live inside this crate. Cart and Commerce fixtures apply the owner migrations
 and create Regions through the service. The
 [ownership decision](../../../../DECISIONS/2026-11-04-region-storage-and-cart-tax-policy.md)
 records the transaction and deployment profile. Verify the declared admin and
 storefront clients before enrolling the complete module.
 
+### Public contract extraction (2026-12-23)
+
+`rustok-region-ports` exposes the existing `RegionReadPort` and the new
+`RegionTaxPolicyReadPort`, with request/response DTOs and no storage or owner
+runtime dependency. Native Cart selects the adapter borrowing the existing
+transaction; separate portable reads do not claim remote checkout adoption.
+The Region strict FBA layout check and normal/build dependency graph passed.
+The Region library and integration suites passed (21 tests including a real
+PostgreSQL 18.7 test which verifies the uncommitted owner snapshot, channel
+provider mapping, tenant exclusion and rollback). Cart's 109 tests verify
+selected transaction read, absent/invalid provider and bounded wait rollback.
+
 ### Physical layout adoption
 
-The read contract is in `src/ports/read.rs`, with its in-process implementation
+The read contracts are in `ports/src/lib.rs` (`rustok-region-ports`), with
+compatibility re-exports from `src/ports/` and their in-process implementation
 in `src/services/region/read_port.rs`. Translation operations, change-journal
 logic, and progress queries share `src/services/translation/`. The platform
 provider adapter is in `src/integrations/translation_target.rs`. Both Leptos
