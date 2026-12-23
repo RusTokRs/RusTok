@@ -1214,11 +1214,13 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             extensions
                 .insert(rustok_modules::DatabaseActiveModuleCompositionReader::shared(db.clone()));
         }
-        if !extensions.contains::<rustok_api::tenant_rbac::SharedPersistedUserAuthorityReader>() {
-            extensions.insert(rustok_rbac::DatabasePersistedUserAuthorityReader::shared(
-                db.clone(),
-            ));
-        }
+    }
+    // RBAC is a core authority owner. Its public background reader must
+    // exist independently of any particular consumer, including AI.
+    if !extensions.contains::<rustok_api::tenant_rbac::SharedPersistedUserAuthorityReader>() {
+        extensions.insert(rustok_rbac::DatabasePersistedUserAuthorityReader::shared(
+            db.clone(),
+        ));
     }
 
     // Canonical route resolution is owned by content orchestration, which

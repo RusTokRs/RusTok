@@ -209,6 +209,14 @@ ordinary diff report available for reviewing existing findings.
 [Coverage](docs/README.md#checking-catalog-coverage) lists every pattern in the
 catalog with its source, compiler, or owner review status.
 
+Cargo capture admission bounds individual JSON records (4 MiB), retained
+unique source-verification observations (100,000 and a 32 MiB evidence
+budget), and cached alias paths. Exact duplicate witnesses are coalesced
+before retention; conflicting source spans still fail verification.
+Selected highlighted Rust fragments use the same bounded syntax admission
+before parsing. Over-limit or malformed capture input returns exit 2,
+without writing a partial report.
+
 Pass `--cargo-diagnostics FILE` to include selected rustc and Clippy findings
 from a Cargo JSON capture of the working tree. Selecting any compiler rule
 with `--rule` requires that file. Doctor reads the capture without running

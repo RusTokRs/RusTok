@@ -431,6 +431,18 @@ from warning or error diagnostics at primary spans. It matches source paths
 against the current selection, resolving existing filesystem path aliases when
 an exact path does not match. It checks reported lines against current source and
 deduplicates the same lint at the same file, line, and column across build targets.
+Individual JSON records are admitted up to 4 MiB (including line ending);
+oversized records are rejected without deserializing a prefix. Exact
+selected-source verification witnesses (normalized path, lint, span range,
+column and text) are deduplicated before retention, so repeated build-target
+messages do not multiply memory. Conflicting text/ranges are still retained
+and checked. The retained evidence budget is 100,000 observations and 32 MiB
+of accounted observation/text storage; alias caching is bounded to 4,096
+paths and 1 MiB of path bytes, with uncached resolution still available.
+The optional highlighted-statement import uses the shared syntax admission
+guard on selected fragments before its AST parse. A budget violation returns
+exit 2 with a capture line and does not write a partial report. These are
+admission/accounting limits, not an exact process-memory guarantee.
 Normal profile selection determines whether tests, examples, build scripts, or
 feature-gated code were compiled. Keep Cargo's stderr for its full error messages.
 

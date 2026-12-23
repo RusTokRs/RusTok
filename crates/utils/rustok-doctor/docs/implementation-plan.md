@@ -961,6 +961,67 @@ on actual merge checkout `5da78589` into `14bb8024`:
 619 passed, zero failed, six ignored; strict actual-parent gate passed.
 This is earlier-head evidence, not a package run on this candidate.
 
+### D09: bounded Cargo record and diagnostic evidence import — 2026-12-24
+
+On `2924e68` the compiler bridge parsed the optional rustc
+`unused_results` highlighted statement before checking whether the
+diagnostic belonged to a selected source, bypassing the shared AST
+admission bound. A synthetic selected highlight of 3,500 nested braces
+(under the existing 8,192-byte fragment cap) aborts the main process
+with stack overflow. A 16 MiB single Cargo artifact record was also
+read and accepted (23,688 KiB peak RSS), and 100,000 exact duplicate
+selected compiler messages retained repeated span objects until final
+finding deduplication (49,172 KiB peak RSS). This is local capture
+replay evidence, not a current owner-code defect.
+
+Bound record read to 4 MiB plus a one-byte over-limit probe before
+JSON/UTF-8 parsing; preserve Cargo stream/BOM/finished-record checks.
+The compiler bridge resolves and selects a source path before invoking
+the narrow highlighted-statement matcher, which now shares the original
+source lexical syntax admission before recursive fragment parsing.
+An admitted selected highlight exceeding the syntax budget returns
+a capture error before any partial report instead of aborting or
+silently treating it as a successful import. Unselected highlights
+do not spend fragment parsing work.
+
+Exact verification witnesses are coalesced on normalized selected path,
+lint code, line range, column and source text before retention. Distinct
+or conflicting text/ranges at the same output key are not coalesced:
+all must pass existing stale-source verification. Bound the retained
+unique observations (100,000) and accounted evidence storage (32 MiB,
+including text vector slots so empty lines cannot bypass the budget).
+Cap canonical path alias cache to 4,096 paths and 1 MiB of path bytes;
+uncached resolutions still use ordinary canonicalization and do not
+drop diagnostics. These are admission/accounting bounds, not exact
+heap usage or a total capture duration bound. No new lint, dependency,
+owner or Product change.
+
+Same-input local Debug replay: the 100,000-message duplicate capture
+peaked at 49,172→15,280 KiB RSS with identical finding JSON; the 16 MiB
+record now exits 2 at the record admission boundary (23,688→11,284 KiB),
+and the formerly aborting 3,500-brace selected fragment exits 2 with its
+capture line and the nesting limit (17,860→7,960 KiB).
+These one-run wait4 peak-RSS values are local resource evidence, not
+general throughput or aggregate memory claims. No partial output is
+written for either rejected capture. An unselected deep fragment is
+ignored and a subsequent selected valid diagnostic is retained.
+A real pinned Cargo/rustc capture of an opt-in `unused_results`
+diagnostic on a typed Result converted through `.ok();` retains the
+same one imported P-ANTI-SWALLOW finding and byte-identical JSON.
+Small injected evidence-limit tests verify exact-duplicate coalescing,
+retention of conflicting text, stale-span rejection, and separate record,
+observation and storage ceilings.
+
+Six targeted CLI and nine compiler/source unit tests passed (no
+failures); strict source delta on three Rust files is worker 1/4
+byte-identical, exit 0, no new findings or AST failures, zero baseline
+matches. Remediation and architecture passed. Ordinary scanner comparison
+on 1,172 real Rust files: all 274 findings preserved, seven byte-identical
+reports and zero AST failures. No Product scan or manually dispatched
+full CI. Main refreshed to `ebc04fa6`; no relevant owner, Doctor
+dependency, toolchain or workflow source changed from the previous
+captured base.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

@@ -132,6 +132,13 @@ impl SourceViews<'_> {
     /// original source to the recursive parser. The syntax view masks
     /// comments, strings and chars. Work and stack are linear and bounded.
     pub(crate) fn parse_rust(&self) -> Result<syn::File, RustParseError> {
+        self.check_ast_budget()?;
+        syn::parse_file(self.original).map_err(RustParseError::Syntax)
+    }
+
+    // The compiler bridge also parses a bounded highlighted statement.
+    // Reuse the same admission check before its fragment parser.
+    pub(crate) fn check_ast_budget(&self) -> Result<(), RustParseError> {
         let mut frames = [ParseFrame::default(); MAX_AST_DELIMITER_DEPTH + 1];
         let mut depth = 0;
         let mut total = 0;
@@ -224,7 +231,7 @@ impl SourceViews<'_> {
                 });
             }
         }
-        syn::parse_file(self.original).map_err(RustParseError::Syntax)
+        Ok(())
     }
 
     pub(crate) fn lines(&self) -> Vec<SourceLine<'_>> {

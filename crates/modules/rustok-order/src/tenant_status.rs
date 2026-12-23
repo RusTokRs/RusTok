@@ -63,33 +63,55 @@ impl TenantOrderStatusReadPort for EmbeddedTenantOrderStatusReader {
             .ok_or_else(|| {
                 PortError::validation("order.invalid_tenant", "A valid tenant is required")
             })?;
+        // This port has a permission ceiling, not an authenticated original
+        // user-role/row-scope snapshot. Never apply a newly acquired live
+        // staff role to that ceiling, and never trust agent role labels.
+        if !admitted_tenant_wide_order_scope(user, admitted_permissions) {
+            return Err(deny());
+        }
+        self.require_current_tenant_scope(tenant, user).await?;
+        let result = self.status.read_order_status(context, request).await;
+        // The result is advisory and read-only, but revocation during the
+        // order query must still discard the materialized projection.
+        self.require_current_tenant_scope(tenant, user).await?;
+        result
+    }
+}
+
+impl EmbeddedTenantOrderStatusReader {
+    async fn require_current_tenant_scope(
+        &self,
+        tenant: Uuid,
+        user: Uuid,
+    ) -> Result<(), PortError> {
         let authority = self.authority.0.read(tenant, user, true).await?;
         let role = authority
             .role_slug
             .as_deref()
             .and_then(|slug| slug.parse::<UserRole>().ok())
             .unwrap_or(UserRole::Customer);
-        if !has_tenant_wide_order_scope(role, user, admitted_permissions, &authority.permissions) {
-            return Err(deny());
+        if !current_tenant_wide_order_scope(role, user, &authority.permissions) {
+            return Err(PortError::forbidden(
+                "order.tenant_status_permission_denied",
+                "Tenant-wide Order read permission is required",
+            ));
         }
-        self.status.read_order_status(context, request).await
+        Ok(())
     }
 }
 
-fn has_tenant_wide_order_scope(
-    role: UserRole,
-    user: Uuid,
-    admitted: &[Permission],
-    persisted: &[Permission],
-) -> bool {
+fn admitted_tenant_wide_order_scope(user: Uuid, admitted: &[Permission]) -> bool {
+    // Customer is the least-privileged role in the common policy engine.
+    // Only an explicit staff capability (on Orders) can establish All
+    // without independently authenticated role-scope evidence.
+    current_tenant_wide_order_scope(UserRole::Customer, user, admitted)
+}
+
+fn current_tenant_wide_order_scope(role: UserRole, user: Uuid, permissions: &[Permission]) -> bool {
     let required = Permission::ORDERS_READ;
-    // A caller's ceiling and current RBAC must each independently authorize
-    // tenant-wide access. A revoked staff grant must not survive as scope.
-    [admitted, persisted].into_iter().all(|permissions| {
-        SecurityContext::from_permissions(role.clone(), Some(user), permissions.iter().copied())
-            .get_scope(required.resource, required.action)
-            == PermissionScope::All
-    })
+    SecurityContext::from_permissions(role, Some(user), permissions.iter().copied())
+        .get_scope(required.resource, required.action)
+        == PermissionScope::All
 }
 
 #[cfg(test)]
@@ -97,34 +119,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_permission_snapshots_must_support_tenant_wide_scope() {
+    fn promotion_cannot_widen_an_admitted_own_scope() {
         let user = Uuid::new_v4();
         let own = [Permission::ORDERS_READ];
         let all = [Permission::new(
             Permission::ORDERS_READ.resource,
             rustok_api::Action::Manage,
         )];
-        for (admitted, persisted, expected) in [
-            (&own[..], &all[..], false),
-            (&all[..], &own[..], false),
-            (&all[..], &all[..], true),
-        ] {
-            assert_eq!(
-                has_tenant_wide_order_scope(UserRole::Customer, user, admitted, persisted),
-                expected
-            );
-        }
-        assert!(has_tenant_wide_order_scope(
+        assert!(!admitted_tenant_wide_order_scope(user, &own));
+        assert!(admitted_tenant_wide_order_scope(user, &all));
+        assert!(!admitted_tenant_wide_order_scope(user, &[]));
+        assert!(!admitted_tenant_wide_order_scope(
+            user,
+            &[Permission::PRODUCTS_MANAGE, Permission::ORDERS_READ]
+        ));
+        let moderate = Permission::new(
+            Permission::ORDERS_READ.resource,
+            rustok_api::Action::Moderate,
+        );
+        assert!(!admitted_tenant_wide_order_scope(user, &[moderate]));
+        assert!(admitted_tenant_wide_order_scope(
+            user,
+            &[moderate, Permission::ORDERS_READ]
+        ));
+        assert!(current_tenant_wide_order_scope(
             UserRole::Manager,
             user,
-            &own,
             &own
         ));
-        assert!(!has_tenant_wide_order_scope(
+        assert!(!current_tenant_wide_order_scope(
+            UserRole::Customer,
+            user,
+            &own
+        ));
+        assert!(current_tenant_wide_order_scope(
+            UserRole::Customer,
+            user,
+            &all
+        ));
+        assert!(!current_tenant_wide_order_scope(
             UserRole::Manager,
             user,
-            &own,
             &[]
         ));
+        // Even when the persisted scope grows from Own to All, the original
+        // read-only permission ceiling is unchanged and cannot authorize it.
+        for live_role in [UserRole::Customer, UserRole::Manager, UserRole::SuperAdmin] {
+            assert!(
+                !(admitted_tenant_wide_order_scope(user, &own)
+                    && current_tenant_wide_order_scope(live_role, user, &own))
+            );
+        }
     }
 }

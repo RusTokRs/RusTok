@@ -891,6 +891,81 @@ fn cargo_diagnostics_join_selected_sources_and_existing_reports() {
 }
 
 #[test]
+fn cargo_diagnostics_reject_oversized_records_before_writing_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("selected.rs"), "fn check() {}").unwrap();
+    let capture = root.join("cargo.jsonl");
+    let record = json!({"reason":"compiler-artifact","padding":"x".repeat(4 * 1024 * 1024)});
+    write_cargo_capture(&capture, &[record], Some(true));
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            "selected.rs",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+            "--markdown-report",
+            "report.md",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("cargo.jsonl:1: Cargo record exceeds 4194304 byte limit")
+    );
+    assert!(!root.join("report.md").exists());
+}
+
+#[test]
+fn cargo_diagnostics_bound_highlight_parser_and_skip_unselected_fragments() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let line = "fn check() {}";
+    fs::write(root.join("selected.rs"), line).unwrap();
+    let deep = format!("{}read().ok(){};", "{".repeat(3500), "}".repeat(3500));
+    let mut message = compiler_message("unused_results", Path::new("selected.rs"), 1, 1, &deep);
+    message["message"]["message"] = json!("unused result of type `Option<u8>`");
+    message["message"]["spans"][0]["text"][0]["highlight_start"] = json!(1);
+    message["message"]["spans"][0]["text"][0]["highlight_end"] = json!(deep.len() + 1);
+    let capture = root.join("cargo.jsonl");
+    write_cargo_capture(&capture, &[message.clone()], Some(true));
+    let args = [
+        "--path",
+        "selected.rs",
+        "--cargo-diagnostics",
+        "cargo.jsonl",
+        "--json",
+    ];
+    let output = doctor(root, &args);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("AST delimiter nesting exceeds safety limit")
+    );
+    message["message"]["spans"][0]["file_name"] = json!("unselected.rs");
+    write_cargo_capture(
+        &capture,
+        &[
+            message,
+            compiler_message("let_underscore_lock", Path::new("selected.rs"), 1, 1, line),
+        ],
+        Some(true),
+    );
+    let output = doctor(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["evidence"]["code"],
+        "let_underscore_lock"
+    );
+}
+
+#[test]
 fn cargo_diagnostics_fail_closed_and_keep_findings_from_failed_builds() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

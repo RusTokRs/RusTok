@@ -108,8 +108,17 @@ hasNone(orderBinding, ['resolve_persisted_permissions_on', 'resolve_persisted_ro
   'InProcessOrderStatusReader', '.active_snapshot()'], 'Order binding does not inspect owner persistence');
 const orderOwner = read('crates/modules/rustok-order/src/tenant_status.rs');
 hasAll(orderOwner, ['SharedPersistedUserAuthorityReader', 'PermissionScope::All',
-  'has_effective_permission(&authority.permissions', 'Permission::ORDERS_READ'], 'Order tenant-wide status admission');
+  'admitted_tenant_wide_order_scope(user, admitted_permissions)', 'current_tenant_wide_order_scope(role, user, &authority.permissions)', 'current_tenant_wide_order_scope(UserRole::Customer, user, admitted)', 'Permission::ORDERS_READ'], 'Order tenant-wide status admission');
 
+const projection = orderOwner.indexOf('let result = self.status.read_order_status(context, request).await');
+const firstScope = orderOwner.indexOf('self.require_current_tenant_scope(tenant, user).await?');
+const finalScope = orderOwner.lastIndexOf('self.require_current_tenant_scope(tenant, user).await?');
+if (!(firstScope >= 0 && firstScope < projection && projection < finalScope)) fail('Order tenant-wide admission must surround the projection');
+const hostComposition = read('apps/server/src/services/module_event_dispatcher.rs');
+const readerIndex = hostComposition.indexOf('if !extensions.contains::<rustok_api::tenant_rbac::SharedPersistedUserAuthorityReader>()');
+const aiGate = hostComposition.lastIndexOf('#[cfg(feature = "mod-ai")]', readerIndex);
+const aiBlockEnd = hostComposition.indexOf('\n    }', aiGate);
+if (!(readerIndex > aiBlockEnd && aiBlockEnd > aiGate && aiGate >= 0)) fail('RBAC reader must not be gated by AI');
 const authRegistryPath = 'crates/modules/rustok-auth/contracts/auth-fba-registry.json';
 const authRegistry = json(authRegistryPath);
 if (authRegistry.schema_version !== 1 || authRegistry.module !== 'auth' || authRegistry.role !== 'core_capability_provider' || !['in_progress', 'boundary_ready'].includes(authRegistry.status)) fail('auth registry identity/status drift');
