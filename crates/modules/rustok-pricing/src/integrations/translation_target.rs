@@ -132,6 +132,22 @@ impl PriceListTranslationTargetProvider {
     }
 }
 
+/// Declare the owner capability without constructing a service until host composition.
+pub(crate) fn declare_price_list_translation_target_provider_factory(
+    extensions: &mut ModuleRuntimeExtensions,
+) -> rustok_core::Result<()> {
+    rustok_translation_targets::register_native_translation_target_factory(
+        extensions,
+        PriceListTranslationTargetProvider::descriptor_value(),
+        |host| {
+            Ok(Arc::new(PriceListTranslationTargetProvider::new(Arc::new(
+                PriceListTranslationService::new(host.db_clone()),
+            ))))
+        },
+    )
+    .map_err(|error| rustok_core::Error::Validation(error.to_string()))
+}
+
 pub fn register_price_list_translation_target_provider(
     extensions: &mut ModuleRuntimeExtensions,
     db: DatabaseConnection,

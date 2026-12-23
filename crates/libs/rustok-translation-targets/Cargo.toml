@@ -12,6 +12,9 @@ readme = "README.md"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+native-runtime = ["rustok-api/runtime"]
+
 [dependencies]
 async-trait.workspace = true
 hex.workspace = true

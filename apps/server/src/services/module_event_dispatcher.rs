@@ -1252,33 +1252,6 @@ pub fn build_shared_runtime_extensions_with_host_providers(
         })?;
     }
 
-    #[cfg(feature = "mod-region")]
-    rustok_region::register_region_translation_target_provider(&mut extensions, db.clone())
-        .map_err(|error| {
-            Error::Message(format!(
-                "Region translation target provider registration failed: {error}"
-            ))
-        })?;
-
-    #[cfg(feature = "mod-inventory")]
-    rustok_inventory::register_stock_location_translation_target_provider(
-        &mut extensions,
-        db.clone(),
-    )
-    .map_err(|error| {
-        Error::Message(format!(
-            "Inventory Stock Location translation target provider registration failed: {error}"
-        ))
-    })?;
-
-    #[cfg(feature = "mod-pricing")]
-    rustok_pricing::register_price_list_translation_target_provider(&mut extensions, db.clone())
-        .map_err(|error| {
-            Error::Message(format!(
-                "Pricing translation target provider registration failed: {error}"
-            ))
-        })?;
-
     #[cfg(feature = "mod-translation")]
     {
         let provider =
@@ -1295,16 +1268,6 @@ pub fn build_shared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-fulfillment")]
     {
-        rustok_fulfillment::register_shipping_option_translation_target_provider(
-            &mut extensions,
-            db.clone(),
-        )
-        .map_err(|error| {
-            Error::Message(format!(
-                "Fulfillment Shipping Option translation target provider registration failed: {error}"
-            ))
-        })?;
-
         let fulfillment_registry = runtime_ctx
             .shared_get::<rustok_fulfillment::providers::FulfillmentProviderRegistry>()
             .unwrap_or_else(|| {
@@ -1451,6 +1414,25 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                     "moderation subject adapter materialization failed: {error}"
                 ))
             })?;
+    }
+
+    // Selected native modules declare their own Translation providers. No
+    // module-specific branches are needed to build this capability snapshot.
+    {
+        let translation_host = extensions.apply_to_host_runtime(
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(
+                crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
+            ),
+        );
+        rustok_translation_targets::materialize_native_translation_target_factories(
+            &mut extensions,
+            &translation_host,
+        )
+        .map_err(|error| {
+            Error::Message(format!(
+                "Translation target materialization failed: {error}"
+            ))
+        })?;
     }
 
     #[cfg(feature = "mod-notifications")]
@@ -2354,6 +2336,68 @@ mod tests {
         }
     }
 
+    #[cfg(all(
+        feature = "mod-region",
+        feature = "mod-inventory",
+        feature = "mod-pricing",
+        feature = "mod-fulfillment"
+    ))]
+    #[tokio::test]
+    async fn native_translation_factories_follow_selected_owner_registry() {
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use std::collections::BTreeSet;
+        let settings = RustokSettings::default();
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for selected in [false, true] {
+            let registry = ModuleRegistry::new();
+            let registry = if selected {
+                registry
+                    .register(rustok_region::RegionModule)
+                    .register(rustok_inventory::InventoryModule)
+                    .register(rustok_pricing::PricingModule)
+                    .register(rustok_fulfillment::FulfillmentModule)
+            } else {
+                registry
+            };
+            #[cfg(feature = "mod-reactions")]
+            let registry = registry.register(rustok_reactions::ReactionsModule);
+            #[cfg(feature = "mod-moderation")]
+            let registry = registry.register(rustok_moderation::ModerationModule);
+            let runtime_ctx = ServerRuntimeContext::new(db.clone(), settings.clone());
+            let extensions = build_shared_runtime_extensions_with_host_providers(
+                &registry,
+                &settings,
+                runtime_ctx,
+                crate::auth::test_auth_config("owner-translation-factory-selection".into()),
+            )
+            .expect("host composition should succeed");
+            let descriptors = rustok_translation_targets::translation_target_registry(&extensions)
+                .map(|registry| registry.descriptors())
+                .unwrap_or_default();
+            let relevant = descriptors
+                .iter()
+                .filter_map(|descriptor| {
+                    let owner = descriptor.owner_slug.as_str();
+                    matches!(owner, "region" | "inventory" | "pricing" | "fulfillment")
+                        .then_some((owner, descriptor.resource_kind.as_str()))
+                })
+                .collect::<BTreeSet<_>>();
+            if selected {
+                assert_eq!(
+                    relevant,
+                    BTreeSet::from([
+                        ("region", "region_copy"),
+                        ("inventory", "stock_location_copy"),
+                        ("pricing", "price_list_copy"),
+                        ("fulfillment", "shipping_option_copy"),
+                    ])
+                );
+            } else {
+                assert!(relevant.is_empty());
+            }
+        }
+    }
+
     #[tokio::test]
     async fn host_runtime_extensions_register_admin_mutation_providers() {
         let registry = ModuleRegistry::new();
@@ -2462,7 +2506,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "product"
@@ -2470,7 +2514,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "variant"
@@ -2478,7 +2522,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "image"
@@ -2486,7 +2530,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "attribute"
@@ -2494,7 +2538,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "attribute_schema"
@@ -2502,7 +2546,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "category_form"
@@ -2510,7 +2554,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "attribute_value"
@@ -2518,7 +2562,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "variant_attribute_value"
@@ -2526,7 +2570,7 @@ mod tests {
         );
         #[cfg(feature = "mod-product")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "product"
                         && descriptor.resource_kind.as_str() == "category_seo"
@@ -2542,7 +2586,7 @@ mod tests {
         );
         #[cfg(feature = "mod-inventory")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "inventory"
                         && descriptor.resource_kind.as_str() == "stock_location_copy"
@@ -2550,7 +2594,7 @@ mod tests {
         );
         #[cfg(feature = "mod-pricing")]
         assert!(
-            rustok_translation_targets::translation_target_registry(extensions.as_ref())
+            !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                 .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                     descriptor.owner_slug.as_str() == "pricing"
                         && descriptor.resource_kind.as_str() == "price_list_copy"
@@ -2606,7 +2650,7 @@ mod tests {
         #[cfg(feature = "mod-fulfillment")]
         {
             assert!(
-                rustok_translation_targets::translation_target_registry(extensions.as_ref())
+                !rustok_translation_targets::translation_target_registry(extensions.as_ref())
                     .is_some_and(|registry| registry.descriptors().iter().any(|descriptor| {
                         descriptor.owner_slug.as_str() == "fulfillment"
                             && descriptor.resource_kind.as_str() == "shipping_option_copy"

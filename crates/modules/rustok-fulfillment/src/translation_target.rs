@@ -130,6 +130,22 @@ impl ShippingOptionTranslationTargetProvider {
     }
 }
 
+/// Declare the owner capability without constructing a service until host composition.
+pub(crate) fn declare_shipping_option_translation_target_provider_factory(
+    extensions: &mut ModuleRuntimeExtensions,
+) -> rustok_core::Result<()> {
+    rustok_translation_targets::register_native_translation_target_factory(
+        extensions,
+        ShippingOptionTranslationTargetProvider::descriptor_value(),
+        |host| {
+            Ok(Arc::new(ShippingOptionTranslationTargetProvider::new(
+                Arc::new(ShippingOptionTranslationService::new(host.db_clone())),
+            )))
+        },
+    )
+    .map_err(|error| rustok_core::Error::Validation(error.to_string()))
+}
+
 pub fn register_shipping_option_translation_target_provider(
     extensions: &mut ModuleRuntimeExtensions,
     db: DatabaseConnection,

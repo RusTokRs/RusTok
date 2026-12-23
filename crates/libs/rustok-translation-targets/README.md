@@ -66,3 +66,18 @@ same-key/different-payload rejection.
 - [Contract documentation](./docs/README.md)
 - [Translation implementation plan](../../../docs/modules/translation-implementation-plan.md)
 - [Platform documentation map](../../../docs/index.md)
+
+### Native owner registration
+
+The optional `native-runtime` feature exposes
+`register_native_translation_target_factory`. A selected native module declares
+its exact provider descriptor inside `RusToKModule::register_runtime_extensions`
+and supplies a factory that receives the host's runtime context. The host calls
+the neutral materializer once during composition. The declaration owner must
+match the module's trusted registration identity; duplicate owner/resource keys
+and changed factory descriptors fail composition without publishing a partial
+registry. Region, Inventory, Pricing and Fulfillment use this mechanism rather
+than module-specific server registration. Detached trusted compositions can
+still register explicit provider values using `register_translation_target_provider`.
+Portable or untrusted plugin execution needs its own admitted transport binding;
+native registration does not grant portable plugins database access.
