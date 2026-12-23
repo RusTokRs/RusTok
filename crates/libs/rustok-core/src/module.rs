@@ -279,6 +279,15 @@ pub trait RusToKModule: Send + Sync + MigrationSource {
         Vec::new()
     }
 
+    /// Pure declarations of this native module's persistent subscription
+    /// requirements. Events resolves enablement and checks deployment ownership
+    /// before admitting a route. This does not create a consumer or a task.
+    fn persistent_event_consumers(
+        &self,
+    ) -> &'static [rustok_events::PersistentEventConsumerDeclaration] {
+        &[]
+    }
+
     fn register_event_listeners(
         &self,
         _registry: &mut ModuleEventListenerRegistry,

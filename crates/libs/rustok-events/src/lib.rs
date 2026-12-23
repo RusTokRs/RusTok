@@ -30,6 +30,7 @@ mod localized_index;
 mod marketplace_listing;
 mod marketplace_seller;
 mod messenger;
+mod persistent_consumer;
 mod product_index_refresh;
 mod rbac_artifact_permission;
 mod rbac_role_mutation;
@@ -40,6 +41,7 @@ mod social_graph;
 mod taxonomy_category_media;
 mod translation_workflow;
 mod types;
+pub use persistent_consumer::{ConsumerEnableFlag, PersistentEventConsumerDeclaration};
 pub mod validation;
 mod workflow_signal;
 
@@ -73,6 +75,7 @@ pub use forum_mention::{
     FORUM_MENTION_EVENT_SCHEMAS, ForumMentionEvent, forum_mention_event_schema,
 };
 pub use forum_search_projection::{
+    FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC,
     FORUM_SEARCH_PROJECTION_EVENT_SCHEMAS, ForumSearchProjectionEvent,
     forum_search_projection_event_schema,
 };

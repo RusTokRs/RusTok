@@ -7,6 +7,10 @@
 //! consumes those contracts; keeping the runtime implementation in a separate
 //! crate preserves the dependency direction and avoids a cycle.
 
+#[cfg(feature = "profile-control")]
+mod subscription_inventory;
+#[cfg(feature = "profile-control")]
+pub use subscription_inventory::{compose_required_consumer_groups, persistent_consumer_enabled};
 mod backend_admission;
 #[cfg(feature = "connector-settings")]
 mod connector_settings;

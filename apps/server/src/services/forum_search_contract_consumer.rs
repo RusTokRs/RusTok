@@ -31,7 +31,9 @@ use crate::services::stop_handle::{
     StopHandle, may_admit_next_worker_operation, wait_for_worker_retry_or_stop,
 };
 
-const ENABLE_ENV: &str = "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED";
+use rustok_forum::module::{
+    FORUM_SEARCH_CONTRACT_CONSUMER, FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED_ENV as ENABLE_ENV,
+};
 const IDLE_POLL_ENV: &str = "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_IDLE_POLL_MS";
 static FORUM_SEARCH_CONTRACT_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 
@@ -89,13 +91,8 @@ impl ForumSearchContractConsumerWorkerHandle {
 }
 
 pub fn forum_search_contract_consumer_enabled() -> Result<bool> {
-    match env::var(ENABLE_ENV) {
-        Ok(value) => parse_bool(ENABLE_ENV, &value).map_err(Error::Message),
-        Err(env::VarError::NotPresent) => Ok(false),
-        Err(error) => Err(Error::Message(format!(
-            "failed to read {ENABLE_ENV}: {error}"
-        ))),
-    }
+    rustok_events_module::persistent_consumer_enabled(FORUM_SEARCH_CONTRACT_CONSUMER)
+        .map_err(Error::from)
 }
 
 pub async fn start_forum_search_contract_consumer_if_enabled(
@@ -647,14 +644,6 @@ async fn acknowledge_decode_failure_with_receipt(
         })
 }
 
-fn parse_bool(name: &str, value: &str) -> std::result::Result<bool, String> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" => Ok(true),
-        "0" | "false" => Ok(false),
-        _ => Err(format!("{name} must be true/false or 1/0")),
-    }
-}
-
 fn optional_u64_env(name: &str, default: u64) -> Result<u64> {
     match env::var(name) {
         Ok(value) => value
@@ -671,9 +660,17 @@ mod tests {
 
     #[test]
     fn enable_flag_is_strict_and_default_off_compatible() {
-        assert_eq!(parse_bool(ENABLE_ENV, "true"), Ok(true));
-        assert_eq!(parse_bool(ENABLE_ENV, "0"), Ok(false));
-        assert!(parse_bool(ENABLE_ENV, "enabled").is_err());
+        assert_eq!(
+            FORUM_SEARCH_CONTRACT_CONSUMER.enable.parse("true"),
+            Ok(true)
+        );
+        assert_eq!(FORUM_SEARCH_CONTRACT_CONSUMER.enable.parse("0"), Ok(false));
+        assert!(
+            FORUM_SEARCH_CONTRACT_CONSUMER
+                .enable
+                .parse("enabled")
+                .is_err()
+        );
     }
 
     #[test]

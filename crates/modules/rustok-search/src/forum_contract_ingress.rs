@@ -12,8 +12,7 @@ use rustok_events::{
 use crate::forum_inbox::{ForumProjectionInbox, ForumProjectionScope};
 
 pub const FORUM_SEARCH_CONTRACT_EVENT_TYPE: &str = "forum.search_projection.invalidation_issued";
-pub const FORUM_SEARCH_CONTRACT_CONSUMER_GROUP: &str = "rustok-search-forum-projection-v1";
-pub const FORUM_SEARCH_CONTRACT_TOPIC: &str = "domain";
+pub use rustok_events::{FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC};
 
 const FORUM_SOURCE_MODULE: &str = "forum";
 const LEGACY_ROOT_EVENT_TYPE: &str = "index.reindex_requested";
