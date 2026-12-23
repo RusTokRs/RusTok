@@ -154,6 +154,9 @@ impl PostgresCommentsTcpDelegationScheduleAuditCanonicalHandoff {
             }
             return Err(CommentsTcpDelegationScheduleAuditHandoffError::Conflict);
         };
+        // The locked query evaluates wall-clock lease activity only after the
+        // row lock is obtained. PostgreSQL NOW() is the transaction start and
+        // would let an expired claimant publish after waiting for a lock.
         let stored = StoredAuditHandoffRecord::from_row(&row)?;
 
         if stored.is_exact_terminal() {
@@ -197,6 +200,8 @@ impl PostgresCommentsTcpDelegationScheduleAuditCanonicalHandoff {
             }
         };
 
+        // Recheck against a fresh database clock after the transactional write;
+        // an expired attempt rolls back both the canonical event and source mark.
         let updated = transaction
             .execute_raw(mark_published_statement(claim))
             .await
@@ -481,7 +486,7 @@ fn read_claim_statement(claim_token: Uuid) -> Statement {
         DbBackend::Postgres,
         format!(
             "SELECT request_id, handoff_attempt_count, \
-                    COALESCE(handoff_claim_expires_at > NOW(), FALSE) AS claim_active \
+                    COALESCE(handoff_claim_expires_at > clock_timestamp(), FALSE) AS claim_active \
              FROM {table} \
              WHERE handoff_claim_token = $1 \
                AND published_at IS NULL \
@@ -496,16 +501,18 @@ fn read_for_publish_statement(request_id: Uuid) -> Statement {
     Statement::from_sql_and_values(
         DbBackend::Postgres,
         format!(
-            "SELECT audit_schema_version, request_id, state_key, event_type, \
-                    occurred_at_unix_ms, actor_id, principal_kind, operation, source, \
-                    previous_generation, candidate_generation, outcome, \
-                    canonical_envelope_id, published_at IS NOT NULL AS published, \
-                    handoff_dead_lettered_at IS NOT NULL AS dead_lettered, \
-                    handoff_claim_token, handoff_attempt_count, \
-                    COALESCE(handoff_claim_expires_at > NOW(), FALSE) AS claim_active \
-             FROM {table} \
-             WHERE request_id = $1 \
-             FOR UPDATE",
+            "WITH locked AS MATERIALIZED ( \
+                 SELECT audit_schema_version, request_id, state_key, event_type, \
+                        occurred_at_unix_ms, actor_id, principal_kind, operation, source, \
+                        previous_generation, candidate_generation, outcome, \
+                        canonical_envelope_id, published_at IS NOT NULL AS published, \
+                        handoff_dead_lettered_at IS NOT NULL AS dead_lettered, \
+                        handoff_claim_token, handoff_attempt_count, handoff_claim_expires_at \
+                 FROM {table} WHERE request_id = $1 FOR UPDATE \
+             ) \
+             SELECT locked.*, \
+                    COALESCE(handoff_claim_expires_at > clock_timestamp(), FALSE) AS claim_active \
+             FROM locked",
             table = postgres_audit::COMMENTS_TCP_DELEGATION_SCHEDULE_POSTGRES_AUDIT_OUTBOX_TABLE,
         ),
         vec![request_id.into()],
@@ -516,17 +523,19 @@ fn mark_published_statement(claim: CommentsTcpDelegationScheduleAuditHandoffClai
     Statement::from_sql_and_values(
         DbBackend::Postgres,
         format!(
-            "UPDATE {table} \
+            "WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS checked_at) \
+             UPDATE {table} \
              SET canonical_envelope_id = request_id, \
-                 published_at = NOW(), \
+                 published_at = observed.checked_at, \
                  handoff_claim_token = NULL, \
                  handoff_claim_expires_at = NULL \
+             FROM observed \
              WHERE request_id = $1 \
                AND published_at IS NULL \
                AND canonical_envelope_id IS NULL \
                AND handoff_claim_token = $2 \
                AND handoff_attempt_count = $3 \
-               AND handoff_claim_expires_at > NOW() \
+               AND handoff_claim_expires_at > observed.checked_at \
                AND handoff_dead_lettered_at IS NULL",
             table = postgres_audit::COMMENTS_TCP_DELEGATION_SCHEDULE_POSTGRES_AUDIT_OUTBOX_TABLE,
         ),
@@ -639,6 +648,13 @@ mod tests {
     #[test]
     fn publication_guards_against_dead_letter_takeover() {
         let statement = read_for_publish_statement(Uuid::new_v4());
+        assert!(statement.sql.contains("WITH locked AS MATERIALIZED"));
+        assert!(statement.sql.contains("WHERE request_id = $1 FOR UPDATE"));
+        assert!(
+            statement
+                .sql
+                .contains("handoff_claim_expires_at > clock_timestamp()")
+        );
         assert!(
             statement
                 .sql
@@ -658,7 +674,7 @@ mod tests {
         assert!(
             statement
                 .sql
-                .contains("AND handoff_claim_expires_at > NOW()")
+                .contains("AND handoff_claim_expires_at > observed.checked_at")
         );
     }
 }
