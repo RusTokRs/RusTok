@@ -126,7 +126,7 @@ fn native_write_path_targets_inventory_service() {
         "assert_requested_tenant",
         "Permission::INVENTORY_UPDATE",
         "Permission::INVENTORY_MANAGE",
-        "InventoryService::new",
+        "InventoryService::from_host",
         "set_variant_quantity",
         "adjust_variant_quantity",
         "reserve_variant_quantity",

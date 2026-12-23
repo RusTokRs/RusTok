@@ -1,5 +1,45 @@
 # Implementation plan for `rustok-inventory`
 
+## Selected Product availability policy — 2026-12-23
+
+The read slice consumes `ProductVariantInventoryReferenceReadPort` from
+`rustok-product-ports`. Product owns the nonlocking tenant/variant/parent
+projection and backorder policy; Inventory's availability and channel stock
+checks validate the selected response and read only Inventory storage. The
+host retains the capability from the same selected `ProductCatalogReadRuntime`;
+missing owner/capability, foreign identity, malformed policy and stalled reads
+fail closed. The caller's read deadline is capped at two seconds; the delegated
+service grant retains correlation/context without forwarding unrelated claims.
+The native Admin service and mounted checkout obtain the selected capability
+from host composition. Explicit embedded compatibility constructors still
+select the real local Product provider, never manufacture policy from local
+Inventory state. The storefront stock reader now imports the portable Product
+identity trait rather than its root re-export.
+
+139 Inventory library tests passed, including the real Product read verifying
+service admission, parent-tenant mismatch and refreshed policy, plus selected
+Inventory reads without Product tables, channel-limited stock, missing and
+foreign provider and bounded timeout. The Commerce server and Inventory Admin
+SSR library checks compiled; strict Clippy passed for Inventory and Product
+ports libraries and tests. The Product ports normal/build dependency graph
+contains neither an owner runtime nor SeaORM/SQLx. The availability source
+guard and manifest/table parity guard passed. The broader Inventory diagnostic
+guard has the same unrelated findings as HEAD before this change; the existing
+Commerce registry guard still reports a Payment source-path mismatch. No new
+server integration binary was linked in this run (available disk space was
+under 2 GiB). This slice does not change co-located
+reservation, quantity, SKU history, deletion or reverse Product bootstrap locks.
+Inventory's normal graph now declares Product ports AND Product runtime. Strict
+layout remains blocked on Product's runtime, so the native transaction adapter
+and reverse stock collaboration are the next separate boundary. Keep Product
+variant lock and parent-proof operations in the caller's transaction; do not
+replace them with the nonlocking public read or move Product SQL into Inventory.
+Review quantity/bootstrap, deletion and source-history participants together,
+then move the reverse Product stock adapter to explicit composition while
+preserving blocker/error mappings and acyclic owner runtime dependencies.
+No wire/gRPC transport or remote reservation is claimed.
+
+
 ## Selected Index consumer continuation (2026-11-02; source only)
 
 - [x] Author selected Distribution schema/source/real sealed listeners using only native Inventory

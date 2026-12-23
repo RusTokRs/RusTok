@@ -38,6 +38,15 @@
 
 ### Selected identity capability
 
+`rustok-product-ports::ProductVariantInventoryReferenceReadPort` is the narrow
+availability-policy read: current tenant, parent Product, SKU identity and
+inventory policy, without SKU text or a reservation/visibility guarantee.
+`ProductCatalogReadRuntime::with_variant_inventory_reference_read_port` selects
+the same authority explicitly; embedded composition uses the Product owner
+adapter and external profiles do not invent a local capability. The operation
+requires a service grant, deadline and exact tenant/variant admission. Native
+transaction lock/stock mutation contracts remain separate.
+
 `ProductCatalogReadRuntime` retains optional `ProductVariantIdentityReadPort` alongside the
 selected catalog/schema capabilities. `with_variant_identity_read_port` binds the host's
 selected owner explicitly; `variant_identity_read_port` does not reconstruct a local service.

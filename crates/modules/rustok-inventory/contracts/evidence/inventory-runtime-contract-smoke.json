@@ -20,8 +20,8 @@
       "operation": "check_availability",
       "source_order": [
         "context.require_policy(PortCallPolicy::read())?",
-        ".check_variant_availability_for_channel(",
-        "inventory_error_to_port_error"
+        ".check_variant_availability_for_channel_in_context(",
+        ".await?"
       ]
     },
     {

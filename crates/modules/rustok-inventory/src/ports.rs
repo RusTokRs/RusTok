@@ -68,14 +68,14 @@ impl InventoryReservationPort for crate::InventoryService {
             ));
         }
         let result = self
-            .check_variant_availability_for_channel(
+            .check_variant_availability_for_channel_in_context(
+                &context,
                 tenant_id,
                 request.variant_id,
                 request.requested_quantity,
                 inventory_request_channel(&context, request.channel_slug.as_deref())?.as_deref(),
             )
-            .await
-            .map_err(|error| inventory_error_to_port_error(&context, owner_operation, error))?;
+            .await?;
 
         Ok(InventoryAvailabilitySnapshot {
             variant_id: request.variant_id,

@@ -96,6 +96,18 @@
     "pending_consumers": [],
     "status": "source_complete_consumer_cutover_complete"
   },
+  "inventory_reference_read": {
+    "port": "ProductVariantInventoryReferenceReadPort",
+    "operation": "read_variant_inventory_reference",
+    "contract_source": "crates/modules/rustok-product/ports/src/inventory_reference.rs",
+    "owner_adapter": "crates/modules/rustok-product/src/variant_inventory_reference_read_port.rs",
+    "consumer": "inventory",
+    "claim": "product.variant_inventory_reference.read",
+    "profiles": ["embedded_native", "explicit_selected_provider"],
+    "semantics": "bounded_nonlocking_policy_observation",
+    "external_transport": "not_implemented",
+    "transactional_reservation_admission": "separate_native_boundary"
+  },
   "external_transport": {
     "crate": "rustok-product-ports",
     "source": "crates/modules/rustok-product/ports",

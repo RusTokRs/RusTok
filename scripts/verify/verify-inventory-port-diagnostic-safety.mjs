@@ -101,7 +101,7 @@ for (const marker of [
 
 // Receiver/call semantics matter; rustfmt line wrapping does not.
 for (const pattern of [
-  /self\s*\.check_variant_availability_for_channel\(/,
+  /self\s*\.check_variant_availability_for_channel_in_context\(/,
   /self\s*\.reserve\(tenant_id, request\.variant_id, request\.quantity\)/,
   /self\s*\.release_reservation_quantity\(tenant_id, request\.variant_id, request\.quantity\)/,
 ]) {

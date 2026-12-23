@@ -5,6 +5,19 @@ through the Events publisher selected by the host. Product quantity/bootstrap an
 Commerce shipment/return adapters receive that same publisher. Stock-location
 translation keeps its shared SQL operation receipt for command replay.
 
+## Selected Product availability policy (2026-12-23)
+
+Inventory's nonlocking availability reads use the selected
+`rustok-product-ports::ProductVariantInventoryReferenceReadPort`. The owner
+proves the current variant, parent Product and tenant, and supplies the current
+backorder policy. Inventory bounds the read, verifies response scope, and reads
+only its own stock after that proof; mounted checkout/admin do not substitute
+local Product reads if the selected capability is missing. The existing
+storefront stock reader imports Product's portable identity port directly.
+This is not a reservation or permission to write. Native transactional identity
+and lock checks, quantity/deletion and the reverse Product stock adapter still
+require the Product owner runtime; strict Inventory FBA remains open.
+
 ## Known Limitations / Pending Implementation
 
 - `InventoryProductPort` currently has a local database adapter. Quantity changes and

@@ -15344,6 +15344,7 @@ dependencies = [
  "rustok-inventory-ports",
  "rustok-outbox-storage",
  "rustok-product",
+ "rustok-product-ports",
  "rustok-translation-targets",
  "sea-orm",
  "sea-orm-migration",

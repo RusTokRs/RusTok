@@ -238,6 +238,23 @@ for (const [source, label] of [
   [legacyStorefront, 'legacy storefront direct inventory composition'],
 ]) forbidText(source, 'rustok_inventory::InventoryService::new(', label);
 
+// Mounted availability is a selected public Product observation, not a
+// second local Product identity query or a replacement for native reservation locks.
+const selectedPolicy = read('crates/modules/rustok-inventory/src/product_availability.rs');
+const inventoryService = read('crates/modules/rustok-inventory/src/services/inventory.rs');
+const inventoryPortImpl = read('crates/modules/rustok-inventory/src/ports.rs');
+const productContract = read('crates/modules/rustok-product/ports/src/inventory_reference.rs');
+const composition = read('apps/server/src/services/commerce_provider_runtime.rs');
+const selectedRead = functionBody(selectedPolicy, 'read');
+const availabilityRead = functionBody(inventoryService, 'check_variant_availability_for_channel_in_context');
+for (const marker of ['ProductVariantInventoryReferenceReadPort', 'ProductVariantInventoryReferenceRequest', 'VARIANT_INVENTORY_REFERENCE_READ_CLAIM']) requireText(productContract, marker, 'portable Product stock policy');
+for (const marker of ['inventory.product_reference_unavailable', 'inventory.product_reference_timeout', 'reference.tenant_id != tenant_id', 'reference.variant_id != variant_id', 'reference.product_id.is_nil()', 'tokio::time::timeout']) requireText(selectedRead, marker, 'bounded selected policy verification');
+requireOrder(availabilityRead, ['self.product_availability.read(', 'load_stock_for_verified_skus('], 'Product identity before local Inventory stock');
+for (const forbidden of ['find_variant_info_from_conn(', 'load_available_inventory_for_variant_in_public_channel(', 'rustok_product::']) forbidText(availabilityRead, forbidden, 'selected availability has no native Product fallback');
+requireText(inventoryPortImpl, '.check_variant_availability_for_channel_in_context(', 'public availability forwards the admitted context');
+requireText(composition, 'runtime.variant_inventory_reference_read_port()', 'same selected Product authority');
+requireText(composition, 'InventoryCheckoutRuntime::with_product_availability(', 'mounted Inventory checkout binding');
+
 for (const forbidden of [
   'error = ?error',
   'parse_cause =',

@@ -377,7 +377,7 @@ where
 }
 
 /// Called only after the selected Product authority has proved every SKU.
-async fn load_stock_for_verified_skus<C: ConnectionTrait>(
+pub(super) async fn load_stock_for_verified_skus<C: ConnectionTrait>(
     db: &C,
     tenant_id: Uuid,
     variant_ids: &[Uuid],
