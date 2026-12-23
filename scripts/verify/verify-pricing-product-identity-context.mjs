@@ -17,6 +17,9 @@ export function readSource(root, relative) {
 }
 
 export const sourcePaths = {
+  host: "apps/server/src/services/commerce_provider_runtime.rs",
+  graphqlRuntime: "crates/modules/rustok-commerce/src/graphql_runtime.rs",
+  pricingMutations: "crates/modules/rustok-commerce/src/graphql/mutations/pricing.rs",
   productRuntime: "crates/modules/rustok-product/src/runtime.rs",
   identities: "crates/modules/rustok-product/ports/src/variant_identity.rs",
   bindings: "crates/modules/rustok-product/ports/src/pricing_lifecycle.rs",
@@ -371,7 +374,7 @@ export function verifyPricingProductIdentityContext(sources) {
       name
     ], ".prepare_line_item_quantity(", `${name}: shared quantity observation workflow`);
   }
-  require(sources.typedReprice, "super::cart::contextual_pricing_read_port( db.clone(), event_bus.clone(), crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(", "mounted GraphQL alias receives selected runtime as its third argument");
+  require(sources.typedReprice, "pricing_read_port.map(super::cart::contextual_pricing_read_port)", "mounted GraphQL repricing preserves selected port and diagnostics");
   require(sources.typedReprice, "public_graphql_error(failure.error.retryable)", "typed GraphQL repricing keeps owner retryability");
   const admin = functionBody(
     sources.service,
@@ -420,37 +423,37 @@ export function verifyPricingProductIdentityContext(sources) {
   for (const [source, marker, label] of [
     [
       sources.http,
-      "self.product_catalog_read_runtime.clone()",
+      "self.selected_product_catalog_read_port",
       "HTTP selected runtime getter",
     ],
     [
       sources.restCart,
-      "runtime.product_catalog_read_runtime()",
+      "runtime.pricing_read_port()?",
       "REST Cart composition",
     ],
     [
       sources.restReprice,
-      "in_process_pricing_read_port(db.clone(), event_bus, product_runtime, pricing_channel_runtime.clone(), region_read_port)",
+      "pricing_read_port: Option<&dyn PricingReadPort>",
       "REST context repricing",
     ],
     [
       sources.query,
-      "crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(",
+      "selected_pricing_query_port(ctx, db.clone(), event_bus.clone())",
       "GraphQL queries",
     ],
     [
       sources.mutations,
-      "crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(",
+      "selected_pricing_read_port(",
       "GraphQL Cart mutations",
     ],
     [
       sources.queryShim,
-      "::rustok_pricing::in_process_pricing_read_port(db.clone(), event_bus, product_runtime, crate::graphql_runtime::native_pricing_channel_runtime(db.clone()), Some(rustok_region::in_process_region_read_port(db.clone())))",
+      "crate::graphql_runtime::selected_pricing_read_port(ctx, db, event_bus)",
       "GraphQL query facade",
     ],
     [
       sources.cartShim,
-      "::rustok_pricing::in_process_pricing_read_port(db.clone(), event_bus, product_runtime, crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()), crate::graphql_runtime::pricing_region_read_port_for_current_graphql_scope(db.clone()))",
+      "Arc::new(ContextualPricingReadPort { inner })",
       "GraphQL Cart facade",
     ],
     [
@@ -516,25 +519,27 @@ export function verifyPricingProductIdentityContext(sources) {
   ])
     require(source, marker, label);
 
-  const implicitRead =
-    /in_process_pricing_read_port\(\s*(?:db\.clone\(\)|runtime\.db_clone\(\)),\s*(?:event_bus(?:\.clone\(\))?|runtime\.event_bus\(\))\s*\)/;
-  for (const name of [
-    "restCart",
-    "restReprice",
-    "query",
-    "mutations",
-    "checkoutRuntime",
-    "resolver",
-    "nativeBuyer",
-    "nativeCart",
-    "nativeDecrement",
-    "nativePricing",
-  ]) {
-    if (implicitRead.test(sources[name]))
-      failures.push(
-        `${name}: implicit embedded Pricing factory bypasses the selected Product runtime`,
-      );
+  for (const name of ["restCart", "restReprice", "query", "mutations", "queryShim", "cartShim", "pricingMutations", "typedReprice"]) {
+    forbid(sources[name], "in_process_pricing_read_port(", name + ": must not reconstruct Pricing");
+    forbid(sources[name], "in_process_pricing_write_port(", name + ": must not reconstruct Pricing writes");
+    forbid(sources[name], "ProductCatalogReadRuntime", name + ": must not carry Product runtime");
   }
+  require(sources.graphqlRuntime, "return data.pricing_read_port.clone()", "mounted Pricing read is authoritative");
+  require(sources.graphqlRuntime, "return data.pricing_write_port.clone()", "mounted Pricing write is authoritative");
+  require(sources.graphqlRuntime, "host.shared_get::<Option<Arc<dyn rustok_pricing::PricingReadPort>>>().unwrap_or_else(||", "explicit None cannot revive Pricing read");
+  require(sources.graphqlRuntime, "host.shared_get::<Option<Arc<dyn rustok_pricing::PricingWritePort>>>().unwrap_or_else(||", "explicit None cannot revive Pricing write");
+  require(sources.pricingMutations, "selected_pricing_write_port(", "selected Pricing command binding");
+  require(sources.host, "if has_read_override { return None; }", "custom read must not synthesize local write");
+  require(sources.host, "if has_write_override { return None; }", "custom write must not synthesize local read");
+  forbid(sources.graphqlRuntime, "CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME", "GraphQL mounted runtime must not retain Product owner");
+  forbid(sources.graphqlRuntime, "product_catalog_read_runtime: ProductCatalogReadRuntime", "GraphQL runtime data must not carry Product owner");
+  forbid(sources.http, "product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime", "REST runtime data must not carry Product owner");
+  require(sources.graphqlRuntime, "return data.product_detail_read_port.clone()", "selected decorated detail is authoritative");
+  require(sources.graphqlRuntime, "return data.product_structural_reference_port.clone()", "selected structural reference is authoritative");
+  require(sources.graphqlRuntime, "host.shared_get::<Option<rustok_product_ports::ProductStorefrontCatalogListRuntime>>().unwrap_or_else(||", "explicit None cannot revive Product list");
+  require(sources.graphqlRuntime, "host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>>>().unwrap_or_else(||", "explicit None cannot revive Product detail");
+  require(sources.http, "selected_product_detail_from_host(runtime)", "REST selected detail binding");
+
   return failures;
 }
 

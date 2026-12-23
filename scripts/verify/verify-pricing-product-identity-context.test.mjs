@@ -218,15 +218,15 @@ test("checkout presentation must not promote permanent owner refusals", () => {
   );
 });
 
-test("mounted GraphQL pricing alias requires its selected runtime argument", () => {
+test("mounted GraphQL repricing requires selected Pricing argument", () => {
   const sources = changed(
     "typedReprice",
-    "crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(",
+    "pricing_read_port.map(super::cart::contextual_pricing_read_port)",
     "incorrect_local_product_selection(",
   );
   assert.ok(
     verifyPricingProductIdentityContext(sources).some((failure) =>
-      failure.includes("third argument"),
+      failure.includes("selected port and diagnostics"),
     ),
   );
 });
@@ -248,4 +248,30 @@ test("mounted explicit Pricing absence cannot revive a bare legacy provider", ()
       failure.includes("present None must refuse Pricing"),
     ),
   );
+});
+
+test("mounted Pricing read and write cannot replace authoritative absence", () => {
+  for (const owner of ["PricingReadPort", "PricingWritePort"]) {
+    const source = baseline.graphqlRuntime.replace(
+      `host.shared_get::<Option<Arc<dyn rustok_pricing::${owner}>>>()\n        .unwrap_or_else(||`,
+      `host.shared_get::<Option<Arc<dyn rustok_pricing::${owner}>>>()\n        .flatten().or_else(||`,
+    );
+    assert.notEqual(source, baseline.graphqlRuntime);
+    assert.ok(verifyPricingProductIdentityContext({...baseline, graphqlRuntime: source}).some(f => f.includes("explicit None cannot revive")));
+  }
+});
+test("explicit custom Pricing read cannot silently create a local write owner", () => {
+  const sources = changed("host", "if has_read_override {", "if false {");
+  assert.ok(verifyPricingProductIdentityContext(sources).some(f => f.includes("custom read must not synthesize")));
+});
+
+test("mounted Product list and detail cannot revive an explicitly absent provider", () => {
+  for (const type of ["rustok_product_ports::ProductStorefrontCatalogListRuntime", "Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>"]) {
+    const source = baseline.graphqlRuntime.replace(
+      `host.shared_get::<Option<${type}>>()\n        .unwrap_or_else(||`,
+      `host.shared_get::<Option<${type}>>()\n        .flatten().or_else(||`,
+    );
+    assert.notEqual(source, baseline.graphqlRuntime);
+    assert.ok(verifyPricingProductIdentityContext({...baseline, graphqlRuntime: source}).some(f => f.includes("explicit None cannot revive Product")));
+  }
 });

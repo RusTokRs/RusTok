@@ -8,7 +8,7 @@ use rustok_cart::{
     contextual_cart_storefront_port,
 };
 use rustok_channel_ports::StoredChannelAdmissionPort;
-use rustok_pricing::in_process_pricing_read_port;
+use rustok_pricing::contextual_pricing_read_port as selected_pricing_context;
 use std::sync::Arc;
 
 use super::super::{current_tenant_scope, types::*};
@@ -116,25 +116,37 @@ impl CommerceCartMutation {
             resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
         let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-        let product_runtime =
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            );
+        let product_port = crate::graphql_runtime::selected_product_catalog_read_port(ctx)
+            .ok_or_else(|| {
+                cart_port_error(rustok_api::PortError::unavailable(
+                    "commerce.storefront_product_provider_missing",
+                    "Storefront Product provider is unavailable",
+                ))
+            })?;
+        let pricing = selected_pricing_context(
+            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone())
+                .ok_or_else(|| {
+                    cart_port_error(rustok_api::PortError::unavailable(
+                        "commerce.storefront_pricing_provider_missing",
+                        "Storefront Pricing provider is unavailable",
+                    ))
+                })?,
+        );
+        let inventory = crate::graphql_runtime::selected_inventory_availability_port(ctx)
+            .ok_or_else(|| {
+                cart_port_error(rustok_api::PortError::unavailable(
+                    "commerce.storefront_inventory_provider_missing",
+                    "Storefront Inventory provider is unavailable",
+                ))
+            })?;
         let cart_storefront_port = contextual_cart_storefront_port(
             crate::graphql_runtime::selected_cart_storefront_port(ctx)?,
         );
-        let inventory_product =
-            crate::services::context::inventory_product_reference_from_catalog(&product_runtime);
         let runtime = crate::storefront_cart_runtime::StorefrontCartRuntime::new(
-            product_runtime.read_port(),
-            in_process_pricing_read_port(db.clone(), event_bus.clone(), product_runtime),
+            product_port,
+            pricing,
             cart_storefront_port,
-            rustok_inventory::in_process_inventory_reservation_port(
-                inventory_product,
-                db.clone(),
-                event_bus.clone(),
-            ),
+            inventory,
         );
         let write_context = storefront_cart_port_context(
             tenant_id,
@@ -316,16 +328,11 @@ impl CommerceCartMutation {
             Some(tenant.default_locale.as_str()),
         )
         .await?;
-        let pricing = in_process_pricing_read_port(
-            db.clone(),
-            event_bus.clone(),
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            ),
-        );
-        let command = crate::prepare_storefront_cart_context(
-            pricing.as_ref(),
+        let pricing =
+            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone())
+                .map(selected_pricing_context);
+        let command = crate::storefront_checkout_pricing::prepare_storefront_cart_context_with_selected_pricing(
+            pricing.as_deref(),
             write_context.clone(),
             &cart,
             context_input,
@@ -400,22 +407,34 @@ impl CommerceCartMutation {
             .map_err(cart_port_error)?;
         ensure_storefront_cart_access(&cart, customer_id)?;
         let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-        let product_runtime =
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            );
-        let inventory_product =
-            crate::services::context::inventory_product_reference_from_catalog(&product_runtime);
+        let product_port = crate::graphql_runtime::selected_product_catalog_read_port(ctx)
+            .ok_or_else(|| {
+                cart_port_error(rustok_api::PortError::unavailable(
+                    "commerce.storefront_product_provider_missing",
+                    "Storefront Product provider is unavailable",
+                ))
+            })?;
+        let pricing = selected_pricing_context(
+            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone())
+                .ok_or_else(|| {
+                    cart_port_error(rustok_api::PortError::unavailable(
+                        "commerce.storefront_pricing_provider_missing",
+                        "Storefront Pricing provider is unavailable",
+                    ))
+                })?,
+        );
+        let inventory = crate::graphql_runtime::selected_inventory_availability_port(ctx)
+            .ok_or_else(|| {
+                cart_port_error(rustok_api::PortError::unavailable(
+                    "commerce.storefront_inventory_provider_missing",
+                    "Storefront Inventory provider is unavailable",
+                ))
+            })?;
         let workflow = crate::storefront_cart_runtime::StorefrontCartRuntime::new(
-            product_runtime.read_port(),
-            in_process_pricing_read_port(db.clone(), event_bus.clone(), product_runtime),
+            product_port,
+            pricing,
             cart_storefront_port,
-            rustok_inventory::in_process_inventory_reservation_port(
-                inventory_product,
-                db.clone(),
-                event_bus.clone(),
-            ),
+            inventory,
         );
         let write_context = storefront_cart_port_context(
             tenant_id,

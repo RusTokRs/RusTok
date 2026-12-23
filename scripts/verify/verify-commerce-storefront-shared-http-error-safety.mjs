@@ -292,7 +292,7 @@ for (const [value, label] of [
   // The patch merge lives in `requested_cart_context`; the enrichment pass is the
   // pricing-owner repricing step. Both keep the typed port/error boundary.
   ['pub(crate) fn requested_cart_context(', 'cart patch helper'],
-  ['pub(crate) async fn reprice_storefront_cart_line_items_for_db(', 'cart enrichment helper'],
+  ['pub(crate) async fn reprice_storefront_cart_line_items(', 'cart enrichment helper'],
   ['pub struct StoreListProductsParams', 'product params DTO'],
   ['pub struct StoreCreateCartInput', 'create cart DTO'],
   ['pub struct StoreCompleteCartInput', 'checkout DTO'],

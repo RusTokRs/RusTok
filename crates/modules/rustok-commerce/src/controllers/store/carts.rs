@@ -15,7 +15,6 @@ use crate::dto::CartResponse;
 use rustok_cart::{
     CartStorefrontCreateRequest, CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,
 };
-use rustok_pricing::in_process_pricing_read_port;
 
 mod shipping_owner_reads;
 
@@ -311,9 +310,7 @@ pub async fn update_cart_context(
     let shipping_option_read_port = runtime.shipping_option_read_port();
     let updated = shipping_owner_reads::apply_cart_context_patch(
         runtime.db(),
-        runtime.event_bus(),
-        runtime.product_catalog_read_runtime(),
-        runtime.pricing_channel_runtime(),
+        runtime.pricing_read_port.as_deref(),
         storefront_port.as_ref(),
         shipping_option_read_port.as_ref(),
         runtime.stored_channel_admission.as_deref(),
@@ -383,16 +380,10 @@ pub async fn add_cart_line_item(
     let customer_id =
         super::current_customer_id(&runtime, tenant.id, &request_context, auth.0.as_ref()).await?;
     let workflow = crate::storefront_cart_runtime::StorefrontCartRuntime::new(
-        runtime.product_catalog_read_port(),
-        in_process_pricing_read_port(
-            runtime.db_clone(),
-            runtime.event_bus(),
-            runtime.product_catalog_read_runtime(),
-            runtime.pricing_channel_runtime(),
-            runtime.region_read_port.clone(),
-        ),
+        runtime.product_catalog_read_port()?,
+        runtime.pricing_read_port()?,
         runtime.cart_storefront_port(),
-        runtime.checkout_inventory()?.availability_port(),
+        runtime.inventory_availability_port()?,
     );
     let write_context = super::storefront_cart_port_context(
         tenant.id,
@@ -514,16 +505,10 @@ pub async fn update_cart_line_item(
         })?;
     super::ensure_store_cart_access(&existing, customer_id, auth.0.as_ref())?;
     let workflow = crate::storefront_cart_runtime::StorefrontCartRuntime::new(
-        runtime.product_catalog_read_port(),
-        in_process_pricing_read_port(
-            runtime.db_clone(),
-            runtime.event_bus(),
-            runtime.product_catalog_read_runtime(),
-            runtime.pricing_channel_runtime(),
-            runtime.region_read_port.clone(),
-        ),
+        runtime.product_catalog_read_port()?,
+        runtime.pricing_read_port()?,
         storefront_port,
-        runtime.checkout_inventory()?.availability_port(),
+        runtime.inventory_availability_port()?,
     );
     let write_context = super::storefront_cart_port_context(
         tenant.id,

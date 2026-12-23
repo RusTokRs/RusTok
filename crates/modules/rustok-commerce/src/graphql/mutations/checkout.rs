@@ -157,10 +157,9 @@ impl CommerceCheckoutMutation {
                 .await?;
         ensure_storefront_cart_access(&cart, customer_id)?;
         let cart = reprice_storefront_cart_line_items(
-            db,
+            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone()),
             tenant_id,
             request_context,
-            event_bus,
             cart_storefront_port.as_ref(),
             cart,
         )
@@ -301,18 +300,9 @@ impl CommerceCheckoutMutation {
         )
         .with_customer_read_port(crate::graphql_runtime::selected_customer_read_port(ctx))
         .with_product_catalog_read_port(
-            crate::graphql_runtime::selected_product_catalog_read_port(
-                ctx,
-                db.clone(),
-                event_bus.clone(),
-            ),
+            crate::graphql_runtime::selected_product_catalog_read_port(ctx),
         )
-        .with_pricing_read_port(
-            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
-                .and_then(|inputs| {
-                    inputs.host().shared_get::<Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>>().unwrap_or_else(|| inputs.host().shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>())
-                }),
-        )
+        .with_pricing_read_port(crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone()))
         .with_region_read_port(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
                 .and_then(|inputs| {

@@ -773,6 +773,42 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         .expect("update cart request should succeed");
     assert_eq!(update_cart_response.status(), StatusCode::OK);
 
+    for missing in ["product", "pricing", "inventory"] {
+        let mut selected = test_app_context(db.clone());
+        match missing {
+            "product" => selected.selected_product_catalog_read_port = None,
+            "pricing" => selected.pricing_read_port = None,
+            "inventory" => selected.inventory_availability_port = None,
+            _ => unreachable!(),
+        }
+        let refused = commerce_transport_router(selected, tenant.clone())
+            .with_guest_cart_token(token.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/store/carts/{cart_id}/line-items"))
+                    .header("content-type", "application/json")
+                    .header("X-Tenant-ID", tenant_id.to_string())
+                    .body(Body::from(
+                        json!({"variant_id": variant.id, "quantity": 1}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            refused.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{missing}"
+        );
+        let snapshot = crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .cart_service(db.clone())
+            .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
+            .await
+            .unwrap();
+        assert!(snapshot.line_items.is_empty(), "{missing}");
+    }
+
     let add_line_item_response = app
         .clone()
         .oneshot(

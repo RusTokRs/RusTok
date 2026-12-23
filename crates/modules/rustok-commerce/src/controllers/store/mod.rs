@@ -21,9 +21,7 @@ use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContex
 use rustok_cart::{CartStatus, CartStorefrontPort, CartStorefrontRepriceRequest};
 use rustok_customer_ports::CustomerResponse;
 
-#[cfg(test)]
-use rustok_pricing::PricingReadPort;
-use rustok_pricing::{PriceResolutionContext, in_process_pricing_read_port};
+use rustok_pricing::{PriceResolutionContext, PricingReadPort};
 use rustok_web::{HttpError, HttpResult, port_error_to_http_error};
 use sea_orm::DatabaseConnection;
 use serde::de::Deserializer;
@@ -416,12 +414,8 @@ pub(crate) fn checkout_actor_id(auth: Option<&rustok_api::AuthContext>) -> Uuid 
     auth.map(|auth| auth.user_id).unwrap_or_else(Uuid::nil)
 }
 
-pub(crate) async fn reprice_storefront_cart_line_items_for_db(
-    db: &DatabaseConnection,
-    event_bus: rustok_core::events::TransactionalEventBus,
-    product_runtime: rustok_product::ProductCatalogReadRuntime,
-    pricing_channel_runtime: Option<rustok_pricing::PricingChannelRuntime>,
-    region_read_port: Option<rustok_pricing::PricingRegionReadPort>,
+pub(crate) async fn reprice_storefront_cart_line_items(
+    pricing_read_port: Option<&dyn PricingReadPort>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     storefront_port: &dyn CartStorefrontPort,
@@ -433,20 +427,18 @@ pub(crate) async fn reprice_storefront_cart_line_items_for_db(
 
     let pricing_context = rustok_cart::CartPricingContextGuard::capture(&cart)
         .map_err(rustok_web::port_error_to_http_error)?;
-    let pricing_read_port = in_process_pricing_read_port(
-        db.clone(),
-        event_bus,
-        product_runtime,
-        pricing_channel_runtime.clone(),
-        region_read_port,
-    );
     let mut updates = Vec::new();
     for line_item in &cart.line_items {
         if line_item.variant_id.is_none() {
             continue;
         }
         let resolved_price: rustok_pricing::ResolvedPrice = crate::read_storefront_cart_line_quote(
-            pricing_read_port.as_ref(),
+            pricing_read_port.ok_or_else(|| {
+                port_error_to_http_error(PortError::unavailable(
+                    "commerce.storefront_pricing_provider_missing",
+                    "Storefront Pricing provider is unavailable",
+                ))
+            })?,
             storefront_pricing_port_context(tenant_id, request_context, cart.id, line_item.id),
             &cart,
             line_item.id,

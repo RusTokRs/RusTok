@@ -151,8 +151,9 @@ async fn storefront_catalog_list_native(
         .map_err(|error| map_product_service_error(error, "storefront_catalog_list_input"))?;
         let list_runtime = scope
             .host
-            .shared_get::<rustok_product::ProductStorefrontCatalogListRuntime>()
-            .ok_or_else(rustok_product::ProductStorefrontCatalogListRuntime::missing_binding)
+            .shared_get::<Option<rustok_product_ports::ProductStorefrontCatalogListRuntime>>()
+            .flatten()
+            .ok_or_else(rustok_product_ports::ProductStorefrontCatalogListRuntime::missing_binding)
             .map_err(native_server_adapter::map_product_port_error)?;
         let traceparent = leptos_axum::extract::<rustok_api::RequestTraceParent>()
             .await

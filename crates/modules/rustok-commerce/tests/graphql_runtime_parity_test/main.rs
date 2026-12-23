@@ -549,6 +549,24 @@ fn build_schema_with_region(
     auth: Option<AuthContext>,
     region: Option<Arc<dyn rustok_region::RegionReadPort>>,
 ) -> CommerceSchema {
+    build_schema_with_region_and_pricing_region(
+        db,
+        tenant,
+        request_context,
+        auth,
+        region.clone(),
+        region,
+    )
+}
+
+fn build_schema_with_region_and_pricing_region(
+    db: &DatabaseConnection,
+    tenant: TenantContext,
+    request_context: RequestContext,
+    auth: Option<AuthContext>,
+    region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    pricing_region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+) -> CommerceSchema {
     let event_bus = mock_transactional_event_bus();
     let cart_shipping = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone());
     // Explicit detached fixture composition. Product capabilities are no longer
@@ -589,7 +607,15 @@ fn build_schema_with_region(
     let host = rustok_api::HostRuntimeContext::new(db.clone())
         .with_shared_value(cart_shipping.clone())
         .with_shared_value(Some(product_read.read_port()))
+        .with_shared_value(Some(product_read.storefront_detail_read_port()))
         .with_shared_value(product_read.schema_read_port())
+        .with_shared_value(product_read.structural_reference_port())
+        .with_shared_value(Some(rustok_pricing::in_process_pricing_write_port(
+            db.clone(),
+            event_bus.clone(),
+            product_read.clone(),
+            channel.clone(),
+        )))
         .with_shared_value(Some(product_command.command_port()))
         .with_shared_value(product_command.schema_write_port())
         .with_shared_value(rustok_pricing::PricingChannelRuntime::from(
@@ -598,11 +624,11 @@ fn build_schema_with_region(
         .with_shared_value(rustok_pricing::in_process_pricing_read_port(
             db.clone(),
             event_bus.clone(),
-            rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone()),
+            product_read,
             Some(rustok_pricing::PricingChannelRuntime::from(
                 rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
             )),
-            region.clone(),
+            pricing_region,
         ))
         .with_shared_value(cart_shipping.storefront_port(db.clone()))
         .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()))

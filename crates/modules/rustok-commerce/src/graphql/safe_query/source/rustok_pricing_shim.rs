@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use ::rustok_api::{PortContext, PortError, PortErrorKind, graphql::GraphqlRuntimeInputs};
-use ::rustok_channel_ports::ActiveChannelSelectionPort;
+use ::rustok_api::{PortContext, PortError, PortErrorKind};
 use ::rustok_core::events::TransactionalEventBus;
 use ::rustok_pricing::PricingReadPort as OwnerPricingReadPort;
 pub(crate) use ::rustok_pricing::{
@@ -226,43 +225,23 @@ pub(crate) struct PricingQueryReadPort {
     inner: Arc<dyn OwnerPricingReadPort>,
 }
 
-pub(crate) fn in_process_pricing_read_port(
+pub(crate) fn selected_pricing_query_port(
+    ctx: &::async_graphql::Context<'_>,
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
-    product_runtime: ::rustok_product::ProductCatalogReadRuntime,
-    inputs: Option<&GraphqlRuntimeInputs>,
-) -> Arc<dyn PricingReadPort> {
-    let inner: Arc<dyn OwnerPricingReadPort> = match inputs {
-        Some(inputs) => {
-            let channel = inputs.shared_get::<::rustok_pricing::PricingChannelRuntime>();
-            let active = match channel.as_ref() {
-                Some(runtime) => runtime.active_selection(),
-                None => inputs.shared_get::<Arc<dyn ActiveChannelSelectionPort>>(),
-            };
-            Arc::new(::rustok_pricing::InProcessPricingReadPort::from_service(
-                ::rustok_pricing::PricingService::new_with_product_catalog_read_runtime(
-                    db,
-                    event_bus,
-                    product_runtime,
-                )
-                .with_channel_runtime(channel)
-                .with_channel_selection(active)
-                .with_region_read_port(
-                    inputs.shared_get::<::rustok_pricing::PricingRegionReadPort>(),
+) -> Result<Arc<dyn PricingReadPort>, BoundaryError> {
+    let inner = crate::graphql_runtime::selected_pricing_read_port(ctx, db, event_bus).ok_or_else(
+        || {
+            PricingGraphqlMessage {
+                error: PortError::unavailable(
+                    "commerce.pricing_provider_missing",
+                    "Pricing provider is unavailable",
                 ),
-            ))
-        }
-        // Detached domain schemas explicitly use the embedded baseline.
-        // A mounted schema never uses it to recover a missing or failed provider.
-        None => ::rustok_pricing::in_process_pricing_read_port(
-            db.clone(),
-            event_bus,
-            product_runtime,
-            crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
-            Some(rustok_region::in_process_region_read_port(db.clone())),
-        ),
-    };
-    Arc::new(PricingQueryReadPort { inner })
+            }
+            .into_query_boundary()
+        },
+    )?;
+    Ok(Arc::new(PricingQueryReadPort { inner }))
 }
 
 #[::async_trait::async_trait]

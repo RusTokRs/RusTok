@@ -439,19 +439,17 @@ pub(crate) async fn validate_selected_shipping_option(
 }
 
 pub(crate) async fn reprice_storefront_cart_line_items(
-    db: &sea_orm::DatabaseConnection,
+    pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
-    event_bus: &rustok_core::events::TransactionalEventBus,
     cart_storefront_port: &dyn CartStorefrontPort,
     cart: crate::dto::CartResponse,
 ) -> Result<crate::dto::CartResponse> {
     let cart_id = cart.id;
     super::legacy_helpers::reprice_storefront_cart_line_items(
-        db,
+        pricing_read_port,
         tenant_id,
         request_context,
-        event_bus,
         cart_storefront_port,
         cart,
     )

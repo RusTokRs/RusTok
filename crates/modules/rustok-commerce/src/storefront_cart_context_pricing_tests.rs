@@ -420,6 +420,34 @@ async fn id_only_cart_uses_owner_channel_completion_and_empty_cart_needs_no_mone
     assert!(empty_owner.requests.lock().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn absent_selected_pricing_allows_empty_context_but_refuses_populated_cart() {
+    let (context, mut cart, _) = super::tests::cart_fixture();
+    let error = prepare_storefront_cart_context_with_selected_pricing(
+        None,
+        context.clone(),
+        &cart,
+        target_input(&cart),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::Unavailable);
+    assert_eq!(error.code, "commerce.storefront_pricing_provider_missing");
+    cart.line_items.clear();
+    let command = prepare_storefront_cart_context_with_selected_pricing(
+        None,
+        context,
+        &cart,
+        target_input(&cart),
+    )
+    .await
+    .unwrap();
+    let CartContextPricing::Reprice(plan) = command.pricing else {
+        panic!("missing guarded pricing plan")
+    };
+    assert!(plan.updates.is_empty());
+}
+
 #[test]
 fn wildcard_shipping_selection_cannot_overlap_a_resolved_seller_group() {
     let (_, mut cart, _) = super::tests::cart_fixture();

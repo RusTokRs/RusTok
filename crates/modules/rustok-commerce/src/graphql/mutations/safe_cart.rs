@@ -584,28 +584,14 @@ mod pricing_read_owner_boundary {
         }
     }
 
-    pub(crate) fn in_process_pricing_read_port(
-        db: sea_orm::DatabaseConnection,
-        event_bus: rustok_core::events::TransactionalEventBus,
-        product_runtime: ::rustok_product::ProductCatalogReadRuntime,
+    pub(crate) fn contextual_pricing_read_port(
+        inner: Arc<dyn PricingReadPort>,
     ) -> Arc<dyn PricingReadPort> {
-        Arc::new(ContextualPricingReadPort {
-            inner: ::rustok_pricing::in_process_pricing_read_port(
-                db.clone(),
-                event_bus,
-                product_runtime,
-                crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(
-                    db.clone(),
-                ),
-                crate::graphql_runtime::pricing_region_read_port_for_current_graphql_scope(
-                    db.clone(),
-                ),
-            ),
-        })
+        Arc::new(ContextualPricingReadPort { inner })
     }
 }
 
-pub(crate) use pricing_read_owner_boundary::in_process_pricing_read_port as contextual_pricing_read_port;
+pub(crate) use pricing_read_owner_boundary::contextual_pricing_read_port;
 
 mod rustok_cart_shim {
     pub(crate) use super::cart_storefront_owner_boundary::contextual_cart_storefront_port;
@@ -616,7 +602,7 @@ mod rustok_cart_shim {
 }
 
 mod rustok_pricing_shim {
-    pub(crate) use super::pricing_read_owner_boundary::in_process_pricing_read_port;
+    pub(crate) use super::pricing_read_owner_boundary::contextual_pricing_read_port;
     #[expect(
         unused_imports,
         reason = "contracted export required by verify-commerce-graphql-cart-pricing-context"

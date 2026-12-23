@@ -38,7 +38,7 @@ const between = (content, start, end, label) => {
 const pricingBoundary = between(
   facade,
   "mod pricing_read_owner_boundary {",
-  "pub(crate) use pricing_read_owner_boundary::in_process_pricing_read_port",
+  "pub(crate) use pricing_read_owner_boundary::contextual_pricing_read_port",
   "pricing owner boundary module",
 );
 
@@ -160,7 +160,7 @@ for (const [value, label] of [
   ["struct ContextualPricingReadPort {", "contextual pricing adapter"],
   ["inner: Arc<dyn PricingReadPort>", "canonical pricing port delegation"],
   [
-    "inner: ::rustok_pricing::in_process_pricing_read_port(db, event_bus, product_runtime)",
+    "Arc::new(ContextualPricingReadPort { inner })",
     "canonical constructor",
   ],
 ]) {
@@ -227,8 +227,8 @@ for (const [pattern, expected, label] of [
   ],
   [/owner = "rustok_pricing"/g, 1, "pricing owner event count"],
   [
-    /::rustok_pricing::in_process_pricing_read_port\(\s*db,\s*event_bus,\s*product_runtime,?\s*\)/g,
-    1,
+    /::rustok_pricing::in_process_pricing_read_port\(/g,
+    0,
     "constructor count",
   ],
 ]) {

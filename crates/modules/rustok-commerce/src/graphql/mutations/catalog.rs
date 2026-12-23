@@ -955,7 +955,7 @@ impl CommerceCatalogMutation {
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
             .with_product_reference_port(
-                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
             );
         let domain_input = rustok_product_relations::dto::CreateProductRelationInput {
             product_id: input.product_id,
@@ -1002,7 +1002,7 @@ impl CommerceCatalogMutation {
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
             .with_product_reference_port(
-                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
             );
         service
             .delete_relation_idempotent(
@@ -1040,7 +1040,7 @@ impl CommerceCatalogMutation {
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let service = rustok_product_relations::services::ProductRelationService::new(db.clone())
             .with_product_reference_port(
-                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
             );
         let domain_input = rustok_product_relations::dto::ReorderProductRelationsInput {
             product_id,
@@ -1188,7 +1188,7 @@ impl CommerceCatalogMutation {
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let service = rustok_product_bundles::BundleService::new(db.clone())
             .with_product_reference_port(
-                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
             );
         let bundle = service
             .create_bundle_idempotent(
@@ -1240,7 +1240,7 @@ impl CommerceCatalogMutation {
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let service = rustok_product_bundles::BundleService::new(db.clone())
             .with_product_reference_port(
-                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
             );
         let translations = bundle_translation_updates(
             input.name,
@@ -1291,7 +1291,7 @@ impl CommerceCatalogMutation {
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let service = rustok_product_bundles::BundleService::new(db.clone())
             .with_product_reference_port(
-                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
             );
         service
             .delete_bundle_idempotent(
@@ -1328,7 +1328,7 @@ impl CommerceCatalogMutation {
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let service = rustok_product_bundles::BundleService::new(db.clone())
             .with_product_reference_port(
-                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
             );
         let created_item = service
             .add_bundle_item_idempotent(
@@ -1373,7 +1373,7 @@ impl CommerceCatalogMutation {
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let service = rustok_product_bundles::BundleService::new(db.clone())
             .with_product_reference_port(
-                crate::graphql_runtime::product_structural_reference_for_current_graphql_scope(),
+                crate::graphql_runtime::selected_product_structural_reference_port(ctx),
             );
         service
             .remove_bundle_item_idempotent(

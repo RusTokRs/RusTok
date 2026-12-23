@@ -43,6 +43,28 @@ fn pricing_graphql_host(db: &DatabaseConnection) -> HostRuntimeContext {
     ))
 }
 
+// This is an explicit fixture composition, not resolver-side reconstruction.
+fn with_selected_fixture_pricing(
+    host: HostRuntimeContext,
+    db: &DatabaseConnection,
+) -> HostRuntimeContext {
+    let events = mock_transactional_event_bus();
+    let channel = host.shared_get::<ActiveChannelSelectionPortArc>();
+    let product = rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
+    let service = rustok_pricing::PricingService::new_with_product_catalog_read_runtime(
+        db.clone(),
+        events,
+        product,
+    )
+    .with_channel_selection(channel)
+    .with_region_read_port(Some(rustok_region::in_process_region_read_port(db.clone())));
+    let port: Arc<dyn rustok_pricing::PricingReadPort> = Arc::new(
+        rustok_pricing::InProcessPricingReadPort::from_service(service),
+    );
+    host.with_shared_value(Some(port))
+}
+type ActiveChannelSelectionPortArc = Arc<dyn ActiveChannelSelectionPort>;
+
 fn pricing_graphql_inputs(
     db: &DatabaseConnection,
     port: Option<Arc<dyn ChannelPublicOptionsReadPort>>,
@@ -152,8 +174,11 @@ async fn storefront_graphql_pricing_uses_host_channel_admission_and_selection() 
     let denied_admission: Arc<dyn ChannelPublicModuleReadPort> = denied.clone();
     let host = pricing_graphql_host(&db);
     let document = "{ storefrontActivePriceLists { id channelSlug } }";
-    let execute =
-        |host| schema.execute(Request::new(document).data(GraphqlRuntimeInputs::new(host)));
+    let execute = |host| {
+        schema.execute(Request::new(document).data(GraphqlRuntimeInputs::new(
+            with_selected_fixture_pricing(host, &db),
+        )))
+    };
 
     let success = execute(
         host.clone()
@@ -437,10 +462,10 @@ async fn storefront_graphql_pricing_helpers_respect_explicit_channel_override() 
             }}
             "#
         )).data(GraphqlRuntimeInputs::new(
-            pricing_graphql_host(&db)
+            with_selected_fixture_pricing(pricing_graphql_host(&db)
                 .with_shared_value(rustok_channel::ports::in_process_public_options_read_port(db.clone()))
                 .with_shared_value(rustok_channel::in_process_public_module_read_port(db.clone()))
-                .with_shared_value(rustok_channel::ports::in_process_active_selection_port(db.clone())),
+                .with_shared_value(rustok_channel::ports::in_process_active_selection_port(db.clone())), &db),
         )))
         .await;
     assert!(

@@ -2,7 +2,7 @@ use async_graphql::{Context, FieldError, Result};
 use rust_decimal::Decimal;
 use rustok_api::{AuthContext, PortActor, PortContext, RequestContext, graphql::GraphQLError};
 use rustok_cart::{CartStorefrontPort, CartStorefrontRepriceRequest};
-use rustok_pricing::in_process_pricing_read_port;
+use rustok_pricing::contextual_pricing_read_port;
 use serde_json::Value;
 use std::str::FromStr;
 use uuid::Uuid;
@@ -661,10 +661,9 @@ pub(crate) fn resolve_commerce_graphql_locale(
 }
 
 pub(crate) async fn reprice_storefront_cart_line_items(
-    db: &sea_orm::DatabaseConnection,
+    pricing_read_port: Option<std::sync::Arc<dyn ::rustok_pricing::PricingReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
-    event_bus: &rustok_core::events::TransactionalEventBus,
     cart_storefront_port: &dyn CartStorefrontPort,
     cart: crate::dto::CartResponse,
 ) -> Result<crate::dto::CartResponse> {
@@ -674,21 +673,19 @@ pub(crate) async fn reprice_storefront_cart_line_items(
 
     let pricing_context =
         rustok_cart::CartPricingContextGuard::capture(&cart).map_err(cart_port_error)?;
-    let pricing_read_port = in_process_pricing_read_port(
-        db.clone(),
-        event_bus.clone(),
-        crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-            db.clone(),
-            event_bus.clone(),
-        ),
-    );
+    let pricing_read_port = pricing_read_port.map(contextual_pricing_read_port);
     let mut updates = Vec::new();
     for line_item in &cart.line_items {
         if line_item.variant_id.is_none() {
             continue;
         }
         let resolved_price: rustok_pricing::ResolvedPrice = crate::read_storefront_cart_line_quote(
-            pricing_read_port.as_ref(),
+            pricing_read_port.as_deref().ok_or_else(|| {
+                cart_port_error(rustok_api::PortError::unavailable(
+                    "commerce.storefront_pricing_provider_missing",
+                    "Storefront Pricing provider is unavailable",
+                ))
+            })?,
             storefront_pricing_port_context(tenant_id, request_context, cart.id, line_item.id),
             &cart,
             line_item.id,

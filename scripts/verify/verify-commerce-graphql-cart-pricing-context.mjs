@@ -59,15 +59,15 @@ for (const [value, label] of [
   ],
   ["inner: Arc<dyn PricingReadPort>", "pricing owner delegation"],
   [
-    "inner: ::rustok_pricing::in_process_pricing_read_port(",
-    "canonical Pricing constructor",
+    "Arc::new(ContextualPricingReadPort { inner })",
+    "selected Pricing contextual wrapper",
   ],
   [
-    "crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(",
-    "canonical pricing constructor",
+    "inner: Arc<dyn PricingReadPort>",
+    "selected Pricing capability input",
   ],
   [
-    "pub(crate) use pricing_read_owner_boundary::in_process_pricing_read_port as contextual_pricing_read_port;",
+    "pub(crate) use pricing_read_owner_boundary::contextual_pricing_read_port;",
     "shared contextual pricing export",
   ],
   ["mod rustok_pricing_shim {", "resolver pricing import shim"],
@@ -76,7 +76,7 @@ for (const [value, label] of [
     "resolver pricing shim alias",
   ],
   [
-    "pub(crate) use super::pricing_read_owner_boundary::in_process_pricing_read_port;",
+    "pub(crate) use super::pricing_read_owner_boundary::contextual_pricing_read_port;",
     "resolver contextual constructor export",
   ],
   [
@@ -170,9 +170,9 @@ for (const [pattern, expected, label] of [
   ],
   [/owner = "rustok_pricing"/g, 1, "pricing owner event count"],
   [
-    /::rustok_pricing::in_process_pricing_read_port\(\s*db\.clone\(\),\s*event_bus,\s*product_runtime,\s*crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope\(\s*db\.clone\(\),?\s*\),\s*crate::graphql_runtime::pricing_region_read_port_for_current_graphql_scope\(\s*db\.clone\(\),?\s*\),?\s*\)/g,
-    1,
-    "canonical pricing constructor count",
+    /::rustok_pricing::in_process_pricing_read_port\(/g,
+    0,
+    "no embedded Pricing constructor in mounted adapter",
   ],
 ]) {
   const count = pricingBoundary.match(pattern)?.length ?? 0;
@@ -212,7 +212,7 @@ for (const [value, label] of [
     "legacy repricing response type",
   ],
   [
-    "super::super::cart::contextual_pricing_read_port as in_process_pricing_read_port",
+    "super::super::cart::contextual_pricing_read_port",
     "shared contextual pricing constructor reuse",
   ],
   [
@@ -229,7 +229,7 @@ for (const value of ["::rustok_pricing::in_process_pricing_read_port"]) {
 
 for (const [value, label] of [
   [
-    "use rustok_pricing::in_process_pricing_read_port;",
+    "use rustok_pricing::contextual_pricing_read_port as selected_pricing_context;",
     "resolver pricing constructor import",
   ],
   ["StorefrontCartRuntime::new(", "resolver shared quantity workflow"],
@@ -241,15 +241,15 @@ for (const [value, label] of [
 }
 
 const resolverPricingConstructors =
-  source.match(/in_process_pricing_read_port\(/g) ?? [];
+  source.match(/selected_pricing_read_port\(/g) ?? [];
 if (resolverPricingConstructors.length !== 3) {
   failures.push(
-    `expected three resolver pricing constructors (add, quantity, atomic context), found ${resolverPricingConstructors.length}`,
+    `expected three resolver selected Pricing lookups (add, quantity, atomic context), found ${resolverPricingConstructors.length}`,
   );
 }
 for (const [value, label] of [
   [
-    "let pricing_read_port = in_process_pricing_read_port(",
+    "let pricing_read_port = pricing_read_port.map(contextual_pricing_read_port);",
     "selected repricing constructor",
   ],
   [
@@ -264,22 +264,12 @@ for (const [value, label] of [
 ]) {
   requireText(helperSource, value, label);
 }
-if (
-  !/in_process_pricing_read_port\(\s*db\.clone\(\),\s*event_bus\.clone\(\),\s*crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope\(\s*db\.clone\(\),\s*event_bus\.clone\(\),?\s*\),?\s*\)/.test(
-    helperSource,
-  )
-) {
-  failures.push(
-    "legacy repricing must pass the selected resolver-scoped Product runtime",
-  );
+for (const [sourceText, label] of [[source, "mounted Cart"], [helperSource, "legacy repricing"]]) {
+  forbidText(sourceText, "in_process_pricing_read_port(", label + " must not reconstruct Pricing");
+  forbidText(sourceText, "ProductCatalogReadRuntime", label + " must not carry Product runtime");
 }
-const legacyPricingConstructors =
-  helperSource.match(/in_process_pricing_read_port\(/g) ?? [];
-if (legacyPricingConstructors.length !== 1) {
-  failures.push(
-    `expected one legacy helper pricing constructor routed through the facade, found ${legacyPricingConstructors.length}`,
-  );
-}
+requireText(source, "selected_product_catalog_read_port(", "selected Cart Product");
+requireText(source, "selected_inventory_availability_port(ctx)", "selected Cart Inventory");
 
 for (const [value, label] of [
   [

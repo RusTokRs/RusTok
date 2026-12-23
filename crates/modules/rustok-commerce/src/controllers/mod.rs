@@ -28,7 +28,8 @@ pub struct CommerceHttpRuntime {
     cart_shipping_runtime: rustok_cart::CartShippingRuntime,
     customer_read_port: Option<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>,
     pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
-    pricing_channel_runtime: Option<rustok_pricing::PricingChannelRuntime>,
+    inventory_availability_port:
+        Option<std::sync::Arc<dyn rustok_inventory_ports::InventoryReservationPort>>,
     region_read_port: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
     order_compensation_port:
@@ -59,7 +60,10 @@ pub struct CommerceHttpRuntime {
     payment_admin_read_runtime: rustok_payment::PaymentAdminReadRuntime,
     payment_admin_collection_command_runtime: rustok_payment::PaymentAdminCollectionCommandRuntime,
     payment_admin_refund_command_runtime: rustok_payment::PaymentAdminRefundCommandRuntime,
-    product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
+    product_detail_read_port:
+        Option<std::sync::Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>>,
+    product_http_read_port:
+        Option<std::sync::Arc<dyn rustok_product_ports::ProductStorefrontHttpReadPort>>,
     selected_product_catalog_read_port:
         Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
     selected_product_catalog_command_port:
@@ -175,15 +179,20 @@ impl CommerceHttpRuntime {
             .cart_shipping_runtime()
             .with_region_tax_policy(crate::graphql_runtime::native_cart_region_tax_policy())
             .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port());
+        let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
+            crate::services::context::inventory_product_reference_from_catalog(
+                &product_catalog_read_runtime,
+            ),
+            db.clone(),
+            event_bus.clone(),
+        );
         Self {
             cart_storefront_port: cart_shipping_runtime.storefront_port(db.clone()),
             cart_shipping_runtime,
             customer_read_port: Some(rustok_customer::in_process_customer_read_port(db.clone())),
             region_read_port: Some(rustok_region::in_process_region_read_port(db.clone())),
-            checkout_inventory: Some(rustok_inventory::InventoryCheckoutRuntime::in_process(crate::services::context::inventory_product_reference_from_catalog(&product_catalog_read_runtime),
-                db.clone(),
-                event_bus.clone(),
-            )),
+            inventory_availability_port: Some(inventory.availability_port()),
+            checkout_inventory: Some(inventory),
             order_compensation_port: Some(crate::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
                 db.clone(),
                 event_bus.clone(),
@@ -200,7 +209,6 @@ impl CommerceHttpRuntime {
                 product_catalog_read_runtime.clone(), crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
 Some(rustok_region::in_process_region_read_port(db.clone())),
 )),
-            pricing_channel_runtime: crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
             channel_public_module_read_port: Some(
                 rustok_channel::in_process_public_module_read_port(db.clone()),
             ),
@@ -229,7 +237,8 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
             selected_product_catalog_read_port: Some(product_catalog_read_runtime.read_port()),
             selected_product_catalog_command_port: Some(product_catalog_command_runtime.command_port()),
             product_media_maintenance_port: product_catalog_command_runtime.media_maintenance_port(),
-            product_catalog_read_runtime,
+            product_detail_read_port: Some(product_catalog_read_runtime.storefront_detail_read_port()),
+            product_http_read_port: product_catalog_read_runtime.storefront_http_read_port(),
             #[cfg(feature = "marketplace-financial")]
             marketplace_financial_runtime,
         }
@@ -393,21 +402,63 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
         )
     }
 
-    fn product_catalog_read_runtime(&self) -> rustok_product::ProductCatalogReadRuntime {
-        self.product_catalog_read_runtime.clone()
-    }
-
     fn product_catalog_read_port(
         &self,
-    ) -> std::sync::Arc<dyn rustok_product::ProductCatalogReadPort> {
-        self.product_catalog_read_runtime.read_port()
+    ) -> rustok_web::HttpResult<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>>
+    {
+        self.selected_product_catalog_read_port
+            .clone()
+            .ok_or_else(|| {
+                rustok_web::HttpError::service_unavailable(
+                    "commerce_product_dependency_unavailable",
+                    "Product dependency is temporarily unavailable",
+                )
+                .with_retryable(true)
+            })
+    }
+
+    fn pricing_read_port(
+        &self,
+    ) -> rustok_web::HttpResult<std::sync::Arc<dyn rustok_pricing::PricingReadPort>> {
+        self.pricing_read_port.clone().ok_or_else(|| {
+            rustok_web::port_error_to_http_error(rustok_api::PortError::unavailable(
+                "commerce.storefront_pricing_provider_missing",
+                "Storefront Pricing provider is unavailable",
+            ))
+        })
+    }
+
+    fn inventory_availability_port(
+        &self,
+    ) -> rustok_web::HttpResult<std::sync::Arc<dyn rustok_inventory_ports::InventoryReservationPort>>
+    {
+        self.inventory_availability_port.clone().ok_or_else(|| {
+            rustok_web::HttpError::service_unavailable(
+                "commerce_inventory_unavailable",
+                "Inventory availability is temporarily unavailable",
+            )
+            .with_retryable(true)
+        })
     }
 
     fn product_storefront_http_read_port(
         &self,
     ) -> Option<std::sync::Arc<dyn rustok_product::ProductStorefrontHttpReadPort>> {
-        self.product_catalog_read_runtime
-            .storefront_http_read_port()
+        self.product_http_read_port.clone()
+    }
+
+    fn product_detail_read_port(
+        &self,
+    ) -> rustok_web::HttpResult<
+        std::sync::Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>,
+    > {
+        self.product_detail_read_port.clone().ok_or_else(|| {
+            rustok_web::HttpError::service_unavailable(
+                "commerce_product_dependency_unavailable",
+                "Product dependency is temporarily unavailable",
+            )
+            .with_retryable(true)
+        })
     }
 
     fn product_catalog_command_port(
@@ -446,10 +497,6 @@ pub enum CommerceControllerError {
 }
 
 impl CommerceHttpRuntime {
-    pub(crate) fn pricing_channel_runtime(&self) -> Option<rustok_pricing::PricingChannelRuntime> {
-        self.pricing_channel_runtime.clone()
-    }
-
     fn from_host(runtime: &HostRuntimeContext) -> Result<Self, CommerceControllerError> {
         let event_bus = runtime.shared_get::<TransactionalEventBus>().ok_or(
             CommerceControllerError::MissingHostDependency("TransactionalEventBus"),
@@ -570,11 +617,6 @@ impl CommerceHttpRuntime {
             ),
             shipment_projector.clone(),
         );
-        let product_catalog_read_runtime = runtime
-            .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-            .ok_or(CommerceControllerError::MissingHostDependency(
-                "ProductCatalogReadRuntime",
-            ))?;
         let selected_product_catalog_command_port = match runtime.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>() {
             Some(selected) => selected,
             None => Some(runtime.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
@@ -594,16 +636,14 @@ impl CommerceHttpRuntime {
             cart_shipping_runtime: crate::graphql_runtime::cart_shipping_runtime_from_host(runtime),
             customer_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
             checkout_inventory: runtime.shared_get::<rustok_inventory::InventoryCheckoutRuntime>(),
+            inventory_availability_port: crate::graphql_runtime::selected_inventory_availability_from_host(runtime),
             order_compensation_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>(),
             payment_compensation_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>(),
             region_read_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>(),
-            pricing_read_port: runtime
-                .shared_get::<Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>>()
-                .unwrap_or_else(|| runtime.shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>()),
-            pricing_channel_runtime: runtime.shared_get::<rustok_pricing::PricingChannelRuntime>(),
+            pricing_read_port: crate::graphql_runtime::selected_pricing_read_from_host(runtime),
             stored_channel_admission: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>(),
             channel_public_module_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>(),
             event_bus,
@@ -627,7 +667,8 @@ impl CommerceHttpRuntime {
             selected_product_catalog_read_port: crate::graphql_runtime::selected_product_read_from_host(runtime),
             selected_product_catalog_command_port,
             product_media_maintenance_port,
-            product_catalog_read_runtime,
+            product_detail_read_port: crate::graphql_runtime::selected_product_detail_from_host(runtime),
+            product_http_read_port: crate::graphql_runtime::selected_product_http_from_host(runtime),
             #[cfg(feature = "marketplace-financial")]
             marketplace_financial_runtime,
         })

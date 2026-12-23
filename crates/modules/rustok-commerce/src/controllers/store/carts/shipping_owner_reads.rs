@@ -375,9 +375,7 @@ async fn validate_selected_shipping_option(
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn apply_cart_context_patch(
     db: &DatabaseConnection,
-    event_bus: rustok_core::events::TransactionalEventBus,
-    product_runtime: rustok_product::ProductCatalogReadRuntime,
-    pricing_channel_runtime: Option<rustok_pricing::PricingChannelRuntime>,
+    pricing: Option<&dyn rustok_pricing::PricingReadPort>,
     storefront_port: &dyn CartStorefrontPort,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
     stored_channel_admission: Option<&dyn StoredChannelAdmissionPort>,
@@ -451,21 +449,15 @@ pub(super) async fn apply_cart_context_patch(
         },
     )
     .await?;
-    let pricing = rustok_pricing::in_process_pricing_read_port(
-        db.clone(),
-        event_bus,
-        product_runtime,
-        pricing_channel_runtime.clone(),
-        region,
-    );
-    let command = crate::prepare_storefront_cart_context(
-        pricing.as_ref(),
-        write_context.clone(),
-        cart,
-        input,
-    )
-    .await
-    .map_err(rustok_web::port_error_to_http_error)?;
+    let command =
+        crate::storefront_checkout_pricing::prepare_storefront_cart_context_with_selected_pricing(
+            pricing,
+            write_context.clone(),
+            cart,
+            input,
+        )
+        .await
+        .map_err(rustok_web::port_error_to_http_error)?;
     // Read the response options before the write, using the same Channel observation
     // as selection validation. No provider call is needed after Cart has committed.
     let options = if target.delivery_groups.is_empty() {

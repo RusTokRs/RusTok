@@ -79,7 +79,7 @@ for (const [value, label] of [
   ['runtime.cart_storefront_port()', 'cart storefront port'],
   ['super::ensure_store_cart_access(&cart, customer_id, auth.0.as_ref())?;', 'cart access guard'],
   ['super::ensure_cart_allows_payment_collection(&cart)?;', 'payment collection lifecycle guard'],
-  ['super::reprice_storefront_cart_line_items_for_db(', 'cart repricing'],
+  ['super::reprice_storefront_cart_line_items(', 'cart repricing'],
   ['runtime.region_read_port.clone()', 'host-selected Region'],
   ['.resolve_cart_context(tenant.id, &cart, &request_context.locale)', 'store context resolution'],
   ['ReusablePaymentCollectionByCartRequest { cart_id: cart.id }', 'owner reusable request'],

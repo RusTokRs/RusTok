@@ -24,7 +24,7 @@ use rustok_payment::PaymentService;
 use rustok_pricing::{
     ActivePriceListProjectionRequest, AdminProductPricingProjectionRequest, PricingReadPort,
     ResolveProductPricesRequest, StorefrontProductPricingListRequest,
-    StorefrontProductPricingProjectionRequest, in_process_pricing_read_port,
+    StorefrontProductPricingProjectionRequest, selected_pricing_query_port,
 };
 use rustok_region::{RegionListRequest, RegionReadPort};
 use rustok_telemetry::metrics;
@@ -262,15 +262,7 @@ impl CommerceQuery {
             selected_channel_slug.clone(),
             quantity,
         )?;
-        let pricing_read_port = in_process_pricing_read_port(
-            db.clone(),
-            event_bus.clone(),
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            ),
-            ctx.data_opt::<GraphqlRuntimeInputs>(),
-        );
+        let pricing_read_port = selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?;
         let detail = match pricing_read_port
             .read_admin_product_pricing_projection(
                 pricing_admin_product_port_context(
@@ -399,15 +391,7 @@ impl CommerceQuery {
         } else {
             request_context.and_then(public_channel_slug_from_request)
         };
-        let pricing_read_port = in_process_pricing_read_port(
-            db.clone(),
-            event_bus.clone(),
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            ),
-            ctx.data_opt::<GraphqlRuntimeInputs>(),
-        );
+        let pricing_read_port = selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?;
         let items = pricing_read_port
             .list_active_price_list_projections(
                 pricing_active_lists_port_context(
@@ -463,28 +447,20 @@ impl CommerceQuery {
             selected_slug.as_deref(),
             request_context,
         );
-        in_process_pricing_read_port(
-            db.clone(),
-            event_bus.clone(),
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            ),
-            ctx.data_opt::<GraphqlRuntimeInputs>(),
-        )
-        .list_storefront_product_pricing(
-            context,
-            StorefrontProductPricingListRequest {
-                fallback_locale: Some(tenant.default_locale.clone()),
-                channel_id: selected_id,
-                channel_slug: selected_slug,
-                page: page.unwrap_or(1),
-                per_page: per_page.unwrap_or(8),
-            },
-        )
-        .await
-        .map(Into::into)
-        .map_err(|error| async_graphql::Error::new(error.message))
+        selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?
+            .list_storefront_product_pricing(
+                context,
+                StorefrontProductPricingListRequest {
+                    fallback_locale: Some(tenant.default_locale.clone()),
+                    channel_id: selected_id,
+                    channel_slug: selected_slug,
+                    page: page.unwrap_or(1),
+                    per_page: per_page.unwrap_or(8),
+                },
+            )
+            .await
+            .map(Into::into)
+            .map_err(|error| async_graphql::Error::new(error.message))
     }
 
     /// Pricing-authoritative published product detail for storefront consumers.
@@ -555,15 +531,7 @@ impl CommerceQuery {
             selected_channel_slug.clone(),
             quantity,
         )?;
-        let pricing_read_port = in_process_pricing_read_port(
-            db.clone(),
-            event_bus.clone(),
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            ),
-            ctx.data_opt::<GraphqlRuntimeInputs>(),
-        );
+        let pricing_read_port = selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?;
         let detail = pricing_read_port
             .read_storefront_product_pricing_projection(
                 pricing_storefront_product_port_context(
@@ -1928,8 +1896,6 @@ impl CommerceQuery {
             "Permission denied: products:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let locale =
             resolve_commerce_graphql_locale(ctx, locale.as_deref(), tenant.default_locale.as_str());
@@ -1946,13 +1912,18 @@ impl CommerceQuery {
             Some(channel) => port_context.with_channel(channel),
             None => port_context,
         };
-        let product_read_runtime =
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            );
-        let product = match product_read_runtime
-            .read_port()
+        let product_read_port = crate::graphql_runtime::selected_product_catalog_read_port(ctx)
+            .ok_or_else(|| {
+                crate::graphql::product_catalog::product_catalog_port_error(
+                    &port_context,
+                    rustok_api::PortError::unavailable(
+                        "product.catalog_read_unavailable",
+                        "Product read provider is unavailable",
+                    ),
+                    "legacy_product",
+                )
+            })?;
+        let product = match product_read_port
             .read_product_projection(
                 port_context.clone(),
                 rustok_product::ProductProjectionRequest {
@@ -1999,8 +1970,6 @@ impl CommerceQuery {
             "Permission denied: products:list required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let locale =
             resolve_commerce_graphql_locale(ctx, locale.as_deref(), tenant.default_locale.as_str());
@@ -2027,13 +1996,18 @@ impl CommerceQuery {
             Some(channel) => port_context.with_channel(channel),
             None => port_context,
         };
-        let product_read_runtime =
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            );
-        let products = product_read_runtime
-            .read_port()
+        let product_read_port = crate::graphql_runtime::selected_product_catalog_read_port(ctx)
+            .ok_or_else(|| {
+                crate::graphql::product_catalog::product_catalog_port_error(
+                    &port_context,
+                    rustok_api::PortError::unavailable(
+                        "product.catalog_read_unavailable",
+                        "Product read provider is unavailable",
+                    ),
+                    "legacy_products",
+                )
+            })?;
+        let products = product_read_port
             .list_legacy_admin_products(
                 port_context.clone(),
                 rustok_product::LegacyAdminProductsRequest {
@@ -2783,8 +2757,6 @@ impl CommerceQuery {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
         super::require_catalog_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         if tenant_id.is_some_and(|requested_tenant_id| requested_tenant_id != tenant.id) {
             return Err(<FieldError as GraphQLError>::permission_denied(
@@ -2820,12 +2792,18 @@ impl CommerceQuery {
             .as_deref()
             .map(|channel| port_context.clone().with_channel(channel))
             .unwrap_or(port_context);
-        let product_read_runtime =
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            );
-        let product = product_read_runtime
+        let product_read_port = crate::graphql_runtime::selected_product_detail_port(ctx)
+            .ok_or_else(|| {
+                crate::graphql::product_catalog::product_catalog_port_error(
+                    &port_context,
+                    rustok_api::PortError::unavailable(
+                        "product.catalog_read_unavailable",
+                        "Product read provider is unavailable",
+                    ),
+                    "legacy_storefront_product",
+                )
+            })?;
+        let product = product_read_port
             .read_storefront_detail(
                 port_context.clone(),
                 rustok_product::StorefrontProductProjectionRequest {
@@ -2880,8 +2858,6 @@ impl CommerceQuery {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
         super::require_catalog_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         if tenant_id.is_some_and(|requested_tenant_id| requested_tenant_id != tenant.id) {
             return Err(<FieldError as GraphQLError>::permission_denied(
@@ -2917,13 +2893,18 @@ impl CommerceQuery {
             .as_deref()
             .map(|channel| port_context.clone().with_channel(channel))
             .unwrap_or(port_context);
-        let product_read_runtime =
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            );
-        let products = product_read_runtime
-            .read_port()
+        let product_read_port = crate::graphql_runtime::selected_product_catalog_read_port(ctx)
+            .ok_or_else(|| {
+                crate::graphql::product_catalog::product_catalog_port_error(
+                    &port_context,
+                    rustok_api::PortError::unavailable(
+                        "product.catalog_read_unavailable",
+                        "Product read provider is unavailable",
+                    ),
+                    "legacy_storefront_products",
+                )
+            })?;
+        let products = product_read_port
             .list_legacy_storefront_products(
                 port_context.clone(),
                 rustok_product::LegacyStorefrontProductsRequest {

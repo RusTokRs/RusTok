@@ -627,6 +627,11 @@ pub fn attach_commerce_provider_registries(
                 let read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>> =
                     selected.then(|| runtime.read_port());
                 let schema_port = selected.then(|| runtime.schema_read_port()).flatten();
+                let detail_port = selected.then(|| runtime.storefront_detail_read_port());
+                let http_read = selected
+                    .then(|| runtime.storefront_http_read_port())
+                    .flatten();
+                let selected_list = selected.then(|| list.clone());
                 let structural_port: Option<
                     Arc<rustok_product::NativeProductStructuralReferencePort>,
                 > = selected
@@ -636,12 +641,24 @@ pub fn attach_commerce_provider_registries(
                     .with_shared_value(list)
                     .with_shared_value(read_port)
                     .with_shared_value(schema_port)
+                    .with_shared_value(detail_port)
+                    .with_shared_value(http_read)
+                    .with_shared_value(selected_list)
                     .with_shared_value(structural_port)
             }
             None => host
                 .with_shared_value(None::<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>)
                 .with_shared_value(
                     None::<Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>>,
+                )
+                .with_shared_value(
+                    None::<Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>>,
+                )
+                .with_shared_value(
+                    None::<Arc<dyn rustok_product_ports::ProductStorefrontHttpReadPort>>,
+                )
+                .with_shared_value(
+                    None::<rustok_product_ports::ProductStorefrontCatalogListRuntime>,
                 )
                 .with_shared_value(
                     None::<Arc<rustok_product::NativeProductStructuralReferencePort>>,
@@ -736,31 +753,70 @@ pub fn attach_commerce_provider_registries(
             .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
             .is_none_or(|registry| registry.contains("pricing"));
         let product = if pricing_enabled { product } else { None };
-        let selected = product.as_ref().and_then(|product| {
-            host.shared_get::<Pricing>()
-                .or_else(|| server.shared_get::<Pricing>())
-                .or_else(|| {
-                    let events = host
-                        .shared_get::<rustok_core::events::TransactionalEventBus>()
-                        .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())?;
-                    let channel = host.shared_get::<rustok_pricing::PricingChannelRuntime>()
-                        .or_else(|| server.shared_get::<rustok_pricing::PricingChannelRuntime>());
-                    let selection = match channel.as_ref() {
-                        Some(runtime) => runtime.active_selection(),
-                        None => host.shared_get::<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>(),
-                    };
-                    let service = rustok_pricing::PricingService::new_with_product_catalog_read_runtime(
-                        server.db_clone(), events, product.clone(),
-                    ).with_channel_runtime(channel)
-                    .with_channel_selection(selection)
-                    .with_region_read_port(host.shared_get::<rustok_pricing::PricingRegionReadPort>());
-                    Some(Arc::new(rustok_pricing::InProcessPricingReadPort::from_service(service)) as Pricing)
+        type PricingWrite = Arc<dyn rustok_pricing::PricingWritePort>;
+        let read_override = host
+            .shared_get::<Pricing>()
+            .or_else(|| server.shared_get::<Pricing>());
+        let write_override = host
+            .shared_get::<PricingWrite>()
+            .or_else(|| server.shared_get::<PricingWrite>());
+        // Custom read and write owners are independent capabilities. Do not
+        // fabricate the other local adapter when a provider was explicitly selected.
+        let native = || {
+            let product = product.as_ref()?;
+            let events = host
+                .shared_get::<rustok_core::events::TransactionalEventBus>()
+                .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())?;
+            let channel = host
+                .shared_get::<rustok_pricing::PricingChannelRuntime>()
+                .or_else(|| server.shared_get::<rustok_pricing::PricingChannelRuntime>());
+            let selection = match channel.as_ref() {
+                Some(runtime) => runtime.active_selection(),
+                None => {
+                    host.shared_get::<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>()
+                }
+            };
+            Some(
+                rustok_pricing::PricingService::new_with_product_catalog_read_runtime(
+                    server.db_clone(),
+                    events,
+                    product.clone(),
+                )
+                .with_channel_runtime(channel)
+                .with_channel_selection(selection)
+                .with_region_read_port(host.shared_get::<rustok_pricing::PricingRegionReadPort>()),
+            )
+        };
+        let has_read_override = read_override.is_some();
+        let has_write_override = write_override.is_some();
+        let selected = product.as_ref().and_then(|_| {
+            read_override.or_else(|| {
+                if has_write_override {
+                    return None;
+                }
+                native().map(|service| {
+                    Arc::new(rustok_pricing::InProcessPricingReadPort::from_service(
+                        service,
+                    )) as Pricing
                 })
+            })
         });
-        // The Option binding is authoritative for mounted transports, including
-        // explicit absence. Do not write synthesized providers into the legacy
-        // bare Arc slot, which remains an input for explicit override only.
-        host.with_shared_value(product).with_shared_value(selected)
+        let selected_write = product.as_ref().and_then(|_| {
+            write_override.or_else(|| {
+                if has_read_override {
+                    return None;
+                }
+                native().map(|service| {
+                    Arc::new(rustok_pricing::InProcessPricingWritePort::from_service(
+                        service,
+                    )) as PricingWrite
+                })
+            })
+        });
+        // Authoritative Option bindings; bare Arcs remain explicit override inputs.
+        host.with_shared_value(product)
+            .with_shared_value(selected)
+            .with_shared_value(selected_write)
     };
 
     #[cfg(feature = "mod-product")]

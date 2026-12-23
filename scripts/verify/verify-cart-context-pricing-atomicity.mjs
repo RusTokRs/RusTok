@@ -198,7 +198,7 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     "update_storefront_context",
   ), "CartContextPricing::Reprice", "buyer updates cannot choose Preserve");
 
-  const prepare = body(sources.planner, "prepare_storefront_cart_context");
+  const prepare = body(sources.planner, "prepare_storefront_cart_context_with_selected_pricing");
   before(
     prepare,
     "CartPricingContextGuard::capture(cart)",
@@ -211,6 +211,7 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     "(line.product_id, line.quantity)",
     "entry(variant_id)",
     "chunks(MAX_PRICE_RESOLUTION_VARIANTS)",
+    "pricing.ok_or_else(",
     ".resolve_product_prices(read_context.clone(), request)",
     "batch.items.len() != chunk.len()",
     "chunk.iter().zip(batch.items)",
@@ -246,7 +247,7 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     const transport = body(sources[key], name);
     before(
       transport,
-      "crate::prepare_storefront_cart_context(",
+      key === "native" ? "crate::prepare_storefront_cart_context(" : "prepare_storefront_cart_context_with_selected_pricing(",
       ".update_storefront_context(",
       `${name} observes before its single owner command`,
     );

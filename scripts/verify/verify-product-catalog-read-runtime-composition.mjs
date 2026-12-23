@@ -55,7 +55,7 @@ requireAll(read("crates/modules/rustok-product/ports/src/types.rs"), [
   "External",
 ], "published Product read profile");
 requireAll(runtime, [
-  "pub use rustok_product_ports::ProductCatalogReadProfile",
+  "ProductCatalogReadProfile, ProductStorefrontCatalogListPort",
 
   "pub struct ProductCatalogReadRuntime",
   "storefront_http_read_port: Option<Arc<dyn ProductStorefrontHttpReadPort>>",
@@ -117,8 +117,14 @@ requireAll(host, [
   "host.shared_get::<rustok_product::ProductCatalogReadRuntime>()",
   "server.shared_get::<rustok_product::ProductCatalogReadRuntime>()",
   "rustok_product::ProductCatalogReadRuntime::in_process",
-  "require_shared::<rustok_product::ProductCatalogReadRuntime>",
-  '"ProductCatalogReadRuntime"',
+  "selected.then(|| runtime.read_port())",
+  "selected.then(|| runtime.storefront_detail_read_port())",
+  ".then(|| runtime.storefront_http_read_port())",
+  "selected.then(|| list.clone())",
+  ".with_shared_value(detail_port)",
+  ".with_shared_value(http_read)",
+  ".with_shared_value(selected_list)",
+  "None::<Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>>",
   '"MarketplaceListingRuntime"',
   "preserves_host_selected_external_product_catalog_runtime",
   "ProductCatalogReadProfile::External",

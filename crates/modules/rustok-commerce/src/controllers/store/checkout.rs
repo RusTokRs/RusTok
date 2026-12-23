@@ -219,12 +219,8 @@ pub async fn create_payment_collection(
         .map_err(rustok_web::port_error_to_http_error)?;
     super::ensure_store_cart_access(&cart, customer_id, auth.0.as_ref())?;
     super::ensure_cart_allows_payment_collection(&cart)?;
-    let cart = super::reprice_storefront_cart_line_items_for_db(
-        runtime.db(),
-        runtime.event_bus(),
-        runtime.product_catalog_read_runtime(),
-        runtime.pricing_channel_runtime(),
-        runtime.region_read_port.clone(),
+    let cart = super::reprice_storefront_cart_line_items(
+        runtime.pricing_read_port.as_deref(),
         tenant.id,
         &request_context,
         cart_storefront_port.as_ref(),

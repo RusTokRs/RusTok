@@ -844,26 +844,12 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         .with_deadline(std::time::Duration::from_secs(2))
         .with_idempotency_key("native-shipping-fixture")
     };
-    let event_bus = unavailable.event_bus();
-    let product = unavailable.product_catalog_read_runtime();
     let native_workflow = crate::storefront_cart_runtime::StorefrontCartRuntime::new(
-        product.read_port(),
-        rustok_pricing::in_process_pricing_read_port(
-            db.clone(),
-            event_bus.clone(),
-            product,
-            Some(rustok_pricing::PricingChannelRuntime::from(
-                rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
-            )),
-            Some(rustok_region::in_process_region_read_port(db.clone())),
-        ),
+        unavailable.product_catalog_read_port().unwrap(),
+        unavailable.pricing_read_port().unwrap(),
         crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
             .storefront_port(db.clone()),
-        rustok_inventory::in_process_inventory_reservation_port(
-            crate::services::context::embedded_inventory_product_reference(&db.clone()),
-            db.clone(),
-            event_bus,
-        ),
+        unavailable.inventory_availability_port().unwrap(),
     );
     let native_command = crate::storefront_cart_runtime::StorefrontCartAddCommand {
         cart_id: cart.id,

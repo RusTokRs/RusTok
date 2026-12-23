@@ -1,5 +1,5 @@
 mod rustok_pricing_shim {
-    pub(crate) use super::super::cart::contextual_pricing_read_port as in_process_pricing_read_port;
+    pub(crate) use super::super::cart::contextual_pricing_read_port;
     pub use rustok_pricing::ResolvedPrice;
 }
 

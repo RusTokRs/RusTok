@@ -247,6 +247,82 @@ the graph and compare the actual selected feature profiles before each cutover.
   composition pointer assertions were authored, not executed as server tests.
   No PostgreSQL, browser or external owner RPC proof.
 
+### Commerce read and Pricing/Inventory selected capability cutover (2026-12-23)
+
+- CodeGraph caller query for the old resolver-scoped Product runtime reported
+  no indexed definition; the current factory query found the explicit detached
+  Commerce baseline and the test-only HTTP baseline among Pricing owner
+  consumers. Current source, host composition and locked metadata were checked
+  in addition to graph edges. Mounted Product/Cart/Pricing routes must not
+  manufacture a second local owner.
+- Commerce HTTP and GraphQL runtime data no longer require or store
+  `ProductCatalogReadRuntime`. Ordinary catalog/admin/brand/recommendation reads
+  and structural Bundle/Relation proofs select explicit public capabilities.
+  [Filtered list and stock-hydrated detail](../ports/src/storefront_catalog.rs)
+  are published as pure declarations; the old Product list wrapper moves
+  unchanged (tag and price echo verification), and the Product owner's detail
+  adapter delegates to its existing exact stock/tenant/channel/deadline
+  implementation. Native Product Storefront uses the same optional list/detail
+  binding. Legacy HTTP list also has an explicit optional binding.
+- Cart add, quantity and context updates take the host's selected Product,
+  Pricing and Inventory availability ports. Cart context planning keeps the
+  complete original guard, bounded batch price observation and single Cart
+  command. An empty Cart can prepare context without a Pricing provider;
+  nonempty SKU groups require Pricing. Payment preparation reprices with the
+  selected Pricing reader, not a new local Pricing service with a different
+  Region binding. Reuse still occurs only after Cart admission and repricing;
+  fresh payment collections still require the selected Region metadata reader.
+- Commerce pricing queries, discount preview and all four typed pricing writes
+  now take the selected Pricing owner capabilities. Host composition publishes
+  optional Pricing read and write ports from the same selected Product proof,
+  Channel and Region inputs; a custom bare read (or write) override is not
+  permission to synthesize the other local owner. Explicit absence is
+  authoritative and request inputs cannot override mounted schema data.
+  Only explicit detached schemas compose the baseline; legacy explicit Product
+  runtime inputs remain recognized for fixture compatibility when no optional
+  public slot exists. Pricing read/write traits still live in the Pricing root;
+  this is host selection, not full Pricing package extraction.
+- Six direct normal/build Product-runtime importers remain: Commerce (domain
+  DTO/error compatibility, detached owner construction, other owner-service
+  surfaces), Distribution, migrations, server, Product Admin and Product
+  Storefront. The two latter packages share the Product owner. No wholesale
+  transitive decoupling is claimed. Reviewed inventory 59 public / 60 runtime
+  domain pairs remains unchanged; no new package or remote transport.
+- Verification: one grouped locked offline run built Commerce and Product
+  ports and executed the relevant Product/Pricing/Cart/payment cases:
+  86 Commerce library and 9 Product ports tests passed (including exact
+  list scope, empty vs populated Cart with missing Pricing, fresh checkout
+  missing Product/Inventory/price provider, refusal without mutation and
+  exact authorized replay). The prior red REST payment reuse/Region test
+  now passes. Two integration regressions were diagnosed: mounted Brand
+  reads were eagerly requesting the EventBus even with a selected read
+  port; its lookup is now lazy on the detached branch only. The GraphQL
+  payment fixture previously disabled both the Commerce Region reader and
+  Pricing Region authority, which are distinct capabilities. With Pricing's
+  selected Region proof, fresh Payment metadata fails without its Region
+  owner, while exact collection reuse succeeds. With neither Region
+  authority, quote/reuse fail closed. After these corrections the selected
+  integration binaries passed **5/5** failure-contract and **43/43** GraphQL
+  parity tests (using the configured 8 MiB Rust test stack). In total 143
+  distinct scoped Rust tests passed across the group and focused rerun.
+- 14 affected source guards and all 36 source mutation tests passed. Broader
+  existing checks retain unrelated drift: Commerce runtime smoke's Inventory
+  trace operation marker and the Index parity verifier's old Product SQL count
+  marker on unchanged owner code; older Pricing diagnostic guards still name a
+  removed `src/ports.rs` file. No broad green claim. Locked base and gRPC-client
+  normal/build trees of Product ports exclude Product/Taxonomy runtimes,
+  rustok-core, SeaORM and SQLx. Architecture inventory/table and staged
+  remediation gate passed. No PostgreSQL, browser or external provider
+  execution proof. The resumed locked offline default server library/native SSR
+  check passed (1m 34s); full server unit compilation was not attempted.
+- Next: Pricing read/write declarations and their DTOs remain rooted in
+  Pricing runtime despite selected binding; CodeGraph also identifies the
+  Pricing Admin discount, inspection and active-list adapters composing their
+  selected Product proofs. Review public Pricing capabilities and Commerce's
+  detached Product factories, DTO/error/query-builder reexports, followed
+  by Product lifecycle/FK residuals instead of introducing another owner
+  runtime carrier.
+
 ### Open work (rank by risk and actual consumption, not by import count)
 
 | Priority / direction | Concrete operation and evidence | Public contract migration / acceptance |
@@ -259,7 +335,7 @@ the graph and compare the actual selected feature profiles before each cutover.
 | **P1 Commerce/Product UI → Product schema (portable/selected; category image selected)** | CodeGraph finds Commerce `product_schema_read_port` ([graphql/query.rs:113](../../rustok-commerce/src/graphql/query.rs)) and `product_schema_write_port` ([graphql/mutations/catalog.rs:258](../../rustok-commerce/src/graphql/mutations/catalog.rs)); Product attribute lifecycle native UI also consumes them. `ProductCatalogSchemaReadPort` / `ProductCatalogSchemaWritePort` were declared only in runtime adapters on the audit base; now published in [Product ports](../ports/src/schema.rs). Audit-base requests/results and GraphQL bindings referenced `services::*` types; those call sites now import the pure declarations. The former direct category-image helper has been replaced with the selected public Category Image admin port in Commerce GraphQL and native Admin. | Publish existing schema DTOs and typed operations (attribute definitions/options/lifecycle, category directory/move/copy/SEO, schemas/groups/bindings, effective forms and Product/SKU attribute values); keep receipts, revisions, validation, owner persistence and Taxonomy/Media composition inside Product. Selected Category Image port preserves Taxonomy revision and owner admission. Test stale revision, missing attached schema, exact locale, rollback, native/GraphQL parity. Do not claim remote schema operations that are not published on a transport.  CodeGraph on the existing index reported 17 callers of the former local `native_context` owner constructor; current source cross-check confirms six read handlers and eleven write handlers now select the existing owner ports. The effective-form projection is no longer assembled by the client-side native adapter. No implicit SchemaService. |
 | **P1 Product ↔ Commerce shipping profiles; Product ↔ Media (published contracts)** | [ProductShippingProfilePort](../ports/src/shipping_profile.rs) is an existing selected, transport-neutral read contract implemented by [Commerce ShippingProfileService](../../rustok-commerce/src/services/shipping_profile.rs#L590), now published in Product ports. [ProductMediaReferencePort](../ports/src/media.rs) is implemented by the server adapter (retain/release/lookup/list); [ProductMediaMaintenancePort](../ports/src/media.rs) is used by [Commerce admin REST](../../rustok-commerce/src/controllers/admin/product_media.rs#L72). CodeGraph confirms the type consumers. | Publish the existing pure declarations and their DTOs; host composes owner implementations, including bounded retention/release. Preserve Product receipt ordering, idempotency, tenant/deadline, fail-closed missing shipping/media authority, detached compatibility and the same-owner maintenance binding. Test image retain/release/cleanup, media failure, explicit shipping-profile slug not found, and replay. |
 | **P1 Product ↔ Taxonomy native transaction (published contract)** | Portable term names and hierarchy reads already migrated. [ProductTaxonomyPort](../ports/src/taxonomy.rs) now uses generic borrowed storage and error types; the runtime alias pins DatabaseConnection, DatabaseTransaction, CommerceError and admitted image scope. Category copy/move and category-image DTOs are public. CodeGraph confirms [Distribution adapter](../../rustok-distribution/src/product_taxonomy_port.rs#L256) and Product read/write consumers. | Published declaration and types; native owner binds the concrete borrowed transaction/connection and typed error. Preserve existing Taxonomy native lock/order/revision, tag writes and same-snapshot name resolution; no remote transaction substitution. Category Image GraphQL/native SSR selects the same admitted port. Verify category copy/move/reorder and failure rollback across both owners; no remote transaction claim. |
-| **P1 Mounted native host selection (UI fallback and checkout cutover implemented) / Commerce read compatibility (open)** | Cart native [buyer add](../../rustok-cart/storefront/src/transport/buyer_native.rs#L235) and [decrement](../../rustok-cart/storefront/src/transport/native_server_adapter_ssr.rs#L281), [Pricing Storefront](../../rustok-pricing/storefront/src/transport/native_server_adapter.rs#L386), [Pricing Admin](../../rustok-pricing/admin/src/transport/native_server_adapter/context.rs#L128), [Product Storefront](../storefront/src/transport/native_server_adapter.rs#L633) constructed embedded Product when runtime registration was missing on the audit base. All five fallback constructors are removed. Cart selects public Product, Pricing and Inventory capabilities; Pricing Admin selects Product read/proof bindings; Pricing Storefront and Product Storefront use selected read capabilities and fail closed on absence. Order Storefront no longer imports Product runtime; REST/GraphQL/native Order completion use the same selected pure read port on Commerce checkout. Commerce command/schema/Media routes consume public host bindings. Commerce [REST](../../rustok-commerce/src/controllers/mod.rs) and [GraphQL compatibility](../../rustok-commerce/src/graphql_runtime.rs) retain explicit embedded test/detached baselines; separate [JournaledCheckoutService](../../rustok-commerce/src/services/journaled_checkout.rs#L112) constructs CatalogService. No current mounted caller of that last compatibility service was identified. | Use explicit host-selected narrow port carriers (Pricing already has the pattern). Distinguish mounted host absence/owner disabled from an explicitly detached embedded test profile. Never select a local owner after a chosen provider fails. Retain composition roots in server/Distribution rather than removing their legitimate owner imports. Review Commerce's runtime reexported DTOs and public error mapping; leave implementation/ORM errors inside Product. Do not require a separate package or publish unused compatibility APIs. |
+| **P1 Mounted native host selection (UI, checkout, catalog read and Pricing cutover implemented) / Commerce residuals (open)** | Cart native [buyer add](../../rustok-cart/storefront/src/transport/buyer_native.rs#L235) and [decrement](../../rustok-cart/storefront/src/transport/native_server_adapter_ssr.rs#L281), [Pricing Storefront](../../rustok-pricing/storefront/src/transport/native_server_adapter.rs#L386), [Pricing Admin](../../rustok-pricing/admin/src/transport/native_server_adapter/context.rs#L128), [Product Storefront](../storefront/src/transport/native_server_adapter.rs#L633) constructed embedded Product when runtime registration was missing on the audit base. All five fallback constructors are removed. Cart selects public Product, Pricing and Inventory capabilities; Pricing Admin selects Product read/proof bindings; Pricing Storefront and Product Storefront use selected read capabilities and fail closed on absence. Order Storefront no longer imports Product runtime; REST/GraphQL/native Order completion use the same selected pure read port on Commerce checkout. Commerce command/schema/Media routes consume public host bindings. Commerce mounted catalog read/list/detail and structural/reference paths, Cart pricing/availability and Pricing commands now use selected bindings; concrete Product read carrier is removed from mounted state. Commerce [REST](../../rustok-commerce/src/controllers/mod.rs) and [GraphQL compatibility](../../rustok-commerce/src/graphql_runtime.rs) retain explicit embedded test/detached baselines; separate [JournaledCheckoutService](../../rustok-commerce/src/services/journaled_checkout.rs#L112) constructs CatalogService. No current mounted caller of that last compatibility service was identified. | Use explicit host-selected narrow port carriers (Pricing already has the pattern). Distinguish mounted host absence/owner disabled from an explicitly detached embedded test profile. Never select a local owner after a chosen provider fails. Retain composition roots in server/Distribution rather than removing their legitimate owner imports. Review Commerce's runtime reexported DTOs and public error mapping; leave implementation/ORM errors inside Product. Do not require a separate package or publish unused compatibility APIs. |
 | **P2 Product deletion → Bundles / Relations / Commerce collections** | Product commands explicitly clean Inventory and Pricing, then delete Product/SKU and emit ProductDeleted/VariantDeleted ([commands.rs:1507,2194](../src/services/catalog/commands.rs)). However DB cascades also silently mutate foreign owner rows: [Bundle owner/item Product+SKU FKs](../../rustok-product-bundles/src/migrations/m20261017_000004_enforce_bundle_tenant_integrity.rs), [Relations source and target FKs](../../rustok-product-relations/src/migrations/m20260921_000002_enforce_product_foreign_keys.rs), [Commerce collection/category-product links](../../rustok-commerce/src/migrations/m20250130_000017_create_commerce_collections.rs). Those lifecycle edges are not Cargo dependencies or normal call edges. | Preserve native FK integrity today; first verify required Bundle/Relation/Collection owner invariants on Product/SKU deletion, unpublication and replay (including affected surviving bundles, revisions/events and Index refresh). Where an explicit owner action is needed, use native transaction participant or durable idempotent owner event, depending on invariant. Do not remove constraints or claim cross-database atomicity just to satisfy FBA. |
 | **P2 Product → Flex migration; Product → Events service** | Product's Flex direct dependency is a `migrations` feature (workspace default disabled); [cache-generation migration](../src/migrations/m20260716_000002_add_product_field_cache_generation_trigger.rs) calls Flex schema helpers, no ordinary Flex runtime calls found. Product donor reads its owned `product_field_definitions` in the shared native write snapshot; selected Flex read/projection already exists. Product standalone [service.rs:291](../src/bin/service.rs#L291) calls Events `database_publisher`; ordinary server code uses the host TransactionalEventBus. | Separate migration-owned schema prerequisite/helper from runtime classification, preserving historical migration identity, shared generation trigger and atomic receipts; do not replace borrowed donor schema snapshot with unrelated remote read. Move standalone Events provider selection to explicit composition/published transport factory, keep actual transactional delivery semantics. Both edges still block Product's strict layout; no new ordinary Product→Flex or Product→Events domain API is required. |
 | **P2 Product ↔ Search/Index native composition** | Distribution [named search](../../rustok-distribution/src/product_search.rs#L64) receives Arc<CatalogService> and calls native candidate admission and channel copy projection; [axis-filter helper](../../rustok-distribution/src/product_index/attribute_terms.rs#L49) uses concrete CatalogService for owner category resolution. Product [search source factory](../src/search_projection.rs) uses selected Product catalog with Search embedded ports. `ProductStorefrontCatalogListPort` and `ProductStorefrontStockHydrator` are pure host binding traits in runtime, with real Distribution and server implementations. | Preserve trusted Product-owned SQL definitions in Distribution native composition as in Pricing/Inventory fences. Where Distribution calls owner business operations directly, publish selected native snapshot/axis/copy contract with generic handle and owner facts; keep one borrowed snapshot, exact locale/tenant/channel/EAV/revision evidence. Move pure list/stock binding types (and carrier) to ports if consumers need them. Channel/Search embedded ports still have storage dependencies in their own packages, separate FBA work. Do not turn internal graph comparisons into storefront serving. |

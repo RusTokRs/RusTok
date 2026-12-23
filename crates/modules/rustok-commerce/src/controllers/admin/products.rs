@@ -90,7 +90,7 @@ pub async fn list_products(
         None => port_context,
     };
     let products = runtime
-        .product_catalog_read_port()
+        .product_catalog_read_port()?
         .list_admin_products(
             port_context.clone(),
             rustok_product::AdminProductsRequest {
@@ -273,7 +273,7 @@ pub async fn show_product(
         None => port_context,
     };
     let product = runtime
-        .product_catalog_read_port()
+        .product_catalog_read_port()?
         .read_product_projection(
             port_context.clone(),
             rustok_product::ProductProjectionRequest {

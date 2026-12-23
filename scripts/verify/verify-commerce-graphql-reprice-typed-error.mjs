@@ -59,7 +59,7 @@ requireText(
 );
 requireText(
   cartMutationSource,
-  "crate::prepare_storefront_cart_context(",
+  "prepare_storefront_cart_context_with_selected_pricing(",
   "mounted cart mutation atomic context preparation",
 );
 
@@ -166,7 +166,7 @@ for (const [value, label] of [
 
 for (const [value, label] of [
   [
-    "super::cart::contextual_pricing_read_port(",
+    "pricing_read_port.map(super::cart::contextual_pricing_read_port)",
     "contextual pricing owner factory",
   ],
   [
@@ -192,8 +192,8 @@ for (const [value, label] of [
 
 requireText(
   typedSource,
-  "crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(",
-  "selected Product runtime in aliased Pricing constructor",
+  "pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>",
+  "selected Pricing port argument",
 );
 forbidText(
   typedSource,

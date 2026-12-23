@@ -421,6 +421,20 @@ receipt or downstream event/outbox completion is claimed; Product step 8 remains
   `ports` paths now use the same admitted wrapper; the raw persistence implementation is private.
   Touched Inventory entry logs retain bounded request facts, not caller payloads.
 
+### Mounted catalog and selected Pricing read/write continuation (2026-12-23)
+
+REST and GraphQL receive explicit optional Product catalog, structural proof,
+legacy HTTP list, filtered list, stock-hydrated detail, command/schema/Media
+capabilities. Mounted state no longer holds Product read runtime. Existing
+Cart quantity, context and payment preparation now select host Pricing and
+Inventory availability instead of recreating owners; the original observation
+guard, exact SKU/parent/quantity/currency/channel correlation and single guarded
+Cart write remain. Empty context updates may proceed without a Pricing reader;
+new SKU quotes fail closed without one. Pricing query/preview/write paths
+select read and write independently from host composition (no local fallback
+when an explicit provider lacks its other capability). Only a truly detached
+schema retains the compatibility baseline.
+
 ### Selected Product identity -> Pricing continuation (source only)
 
 Pricing read/write factories and Cart repricing retain the selected Product identity/native

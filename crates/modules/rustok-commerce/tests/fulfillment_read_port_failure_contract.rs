@@ -247,12 +247,40 @@ fn host_runtime_without_product_commands(
     fulfillment_port: Arc<dyn FulfillmentReadPort>,
     event_bus: &rustok_core::events::TransactionalEventBus,
 ) -> HostRuntimeContext {
+    host_runtime_without_product_runtime(db, fulfillment_port, event_bus).with_shared_value(
+        rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone()),
+    )
+}
+
+fn host_runtime_without_product_runtime(
+    db: &DatabaseConnection,
+    fulfillment_port: Arc<dyn FulfillmentReadPort>,
+    event_bus: &rustok_core::events::TransactionalEventBus,
+) -> HostRuntimeContext {
     let host = HostRuntimeContext::new(db.clone()).with_shared_value(event_bus.clone());
     #[cfg(feature = "marketplace-financial")]
     let host = host.with_shared_value(MarketplaceFinancialRuntime::in_process(db.clone()));
     let payment_provider_registry = PaymentProviderRegistry::with_manual_provider();
     let cart = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone());
+    let product =
+        rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
+    let pricing = rustok_pricing::in_process_pricing_read_port(
+        db.clone(),
+        event_bus.clone(),
+        product.clone(),
+        Some(rustok_pricing::PricingChannelRuntime::from(
+            rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+        )),
+        Some(rustok_region::in_process_region_read_port(db.clone())),
+    );
+    let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
+        rustok_commerce::services::context::embedded_inventory_product_reference(db),
+        db.clone(),
+        event_bus.clone(),
+    );
     host.with_shared_value(payment_provider_registry.clone())
+        .with_shared_value(Some(pricing))
+        .with_shared_value(Some(inventory.availability_port()))
         .with_shared_value(cart.storefront_port(db.clone()))
         .with_shared_value(cart)
         .with_shared_value(CommercePaymentReadRuntime::in_process(db.clone()))
@@ -303,10 +331,6 @@ fn host_runtime_without_product_commands(
         ))
         .with_shared_value(rustok_payment::PaymentCollectionRuntime::in_process(
             db.clone(),
-        ))
-        .with_shared_value(rustok_product::ProductCatalogReadRuntime::in_process(
-            db.clone(),
-            event_bus.clone(),
         ))
 }
 
@@ -456,13 +480,20 @@ async fn public_product_command_binding_can_mount_without_concrete_command_runti
     use rustok_product_ports::ProductCatalogCommandPort;
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
     let events = mock_transactional_event_bus();
-    let host = host_runtime_without_product_commands(
+    let host = host_runtime_without_product_runtime(
         &db,
         Arc::new(ScriptedFulfillmentReadPort::recording()),
         &events,
     );
+    let read = rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
     let owner = rustok_product::ProductCatalogCommandRuntime::in_process(db.clone(), events);
-    let selected = host.clone().with_shared_value(Some(owner.command_port()));
+    let selected = host
+        .clone()
+        .with_shared_value(Some(read.read_port()))
+        .with_shared_value(Some(read.storefront_detail_read_port()))
+        .with_shared_value(read.schema_read_port())
+        .with_shared_value(Some(owner.command_port()))
+        .with_shared_value(owner.schema_write_port());
     assert!(rustok_commerce::controllers::axum_router(&selected).is_ok());
     assert!(
         rustok_commerce::graphql_runtime::attach_schema_data(&GraphqlRuntimeInputs::new(selected))
@@ -485,7 +516,8 @@ async fn mounted_product_command_absence_refuses_even_if_request_inputs_have_an_
     seed_tenant(&db, tenant_id).await;
     enable_module(&db, tenant_id, "product").await;
     let mut auth = auth_context(tenant_id, Uuid::new_v4());
-    auth.permissions.push(Permission::PRODUCTS_UPDATE);
+    auth.permissions
+        .extend([Permission::PRODUCTS_UPDATE, Permission::PRODUCTS_READ]);
     struct ProductPolicy(Uuid);
     #[async_trait]
     impl rustok_api::module_policy::ModuleEffectivePolicyReader for ProductPolicy {
@@ -499,14 +531,17 @@ async fn mounted_product_command_absence_refuses_even_if_request_inputs_have_an_
             assert_eq!(tenant, self.0);
             Ok(rustok_api::ModuleEffectivePolicyView {
                 policy_revision: "fixture".into(),
-                decisions: vec![rustok_api::ModuleEffectivePolicyDecisionView {
-                    module_slug: "product".into(),
-                    enabled: true,
-                    selection_source:
-                        rustok_api::ModuleEffectivePolicySelectionSource::TenantOverride,
-                    denial_reasons: Vec::new(),
-                    policy_revision: "fixture".into(),
-                }],
+                decisions: ["product", "commerce"]
+                    .into_iter()
+                    .map(|slug| rustok_api::ModuleEffectivePolicyDecisionView {
+                        module_slug: slug.into(),
+                        enabled: true,
+                        selection_source:
+                            rustok_api::ModuleEffectivePolicySelectionSource::TenantOverride,
+                        denial_reasons: Vec::new(),
+                        policy_revision: "fixture".into(),
+                    })
+                    .collect(),
             })
         }
     }
@@ -518,7 +553,9 @@ async fn mounted_product_command_absence_refuses_even_if_request_inputs_have_an_
         );
     let absent = ordinary
         .clone()
-        .with_shared_value(None::<Arc<dyn ProductCatalogCommandPort>>);
+        .with_shared_value(None::<Arc<dyn ProductCatalogCommandPort>>)
+        .with_shared_value(None::<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>)
+        .with_shared_value(None::<Arc<dyn rustok_pricing::PricingReadPort>>);
     let product_id = Uuid::new_v4();
     let rest = rest_router_with_host(&absent, tenant_context(tenant_id), auth.clone())
         .oneshot(
@@ -577,6 +614,28 @@ async fn mounted_product_command_absence_refuses_even_if_request_inputs_have_an_
         extensions.get("retryable"),
         Some(&async_graphql::Value::from(true))
     );
+    for (query, expected) in [
+        (
+            format!(r#"{{ product(tenantId:"{tenant_id}", id:"{product_id}") {{ id }} }}"#),
+            "PRODUCT_TEMPORARILY_UNAVAILABLE",
+        ),
+        (
+            format!(
+                r#"{{ adminPricingProduct(tenantId:"{tenant_id}", id:"{product_id}") {{ id }} }}"#
+            ),
+            "PRICING_TEMPORARILY_UNAVAILABLE",
+        ),
+    ] {
+        let response = schema.execute(query).await;
+        assert_eq!(response.errors.len(), 1, "{:?}", response.errors);
+        assert_eq!(
+            response.errors[0]
+                .extensions
+                .as_ref()
+                .and_then(|e| e.get("code")),
+            Some(&async_graphql::Value::from(expected))
+        );
+    }
 }
 
 struct RejectCartContextPatch {

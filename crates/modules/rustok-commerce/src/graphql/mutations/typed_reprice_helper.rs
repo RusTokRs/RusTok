@@ -156,10 +156,9 @@ fn reprice_graphql_error(
 }
 
 pub(crate) async fn reprice_storefront_cart_line_items(
-    db: &sea_orm::DatabaseConnection,
+    pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
-    event_bus: &rustok_core::events::TransactionalEventBus,
     cart_storefront_port: &dyn CartStorefrontPort,
     cart: crate::dto::CartResponse,
 ) -> Result<crate::dto::CartResponse> {
@@ -176,14 +175,7 @@ pub(crate) async fn reprice_storefront_cart_line_items(
     let cart_line_item_count = cart.line_items.len();
     let pricing_context = rustok_cart::CartPricingContextGuard::capture(&cart)
         .map_err(|error| public_graphql_error(error.retryable))?;
-    let pricing_read_port = super::cart::contextual_pricing_read_port(
-        db.clone(),
-        event_bus.clone(),
-        crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-            db.clone(),
-            event_bus.clone(),
-        ),
-    );
+    let pricing_read_port = pricing_read_port.map(super::cart::contextual_pricing_read_port);
     let mut updates = Vec::new();
 
     for line_item in &cart.line_items {
@@ -196,8 +188,11 @@ pub(crate) async fn reprice_storefront_cart_line_items(
             cart.id,
             line_item.id,
         );
+        let pricing = pricing_read_port
+            .as_deref()
+            .ok_or_else(|| public_graphql_error(true))?;
         let resolved_price: rustok_pricing::ResolvedPrice = crate::read_storefront_cart_line_quote(
-            pricing_read_port.as_ref(),
+            pricing,
             pricing_port_context.clone(),
             &cart,
             line_item.id,

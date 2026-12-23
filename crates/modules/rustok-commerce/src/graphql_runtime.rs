@@ -17,9 +17,7 @@ use rustok_fulfillment_ports::{
 use rustok_order::OrderPostOrderCommandRuntime;
 use rustok_order::{OrderAdminCommandRuntime, OrderReadPort, in_process_order_read_port};
 use rustok_payment::providers::PaymentProviderRegistry;
-use rustok_product::{
-    ProductCatalogCommandRuntime, ProductCatalogReadRuntime, ProductStorefrontCatalogListRuntime,
-};
+use rustok_product::{ProductCatalogCommandRuntime, ProductCatalogReadRuntime};
 use sea_orm::DatabaseConnection;
 
 mod fulfillment_commands;
@@ -270,16 +268,13 @@ tokio::task_local! {
     static CURRENT_COMMERCE_FULFILLMENT_READ_CALL_CONTEXT: CommerceFulfillmentReadCallContext;
     static CURRENT_COMMERCE_ORDER_READ_RUNTIME: CommerceOrderReadRuntime;
     static CURRENT_COMMERCE_ORDER_READ_CALL_CONTEXT: CommerceOrderReadCallContext;
-    static CURRENT_COMMERCE_PRICING_REGION_READ_PORT: Option<rustok_pricing::PricingRegionReadPort>;
-    static CURRENT_COMMERCE_PRICING_CHANNEL_RUNTIME: Option<rustok_pricing::PricingChannelRuntime>;
-    static CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME: ProductCatalogReadRuntime;
 }
 
 /// Resolver-scoped bridge from schema runtime data to private compatibility facades.
 ///
-/// The mounted extension carries Payment, shipping-option, fulfillment-lifecycle, order, and
-/// Product owner capabilities plus validated request-owned identity/channel/locale facts so every
-/// included Commerce resolver uses host-selected adapters for the current async task.
+/// The mounted extension carries Payment, shipping-option, fulfillment-lifecycle and order
+/// capabilities for private compatibility readers. Product and Pricing resolve explicit
+/// schema/host capability bindings directly; neither is reconstructed from task-local state.
 #[derive(Default)]
 pub struct CommerceShippingOptionReadScope;
 
@@ -300,17 +295,6 @@ impl Extension for CommerceShippingOptionReadScopeExtension {
         next: NextResolve<'_>,
     ) -> ServerResult<Option<Value>> {
         let Some(runtime_data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() else {
-            if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
-                return CURRENT_COMMERCE_PRICING_CHANNEL_RUNTIME
-                    .scope(
-                        inputs.shared_get::<rustok_pricing::PricingChannelRuntime>(),
-                        CURRENT_COMMERCE_PRICING_REGION_READ_PORT.scope(
-                            inputs.shared_get::<rustok_pricing::PricingRegionReadPort>(),
-                            next.run(ctx, info),
-                        ),
-                    )
-                    .await;
-            }
             return next.run(ctx, info).await;
         };
         let order_call_context = CommerceOrderReadCallContext::from_extension_context(ctx);
@@ -329,19 +313,8 @@ impl Extension for CommerceShippingOptionReadScopeExtension {
                         fulfillment_call_context,
                         CURRENT_COMMERCE_ORDER_READ_CALL_CONTEXT.scope(
                             order_call_context,
-                            CURRENT_COMMERCE_ORDER_READ_RUNTIME.scope(
-                                runtime_data.order_read_runtime(),
-                                CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME.scope(
-                                    runtime_data.product_catalog_read_runtime(),
-                                    CURRENT_COMMERCE_PRICING_CHANNEL_RUNTIME.scope(
-                                        runtime_data.pricing_channel_runtime(),
-                                        CURRENT_COMMERCE_PRICING_REGION_READ_PORT.scope(
-                                            runtime_data.pricing_region_read_port.clone(),
-                                            next.run(ctx, info),
-                                        ),
-                                    ),
-                                ),
-                            ),
+                            CURRENT_COMMERCE_ORDER_READ_RUNTIME
+                                .scope(runtime_data.order_read_runtime(), next.run(ctx, info)),
                         ),
                     ),
                 ),
@@ -413,60 +386,49 @@ pub(crate) fn native_pricing_channel_runtime(
     ))
 }
 
-/// Mounted GraphQL scopes preserve absence. Only detached schemas retain the
-/// explicit native compatibility composition.
-pub(crate) fn pricing_channel_runtime_for_current_graphql_scope(
-    db: DatabaseConnection,
-) -> Option<rustok_pricing::PricingChannelRuntime> {
-    CURRENT_COMMERCE_PRICING_CHANNEL_RUNTIME
-        .try_with(Clone::clone)
-        .unwrap_or_else(|_| native_pricing_channel_runtime(db))
-}
-
-/// Mounted GraphQL scopes preserve absence; detached schemas compose the native Region reader.
-pub(crate) fn pricing_region_read_port_for_current_graphql_scope(
-    db: DatabaseConnection,
-) -> Option<rustok_pricing::PricingRegionReadPort> {
-    CURRENT_COMMERCE_PRICING_REGION_READ_PORT
-        .try_with(Clone::clone)
-        .unwrap_or_else(|_| Some(rustok_region::in_process_region_read_port(db)))
-}
-
-pub(crate) fn product_catalog_read_runtime_for_current_graphql_scope(
+// Explicit compatibility baseline only for schemas with neither mounted data nor host inputs.
+fn detached_product_catalog_read_runtime(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> ProductCatalogReadRuntime {
-    CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME
-        .try_with(Clone::clone)
-        .unwrap_or_else(|_| {
-            let pricing = rustok_pricing::in_process_product_pricing_port(
-                Some(rustok_product::in_process_product_variant_pricing_reference_port()),
-                event_bus.clone(),
-                pricing_channel_runtime_for_current_graphql_scope(db.clone()),
-            );
-            let inventory = rustok_inventory::in_process_product_inventory_port(
-                crate::services::context::embedded_inventory_transaction_reference(),
-                db.clone(),
-                event_bus.clone(),
-            );
-            ProductCatalogReadRuntime::in_process_with_collaborators(
-                db,
-                event_bus,
-                Some(pricing),
-                Some(inventory),
-                None,
-            )
-        })
+    let pricing = rustok_pricing::in_process_product_pricing_port(
+        Some(rustok_product::in_process_product_variant_pricing_reference_port()),
+        event_bus.clone(),
+        native_pricing_channel_runtime(db.clone()),
+    );
+    let inventory = rustok_inventory::in_process_product_inventory_port(
+        crate::services::context::embedded_inventory_transaction_reference(),
+        db.clone(),
+        event_bus.clone(),
+    );
+    ProductCatalogReadRuntime::in_process_with_collaborators(
+        db,
+        event_bus,
+        Some(pricing),
+        Some(inventory),
+        None,
+    )
 }
 
-/// The mounted GraphQL scope retains the deployment-selected Product owner.
-/// Only an explicitly detached schema uses the native shared-transaction
-/// compatibility proof. External read owners never fall back to local tables.
-pub(crate) fn product_structural_reference_for_current_graphql_scope()
--> Option<Arc<rustok_product::NativeProductStructuralReferencePort>> {
-    CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME
-        .try_with(|runtime| runtime.structural_reference_port())
-        .unwrap_or_else(|_| Some(rustok_product::in_process_product_structural_reference_port()))
+fn selected_product_structural_reference_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<Arc<rustok_product::NativeProductStructuralReferencePort>> {
+    host.shared_get::<Option<Arc<rustok_product::NativeProductStructuralReferencePort>>>()
+        .unwrap_or_else(|| {
+            host.shared_get::<ProductCatalogReadRuntime>()
+                .and_then(|owner| owner.structural_reference_port())
+        })
+}
+pub(crate) fn selected_product_structural_reference_port(
+    ctx: &Context<'_>,
+) -> Option<Arc<rustok_product::NativeProductStructuralReferencePort>> {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.product_structural_reference_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_product_structural_reference_from_host(inputs.host());
+    }
+    Some(rustok_product::in_process_product_structural_reference_port())
 }
 
 fn detached_product_command_runtime(
@@ -476,7 +438,7 @@ fn detached_product_command_runtime(
     let pricing = rustok_pricing::in_process_product_pricing_port(
         Some(rustok_product::in_process_product_variant_pricing_reference_port()),
         event_bus.clone(),
-        pricing_channel_runtime_for_current_graphql_scope(db.clone()),
+        native_pricing_channel_runtime(db.clone()),
     );
     let inventory = rustok_inventory::in_process_product_inventory_port(
         crate::services::context::embedded_inventory_transaction_reference(),
@@ -542,8 +504,6 @@ pub(crate) fn selected_product_command_from_host(
 
 pub(crate) fn selected_product_catalog_read_port(
     ctx: &Context<'_>,
-    db: DatabaseConnection,
-    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>> {
     if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         return data.product_catalog_read_port.clone();
@@ -551,7 +511,14 @@ pub(crate) fn selected_product_catalog_read_port(
     if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
         return selected_product_read_from_host(inputs.host());
     }
-    Some(product_catalog_read_runtime_for_current_graphql_scope(db, event_bus).read_port())
+    Some(
+        detached_product_catalog_read_runtime(
+            ctx.data_opt::<DatabaseConnection>()?.clone(),
+            ctx.data_opt::<rustok_core::events::TransactionalEventBus>()?
+                .clone(),
+        )
+        .read_port(),
+    )
 }
 
 pub(crate) fn selected_product_schema_read_port(
@@ -565,7 +532,7 @@ pub(crate) fn selected_product_schema_read_port(
     if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
         return selected_product_schema_read_from_host(inputs.host());
     }
-    product_catalog_read_runtime_for_current_graphql_scope(db, event_bus).schema_read_port()
+    detached_product_catalog_read_runtime(db, event_bus).schema_read_port()
 }
 
 pub(crate) fn selected_product_command_port(
@@ -596,6 +563,119 @@ pub(crate) fn selected_product_schema_write_port(
     detached_product_command_runtime(db, event_bus).schema_write_port()
 }
 
+pub(crate) fn selected_product_detail_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>> {
+    host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>>>()
+        .unwrap_or_else(|| {
+            host.shared_get::<ProductCatalogReadRuntime>()
+                .map(|owner| owner.storefront_detail_read_port())
+        })
+}
+pub(crate) fn selected_product_http_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<Arc<dyn rustok_product_ports::ProductStorefrontHttpReadPort>> {
+    host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductStorefrontHttpReadPort>>>()
+        .unwrap_or_else(|| {
+            host.shared_get::<ProductCatalogReadRuntime>()
+                .and_then(|owner| owner.storefront_http_read_port())
+        })
+}
+fn selected_product_list_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<rustok_product_ports::ProductStorefrontCatalogListRuntime> {
+    host.shared_get::<Option<rustok_product_ports::ProductStorefrontCatalogListRuntime>>()
+        .unwrap_or_else(|| {
+            host.shared_get::<rustok_product_ports::ProductStorefrontCatalogListRuntime>()
+        })
+}
+pub(crate) fn selected_product_detail_port(
+    ctx: &Context<'_>,
+) -> Option<Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>> {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.product_detail_read_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_product_detail_from_host(inputs.host());
+    }
+    Some(
+        detached_product_catalog_read_runtime(
+            ctx.data_opt::<DatabaseConnection>()?.clone(),
+            ctx.data_opt::<rustok_core::events::TransactionalEventBus>()?
+                .clone(),
+        )
+        .storefront_detail_read_port(),
+    )
+}
+pub(crate) fn selected_pricing_read_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<Arc<dyn rustok_pricing::PricingReadPort>> {
+    host.shared_get::<Option<Arc<dyn rustok_pricing::PricingReadPort>>>()
+        .unwrap_or_else(|| host.shared_get::<Arc<dyn rustok_pricing::PricingReadPort>>())
+}
+fn selected_pricing_write_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<Arc<dyn rustok_pricing::PricingWritePort>> {
+    host.shared_get::<Option<Arc<dyn rustok_pricing::PricingWritePort>>>()
+        .unwrap_or_else(|| host.shared_get::<Arc<dyn rustok_pricing::PricingWritePort>>())
+}
+pub(crate) fn selected_pricing_write_port(
+    ctx: &Context<'_>,
+    db: DatabaseConnection,
+    events: rustok_core::events::TransactionalEventBus,
+) -> Option<Arc<dyn rustok_pricing::PricingWritePort>> {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.pricing_write_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_pricing_write_from_host(inputs.host());
+    }
+    Some(rustok_pricing::in_process_pricing_write_port(
+        db.clone(),
+        events.clone(),
+        detached_product_catalog_read_runtime(db.clone(), events),
+        native_pricing_channel_runtime(db),
+    ))
+}
+pub(crate) fn selected_inventory_availability_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>> {
+    host.shared_get::<Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>>()
+        .unwrap_or_else(|| {
+            host.shared_get::<rustok_inventory::InventoryCheckoutRuntime>()
+                .map(|owner| owner.availability_port())
+        })
+}
+pub(crate) fn selected_pricing_read_port(
+    ctx: &Context<'_>,
+    db: DatabaseConnection,
+    events: rustok_core::events::TransactionalEventBus,
+) -> Option<Arc<dyn rustok_pricing::PricingReadPort>> {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.pricing_read_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_pricing_read_from_host(inputs.host());
+    }
+    // Only completely detached schemas compose the explicit native baseline.
+    Some(rustok_pricing::in_process_pricing_read_port(
+        db.clone(),
+        events.clone(),
+        detached_product_catalog_read_runtime(db.clone(), events),
+        native_pricing_channel_runtime(db.clone()),
+        Some(rustok_region::in_process_region_read_port(db)),
+    ))
+}
+pub(crate) fn selected_inventory_availability_port(
+    ctx: &Context<'_>,
+) -> Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>> {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.inventory_availability_port.clone();
+    }
+    ctx.data_opt::<GraphqlRuntimeInputs>()
+        .and_then(|inputs| selected_inventory_availability_from_host(inputs.host()))
+}
+
 /// Host-composed owner capabilities available to mounted Commerce GraphQL resolvers.
 ///
 /// Payment is mandatory for the Commerce module and is therefore required from host composition.
@@ -619,14 +699,19 @@ pub struct CommerceGraphqlRuntimeData {
     order_read_runtime: CommerceOrderReadRuntime,
     order_admin_command_runtime: OrderAdminCommandRuntime,
     order_post_order_command_runtime: OrderPostOrderCommandRuntime,
-    product_catalog_read_runtime: ProductCatalogReadRuntime,
-    pricing_channel_runtime: Option<rustok_pricing::PricingChannelRuntime>,
-    pricing_region_read_port: Option<rustok_pricing::PricingRegionReadPort>,
-    product_storefront_catalog_list_runtime: Option<ProductStorefrontCatalogListRuntime>,
+    product_structural_reference_port:
+        Option<Arc<rustok_product::NativeProductStructuralReferencePort>>,
+    pricing_write_port: Option<Arc<dyn rustok_pricing::PricingWritePort>>,
+    product_storefront_catalog_list_runtime:
+        Option<rustok_product_ports::ProductStorefrontCatalogListRuntime>,
+    product_detail_read_port:
+        Option<Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>>,
     product_catalog_command_port: Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>,
     product_schema_write_port: Option<Arc<dyn rustok_product_ports::ProductCatalogSchemaWritePort>>,
     product_schema_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>>,
     product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
+    pricing_read_port: Option<Arc<dyn rustok_pricing::PricingReadPort>>,
+    inventory_availability_port: Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>,
 }
 
 impl CommerceGraphqlRuntimeData {
@@ -679,17 +764,9 @@ impl CommerceGraphqlRuntimeData {
         self.order_post_order_command_runtime.clone()
     }
 
-    pub fn pricing_channel_runtime(&self) -> Option<rustok_pricing::PricingChannelRuntime> {
-        self.pricing_channel_runtime.clone()
-    }
-
-    pub fn product_catalog_read_runtime(&self) -> ProductCatalogReadRuntime {
-        self.product_catalog_read_runtime.clone()
-    }
-
     pub fn product_storefront_catalog_list_runtime(
         &self,
-    ) -> Option<&ProductStorefrontCatalogListRuntime> {
+    ) -> Option<&rustok_product_ports::ProductStorefrontCatalogListRuntime> {
         self.product_storefront_catalog_list_runtime.as_ref()
     }
 }
@@ -786,19 +863,20 @@ pub fn attach_schema_data(
             .ok_or(CommerceGraphqlRuntimeError::MissingHostDependency(
                 "OrderPostOrderCommandRuntime",
             ))?,
-        pricing_channel_runtime: inputs.shared_get::<rustok_pricing::PricingChannelRuntime>(),
-        pricing_region_read_port: inputs.shared_get::<rustok_pricing::PricingRegionReadPort>(),
-        product_catalog_read_runtime: inputs.shared_get::<ProductCatalogReadRuntime>().ok_or(
-            CommerceGraphqlRuntimeError::MissingHostDependency("ProductCatalogReadRuntime"),
-        )?,
+        product_structural_reference_port: selected_product_structural_reference_from_host(
+            inputs.host(),
+        ),
+        pricing_write_port: selected_pricing_write_from_host(inputs.host()),
         // Embedded schemas that do not expose the filtered list can omit this
         // capability. The resolver itself fails closed; it never creates a provider.
-        product_storefront_catalog_list_runtime: inputs
-            .shared_get::<ProductStorefrontCatalogListRuntime>(),
+        product_storefront_catalog_list_runtime: selected_product_list_from_host(inputs.host()),
+        product_detail_read_port: selected_product_detail_from_host(inputs.host()),
         product_catalog_command_port,
         product_schema_write_port: selected_product_schema_write_from_host(inputs.host()),
         product_schema_read_port: selected_product_schema_read_from_host(inputs.host()),
         product_catalog_read_port: selected_product_read_from_host(inputs.host()),
+        pricing_read_port: selected_pricing_read_from_host(inputs.host()),
+        inventory_availability_port: selected_inventory_availability_from_host(inputs.host()),
     })
 }
 
@@ -1179,9 +1257,41 @@ mod product_port_selection_tests {
         let events = rustok_test_utils::mock_transactional_event_bus();
         let read = ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
         let command = ProductCatalogCommandRuntime::in_process(db.clone(), events.clone());
+        let pricing = rustok_pricing::in_process_pricing_read_port(
+            db.clone(),
+            events.clone(),
+            read.clone(),
+            native_pricing_channel_runtime(db.clone()),
+            Some(rustok_region::in_process_region_read_port(db.clone())),
+        );
+        let pricing_write = rustok_pricing::in_process_pricing_write_port(
+            db.clone(),
+            events.clone(),
+            read.clone(),
+            native_pricing_channel_runtime(db.clone()),
+        );
+        let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
+            crate::services::context::embedded_inventory_product_reference(&db),
+            db.clone(),
+            events.clone(),
+        );
         let host = rustok_api::HostRuntimeContext::new(db.clone())
             .with_shared_value(read.clone())
-            .with_shared_value(command.clone());
+            .with_shared_value(command.clone())
+            .with_shared_value(pricing.clone())
+            .with_shared_value(pricing_write.clone())
+            .with_shared_value(inventory.clone());
+        assert!(selected_product_detail_from_host(&host).is_some());
+        assert!(selected_product_http_from_host(&host).is_some());
+        assert!(Arc::ptr_eq(
+            &pricing,
+            &selected_pricing_read_from_host(&host).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &pricing_write,
+            &selected_pricing_write_from_host(&host).unwrap()
+        ));
+        assert!(selected_inventory_availability_from_host(&host).is_some());
         assert!(selected_product_read_from_host(&host).is_some());
         assert!(selected_product_command_from_host(&host).is_some());
         assert!(selected_product_schema_read_from_host(&host).is_some());
@@ -1190,7 +1300,19 @@ mod product_port_selection_tests {
             .with_shared_value(None::<Arc<dyn ProductCatalogReadPort>>)
             .with_shared_value(None::<Arc<dyn ProductCatalogCommandPort>>)
             .with_shared_value(None::<Arc<dyn ProductCatalogSchemaReadPort>>)
-            .with_shared_value(None::<Arc<dyn ProductCatalogSchemaWritePort>>);
+            .with_shared_value(None::<Arc<dyn ProductCatalogSchemaWritePort>>)
+            .with_shared_value(
+                None::<Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>>,
+            )
+            .with_shared_value(None::<Arc<dyn rustok_product_ports::ProductStorefrontHttpReadPort>>)
+            .with_shared_value(None::<Arc<dyn rustok_pricing::PricingReadPort>>)
+            .with_shared_value(None::<Arc<dyn rustok_pricing::PricingWritePort>>)
+            .with_shared_value(None::<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>);
+        assert!(selected_product_detail_from_host(&absent).is_none());
+        assert!(selected_product_http_from_host(&absent).is_none());
+        assert!(selected_pricing_read_from_host(&absent).is_none());
+        assert!(selected_pricing_write_from_host(&absent).is_none());
+        assert!(selected_inventory_availability_from_host(&absent).is_none());
         assert!(selected_product_read_from_host(&absent).is_none());
         assert!(selected_product_command_from_host(&absent).is_none());
         assert!(selected_product_schema_read_from_host(&absent).is_none());
@@ -1201,7 +1323,13 @@ mod product_port_selection_tests {
         let command_port = command.command_port();
         let schema_read = read.schema_read_port().unwrap();
         let schema_write = command.schema_write_port().unwrap();
+        let detail = read.storefront_detail_read_port();
+        let availability = inventory.availability_port();
         let pure = rustok_api::HostRuntimeContext::new(db)
+            .with_shared_value(Some(detail.clone()))
+            .with_shared_value(Some(pricing.clone()))
+            .with_shared_value(Some(pricing_write.clone()))
+            .with_shared_value(Some(availability.clone()))
             .with_shared_value(Some(read_port.clone()))
             .with_shared_value(Some(command_port.clone()))
             .with_shared_value(Some(schema_read.clone()))
@@ -1210,6 +1338,23 @@ mod product_port_selection_tests {
             &read_port,
             &selected_product_read_from_host(&pure).unwrap()
         ));
+        assert!(Arc::ptr_eq(
+            &detail,
+            &selected_product_detail_from_host(&pure).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &pricing,
+            &selected_pricing_read_from_host(&pure).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &pricing_write,
+            &selected_pricing_write_from_host(&pure).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &availability,
+            &selected_inventory_availability_from_host(&pure).unwrap()
+        ));
+
         assert!(Arc::ptr_eq(
             &command_port,
             &selected_product_command_from_host(&pure).unwrap()

@@ -23,7 +23,7 @@ const requireMarkers = (relative, markers) => {
 const nativePath = 'crates/modules/rustok-product/storefront/src/transport/catalog_list_native.rs';
 const graphqlPath = 'crates/modules/rustok-commerce/src/graphql/product_catalog.rs';
 const native = requireMarkers(nativePath, [
-  '.shared_get::<rustok_product::ProductStorefrontCatalogListRuntime>()',
+  '.shared_get::<Option<rustok_product_ports::ProductStorefrontCatalogListRuntime>>()',
   'leptos_axum::extract::<rustok_api::RequestTraceParent>()',
   'context.traceparent = traceparent;',
 ]);
@@ -49,7 +49,7 @@ for (const [relative, source] of [
   }
   for (const forbidden of [
     'product_read_port(&scope)',
-    'product_catalog_read_runtime_for_current_graphql_scope',
+    'detached_product_catalog_read_runtime',
     '::in_process',
     'rustok_index',
     'IndexQueryPort',
@@ -80,7 +80,9 @@ if ([...directImpl.matchAll(/\.list_filtered_published_products\s*\(/g)].length 
 requireMarkers('apps/server/src/services/commerce_provider_runtime.rs', [
   'compose_product_storefront_catalog_list(',
   'server.shared_insert(list.clone());',
-  'host.with_shared_value(runtime).with_shared_value(list)',
+  'selected.then(|| list.clone())',
+  '.with_shared_value(selected_list)',
+  'None::<rustok_product_ports::ProductStorefrontCatalogListRuntime>',
 ]);
 
 // The separate-process evidence must exercise the mounted Direct endpoints,

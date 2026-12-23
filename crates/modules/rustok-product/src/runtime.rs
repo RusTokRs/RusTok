@@ -19,73 +19,11 @@ use crate::{
     ProductStorefrontHttpReadPort, ProductStorefrontTagReadPort, ProductVariantIdentityReadPort,
 };
 
-/// The mounted filtered list operation. Facets and other reads retain their existing
-/// owner ports; this binding does not replace or wrap the entire Product read runtime.
-#[async_trait::async_trait]
-pub trait ProductStorefrontCatalogListPort: Send + Sync {
-    async fn list_filtered_published_products(
-        &self,
-        context: PortContext,
-        request: crate::FilteredPublishedProductsRequest,
-    ) -> Result<crate::StorefrontProductList, PortError>;
-}
-
-#[derive(Clone)]
-pub struct ProductStorefrontCatalogListRuntime {
-    port: Arc<dyn ProductStorefrontCatalogListPort>,
-}
-
-impl ProductStorefrontCatalogListRuntime {
-    pub fn new(port: Arc<dyn ProductStorefrontCatalogListPort>) -> Self {
-        Self { port }
-    }
-
-    pub async fn list_filtered_published_products(
-        &self,
-        context: PortContext,
-        request: crate::FilteredPublishedProductsRequest,
-    ) -> Result<crate::StorefrontProductList, PortError> {
-        let tag_id = request.query.tag_id;
-        let price_filter = request.query.price_filter.clone();
-        let page = self
-            .port
-            .list_filtered_published_products(context, request)
-            .await?;
-        if page.applied_tag_id != tag_id {
-            return Err(PortError::invariant_violation(
-                "product.storefront_catalog_tag_scope_mismatch",
-                "the Product catalog provider did not apply the requested tag",
-            ));
-        }
-        if page.applied_price_filter != price_filter {
-            return Err(PortError::invariant_violation(
-                "product.storefront_catalog_price_scope_mismatch",
-                "the Product catalog provider did not apply the requested price filter",
-            ));
-        }
-        Ok(page)
-    }
-
-    pub fn missing_binding() -> PortError {
-        PortError::unavailable(
-            "product.storefront_catalog_list_binding_unavailable",
-            "the Product storefront catalog list binding is unavailable",
-        )
-    }
-}
-
-pub use rustok_product_ports::ProductCatalogReadProfile;
-
-/// Buyer detail hydration selected by the host. This does not change owner
-/// identity reads, pricing quotes, checkout, or other catalog operations.
-#[async_trait::async_trait]
-pub trait ProductStorefrontStockHydrator: Send + Sync {
-    async fn hydrate_storefront_stock(
-        &self,
-        context: PortContext,
-        product: &mut crate::dto::ProductResponse,
-    ) -> Result<(), PortError>;
-}
+use rustok_product_ports::ProductStorefrontDetailReadPort;
+pub use rustok_product_ports::{
+    ProductCatalogReadProfile, ProductStorefrontCatalogListPort,
+    ProductStorefrontCatalogListRuntime, ProductStorefrontStockHydrator,
+};
 
 /// Canonical host-composed Product catalog read capability.
 ///
@@ -459,6 +397,10 @@ impl ProductCatalogReadRuntime {
                 "Product storefront detail deadline elapsed",
             )
         })?
+    }
+
+    pub fn storefront_detail_read_port(&self) -> Arc<dyn ProductStorefrontDetailReadPort> {
+        Arc::new(self.clone())
     }
 
     /// Search must read the same owner service and collaborators selected for Product.
@@ -986,5 +928,16 @@ mod tests {
             .expect("embedded schema service should remain available");
         assert!(Arc::ptr_eq(&taxonomy, &schema_service.taxonomy()));
         assert!(runtime.schema_write_port().is_some());
+    }
+}
+
+#[async_trait::async_trait]
+impl ProductStorefrontDetailReadPort for ProductCatalogReadRuntime {
+    async fn read_storefront_detail(
+        &self,
+        context: PortContext,
+        request: crate::StorefrontProductProjectionRequest,
+    ) -> Result<Option<crate::dto::ProductResponse>, PortError> {
+        ProductCatalogReadRuntime::read_storefront_detail(self, context, request).await
     }
 }

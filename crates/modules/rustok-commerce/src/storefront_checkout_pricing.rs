@@ -135,6 +135,15 @@ pub async fn prepare_storefront_cart_context(
     cart: &CartResponse,
     input: rustok_cart::UpdateCartContextInput,
 ) -> Result<rustok_cart::CartContextUpdateRequest, PortError> {
+    prepare_storefront_cart_context_with_selected_pricing(Some(pricing), context, cart, input).await
+}
+
+pub(crate) async fn prepare_storefront_cart_context_with_selected_pricing(
+    pricing: Option<&dyn PricingReadPort>,
+    context: PortContext,
+    cart: &CartResponse,
+    input: rustok_cart::UpdateCartContextInput,
+) -> Result<rustok_cart::CartContextUpdateRequest, PortError> {
     use rustok_cart::{
         CartContextPricing, CartContextPricingPlan, CartLineItemPricingUpdate,
         CartPricingContextGuard, CartPricingScope, CartStatus,
@@ -195,6 +204,12 @@ pub async fn prepare_storefront_cart_context(
                         quantity: Some(quantity),
                     },
                 };
+                let pricing = pricing.ok_or_else(|| {
+                    PortError::unavailable(
+                        "commerce.storefront_pricing_provider_missing",
+                        "Storefront Pricing provider is unavailable",
+                    )
+                })?;
                 let batch = pricing
                     .resolve_product_prices(read_context.clone(), request)
                     .await?;

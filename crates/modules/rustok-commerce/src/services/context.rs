@@ -373,6 +373,7 @@ pub fn embedded_inventory_transaction_reference()
     )
 }
 
+#[cfg(test)]
 pub(crate) fn inventory_product_reference_from_catalog(
     runtime: &rustok_product::ProductCatalogReadRuntime,
 ) -> rustok_inventory::InventoryProductAvailabilityRuntime {
