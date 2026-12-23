@@ -17,7 +17,7 @@ use rustok_api::{
     TenantContext, TenantContextExtension,
 };
 use rustok_cache::CacheService;
-use rustok_channel::{BindChannelModuleInput, ChannelResponse, ChannelService, CreateChannelInput};
+use rustok_channel::{ChannelResponse, ChannelService, CreateChannelInput};
 use rustok_core::{EventTransport, MigrationSource, ReliabilityLevel, SecurityContext};
 use rustok_events::{DomainEvent, EventEnvelope};
 use rustok_outbox::entity::{Column as SysEventColumn, SysEventStatus};
@@ -210,7 +210,39 @@ async fn production_native_storefront_reads_channel_and_unpublish_before_relay()
     start_tenant_cache_generation_listener(&runtime_ctx, cache.clone()).await?;
 
     let read_port = RecordingReadPort::new(Arc::new(ServerPagesCachePort::new(&cache)));
+    struct PagesPolicy(Uuid);
+    #[async_trait::async_trait]
+    impl rustok_api::module_policy::ModuleEffectivePolicyReader for PagesPolicy {
+        async fn resolve(
+            &self,
+            tenant: Uuid,
+        ) -> Result<
+            rustok_api::ModuleEffectivePolicyView,
+            rustok_api::module_policy::ModuleEffectivePolicyReaderError,
+        > {
+            assert_eq!(tenant, self.0);
+            Ok(rustok_api::ModuleEffectivePolicyView {
+                policy_revision: "fixture".into(),
+                decisions: vec![rustok_api::ModuleEffectivePolicyDecisionView {
+                    module_slug: "pages".into(),
+                    enabled: true,
+                    policy_revision: "fixture".into(),
+                    selection_source:
+                        rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
+                    denial_reasons: vec![],
+                }],
+            })
+        }
+    }
     let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(
+            rustok_api::module_policy::SharedModuleEffectivePolicyReader(Arc::new(PagesPolicy(
+                tenant_id,
+            ))),
+        )
+        .with_shared_value(rustok_channel::ports::in_process_active_selection_port(
+            db.clone(),
+        ))
         .with_shared_value(event_bus.clone())
         .with_shared_value(PagesCacheReadRuntime::new(Arc::new(read_port.clone())));
     let app = native_server_fn_router(host);
@@ -433,25 +465,8 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         "CREATE UNIQUE INDEX uq_channels_tenant_slug ON channels (tenant_id, slug)".to_string(),
     ))
     .await?;
-    db.execute_raw(Statement::from_string(
-        DbBackend::Sqlite,
-        "CREATE TABLE channel_module_bindings (\
-            id TEXT PRIMARY KEY NOT NULL, \
-            channel_id TEXT NOT NULL, \
-            module_slug TEXT NOT NULL, \
-            is_enabled INTEGER NOT NULL, \
-            settings TEXT NOT NULL, \
-            created_at TEXT NOT NULL, \
-            updated_at TEXT NOT NULL\
-        )"
-        .to_string(),
-    ))
-    .await?;
-    db.execute_raw(Statement::from_string(
-        DbBackend::Sqlite,
-        "CREATE UNIQUE INDEX uq_channel_module_binding ON channel_module_bindings (channel_id, module_slug)".to_string(),
-    ))
-    .await?;
+    db.execute_raw(Statement::from_string(DbBackend::Sqlite))
+        .await?;
 
     let manager = SchemaManager::new(&db);
     for migration in OutboxModule
@@ -671,16 +686,6 @@ async fn create_enabled_channel(
             name: name.to_string(),
             settings: None,
         })
-        .await?;
-    service
-        .bind_module(
-            channel.id,
-            BindChannelModuleInput {
-                module_slug: "pages".to_string(),
-                is_enabled: true,
-                settings: None,
-            },
-        )
         .await?;
     Ok(channel)
 }

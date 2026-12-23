@@ -791,7 +791,6 @@ mod tests {
                     updated_at: "2026-01-01T00:00:00Z".to_string(),
                 },
                 targets: vec![],
-                module_bindings: vec![],
                 oauth_apps: vec![],
             }],
             current_channel: None,
@@ -809,7 +808,6 @@ mod tests {
             channel_options: vec![],
             exact_names: Default::default(),
             legacy_names: Default::default(),
-            available_modules: vec![],
             oauth_apps: vec![],
         }
     }

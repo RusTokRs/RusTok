@@ -305,7 +305,6 @@ mod tests {
                         updated_at: Utc::now(),
                     },
                     targets: Vec::new(),
-                    module_bindings: Vec::new(),
                     oauth_apps: Vec::new(),
                 },
             }))

@@ -7,7 +7,7 @@
 - **Core Module Registration**: Exposes `ChannelModule` implementing `RusToKModule` (slug `"channel"`, kind `ModuleKind::Core`) and `MigrationSource`.
 - **Runtime Selected Marker**: `ChannelRuntimeSelected` proving channel module participation in runtime extension registration.
 - **Channel Service & Resolution**:
-  - `ChannelService` managing tenant-scoped channels, targets, module bindings, and OAuth apps.
+  - `ChannelService` managing tenant-scoped channels, targets, and OAuth apps.
   - Channel lifecycle commands: `create_channel`, `update_channel` (name/settings; the
     slug is immutable), `set_channel_active`, `delete_channel`, `set_default_channel_for_tenant`,
     `ensure_channel_for_tenant`. Deactivating or deleting the tenant default promotes the
@@ -25,16 +25,13 @@
     the complete tenant channel option list (no pagination, no silent truncation) for
     selectors and filters — storefronts pass `false`, admin filters pass `true`. Detail reads
     (`list_channel_details`, `list_channel_details_page`, `get_default_channel`,
-    `get_channel_by_host_target_value`) assemble targets, module bindings and OAuth apps with
-    three set-based queries per page, not three per channel.
+    `get_channel_by_host_target_value`) assemble targets and OAuth apps with
+    set-based queries per page, not per channel.
   - Deletes and target/binding removals are single scoped statements (`delete_many` +
     `rows_affected`), so a row can only be removed through the channel that owns it.
     `ChannelError::Conflict` marks a lost concurrency race; transports answer it with a
     retryable conflict (`409` on REST, `CHANNEL_CONCURRENT_CONFLICT` on Commerce GraphQL).
-  - `is_module_enabled_for_tenant(tenant_id, channel_id, module_slug)` is the only sanctioned
-    module gate for request paths: it checks channel ownership before the binding. The
-    unscoped `is_module_enabled` is an owner-internal convenience and must not be used where
-    the channel id came from a request.
+  - Active Channel identity reads are independent of Module Manager/Tenant eligibility. No live module binding CRUD remains.
   - `ChannelResolver`, `RequestFacts`, `ResolutionDecision`, `ResolutionOutcome` evaluating request facts against resolution rules.
   - `StoredChannelResolutionRule`, `ChannelResolutionRuleDefinition`, `ResolutionAction`, `ResolutionPredicate`.
 - **Ports & Transports**:

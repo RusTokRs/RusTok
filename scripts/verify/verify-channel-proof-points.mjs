@@ -165,9 +165,9 @@ assertAll('crates/modules/rustok-commerce/storefront/src/core/presentation.rs', 
   'channel_resolution_source',
   'channel_slug',
 ]);
-assertAll('crates/modules/rustok-commerce/tests/support.rs', [
+assertAll('crates/modules/rustok-commerce/tests/support/mod.rs', [
   'rustok_channel::entities',
-  'channel_module_binding::Entity',
+  'channel::Entity',
 ]);
 assertAll('crates/modules/rustok-commerce/tests/pricing_service_test/resolve.rs', [
   'test_resolve_variant_price_matches_channel_slug_without_channel_id',
@@ -176,7 +176,7 @@ assertAll('crates/modules/rustok-commerce/tests/pricing_service_test/resolve.rs'
 ]);
 assertAll('crates/modules/rustok-commerce/docs/README.md', [
   'ChannelContext',
-  'channel_module_bindings',
+  'ChannelContext',
   'channel_slug',
 ]);
 assertAll('crates/modules/rustok-commerce/README.md', [

@@ -40,9 +40,6 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
     for migration in ChannelModule
         .migrations()
         .into_iter()
-        .take_while(|migration| {
-            migration.name() != rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
-        })
         .chain(IndexModule.migrations())
         .chain(OutboxModule.migrations())
     {
@@ -336,7 +333,7 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
     assert_eq!(relay.process_pending_once(Some(10)).await?, 0);
 
     // The same sealed event remains valid for the ordinary SalesChannel Index:
-    // a Commerce denial changes the revision without deleting the Channel.
+    // deactivation changes the revision without deleting the Channel.
     let gamma = service.create_channel(create("gamma")).await?;
     assert_eq!(relay.process_pending_once(Some(10)).await?, 1);
     let (revision, false) = indexed(&db, tenant, gamma.id)
@@ -347,14 +344,7 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
     };
     for (offset, is_enabled) in [(1, false), (2, true)] {
         service
-            .bind_module(
-                gamma.id,
-                rustok_channel::BindChannelModuleInput {
-                    module_slug: "commerce".into(),
-                    is_enabled,
-                    settings: None,
-                },
-            )
+            .set_channel_active(tenant, gamma.id, is_enabled)
             .await?;
         assert_eq!(relay.process_pending_once(Some(10)).await?, 1);
         assert_eq!(

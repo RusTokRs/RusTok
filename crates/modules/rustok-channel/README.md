@@ -76,7 +76,7 @@ This crate intentionally ships a minimal v0 model:
 - `channel_index_tombstones` as storage-internal replay identity state
 - `channel_index_identity_generations` as tenant-scoped Product/SalesChannel relation freshness state
 - `channel_targets`
-- `channel_module_bindings`
+- `retired_channel_module_bindings` (immutable historical archive, not runtime storage)
 - `channel_oauth_apps`
 
 Current v0 wiring also includes:
@@ -92,7 +92,7 @@ Current v0 wiring also includes:
 - `web_domain` targets now use shared canonical normalization/validation (`scheme/path/port` trimming, lowercase, strict host validation), and host lookup reuses the same semantics as storage,
 - a thin REST bootstrap/write surface in `apps/server`, now including policy-set/rule authoring, extended rule update patches (priority/is_active/action/predicates), rule reorder endpoints, and runtime trace diagnostics in channel bootstrap,
 - `rustok-channel-admin` for Leptos admin composition, now including policy-set activation plus policy-rule authoring/edit/removal/reorder/enable-disable flows with build-profile-selected native `#[server]` transport and REST secondary path parity,
-- live proof points in `rustok-pages`, `rustok-blog`, `rustok-commerce`, and `rustok-forum`, where public read-path gating already uses `channel_module_bindings`/resolved host `ChannelContext`; pages/blog exercise metadata-based publication-level `channelSlugs` allowlists, commerce preserves channel snapshot through storefront cart/order/pricing flows without a second sales-channel domain, and forum locks topic/reply/SEO visibility through `forum_topic_channel_access` plus request channel slug filtering.
+- live proof points in `rustok-pages`, `rustok-blog`, `rustok-commerce`, and `rustok-forum`, where public read-path admission uses the resolved host `ChannelContext` and active Channel identity; pages/blog exercise metadata-based publication-level `channelSlugs` allowlists, commerce preserves channel snapshot through storefront cart/order/pricing flows without a second sales-channel domain, and forum locks topic/reply/SEO visibility through `forum_topic_channel_access` plus request channel slug filtering.
 
 Previously validated baseline:
 
@@ -410,7 +410,7 @@ the Channel runtime. The PostgreSQL fixture requires a disposable
 
 - Execute the permanent cache workflow and multi-replica durable-generation recovery scenarios.
 - Execute SalesChannel hard-delete, identity-reuse/movement, Product relation freshness, replay, reconciliation, and restart evidence before admitting an authoritative Index consumer.
-- Keep the current `channel_module_bindings + metadata` model for v0 while `pages` and `blog` continue to serve as proof points.
+- Channel identifies the delivery surface; content owners retain publication-level metadata allowlists and Module Manager/Tenant owns module eligibility.
 - Revisit a dedicated relation model only if future domains need stronger DB-level querying, authoring UX, or semantics that request-time filtering can no longer cover cleanly.
 - Decide later whether `target`, `connector`, and publishable credentials should become separate concepts.
 
@@ -455,14 +455,16 @@ Module Manager controls platform installation/activation. Tenant controls
 tenant-local module availability. Channel identifies a delivery surface and
 its frontend connections; it is not a second module control plane.
 
-Apply `m20261224_000024_retire_channel_module_bindings` before starting the
-new runtime. This migration takes the old binding-table write lock, refuses
-to proceed if any row explicitly disables a module or contains nonempty or
-invalid settings, and then prevents new INSERT/UPDATE operations. It never
-auto-enables a disabled surface, changes tenant module intent, or discards
-historical records. Existing neutral rows and ordinary Channel cascade deletes
-remain valid until the consumer/schema cleanup. An older API cannot reintroduce
-a denial during a rolling update.
+Apply both `m20261224_000024_retire_channel_module_bindings` and
+`m20261224_000025_archive_channel_module_bindings` before starting the new
+runtime. The first migration takes a write lock, refuses any explicit disable
+or nonempty/invalid settings, and prevents new INSERT/UPDATE operations. The
+second rechecks the frozen data, copies every neutral row into an independent,
+read-only `retired_channel_module_bindings` archive, verifies the row count and
+removes the live table. Historical rows survive later Channel deletion; rollback
+restores all rows only when every Channel identity still exists, otherwise it
+refuses and retains the archive. The host checks both journal entries, archive
+freeze, absence of the live table and neutral records before accepting traffic.
 
 For an existing database review affected rows first (PostgreSQL):
 

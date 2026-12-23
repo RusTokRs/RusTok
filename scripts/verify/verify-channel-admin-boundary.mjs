@@ -198,7 +198,6 @@ function assertChannelServerBoundary() {
     "pub struct CreateResolutionRuleRequest",
     "pub struct UpdateResolutionRuleRequest",
     "pub struct ReorderResolutionRulesRequest",
-    "pub struct AvailableChannelModuleItem",
     "pub struct AvailableChannelOauthAppItem",
     "pub fn create_resolution_policy_set_input",
     "pub fn create_resolution_rule_input",
@@ -235,7 +234,6 @@ function assertChannelServerBoundary() {
     "create_resolution_policy_set_input(tenant.id, input)",
     "create_resolution_rule_input(input)",
     "update_resolution_rule_input(input)",
-    "available_modules: Vec::new()",
     "AvailableChannelOauthAppItem",
   ]) {
     assertContains(controller, marker, `${controllerPath}: controller must consume owner channel contract ${marker}`);

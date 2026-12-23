@@ -162,10 +162,6 @@ pub(super) fn ChannelCard(
     );
     let oauth_bind_label = t(ui_locale.as_deref(), "channel.oauth.bind", "Bind OAuth App");
     let oauth_revoked_locale = ui_locale.clone();
-    let legacy_module_binding_warning = (!channel.module_bindings.is_empty()).then(|| {
-        t(ui_locale.as_deref(), "channel.card.legacyModuleBindings",
-          "Legacy module bindings are read-only until migration. Manage modules through Module Manager or Tenant; Channel only connects frontend targets.")
-    });
     let is_default_channel = channel.channel.is_default;
     let editing_target_id = RwSignal::new(Option::<String>::None);
     let editing_oauth_app_id = RwSignal::new(Option::<String>::None);
@@ -773,7 +769,7 @@ pub(super) fn ChannelCard(
     let lifecycle_delete_hint = StoredValue::new(t(
         ui_locale.as_deref(),
         "channel.card.deleteHint",
-        "This also removes its targets, module bindings, app bindings and policy rules.",
+        "This also removes its targets, app bindings and policy rules.",
     ));
     let make_default_button_label = t(
         ui_locale.as_deref(),
@@ -941,9 +937,6 @@ pub(super) fn ChannelCard(
                 </div>
             </div>
 
-            {legacy_module_binding_warning.map(|warning| view! {
-                <p class="mt-3 text-sm text-muted-foreground">{warning}</p>
-            })}
             <div class=card_sections_class>
                 {if shows_targets {
                     view! {

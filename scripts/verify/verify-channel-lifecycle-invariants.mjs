@@ -286,13 +286,14 @@ const checkedChildWrite = (name, args) => {
   requireText(checked, `.${name}_for_tenant_checked(`, `${name} trusted compatibility wrapper delegates to scoped owner writer`);
   return functionBody(service, `pub async fn ${name}_for_tenant_checked(`);
 };
+for (const legacy of ["pub async fn bind_module(", "pub async fn remove_module_binding(", "pub async fn is_module_enabled_for_tenant("]) {
+  if (service.includes(legacy)) problems.push("Legacy module authoring or admission survived retirement");
+}
 const childWrites = new Map([
   ["add_target", "channel_id, input"],
   ["update_target", "channel_id, target_id, input"],
   ["delete_target", "channel_id, target_id"],
-  ["bind_module", "channel_id, input"],
   ["bind_oauth_app", "channel_id, input"],
-  ["remove_module_binding", "channel_id, binding_id"],
   ["revoke_oauth_app_binding", "channel_id, binding_id"],
 ].map(([name, args]) => [name, checkedChildWrite(name, args)]));
 requireOrder(childWrites.get("add_target"), "clear_primary_target(&txn, channel_id, None, now)", ".insert(&txn)", "add_target demotes the previous primary before inserting");
@@ -452,7 +453,6 @@ requireText(classifyTarget, "Ok(_) => ChannelError::Conflict(", "unclaimed targe
 // Bind upserts and their read-back share one transaction, so a concurrent unbind
 // cannot turn a successful bind into a `Database(RecordNotInserted)`.
 for (const [name, identity] of [
-  ["bind_module", "Column::ModuleSlug.eq(&module_slug)"],
   ["bind_oauth_app", "Column::OauthAppId.eq(input.oauth_app_id)"],
 ]) {
   const body = childWrites.get(name);
@@ -494,7 +494,7 @@ requireText(channelTranslation, "rustok_events_module::owner_operation_receipts"
 if (channelTranslation.includes("rustok_outbox_storage"))
   problems.push("Channel translations must not call concrete Outbox storage");
 requireText(read(CONTROLLER), "rustok_auth_ports::embedded::read_active_oauth_application_options(", "REST admin uses Auth directory");
-for (const name of ["remove_module_binding", "revoke_oauth_app_binding"]) {
+for (const name of ["revoke_oauth_app_binding"]) {
   const body = childWrites.get(name);
   requireOrder(body, ".begin_channel_child_write(tenant_id, channel_id)", "Self::lock_channel_child_selection", `${name} rechecks the channel and locks the response row`);
   requireOrder(body, "Self::lock_channel_child_selection", ".exec(&txn)", `${name} locks the response before deleting`);
