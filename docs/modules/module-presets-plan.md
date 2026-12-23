@@ -2242,7 +2242,12 @@ to the [FBA layout](../backend/module-backend-implementation.md#remote-fba-modul
 The [unified FBA plan](../research/fluid-backend-architecture-unified-plan.md#first-command-through-the-selected-provider)
 uses this queue for owner migrations. Keep per-binding progress here. A
 verified embedded operation does not qualify a remote deployment or an
-independent package.
+independent package. Apply the [uniform public-contract standard and convergence
+gate](../research/fluid-backend-architecture-unified-plan.md#uniform-public-contract-standard-and-convergence)
+to each binding. After the migration, re-review the same inventory for
+consistent package structure, naming, API appearance and evidence, including
+bindings already marked complete. Keep the two pass results separate in the
+existing module rows and linked owner records.
 
 #### Migration queue
 

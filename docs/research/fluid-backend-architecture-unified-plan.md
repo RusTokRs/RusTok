@@ -31,8 +31,10 @@ and their actual consumers. Verify existing operations, including ones
 discovered while tracing a module. Keep isolated contract tests, host
 bindings and affected generator checks in this phase. After the
 [contract criteria](../roadmaps/platform-delivery.md#1-public-contracts-for-every-module)
-are met across the inventory, move to product builds and then installation
-and recovery. New features and remote deployment can wait.
+are met across the inventory, finish the [uniform public-contract conformance
+pass](#uniform-public-contract-standard-and-convergence) before moving to
+product builds and then installation and recovery. New features and remote
+deployment can wait.
 
 Apply the [API test plan](../roadmaps/platform-delivery.md#api-tests-during-contract-migration)
 as each consumer moves. Record owner contract, mounted API and installed
@@ -40,6 +42,100 @@ host results separately in the same operation record. Test each published
 transport against the same business outcome and its own response format.
 For an internal port or event, exercise the real caller or handler directly.
 Do not add an endpoint solely for testing.
+
+### Uniform public-contract standard and convergence
+
+**Target:** one architecture and one recognizable public-contract style
+across RusTok. A developer moving between modules should find the same
+boundary, vocabulary, layout, validation, provider selection and verification
+conventions without learning an unrelated local framework. Consistent structure
+and source appearance are a deliberate acceptance criterion, not optional
+cosmetic cleanup. Domain-specific semantics and necessary consistency
+requirements still differ.
+
+This is the delivery of the existing
+[contract-first decision](../../DECISIONS/2026-12-13-contract-first-fluid-architecture.md),
+not a new universal dispatcher or deployment model. Use two explicit passes
+in the existing [inventory](#public-contract-migration-by-module).
+
+#### Pass 1 — Complete migration and normalize guarantees
+
+Apply the following checklist to each real operator, UI, module, job and
+event-driven consumer as its boundary is migrated. Review both incoming and
+outgoing operations, including SQL/FK and asynchronous lifecycle effects that
+are not obvious from the direct import graph.
+
+| Dimension | Required standard |
+| --- | --- |
+| Ownership and dependency | One canonical owner and source of truth; consumers depend on the narrow published operation, not the owner runtime, internal service, entity or private storage. Publish portable contracts in the owner's nested `<owner>-ports` package when an actual consumer exists. Existing re-exports preserve identical Rust types and are tracked as compatibility paths, never duplicate definitions. Classify migration-only and composition-root dependencies explicitly. |
+| Contract boundary | Use shared `PortContext`, `PortError`, and `PortCallPolicy` for admitted callable ports wherever applicable. Specify supported input, result, absence, authority, error kind/code/retryability, limits and consistency. Keep money/quantity representation and domain identity canonical. No ORM, storage drivers, owner runtime or embedded registration in portable contract packages; transport adapters must not change the contract. |
+| Selected provider and trust | A host or Distribution binds the explicitly selected capability (or documented optional absence). Do not silently reconstruct the owner or bypass a failed provider. Derive tenant, actor, channel, locale and authorization from trusted context. The owner rechecks authority; the consumer correlates identity, scope, completeness, revisions and other relevant response invariants before using the result. Distinguish legitimate empty results from unavailable or malformed providers. Use shared portable validation where the owner and consumers must agree. |
+| Failure and time | Bound calls, batches and retries; retain the caller's deadline and stable typed, safe errors. Exercise missing, wrong-scope, unauthorized, malformed and stalled providers. Required work fails closed; optional behavior degrades only as specified. No raw storage errors or sensitive provider payloads in public messages. A timeout is not proof of rollback. |
+| Writes and recovery | Preserve owner invariants, native transaction participants, ordering, outbox, side effects and invalidation. Require operation identity and durable replay/idempotency for retriable mutations; reuse of an identity with a different payload must conflict. Enforce expected revision/CAS where stale writes could lose updates. A key-presence check alone is not replay protection. Retain co-located atomic participants via explicit native typed capabilities rather than pretending a remote transaction is supported. |
+| Evidence | One operation record links owner, consumer, host selection, supported profile/version, contract test results and affected mounted API behavior. Include positive and negative cases, rollback/replay where applicable, and native fixture versus isolated PostgreSQL/remote evidence separately. Verify portable normal/build dependency graphs and affected scaffold generation. A green layout or an unused declaration alone does not close an operation. |
+
+Use existing concrete references rather than inventing a new framework:
+[Tax request/result validation](../../crates/modules/rustok-tax/ports/src/lib.rs)
+for bounded calculations;
+[Product catalog commands and receipt semantics](../../crates/modules/rustok-product/ports/README.md)
+and [Digital Keys/Accounting](#first-command-through-the-selected-provider)
+for recoverable writes; [Product/Inventory native transaction collaboration](../../crates/modules/rustok-product/ports/src/inventory_lifecycle.rs)
+for shared atomicity; and [Pricing portable contracts](../../crates/modules/rustok-pricing/ports/README.md)
+for transport-neutral declarations and selected projections. These are
+reference patterns for their stated scopes, not declarations that every
+operation in those modules already conforms.
+
+For example, Pricing write receipts/CAS remain open despite clean declarations;
+Cart has a passing layout while its storefront operation still has a
+runtime-root declaration; Channel, Search and Newsletter retain
+storage/runtime features in their ports packages. Resolve the real
+inconsistency, not merely the dependency counter. An owner may have no
+published package if there is no external operation. Native transaction
+participation and published events do not require a network call.
+
+#### Pass 2 — Final structure, naming and presentation convergence
+
+After the migration and guarantee review cover the inventory, perform a
+dedicated cross-module conformance pass on all in-scope published boundaries,
+including the first reference implementations. Do not assume the earliest or
+largest implementation is automatically the best. Select the strongest
+verified pattern for each operation class and update the canonical
+[structural standard](#22-structural-standard-for-module-migration), the
+[module scaffold](../modules/module-authoring.md) and relevant existing
+verifiers together. Subsequent additions must use the same pattern.
+
+The final source shape must be predictable: a nested `ports/Cargo.toml` and
+`ports/src/lib.rs` with a clear canonical export surface; consistent
+`dto`, `ports` and `validation` source modules where present (a file or
+submodule directory according to size), optional transport code distinguished
+from contract declarations, and native implementation/composition outside
+the portable package. Agree and enforce the same ordering of imports,
+declarations, traits and re-exports, naming of role and operation, request,
+result and snapshot DTOs, typed error/documentation conventions and test
+organization. Use one formatting configuration and the same idioms across
+the contracts. No empty boilerplate modules or unnecessary abstraction layers;
+the simple contract should look like the simple version of the same standard,
+not a different design. Bring existing signatures and physical source layout
+into alignment even when they already work, preserving business behavior and
+supported wire compatibility through reviewed cutovers.
+
+Record the target, each row's pass/fail/not-applicable status, actual evidence,
+remaining drift and revision in the existing module table/linked owner
+records. Add conformance checks to the existing dependency/scaffold/source
+verification tools where they can reliably enforce the agreed standard;
+then validate a generated module against the final template. Re-enter a
+previously green row when it no longer meets a changed common convention.
+Completion requires both passes: no unexplained formal or behavioral
+deviations, no unreviewed operation, and evidence for every claimed profile.
+Explicitly justified domain-specific exceptions must be recorded and reviewed,
+not introduced as a second local standard. Do not declare an independent
+provider, gRPC deployment or cross-process atomicity verified merely because
+the source shape is uniform.
+
+The active migration excludes the separately managed Automation/Workflow
+work; their rows remain deferred and visible, not silently certified. Apply
+the same target standard when their separately managed scope is integrated.
+No changes to those owners are required by the current pass.
 
 ### First command through the selected provider
 
@@ -702,6 +798,8 @@ two callers. If only one caller has passed, binding coverage is 1/2.
 | Inventory coverage | Unique rows / tracked native package manifests | 70/70 listed, maintain 100% of scope |
 | Owner review | Owners with all incoming and outgoing paths classified and evidenced / all inventoried owners | 100% |
 | Contract migration | Verified consumer paths through published contracts / all inventoried cross-owner paths in scope | 100% |
+| Contract guarantee conformance (pass 1) | Reviewed operation/profile records meeting the applicable uniform-standard dimensions / inventoried records in scope | 100% |
+| Structure and style convergence (pass 2) | Reviewed published contract packages and operation records matching the final common layout, naming, API and evidence conventions / applicable records in scope | 100%; no unexplained deviation |
 | Private access | Confirmed unauthorized reads or writes against another owner's tables, repositories or storage | 0 |
 | Implementation coupling | Confirmed unjustified dependencies on foreign implementations after feature and binding review | 0 |
 | Undeclared requirements | Mandatory runtime prerequisites missing from the applicable owner or composition contract | 0 |
