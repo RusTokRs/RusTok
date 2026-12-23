@@ -183,8 +183,10 @@ the graph and compare the actual selected feature profiles before each cutover.
   `selected_product_and_channel_bridge_registers_channel_admission_and_convergence_work`
   failed expecting 3 admissions, observing 2 in the selected mod-product test
   profile. No changed registration logic touches that assertion. No PostgreSQL
-  or browser runtime result. Final locked server check after the OAuth
-  error-mapping fix is in progress.
+  or browser runtime result. Final locked offline server library and SSR
+  compilation after the OAuth error-mapping fix passed (4m28s) with the
+  exact committed public-contract implementation. No parallel Cargo process
+  or extra target directory remained.
 
 ### Open work (rank by risk and actual consumption, not by import count)
 
