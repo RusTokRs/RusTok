@@ -308,21 +308,157 @@ test('unconfirmed mutations are not success', async () => {
 test('scenario trigger payload preserves, rotates and revokes webhook bindings', async () => {
   const { scenarioTriggerInput } = await import('./core/scenario-trigger.ts');
   const existing = { triggerConfig: { type: 'webhook' }, webhookSlug: 'old' };
-  assert.deepEqual(scenarioTriggerInput({ triggerType: 'webhook', webhookSlug: 'old' }, existing), {
-    ok: true, input: { triggerConfig: { type: 'webhook' }, webhookSlug: 'old' }
-  });
-  assert.deepEqual(scenarioTriggerInput({ triggerType: 'webhook', webhookSlug: 'new' }, existing), { ok: false, error: 'secretRequired' });
-  assert.deepEqual(scenarioTriggerInput({ triggerType: 'webhook', webhookSlug: 'new', webhookSecret: 'x'.repeat(31) }, existing), { ok: false, error: 'secretLength' });
+  assert.deepEqual(
+    scenarioTriggerInput(
+      { triggerType: 'webhook', webhookSlug: 'old' },
+      existing
+    ),
+    {
+      ok: true,
+      input: { triggerConfig: { type: 'webhook' }, webhookSlug: 'old' }
+    }
+  );
+  assert.deepEqual(
+    scenarioTriggerInput(
+      { triggerType: 'webhook', webhookSlug: 'new' },
+      existing
+    ),
+    { ok: false, error: 'secretRequired' }
+  );
+  assert.deepEqual(
+    scenarioTriggerInput(
+      {
+        triggerType: 'webhook',
+        webhookSlug: 'new',
+        webhookSecret: 'x'.repeat(31)
+      },
+      existing
+    ),
+    { ok: false, error: 'secretLength' }
+  );
   const secret = 'я'.repeat(16);
-  assert.deepEqual(scenarioTriggerInput({ triggerType: 'webhook', webhookSlug: 'new', webhookSecret: secret }, existing), {
-    ok: true, input: { triggerConfig: { type: 'webhook' }, webhookSlug: 'new', webhookSecret: secret }
-  });
+  assert.deepEqual(
+    scenarioTriggerInput(
+      { triggerType: 'webhook', webhookSlug: 'new', webhookSecret: secret },
+      existing
+    ),
+    {
+      ok: true,
+      input: {
+        triggerConfig: { type: 'webhook' },
+        webhookSlug: 'new',
+        webhookSecret: secret
+      }
+    }
+  );
   assert.deepEqual(scenarioTriggerInput({ triggerType: 'manual' }, existing), {
-    ok: true, input: { triggerConfig: { type: 'manual' }, webhookSlug: '', webhookSecret: '' }
+    ok: true,
+    input: {
+      triggerConfig: { type: 'manual' },
+      webhookSlug: '',
+      webhookSecret: ''
+    }
   });
-  assert.deepEqual(scenarioTriggerInput({ triggerType: 'event' }), { ok: false, error: 'eventRequired' });
-  assert.deepEqual(scenarioTriggerInput({ triggerType: 'cron' }), { ok: false, error: 'cronRequired' });
-  assert.deepEqual(scenarioTriggerInput({ triggerType: 'event', triggerEventType: ' event ' }, {
-    triggerConfig: { type: 'event', filter: { key: true } }, webhookSlug: null
-  }), { ok: true, input: { triggerConfig: { type: 'event', event_type: 'event', filter: { key: true } } } });
+  assert.deepEqual(scenarioTriggerInput({ triggerType: 'event' }), {
+    ok: false,
+    error: 'eventRequired'
+  });
+  assert.deepEqual(scenarioTriggerInput({ triggerType: 'cron' }), {
+    ok: false,
+    error: 'cronRequired'
+  });
+  assert.deepEqual(
+    scenarioTriggerInput(
+      { triggerType: 'event', triggerEventType: ' event ' },
+      {
+        triggerConfig: { type: 'event', filter: { key: true } },
+        webhookSlug: null
+      }
+    ),
+    {
+      ok: true,
+      input: {
+        triggerConfig: {
+          type: 'event',
+          event_type: 'event',
+          filter: { key: true }
+        }
+      }
+    }
+  );
+});
+
+test('step editor validates position, timing and supported configurations', async () => {
+  const { stepDraft, scenarioStepInput, STEP_EXAMPLES, STEP_TYPES } =
+    await import('./core/scenario-step.ts');
+  const existing = [
+    {
+      id: 'step-1',
+      position: 10,
+      stepType: 'CONDITION',
+      config: STEP_EXAMPLES.CONDITION,
+      onError: 'STOP',
+      timeoutMs: 2500
+    }
+  ];
+  const draft = stepDraft(existing);
+  assert.equal(draft.position, '20');
+  assert.equal(scenarioStepInput(draft, existing, false).ok, true);
+  assert.deepEqual(
+    scenarioStepInput({ ...draft, position: '10' }, existing, false),
+    { ok: false, error: 'invalidPosition' }
+  );
+  const edit = stepDraft(existing, existing[0]);
+  assert.equal(scenarioStepInput(edit, existing, false).input.timeoutMs, 2500);
+  assert.equal(
+    scenarioStepInput({ ...edit, position: '5' }, existing, false).input
+      .position,
+    5
+  );
+  assert.deepEqual(
+    scenarioStepInput({ ...edit, timeout: '0' }, existing, false),
+    { ok: false, error: 'invalidTimeout' }
+  );
+  for (const stepType of STEP_TYPES) {
+    assert.equal(
+      scenarioStepInput(
+        { ...draft, stepType, config: JSON.stringify(STEP_EXAMPLES[stepType]) },
+        existing,
+        false
+      ).ok,
+      true
+    );
+  }
+  assert.deepEqual(
+    scenarioStepInput(
+      {
+        ...draft,
+        stepType: 'WAIT_FOR_SIGNAL',
+        config: '{"signal":"approval.received"}'
+      },
+      existing,
+      true
+    ),
+    { ok: false, error: 'invalidStep' }
+  );
+  assert.deepEqual(
+    scenarioStepInput(
+      { ...draft, stepType: 'DELAY', config: '{"delay_ms":60001}' },
+      existing,
+      true
+    ),
+    { ok: false, error: 'invalidConfig' }
+  );
+  assert.deepEqual(
+    scenarioStepInput(
+      {
+        ...draft,
+        onError: 'RETRY',
+        config: '{"field":"x","value":true,"max_retries":11}'
+      },
+      existing,
+      false
+    ),
+    { ok: false, error: 'invalidConfig' }
+  );
 });

@@ -116,6 +116,7 @@ impl WorkflowService {
         let steps = WorkflowStepEntity::find()
             .filter(workflow_step::Column::WorkflowId.eq(id))
             .order_by(workflow_step::Column::Position, Order::Asc)
+            .order_by(workflow_step::Column::Id, Order::Asc)
             .all(&self.db)
             .await?;
 
@@ -314,6 +315,7 @@ impl WorkflowService {
         // interleave with step creation.
         let parent = lock_scenario(&transaction, tenant_id, workflow_id).await?;
 
+        ensure_free_step_position(&transaction, workflow_id, input.position, None).await?;
         let step_id = Uuid::new_v4();
         validate_scenario_step(
             &parent.trigger_config,
@@ -364,6 +366,9 @@ impl WorkflowService {
             .await?
             .ok_or(WorkflowError::StepNotFound(step_id))?;
 
+        if let Some(position) = input.position {
+            ensure_free_step_position(&transaction, workflow_id, position, Some(step_id)).await?;
+        }
         let mut candidate = existing.clone();
         if let Some(ref kind) = input.step_type {
             candidate.step_type = kind.clone();
@@ -446,6 +451,7 @@ impl WorkflowService {
         let steps = WorkflowStepEntity::find()
             .filter(workflow_step::Column::WorkflowId.eq(workflow_id))
             .order_by(workflow_step::Column::Position, Order::Asc)
+            .order_by(workflow_step::Column::Id, Order::Asc)
             .all(&self.db)
             .await?;
         Ok(steps)
@@ -734,6 +740,7 @@ impl WorkflowService {
         let steps = WorkflowStepEntity::find()
             .filter(workflow_step::Column::WorkflowId.eq(workflow_id))
             .order_by(workflow_step::Column::Position, Order::Asc)
+            .order_by(workflow_step::Column::Id, Order::Asc)
             .all(conn)
             .await?;
 
@@ -1010,6 +1017,27 @@ fn validate_scenario_edit(
         Some(name) if name != current => validate_scenario(name, trigger),
         _ => validate_scenario_trigger(trigger),
     }
+}
+
+// Caller holds the parent row lock, serializing all scenario step edits.
+async fn ensure_free_step_position(
+    transaction: &DatabaseTransaction,
+    workflow_id: Uuid,
+    position: i32,
+    except: Option<Uuid>,
+) -> WorkflowResult<()> {
+    let mut query = WorkflowStepEntity::find()
+        .filter(workflow_step::Column::WorkflowId.eq(workflow_id))
+        .filter(workflow_step::Column::Position.eq(position));
+    if let Some(id) = except {
+        query = query.filter(workflow_step::Column::Id.ne(id));
+    }
+    if query.one(transaction).await?.is_some() {
+        return Err(WorkflowError::InvalidStepConfig(
+            "Step position is already occupied".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn validate_scenario_trigger(trigger: &serde_json::Value) -> WorkflowResult<()> {
@@ -1942,7 +1970,8 @@ mod cron_revision_tests {
             .unwrap();
         let before_revision =
             crate::services::cron_durable::schedule_revision(&before, "0 * * * * *");
-        WorkflowService::new(db.clone())
+        let service = WorkflowService::new(db.clone());
+        let step_id = service
             .add_step(
                 tenant_id,
                 workflow_id,
@@ -1956,6 +1985,59 @@ mod cron_revision_tests {
             )
             .await
             .unwrap();
+        let duplicate = service
+            .add_step(
+                tenant_id,
+                workflow_id,
+                CreateWorkflowStepInput {
+                    position: 0,
+                    step_type: StepType::Delay,
+                    config: serde_json::json!({"delay_ms":0}),
+                    on_error: OnError::Stop,
+                    timeout_ms: None,
+                },
+            )
+            .await;
+        assert!(matches!(
+            duplicate,
+            Err(WorkflowError::InvalidStepConfig(_))
+        ));
+        let other = service
+            .add_step(
+                tenant_id,
+                workflow_id,
+                CreateWorkflowStepInput {
+                    position: 10,
+                    step_type: StepType::Delay,
+                    config: serde_json::json!({"delay_ms":0}),
+                    on_error: OnError::Stop,
+                    timeout_ms: None,
+                },
+            )
+            .await
+            .unwrap();
+        let change_position = |position| UpdateWorkflowStepInput {
+            position: Some(position),
+            step_type: None,
+            config: None,
+            on_error: None,
+            timeout_ms: None,
+        };
+        assert!(matches!(
+            service
+                .update_step(tenant_id, workflow_id, other, change_position(0))
+                .await,
+            Err(WorkflowError::InvalidStepConfig(_))
+        ));
+        service
+            .update_step(tenant_id, workflow_id, other, change_position(-10))
+            .await
+            .unwrap();
+        let ordered = service.load_steps(workflow_id).await.unwrap();
+        assert_eq!(
+            ordered.iter().map(|step| step.id).collect::<Vec<_>>(),
+            vec![other, step_id]
+        );
         let after = WorkflowEntity::find_by_id(workflow_id)
             .one(&db)
             .await

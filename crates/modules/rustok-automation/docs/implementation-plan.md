@@ -60,3 +60,17 @@ both modules for one tenant and Workflow alone for another. Verify successful
 execution, denied catalog access, missing provider, duplicate event delivery
 and no automatic redelivery of an ambiguous external request. Retain the
 previous binary until all in-flight work has been accounted for.
+
+## Linear scenario editor
+
+Both admin packages now author the installed scenario step kinds through the
+Workflow public mutations. The editors provide starter JSON for each kind,
+editable positions, timeouts, error policy, and validation for signal waits,
+cron delays and retry bounds. Use a free integer position to reorder a step;
+the Workflow owner rejects position collisions under the parent row lock.
+A blank timeout preserves the configured/default timeout. The Workflow
+operator workspace remains the only execution journal. Both editors expose
+the confirmed execution ID and a link to that journal.
+
+Node tests cover trigger and step input preparation. Leptos core and Workflow
+owner regression tests require the maintainers' Rust test run.

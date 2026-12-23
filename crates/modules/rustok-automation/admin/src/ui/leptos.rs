@@ -30,6 +30,16 @@ pub fn AutomationAdmin() -> impl IntoView {
         },
     );
     let error = RwSignal::new(None::<String>);
+    let execution = RwSignal::new(
+        None::<(
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        )>,
+    );
+    let execution_label = label("automation.execution", "Execution");
     let pending = RwSignal::new(false);
     let busy = Signal::derive(move || pending.get());
     let navigate = leptos_router::hooks::use_navigate();
@@ -49,19 +59,26 @@ pub fn AutomationAdmin() -> impl IntoView {
         let navigate = navigate.clone();
         pending.set(true);
         error.set(None);
+        execution.set(None);
         leptos::task::spawn_local(async move {
             let result = transport::submit(scope.clone(), op).await;
             pending.try_set(false);
-            if token.try_get_untracked() != Some(scope.0)
-                || tenant.try_get_untracked() != Some(scope.1)
-                || selected.try_get_untracked() != Some(current.0)
-                || mode.try_get_untracked() != Some(current.1)
+            if token.try_get_untracked() != Some(scope.0.clone())
+                || tenant.try_get_untracked() != Some(scope.1.clone())
+                || selected.try_get_untracked() != Some(current.0.clone())
+                || mode.try_get_untracked() != Some(current.1.clone())
             {
                 return;
             }
             match result {
-                Ok(Some(id)) => navigate(&core::edit_href(&id), Default::default()),
-                Ok(None) => screen.refetch(),
+                Ok(transport::SubmitResult::Created(id)) => {
+                    navigate(&core::edit_href(&id), Default::default())
+                }
+                Ok(transport::SubmitResult::Execution(id)) => {
+                    execution.set(Some((id, scope.0, scope.1, current.0, current.1)));
+                    screen.refetch();
+                }
+                Ok(transport::SubmitResult::Accepted) => screen.refetch(),
                 Err(message) => error.set(Some(message)),
             }
         });
@@ -75,6 +92,7 @@ pub fn AutomationAdmin() -> impl IntoView {
        <A href=mounted_href(&nav.template_href)>{label("automation.templates","Templates")}</A>
      </nav>
      <p role="alert" class="text-destructive">{move||error.get()}</p>
+     <p role="status">{move||execution.get().filter(|(_,tok,ten,sel,m)|*tok==token.get() && *ten==tenant.get() && *sel==selected.get() && *m==mode.get()).map(|(id,..)|format!("{execution_label}: {id}"))}</p>
      <Suspense fallback=||view!{<p>"…"</p>}>
       {move||screen.get().map(|result|match result{
        Err(message)=>view!{<p role="alert">{message}</p>}.into_any(),
@@ -134,12 +152,35 @@ fn Editor(
             .and_then(|s| s.description.clone())
             .unwrap_or_default(),
     );
+    let initial_trigger = scenario
+        .as_ref()
+        .map(|s| s.trigger_config.clone())
+        .unwrap_or_else(|| serde_json::json!({"type":"manual"}));
     let (trigger, set_trigger) = signal(
-        scenario
-            .as_ref()
-            .map(|s| s.trigger_config.to_string())
-            .unwrap_or_else(|| r#"{"type":"manual"}"#.to_string()),
+        initial_trigger["type"]
+            .as_str()
+            .unwrap_or("manual")
+            .to_owned(),
     );
+    let (event, set_event) = signal(
+        initial_trigger["event_type"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    );
+    let (cron, set_cron) = signal(
+        initial_trigger["expression"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    );
+    let initial_trigger = StoredValue::new(initial_trigger);
+    let trigger_options = vec![
+        SelectOption::new("manual", label("automation.manual", "Manual")),
+        SelectOption::new("event", label("automation.event", "Domain event")),
+        SelectOption::new("cron", label("automation.cron", "Cron schedule")),
+        SelectOption::new("webhook", label("automation.webhook", "Webhook")),
+    ];
     let (slug, set_slug) = signal(
         scenario
             .as_ref()
@@ -150,14 +191,18 @@ fn Editor(
     let id = scenario.as_ref().map(|s| s.id.clone());
     let previous_slug = scenario.as_ref().and_then(|s| s.webhook_slug.clone());
     let had_webhook = previous_slug.is_some();
-    let webhook =
-        Signal::derive(move || core::object(&trigger.get()).is_ok_and(|v| v["type"] == "webhook"));
+    let webhook = Signal::derive(move || trigger.get() == "webhook");
     view! {
      <section class="space-y-4">
       <label>{label("automation.name","Name")}<Input required=true value=name set_value=set_name render_value=true/></label>
       <label>{label("automation.description","Description")}<Textarea value=description set_value=set_description render_value=true/></label>
-      <label>{label("automation.trigger","Trigger (JSON)")}<Textarea value=trigger set_value=set_trigger render_value=true/></label>
-      <p class="text-sm text-muted-foreground">{r#"{"type":"event","event_type":"blog.post.published"} · {"type":"cron","expression":"0 0 9 * * *"} · {"type":"webhook"}"#}</p>
+      <label>{label("automation.trigger","Trigger")}<Select options=trigger_options value=trigger set_value=set_trigger disabled=busy/></label>
+      <Show when=move||trigger.get()=="event">
+        <label>{label("automation.eventType","Event type")}<Input value=event set_value=set_event render_value=true placeholder="blog.post.published"/></label>
+      </Show>
+      <Show when=move||trigger.get()=="cron">
+        <label>{label("automation.cronExpression","Cron expression (6 fields)")}<Input value=cron set_value=set_cron render_value=true placeholder="0 0 9 * * *"/></label>
+      </Show>
       <Show when=move||webhook.get()>
        <label>{label("automation.slug","Webhook slug")}<Input value=slug set_value=set_slug render_value=true/></label>
        <label>{label("automation.secret","Webhook secret")}<Input r#type="password" value=secret set_value=set_secret/></label>
@@ -166,7 +211,7 @@ fn Editor(
       <Show when=move||had_webhook && !webhook.get()>
        <p class="text-sm text-muted-foreground">{label("automation.revoke_hint","Saving removes the previous webhook binding.")}</p>
       </Show>
-      <Button disabled=busy on_click=Box::new(move||submit.run(core::save(id.clone(),name.get_untracked(),description.get_untracked(),trigger.get_untracked(),slug.get_untracked(),secret.get_untracked(),previous_slug.as_deref())))>{label("automation.save","Save")}</Button>
+      <Button disabled=busy on_click=Box::new(move||submit.run(core::save(id.clone(),name.get_untracked(),description.get_untracked(),core::trigger_config(&initial_trigger.get_value(),&trigger.get_untracked(),&event.get_untracked(),&cron.get_untracked()),slug.get_untracked(),secret.get_untracked(),previous_slug.as_deref())))>{label("automation.save","Save")}</Button>
       {scenario.map(|current|view!{<Steps current versions submit busy/>})}
      </section>
     }
@@ -183,30 +228,80 @@ fn Steps(
     submit: Submit,
     busy: Signal<bool>,
 ) -> impl IntoView {
-    let (kind, set_kind) = signal("CONDITION".to_owned());
-    let (config, set_config) = signal("{}".to_owned());
-    let (policy, set_policy) = signal("STOP".to_owned());
     let (payload, set_payload) = signal("{}".to_owned());
-    let position = core::step_position(&current);
+    let position = core::step_position(&current)
+        .map(|n| n.to_string())
+        .unwrap_or_default();
+    let (kind, set_kind) = signal("CONDITION".to_owned());
+    let (config, set_config) = signal(core::step_example("CONDITION"));
+    let (policy, set_policy) = signal("STOP".to_owned());
+    let (step_position, set_position) = signal(position.clone());
+    let (timeout, set_timeout) = signal(String::new());
+    let (editing, set_editing) = signal(None::<String>);
+    let initial_position = StoredValue::new(position);
+    let steps = StoredValue::new(current.steps.clone());
     let id = StoredValue::new(current.id);
     let active = current.status == "ACTIVE";
     let manual = active && current.trigger_config["type"] == "manual";
+    let cron = current.trigger_config["type"] == "cron";
+    let kinds: Vec<&str> = core::TYPES
+        .iter()
+        .copied()
+        .filter(|kind| !cron || *kind != "WAIT_FOR_SIGNAL")
+        .collect();
+    let edit_label = label("automation.editStep", "Edit step");
+    let append_label = label("automation.append", "Add step");
+    let save_label = label("automation.save", "Save");
+    let append_button_label = append_label.clone();
+    let journal_href = mounted_href(&format!("/modules/workflow?workflow_id={}", id.get_value()));
     view! {
      <section class="space-y-3">
       <h2 class="font-semibold">{label("automation.steps","Steps")}</h2>
-      <ol>{current.steps.into_iter().map(|step|view!{
-       <li class="flex items-center gap-3 py-2">{step.position}" · "{step.step_type}" · "{step.on_error}
-         <code class="break-all">{step.config.to_string()}</code>
-         <Button disabled=busy on_click=Box::new(move||submit.run(Ok(Request::Remove(id.get_value(),step.id.clone()))))>{label("automation.remove","Remove")}</Button>
-       </li>
+      <A href=journal_href>{label("automation.journal","Execution journal")}</A>
+      <ol>{current.steps.into_iter().map(|step|{
+       let chosen = StoredValue::new(step.clone());
+       let delete_id = step.id.clone();
+       view!{
+        <li class="flex flex-wrap items-center gap-3 py-2">{step.position}" · "{step.step_type}" · "{step.on_error}
+          <span>{step.timeout_ms.map(|n|format!("{n} ms")).unwrap_or_else(||"—".into())}</span>
+          <Button disabled=busy on_click=Box::new(move||{
+             let step = chosen.get_value();
+             set_editing.set(Some(step.id));
+             set_kind.set(step.step_type);
+             set_config.set(serde_json::to_string_pretty(&step.config).unwrap_or_else(|_| "{}".into()));
+             set_policy.set(step.on_error);
+             set_position.set(step.position.to_string());
+             set_timeout.set(step.timeout_ms.map(|n|n.to_string()).unwrap_or_default());
+          })>{label("automation.editStep","Edit step")}</Button>
+          <Button disabled=busy on_click=Box::new(move||submit.run(Ok(Request::Remove(id.get_value(),delete_id.clone()))))>{label("automation.remove","Remove")}</Button>
+        </li>
+       }
       }).collect_view()}</ol>
-      <label>{label("automation.type","Step type")}<Select options=options(core::TYPES) value=kind set_value=set_kind/></label>
-      <label>{label("automation.policy","On error")}<Select options=options(&["STOP","SKIP","RETRY"]) value=policy set_value=set_policy/></label>
-      <label>{label("automation.config","Step configuration (JSON)")}<Textarea value=config set_value=set_config render_value=true/></label>
-      <div class="flex gap-3">
-       <Button disabled=busy on_click=Box::new(move||submit.run(core::append(id.get_value(),position,kind.get_untracked(),config.get_untracked(),policy.get_untracked())))>{label("automation.append","Add step")}</Button>
-       <Button disabled=busy on_click=Box::new(move||submit.run(Ok(Request::Update(id.get_value(),serde_json::json!({"status":if active{"PAUSED"}else{"ACTIVE"}})))))>{if active{label("automation.pause","Pause")}else{label("automation.activate","Activate")}}</Button>
+      <div class="space-y-3 rounded border p-4">
+       <h3 class="font-semibold">{move||if editing.get().is_some(){edit_label.clone()}else{append_label.clone()}}</h3>
+       <label>{label("automation.type","Step type")}<Select disabled=busy options=options(&kinds) value=kind set_value=set_kind on_change=Callback::new(move |kind:String|{
+          set_config.set(core::step_example(&kind));
+          if kind=="WAIT_FOR_SIGNAL" {set_policy.set("STOP".into());}
+       })/></label>
+       <label>{label("automation.policy","On error")}<Select disabled=busy options=Signal::derive(move||if kind.get()=="WAIT_FOR_SIGNAL"{options(&["STOP"])}else{options(&["STOP","SKIP","RETRY"])}) value=policy set_value=set_policy/></label>
+       <label>{label("automation.position","Position")}<Input disabled=busy r#type="number" value=step_position set_value=set_position render_value=true/></label>
+       <p class="text-sm text-muted-foreground">{label("automation.positionHint","Use an unused integer; smaller positions run first.")}</p>
+       <label>{label("automation.timeout","Timeout (ms)")}<Input disabled=busy r#type="number" value=timeout set_value=set_timeout render_value=true/></label>
+       <p class="text-sm text-muted-foreground">{label("automation.timeoutHint","1–3600000 ms; blank preserves the current/default timeout.")}</p>
+       <label>{label("automation.config","Step configuration (JSON)")}<Textarea value=config set_value=set_config render_value=true/></label>
+       <Show when=move||policy.get()=="RETRY"><p class="text-sm text-muted-foreground">{label("automation.retryHint","Optional JSON keys: max_retries (0–10), retry_base_ms (0–300000). External requests are not blindly retried.")}</p></Show>
+       <div class="flex gap-3">
+        <Button disabled=busy on_click=Box::new(move||submit.run(core::save_step(id.get_value(),core::StepDraft{
+          id:editing.get_untracked(), position:step_position.get_untracked(),kind:kind.get_untracked(),config:config.get_untracked(),policy:policy.get_untracked(),timeout:timeout.get_untracked(),
+        },&steps.get_value(),cron)))>{move||if editing.get().is_some(){save_label.clone()}else{append_button_label.clone()}}</Button>
+        <Show when=move||editing.get().is_some()>
+         <Button disabled=busy on_click=Box::new(move||{
+           set_editing.set(None);set_kind.set("CONDITION".into());set_policy.set("STOP".into());set_config.set(core::step_example("CONDITION"));set_position.set(initial_position.get_value());set_timeout.set(String::new());
+         })>{label("automation.back","Cancel")}</Button>
+        </Show>
+       </div>
       </div>
+      <Button disabled=busy on_click=Box::new(move||submit.run(Ok(Request::Update(id.get_value(),serde_json::json!({"status":if active{"PAUSED"}else{"ACTIVE"}})))))>{if active{label("automation.pause","Pause")}else{label("automation.activate","Activate")}}</Button>
       {manual.then(||view!{
        <label>{label("automation.payload","Run payload (JSON)")}<Textarea value=payload set_value=set_payload render_value=true/></label>
        <Button disabled=busy on_click=Box::new(move||submit.run(core::object(&payload.get_untracked()).map(|v|Request::Run(id.get_value(),v))))>{label("automation.run","Run")}</Button>
