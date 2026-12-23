@@ -89,6 +89,78 @@ redesign is not a prerequisite for shipping the already working quality tool.
    decision. Do not mark the full redesign complete based on the quality
    release.
 
+### Provisional combined quality-scope acceptance — 2026-12-23
+
+This is a local integration rehearsal, **not a merge, a full CI run or a
+new release decision**. Main input `edab06929eda3a6185ad9772582aee7c7db10660`,
+#4923 head `5897b643b59ec21fe122802fcaf5523577774820` and prepared batch head
+`8db2e49af592a2e2d5333431239c2c25f57a7e5e` merged locally without conflicts
+into trial tree `efe5a8da3934447f17e55cf28a4b211f6a5e4050` (local commit
+`853401436d5df927ea27b5f719b3bafbf8bbb849`). Only nine Doctor-owned/catalog
+files differ from the base; the tested executable source/test changes from
+both branches and the latest main Cargo inputs, AGENTS and workflow are
+retained exactly. No Product code or remote ref was edited for the trial.
+
+Pinned Rust/Cargo 1.100.1, locked offline release builds of only
+`rustok-doctor --bin rustok-doctor` on baseline and trial (same build profile,
+cloud executor with nine visible CPUs). Alternating before/after on the same
+real non-Product inputs, three repetitions per combination; the median elapsed
+milliseconds and peak RSS KiB (process wait4) were:
+
+| Scope / workers | Main ms / KiB | Trial ms / KiB |
+| --- | ---: | ---: |
+| Blog 289 files / 1 | 3808.9 / 25572 | 3154.8 / 25668 |
+| Blog / 2 | 3209.4 / 30036 | 2755.0 / 29968 |
+| Blog / 4 | 3326.4 / 37928 | 2837.8 / 38192 |
+| Module Build Worker 9 files / 1 | 277.0 / 17180 | 353.8 / 17328 |
+| Worker / 2 | 329.9 / 17252 | 609.1 / 17352 |
+| Worker / 4 | 433.8 / 17252 | 434.0 / 17348 |
+
+The short Worker timings varied substantially, so deliberately repeated seven
+alternating runs per combination: wall ms main/trial 385.8/308.9 (1),
+383.9/253.9 (2), 259.0/304.6 (4); corresponding median CPU ms
+381.2/300.7, 369.4/244.8, 255.5/301.5. RSS remained within about 1%.
+This does not establish a stable throughput regression or prove a general
+speedup. The larger Blog sample showed no observed regression on this run.
+Do not create a hard performance gate from these noisy, machine-specific
+numbers. All repeated JSON reports were byte-identical within each binary
+across worker counts. Blog findings 32→33, Worker 2→9, zero removed findings
+and zero AST failures: exactly the previously documented eight additions.
+The Core utility separately reproduced the ninth (0→1, no parse failures).
+
+The exact trial release strict diff against the captured main checked six
+Rust files and omitted six existing findings; zero new findings, zero parse
+failures, exit 0, byte-identical JSON at 1/4 workers. Coverage: 220 source,
+10 compiler, 594 owner-review, 70 source contract-review IDs. In an isolated
+Git fixture, both binaries passed clean/positive/malformed PR outcomes 0/1/2;
+JSON, CSV, Markdown and advisory patch bytes agreed across 1/4 workers,
+annotations included the exact finding, staged findings were unchanged
+by a different working-tree source, and a 3,501-line source retained
+its last-line finding. No patch was applied or application source modified.
+
+The actual locked debug xtask also built successfully on the same trial
+source; its Doctor subcommand returned byte-identical JSON/exit outcomes
+for the malformed, staged and large fixtures, and identical coverage and
+strict combined-diff JSON to the release standalone executable. This checks
+the actual entry point, not a substitute implementation.
+
+Ten focused CLI regressions passed on the same trial source: eight
+report-destination controls (unscanned Rust, manifests, Cargo.lock, Git
+metadata, symlink/hardlink/dangling alias handling), failed compiler
+diagnostics fail-closed, and Git snapshot report/baseline parity.
+The full package suite remains the maintainer's check on the actual
+integrated revision. No manual full CI dispatch.
+
+At this checkpoint #4923 still has the successful Doctor job but fails
+the independent migration-compatibility job (three pre-existing missing
+backfill plan entries); do not bypass checks or edit another owner's
+migrations. Keep this rehearsal as evidence, not an accepted main
+revision. Integrate normally or have the maintainer resolve that
+integration blocker, refresh main and recheck actual relevant inputs.
+D00.3 and quality-scope D09 final acceptance remain open pending that
+integrated revision, the maintainer's package result, and any fresh
+owner-exemption/stress evidence needed by the agreed release scope.
+
 ## First internal release: code quality only
 
 The shipped scanner and the long-term redesign have separate exit criteria.
