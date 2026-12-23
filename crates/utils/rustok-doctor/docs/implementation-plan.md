@@ -5,6 +5,90 @@ maintainer on 2026-12-15. This is the single living implementation plan.
 The [owner contract](README.md) describes shipped behavior; this plan describes
 target work and evidence, not functionality that already exists.
 
+## Current delivery roadmap — 2026-12-23
+
+This is the current decision point; older implementation-slice and environment
+blocker records below are historical evidence, not the live stage. There are
+two separate milestones: a production-ready **internal code-quality tool**
+and the full proposed D00–D09 shared-analysis/security redesign. The broad
+redesign is not a prerequisite for shipping the already working quality tool.
+
+### Verified state
+
+- The first internal release was accepted on 2026-12-20 at `f2fb4367`.
+  The standalone CLI, library and xtask share the default scanner. Git
+  snapshot selection, new-finding baselines, report formats and deterministic
+  worker behavior have focused acceptance evidence. PR gates distinguish
+  high-confidence new findings from advisory or incomplete results. Doctor
+  reports evidence and suggested review actions, never rewrites source.
+- Current main reference `5a9883dff48a77b0044180c8b49bb6dfdef66928`:
+  actual coverage of its catalog reports **824 entries** (220 native source,
+  10 compiler imports, 594 owner review). Seventy source IDs are deferred
+  contract review, so 150 source IDs are eligible in ordinary quality
+  reports. Compiler imports require appropriate evidence. Counts are
+  inventory, not independent validation; owner-review entries are not a
+  backlog of additional automated rules.
+- [PR #4922](https://github.com/RusTokRs/RusTok/pull/4922) was manually
+  integrated as `a36cedc1`; its Doctor job was 569 passed / 0 failed /
+  6 ignored. [PR #4923](https://github.com/RusTokRs/RusTok/pull/4923),
+  protecting Cargo.lock and Git metadata from report output, remains
+  open at this checkpoint; [its existing Doctor job](https://github.com/RusTokRs/RusTok/actions/runs/51294060194/job/158452265297)
+  passed **572 / 0 / 6**, including 108 named dataflow unit tests, and
+  strict PR review found zero new findings. This is Doctor evidence,
+  not overall repository CI or an integration decision.
+- The next sequential batch is saved on the prepared branch at
+  `d16824c518979dc179bdf9de74f729ea46c77f3b`: three existing-rule
+  maintenance changes, nine actual source-review observations
+  (three metadata-only reads, four blocking helper calls, two
+  quadratic Vec dedup paths), with typed negative/Clippy controls.
+  Combined targeted run on that exact executable source passed five
+  fixtures. Strict comparison against `3e8b2c71` checked four Rust
+  files, omitted one existing finding, found zero new findings and
+  parse failures, and returned identical JSON at one and four workers.
+  Candidate catalog coverage: 220 source, 10 compiler, 592 owner review
+  (older base). No new executable IDs, Product edits or manual full
+  CI dispatch; do not claim this packet is in main yet.
+
+### Plan status and release boundary
+
+| Phase | Current status |
+| --- | --- |
+| D00 | D00.1, D00.2, D00.4 recorded. D00.3 has substantial parity and performance evidence, but lacks one reconciled current-revision acceptance packet. |
+| D01 / D02 | Binding and execution-root identity, source provenance, bounded CFG and reachability implementation slices exist and have package-test evidence. Complete phase/real-consumer acceptance is not recorded. |
+| D03 | Local definitions, May/Must facts, transfer, bounded fixpoint and evidence slices exist; package tests run, but general production replacement and the two-real-consumer exit are not accepted. |
+| D04 | SQL/validation previews and comparisons exist; recorded corpus found no confirmed new defect. Park the migrations rather than replaying the same inputs or switching producers without evidence. |
+| D05 | Existing source-quality checks maintained in production; broader semantic migration and event/cache/authority experiments deferred pending real owner evidence and stabilized contracts. |
+| D06–D08 | Separate Code Security classification, family coverage and taint analysis initiative; not enabled as a new production scanner. |
+| D09 | Substantial scoped performance, report safety and reliability improvements shipped. Remaining unified quality-release acceptance and broader future-redesign stress/security checks are distinct. |
+
+### Next actions, in order
+
+1. Integrate #4923 and the three verified maintenance changes in one
+   subsequent ordinary PR from refreshed main. Preserve concurrent catalog,
+   source and dependency changes. Reuse verification only where the relevant
+   exact inputs match; no forced merges, additional parallel PR workflows,
+   Product scans or full manual workspace CI.
+2. Freeze the active quality rule set for an acceptance revision. Collect
+   one named, reproducible packet: catalog and compiler overlap accounting;
+   scoped maintainer package tests, format/Clippy and remediation gate;
+   standalone/xtask/library and Git selector parity; JSON/CSV/Markdown/
+   annotations/advisory-patch behavior, PR 0/1/2 outcomes, positive/negative
+   controls, malformed and large-source cases. Use a representative
+   non-Product corpus; record release wall time, peak RSS and worker counts
+   1/2/4 on the same profile and machine. Reuse existing fixtures, not the
+   parked discovery sweeps. Report actual outstanding gaps.
+3. Decide D00.3 and the quality-scope portion of D09 on that evidence,
+   not by the number of new rules or a fabricated percentage of the full
+   redesign. Stay in ordinary maintenance: only confirmed misses, false
+   positives, reliability and measured performance cases; no duplicated
+   rustc/Clippy/formatting checks or unproven domain assumptions.
+4. Resume D01–D03 common flow acceptance and specific D04/D05 migrations
+   only for concrete high-value cases the shipped scanner cannot handle,
+   with two real consumers, equivalent behavior/precision evidence and
+   controlled cutover. Code Security D06–D08 remains a separately scoped
+   decision. Do not mark the full redesign complete based on the quality
+   release.
+
 ## First internal release: code quality only
 
 The shipped scanner and the long-term redesign have separate exit criteria.
@@ -4073,6 +4157,12 @@ without comparable runs. All claims of tests, Clippy, gate or benchmarks must
 be grounded in actual command output.
 
 ## Live evidence and blockers
+
+**Historical authoring checkpoint.** The initial unavailable-toolchain and
+untested-slice statuses in this table describe that original session. Use
+the [current delivery roadmap](#current-delivery-roadmap--2026-12-23) and
+later dated verification checkpoints for current execution evidence; do not
+interpret this as a current environment or package-test blocker.
 
 | Scope | Status | Evidence / next action |
 | --- | --- | --- |
