@@ -67,7 +67,7 @@ fn exact_redis_gauges_use_the_shared_telemetry_registry() {
 
 #[test]
 fn cache_module_logs_lifecycle_without_redis_url() {
-    let cache_module = source("crates/modules/rustok-cache/src/lib.rs");
+    let cache_module = source("crates/modules/rustok-cache/src/module.rs");
     assert!(cache_module.contains("service.redis_configuration_present()"));
     assert!(cache_module.contains("service.redis_client_initialized()"));
     assert!(cache_module.contains("self.service.redis_status().await"));
@@ -87,7 +87,27 @@ fn invalid_config_cannot_become_a_local_shared_generation() {
 #[test]
 fn tenant_generation_uses_configuration_presence_not_only_client_presence() {
     let tenant = source("apps/server/src/services/tenant_cache_generation.rs");
-    assert!(tenant.contains("self.cache.redis_configuration_present()"));
-    assert!(tenant.contains("!self.cache.redis_client_initialized()"));
+    let owner = source("crates/modules/rustok-cache/src/backend_generation.rs");
+    let transport = source("crates/modules/rustok-cache/src/service.rs");
+    assert!(tenant.contains(".read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)"));
+    assert!(tenant.contains(".subscription_plan()"));
+    assert!(tenant.contains("subscription_plan.requires_shared_delivery()"));
+    assert!(tenant.contains("subscription_plan.can_start_shared_worker()"));
+    assert!(!tenant.contains("self.cache.redis_configuration_present()"));
+    assert!(!tenant.contains("self.cache.redis_client_initialized()"));
+    assert!(owner.contains(".read_verified_shared(prefix)"));
+    assert!(owner.contains("CacheBackendGenerationError::RedisClientUnavailable"));
+    assert!(transport.contains("CacheInvalidationSubscriptionPlan::SharedUnavailable"));
     assert!(tenant.contains("isolated boot namespace remains active"));
+}
+
+#[test]
+fn status_reports_categories_not_backend_supplied_error_text() {
+    let status = source("crates/modules/rustok-cache/src/redis_status.rs");
+    assert!(status.contains("Redis PING returned an unexpected response"));
+    assert!(status.contains("shared generation recovery failed or remains pending"));
+    assert!(!status.contains("bounded_error(response)"));
+    assert!(!status.contains("Redis connection failed: {error}"));
+    assert!(!status.contains("Redis PING failed: {error}"));
+    assert!(!status.contains("recovery_errors.push(error.clone())"));
 }

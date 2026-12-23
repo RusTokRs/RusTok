@@ -82,7 +82,20 @@ const compensate = transportAdmission.indexOf("settle_transport_admission(");
 assert(topology >= 0 && topology < identity && identity < compensate);
 assert(transportAdmission.includes("connector.shutdown()"));
 const connector = read("crates/modules/rustok-iggy-connector/src/lib.rs");
-assert(connector.includes("compensate_failed_connect(error, self.shutdown()).await"));
+assert(connector.includes("compensate_failed_connect(error, self.shutdown_locked()).await"));
+const bundled = connector.split("impl IggyConnector for BundledConnector")[1].split("fn is_connected(&self)")[0];
+const fence = bundled.indexOf("self.lifecycle.lock().await");
+const processFence = bundled.indexOf("BUNDLED_STARTUP.lock().await");
+const preflight = bundled.indexOf("Self::require_free_native_ports(config)?");
+const spawn = bundled.indexOf("Self::start_process(&effective_config)?");
+const wait = bundled.indexOf("self.wait_until_ready(&effective_config, &address)");
+const admitted = bundled.indexOf("self.admitted.store(true, Ordering::Release)");
+assert(fence >= 0 && fence < processFence && processFence < preflight && preflight < spawn && spawn < wait && wait < admitted);
+const nativeWait = connector.split("async fn wait_until_ready(")[1].split("impl IggyConnector for BundledConnector")[0];
+assert(nativeWait.indexOf("self.native_listener_ready(config.bundled.tcp_port)") < nativeWait.indexOf("self.external.connect(config)"));
+assert(nativeWait.lastIndexOf("self.native_listener_ready(config.bundled.tcp_port)") > nativeWait.indexOf("self.external.connect(config)"));
+assert(connector.includes("bundled_listener_identity_distinguishes_own_socket_from_unrelated_process"));
+assert(connector.includes("bundled_startup_refuses_existing_tcp_or_http_listener_before_spawn"));
 assert(connector.includes("ConnectorError::ConnectCleanup {"));
 const ownerRuntime = read("crates/modules/rustok-events-module/src/event_runtime.rs");
 assert(ownerRuntime.includes("IggyTransport::new_with_cleanup_evidence(config)"));
@@ -106,3 +119,19 @@ for (const worker of ["product_index_refresh_worker.rs", "forum_search_contract_
   assert(!source.includes(".requires_iggy()"), worker + " chooses a backend in the host");
 }
 console.log("Events owns schema, module/lag diagnostics and persistent consumer source admission");
+
+
+const inventory = read("crates/modules/rustok-events-module/src/subscription_inventory.rs");
+assert(control.includes("rustok_events_module::compose_required_consumer_groups("));
+for (const domain of ["mod-product", "mod-forum", "mod-social_graph", "PRODUCT_INDEX_REFRESH_CONSUMER_GROUP", "FORUM_SEARCH_CONTRACT_CONSUMER_GROUP", "SOCIAL_GRAPH_INDEX_CONSUMER_GROUP"]) {
+  assert(!control.includes(domain), "host enumerates domain consumer group: " + domain);
+}
+assert(inventory.includes(".persistent_event_consumers()"));
+assert(inventory.includes("selection.contains(owner)"));
+assert(admission.includes("module_registry_contributes_an_external_owner_without_host_registration"));
+const journal = read("crates/modules/rustok-iggy/src/postgres_journal.rs");
+const retirement = journal.split("pub async fn prepare_retirement(")[1].split("pub async fn verify_installation_admission(")[0];
+assert(retirement.indexOf("first_subscription_inventory(&self.db, route)") < retirement.indexOf("retirement_required_groups("));
+assert(retirement.indexOf("retirement_required_groups(") < retirement.indexOf("verify_topic_drain("));
+assert(retirement.indexOf("verify_topic_drain(") < retirement.indexOf("verify_first_subscription_inventory("));
+console.log("Events owns generic subscription inventory; retirement retains persisted historical groups");

@@ -457,20 +457,7 @@ async fn publish_rbac_invalidation(
         }
     };
 
-    if cache.redis_configuration_present() {
-        if !outcome.redis_published {
-            tracing::warn!(
-                ?tenant_id,
-                %key,
-                generation,
-                "RBAC invalidation publication deferred to durable generation reconciliation"
-            );
-            rustok_telemetry::metrics::record_event_error(
-                RBAC_PERMISSION_INVALIDATION_CHANNEL,
-                "redis_publish_deferred",
-            );
-        }
-    } else if outcome.local_subscribers == 0 {
+    if outcome.local_delivery_missing() {
         tracing::warn!(
             ?tenant_id,
             %key,
@@ -639,6 +626,9 @@ pub async fn start_rbac_cache_invalidation_listener(
     ctx: &ServerRuntimeContext,
     cache: CacheService,
 ) -> Result<()> {
+    cache
+        .invalidations()
+        .declare_candidate_channel(RBAC_PERMISSION_INVALIDATION_CHANNEL)?;
     tracing::debug!("Starting RBAC cache invalidation listener");
     ctx.shared_insert_if_absent(RbacCacheInvalidationListenerStartLock::default());
     let start_lock = ctx
@@ -715,7 +705,11 @@ pub async fn start_rbac_cache_invalidation_listener(
             run_local_invalidation_worker(receiver, local_listener.clone())
         });
 
-    let redis_task = if cache.redis_client_initialized() {
+    let redis_task = if cache
+        .invalidations()
+        .subscription_plan()
+        .can_start_shared_worker()
+    {
         let redis_cache = cache.clone();
         let redis_listener = listener.clone();
         Some(spawn_supervised_rbac_invalidation_worker(

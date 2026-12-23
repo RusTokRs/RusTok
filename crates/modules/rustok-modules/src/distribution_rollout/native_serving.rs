@@ -1,8 +1,12 @@
 //! Control-plane lease for sustained candidate ingress. It does not open
 //! routes or advance rollout state. An expired lease can never be revived.
 use super::native_activation::{load_native_activation, validate_serving_continuity};
-use super::native_drain::{NativeDrainHeads, lock_native_drain_heads, native_drain_transaction};
-use super::native_ingress::{load_ingress_dispatch, load_recovery_ingress_dispatch};
+use super::native_drain::{
+    NativeDrainHeads, lock_native_drain_heads, native_drain_transaction, stored_native_deadline,
+};
+use super::native_ingress::{
+    ingress_observation_digest, load_ingress_dispatch, load_recovery_ingress_dispatch,
+};
 use super::native_launch::load_confirmed_native_boot;
 use super::*;
 
@@ -111,7 +115,9 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
     ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
         let ingress = &command.ingress;
         let key = command.context.idempotency_key;
-        if !valid_digest(&command.evidence_digest)
+        if command.executor_id.is_nil()
+            || !valid_text(&command.node_id, MAX_NODE_ID_BYTES)
+            || !valid_digest(&command.evidence_digest)
             || !valid_digest(&ingress.evidence_digest)
             || command.evidence_digest == ingress.evidence_digest
             || [ingress.publication_key, ingress.dispatch_key].contains(&key)
@@ -156,32 +162,55 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             ) VALUES ({values}, 1) ON CONFLICT DO NOTHING"),
             vec![backend.uuid_value(ingress.rollout_id), backend.uuid_value(key), backend.uuid_value(command.context.actor_id),
                 command.context.trace_id.clone().into(), backend.uuid_value(command.context.correlation_id),
-                backend.uuid_value(command.executor_id), digest.clone().into(), command.evidence_digest.into(),
-                launch.launch_plan_digest.into(), serde_json::to_string(&bridge).map_err(json_error)?.into(),
+                backend.uuid_value(command.executor_id), digest.clone().into(), command.evidence_digest.clone().into(),
+                launch.launch_plan_digest.clone().into(), serde_json::to_string(&bridge).map_err(json_error)?.into(),
                 ingress.evidence_digest.clone().into(),
                 backend.datetime_value(observed), backend.datetime_value(now), backend.datetime_value(expiry),
                 backend.datetime_value(command.authorized_until)],
         )).await.map_err(store_error)?;
-        let lease = if insert.rows_affected() == 1 {
-            ModuleStaticNativeServingLease {
-                lease_key: key,
-                generation: 1,
-                bridge,
-                issued_at: now,
-                expires_at: expiry,
-            }
-        } else {
-            let prior = load_serving_lease(&tx, ingress.rollout_id, key)
-                .await?
-                .ok_or(ModuleStaticDistributionRolloutError::IdempotencyConflict)?;
-            if prior.request_digest != digest || prior.lease.generation != 1 {
-                return Err(ModuleStaticDistributionRolloutError::IdempotencyConflict);
-            }
-            if prior.lease.expires_at <= now {
-                return Err(serving_denied());
-            }
-            prior.lease
-        };
+        if insert.rows_affected() > 1 {
+            return Err(ModuleStaticDistributionRolloutError::IdempotencyConflict);
+        }
+        let state = load_serving_lease(&tx, ingress.rollout_id, key)
+            .await?
+            .ok_or(ModuleStaticDistributionRolloutError::IdempotencyConflict)?;
+        if state.request_digest != digest
+            || state.lease.generation != 1
+            || state.operator_id != command.context.actor_id
+            || state.trace_id != command.context.trace_id
+            || state.correlation_id != command.context.correlation_id
+            || state.executor_id != executor_id
+            || state.evidence_digest != command.evidence_digest
+            || state.launch_plan_digest != launch.launch_plan_digest
+            || state.last_observation_digest != ingress.evidence_digest
+            || state.observed_at != observed
+            || !same_bridge(&state.lease.bridge, &bridge)
+            || (insert.rows_affected() == 1
+                && (state.lease.issued_at != now || state.activation_continuity))
+        {
+            return Err(ModuleStaticDistributionRolloutError::IdempotencyConflict);
+        }
+        stored_native_deadline(command.authorized_until, state.authorized_until)?;
+        if state.lease.expires_at != next_expiry(state.lease.issued_at, state.authorized_until)? {
+            return Err(serving_denied());
+        }
+        self.authorizer
+            .authorize_native_serving_intent(&tx, &command)
+            .await?;
+        let (current_bridge, current_executor, current_observed, _) =
+            load_serving_ingress(&tx, ingress, &command.node_id).await?;
+        if !same_bridge(&current_bridge, &bridge)
+            || current_executor != executor_id
+            || current_observed != observed
+        {
+            return Err(serving_denied());
+        }
+        let heads = lock_native_drain_heads(&tx).await?;
+        let checked_at = current_serving_time(&tx, &heads, &state).await?;
+        if checked_at >= ingress.valid_until || !fresh_observation(observed, checked_at) {
+            return Err(serving_denied());
+        }
+        let lease = state.lease;
         tx.commit().await.map_err(store_error)?;
         Ok(lease)
     }
@@ -268,19 +297,42 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
                 WHERE rollout_id = {} AND lease_key = {} AND generation = {}",
                 p(1), p(2), p(3), p(4), p(5), p(6), p(7), p(8)),
             vec![revision_value(generation)?, backend.datetime_value(observation.checked_at),
-                backend.datetime_value(now), backend.datetime_value(expiry), proof.into(),
+                backend.datetime_value(now), backend.datetime_value(expiry), proof.clone().into(),
                 backend.uuid_value(observation.rollout_id), backend.uuid_value(command.lease_key),
                 revision_value(command.expected_generation)?],
         )).await.map_err(store_error)?;
         if updated.rows_affected() != 1 {
             return Err(serving_denied());
         }
+        let persisted = load_serving_lease(&tx, observation.rollout_id, command.lease_key)
+            .await?
+            .ok_or_else(serving_denied)?;
+        let mut expected = state.clone();
+        expected.lease.generation = generation;
+        expected.lease.issued_at = now;
+        expected.lease.expires_at = expiry;
+        expected.observed_at =
+            stored_native_deadline(observation.checked_at, persisted.observed_at)?;
+        expected.last_observation_digest = proof;
+        if persisted != expected {
+            return Err(serving_denied());
+        }
+        // The old generation must still be live when the write settles.
+        // A slow update cannot renew an expired predecessor into a new lease.
+        let current_heads = lock_native_drain_heads(&tx).await?;
+        let previous_now = current_serving_time(&tx, &current_heads, &state).await?;
+        let checked_at = current_serving_time(&tx, &current_heads, &persisted)
+            .await?
+            .max(previous_now);
+        if checked_at >= state.lease.expires_at
+            || !fresh_observation(observation.checked_at, checked_at)
+        {
+            return Err(serving_denied());
+        }
         tx.commit().await.map_err(store_error)?;
         Ok(ModuleStaticNativeServingLease {
-            generation,
-            issued_at: now,
-            expires_at: expiry,
-            ..state.lease
+            issued_at: checked_at,
+            ..persisted.lease
         })
     }
 }
@@ -329,7 +381,7 @@ async fn verify_native_host_serving(
     if state.lease.bridge.boot != *boot || state.lease.bridge.backend_port != backend_port {
         return Err(serving_denied());
     }
-    let now = current_serving_time(&tx, &heads, &state).await?;
+    let mut now = current_serving_time(&tx, &heads, &state).await?;
     if let Some(traffic) = continuity {
         if state.lease.generation != 1
             || state.lease.bridge.worker_admission_key != traffic.worker_admission_key
@@ -337,6 +389,9 @@ async fn verify_native_host_serving(
         {
             return Err(serving_denied());
         }
+        // The host must present the exact consumed traffic authority, not
+        // just a guessed decision key and matching PID.
+        super::native_traffic::load_native_traffic_window(&tx, traffic, false).await?;
         if !state.activation_continuity {
             let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
             let updated = tx
@@ -357,6 +412,23 @@ async fn verify_native_host_serving(
             if updated.rows_affected() != 1 {
                 return Err(serving_denied());
             }
+            let persisted = load_serving_lease(&tx, boot.rollout_id, lease_key)
+                .await?
+                .ok_or_else(serving_denied)?;
+            let mut expected = state.clone();
+            expected.activation_continuity = true;
+            if persisted != expected {
+                return Err(serving_denied());
+            }
+        }
+        let current_heads = lock_native_drain_heads(&tx).await?;
+        now = now.max(current_serving_time(&tx, &current_heads, &state).await?);
+        // This is a one-time handoff from still-live temporary traffic.
+        let (window, _) =
+            super::native_traffic::load_native_traffic_window(&tx, traffic, false).await?;
+        now = now.max(window.issued_at);
+        if now >= state.lease.expires_at {
+            return Err(serving_denied());
         }
     }
     tx.commit().await.map_err(store_error)?;
@@ -404,7 +476,7 @@ pub(super) async fn load_observed_native_ingress(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT actor_id, recorded_at, observed_at
+                "SELECT actor_id, recorded_at, observed_at, observation_json
                  FROM module_static_native_ingress_observations
                  WHERE rollout_id = {} AND dispatch_key = {} AND evidence_digest = {}",
                 backend.placeholder(1),
@@ -433,17 +505,40 @@ pub(super) async fn load_observed_native_ingress(
     } else {
         load_ingress_dispatch(tx, claim, false).await
     };
-    let (bridge, _) = dispatch?.ok_or_else(serving_denied)?;
+    let (bridge, dispatched_at) = dispatch?.ok_or_else(serving_denied)?;
     let observed = backend
         .datetime_from_row(&row, "observed_at")
         .map_err(store_error)?;
+    let observation: ModuleStaticNativeIngressObservation = serde_json::from_str(
+        &row.try_get::<String>("", "observation_json")
+            .map_err(store_error)?,
+    )
+    .map_err(json_error)?;
     let now = rollout_lease_database_now(tx).await?;
-    if receipt.valid_until != bridge.expires_at
+    if observation.rollout_id != receipt.rollout_id
+        || observation.publication_key != receipt.publication_key
+        || observation.dispatch_key != receipt.dispatch_key
+        || observation.process_id != bridge.boot.process_id
+        || observation.ingress_port != bridge.ingress_port
+        || observation.backend_port != bridge.backend_port
+        || !valid_digest(&observation.serving_body_digest)
+        || !valid_digest(&observation.readiness_body_digest)
+        || observation.serving_body_digest == observation.readiness_body_digest
+        || (bridge.approved_readiness_status == ModuleStaticNativeReadinessStatus::Ok
+            && observation.readiness_status != ModuleStaticNativeReadinessStatus::Ok)
+        || observation.checked_at < dispatched_at
+        || stored_native_deadline(observation.checked_at, observed).is_err()
+        || ingress_observation_digest(&bridge, executor, &observation, recovery)?
+            != receipt.evidence_digest
+        || receipt.recorded_at < observed
+        || receipt.recorded_at > now
+        || receipt.recorded_at >= bridge.expires_at
+        || receipt.valid_until != bridge.expires_at
         || backend
             .datetime_from_row(&row, "recorded_at")
             .map_err(store_error)?
             != receipt.recorded_at
-        || !fresh_observation(observed, now)
+        || !fresh_observation(observation.checked_at, now)
         || now >= bridge.expires_at
     {
         return Err(serving_denied());
@@ -451,9 +546,25 @@ pub(super) async fn load_observed_native_ingress(
     Ok((bridge, executor, observed, now))
 }
 
+fn same_bridge(
+    left: &ModuleStaticNativeIngressWorkItem,
+    right: &ModuleStaticNativeIngressWorkItem,
+) -> bool {
+    // Revalidation advances only the DB-clock issue sample, not identity.
+    left == &ModuleStaticNativeIngressWorkItem {
+        issued_at: left.issued_at,
+        ..right.clone()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct StoredServingLease {
     pub(super) lease: ModuleStaticNativeServingLease,
     pub(super) executor_id: Uuid,
+    operator_id: Uuid,
+    trace_id: String,
+    correlation_id: Uuid,
+    evidence_digest: String,
     launch_plan_digest: String,
     request_digest: String,
     pub(super) authorized_until: DateTime<Utc>,
@@ -470,13 +581,13 @@ pub(super) async fn load_serving_lease(
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     let row = tx.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("SELECT executor_id, launch_plan_digest, request_digest, authorized_until,
+        format!("SELECT executor_id, operator_id, trace_id, correlation_id, evidence_digest, launch_plan_digest, request_digest, authorized_until,
             observed_at, issued_at, expires_at, generation, bridge_json, last_observation_digest, activation_continuity FROM module_static_native_serving_leases
             WHERE rollout_id = {} AND lease_key = {}", backend.placeholder(1), backend.placeholder(2)),
         vec![backend.uuid_value(rollout), backend.uuid_value(key)],
     )).await.map_err(store_error)?;
     row.map(|row| {
-        Ok(StoredServingLease {
+        let state = StoredServingLease {
             lease: ModuleStaticNativeServingLease {
                 lease_key: key,
                 generation: revision_from_row(&row, "generation", false)?,
@@ -493,6 +604,10 @@ pub(super) async fn load_serving_lease(
                     .map_err(store_error)?,
             },
             executor_id: uuid_from_row(&row, "executor_id", backend).map_err(store_error)?,
+            operator_id: uuid_from_row(&row, "operator_id", backend).map_err(store_error)?,
+            trace_id: row.try_get("", "trace_id").map_err(store_error)?,
+            correlation_id: uuid_from_row(&row, "correlation_id", backend).map_err(store_error)?,
+            evidence_digest: row.try_get("", "evidence_digest").map_err(store_error)?,
             activation_continuity: row
                 .try_get("", "activation_continuity")
                 .map_err(store_error)?,
@@ -507,7 +622,26 @@ pub(super) async fn load_serving_lease(
             observed_at: backend
                 .datetime_from_row(&row, "observed_at")
                 .map_err(store_error)?,
-        })
+        };
+        if state.lease.bridge.boot.rollout_id != rollout
+            || key.is_nil()
+            || state.executor_id.is_nil()
+            || state.operator_id.is_nil()
+            || state.correlation_id.is_nil()
+            || !valid_text(&state.trace_id, 512)
+            || !valid_digest(&state.evidence_digest)
+            || !valid_digest(&state.launch_plan_digest)
+            || !valid_digest(&state.request_digest)
+            || !valid_digest(&state.last_observation_digest)
+            || state.observed_at > state.lease.issued_at
+            || state.lease.expires_at > state.authorized_until
+            || state.authorized_until - state.lease.issued_at
+                > chrono::Duration::seconds(MAX_AUTHORIZATION_SECONDS)
+            || state.lease.remaining_window().is_none()
+        {
+            return Err(serving_denied());
+        }
+        Ok(state)
     })
     .transpose()
 }
@@ -528,7 +662,9 @@ pub(super) async fn current_serving_time(
             return Err(serving_denied());
         }
     }
-    let now = rollout_lease_database_now(tx).await?;
+    let now = rollout_lease_database_now(tx)
+        .await?
+        .max(state.lease.issued_at);
     if state.lease.expires_at > state.authorized_until || state.lease.expires_at <= now {
         return Err(serving_denied());
     }

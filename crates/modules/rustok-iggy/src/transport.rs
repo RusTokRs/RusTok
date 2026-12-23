@@ -589,6 +589,7 @@ impl IggyTransport {
             .map_err(|error| rustok_core::Error::External(error.to_string()))
     }
 
+    #[cfg(feature = "iggy")]
     pub(crate) async fn list_groups(&self, topic: &str) -> Result<BTreeMap<String, u32>> {
         self.connector
             .list_groups(&self.config.topology.stream_name, topic)
@@ -614,6 +615,7 @@ impl IggyTransport {
         })
     }
 
+    #[cfg(feature = "iggy")]
     pub(crate) async fn observe_drain_group(
         &self,
         group: &str,

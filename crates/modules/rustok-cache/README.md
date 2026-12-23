@@ -160,7 +160,14 @@ keys with a 30-second TTL; ACLs must permit the relevant value-cache operations
 on that prefix. Preparation does not update active metrics, generation state,
 invalidation transport or registered handles. Failed preparation leaves the
 serving target unchanged. The returned `PreparedCacheTarget` is not activation
-authorization or proof of fleet readiness; there is no activation API yet.
+authorization or proof of fleet readiness; cross-target activation is not available.
+
+Each invalidation owner calls `cache.invalidations().declare_candidate_channel(channel)`
+before admitting its listener, even in memory mode. Shared subscriptions also register
+automatically. This process-lifetime, bounded, deduplicated inventory is independent of
+live receivers. Preparation rejects a changed inventory rather than returning an
+incomplete probe report. Adding a native owner channel does not require editing the
+host Cache factory.
 
 ## Runtime settings projection
 
@@ -201,25 +208,29 @@ not authorization or generation validation.
 Storage isolation, coalescing/error, per-value TTL and synchronous-clear
 regressions are authored, not executed.
 
-## Distributed fixed-window counters
+## Fixed-window admission counters
 
-With the Redis feature, `CacheService::redis_fixed_window_counter`
-creates a namespace-scoped `RedisFixedWindowCounter` using the configured
-primary. The operation atomically charges a counter with a bounded
-millisecond window and returns the validated count and remaining lifetime
-rounded up to seconds. Clones share a reconnecting connection slot.
+`CacheService::fixed_window_counter` constructs a namespace-scoped
+`FixedWindowCounter` for the selected memory or distributed backend. The
+window is bounded and rounded to millisecond precision for both backends.
+Memory counters retain live identities until their exact deadline and reject
+new identities at capacity rather than evicting an existing quota.
+Distributed counters use the CacheService-owned Redis primary and atomically
+charge a validated count with its remaining lifetime rounded up to seconds.
+Clones share the local state or reconnecting distributed connection slot.
 Connection acquisition (including contention) and command execution are
-individually bounded; errors are typed and omit raw backend replies.
-The existing hashed v1 key format and script are preserved.
+individually bounded; errors omit raw backend replies. The hashed v1 key
+format and script are preserved.
 
 This is admission coordination, not ordinary cache storage. Redis errors,
 invalid results and timeouts fail closed, with no local fallback or
 application-level retry of an ambiguous charge. Health checks exercise
-creation and increment on a unique short-lived probe. The host owns
-limit policy, HTTP/GraphQL responses and its separate non-evicting local
-quota implementation. Redis retention and failover durability require
-deployment guarantees; this API does not prove them. Focused regressions,
-including the existing isolated live Redis test, are authored, not run.
+creation and increment on a unique short-lived probe. The host owns limit
+policy and HTTP/GraphQL responses, not counter storage or SDK connections.
+Raw Redis access is crate-private; server Redis dependencies are test-only
+for explicit live-fixture probes. Redis retention and failover durability
+require deployment guarantees; this API does not prove them. Focused memory,
+HTTP boundary and isolated live Redis regressions run independently in CI.
 
 ## Atomic compare-and-set
 
@@ -437,7 +448,10 @@ reported as successfully built.
 `CacheInvalidationService::publish` and `CacheService::publish_invalidation` return a `Result`:
 an invalid message yields `CacheInvalidationError::InvalidMessage`, and a configured-but-failing
 Redis publish yields `CacheInvalidationError::SharedTransport { local_subscribers, detail }`
-after local fan-out succeeded. Memory-only mode is not an error (`redis_published: false`).
+after local fan-out was attempted. Memory-only mode is not an error. Use
+`outcome.is_local_only()` and `outcome.local_delivery_missing()` rather than inspecting
+the configured backend. Local receipts count matching channel and wildcard receivers,
+not proof of applied invalidation; the canonical listener readiness gate remains necessary.
 `publish_durable` propagates the same failure as `DurableCacheInvalidationError::Transport`, so a
 domain cannot advance a generation and believe the fleet was notified. Publishing reuses one
 lazy `ConnectionManager` instead of opening a TCP connection per message.

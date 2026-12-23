@@ -1,6 +1,8 @@
 //! Traffic decision preparation. Neither readiness nor this decision
 //! changes rollout phase or publishes ingress.
-use super::native_drain::native_drain_transaction;
+use super::native_drain::{
+    ensure_native_authorization_live, native_drain_transaction, stored_native_deadline,
+};
 use super::native_workers::load_consumed_native_worker;
 use super::*;
 
@@ -148,7 +150,30 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         {
             return Err(traffic_denied());
         }
-        persist_traffic_decision(&tx, &command, now).await?;
+        let stored_expiry = persist_traffic_decision(&tx, &command, now).await?;
+        if recovery {
+            self.authorizer
+                .authorize_native_recovery_traffic_intent(&tx, &command)
+                .await?;
+        } else {
+            self.authorizer
+                .authorize_native_traffic_intent(&tx, &command)
+                .await?;
+        }
+        let (current, _, current_launch_expiry) =
+            current_traffic_plan(&tx, &command.readiness, recovery).await?;
+        if current != plan
+            || stored_expiry > current_launch_expiry
+            || stored_expiry > observation_expiry
+        {
+            return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+        }
+        ensure_native_authorization_live(
+            &tx,
+            stored_expiry,
+            ModuleStaticNativeTrafficAuthorizationCommand::MAX_WINDOW_SECONDS,
+        )
+        .await?;
         tx.commit().await.map_err(store_error)?;
         Ok(plan)
     }
@@ -299,14 +324,14 @@ async fn load_traffic_window(
         backend.placeholder(2),
         backend.placeholder(3),
     );
-    let mut values = vec![
+    let values = vec![
         backend.uuid_value(command.boot.rollout_id),
         backend.uuid_value(command.decision_key),
         command.attestation_digest.clone().into(),
     ];
     let row = tx.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("SELECT plan_digest, observation_json, expires_at, consumed_at IS NOT NULL AS consumed
+        format!("SELECT plan_digest, observation_json, observed_at, authorized_at, expires_at, consumed_at IS NOT NULL AS consumed, consumed_at
             FROM module_static_native_traffic_authorizations WHERE {scope}"),
         values.clone(),
     )).await.map_err(store_error)?.ok_or_else(traffic_denied)?;
@@ -328,18 +353,40 @@ async fn load_traffic_window(
         .datetime_from_row(&row, "expires_at")
         .map_err(store_error)?;
     let already_consumed: bool = row.try_get("", "consumed").map_err(store_error)?;
-    let window = ModuleStaticNativeTrafficWindow {
+    let authorized_at = backend
+        .datetime_from_row(&row, "authorized_at")
+        .map_err(store_error)?;
+    let observed_at = backend
+        .datetime_from_row(&row, "observed_at")
+        .map_err(store_error)?;
+    let observation_expiry = observation
+        .checked_at
+        .checked_add_signed(chrono::Duration::seconds(
+            ModuleStaticNativeReadinessObservation::MAX_AGE_SECONDS,
+        ))
+        .ok_or_else(traffic_denied)?;
+    let mut window = ModuleStaticNativeTrafficWindow {
         issued_at,
         expires_at,
     };
     if already_consumed == consume
         || expires_at > launch_expiry
+        || expires_at > observation_expiry
+        || stored_native_deadline(observation.checked_at, observed_at).is_err()
+        || authorized_at < observed_at
+        || authorized_at > issued_at
+        || expires_at <= authorized_at
+        || expires_at - authorized_at
+            > chrono::Duration::seconds(
+                ModuleStaticNativeTrafficAuthorizationCommand::MAX_WINDOW_SECONDS,
+            )
         || window.remaining_window().is_none()
     {
         return Err(traffic_denied());
     }
     if consume {
-        values.push(backend.datetime_value(issued_at));
+        let mut update_values = values.clone();
+        update_values.push(backend.datetime_value(issued_at));
         let updated = tx
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -348,13 +395,62 @@ async fn load_traffic_window(
                 WHERE {scope} AND consumed_at IS NULL",
                     backend.placeholder(4)
                 ),
-                values,
+                update_values,
             ))
             .await
             .map_err(store_error)?;
         if updated.rows_affected() != 1 {
             return Err(traffic_denied());
         }
+        let persisted = tx.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT plan_digest, observation_json, observed_at, authorized_at, expires_at, consumed_at FROM module_static_native_traffic_authorizations WHERE {scope} AND consumed_at IS NOT NULL"),
+            values,
+        )).await.map_err(store_error)?.ok_or_else(traffic_denied)?;
+        if persisted
+            .try_get::<String>("", "plan_digest")
+            .map_err(store_error)?
+            != stored_plan
+            || persisted
+                .try_get::<String>("", "observation_json")
+                .map_err(store_error)?
+                != stored
+            || backend
+                .datetime_from_row(&persisted, "observed_at")
+                .map_err(store_error)?
+                != observed_at
+            || backend
+                .datetime_from_row(&persisted, "authorized_at")
+                .map_err(store_error)?
+                != authorized_at
+            || backend
+                .datetime_from_row(&persisted, "expires_at")
+                .map_err(store_error)?
+                != expires_at
+            || backend
+                .datetime_from_row(&persisted, "consumed_at")
+                .map_err(store_error)?
+                != issued_at
+        {
+            return Err(traffic_denied());
+        }
+        let (current, checked_at, current_launch_expiry) =
+            current_traffic_plan(tx, &observation, recovery).await?;
+        if current != plan || expires_at > current_launch_expiry {
+            return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+        }
+        window.issued_at = window.issued_at.max(checked_at);
+    } else {
+        let consumed_at = backend
+            .datetime_from_row(&row, "consumed_at")
+            .map_err(store_error)?;
+        if consumed_at < authorized_at || consumed_at >= expires_at || consumed_at > issued_at {
+            return Err(traffic_denied());
+        }
+    }
+    window.issued_at = window.issued_at.max(rollout_lease_database_now(tx).await?);
+    if window.remaining_window().is_none() {
+        return Err(traffic_denied());
     }
     Ok((window, plan))
 }
@@ -433,7 +529,7 @@ async fn persist_traffic_decision(
     tx: &DatabaseTransaction,
     command: &ModuleStaticNativeTrafficAuthorizationCommand,
     now: DateTime<Utc>,
-) -> Result<(), ModuleStaticDistributionRolloutError> {
+) -> Result<DateTime<Utc>, ModuleStaticDistributionRolloutError> {
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     let request_digest =
         crate::idempotency::semantic_request_digest(command).map_err(promotion_error)?;
@@ -454,19 +550,19 @@ async fn persist_traffic_decision(
             backend.uuid_value(rollout), command.expected_plan_digest.clone().into(),
             request_digest.clone().into(), backend.uuid_value(command.context.idempotency_key),
             backend.uuid_value(command.context.actor_id), command.context.trace_id.clone().into(),
-            backend.uuid_value(command.context.correlation_id), observation.into(),
+            backend.uuid_value(command.context.correlation_id), observation.clone().into(),
             command.attestation_digest.clone().into(), backend.datetime_value(command.readiness.checked_at),
             backend.datetime_value(now), backend.datetime_value(command.expires_at),
         ],
     )).await.map_err(store_error)?;
-    if inserted.rows_affected() == 1 {
-        return Ok(());
+    if inserted.rows_affected() > 1 {
+        return Err(ModuleStaticDistributionRolloutError::IdempotencyConflict);
     }
     let previous = tx
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT request_digest FROM module_static_native_traffic_authorizations
+                "SELECT request_digest, actor_id, trace_id, correlation_id, plan_digest, observation_json, attestation_digest, observed_at, authorized_at, expires_at FROM module_static_native_traffic_authorizations
             WHERE rollout_id = {} AND idempotency_key = {}",
                 backend.placeholder(1),
                 backend.placeholder(2)
@@ -483,8 +579,50 @@ async fn persist_traffic_decision(
             .try_get::<String>("", "request_digest")
             .map_err(store_error)?
             == request_digest
+        && row.try_get::<String>("", "trace_id").map_err(store_error)? == command.context.trace_id
+        && uuid_from_row(&row, "actor_id", backend).map_err(store_error)?
+            == command.context.actor_id
+        && uuid_from_row(&row, "correlation_id", backend).map_err(store_error)?
+            == command.context.correlation_id
+        && row
+            .try_get::<String>("", "plan_digest")
+            .map_err(store_error)?
+            == command.expected_plan_digest
+        && row
+            .try_get::<String>("", "observation_json")
+            .map_err(store_error)?
+            == observation
+        && row
+            .try_get::<String>("", "attestation_digest")
+            .map_err(store_error)?
+            == command.attestation_digest
     {
-        return Ok(());
+        let expiry = stored_native_deadline(
+            command.expires_at,
+            backend
+                .datetime_from_row(&row, "expires_at")
+                .map_err(store_error)?,
+        )?;
+        let observed_at = stored_native_deadline(
+            command.readiness.checked_at,
+            backend
+                .datetime_from_row(&row, "observed_at")
+                .map_err(store_error)?,
+        )?;
+        let authorized_at = backend
+            .datetime_from_row(&row, "authorized_at")
+            .map_err(store_error)?;
+        if authorized_at < observed_at
+            || authorized_at >= expiry
+            || expiry - authorized_at
+                > chrono::Duration::seconds(
+                    ModuleStaticNativeTrafficAuthorizationCommand::MAX_WINDOW_SECONDS,
+                )
+            || (inserted.rows_affected() == 1 && authorized_at != now)
+        {
+            return Err(traffic_denied());
+        }
+        return Ok(expiry);
     }
     Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
 }

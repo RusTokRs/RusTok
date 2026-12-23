@@ -108,8 +108,25 @@ clear the affected namespace, bump a generation/version key, or rebuild from the
 truth rather than trusting existing local entries.
 
 In a non-Redis build, `subscribe_local()` is the baseline single-instance fan-out contract;
-`subscribe_local_channel(channel)` filters one namespace. Local broadcast lag must be
-handled using the same fail-safe principle.
+`subscribe_local_channel(channel)` has a bounded queue for that namespace; unrelated
+channels cannot cause it to lag. Unused channel queues are removed when the last
+subscriber drops. The publication receipt counts matching and wildcard receivers,
+not applied invalidations. Local broadcast lag must be handled using the same
+fail-safe principle. Hosts use `subscription_plan()` to distinguish local-only,
+unavailable shared transport and an admitted shared subscription attempt. Client
+admission is not a health guarantee. Use `read_authoritative_backend_generation()`
+for domain-owned generation recovery: it reads the process-local backend state
+or verifies shared authority, never a shared fallback snapshot.
+
+## Admission state
+
+BoundedLocalAdmissionState is an atomic, process-local owner contract for
+custom security counters and lockout policies. Live state cannot be evicted
+under capacity pressure. Each identity has exactly one monotonic expiry index;
+expiry and reset are the only reclamation paths. On exhaustion the caller must
+deny admission, not use an evictable value cache or create fresh local state.
+A distributed policy requires an explicit distributed authority; this type
+does not provide cross-replica enforcement.
 
 ## Observability
 

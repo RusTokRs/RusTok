@@ -30,7 +30,7 @@ fn runtime_guardrails_surface_cache_and_rbac_worker_failures() {
         "base::collect_runtime_guardrail_snapshot(ctx).await",
         "RbacCacheInvalidationListenerHandle",
         "RbacInvalidationGenerationWatchdogHandle",
-        "CacheRedisStatusMonitorHandle",
+        "CacheStatusMonitorHandle",
         "FieldDefinitionCacheInvalidationHandle",
         "RBAC cache invalidation runtime",
         "RBAC durable generation watchdog",

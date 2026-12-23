@@ -51,8 +51,8 @@ impl ResolvedCacheTarget {
 }
 
 /// Point-in-time Redis preparation evidence, not activation authority.
-/// Counts refer only to the registered value-prefix inventory sampled by
-/// this preparation. Missing counters and domain-owned aliases need further
+/// Counts refer only to the registered value-prefix and declared application
+/// channel inventory sampled by this preparation. Missing counters and domain-owned aliases need further
 /// recovery evidence. Transport probes do not establish domain readiness.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CandidateRedisValidation {

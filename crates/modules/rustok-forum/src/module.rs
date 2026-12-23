@@ -17,6 +17,19 @@ use crate::{
 /// Core forum module descriptor for RusToK.
 pub struct ForumModule;
 
+pub const FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED_ENV: &str =
+    "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED";
+pub const FORUM_SEARCH_CONTRACT_CONSUMER: rustok_events::PersistentEventConsumerDeclaration =
+    rustok_events::PersistentEventConsumerDeclaration {
+        worker: "Forum Search contract consumer",
+        topic: rustok_events::FORUM_SEARCH_CONTRACT_TOPIC,
+        group: rustok_events::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
+        enable: rustok_events::ConsumerEnableFlag::DefaultOff {
+            name: FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED_ENV,
+            extended_boolean: false,
+        },
+    };
+
 #[async_trait]
 impl RusToKModule for ForumModule {
     fn slug(&self) -> &'static str {
@@ -70,6 +83,12 @@ impl RusToKModule for ForumModule {
             Permission::FORUM_REPLIES_MODERATE,
             Permission::FORUM_REPLIES_MANAGE,
         ]
+    }
+
+    fn persistent_event_consumers(
+        &self,
+    ) -> &'static [rustok_events::PersistentEventConsumerDeclaration] {
+        &[FORUM_SEARCH_CONTRACT_CONSUMER]
     }
 
     fn register_runtime_extensions(

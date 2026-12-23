@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   findThreadPostIndex,
+  forumThreadPostSelector,
   type ThreadJump,
   type ThreadPostTarget,
 } from './thread-navigation';
@@ -48,9 +49,10 @@ export function useThreadNavigation({
     const root = postsRef.current;
     if (!root) return;
     const posts = root.querySelectorAll<HTMLElement>(
-      '[data-thread-post-number]',
+      forumThreadPostSelector(),
     );
     let frame: number | null = null;
+    let disposed = false;
     const measure = () => {
       frame = null;
       const index = findThreadPostIndex(
@@ -68,17 +70,20 @@ export function useThreadNavigation({
       }
     };
     const schedule = () => {
-      if (frame === null) frame = window.requestAnimationFrame(measure);
+      if (!disposed && frame === null) frame = window.requestAnimationFrame(measure);
     };
     window.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
-    const resize = new ResizeObserver(schedule);
-    resize.observe(root);
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+    resize?.observe(root);
+    // A mobile outline can move the whole reading column without resizing its posts.
+    if (root.parentElement) resize?.observe(root.parentElement);
     schedule();
     return () => {
+      disposed = true;
       window.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
-      resize.disconnect();
+      resize?.disconnect();
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
   }, [scopeKey, replies]);
@@ -88,9 +93,10 @@ export function useThreadNavigation({
     if (!jump || jump.key !== scopeKey || appliedJumpRef.current === jump)
       return;
     const target = postsRef.current?.querySelector<HTMLElement>(
-      `[data-thread-post-number="${jump.post}"]`,
+      forumThreadPostSelector(jump.post),
     );
     if (target) {
+      target.focus({ preventScroll: true });
       target.scrollIntoView({
         behavior: 'smooth',
         block: jump.post === 1 ? 'start' : 'center',
@@ -130,6 +136,8 @@ export function useThreadNavigation({
         }
         if (!isCurrent() || !result) return;
         if (!result.complete) setIncomplete({ key: scopeKey, target });
+        // Keep the user's reading position on a failed walk, even when some pages arrived.
+        if (result.failed) return;
         if (typeof target === 'number' && target > result.post) {
           if (result.complete) setMissingKey(scopeKey);
           return;

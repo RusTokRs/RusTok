@@ -12,6 +12,7 @@ const telemetry = readFileSync(resolve(root, contract.telemetry_source), "utf8")
 const registration = readFileSync(resolve(root, contract.telemetry_registration), "utf8");
 const observer = readFileSync(resolve(root, contract.observer_source), "utf8");
 const projection = readFileSync(resolve(root, contract.projection_source), "utf8");
+const host = readFileSync(resolve(root, contract.host_supervision_source), "utf8");
 const bootstrap = readFileSync(resolve(root, contract.bootstrap_source), "utf8");
 const services = readFileSync(resolve(root, contract.service_registry_source), "utf8");
 const runtime = readFileSync(resolve(root, contract.runtime_source), "utf8");
@@ -68,7 +69,9 @@ if (
     "max_copies_threshold",
   ]) ||
   contract.projection_semantics?.failure_stage_inference !== false ||
-  contract.projection_semantics?.snapshot_recorded_only_after_generation_change !== true
+  contract.projection_semantics?.snapshot_recorded_only_after_generation_change !== true ||
+  contract.projection_semantics?.non_available_state_clears_flags_without_generation_change !== true ||
+  contract.projection_semantics?.scan_mode_from_admitted_observer !== true
 ) {
   fail("bounded label or inference-free projection drift");
 }
@@ -85,6 +88,7 @@ for (const marker of [
   "pub fn record_state(",
   "pub fn record_snapshot(",
   "metric_labels_are_closed_and_identifier_free",
+  "clearing_current_flags_does_not_increment_snapshot_counter",
 ]) {
   requireText("telemetry source", telemetry, marker);
 }
@@ -104,36 +108,49 @@ for (const marker of [
   "event_dlq_duplicate_alert_observability_task_exited",
   "event_dlq_duplicate_alert_observability_start_stopping",
   "exited_observability_task_is_not_overwritten",
+  "companion_does_not_wait_for_a_second_stop_notification",
+  "pub struct EventDlqDuplicateAlertObservabilityHandle",
+  "pub fn start_event_dlq_duplicate_alert_observability",
+  "EventDlqDuplicateAlertProjection::from_observer",
+  "initial.should_monitor()",
+  "previous.stopped()",
   "observability_does_not_publish_handle_after_shutdown",
 ]) {
-  requireText("server DLQ companion lifecycle", projection, marker);
+  requireText("server DLQ companion lifecycle", host, marker);
 }
 
 for (const marker of [
   "pub enum EventDlqDuplicateAlertHealthState",
   "pub struct EventDlqDuplicateAlertHealthSnapshot",
-  "pub struct EventDlqDuplicateAlertObservabilityHandle",
-  "pub fn start_event_dlq_duplicate_alert_observability",
+  "pub struct EventDlqDuplicateAlertProjection",
   "pub const fn affects_readiness(self) -> bool",
-  "fn collect_projection(",
   "fn project_runtime(",
   "fn record_projection(",
   "let generation_changed =",
   "health_projection_tracks_identifier_free_runtime_transitions",
   "static_modes_have_no_scan_or_readiness_effect",
   "scan_mode_labels_are_bounded",
+  "observer.scan_mode()",
+  "clear_evaluation_flags(",
+  "stopped_projection_clears_alert_without_inventing_generation",
 ]) {
-  requireText("server projection", projection, marker);
+  requireText("Events owner projection", projection, marker);
 }
 
 for (const marker of [
   "pub const fn mode(&self) -> EventDlqDuplicateAlertObserverMode",
   "pub fn current_snapshot(&self)",
+  "pub const fn scan_mode(&self)",
+  "let scan_mode = config.scan.mode()",
   "pub fn is_finished(&self)",
 ]) {
   requireText("existing observer", observer, marker);
 }
 
+for (const excluded of ["SCAN_MODE_ENV", "env::var(", "IggyBundled", "IggyExternal", "NotApplicableOutbox", "record_snapshot("]) {
+  if (host.includes(excluded)) fail("host duplicates owner observer projection: " + excluded);
+}
+requireText("telemetry source", telemetry, "pub fn clear_evaluation_flags(");
 requireText(
   "server bootstrap",
   bootstrap,

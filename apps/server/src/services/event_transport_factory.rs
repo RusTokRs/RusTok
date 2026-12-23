@@ -291,9 +291,8 @@ async fn prepare_event_runtime(
         &stop.subscribe(),
         |requirements| prepare_delivery_effects(ctx, &cache, requirements),
         |journal| {
-            crate::services::event_delivery_settings_service::required_iggy_consumer_groups(
-                journal,
-                Some(ctx),
+            crate::services::event_delivery_settings_service::required_event_consumer_groups(
+                ctx, journal, true,
             )
             .map_err(|error| RuntimePreparationError::Configuration(error.to_string()))
         },
@@ -334,11 +333,8 @@ async fn prepare_event_runtime(
         abort_registration(ctx, registration.as_deref()).await;
         return Err(error);
     }
-    crate::services::cache_redis_status_monitor::start_cache_redis_status_monitor(
-        ctx,
-        cache.clone(),
-    )
-    .await;
+    crate::services::cache_redis_status_monitor::start_cache_status_monitor(ctx, cache.clone())
+        .await;
 
     if !publish_event_runtime(ctx, stop, &runtime, &mut registration) {
         abort_registration(ctx, registration.as_deref()).await;
@@ -986,7 +982,7 @@ mod tests {
             "RBAC listener must not start before runtime validation succeeds"
         );
         assert!(
-            !ctx.shared_contains::<crate::services::cache_redis_status_monitor::CacheRedisStatusMonitorHandle>(),
+            !ctx.shared_contains::<crate::services::cache_redis_status_monitor::CacheStatusMonitorHandle>(),
             "Redis status monitor must not start before runtime validation succeeds"
         );
     }

@@ -437,6 +437,7 @@ async fn iggy_profile_refuses_sqlite_without_starting_outbox_or_iggy() {
         required_consumer_groups: Default::default(),
     });
     let ctx = ServerRuntimeContext::new(db, settings);
+    ctx.shared_insert(rustok_core::ModuleRegistry::new());
     ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs([
         "iggy_connector",
     ]));
@@ -566,6 +567,7 @@ async fn check_configured_iggy_profile(
     settings.runtime.background_workers.seo_index_repair_enabled = false;
     settings.runtime.background_workers.auth_retention_enabled = false;
     let ctx = ServerRuntimeContext::new(db.clone(), settings);
+    ctx.shared_insert(rustok_core::ModuleRegistry::new());
     ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs([
         "iggy_connector",
     ]));

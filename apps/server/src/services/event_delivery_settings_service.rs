@@ -49,7 +49,7 @@ impl EventDeliverySettingsService {
             &outbox_relay_config(ctx.settings()),
             ctx.settings().events.iggy_journal.as_ref(),
             |journal| {
-                required_iggy_consumer_groups(journal, None).map_err(|error| {
+                required_event_consumer_groups(ctx, journal, false).map_err(|error| {
                     tracing::warn!(%error, "Historical event subscription inventory refused");
                     EventDeliverySettingsError::ReverseCutoverRequired
                 })
@@ -59,59 +59,27 @@ impl EventDeliverySettingsService {
     }
 }
 
-/// Use one host group inventory for initial admission and retirement. External
-/// workers (including independent Module Build) are declared in settings.
-/// During route admission, require owners for explicitly enabled local workers.
-/// Retirement must still account for historical obligations after removal.
-pub(crate) fn required_iggy_consumer_groups(
+/// The installed native registry declares local subscription requirements;
+/// external groups remain deployment configuration. Events owns composition.
+pub(crate) fn required_event_consumer_groups(
+    ctx: &ServerRuntimeContext,
     settings: &rustok_events_module::IggyJournalSettings,
-    #[allow(unused_variables, reason = "Local consumers are feature-gated")]
-    owner_admission: Option<&ServerRuntimeContext>,
+    require_installed_owners: bool,
 ) -> crate::error::Result<std::collections::BTreeMap<String, Vec<String>>> {
-    let mut groups = settings.required_consumer_groups.clone();
-    #[cfg(feature = "mod-product")]
-    {
-        use crate::services::product_index_refresh_worker as product;
-        if product::product_index_refresh_consumer_enabled()? {
-            if let Some(ctx) = owner_admission {
-                ctx.require_worker_owner("product", "Product Index refresh consumer")?;
-            }
-            groups
-                .entry(product::PRODUCT_INDEX_REFRESH_TOPIC.into())
-                .or_default()
-                .push(product::PRODUCT_INDEX_REFRESH_CONSUMER_GROUP.into());
-        }
-    }
-    #[cfg(feature = "mod-forum")]
-    if crate::services::forum_search_inbox_worker::forum_search_contract_consumer_enabled()? {
-        if let Some(ctx) = owner_admission {
-            ctx.require_worker_owner("forum", "Forum Search contract consumer")?;
-        }
-        groups
-            .entry(rustok_search::FORUM_SEARCH_CONTRACT_TOPIC.into())
-            .or_default()
-            .push(rustok_search::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP.into());
-    }
-    #[cfg(feature = "mod-social_graph")]
-    if crate::services::social_graph_index_worker::social_graph_index_consumer_enabled()? {
-        if let Some(ctx) = owner_admission {
-            ctx.require_worker_owner("social_graph", "Social Graph Index consumer")?;
-        }
-        use rustok_social_graph::index_consumer::{
-            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC,
-        };
-        groups
-            .entry(SOCIAL_GRAPH_INDEX_TOPIC.into())
-            .or_default()
-            .push(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.into());
-    }
-    // Enabled owners may also have been explicitly declared by deployment.
-    // Normalize the union, not the broker's observed inventory.
-    for groups in groups.values_mut() {
-        groups.sort();
-        groups.dedup();
-    }
-    Ok(groups)
+    let registry = ctx
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .ok_or_else(|| {
+            crate::error::Error::Message(
+                "module registry is unavailable for event subscription inventory".into(),
+            )
+        })?;
+    let selection = super::event_transport_factory::event_module_selection(ctx);
+    rustok_events_module::compose_required_consumer_groups(
+        &registry,
+        require_installed_owners.then_some(&selection),
+        &settings.required_consumer_groups,
+    )
+    .map_err(crate::error::Error::from)
 }
 
 #[cfg(test)]

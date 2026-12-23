@@ -17,10 +17,11 @@ pub struct BrokerSession {
 
 impl BrokerSession {
     pub async fn connect(config: &ConnectorConfig) -> Result<Self, ConnectorError> {
+        let mut external = config.external.clone();
         if config.mode == ConnectorMode::Bundled {
-            BundledConnector::bundled_address(config)?;
+            external.addresses = vec![BundledConnector::bundled_address(config)?];
         }
-        let client = ExternalConnector::create_and_connect(&config.external).await?;
+        let client = ExternalConnector::create_and_connect(&external).await?;
         Ok(Self { client })
     }
 
@@ -183,4 +184,32 @@ fn identifier(value: &str) -> Result<Identifier, ConnectorError> {
         .to_owned()
         .try_into()
         .map_err(|error| ConnectorError::Config(format!("invalid Iggy identifier: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn bundled_read_only_session_rejects_mismatched_address_before_connection() {
+        let config = ConnectorConfig {
+            mode: ConnectorMode::Bundled,
+            bundled: crate::BundledConnectorConfig {
+                tcp_port: 18090,
+                ..Default::default()
+            },
+            external: crate::ExternalConnectorConfig {
+                addresses: vec!["127.0.0.1:18091".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            BrokerSession::connect(&config),
+        )
+        .await
+        .expect("configuration must fail before opening a broker connection");
+        assert!(matches!(result, Err(ConnectorError::Config(_))));
+    }
 }

@@ -381,6 +381,39 @@ pub fn cache_backend_generation_registry_size() -> usize {
 }
 
 impl CacheService {
+    /// Read the generation from the configured authority without applying it to
+    /// value backends. Memory uses the same process-local state as a local bump;
+    /// a required shared backend must return an actual verified shared read.
+    ///
+    /// The domain listener must invalidate its owned caches before acknowledging
+    /// this sample. Never authorize a shared generation from local fallback.
+    pub async fn read_authoritative_backend_generation(
+        &self,
+        prefix: &str,
+    ) -> Result<u64, CacheBackendGenerationError> {
+        validate_prefix(prefix)?;
+        if self.redis_configuration_present() {
+            if !self.redis_client_initialized() {
+                return Err(CacheBackendGenerationError::RedisClientUnavailable);
+            }
+            return self
+                .namespace_generations()
+                .read_verified_shared(prefix)
+                .await
+                .map(crate::CacheNamespaceGeneration::value)
+                .map_err(|error| match error {
+                    CacheGenerationError::GenerationRegressed { local, shared } => {
+                        CacheBackendGenerationError::GenerationRegressed {
+                            current: local,
+                            proposed: shared,
+                        }
+                    }
+                    error => error.into(),
+                });
+        }
+        Ok(generation_state(prefix)?.snapshot().generation)
+    }
+
     /// Atomically bump the shared generation and immediately switch local backends to it.
     pub async fn bump_cache_backend_generation(
         &self,
@@ -743,6 +776,64 @@ mod tests {
                 ..CacheStats::default()
             }
         }
+    }
+
+    #[tokio::test]
+    async fn authoritative_read_uses_the_local_backend_generation_not_a_second_store() {
+        let service = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
+        let prefix = unique_prefix("authority");
+        let alias = unique_prefix("authority-alias");
+        bind_cache_backend_generation_aliases(&prefix, &[&alias]).unwrap();
+        assert_eq!(
+            service
+                .read_authoritative_backend_generation(&prefix)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(!cache_backend_generation_snapshot(&prefix).unwrap().trusted);
+        let rotated = service
+            .bump_cache_backend_generation(&prefix)
+            .await
+            .unwrap();
+        assert_eq!(rotated.generation, 1);
+        assert_eq!(
+            service
+                .read_authoritative_backend_generation(&prefix)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            service
+                .read_authoritative_backend_generation(&alias)
+                .await
+                .unwrap(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn authoritative_shared_read_never_accepts_a_local_backend_snapshot() {
+        let service = CacheService::from_mode(
+            crate::CacheDeploymentMode::Redis,
+            Some("://invalid-generation-target"),
+        );
+        let prefix = unique_prefix("shared-authority");
+        observe_cache_backend_generation(&prefix, 42).unwrap();
+        assert_eq!(
+            service
+                .read_authoritative_backend_generation(&prefix)
+                .await
+                .unwrap_err(),
+            CacheBackendGenerationError::RedisClientUnavailable
+        );
+        assert_eq!(
+            cache_backend_generation_snapshot(&prefix)
+                .unwrap()
+                .generation,
+            42
+        );
     }
 
     #[tokio::test]

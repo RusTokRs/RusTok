@@ -16,6 +16,7 @@ const observerIggySourcePath =
   "crates/modules/rustok-iggy/src/dlq_duplicate_alert_observer.rs";
 const observerServerSourcePath =
   "apps/server/src/services/event_dlq_duplicate_alert_observer.rs";
+const observerEventsSourcePath = "crates/modules/rustok-events-module/src/event_dlq_duplicate_alert_observer.rs";
 const libPath = "crates/modules/rustok-iggy/src/lib.rs";
 const expectedVerifier = "scripts/verify/verify-iggy-dlq-duplicate-alert-runtime.mjs";
 const expectedDocumentation = "crates/modules/rustok-iggy/docs/dlq-duplicate-alert-runtime.md";
@@ -50,6 +51,7 @@ const observerServerSource = readFileSync(
   resolve(repoRoot, observerServerSourcePath),
   "utf8",
 );
+const observerEventsSource = readFileSync(resolve(repoRoot, observerEventsSourcePath), "utf8");
 const lib = readFileSync(resolve(repoRoot, libPath), "utf8");
 const failures = [];
 
@@ -156,7 +158,8 @@ if (
   observerContract.packet !== "dlq-duplicate-alert-server-observer-source" ||
   observerContract.status !== "source_complete_runtime_execution_pending" ||
   observerContract.iggy_source !== observerIggySourcePath ||
-  observerContract.server_source !== observerServerSourcePath
+  observerContract.server_source !== observerServerSourcePath ||
+  observerContract.events_source !== observerEventsSourcePath
 ) {
   fail("DLQ duplicate alert server observer relationship drift");
 }
@@ -250,7 +253,7 @@ for (const marker of [
 }
 for (const marker of [
   "pub struct IggyDlqDuplicateAlertObserver",
-  "IggyDlqDuplicateScanner::new(client, stream_name)?",
+  "IggyDlqDuplicateScanner::new(session, stream_name)?",
 ]) {
   requireText("Iggy observer composition", observerIggySource, marker);
 }
@@ -261,9 +264,23 @@ for (const marker of [
   "DlqDuplicateAlertRuntimePublisher::new(config.policy)",
   "publisher.mark_unavailable()",
 ]) {
-  requireText("server observer composition", observerServerSource, marker);
+  requireText("Events observer composition", observerEventsSource, marker);
 }
 
+const observerLoop = observerEventsSource.split("async fn observer_loop(")[1]?.split("async fn observer_poll_loop(")[0] ?? "";
+const stop = observerLoop.indexOf("stop.changed()");
+const clearOnExit = observerLoop.indexOf("publisher.mark_unavailable()");
+if (stop < 0 || clearOnExit <= stop) {
+  fail("Events observer must clear stale runtime evaluation after stopping");
+}
+const pollLoop = observerEventsSource.split("async fn observer_poll_loop(")[1]?.split("fn record_snapshot(")[0] ?? "";
+const connection = pollLoop.split("match connection {")[1]?.split("match summary {")[0] ?? "";
+const scanResult = pollLoop.split("match summary {")[1] ?? "";
+requireText("connection failure clears evaluation", connection, "publisher.mark_unavailable()");
+requireText("scan failure clears evaluation", scanResult, "publisher.mark_unavailable()");
+requireText("successful scan publishes evaluation", scanResult, "publisher.publish(&summary)");
+
+requireText("host observer registration", observerServerSource, "start(runtime.as_deref(), stop)");
 requireText("rustok-iggy module list", lib, "pub mod dlq_duplicate_alert_runtime;");
 for (const exportName of expectedExports) {
   requireText("rustok-iggy public exports", lib, exportName);

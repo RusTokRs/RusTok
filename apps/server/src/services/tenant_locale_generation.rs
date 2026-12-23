@@ -3,11 +3,13 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
+#[cfg(test)]
+use rustok_cache::cache_backend_generation_snapshot;
 use rustok_cache::{
-    BoundedCacheInvalidationGapTracker, BoundedInvalidationTrackerError, CacheGenerationError,
-    CacheInvalidationMessage, CacheInvalidationObservation, CacheInvalidationPayloadError,
-    CacheService, LocalCacheInvalidationSubscription, VersionedCacheInvalidation,
-    cache_backend_generation_snapshot,
+    BoundedCacheInvalidationGapTracker, BoundedInvalidationTrackerError,
+    CacheBackendGenerationError, CacheInvalidationMessage, CacheInvalidationObservation,
+    CacheInvalidationPayloadError, CacheService, LocalCacheInvalidationSubscription,
+    VersionedCacheInvalidation,
 };
 use rustok_core::{Error, Result};
 use tokio::task::JoinHandle;
@@ -123,46 +125,32 @@ impl TenantLocaleGenerationListener {
     }
 
     async fn current_generation(&self) -> Result<u64> {
-        if self.cache.redis_configuration_present() {
-            if !self.cache.redis_client_initialized() {
-                return Err(Error::Cache(
-                    "Redis is configured but the tenant locale generation client is unavailable"
-                        .to_string(),
-                ));
+        match self
+            .cache
+            .read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)
+            .await
+        {
+            Ok(generation) => Ok(generation),
+            Err(CacheBackendGenerationError::GenerationRegressed {
+                current: local,
+                proposed: shared,
+            }) => {
+                invalidate_all_tenant_locale_cache(&self.ctx).await;
+                tracing::error!(
+                    local,
+                    shared,
+                    "Tenant locale shared generation regressed; cache cleared and readiness remains failed"
+                );
+                rustok_telemetry::metrics::record_event_error(
+                    "tenant.locale.generation",
+                    "generation_regressed",
+                );
+                Err(Error::Cache(format!(
+                    "tenant locale shared generation regressed from {local} to {shared}"
+                )))
             }
-            return match self
-                .cache
-                .namespace_generations()
-                .read_verified_shared(TENANT_CACHE_BACKEND_PREFIX)
-                .await
-            {
-                Ok(generation) => Ok(generation.value()),
-                Err(CacheGenerationError::GenerationRegressed { local, shared }) => {
-                    invalidate_all_tenant_locale_cache(&self.ctx).await;
-                    tracing::error!(
-                        local,
-                        shared,
-                        "Tenant locale shared generation regressed; cache cleared and readiness remains failed"
-                    );
-                    rustok_telemetry::metrics::record_event_error(
-                        "tenant.locale.generation",
-                        "generation_regressed",
-                    );
-                    Err(Error::Cache(format!(
-                        "tenant locale shared generation regressed from {local} to {shared}"
-                    )))
-                }
-                Err(error) => Err(Error::Cache(error.to_string())),
-            };
+            Err(error) => Err(Error::Cache(error.to_string())),
         }
-
-        let snapshot = cache_backend_generation_snapshot(TENANT_CACHE_BACKEND_PREFIX)
-            .map_err(|error| Error::Cache(error.to_string()))?;
-        Ok(if snapshot.trusted {
-            snapshot.generation
-        } else {
-            0
-        })
     }
 
     async fn recover_if_advanced(&self) -> Result<u64> {
@@ -485,7 +473,10 @@ struct TenantLocaleGenerationStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::J
 pub async fn start_tenant_locale_generation_listener(
     ctx: &ServerRuntimeContext,
     cache: CacheService,
-) {
+) -> Result<()> {
+    cache
+        .invalidations()
+        .declare_candidate_channel(TENANT_CACHE_GENERATION_CHANNEL)?;
     let candidate = TenantLocaleGenerationStartLock::default();
     ctx.shared_insert_if_absent(candidate.clone());
     let start_lock = ctx
@@ -494,12 +485,12 @@ pub async fn start_tenant_locale_generation_listener(
     let stop = StopHandle::ensure(ctx);
     let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await
     else {
-        return;
+        return Ok(());
     };
 
     if let Some(existing) = ctx.shared_get::<TenantLocaleGenerationListenerHandle>() {
         if existing.is_running() {
-            return;
+            return Ok(());
         }
         tracing::warn!("Tenant locale generation runtime stopped; replacing workers");
         existing.abort();
@@ -516,10 +507,11 @@ pub async fn start_tenant_locale_generation_listener(
     )
     .await
     {
-        return;
+        return Ok(());
     }
 
-    let redis_required = cache.redis_configuration_present();
+    let subscription_plan = cache.invalidations().subscription_plan();
+    let redis_required = subscription_plan.requires_shared_delivery();
     let health = Arc::new(TenantLocaleGenerationHealth::new(redis_required));
     let listener =
         TenantLocaleGenerationListener::new(ctx.clone(), cache.clone(), Arc::clone(&health));
@@ -528,7 +520,7 @@ pub async fn start_tenant_locale_generation_listener(
         .subscribe_local_channel(TENANT_CACHE_GENERATION_CHANNEL);
     let Some(recovery) = await_worker_startup_or_stop(&stop, listener.recover_if_advanced()).await
     else {
-        return;
+        return Ok(());
     };
     let initial_recovery_succeeded = recovery.is_ok();
     if let Err(error) = recovery {
@@ -543,7 +535,7 @@ pub async fn start_tenant_locale_generation_listener(
         stop.subscribe(),
         supervise_local_listener(listener.clone(), initial_local, initial_recovery_succeeded),
     ));
-    let redis_task = cache.redis_client_initialized().then(|| {
+    let redis_task = subscription_plan.can_start_shared_worker().then(|| {
         tokio::spawn(run_until_stopped(
             stop.subscribe(),
             supervise_redis_listener(listener.clone()),
@@ -563,6 +555,7 @@ pub async fn start_tenant_locale_generation_listener(
         redis_required,
         health,
     ));
+    Ok(())
 }
 
 pub(crate) async fn take_listener_tasks_for_shutdown(

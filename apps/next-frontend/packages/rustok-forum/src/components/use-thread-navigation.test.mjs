@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
 import test from 'node:test';
-import { findThreadPostIndex } from './thread-navigation.ts';
+import { findThreadPostIndex, forumThreadPostSelector } from './thread-navigation.ts';
 
 const source = readFileSync(
   new URL('./use-thread-navigation.ts', import.meta.url),
@@ -24,7 +24,9 @@ function harness(initial) {
     pendingEffects = [];
   const frames = new Map(),
     listeners = new Map(),
-    scrolled = [];
+    scrolled = [],
+    focused = [],
+    resizeObservers = new Set();
   let stateIndex = 0,
     refIndex = 0,
     effectIndex = 0,
@@ -49,8 +51,13 @@ function harness(initial) {
     },
     removeEventListener: (type, fn) => listeners.get(type)?.delete(fn),
   };
+  const parent = {};
   const root = {
-    querySelectorAll: () => posts,
+    parentElement: parent,
+    querySelectorAll: (selector) => {
+      assert.equal(selector, forumThreadPostSelector());
+      return posts;
+    },
     querySelector: (selector) => {
       const n = Number(selector.match(/="(\d+)"/)[1]);
       return posts.find((p) => Number(p.dataset.threadPostNumber) === n);
@@ -58,10 +65,19 @@ function harness(initial) {
   };
   const bindings = {
     findThreadPostIndex,
+    forumThreadPostSelector,
     window,
     ResizeObserver: class {
-      observe() {}
-      disconnect() {}
+      constructor(callback) {
+        this.callback = callback;
+        this.targets = new Set();
+        resizeObservers.add(this);
+      }
+      observe(target) { this.targets.add(target); }
+      disconnect() {
+        this.targets.clear();
+        resizeObservers.delete(this);
+      }
     },
     useRef: (value) => {
       const i = refIndex++;
@@ -95,14 +111,25 @@ function harness(initial) {
   )(...Object.values(bindings));
   return {
     scrolled,
+    focused,
     frames,
     listeners,
+    resizeObservers,
+    resizeLayout(target = 'posts') {
+      for (const observer of resizeObservers) {
+        if (observer.targets.has(target === 'parent' ? parent : root)) observer.callback();
+      }
+    },
     setPosts(tops) {
       posts = tops.map((top, i) => {
         const post = posts[i] ?? {
           dataset: { threadPostNumber: String(i + 1) },
           getBoundingClientRect() {
             return { top: this.top };
+          },
+          focus: (options) => {
+            assert.deepEqual(options, { preventScroll: true });
+            focused.push(i + 1);
           },
           scrollIntoView: () => scrolled.push(i + 1),
         };
@@ -200,6 +227,7 @@ test('last loads before scrolling, blocks same-tick duplicate clicks, and waits 
   nav = h.render({ loadedReplies: 3, hasMore: false });
   h.commit();
   assert.deepEqual(h.scrolled, [4]);
+  assert.deepEqual(h.focused, [4]);
   assert.equal(nav.isNavigating, false);
 });
 
@@ -266,6 +294,7 @@ test('beginning and an already loaded end need no fetch; invalid positions are i
   h.commit();
   await nav.jumpToPost(-2);
   assert.deepEqual(h.scrolled, [1, 2]);
+  assert.deepEqual(h.focused, [1, 2]);
 });
 
 test('position clamps immediately when a refresh replaces a long prefix', () => {
@@ -339,4 +368,29 @@ test('a numbered jump waits for the exact post and offers continuation at the pa
   await complete.jumpToPost(25);
   assert.equal(h.render().postUnavailable, true);
   assert.deepEqual(h.scrolled, [4]);
+});
+
+test('resized posts and the mobile layout update the reader without scroll events', () => {
+  const h = harness({ scopeKey: 'a', loadedReplies: 2, hasMore: false });
+  h.setPosts([0, 400, 800]);
+  h.render();
+  h.commit();
+  h.measure();
+  assert.equal(h.render().currentPost, 1);
+  h.setPosts([-900, 100, 500]);
+  h.resizeLayout();
+  h.resizeLayout();
+  assert.equal(h.frames.size, 1);
+  h.measure();
+  assert.equal(h.render().currentPost, 2);
+  h.setPosts([-900, -600, 100]);
+  h.resizeLayout('parent');
+  h.measure();
+  assert.equal(h.render().currentPost, 3);
+  assert.deepEqual(h.scrolled, []);
+  assert.deepEqual(h.focused, []);
+  h.unmount();
+  assert.equal(h.resizeObservers.size, 0);
+  h.resizeLayout('parent');
+  assert.equal(h.frames.size, 0);
 });

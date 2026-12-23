@@ -38,8 +38,9 @@ fn tenant_generation_listener_ready(
 
 /// Prevent event delivery until the canonical tenant generation listener is ready.
 ///
-/// The invalidation transport exposes a transport-wide receiver count that may include receivers
-/// for other channels. This gate uses the context-owned listener state immediately before
+/// A publication receipt counts eligible receivers, including wildcard observers, but does not
+/// attest that the canonical listener applied the invalidation. This gate uses its context-owned
+/// listener state immediately before
 /// downstream delivery: the local effective-policy cache is fenced synchronously, local-only mode
 /// requires its canonical local listener, and Redis-backed mode requires the Redis subscriber and
 /// durable reconciliation to be healthy. A retry can therefore resume after the listener recovers
@@ -93,9 +94,13 @@ impl TenantGenerationDeliveryGate {
     }
 
     async fn ensure_listener_ready(&self, ctx: &ServerRuntimeContext) -> Result<()> {
-        let redis_configured = self.cache.redis_configuration_present();
+        let shared_required = self
+            .cache
+            .invalidations()
+            .subscription_plan()
+            .requires_shared_delivery();
         let snapshot = tenant_cache_generation_listener_snapshot(ctx).await;
-        if tenant_generation_listener_ready(redis_configured, &snapshot) {
+        if tenant_generation_listener_ready(shared_required, &snapshot) {
             return Ok(());
         }
 

@@ -137,9 +137,24 @@ below wherever they differ.
   concurrent-replay validation. Release admission/revocation require
   transaction-bound authority and commit checks, with verification outside
   the owner transaction and consistent common/subtype receipts. Revocation
-  clears matching terminal rollout heads. These changes do not mount
-  production host authority or resolve transition-time predecessor lineage
-  and recovery-source revocation. R3-23 closed: UI collision checks read the admission-time
+  clears matching terminal rollout heads. Rollout authority is now
+  transaction-bound and rechecked at commit; transition predecessor is
+  frozen from the exact observed serving rollout, recovery follows its
+  lineage, revocation settles invalidated in-flight snapshots, and rollout
+  revision allocation survives head clearance. These owner changes do not
+  establish production release authority, physical process quiescence or
+  sustained Recovery serving cutover.
+  Native stop/launch decisions also recheck authority and database deadlines
+  at commit, dispatch and boot settlement; only the authenticated agent
+  path can record an exact historical exit. Legacy deadline-less dispatch
+  is never redelivered. Native worker/traffic/ingress authority and exact
+  receipt settlement are similarly fenced at commit; one-use consumption
+  and observation/dispatch writes recheck original deadlines after storage.
+  Native serving lease issuance, continuity acknowledgement, renewal and
+  Update activation also verify the exact persisted owner evidence and
+  original lease deadline at settlement. Activation rechecks authority and
+  both heads after transactional outbox writes; physical supervision and
+  sustained Recovery cutover remain separate proofs. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in

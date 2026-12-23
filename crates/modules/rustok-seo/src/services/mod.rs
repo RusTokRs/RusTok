@@ -27,8 +27,6 @@ pub(crate) use canonical_redirect_handler::SeoCanonicalUrlRedirectHandler;
 use std::sync::Arc;
 use std::time::Instant;
 
-use moka::future::Cache;
-use once_cell::sync::Lazy;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
@@ -57,6 +55,7 @@ pub use applications::{
 
 const MODULE_SLUG: &str = "seo";
 const REDIRECT_CACHE_MAX_WEIGHT_BYTES: u64 = 8 * 1024 * 1024;
+const REDIRECT_CACHE_TTL_MAX_SECONDS: i32 = 86_400;
 const SITEMAP_CHUNK_SIZE: usize = 500;
 const MAX_SITEMAP_URLS: usize = 1_000_000;
 pub(super) const SEO_HISTORY_RETENTION_DAYS: i64 = 90;
@@ -108,21 +107,11 @@ const SEO_SETTINGS_KEYS: &[&str] = &[
 pub(super) struct RedirectCacheEntry {
     pub(super) redirects: Arc<Vec<seo_redirect::Model>>,
     pub(super) loaded_at: Instant,
-    pub(super) generation: u64,
 }
-
-static REDIRECT_CACHE: Lazy<Cache<Uuid, Arc<RedirectCacheEntry>>> = Lazy::new(|| {
-    Cache::builder()
-        // Expiry is tenant-configurable and checked when reading the entry. Moka still provides
-        // the process-wide memory bound; a fixed TTL here would override persisted settings.
-        .weigher(redirect_cache_entry_weight)
-        .max_capacity(REDIRECT_CACHE_MAX_WEIGHT_BYTES)
-        .build()
-});
 
 fn redirect_cache_entry_weight(_tenant_id: &Uuid, entry: &Arc<RedirectCacheEntry>) -> u32 {
     let redirects = &entry.redirects;
-    let mut weight = std::mem::size_of::<Uuid>()
+    let mut weight = std::mem::size_of::<(Uuid, u64)>()
         .saturating_add(std::mem::size_of::<Arc<Vec<seo_redirect::Model>>>())
         .saturating_add(std::mem::size_of::<Vec<seo_redirect::Model>>());
     for redirect in redirects.iter() {
@@ -380,7 +369,9 @@ impl SeoService {
         settings.meta_description_max_length = settings.meta_description_max_length.clamp(20, 500);
         settings.sitemap_max_entries_per_file =
             settings.sitemap_max_entries_per_file.clamp(1, 50000);
-        settings.redirect_cache_ttl_seconds = settings.redirect_cache_ttl_seconds.clamp(0, 86400);
+        settings.redirect_cache_ttl_seconds = settings
+            .redirect_cache_ttl_seconds
+            .clamp(0, REDIRECT_CACHE_TTL_MAX_SECONDS);
         settings.crawl_delay = settings.crawl_delay.map(|delay| delay.clamp(0, 3600));
         settings.robots_txt_custom_content = settings
             .robots_txt_custom_content
@@ -842,12 +833,10 @@ mod cache_weight_tests {
         let short = Arc::new(RedirectCacheEntry {
             redirects: Arc::new(vec![redirect("/a".to_string())]),
             loaded_at: Instant::now(),
-            generation: 0,
         });
         let long = Arc::new(RedirectCacheEntry {
             redirects: Arc::new(vec![redirect(format!("/{}", "x".repeat(2_048)))]),
             loaded_at: Instant::now(),
-            generation: 0,
         });
 
         assert!(
@@ -958,17 +947,12 @@ pub async fn redirect_cache_changes_after(
 
 /// Invalidate one tenant's process-local redirect cache.
 pub async fn invalidate_redirect_cache(tenant_id: Uuid) {
-    redirects::bump_redirect_cache_generation(tenant_id);
-    REDIRECT_CACHE.invalidate(&tenant_id).await;
-    redirects::invalidate_redirect_lookup_cache(tenant_id).await;
+    redirects::REDIRECT_CACHES.invalidate(tenant_id).await;
 }
 
 /// Invalidate every process-local redirect cache entry during startup or cursor recovery.
 pub async fn invalidate_all_redirect_cache() {
-    redirects::bump_all_redirect_cache_generations();
-    REDIRECT_CACHE.invalidate_all();
-    REDIRECT_CACHE.run_pending_tasks().await;
-    redirects::invalidate_all_redirect_lookup_cache().await;
+    redirects::REDIRECT_CACHES.invalidate_all().await;
 }
 
 #[cfg(test)]

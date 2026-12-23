@@ -5,13 +5,14 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures_util::FutureExt;
+#[cfg(test)]
+use rustok_cache::cache_backend_generation_snapshot;
 use rustok_cache::{
     BoundedCacheEventDedupe, BoundedCacheInvalidationGapTracker, BoundedInvalidationTrackerError,
     CacheBackendGenerationError, CacheInvalidationMessage, CacheInvalidationObservation,
     CacheInvalidationPayloadError, CacheService, DurableCacheInvalidationRecord,
     LocalCacheInvalidationSubscription, VersionedCacheInvalidation,
-    bind_cache_backend_generation_aliases, cache_backend_generation_snapshot,
-    observe_cache_backend_generation,
+    bind_cache_backend_generation_aliases, observe_cache_backend_generation,
 };
 use rustok_core::events::{
     DomainEvent, EventConsumerRuntime, EventEnvelope, EventTransport, ReliabilityLevel,
@@ -166,14 +167,7 @@ impl TenantCacheGenerationTransport {
             .await
             .map_err(|error| Error::Cache(error.to_string()))?;
 
-        if self.cache.redis_configuration_present() {
-            if !outcome.redis_published {
-                return Err(Error::Cache(
-                    "tenant cache generation advanced but Redis invalidation publish failed"
-                        .to_string(),
-                ));
-            }
-        } else if outcome.local_subscribers == 0 {
+        if outcome.local_delivery_missing() {
             return Err(Error::Cache(
                 "tenant cache generation advanced without a local invalidation subscriber"
                     .to_string(),
@@ -402,31 +396,18 @@ impl TenantCacheGenerationListener {
     // Caller owns operation_gate; the message handler uses this inner form
     // after observing a gap to avoid recursively acquiring an async mutex.
     async fn recover_shared_generation_locked(&self) -> Result<u64> {
-        let value = if self.cache.redis_configuration_present() {
-            if !self.cache.redis_client_initialized() {
-                return Err(Error::Cache(
-                    "Redis is configured but the tenant generation client is unavailable"
-                        .to_string(),
-                ));
-            }
-            self.cache
-                .namespace_generations()
-                .read_verified_shared(TENANT_CACHE_BACKEND_PREFIX)
-                .await
-                .map_err(|error| Error::Cache(error.to_string()))?
-                .value()
-        } else {
-            let snapshot = cache_backend_generation_snapshot(TENANT_CACHE_BACKEND_PREFIX)
-                .map_err(|error| Error::Cache(error.to_string()))?;
-            if snapshot.trusted {
-                snapshot.generation
-            } else {
-                observe_cache_backend_generation(TENANT_CACHE_BACKEND_PREFIX, 0)
-                    .map_err(|error| Error::Cache(error.to_string()))?
-                    .generation
-            }
-        };
+        let value = self
+            .cache
+            .read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)
+            .await
+            .map_err(|error| Error::Cache(error.to_string()))?;
 
+        self.apply_recovered_generation_locked(value)
+    }
+
+    // The caller has verified authority under operation_gate and owns the
+    // invalidate-before-acknowledge ordering.
+    fn apply_recovered_generation_locked(&self, value: u64) -> Result<u64> {
         observe_tenant_backend_generation(value)?;
         // The durable generation covers changes to *any* tenant, including
         // events this process never received. Advancing its checkpoint without
@@ -474,26 +455,49 @@ impl TenantCacheGenerationListener {
             )));
         }
 
-        let acknowledge_generation = match self.tracker.observe(&event) {
-            CacheInvalidationObservation::InOrder { generation } => {
-                observe_tenant_backend_generation(generation)?;
-                // Do not acknowledge the generation until its effects are
-                // visible; otherwise another consumer can skip an uncompleted
-                // cache invalidation after observing the advanced checkpoint.
-                Some(generation)
-            }
-            CacheInvalidationObservation::Duplicate { .. }
-            | CacheInvalidationObservation::Stale { .. } => None,
-            CacheInvalidationObservation::UnverifiedFirst { .. }
-            | CacheInvalidationObservation::Gap { .. } => {
-                let recovered = self.recover_shared_generation_locked().await?;
-                if recovered < event.generation {
-                    return Err(Error::Cache(format!(
-                        "shared tenant cache generation {recovered} trails received {}",
-                        event.generation
-                    )));
+        // Even an in-order message is not proof that no later generation was
+        // already committed (or that a future notification was legitimate).
+        // Read the configured authority before applying or acknowledging it.
+        let durable = self
+            .cache
+            .read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)
+            .await
+            .map_err(|error| Error::Cache(error.to_string()))?;
+        if durable < event.generation {
+            return Err(Error::Cache(format!(
+                "shared tenant cache generation {durable} trails received {}",
+                event.generation
+            )));
+        }
+        if self
+            .tracker
+            .last_generation(TENANT_CACHE_GENERATION_CHANNEL)
+            .is_some_and(|last| durable < last)
+        {
+            return Err(Error::Cache(format!(
+                "shared tenant cache generation {durable} regressed below the applied checkpoint"
+            )));
+        }
+
+        let acknowledge_generation = if durable > event.generation {
+            // The received key cannot describe changes in the later durable
+            // generations. Clear all affected tenant policy and value caches.
+            self.apply_recovered_generation_locked(durable)?;
+            None
+        } else {
+            match self.tracker.observe(&event) {
+                CacheInvalidationObservation::InOrder { generation } => {
+                    observe_tenant_backend_generation(generation)?;
+                    // Acknowledge only after its effects are visible.
+                    Some(generation)
                 }
-                None
+                CacheInvalidationObservation::Duplicate { .. }
+                | CacheInvalidationObservation::Stale { .. } => None,
+                CacheInvalidationObservation::UnverifiedFirst { .. }
+                | CacheInvalidationObservation::Gap { .. } => {
+                    self.apply_recovered_generation_locked(durable)?;
+                    None
+                }
             }
         };
 
@@ -594,6 +598,9 @@ pub async fn start_tenant_cache_generation_listener(
     ctx: &ServerRuntimeContext,
     cache: CacheService,
 ) -> Result<()> {
+    cache
+        .invalidations()
+        .declare_candidate_channel(TENANT_CACHE_GENERATION_CHANNEL)?;
     bind_tenant_backend_generations()?;
     ctx.shared_insert_if_absent(TenantCacheGenerationListenerStartLock::default());
     let start_lock = ctx
@@ -627,7 +634,8 @@ pub async fn start_tenant_cache_generation_listener(
         return Ok(());
     }
 
-    let redis_required = cache.redis_configuration_present();
+    let subscription_plan = cache.invalidations().subscription_plan();
+    let redis_required = subscription_plan.requires_shared_delivery();
     let state = TenantCacheGenerationListenerState::new(redis_required);
     let listener =
         TenantCacheGenerationListener::new(cache.clone(), Some(ctx.effective_policy_cache()));
@@ -685,7 +693,7 @@ pub async fn start_tenant_cache_generation_listener(
     // A configured-but-uninitialized Redis client cannot spawn the subscriber or
     // reconciler; readiness remains degraded, but the local listener is still a
     // valid live supervisor and must not be restarted on every repeated init.
-    let required_task_count = if cache.redis_client_initialized() {
+    let required_task_count = if subscription_plan.can_start_shared_worker() {
         3
     } else {
         1
@@ -702,7 +710,7 @@ pub async fn start_tenant_cache_generation_listener(
     ));
     tasks.push(local_task);
 
-    if cache.redis_client_initialized() {
+    if subscription_plan.can_start_shared_worker() {
         let redis_listener = listener.clone();
         let invalidations = cache.invalidations();
         let redis_state = Arc::clone(&state);
@@ -1407,6 +1415,101 @@ mod tests {
                 .last_generation(TENANT_CACHE_GENERATION_CHANNEL),
             Some(fourth.generation)
         );
+    }
+
+    #[tokio::test]
+    async fn in_order_event_with_ahead_authority_clears_unrelated_policy_before_recovery_ack() {
+        let _guard = generation_test_lock().lock().await;
+        bind_tenant_backend_generations().unwrap();
+        let cache = CacheService::from_mode(rustok_cache::CacheDeploymentMode::Memory, None);
+        let policies = rustok_modules::ModuleEffectivePolicyCache::new();
+        let tenant_a = Uuid::new_v4();
+        let tenant_b = Uuid::new_v4();
+        policies.insert(tenant_a, cached_policy_fixture()).unwrap();
+        policies.insert(tenant_b, cached_policy_fixture()).unwrap();
+        let listener = TenantCacheGenerationListener::new(cache.clone(), Some(policies.clone()));
+        let base = cache
+            .read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)
+            .await
+            .unwrap();
+        listener
+            .tracker
+            .seed(TENANT_CACHE_GENERATION_CHANNEL, base)
+            .unwrap();
+
+        let first = cache
+            .bump_cache_backend_generation(TENANT_CACHE_BACKEND_PREFIX)
+            .await
+            .unwrap();
+        let second = cache
+            .bump_cache_backend_generation(TENANT_CACHE_BACKEND_PREFIX)
+            .await
+            .unwrap();
+        let message = VersionedCacheInvalidation::new(
+            TENANT_CACHE_GENERATION_CHANNEL,
+            tenant_a.to_string(),
+            first.generation,
+            1_000,
+        )
+        .unwrap()
+        .to_message()
+        .unwrap();
+
+        listener.handle_message(message).await.unwrap();
+        assert!(
+            policies.is_empty(),
+            "the later durable generation may belong to tenant B"
+        );
+        assert_eq!(
+            listener
+                .tracker
+                .last_generation(TENANT_CACHE_GENERATION_CHANNEL),
+            Some(second.generation)
+        );
+    }
+
+    #[tokio::test]
+    async fn uncommitted_in_order_notification_cannot_advance_policy_checkpoint() {
+        let _guard = generation_test_lock().lock().await;
+        bind_tenant_backend_generations().unwrap();
+        let cache = CacheService::from_mode(rustok_cache::CacheDeploymentMode::Memory, None);
+        let policies = rustok_modules::ModuleEffectivePolicyCache::new();
+        let tenant = Uuid::new_v4();
+        policies.insert(tenant, cached_policy_fixture()).unwrap();
+        let listener = TenantCacheGenerationListener::new(cache.clone(), Some(policies.clone()));
+        let base = cache
+            .read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)
+            .await
+            .unwrap();
+        listener
+            .tracker
+            .seed(TENANT_CACHE_GENERATION_CHANNEL, base)
+            .unwrap();
+        let future = base.checked_add(1).unwrap();
+        let message = VersionedCacheInvalidation::new(
+            TENANT_CACHE_GENERATION_CHANNEL,
+            tenant.to_string(),
+            future,
+            1_000,
+        )
+        .unwrap()
+        .to_message()
+        .unwrap();
+        assert!(listener.handle_message(message).await.is_err());
+        assert_eq!(
+            listener
+                .tracker
+                .last_generation(TENANT_CACHE_GENERATION_CHANNEL),
+            Some(base)
+        );
+        assert_eq!(
+            cache
+                .read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)
+                .await
+                .unwrap(),
+            base
+        );
+        assert_eq!(policies.len(), 1);
     }
 
     #[tokio::test]

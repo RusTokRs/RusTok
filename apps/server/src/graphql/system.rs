@@ -227,12 +227,7 @@ impl SystemQuery {
         };
 
         let report = cache.health().await;
-        let backend = if report.redis_configured {
-            "redis"
-        } else {
-            "in-memory"
-        }
-        .to_string();
+        let backend = report.backend_name().to_string();
 
         Ok(CacheHealthPayload {
             redis_configured: report.redis_configured,

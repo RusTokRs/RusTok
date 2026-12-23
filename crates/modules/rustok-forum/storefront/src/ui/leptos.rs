@@ -13,7 +13,7 @@ use super::category_media::{ForumCategoryCover, ForumCategoryImage, ForumTopicCo
 use super::category_overview::CategoryOverview;
 use super::composer::{ComposerSignal, ForumComposer};
 use super::member_card::{ForumAuthorBadge, member_card_context};
-use super::timeline::TimelineScroller;
+use super::timeline::{TimelineScroller, thread_reading_position};
 use super::topic_cover::TopicCoverEditor;
 use super::topic_feed::{ForumFeedControls, ForumTopicFeed};
 use crate::core::{
@@ -791,8 +791,11 @@ fn ForumShowcase(
                 }
             } else if found {
                 focus_reply.set(reply_target.map(|(id, _)| id));
-            } else if succeeded && target == ForumReplyNavigation::End {
+            } else if target == ForumReplyNavigation::End {
                 set_jump_incomplete.set(cursor.is_some());
+                if !succeeded {
+                    return;
+                }
                 request_animation_frame(move || {
                     if scope.current()
                         && forum_page_is_current(resource_key, &requested_key)
@@ -1060,7 +1063,11 @@ fn ForumCategoryRail(
     let all_topics_href = search.with_value(|query| {
         forum_storefront_feed_href(&module_route_base, tag_id, query.as_deref(), feed_tab)
     });
-    let all_topics_label = t(locale.as_deref(), "forum.categories.allTopics", "All topics");
+    let all_topics_label = t(
+        locale.as_deref(),
+        "forum.categories.allTopics",
+        "All topics",
+    );
     let all_topics_hint = t(
         locale.as_deref(),
         "forum.categories.allTopicsHint",
@@ -1392,15 +1399,71 @@ fn ForumThreadPanel(
         "forum.thread.jumpIncomplete",
         "More replies remain. Use Jump to end again to keep going.",
     );
+    let posts_root = NodeRef::<leptos::html::Aside>::new();
+    let current_post = thread_reading_position(posts_root, replies);
+    // Keep the disclosure stable when the reactive reply-page outline is rebuilt.
+    let outline_open = RwSignal::new(false);
+    let active_outline_id = Memo::new(move |_| {
+        let index = current_post
+            .get()
+            .checked_sub(2)
+            .and_then(|index| usize::try_from(index).ok());
+        replies.with(|page| {
+            index
+                .and_then(|index| page.items.get(index))
+                .map(|reply| thread_reply_anchor(&reply.id))
+                .unwrap_or_else(|| "forum-thread-top".to_owned())
+        })
+    });
 
     view! {
-        <div class=if full_topic { "grid gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "relative flex gap-3 xl:sticky xl:top-6 xl:self-start" }>
-            <aside class=if full_topic {
-                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-6 lg:col-start-1 lg:row-start-1"
+        <div class=if full_topic { "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "grid min-w-0 content-start gap-3 xl:self-start" }>
+        {move || {
+            let page = replies.get();
+            let loaded = u64::try_from(page.items.len()).unwrap_or(u64::MAX).saturating_add(1);
+            let has_more = page.has_more();
+            let total = if has_more {
+                replies_total.saturating_add(1).max(loaded.saturating_add(1))
             } else {
-                "min-w-0 flex-1 space-y-4 rounded-[1.75rem] border border-border bg-card p-6 overflow-hidden"
+                loaded
+            };
+            let mut items = vec![TocItem::new("forum-thread-top", outline_title.clone(), 2)];
+            if !page.items.is_empty() {
+                items.push(TocItem::new(FORUM_THREAD_REPLIES_ANCHOR, outline_replies.clone(), 2));
+                items.extend(page.items.iter().enumerate().map(|(index, reply)| {
+                    let number = index + 2;
+                    let accepted = solution_override.with(|current| match current {
+                        Some(solution) => solution.as_deref() == Some(reply.id.as_str()),
+                        None => reply.is_solution,
+                    });
+                    let label = if accepted {
+                        format!("#{number} · {outline_accepted_answer}")
+                    } else {
+                        format!("#{number}")
+                    };
+                    TocItem::new(thread_reply_anchor(&reply.id), label, 3)
+                }));
+            }
+            view! {
+                <div class:hidden=move || !full_topic && total <= 1 && numbered_jump.get().is_none()
+                    class=if full_topic {
+                    "row-start-1 min-w-0 self-start space-y-3 lg:sticky lg:top-20 lg:col-start-2"
+                } else {
+                    "min-w-0 self-start"
+                }>
+                    {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) mobile_open=outline_open title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
+                    <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump compact=true
+                        on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
+                        on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />
+                </div>
+            }
+        }}
+            <aside node_ref=posts_root class=if full_topic {
+                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6 lg:col-start-1 lg:row-start-1"
+            } else {
+                "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 overflow-hidden"
             }>
-                <div class="scroll-mt-24 space-y-3" id="forum-thread-top" node_ref=thread_start tabindex="-1">
+                <div class="scroll-mt-24 space-y-3" id="forum-thread-top" node_ref=thread_start data-thread-post-number="1" tabindex="-1">
                 <div class="flex flex-wrap items-center gap-2">
                     <span class=forum_storefront_status_badge_class(status_class)>
                         {crate::i18n::status_label(
@@ -1426,18 +1489,18 @@ fn ForumThreadPanel(
                     {if full_topic {
                         view! {
                             <h1 data-forum-target-localized="" lang=content_lang.clone() dir="auto"
-                                class="text-2xl font-semibold text-card-foreground">{topic.title}</h1>
+                                class="text-2xl font-semibold text-card-foreground [overflow-wrap:anywhere]">{topic.title}</h1>
                         }.into_any()
                     } else {
                         view! {
                             <h3 data-forum-target-localized="" lang=content_lang.clone() dir="auto"
-                                class="text-2xl font-semibold text-card-foreground">{topic.title}</h3>
+                                class="text-2xl font-semibold text-card-foreground [overflow-wrap:anywhere]">{topic.title}</h3>
                         }.into_any()
                     }}
                     <p
                         data-forum-route-identifier=""
                         dir="ltr"
-                        class="mt-2 text-sm text-muted-foreground"
+                        class="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]"
                     >{slug_label}</p>
                 </div>
                 {move || cover_url.get().map(|url| view! {
@@ -1550,7 +1613,7 @@ fn ForumThreadPanel(
                     </div>
                 }
             })}
-            <div class="rounded-[1.35rem] border border-border bg-background p-4">
+            <div data-forum-thread-replies="" class="rounded-[1.35rem] border border-border bg-background p-3 sm:p-4">
                 <div class="flex items-center justify-between gap-3">
                     <h2 id=FORUM_THREAD_REPLIES_ANCHOR tabindex="-1" class="scroll-mt-24 text-sm font-semibold text-foreground">{replies_title}</h2>
                     <span class="text-xs text-muted-foreground">{replies_total_label}</span>
@@ -1601,7 +1664,7 @@ fn ForumThreadPanel(
                             }
                         }).collect_view();
                         view! {
-                            <div class="mt-4 space-y-3">{cards}</div>
+                            <div data-forum-reply-list="" class="mt-4 space-y-3">{cards}</div>
                         }
                         .into_any()
                     };
@@ -1681,53 +1744,17 @@ fn ForumThreadPanel(
                         </Button>
                     })
                 }}
-                {full_topic.then(|| view! {
-                    <a href="#forum-thread-top" class="inline-flex text-xs text-muted-foreground hover:underline lg:hidden">
+                {(full_topic || replies_total > 0).then(|| view! {
+                    <a href="#forum-thread-top" class=if full_topic {
+                        "inline-flex text-xs text-muted-foreground hover:underline lg:hidden"
+                    } else {
+                        "inline-flex text-xs text-muted-foreground hover:underline"
+                    }>
                         {to_top_label}
                     </a>
                 })}
             </div>
         </aside>
-
-        {move || {
-            let page = replies.get();
-            let loaded = u64::try_from(page.items.len()).unwrap_or(u64::MAX).saturating_add(1);
-            let has_more = page.has_more();
-            let total = if has_more {
-                replies_total.saturating_add(1).max(loaded.saturating_add(1))
-            } else {
-                loaded
-            };
-            let mut items = vec![TocItem::new("forum-thread-top", outline_title.clone(), 2)];
-            if !page.items.is_empty() {
-                items.push(TocItem::new(FORUM_THREAD_REPLIES_ANCHOR, outline_replies.clone(), 2));
-                items.extend(page.items.iter().enumerate().map(|(index, reply)| {
-                    let number = index + 2;
-                    let accepted = solution_override.with(|current| match current {
-                        Some(solution) => solution.as_deref() == Some(reply.id.as_str()),
-                        None => reply.is_solution,
-                    });
-                    let label = if accepted {
-                        format!("#{number} · {outline_accepted_answer}")
-                    } else {
-                        format!("#{number}")
-                    };
-                    TocItem::new(thread_reply_anchor(&reply.id), label, 3)
-                }));
-            }
-            view! {
-                <div class=if full_topic {
-                    "row-start-1 self-start space-y-3 lg:sticky lg:top-20 lg:col-start-2"
-                } else {
-                    "self-start space-y-3 lg:sticky lg:top-20"
-                }>
-                    {full_topic.then(|| view! { <TableOfContents items title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
-                    <TimelineScroller loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump
-                        on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
-                        on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />
-                </div>
-            }
-        }}
     </div>
     }.into_any()
 }
@@ -1837,7 +1864,7 @@ fn ReplyCard(
     );
 
     view! {
-        <article id=thread_reply_anchor(&reply_id) node_ref=node tabindex="-1"
+        <article id=thread_reply_anchor(&reply_id) node_ref=node data-thread-post-number=post_number.to_string() tabindex="-1"
             class="scroll-mt-24 rounded-[1.15rem] border border-border bg-card p-4 target:ring-2 target:ring-primary/40 focus:ring-2 focus:ring-primary/40">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <span class=forum_storefront_status_badge_class(status_class)>

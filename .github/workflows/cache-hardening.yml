@@ -28,9 +28,14 @@ on:
       - "apps/server/src/middleware/locale_base.rs"
       - "apps/server/src/middleware/rate_limit.rs"
       - "apps/server/src/middleware/rate_limit_base.rs"
+      - "apps/server/Cargo.toml"
+      - "scripts/verify/verify-cache-host-boundary.mjs"
       - "apps/server/src/middleware/rate_limit_tests.rs"
       - "apps/server/src/services/app_runtime.rs"
       - "apps/server/src/services/cache_redis_status_monitor.rs"
+      - "apps/server/src/services/cache_runtime.rs"
+      - "apps/server/src/services/settings_service.rs"
+      - "apps/server/src/common/settings.rs"
       - "apps/server/src/services/channel_cache_invalidation*.rs"
       - "apps/server/src/services/event_transport_factory.rs"
       - "apps/server/src/services/field_definition_cache.rs"
@@ -105,9 +110,14 @@ on:
       - "apps/server/src/middleware/locale_base.rs"
       - "apps/server/src/middleware/rate_limit.rs"
       - "apps/server/src/middleware/rate_limit_base.rs"
+      - "apps/server/Cargo.toml"
+      - "scripts/verify/verify-cache-host-boundary.mjs"
       - "apps/server/src/middleware/rate_limit_tests.rs"
       - "apps/server/src/services/app_runtime.rs"
       - "apps/server/src/services/cache_redis_status_monitor.rs"
+      - "apps/server/src/services/cache_runtime.rs"
+      - "apps/server/src/services/settings_service.rs"
+      - "apps/server/src/common/settings.rs"
       - "apps/server/src/services/channel_cache_invalidation*.rs"
       - "apps/server/src/services/event_transport_factory.rs"
       - "apps/server/src/services/field_definition_cache.rs"
@@ -171,6 +181,86 @@ env:
   PLAYWRIGHT_SKIP_DRIVER_DOWNLOAD: "1"
 
 jobs:
+  cache-owner-admission:
+    name: Cache owner boundary and fixed-window admission
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      RUSTOK_CACHE_REAL_REDIS_URL: redis://127.0.0.1:6379/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Verify no production backend SDK in host
+        run: node scripts/verify/verify-cache-host-boundary.mjs
+      - name: Verify memory-only owner without Redis
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-cache --no-default-features --lib admission_counter::tests | tee "$RUNNER_TEMP/counter-memory.log"
+          grep -F 'test admission_counter::tests::memory_capacity_never_evicts_live_counters_and_reclaims_at_fixed_deadline ... ok' "$RUNNER_TEMP/counter-memory.log"
+          grep -F 'test admission_counter::tests::fixed_window_uses_serialized_update_time_and_exact_deadline ... ok' "$RUNNER_TEMP/counter-memory.log"
+          grep -F 'test admission_counter::tests::distributed_counter_is_never_silently_replaced_by_memory ... ok' "$RUNNER_TEMP/counter-memory.log"
+      - name: Verify Cache-owned versions and settings documents
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-cache --no-default-features --lib tenant_local_versions::tests | tee "$RUNNER_TEMP/cache-local-versions.log"
+          grep -F 'test tenant_local_versions::tests::local_tenant_fences_share_clones_but_not_independent_caches ... ok' "$RUNNER_TEMP/cache-local-versions.log"
+          grep -F 'test tenant_local_versions::tests::invalidate_all_rotates_tracked_and_default_tokens_before_reuse ... ok' "$RUNNER_TEMP/cache-local-versions.log"
+          cargo test --locked -p rustok-cache --no-default-features --lib settings_document::tests | tee "$RUNNER_TEMP/cache-settings-document.log"
+          grep -F 'test settings_document::tests::deployment_mirror_rejects_acl_identity_change_and_never_stores_credentials ... ok' "$RUNNER_TEMP/cache-settings-document.log"
+          grep -F 'test settings_document::tests::redaction_scrubs_both_document_spellings_and_invalid_urls ... ok' "$RUNNER_TEMP/cache-settings-document.log"
+          grep -F 'test settings_document::tests::legacy_merge_cannot_inherit_secret_without_matching_full_target ... ok' "$RUNNER_TEMP/cache-settings-document.log"
+          grep -F 'test settings_document::tests::cache_document_debug_does_not_expose_credentials_or_unparsed_targets ... ok' "$RUNNER_TEMP/cache-settings-document.log"
+          cargo test --locked -p rustok-cache --no-default-features --lib settings::deployment_tests:: | tee "$RUNNER_TEMP/cache-deployment.log"
+          grep -F 'test settings::deployment_tests::deployment_validation_rejects_incompatible_counter_without_environment_mutation ... ok' "$RUNNER_TEMP/cache-deployment.log"
+      - name: Verify real Redis through the owner counter contract
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-cache --lib admission_counter::tests::real_redis_counter_contract_shares_quota_across_cache_services -- --ignored --exact | tee "$RUNNER_TEMP/counter-redis.log"
+          grep -F 'test admission_counter::tests::real_redis_counter_contract_shares_quota_across_cache_services ... ok' "$RUNNER_TEMP/counter-redis.log"
+          cargo test --locked -p rustok-cache --lib fixed_window_counter::tests::real_redis_rate_limit_preserves_precision_and_rejects_corrupt_counters -- --ignored --exact | tee "$RUNNER_TEMP/counter-redis-precision.log"
+          grep -F 'test fixed_window_counter::tests::real_redis_rate_limit_preserves_precision_and_rejects_corrupt_counters ... ok' "$RUNNER_TEMP/counter-redis-precision.log"
+      - name: Verify HTTP quota and fail-closed behavior through Cache
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib middleware::rate_limit::base::tests::memory_saturation_denies_new_identity_without_resetting_existing_quota -- --exact | tee "$RUNNER_TEMP/counter-host-memory.log"
+          grep -F 'test middleware::rate_limit::base::tests::memory_saturation_denies_new_identity_without_resetting_existing_quota ... ok' "$RUNNER_TEMP/counter-host-memory.log"
+          cargo test --locked -p rustok-server --no-default-features --lib rate_limit::base::tests::distributed_limiter_never_admits_from_local_memory_after_redis_failure | tee "$RUNNER_TEMP/counter-host-failure.log"
+          grep -F 'test middleware::rate_limit::base::tests::distributed_limiter_never_admits_from_local_memory_after_redis_failure ... ok' "$RUNNER_TEMP/counter-host-failure.log"
+          cargo test --locked -p rustok-server --no-default-features --lib rate_limit::base::tests::concurrent_same_identity_admits_exactly_the_configured_quota | tee "$RUNNER_TEMP/counter-host-concurrent.log"
+          grep -F 'test middleware::rate_limit::base::tests::concurrent_same_identity_admits_exactly_the_configured_quota ... ok' "$RUNNER_TEMP/counter-host-concurrent.log"
+          cargo test --locked -p rustok-server --no-default-features --test rate_limit_cache_runtime_guard | tee "$RUNNER_TEMP/counter-boundary.log"
+          grep -F 'test distributed_limiter_is_constructed_through_the_cache_owner ... ok' "$RUNNER_TEMP/counter-boundary.log"
+
+      - name: Verify host version fences and settings mirror integration
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --lib version_exhaustion_disables_cache_instead_of_reusing_a_token | tee "$RUNNER_TEMP/cache-host-version.log"
+          grep -F 'version_exhaustion_disables_cache_instead_of_reusing_a_token ... ok' "$RUNNER_TEMP/cache-host-version.log"
+          cargo test --locked -p rustok-server --no-default-features --lib services::settings_service::tests::cache_settings_write_must_mirror_the_deployment_target -- --exact | tee "$RUNNER_TEMP/cache-host-mirror.log"
+          grep -F 'test services::settings_service::tests::cache_settings_write_must_mirror_the_deployment_target ... ok' "$RUNNER_TEMP/cache-host-mirror.log"
+          cargo test --locked -p rustok-server --no-default-features --lib services::settings_service::tests::cache_settings_projection_uses_the_registered_service_for_reads_and_writes -- --exact | tee "$RUNNER_TEMP/cache-host-projection.log"
+          grep -F 'test services::settings_service::tests::cache_settings_projection_uses_the_registered_service_for_reads_and_writes ... ok' "$RUNNER_TEMP/cache-host-projection.log"
+          cargo test --locked -p rustok-server --no-default-features --lib services::settings_service::tests::empty_redis_password_cannot_restore_secret_without_target_identity -- --exact | tee "$RUNNER_TEMP/cache-host-secret.log"
+          grep -F 'test services::settings_service::tests::empty_redis_password_cannot_restore_secret_without_target_identity ... ok' "$RUNNER_TEMP/cache-host-secret.log"
+          cargo test --locked -p rustok-server --no-default-features --test channel_cache_architecture_guard channel_cache_generations_are_bounded_and_fail_safe -- --exact | tee "$RUNNER_TEMP/cache-host-channel-guard.log"
+          grep -F 'test channel_cache_generations_are_bounded_and_fail_safe ... ok' "$RUNNER_TEMP/cache-host-channel-guard.log"
   compiled-contract:
     name: Compiled cache contract
     runs-on: ubuntu-latest

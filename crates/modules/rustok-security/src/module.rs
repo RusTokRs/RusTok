@@ -41,7 +41,7 @@ impl RusToKModule for SecurityModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        &["outbox"]
+        &["cache", "events"]
     }
 
     fn permissions(&self) -> Vec<Permission> {
@@ -67,7 +67,7 @@ impl RusToKModule for SecurityModule {
         _registry: &mut ModuleEventListenerRegistry,
         _ctx: &ModuleEventListenerContext<'_>,
     ) {
-        // Register event listeners for cross-module integration or outbox event handling:
+        // Register event listeners for cross-module integration or contract event handling:
     }
 }
 
@@ -87,7 +87,7 @@ mod tests {
         assert_eq!(module.slug(), "security");
         assert_eq!(module.name(), "Security");
         assert_eq!(module.version(), env!("CARGO_PKG_VERSION"));
-        assert_eq!(module.dependencies(), &["outbox"]);
+        assert_eq!(module.dependencies(), &["cache", "events"]);
         assert_eq!(module.kind(), ModuleKind::Optional);
     }
 

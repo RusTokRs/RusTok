@@ -213,6 +213,26 @@ async fn enroll_fresh_subscriptions(
     }
 }
 
+async fn connect(slot: &str) -> Result<PostgresJournalTransport, String> {
+    let journal = PostgresEventJournal::new(slot).map_err(|error| error.to_string())?;
+    let url = env::var(DATABASE_URL_ENV)
+        .map_err(|_| format!("Set {DATABASE_URL_ENV} to the writer's PostgreSQL URL."))?;
+    if !url.starts_with("postgres://") && !url.starts_with("postgresql://") {
+        return Err(format!("{DATABASE_URL_ENV} must be a PostgreSQL URL."));
+    }
+
+    let mut options = ConnectOptions::new(url);
+    options
+        .max_connections(1)
+        .connect_timeout(Duration::from_secs(15))
+        .acquire_timeout(Duration::from_secs(15))
+        .sqlx_logging(false);
+    let db = Database::connect(options)
+        .await
+        .map_err(|_| format!("Could not connect to PostgreSQL using {DATABASE_URL_ENV}."))?;
+    PostgresJournalTransport::new(db, journal).map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,24 +252,4 @@ mod tests {
         .unwrap();
         assert_eq!(inventory.len(), 2);
     }
-}
-
-async fn connect(slot: &str) -> Result<PostgresJournalTransport, String> {
-    let journal = PostgresEventJournal::new(slot).map_err(|error| error.to_string())?;
-    let url = env::var(DATABASE_URL_ENV)
-        .map_err(|_| format!("Set {DATABASE_URL_ENV} to the writer's PostgreSQL URL."))?;
-    if !url.starts_with("postgres://") && !url.starts_with("postgresql://") {
-        return Err(format!("{DATABASE_URL_ENV} must be a PostgreSQL URL."));
-    }
-
-    let mut options = ConnectOptions::new(url);
-    options
-        .max_connections(1)
-        .connect_timeout(Duration::from_secs(15))
-        .acquire_timeout(Duration::from_secs(15))
-        .sqlx_logging(false);
-    let db = Database::connect(options)
-        .await
-        .map_err(|_| format!("Could not connect to PostgreSQL using {DATABASE_URL_ENV}."))?;
-    PostgresJournalTransport::new(db, journal).map_err(|error| error.to_string())
 }

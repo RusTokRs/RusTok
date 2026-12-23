@@ -188,6 +188,14 @@ The observer does not:
 - publish, acknowledge, commit offsets, delete, purge, replay, or retry broker messages;
 - claim or mark poison receipts.
 
+The read-only observer uses the existing connector session, which validates the
+bundled loopback address, port, TCP and TLS requirements before connecting.
+The Events owner resolves the admitted observer configuration only after
+the active profile is applicable; the host handles registration and shutdown.
+Scanners use the connector's explicit-offset manual-commit reader, not a direct
+broker polling SDK. Connector-owned loopback/port tests cover this delegated
+validation.
+
 ## Source verification
 
 ```bash

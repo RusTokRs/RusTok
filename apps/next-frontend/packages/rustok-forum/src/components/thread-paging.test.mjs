@@ -175,8 +175,9 @@ for (const surface of ['forum-section', 'topic-detail-view']) {
       if (++calls === 1) throw new Error('offline');
       return { items: [reply('second')], nextCursor: null };
     });
-    assert.equal(await h.load('last'), null);
+    assert.deepEqual(await h.load('last'), { post: 2, complete: false, failed: true });
     assert.deepEqual(h.page().replies, [reply('first')]);
+    assert.equal(h.page().nextCursor, 'a');
     assert.deepEqual(h.errors, ['errorLoad']);
     assert.equal(h.bindings.repliesPendingRef.current, false);
     assert.deepEqual(await h.load('last'), { post: 3, complete: true });
@@ -194,7 +195,7 @@ test('both hosts wire scoped DOM positions, bounded navigation, and a localized 
     assert.match(source, /onJumpToPost=\{navigation\.jumpToPost\}/);
     assert.match(source, /data-thread-post-number=\{1\}/);
     assert.match(source, /data-thread-post-number=\{(?:index|idx) \+ 2\}/);
-    assert.match(source, /forum\('morePostsToEnd'\)/);
+    assert.match(source, /<ThreadEndContinuation/);
     assert.doesNotMatch(
       source,
       /document\.getElementById|new IntersectionObserver|currentPost=\{1\}/,
@@ -206,6 +207,7 @@ test('both hosts wire scoped DOM positions, bounded navigation, and a localized 
   );
   assert.match(timeline, /onJumpToPost\?\.\('last'\)/);
   assert.match(timeline, /role="progressbar"/);
+  assert.match(timeline, /forum\('morePostsToEnd'\)/);
   assert.match(timeline, /disabled=\{isNavigating \|\| !onJumpToPost\}/);
 });
 
@@ -223,5 +225,22 @@ for (const surface of ['forum-section', 'topic-detail-view']) {
     assert.deepEqual(h.page().replies, [reply('first'), reply('second')]);
     assert.equal(h.page().nextCursor, 'b');
     assert.deepEqual(h.errors, ['errorLoad']);
+  });
+}
+
+for (const surface of ['forum-section', 'topic-detail-view']) {
+  test(`${surface}: a failed end jump keeps all confirmed pages and its retry cursor`, async () => {
+    const calls = [];
+    const h = harness(surface, async ({ after }) => {
+      calls.push(after);
+      if (after === 'a') return { items: [reply('second')], nextCursor: 'b' };
+      throw new Error('offline');
+    });
+    assert.deepEqual(await h.load('last'), { post: 3, complete: false, failed: true });
+    assert.deepEqual(calls, ['a', 'b']);
+    assert.deepEqual(h.page().replies, [reply('first'), reply('second')]);
+    assert.equal(h.page().nextCursor, 'b');
+    assert.deepEqual(h.errors, ['errorLoad']);
+    assert.equal(h.bindings.repliesPendingRef.current, false);
   });
 }

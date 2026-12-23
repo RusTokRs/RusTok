@@ -17,7 +17,8 @@ workspace = true
 
 [features]
 default = ["redis-cache"]
-redis-cache = ["rustok-core/redis-cache", "dep:redis", "dep:futures-util"]
+test-support = []
+redis-cache = ["rustok-core/redis-cache", "dep:redis"]
 
 [dependencies]
 rustok-cache-ports.workspace = true
@@ -35,7 +36,8 @@ postcard.workspace = true
 uuid.workspace = true
 prometheus.workspace = true
 moka.workspace = true
-futures-util = { workspace = true, optional = true }
+futures-util.workspace = true
+rustok-runtime.workspace = true
 url = { workspace = true }
 
 # Optional Redis

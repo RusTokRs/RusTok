@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
@@ -242,7 +242,6 @@ pub struct CacheService {
     // configuration independently. The serving target is still immutable.
     target: Arc<ResolvedCacheTarget>,
     candidate_preparation: Arc<AsyncMutex<()>>,
-    candidate_invalidation_channels: &'static [&'static str],
     default_backend_options: CacheBackendOptions,
     loaders: Arc<CacheLoadCoordinator>,
     invalidations: CacheInvalidationService,
@@ -289,16 +288,30 @@ impl CacheService {
         Self::from_mode_with_options(mode, url, CacheBackendOptions::default())
     }
 
-    /// Declare host-owned Redis invalidation channels before sharing the service.
-    /// All clones retain the declaration, including in memory mode.
-    /// This is candidate probe coverage, not a subscription or activation API.
+    /// Compatibility constructor for predeclared application channels.
+    /// Prefer owner registration through invalidations().declare_candidate_channel().
+    /// Invalid legacy declarations reject candidate preparation, not serving I/O.
     pub fn from_mode_with_candidate_channels(
         mode: CacheDeploymentMode,
         url: Option<&str>,
         channels: &'static [&'static str],
     ) -> Self {
-        let mut service = Self::from_mode(mode, url);
-        service.candidate_invalidation_channels = channels;
+        let service = Self::from_mode(mode, url);
+        for channel in channels {
+            if service
+                .invalidations
+                .declare_candidate_channel(channel)
+                .is_err()
+            {
+                service
+                    .invalidations
+                    .candidate_channels
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .invalid_initial_declaration = true;
+                break;
+            }
+        }
         service
     }
 
@@ -324,7 +337,6 @@ impl CacheService {
         Self {
             target,
             candidate_preparation: Arc::new(AsyncMutex::new(())),
-            candidate_invalidation_channels: &[],
             default_backend_options: options,
             loaders: Arc::new(CacheLoadCoordinator::default()),
             invalidations,
@@ -364,6 +376,8 @@ impl CacheService {
             prefixes.dedup();
             (registry.activation_revision, prefixes)
         };
+        let channels = self.invalidations.candidate_channel_snapshot()?;
+        let channel_refs: Vec<&str> = channels.iter().map(String::as_str).collect();
         let candidate = PreparedCacheTarget::prepare(
             mode,
             redis_url,
@@ -371,12 +385,16 @@ impl CacheService {
             &admission,
             revision,
             &prefixes,
-            self.candidate_invalidation_channels,
+            &channel_refs,
         )
         .await?;
         if admission.is_retired() {
             return Err(rustok_core::Error::Cache(VALUE_BACKENDS_RETIRED.into()));
         }
+        // A newly declared owner may have introduced a channel that was not
+        // probed. Do not return incomplete evidence as a successful preparation.
+        self.invalidations
+            .ensure_candidate_channel_snapshot(&channels)?;
         Ok(candidate)
     }
 
@@ -786,7 +804,7 @@ impl CacheService {
 
     /// Returns a reference to the underlying Redis client, if available.
     #[cfg(feature = "redis-cache")]
-    pub fn redis_client(&self) -> Option<&redis::Client> {
+    pub(crate) fn redis_client(&self) -> Option<&redis::Client> {
         self.target.redis_client.as_ref()
     }
 
@@ -1052,8 +1070,48 @@ impl std::error::Error for CacheInvalidationMessageError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheInvalidationOutcome {
+    /// Receivers eligible to receive this channel, including wildcard observers.
+    /// This is enqueue evidence, not proof that a consumer applied the message.
     pub local_subscribers: usize,
     pub redis_published: bool,
+}
+
+impl CacheInvalidationOutcome {
+    /// A successful local-only publication still requires the caller's canonical
+    /// listener to be healthy when its delivery policy depends on that listener.
+    pub fn is_local_only(&self) -> bool {
+        !self.redis_published
+    }
+
+    /// A successful local-only publish without an eligible receiver is not a
+    /// notification of the affected namespace. Shared transport failures are
+    /// returned as errors from the publishing API, never as local-only success.
+    pub fn local_delivery_missing(&self) -> bool {
+        self.is_local_only() && self.local_subscribers == 0
+    }
+}
+
+type LocalInvalidationChannels =
+    StdMutex<HashMap<String, broadcast::Sender<CacheInvalidationMessage>>>;
+const LOCAL_INVALIDATION_CAPACITY: usize = 256;
+
+/// Worker requirements of the selected invalidation transport. Having a
+/// client only admits a subscription attempt; it is not readiness evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheInvalidationSubscriptionPlan {
+    LocalOnly,
+    SharedUnavailable,
+    SharedAvailable,
+}
+
+impl CacheInvalidationSubscriptionPlan {
+    pub fn requires_shared_delivery(self) -> bool {
+        self != Self::LocalOnly
+    }
+
+    pub fn can_start_shared_worker(self) -> bool {
+        self == Self::SharedAvailable
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1073,8 +1131,60 @@ pub struct CacheInvalidationService {
     /// invalidations into a connection storm and adds handshake latency to every fan-out.
     #[cfg(feature = "redis-cache")]
     publish_manager: Arc<AsyncMutex<Option<redis::aio::ConnectionManager>>>,
+    // Wildcard observers keep the legacy all-channel stream. Typed subscribers
+    // use separate bounded queues so unrelated traffic cannot mask missing
+    // receivers or force cache reconciliation through unrelated lag.
     local: broadcast::Sender<CacheInvalidationMessage>,
+    local_channels: Arc<LocalInvalidationChannels>,
+    // Process-lifetime declarations are independent of live receivers. Keep
+    // coverage across disconnects/restarts and memory-only deployments.
+    candidate_channels: Arc<StdMutex<CandidateInvalidationChannels>>,
     stats: Arc<CacheInvalidationMetrics>,
+}
+
+#[derive(Default)]
+struct CandidateInvalidationChannels {
+    channels: BTreeSet<String>,
+    // The legacy infallible constructor cannot report invalid input immediately.
+    invalid_initial_declaration: bool,
+}
+
+impl CandidateInvalidationChannels {
+    fn declare(&mut self, channel: &str) -> rustok_core::Result<()> {
+        CacheInvalidationMessage::try_new(channel, "subscription-probe").map_err(|_| {
+            rustok_core::Error::Cache("invalid candidate application channel".into())
+        })?;
+        if self.channels.contains(channel) {
+            return Ok(());
+        }
+        if self.channels.len() >= crate::DEFAULT_MAX_TRACKED_INVALIDATION_CHANNELS {
+            return Err(rustok_core::Error::Cache(
+                "candidate invalidation channel inventory exceeds capacity".into(),
+            ));
+        }
+        self.channels.insert(channel.to_owned());
+        Ok(())
+    }
+
+    fn snapshot(&self) -> rustok_core::Result<Vec<String>> {
+        if self.invalid_initial_declaration {
+            return Err(rustok_core::Error::Cache(
+                "invalid initial candidate invalidation channel declaration".into(),
+            ));
+        }
+        Ok(self.channels.iter().cloned().collect())
+    }
+
+    fn ensure_current(&self, snapshot: &[String]) -> rustok_core::Result<()> {
+        // The inventory is append-only; equal cardinality proves the sampled
+        // set is still current. Never remove a declared channel to make room.
+        if self.invalid_initial_declaration || self.channels.len() != snapshot.len() {
+            return Err(rustok_core::Error::Cache(
+                "candidate invalidation channel inventory changed; prepare again".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -1087,14 +1197,57 @@ struct CacheInvalidationMetrics {
 
 impl CacheInvalidationService {
     fn new(target: Arc<ResolvedCacheTarget>) -> Self {
-        let (local, _) = broadcast::channel(256);
+        let (local, _) = broadcast::channel(LOCAL_INVALIDATION_CAPACITY);
         Self {
             target,
             #[cfg(feature = "redis-cache")]
             publish_manager: Arc::new(AsyncMutex::new(None)),
             local,
+            local_channels: Arc::new(StdMutex::new(HashMap::new())),
+            candidate_channels: Arc::new(StdMutex::new(CandidateInvalidationChannels::default())),
             stats: Arc::new(CacheInvalidationMetrics::default()),
         }
+    }
+
+    /// Register an exact application subscription requirement before admitting
+    /// an owner invalidation listener, including in memory-only mode.
+    /// Declaration is idempotent, bounded, shared across clones and retained
+    /// for the runtime lifetime. Saturation rejects new declarations rather
+    /// than dropping an existing owner's candidate probe coverage.
+    /// This does not subscribe, publish, or establish durable owner readiness.
+    pub fn declare_candidate_channel(&self, channel: &str) -> rustok_core::Result<()> {
+        self.candidate_channels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .declare(channel)
+    }
+
+    fn candidate_channel_snapshot(&self) -> rustok_core::Result<Vec<String>> {
+        self.candidate_channels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .snapshot()
+    }
+
+    fn ensure_candidate_channel_snapshot(&self, snapshot: &[String]) -> rustok_core::Result<()> {
+        self.candidate_channels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ensure_current(snapshot)
+    }
+
+    /// Report required worker topology without exposing the transport SDK.
+    /// Configuration is immutable for this service. In particular, a failed
+    /// client construction must not become a local-only topology.
+    pub fn subscription_plan(&self) -> CacheInvalidationSubscriptionPlan {
+        if !self.target.redis_required() {
+            return CacheInvalidationSubscriptionPlan::LocalOnly;
+        }
+        #[cfg(feature = "redis-cache")]
+        if self.target.redis_client.is_some() {
+            return CacheInvalidationSubscriptionPlan::SharedAvailable;
+        }
+        CacheInvalidationSubscriptionPlan::SharedUnavailable
     }
 
     pub fn subscribe_local(&self) -> broadcast::Receiver<CacheInvalidationMessage> {
@@ -1105,9 +1258,18 @@ impl CacheInvalidationService {
         &self,
         channel: impl Into<String>,
     ) -> LocalCacheInvalidationSubscription {
+        let channel = channel.into();
+        let receiver = self
+            .local_channels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(channel.clone())
+            .or_insert_with(|| broadcast::channel(LOCAL_INVALIDATION_CAPACITY).0)
+            .subscribe();
         LocalCacheInvalidationSubscription {
-            channel: channel.into(),
-            receiver: self.local.subscribe(),
+            channel,
+            receiver: Some(receiver),
+            channels: Arc::downgrade(&self.local_channels),
         }
     }
 
@@ -1188,6 +1350,11 @@ impl CacheInvalidationService {
             )));
         }
 
+        // Shared subscriptions cannot bypass the owner declaration even if
+        // their caller omitted the explicit memory-mode startup registration.
+        self.declare_candidate_channel(channel)
+            .map_err(|error| CacheInvalidationTransportError::Custom(error.to_string()))?;
+
         let Some(client) = &self.target.redis_client else {
             return Err(CacheInvalidationTransportError::NotConfigured);
         };
@@ -1244,7 +1411,19 @@ impl CacheInvalidationService {
             return Err(CacheInvalidationError::InvalidMessage(error));
         }
 
-        let local_subscribers = self.local.send(message.clone()).unwrap_or(0);
+        let local_subscribers = {
+            // Serialize both enqueue operations and typed receiver registration.
+            // The shared transport is intentionally outside this synchronous gate.
+            let channels = self
+                .local_channels
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let wildcard = self.local.send(message.clone()).unwrap_or(0);
+            let matching = channels
+                .get(&message.channel)
+                .map_or(0, |sender| sender.send(message.clone()).unwrap_or(0));
+            wildcard.saturating_add(matching)
+        };
         self.stats
             .local_published_total
             .fetch_add(1, Ordering::Relaxed);
@@ -1478,7 +1657,28 @@ impl std::error::Error for CacheInvalidationError {
 
 pub struct LocalCacheInvalidationSubscription {
     channel: String,
-    receiver: broadcast::Receiver<CacheInvalidationMessage>,
+    receiver: Option<broadcast::Receiver<CacheInvalidationMessage>>,
+    // A listener never keeps the service or its channel senders alive.
+    channels: Weak<LocalInvalidationChannels>,
+}
+
+impl Drop for LocalCacheInvalidationSubscription {
+    fn drop(&mut self) {
+        if let Some(channels) = self.channels.upgrade() {
+            let mut channels = channels
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Deregister under the same gate as subscribe/publish. This prevents
+            // two simultaneous drops from leaving a sender with no receivers.
+            drop(self.receiver.take());
+            if channels
+                .get(&self.channel)
+                .is_some_and(|sender| sender.receiver_count() == 0)
+            {
+                drop(channels.remove(&self.channel));
+            }
+        }
+    }
 }
 
 impl LocalCacheInvalidationSubscription {
@@ -1493,12 +1693,11 @@ impl LocalCacheInvalidationSubscription {
     /// contract is that a lagged consumer clears (or rebuilds) its owned namespace before resuming
     /// fast-path processing, because an unknown number of invalidations for it were lost.
     pub async fn recv(&mut self) -> Result<CacheInvalidationMessage, broadcast::error::RecvError> {
-        loop {
-            let message = self.receiver.recv().await?;
-            if message.channel == self.channel {
-                return Ok(message);
-            }
-        }
+        self.receiver
+            .as_mut()
+            .expect("a live subscription owns its receiver")
+            .recv()
+            .await
     }
 }
 
@@ -1659,6 +1858,16 @@ fn validate_cache_load_key(key: &str) -> rustok_core::Result<()> {
     Ok(())
 }
 
+/// Compatibility series emitted before the Cache runtime is registered.
+/// Keep backend-specific metric names inside the owner even without a service.
+pub fn format_unavailable_cache_service_prometheus_metrics() -> String {
+    "rustok_cache_redis_configured 0\n\
+rustok_cache_redis_healthy 0\n\
+rustok_cache_metrics_enabled 0\n\
+rustok_cache_in_flight_loads 0\n"
+        .to_string()
+}
+
 pub fn format_cache_service_prometheus_metrics(
     report: &CacheHealthReport,
     in_flight_loads: usize,
@@ -1702,6 +1911,16 @@ pub struct CacheHealthReport {
 }
 
 impl CacheHealthReport {
+    /// Stable operator-facing backend label. A configured but failed shared
+    /// backend must retain its identity rather than appear to be memory-only.
+    pub fn backend_name(&self) -> &'static str {
+        if self.redis_configured {
+            "redis"
+        } else {
+            "in-memory"
+        }
+    }
+
     /// Transport view: is the configured cache backend reachable at all?
     pub fn is_connected(&self) -> bool {
         !self.redis_configured || self.redis_healthy
@@ -1756,6 +1975,8 @@ mod tests {
             ..connectivity_only.clone()
         };
         assert!(recovered.is_healthy());
+        assert_eq!(recovered.backend_name(), "redis");
+        assert_eq!(connectivity_only.backend_name(), "redis");
 
         let memory_only = CacheHealthReport {
             redis_configured: false,
@@ -1769,6 +1990,16 @@ mod tests {
         };
         assert!(memory_only.is_connected());
         assert!(memory_only.is_healthy());
+        assert_eq!(memory_only.backend_name(), "in-memory");
+        let unavailable = format_unavailable_cache_service_prometheus_metrics();
+        for series in [
+            "rustok_cache_redis_configured 0",
+            "rustok_cache_redis_healthy 0",
+            "rustok_cache_metrics_enabled 0",
+            "rustok_cache_in_flight_loads 0",
+        ] {
+            assert!(unavailable.lines().any(|line| line == series));
+        }
     }
 
     struct FailingInvalidationBackend;
@@ -2380,7 +2611,9 @@ mod tests {
         let construction = tokio::spawn(async move {
             clone
                 .shared_backend_slot(key, || async {
-                    let _ = started_tx.send(());
+                    started_tx
+                        .send(())
+                        .expect("construction starts before retirement");
                     release_rx.await.unwrap();
                     Arc::new(InMemoryCacheBackend::new(Duration::from_secs(30), 8))
                         as Arc<dyn CacheBackend>
@@ -2641,6 +2874,102 @@ mod tests {
             Err(CacheInvalidationError::SharedTransport { .. })
         ));
         assert_eq!(local.try_recv().unwrap(), message);
+    }
+
+    #[test]
+    fn owner_candidate_declarations_are_shared_bounded_and_non_evictable() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let bus = service.invalidations();
+        bus.declare_candidate_channel("third-party.events").unwrap();
+        let snapshot = bus.candidate_channel_snapshot().unwrap();
+        let clone = service.clone().invalidations();
+        clone
+            .declare_candidate_channel("third-party.events")
+            .unwrap();
+        let receiver = clone.subscribe_local_channel("third-party.events");
+        drop(receiver);
+        bus.ensure_candidate_channel_snapshot(&snapshot).unwrap();
+        // A plain observer is not an owner subscription requirement.
+        let observer = bus.subscribe_local_channel("observer-only");
+        assert_eq!(bus.candidate_channel_snapshot().unwrap(), snapshot);
+        drop(observer);
+        assert!(clone.declare_candidate_channel(" ").is_err());
+        assert!(
+            clone
+                .declare_candidate_channel(&"x".repeat(MAX_CACHE_INVALIDATION_CHANNEL_BYTES + 1))
+                .is_err()
+        );
+        for index in 1..crate::DEFAULT_MAX_TRACKED_INVALIDATION_CHANNELS {
+            clone
+                .declare_candidate_channel(&format!("owner.{index}"))
+                .unwrap();
+        }
+        assert!(bus.ensure_candidate_channel_snapshot(&snapshot).is_err());
+        assert!(clone.declare_candidate_channel("overflow").is_err());
+        clone
+            .declare_candidate_channel("third-party.events")
+            .unwrap();
+        let current = bus.candidate_channel_snapshot().unwrap();
+        assert_eq!(
+            current.len(),
+            crate::DEFAULT_MAX_TRACKED_INVALIDATION_CHANNELS
+        );
+        assert!(
+            current
+                .iter()
+                .any(|channel| channel == "third-party.events")
+        );
+        assert!(
+            CacheService::from_mode(CacheDeploymentMode::Memory, None)
+                .invalidations()
+                .candidate_channel_snapshot()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_invalid_declarations_cannot_produce_candidate_evidence() {
+        let service = CacheService::from_mode_with_candidate_channels(
+            CacheDeploymentMode::Memory,
+            None,
+            &["valid", " "],
+        );
+        assert!(
+            service
+                .prepare_value_backend_target(CacheDeploymentMode::Memory, None)
+                .await
+                .is_err()
+        );
+        assert!(
+            service
+                .invalidations()
+                .publish(CacheInvalidationMessage::new("valid", "key"))
+                .await
+                .is_ok()
+        );
+    }
+
+    #[cfg(feature = "redis-cache")]
+    #[tokio::test]
+    async fn shared_subscription_declares_before_attempting_a_connection() {
+        let service = CacheService::from_resolved_mode(
+            CacheDeploymentMode::Redis,
+            None,
+            CacheBackendOptions::default(),
+        );
+        let bus = service.invalidations();
+        let result = bus
+            .consume_subscription("external.owner", |_| async {})
+            .await;
+        assert!(matches!(
+            result,
+            Err(CacheInvalidationTransportError::NotConfigured)
+        ));
+        assert_eq!(
+            bus.candidate_channel_snapshot().unwrap(),
+            vec!["external.owner".to_owned()]
+        );
     }
 
     #[tokio::test]
@@ -2990,6 +3319,89 @@ mod tests {
         assert_eq!(tenant_subscriber.channel(), "tenant.cache.invalidate");
         assert_eq!(tenant_message.key, "tenant-a");
         assert_eq!(rbac_message.key, "role:admin");
+    }
+
+    #[test]
+    fn invalidation_plan_distinguishes_local_required_and_constructed_transport() {
+        let memory = CacheService::from_mode(CacheDeploymentMode::Memory, Some("redis://ignored/"));
+        let memory_plan = memory.invalidations().subscription_plan();
+        assert_eq!(memory_plan, CacheInvalidationSubscriptionPlan::LocalOnly);
+        assert!(!memory_plan.requires_shared_delivery());
+        assert!(!memory_plan.can_start_shared_worker());
+
+        let invalid =
+            CacheService::from_mode(CacheDeploymentMode::Redis, Some("://invalid-target"));
+        let invalid_plan = invalid.invalidations().subscription_plan();
+        assert_eq!(
+            invalid_plan,
+            CacheInvalidationSubscriptionPlan::SharedUnavailable
+        );
+        assert!(invalid_plan.requires_shared_delivery());
+        assert!(!invalid_plan.can_start_shared_worker());
+
+        let configured =
+            CacheService::from_mode(CacheDeploymentMode::Redis, Some("redis://127.0.0.1:6379/0"));
+        let configured_plan = configured.invalidations().subscription_plan();
+        assert!(configured_plan.requires_shared_delivery());
+        assert_eq!(
+            configured_plan.can_start_shared_worker(),
+            cfg!(feature = "redis-cache")
+        );
+    }
+
+    #[tokio::test]
+    async fn local_publication_counts_only_matching_and_wildcard_receivers() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let invalidations = service.invalidations();
+        let unrelated = invalidations.subscribe_local_channel("unrelated");
+        let message = CacheInvalidationMessage::new("target", "key");
+        let missing = invalidations.publish(message.clone()).await.unwrap();
+        assert!(missing.local_delivery_missing());
+        assert_eq!(missing.local_subscribers, 0);
+
+        let mut wildcard = invalidations.subscribe_local();
+        let mut target = invalidations.subscribe_local_channel("target");
+        let published = invalidations.publish(message.clone()).await.unwrap();
+        assert_eq!(published.local_subscribers, 2);
+        assert!(!published.local_delivery_missing());
+        assert_eq!(wildcard.recv().await.unwrap().key, "key");
+        assert_eq!(target.recv().await.unwrap().key, "key");
+
+        drop(target);
+        drop(wildcard);
+        drop(unrelated);
+        assert!(invalidations.local_channels.lock().unwrap().is_empty());
+        let missing = invalidations.publish(message).await.unwrap();
+        assert!(missing.local_delivery_missing());
+    }
+
+    #[tokio::test]
+    async fn unrelated_channel_burst_cannot_lag_a_typed_listener() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let invalidations = service.invalidations();
+        let mut target = invalidations.subscribe_local_channel("target");
+        let mut noisy = invalidations.subscribe_local_channel("noisy");
+        invalidations
+            .publish(CacheInvalidationMessage::new("target", "initial"))
+            .await
+            .unwrap();
+        for _ in 0..(LOCAL_INVALIDATION_CAPACITY + 1) {
+            invalidations
+                .publish(CacheInvalidationMessage::new("noisy", "burst"))
+                .await
+                .unwrap();
+        }
+        assert_eq!(target.recv().await.unwrap().key, "initial");
+        assert!(matches!(
+            noisy.recv().await,
+            Err(broadcast::error::RecvError::Lagged(_))
+        ));
+        drop(invalidations);
+        drop(service);
+        assert!(matches!(
+            target.recv().await,
+            Err(broadcast::error::RecvError::Closed)
+        ));
     }
 
     #[cfg(feature = "redis-cache")]

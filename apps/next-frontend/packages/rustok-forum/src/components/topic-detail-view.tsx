@@ -12,7 +12,7 @@ import { AcceptedAnswerBadge } from './accepted-answer-badge';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
 import { forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumReplyHref, forumTopicShareHref } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
-import { forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
+import { forumThreadActiveAnchor, forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -39,7 +39,7 @@ import {
   markForumTopicRead,
 } from '../api/forum';
 import { AuthorBadge, MemberCardProvider } from './member-card';
-import { TimelineScroller } from './timeline-scroller';
+import { ThreadEndContinuation, TimelineScroller } from './timeline-scroller';
 import { Composer } from './composer';
 import { QuoteTooltip } from './quote-tooltip';
 import { ComposerProvider, useComposer } from '../context/composer-context';
@@ -282,7 +282,7 @@ function TopicDetailContent({
     try {
       const next = await loadThreadReplyPages({
         items: replies, nextCursor: repliesCursor, target, replyId, isCurrent,
-        onError: replyId ? () => {
+        onError: replyId || target !== undefined ? () => {
           pageFailed = true;
           setContentError(forum('errorLoad'));
         } : undefined,
@@ -321,7 +321,7 @@ function TopicDetailContent({
           });
         }
       }
-      return target === undefined ? null : threadJumpResult(next, target);
+      return target === undefined ? null : threadJumpResult(next, target, pageFailed);
     } catch {
       if (request === replyRequest.current && contentKeyRef.current === contentKey) setContentError(forum('errorLoad'));
       return null;
@@ -472,7 +472,7 @@ function TopicDetailContent({
 
   return (
     <MemberCardProvider cards={memberCards}>
-      <div ref={navigation.postsRef} className="space-y-6">
+      <div className="space-y-6">
         {loadError && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
             <span>{loadError}</span>
@@ -542,9 +542,25 @@ function TopicDetailContent({
 
         {/* Main Thread Content & Timeline Scroller */}
         <div className={`relative grid gap-6 ${showTimeline ? "lg:grid-cols-[minmax(0,1fr)_15rem]" : ""}`}>
-          <div className="min-w-0 space-y-6 lg:col-start-1 lg:row-start-1">
+          {showTimeline && (
+            <div className="row-start-1 min-w-0 lg:col-start-2">
+              <div className="space-y-3 lg:sticky lg:top-20">
+                <TableOfContents items={outline} activeItemId={forumThreadActiveAnchor(visibleReplies, navigation.currentPost)} sticky={false} collapseOnMobile title={forum('threadContents')} className="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]" />
+                <TimelineScroller
+                  currentPost={navigation.currentPost}
+                  totalPosts={threadPostTotal(replies.length, repliesTotal, Boolean(repliesCursor))}
+                  pendingPost={navigation.pendingPost}
+                  postUnavailable={navigation.postUnavailable}
+                  onJumpToPost={navigation.jumpToPost}
+                  isNavigating={navigation.isNavigating || loadingReplies}
+                  compact
+                />
+              </div>
+            </div>
+          )}
+          <div ref={navigation.postsRef} className="min-w-0 space-y-6 lg:col-start-1 lg:row-start-1">
             {/* Topic Title and Status Pillbox */}
-            <div id={THREAD_START} tabIndex={-1} className="scroll-mt-24 space-y-3">
+            <div id={THREAD_START} data-thread-post-number={1} tabIndex={-1} className="scroll-mt-24 space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                   <TopicStatusLabel status={topic.status} />
@@ -596,7 +612,6 @@ function TopicDetailContent({
             {/* Original Post (OP) */}
             <article
               data-forum-post
-              data-thread-post-number={1}
               data-target-kind="TOPIC"
               data-target-id={topic.id}
               data-content-locale={topic.effectiveLocale}
@@ -635,6 +650,7 @@ function TopicDetailContent({
             </article>
 
             {/* Replies List */}
+            <div data-forum-thread-replies="" className="space-y-6">
             {anchorMissing && (repliesCursor ? (
               <button type="button" disabled={loadingReplies}
                 onClick={() => void loadMoreReplies(undefined, anchorId)}
@@ -662,7 +678,7 @@ function TopicDetailContent({
               </div>
             )}
             {visibleReplies.length > 0 && (
-              <div className="space-y-4">
+              <div data-forum-reply-list="" className="space-y-4">
                 {visibleReplies.map((reply, idx) => {
                   const permalink = forumReplyHref(topic, reply.id);
                   return (
@@ -738,7 +754,8 @@ function TopicDetailContent({
             )}
 
             {navigation.navigationIncomplete && (
-              <p role="status" className="text-sm text-muted-foreground">{forum('morePostsToEnd')}</p>
+              <ThreadEndContinuation busy={navigation.isNavigating || loadingReplies}
+                onResume={() => void navigation.jumpToPost('last')} />
             )}
             {repliesCursor && (
               <button
@@ -782,24 +799,8 @@ function TopicDetailContent({
                 {forum('repliesClosed')}
               </p>
             )}
-          </div>
-
-          {showTimeline && (
-            <div className="row-start-1 min-w-0 lg:col-start-2">
-              <div className="space-y-3 lg:sticky lg:top-20">
-                <TableOfContents items={outline} sticky={false} title={forum('threadContents')} className="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]" />
-                <TimelineScroller
-                  currentPost={navigation.currentPost}
-                  totalPosts={threadPostTotal(replies.length, repliesTotal, Boolean(repliesCursor))}
-                  pendingPost={navigation.pendingPost}
-                  postUnavailable={navigation.postUnavailable}
-                  onJumpToPost={navigation.jumpToPost}
-                  isNavigating={navigation.isNavigating || loadingReplies}
-                  compact
-                />
-              </div>
             </div>
-          )}
+          </div>
         </div>
 
         {/* Global Floating Composer Drawer and Tooltip */}

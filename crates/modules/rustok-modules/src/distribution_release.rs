@@ -164,6 +164,7 @@ pub struct ModuleStaticDistributionReleaseState {
 pub struct ModuleStaticDistributionRelease {
     pub distribution_release_id: Uuid,
     pub distribution_build_id: Uuid,
+    /// Immutable active-release observation at admission, not rollback authority.
     pub predecessor_release_id: Option<Uuid>,
     pub release_revision: u64,
     pub composition_revision: u64,
@@ -541,6 +542,7 @@ where
             &transaction,
             &self.infrastructure,
             command.distribution_release_id,
+            &release_state,
             &command.context,
             &command.policy_revision,
         )
@@ -1158,6 +1160,8 @@ async fn supersede_release(
 
 /// Makes an admitted immutable release serving only after its rollout has
 /// converged. Admission and serving selection are deliberately separate.
+/// The rollout caller supplies its frozen, observed serving predecessor
+/// after checking its exact release and rollout identity under both heads.
 pub(crate) async fn commit_admitted_release(
     transaction: &DatabaseTransaction,
     expected_release_state_revision: u64,
@@ -1172,7 +1176,6 @@ pub(crate) async fn commit_admitted_release(
     }
     let target = load_release_record(transaction, target_release_id, true).await?;
     if target.status != ModuleStaticDistributionReleaseStatus::Admitted
-        || target.predecessor_release_id != predecessor_release_id
         || target.release_revision != expected_release_state_revision
     {
         return Err(ModuleStaticDistributionReleaseError::ActiveReleaseConflict);
@@ -1217,7 +1220,9 @@ pub(crate) async fn commit_admitted_release(
 /// This does not create or rebuild a release. The immutable target release is
 /// reselected only after the rollout owner has observed every exact role
 /// assignment active. The release-head CAS and both status transitions share
-/// this transaction.
+/// this transaction. The rollout owner must validate the exact source and
+/// its frozen direct-predecessor rollout; admission-time lineage is not
+/// recovery authority.
 pub(crate) async fn commit_recovery_release(
     transaction: &DatabaseTransaction,
     expected_release_state_revision: u64,
@@ -1232,8 +1237,8 @@ pub(crate) async fn commit_recovery_release(
     }
     let from = load_release_record(transaction, from_release_id, true).await?;
     let target = load_release_record(transaction, target_release_id, true).await?;
-    if from.status != ModuleStaticDistributionReleaseStatus::Active
-        || from.predecessor_release_id != Some(target_release_id)
+    if from_release_id == target_release_id
+        || from.status != ModuleStaticDistributionReleaseStatus::Active
         || target.status != ModuleStaticDistributionReleaseStatus::Superseded
     {
         return Err(ModuleStaticDistributionReleaseError::RollbackTargetInvalid);

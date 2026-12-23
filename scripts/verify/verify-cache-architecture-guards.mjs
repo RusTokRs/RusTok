@@ -39,15 +39,23 @@ console.log('Verifying cache_architecture_guard invariants...');
 
 // 1. variable_payload_caches_use_weighted_capacity
 for (const rel of [
-  'apps/server/src/services/field_definition_cache.rs',
+  'apps/server/src/services/field_definition_cache_base.rs',
   'apps/server/src/services/rbac_runtime.rs',
   'apps/server/src/middleware/locale.rs',
   'apps/server/src/middleware/channel.rs',
-  'crates/modules/rustok-seo/src/services/mod.rs',
+  'apps/server/src/services/marketplace_catalog_cache_base.rs',
 ]) {
   const s = source(rel);
-  assert(s.includes('.weigher('), `variable-size cache must use byte-weighted capacity: ${rel}`);
+  assert(s.includes('LocalCache::weighted'), `variable-size host cache must use the Cache-owned weighted factory: ${rel}`);
 }
+
+assert(source('crates/modules/rustok-cache/src/local.rs').includes('.weigher(move |key, value| weigher(key, value).max(1))'), 'Cache weighted factory must have a byte weigher');
+assert(source('crates/modules/rustok-cache/src/local.rs').includes('.max_capacity(local_capacity(max_weight_bytes))'), 'Cache weighted factory must enforce capacity');
+const seoRedirectCache = source('crates/modules/rustok-seo/src/services/redirects.rs');
+assert(seoRedirectCache.includes('models: LocalCache::weighted('), 'SEO redirect models must retain weighting through Cache');
+assert(seoRedirectCache.includes('lookups: LocalCache::weighted('), 'SEO redirect lookup must retain weighting through Cache');
+assert(seoRedirectCache.includes('redirect_cache_entry_weight(&key.0, entry)'), 'SEO model weights must account for redirect strings');
+assert(seoRedirectCache.includes('redirect_lookup_cache_entry_weight(&key.0, lookup)'), 'SEO lookup weights must account for its route index');
 
 // 2. database_backed_hot_misses_are_coalesced
 for (const rel of [
@@ -65,24 +73,25 @@ for (const rel of [
   assert(channel.includes('bounded_cache_component'), 'request-controlled channel selectors must not be stored verbatim in cache keys');
   assert(channel.includes('Sha256::digest'), 'channel selector cache components must remain cryptographically bounded');
   assert(channel.includes('CHANNEL_NEGATIVE_CACHE_TTL'), 'missing channel resolutions must keep an independent short negative TTL');
-  assert(channel.includes('ChannelCacheExpiry'), 'positive and negative channel resolutions must retain separate expirations');
+  assert(channel.includes('LocalCache::weighted_with_value_ttl(') && channel.includes('Self::ttl_for') && channel.includes('CachedChannelResolution::Found(_) => CHANNEL_CACHE_TTL') && channel.includes('CachedChannelResolution::Missing => CHANNEL_NEGATIVE_CACHE_TTL'), 'positive and negative channel resolutions must retain separate expirations');
 }
 
 // 4. redis_rate_limit_operations_are_bounded_and_redacted
 {
-  const rate_limit = source('apps/server/src/middleware/rate_limit.rs');
+  const rate_limit = source('crates/modules/rustok-cache/src/fixed_window_counter.rs');
+  const admission = source('crates/modules/rustok-cache/src/admission_counter.rs');
   assert(rate_limit.includes('RATE_LIMIT_REDIS_OPERATION_TIMEOUT'), 'Redis rate-limit connection, Lua and health operations must retain a deadline');
   assert(rate_limit.includes('redis_with_timeout('), 'Redis rate-limit operations must use the shared timeout wrapper');
   assert(rate_limit.includes('redis_rate_limit_key'), 'Redis rate-limit identities must use a bounded canonical key helper');
   assert(rate_limit.includes('Sha256::digest(identity.as_bytes())'), 'Redis rate-limit keys must not contain raw IP, tenant or OAuth identity');
+  for (const required of ['.clamp(MIN_FIXED_WINDOW, MAX_FIXED_WINDOW)', 'window.as_millis().clamp(1, i64::MAX as u128) as i64', 'fixed_window_millis(self.window)']) {
+    assert(admission.includes(required), `Cache counter window contract: ${required}`);
+  }
   for (const required of [
-    '.clamp(MIN_RATE_LIMIT_WINDOW, MAX_RATE_LIMIT_WINDOW)',
-    'window.as_millis().clamp(1, i64::MAX as u128) as i64',
-    'let window_ms = bounded_redis_window_millis(self.config.window)',
     '.arg(window_ms)',
     "redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX')",
     "redis.call('PEXPIRE', KEYS[1], ARGV[1])",
-    'decode_redis_rate_limit_result(current, ttl, window_ms)?',
+    'decode_redis_rate_limit_result(current, ttl, window_ms)',
   ]) {
     assert(rate_limit.includes(required), `Redis rate-limit TTL must stay bounded and validated in milliseconds: ${required}`);
   }
@@ -402,14 +411,20 @@ console.log('Verifying tenant_cache_architecture_guard invariants...');
   assert(!tenant.includes('serde_json::to_vec(&context)'), 'must not use serde_json::to_vec');
 }
 
-// Tenant Guard 6: tenant_loader_and_direct_redis_metrics_are_bounded
+// Tenant Guard 6: tenant loader and Cache-owned generation operations are bounded
 {
   const tenant = source('apps/server/src/middleware/tenant.rs');
   assert(tenant.includes('TENANT_CACHE_LOADER_TIMEOUT'), 'must have loader timeout');
   assert(tenant.includes('CacheTtlPolicy::deterministic_jitter'), 'must use deterministic jitter');
-  assert(tenant.includes('tenant_cache_redis_timeout('), 'must have redis timeout wrapper');
-  assert(tenant.includes('redis::cmd("INCR")'), 'must bound INCR');
-  assert(tenant.includes('redis::cmd("GET")'), 'must bound GET');
+  const generation = source('crates/modules/rustok-cache/src/generation.rs');
+  const tenantGeneration = source('apps/server/src/services/tenant_cache_generation.rs');
+  assert(!tenant.includes('redis::cmd('), 'tenant middleware must use the Cache owner');
+  assert(tenantGeneration.includes('.bump_cache_backend_generation(TENANT_CACHE_BACKEND_PREFIX)'), 'must bump through the Cache owner');
+  assert(tenantGeneration.includes('.read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)'), 'must read through the Cache owner');
+  const backend = source('crates/modules/rustok-cache/src/backend_generation.rs');
+  assert(backend.includes('.read_verified_shared(prefix)'), 'owner must reject local fallback for shared generation');
+  assert(/generation_timeout\(\s*self.operation_timeout,\s*"generation INCR",\s*redis::cmd\("INCR"\)/.test(generation), 'owner must bound INCR');
+  assert(/generation_timeout\(\s*self.operation_timeout,\s*"generation GET",\s*redis::cmd\("GET"\)/.test(generation), 'owner must bound GET');
 }
 
 // Tenant Guard 7: tenant_invalidation_payload_uses_versioned_cache_invalidation

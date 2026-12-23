@@ -91,9 +91,89 @@ impl CacheDeploymentMode {
     }
 }
 
+/// Immutable deployment input (unlike the redacted operator document).
+#[derive(Clone, Deserialize, Serialize, Default)]
+pub struct CacheDeploymentSettings {
+    #[serde(default)]
+    pub mode: CacheDeploymentMode,
+    pub redis_url: Option<String>,
+}
+
+impl std::fmt::Debug for CacheDeploymentSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CacheDeploymentSettings")
+            .field("mode", &self.mode)
+            .field(
+                "redis_url_configured",
+                &self
+                    .redis_url
+                    .as_ref()
+                    .is_some_and(|value| !value.trim().is_empty()),
+            )
+            .finish()
+    }
+}
+
+impl CacheDeploymentSettings {
+    /// Validate deployment selection without contacting or activating a backend.
+    /// Distributed admission must never be allowed on a memory-only target.
+    pub fn validate_with_rate_limit(
+        &self,
+        enabled: bool,
+        counter_backend: crate::FixedWindowBackend,
+        counter_prefix: &str,
+    ) -> Result<(), String> {
+        self.validate_from(enabled, counter_backend, counter_prefix, |name| {
+            std::env::var(name).ok()
+        })
+    }
+
+    fn validate_from(
+        &self,
+        enabled: bool,
+        counter_backend: crate::FixedWindowBackend,
+        counter_prefix: &str,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<(), String> {
+        if self.mode == CacheDeploymentMode::Memory
+            && self
+                .redis_url
+                .as_deref()
+                .is_some_and(|url| !url.trim().is_empty())
+        {
+            return Err(
+                "rustok.cache.mode=memory contradicts an explicit rustok.cache.redis_url".into(),
+            );
+        }
+        let target = self
+            .mode
+            .resolve_url_from(self.redis_url.as_deref(), lookup);
+        if self.mode == CacheDeploymentMode::Redis && target.is_none() {
+            return Err("rustok.cache.mode=redis requires rustok.cache.redis_url, RUSTOK_REDIS_URL or REDIS_URL".into());
+        }
+        if enabled && counter_backend == crate::FixedWindowBackend::Redis {
+            if self.mode == CacheDeploymentMode::Memory {
+                return Err(
+                    "rustok.rate_limit.backend=redis contradicts rustok.cache.mode=memory".into(),
+                );
+            }
+            if target.is_none() {
+                return Err("rustok.rate_limit.backend=redis requires rustok.cache.redis_url, RUSTOK_REDIS_URL or REDIS_URL".into());
+            }
+            if counter_prefix.trim().is_empty() {
+                return Err(
+                    "rustok.rate_limit.redis_key_prefix must not be empty when backend=redis"
+                        .into(),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 const VALID_URL_SCHEMES: [&str; 2] = ["redis", "rediss"];
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheSettings {
     #[serde(default = "default_mode")]
     pub mode: String,
@@ -107,6 +187,29 @@ pub struct CacheSettings {
     pub redis_db: u32,
     #[serde(default)]
     pub redis_url: String,
+}
+
+impl std::fmt::Debug for CacheSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // This document can represent credentials, including an invalid
+        // target. Debug output never repeats a raw URL/host or password.
+        let mode = if VALID_MODES.contains(&self.mode.as_str()) {
+            self.mode.as_str()
+        } else {
+            "invalid"
+        };
+        f.debug_struct("CacheSettings")
+            .field("mode", &mode)
+            .field("redis_host_configured", &!self.redis_host.trim().is_empty())
+            .field("redis_port", &self.redis_port)
+            .field("redis_db", &self.redis_db)
+            .field("redis_url_configured", &!self.redis_url.trim().is_empty())
+            .field(
+                "redis_password_configured",
+                &!self.redis_password.is_empty(),
+            )
+            .finish()
+    }
 }
 
 fn default_mode() -> String {
@@ -1004,5 +1107,64 @@ mod tests {
         assert_eq!(settings.redis_db, 4);
         assert_eq!(settings.redis_password, "pw");
         settings.validate().expect("deployment settings validate");
+    }
+}
+
+#[cfg(test)]
+mod deployment_tests {
+    use super::*;
+    use crate::FixedWindowBackend;
+
+    #[test]
+    fn deployment_validation_rejects_incompatible_counter_without_environment_mutation() {
+        let lookup = |name: &str| {
+            (name == "RUSTOK_REDIS_URL").then(|| "redis://cache.internal:6379/0".into())
+        };
+        let memory = CacheDeploymentSettings {
+            mode: CacheDeploymentMode::Memory,
+            redis_url: None,
+        };
+        assert!(
+            memory
+                .validate_from(true, FixedWindowBackend::Memory, "quota", lookup)
+                .is_ok()
+        );
+        assert!(
+            memory
+                .validate_from(true, FixedWindowBackend::Redis, "quota", lookup)
+                .unwrap_err()
+                .contains("contradicts")
+        );
+        let redis = CacheDeploymentSettings {
+            mode: CacheDeploymentMode::Redis,
+            redis_url: None,
+        };
+        assert!(
+            redis
+                .validate_from(false, FixedWindowBackend::Memory, "", |_| None)
+                .unwrap_err()
+                .contains("mode=redis requires")
+        );
+        assert!(
+            redis
+                .validate_from(true, FixedWindowBackend::Redis, "", lookup)
+                .unwrap_err()
+                .contains("redis_key_prefix")
+        );
+        assert!(
+            redis
+                .validate_from(true, FixedWindowBackend::Redis, "quota", lookup)
+                .is_ok()
+        );
+        let explicit_memory = CacheDeploymentSettings {
+            mode: CacheDeploymentMode::Memory,
+            redis_url: Some("redis://cache.internal/0".into()),
+        };
+        assert!(
+            explicit_memory
+                .validate_from(false, FixedWindowBackend::Memory, "", |_| None)
+                .unwrap_err()
+                .contains("explicit")
+        );
     }
 }

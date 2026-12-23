@@ -5,9 +5,11 @@
 //! Manages Redis connection lifecycle, backend factories, degradation-aware fallbacks,
 //! atomic compare-and-set (CAS), distributed leases, anti-stampede refresh, and durable invalidations.
 
+mod admission_counter;
 mod backend_generation;
 mod backend_generation_recovery;
 mod backend_lifecycle;
+mod backend_status_monitor;
 mod backend_target;
 mod bounded_invalidation;
 mod cas_observability;
@@ -31,6 +33,7 @@ mod key;
 mod key_generation;
 mod lease;
 mod local;
+mod local_admission_state;
 pub mod module;
 mod negative;
 mod observability;
@@ -41,28 +44,38 @@ mod refresh;
 mod service;
 pub mod settings;
 mod settings_admin;
+mod settings_document;
 mod shared_backend;
 #[cfg(all(test, feature = "redis-cache"))]
 mod startup_recovery_tests;
 mod tenant_generation_observability;
+mod tenant_local_versions;
 mod typed;
 mod weighted;
 
 #[cfg(test)]
 mod contract_tests;
 
+pub use admission_counter::{
+    AdmissionCounterError, FixedWindowBackend, FixedWindowCounter, MAX_FIXED_WINDOW,
+    MIN_FIXED_WINDOW, fixed_window_millis, fixed_window_reset_seconds, normalize_fixed_window,
+};
 pub use backend_lifecycle::ValueBackendQuiescence;
 pub use backend_target::{CandidateRedisValidation, PreparedCacheTarget};
 pub use module::CacheModule;
 pub use settings::{
-    CacheDeploymentMode, CacheSettings, DEFAULT_CACHE_MODE, DEFAULT_REDIS_DB, DEFAULT_REDIS_HOST,
-    DEFAULT_REDIS_MODE, DEFAULT_REDIS_PORT, REDACTED_SECRET, REDIS_URL_ENV_NAMES, RedisUrlError,
-    preserve_url_password, redis_url_has_password, redis_url_without_credentials,
-    redis_url_without_password, resolve_redis_url, same_redis_target,
+    CacheDeploymentMode, CacheDeploymentSettings, CacheSettings, DEFAULT_CACHE_MODE,
+    DEFAULT_REDIS_DB, DEFAULT_REDIS_HOST, DEFAULT_REDIS_MODE, DEFAULT_REDIS_PORT, REDACTED_SECRET,
+    REDIS_URL_ENV_NAMES, RedisUrlError, preserve_url_password, redis_url_has_password,
+    redis_url_without_credentials, redis_url_without_password, resolve_redis_url,
+    same_redis_target,
 };
 pub use settings_admin::{
     CacheSettingsAdminError, CacheSettingsAdminPort, CacheSettingsSnapshot,
     SharedCacheSettingsAdmin,
+};
+pub use settings_document::{
+    preserve_cache_secret_fields, redact_cache_document, validate_cache_settings_document,
 };
 
 pub use backend_generation::{
@@ -71,6 +84,7 @@ pub use backend_generation::{
     bind_cache_backend_generation_aliases, cache_backend_generation_registry_size,
     cache_backend_generation_snapshot, observe_cache_backend_generation,
 };
+pub use backend_status_monitor::CacheBackendStatusMonitor;
 pub use bounded_invalidation::{
     BoundedCacheInvalidationGapTracker, BoundedInvalidationTrackerError,
     DEFAULT_MAX_TRACKED_INVALIDATION_CHANNELS,
@@ -120,6 +134,9 @@ pub use key::{
 };
 pub use lease::{CacheLeaseError, CacheLeaseOptions, CacheLeaseOutcome, DistributedCacheLease};
 pub use local::LocalCache;
+pub use local_admission_state::{
+    BoundedLocalAdmissionState, LocalAdmissionMutation, LocalAdmissionStateError,
+};
 pub use negative::{
     DEFAULT_MAX_NEGATIVE_CACHE_BYTES, NegativeCacheEntry, NegativeCacheHit, NegativeCachePolicy,
     NegativeCachePolicyError,
@@ -137,16 +154,18 @@ pub use refresh::{
 pub use service::{
     CacheBackendOperationError, CacheBackendOptions, CacheHealthReport, CacheInvalidationError,
     CacheInvalidationMessage, CacheInvalidationMessageError, CacheInvalidationOutcome,
-    CacheInvalidationService, CacheInvalidationStats, CacheInvalidationTransportError,
-    CacheLoadResult, CacheLoadSource, CacheService, DEFAULT_MAX_IN_FLIGHT_CACHE_LOADS,
-    DEFAULT_MAX_SHARED_CACHE_BACKENDS, LocalCacheInvalidationSubscription,
-    MAX_CACHE_INVALIDATION_CHANNEL_BYTES, MAX_CACHE_INVALIDATION_KEY_BYTES,
-    MAX_CACHE_LOAD_KEY_BYTES, MIN_CACHE_BACKEND_TTL, format_cache_service_prometheus_metrics,
+    CacheInvalidationService, CacheInvalidationStats, CacheInvalidationSubscriptionPlan,
+    CacheInvalidationTransportError, CacheLoadResult, CacheLoadSource, CacheService,
+    DEFAULT_MAX_IN_FLIGHT_CACHE_LOADS, DEFAULT_MAX_SHARED_CACHE_BACKENDS,
+    LocalCacheInvalidationSubscription, MAX_CACHE_INVALIDATION_CHANNEL_BYTES,
+    MAX_CACHE_INVALIDATION_KEY_BYTES, MAX_CACHE_LOAD_KEY_BYTES, MIN_CACHE_BACKEND_TTL,
+    format_cache_service_prometheus_metrics, format_unavailable_cache_service_prometheus_metrics,
 };
 pub use tenant_generation_observability::{
     TenantGenerationListenerMetrics, format_tenant_generation_listener_prometheus_metrics,
     record_tenant_generation_listener_metrics,
 };
+pub use tenant_local_versions::{TenantCacheInvalidation, TenantCacheVersions};
 pub use typed::{TypedCacheLoadOptions, TypedCacheLoadResult};
 
 /// The host's cache service and deployment namespace, shared by module adapters.

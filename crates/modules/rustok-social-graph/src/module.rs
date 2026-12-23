@@ -19,6 +19,21 @@ impl SocialGraphModule {
     }
 }
 
+#[cfg(feature = "index-consumer")]
+pub const SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED_ENV: &str =
+    "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED";
+#[cfg(feature = "index-consumer")]
+pub const SOCIAL_GRAPH_INDEX_CONSUMER: rustok_events::PersistentEventConsumerDeclaration =
+    rustok_events::PersistentEventConsumerDeclaration {
+        worker: "Social Graph Index consumer",
+        topic: crate::index_consumer::SOCIAL_GRAPH_INDEX_TOPIC,
+        group: crate::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+        enable: rustok_events::ConsumerEnableFlag::DefaultOff {
+            name: SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED_ENV,
+            extended_boolean: false,
+        },
+    };
+
 #[async_trait]
 impl RusToKModule for SocialGraphModule {
     fn slug(&self) -> &'static str {
@@ -54,6 +69,13 @@ impl RusToKModule for SocialGraphModule {
         {
             &["events"]
         }
+    }
+
+    #[cfg(feature = "index-consumer")]
+    fn persistent_event_consumers(
+        &self,
+    ) -> &'static [rustok_events::PersistentEventConsumerDeclaration] {
+        &[SOCIAL_GRAPH_INDEX_CONSUMER]
     }
 
     fn register_runtime_extensions(

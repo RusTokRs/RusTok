@@ -300,7 +300,7 @@ export function ForumSection({
     try {
       const data = await loadThreadReplyPages({
         items: replies, nextCursor: repliesCursor, target, replyId, isCurrent,
-        onError: replyId ? () => {
+        onError: replyId || target !== undefined ? () => {
           pageFailed = true;
           setDetailsError(forum('errorLoad'));
         } : undefined,
@@ -317,7 +317,7 @@ export function ForumSection({
         return { ...previous, replies: Array.from(items.values()), nextCursor: data.nextCursor };
       });
       void loadMemberCards(data.items.slice(replies.length));
-      return target === undefined ? null : threadJumpResult(data, target);
+      return target === undefined ? null : threadJumpResult(data, target, pageFailed);
     } catch {
       if (request === repliesRequest.current && detailKeyRef.current === detailKey) setDetailsError(forum('errorLoad'));
       return null;

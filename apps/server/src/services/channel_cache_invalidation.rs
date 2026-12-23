@@ -467,17 +467,7 @@ pub async fn publish_channel_resolution_invalidation(ctx: &ServerRuntimeContext,
 
     match cache.invalidations().publish_durable(&record).await {
         Ok(outcome) => {
-            if cache.redis_configuration_present() && !outcome.redis_published {
-                tracing::warn!(
-                    %tenant_id,
-                    generation,
-                    "Channel cache invalidation Redis fan-out failed; durable reconciliation will recover"
-                );
-                rustok_telemetry::metrics::record_event_error(
-                    CHANNEL_RESOLUTION_INVALIDATION_CHANNEL,
-                    "redis_publish_deferred",
-                );
-            } else if !cache.redis_configuration_present() && outcome.local_subscribers == 0 {
+            if outcome.local_delivery_missing() {
                 tracing::warn!(
                     %tenant_id,
                     generation,
@@ -656,6 +646,9 @@ pub async fn start_channel_cache_invalidation_listener(
     ctx: &ServerRuntimeContext,
     cache: CacheService,
 ) -> Result<()> {
+    cache
+        .invalidations()
+        .declare_candidate_channel(CHANNEL_RESOLUTION_INVALIDATION_CHANNEL)?;
     ctx.shared_insert_if_absent(ChannelCacheInvalidationListenerStartLock::default());
     let start_lock = ctx
         .shared_get::<ChannelCacheInvalidationListenerStartLock>()
@@ -722,7 +715,11 @@ pub async fn start_channel_cache_invalidation_listener(
             run_local_worker(receiver, local_listener.clone())
         });
 
-    let redis_task = if cache.redis_client_initialized() {
+    let redis_task = if cache
+        .invalidations()
+        .subscription_plan()
+        .can_start_shared_worker()
+    {
         let redis_cache = cache.clone();
         let redis_listener = listener.clone();
         Some(spawn_supervised_worker(

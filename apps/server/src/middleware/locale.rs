@@ -24,9 +24,9 @@ use rustok_web::HttpError;
 use uuid::Uuid;
 
 use crate::context::TenantContextExt;
-use crate::services::cache_runtime::TenantCacheVersions;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::tenant_locale_generation::TenantLocaleGenerationListenerHandle;
+use rustok_cache::TenantCacheVersions;
 
 const TENANT_LOCALE_CACHE_TTL: Duration = Duration::from_secs(60);
 const TENANT_LOCALE_CACHE_MAX_WEIGHT_BYTES: u64 = 8 * 1024 * 1024;

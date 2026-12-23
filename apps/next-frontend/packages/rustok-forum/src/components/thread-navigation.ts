@@ -1,7 +1,7 @@
 /** Interactive navigation is bounded per click, unlike a background scan of a whole thread. */
 export const MAX_THREAD_NAVIGATION_PAGES = 20;
 export type ThreadPostTarget = number | 'last';
-export type ThreadJump = { post: number; complete: boolean };
+export type ThreadJump = { post: number; complete: boolean; failed?: true };
 export type ThreadReplyPage<T> = { items: T[]; nextCursor: string | null };
 
 const MAX_THREAD_POST_NUMBER = 0xffffffff;
@@ -34,7 +34,7 @@ export async function loadThreadReplyPages<T extends { id: string }>({
 }: ThreadReplyPage<T> & {
   target?: ThreadPostTarget;
   replyId?: string;
-  /** Deep-link errors can preserve the last confirmed cursor for a retry. */
+  /** An interactive jump can preserve its last confirmed cursor for a retry. */
   onError?: (error: unknown) => void;
   loadPage: (after: string) => Promise<ThreadReplyPage<T>>;
   isCurrent: () => boolean;
@@ -78,6 +78,7 @@ export async function loadThreadReplyPages<T extends { id: string }>({
 export function threadJumpResult<T>(
   page: ThreadReplyPage<T>,
   target: ThreadPostTarget,
+  failed = false,
 ): ThreadJump {
   const lastLoadedPost = page.items.length + 1;
   return {
@@ -85,6 +86,7 @@ export function threadJumpResult<T>(
     complete:
       page.nextCursor === null ||
       (target !== 'last' && target <= lastLoadedPost),
+    ...(failed ? { failed: true as const } : {}),
   };
 }
 
@@ -112,4 +114,15 @@ export function findThreadPostIndex(
     else high = middle;
   }
   return Math.max(0, low - 1);
+}
+
+/** These direct paths address only forum-owned post roots, not rich-text descendants. */
+export const FORUM_REPLY_POST_SELECTOR =
+  ':scope > [data-forum-thread-replies] > [data-forum-reply-list] > article[data-thread-post-number]';
+const FORUM_OPENING_POST_SELECTOR = ':scope > [data-thread-post-number="1"]';
+
+export function forumThreadPostSelector(post?: number): string {
+  if (post === undefined) return `${FORUM_OPENING_POST_SELECTOR}, ${FORUM_REPLY_POST_SELECTOR}`;
+  if (post === 1) return FORUM_OPENING_POST_SELECTOR;
+  return `${FORUM_REPLY_POST_SELECTOR}[data-thread-post-number="${post}"]`;
 }

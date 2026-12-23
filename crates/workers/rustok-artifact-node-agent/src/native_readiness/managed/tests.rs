@@ -73,7 +73,7 @@ fn managed_child_fixture() {
                                 "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                                 body.len()
                             ) {
-                                eprintln!("test client disconnected: {err}");
+                                tracing::debug!(%err, "test client disconnected");
                             }
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {

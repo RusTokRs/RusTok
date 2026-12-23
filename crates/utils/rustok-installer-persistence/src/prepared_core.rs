@@ -690,6 +690,7 @@ impl InstallDeploymentPort<DatabaseConnection> for PreparedCoreDeployment {
         let owner = ModuleControlPlane::new(db.clone()).static_distribution_rollout(
             PreparedCoreAuthority {
                 command: command.clone(),
+                issued_at: self.payload.issued_at,
                 expires_at: self.payload.expires_at,
             },
             PreparedCoreTopology {
@@ -807,6 +808,7 @@ mod rollout_deadline_tests {
 
 struct PreparedCoreAuthority {
     command: ModuleStaticDistributionRolloutRequest,
+    issued_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
 }
 
@@ -816,13 +818,47 @@ fn denied() -> ModuleStaticDistributionRolloutError {
     )
 }
 
+/// The owner calls signed installer authority on its transaction, including
+/// immediately before commit. Use the database wall clock, not transaction
+/// start time or the installer's host clock.
+pub(crate) async fn rollout_authority_now(
+    tx: &DatabaseTransaction,
+) -> Result<DateTime<Utc>, ModuleStaticDistributionRolloutError> {
+    let backend = tx.get_database_backend();
+    let sql = match backend {
+        DatabaseBackend::Postgres => "SELECT clock_timestamp() AS authority_now",
+        DatabaseBackend::Sqlite => {
+            "SELECT strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now') AS authority_now"
+        }
+        _ => return Err(denied()),
+    };
+    let row = tx
+        .query_one_raw(Statement::from_string(backend, sql.to_owned()))
+        .await
+        .map_err(|error| ModuleStaticDistributionRolloutError::Store(error.to_string()))?
+        .ok_or_else(denied)?;
+    if backend == DatabaseBackend::Sqlite {
+        let value: String = row
+            .try_get("", "authority_now")
+            .map_err(|error| ModuleStaticDistributionRolloutError::Store(error.to_string()))?;
+        DateTime::parse_from_rfc3339(&value)
+            .map(|time| time.with_timezone(&Utc))
+            .map_err(|error| ModuleStaticDistributionRolloutError::Store(error.to_string()))
+    } else {
+        row.try_get("", "authority_now")
+            .map_err(|error| ModuleStaticDistributionRolloutError::Store(error.to_string()))
+    }
+}
+
 #[async_trait::async_trait]
 impl ModuleStaticDistributionRolloutAuthorizer for PreparedCoreAuthority {
     async fn authorize_request(
         &self,
+        transaction: &sea_orm::DatabaseTransaction,
         command: &ModuleStaticDistributionRolloutRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        if command == &self.command && Utc::now() < self.expires_at {
+        let now = rollout_authority_now(transaction).await?;
+        if command == &self.command && self.issued_at <= now && now < self.expires_at {
             Ok(())
         } else {
             Err(denied())
@@ -830,24 +866,28 @@ impl ModuleStaticDistributionRolloutAuthorizer for PreparedCoreAuthority {
     }
     async fn authorize_report(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionAssignmentReport,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
     }
     async fn authorize_assignment_claim(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionAssignmentClaimCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
     }
     async fn authorize_assignment_heartbeat(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionAssignmentHeartbeatCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
     }
     async fn authorize_recovery(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionRecoveryRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())

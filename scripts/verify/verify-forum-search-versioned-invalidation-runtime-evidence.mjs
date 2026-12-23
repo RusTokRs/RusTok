@@ -280,10 +280,13 @@ requireAll(
 );
 
 const worker = read("apps/server/src/services/forum_search_contract_consumer.rs");
+requireAll(read("crates/modules/rustok-forum/src/module.rs"), [
+  "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED", "&[FORUM_SEARCH_CONTRACT_CONSUMER]",
+], "Forum owner persistent consumer declaration");
 requireAll(
   worker,
   [
-    "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED",
+    "persistent_consumer_enabled(FORUM_SEARCH_CONTRACT_CONSUMER)",
     "EventDeliveryProfile::OutboxIggy",
     "ConsumerPoisonReceiptStore",
     "open_persistent_contract_consumer_group",

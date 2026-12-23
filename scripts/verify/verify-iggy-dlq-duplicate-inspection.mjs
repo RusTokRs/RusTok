@@ -30,6 +30,8 @@ const observerIggySourcePath =
   "crates/modules/rustok-iggy/src/dlq_duplicate_alert_observer.rs";
 const observerServerSourcePath =
   "apps/server/src/services/event_dlq_duplicate_alert_observer.rs";
+const observerEventsSourcePath = "crates/modules/rustok-events-module/src/event_dlq_duplicate_alert_observer.rs";
+const connectorSessionSourcePath = "crates/modules/rustok-iggy-connector/src/session.rs";
 const libPath = "crates/modules/rustok-iggy/src/lib.rs";
 const decodeFailurePath = "crates/modules/rustok-iggy/src/contract_decode_failure.rs";
 const transportPath = "crates/modules/rustok-iggy/src/transport.rs";
@@ -67,6 +69,7 @@ const alertSource = readFileSync(resolve(repoRoot, alertSourcePath), "utf8");
 const alertRuntimeSource = readFileSync(resolve(repoRoot, alertRuntimeSourcePath), "utf8");
 const observerIggySource = readFileSync(resolve(repoRoot, observerIggySourcePath), "utf8");
 const observerServerSource = readFileSync(resolve(repoRoot, observerServerSourcePath), "utf8");
+const observerEventsSource = readFileSync(resolve(repoRoot, observerEventsSourcePath), "utf8");
 const lib = readFileSync(resolve(repoRoot, libPath), "utf8");
 const decodeFailure = readFileSync(resolve(repoRoot, decodeFailurePath), "utf8");
 const transport = readFileSync(resolve(repoRoot, transportPath), "utf8");
@@ -254,6 +257,8 @@ if (
   observer.readiness_dependency !== false ||
   observer.profiles_authorization !== false ||
   observerContract.schema_version !== 3 ||
+  observerContract.events_source !== observerEventsSourcePath ||
+  observerContract.connector_session_source !== connectorSessionSourcePath ||
   observerContract.scan?.moving_window_mode?.explicit_opt_in !== true ||
   observerContract.runtime?.moving_scan_failure_retries_same_state !== true
 ) {
@@ -335,11 +340,18 @@ for (const marker of [
 
 for (const marker of [
   "pub struct IggyDlqDuplicateScanner<'a>",
-  ".poll_messages(",
+  ".topic_reader(stream_name, DLQ_TOPIC, READ_ONLY_CONSUMER)",
+  ".poll_at(partition_id, next_offset, requested_count)",
   "summarize_dlq_duplicates(observations)",
 ]) {
   requireText("fixed duplicate scan adapter", adapterSource, marker);
 }
+const session = readFileSync(resolve(repoRoot, connectorSessionSourcePath), "utf8");
+const poll = session.split("pub async fn poll_at(")[1]?.split("if polled.partition_id")[0] ?? "";
+for (const marker of [".poll_messages(", "PollingStrategy::offset(offset)", "commit: CommitPolicy::Manual"]) {
+  requireText("connector explicit-offset non-committing poll", poll, marker);
+}
+requireText("host observer registration", observerServerSource, "start(runtime.as_deref(), stop)");
 for (const marker of [
   "pub struct DlqDuplicateRollingWindow",
   "pub fn push_cycle(",
@@ -366,7 +378,7 @@ for (const marker of [
   "EventDlqDuplicateAlertScanConfig::MovingWindow",
   "connected.preserves_process_local_state_after_scan_error()",
 ]) {
-  requireText("server alert observer", observerServerSource, marker);
+  requireText("Events alert observer", observerEventsSource, marker);
 }
 
 for (const marker of [

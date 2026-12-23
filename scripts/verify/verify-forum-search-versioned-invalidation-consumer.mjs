@@ -180,8 +180,12 @@ requireAll(reconciler, [
   "SearchProjectionDriver",
 ], `${paths.reconciler} existing execution owner`);
 
+requireAll(read("crates/modules/rustok-forum/src/module.rs"), [
+  "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED", "&[FORUM_SEARCH_CONTRACT_CONSUMER]",
+], "Forum owner persistent consumer declaration");
 requireAll(worker, [
-  "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED",
+  "FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED_ENV as ENABLE_ENV",
+  "persistent_consumer_enabled(FORUM_SEARCH_CONTRACT_CONSUMER)",
   ".contract_consumer_source()",
   "ContractConsumer",
   "ContractDelivery::Event",

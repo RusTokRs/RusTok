@@ -196,10 +196,10 @@ async fn bounded_observation<T>(
         commit.budget.set(before).map_err(|_| clock_unavailable())?;
     }
     let result = before.read_with_deadline(operation).await;
-    if result.is_none() {
-        if let Some(commit) = commit {
-            commit.fence("observation_deadline");
-        }
+    if result.is_none()
+        && let Some(commit) = commit
+    {
+        commit.fence("observation_deadline");
     }
     // A slow or failed operation is not evidence that the clock jumped,
     // but must not conceal a local discontinuity or uncertain commit.

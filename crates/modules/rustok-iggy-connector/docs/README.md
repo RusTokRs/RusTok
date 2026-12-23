@@ -3,7 +3,9 @@
 `rustok-iggy-connector` is the connection abstraction layer for the Iggy transport
 stack. It owns bundled/external mode switching, connection lifecycle and
 low-level message I/O. `connect_broker` selects and connects the broker for
-Events delivery. For dedicated I/O against an already-running broker,
+Events delivery. Install/migration-only consumers may omit the SDK:
+private broker connection and topology state is compiled only with the
+`iggy` feature, and the SDK-free connector rejects connection/publication. For dedicated I/O against an already-running broker,
 `BrokerSession` supports group positions, offset-based polling without commits,
 and direct publication to a specified partition. The Iggy transport chooses
 the partition and message identity for deterministic DLQ publication.
@@ -38,7 +40,14 @@ name is `iggy-server` and the default data directory is `./data/iggy-v010`.
 Open **Events → Iggy → Local Iggy → Enable module** after installation. The
 same settings panel is available on the **Iggy Connector** page. Save the Iggy
 profile in Events and restart the server to activate it. In local mode the
-connector starts and authenticates to the local process during boot. Once the
+connector starts and authenticates to the local process during boot. Bundled
+addresses are normalized to the IPv4 loopback listener that the native child
+actually binds. TCP and enabled HTTP ports must be free before spawning.
+On Linux the connector also checks that the listening socket belongs to the
+managed child before and after authentication; unproven listeners fail closed.
+Other supported native platforms use port preflight and child-liveness checks
+without claiming OS-level socket ownership. A configured external broker uses
+external mode instead. Once the
 PostgreSQL journal is bound, changing to a different broker route requires
 reconciliation, and returning to Outbox requires a reverse cutover. See the
 [Events operating guide](../../../../apps/server/docs/event-transport.md).

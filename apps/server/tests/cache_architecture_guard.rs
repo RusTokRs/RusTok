@@ -44,20 +44,24 @@ fn source(relative: &str) -> String {
 #[test]
 fn variable_payload_caches_use_weighted_capacity() {
     let weighted_caches = [
-        "apps/server/src/services/field_definition_cache.rs",
+        "apps/server/src/services/field_definition_cache_base.rs",
         "apps/server/src/services/rbac_runtime.rs",
         "apps/server/src/middleware/locale.rs",
         "apps/server/src/middleware/channel.rs",
-        "crates/modules/rustok-seo/src/services/mod.rs",
+        "apps/server/src/services/marketplace_catalog_cache_base.rs",
     ];
 
     for relative in weighted_caches {
         let source = source(relative);
         assert!(
-            source.contains(".weigher("),
-            "variable-size cache must use byte-weighted capacity: {relative}"
+            source.contains("LocalCache::weighted"),
+            "variable-size host cache must use the Cache-owned weighted factory: {relative}"
         );
     }
+    let owner = source("crates/modules/rustok-cache/src/local.rs");
+    assert!(owner.contains(".weigher(move |key, value| weigher(key, value).max(1))"));
+    assert!(owner.contains(".max_capacity(local_capacity(max_weight_bytes))"));
+    assert!(source("crates/modules/rustok-seo/src/services/mod.rs").contains(".weigher("));
 }
 
 #[test]
@@ -91,14 +95,18 @@ fn channel_cache_bounds_request_keys_and_negative_results() {
         "missing channel resolutions must keep an independent short negative TTL"
     );
     assert!(
-        channel.contains("ChannelCacheExpiry"),
+        channel.contains("LocalCache::weighted_with_value_ttl(")
+            && channel.contains("Self::ttl_for")
+            && channel.contains("CachedChannelResolution::Found(_) => CHANNEL_CACHE_TTL")
+            && channel.contains("CachedChannelResolution::Missing => CHANNEL_NEGATIVE_CACHE_TTL"),
         "positive and negative channel resolutions must retain separate expirations"
     );
 }
 
 #[test]
 fn redis_rate_limit_operations_are_bounded_and_redacted() {
-    let rate_limit = source("apps/server/src/middleware/rate_limit.rs");
+    let rate_limit = source("crates/modules/rustok-cache/src/fixed_window_counter.rs");
+    let admission = source("crates/modules/rustok-cache/src/admission_counter.rs");
     assert!(
         rate_limit.contains("RATE_LIMIT_REDIS_OPERATION_TIMEOUT"),
         "Redis rate-limit connection, Lua and health operations must retain a deadline"
@@ -116,13 +124,20 @@ fn redis_rate_limit_operations_are_bounded_and_redacted() {
         "Redis rate-limit keys must not contain raw IP, tenant or OAuth identity"
     );
     for required in [
-        ".clamp(MIN_RATE_LIMIT_WINDOW, MAX_RATE_LIMIT_WINDOW)",
+        ".clamp(MIN_FIXED_WINDOW, MAX_FIXED_WINDOW)",
         "window.as_millis().clamp(1, i64::MAX as u128) as i64",
-        "let window_ms = bounded_redis_window_millis(self.config.window)",
+        "fixed_window_millis(self.window)",
+    ] {
+        assert!(
+            admission.contains(required),
+            "Cache counter window must retain the bounded owner contract: {required}"
+        );
+    }
+    for required in [
         ".arg(window_ms)",
         "redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX')",
         "redis.call('PEXPIRE', KEYS[1], ARGV[1])",
-        "decode_redis_rate_limit_result(current, ttl, window_ms)?",
+        "decode_redis_rate_limit_result(current, ttl, window_ms)",
     ] {
         assert!(
             rate_limit.contains(required),
@@ -785,6 +800,8 @@ fn generation_and_invalidation_share_the_resolved_target() {
 
 #[test]
 fn durable_subscribers_require_successful_recovery_before_delivery() {
+    let generation = source("crates/modules/rustok-cache/src/backend_generation.rs");
+    assert!(generation.contains(".read_verified_shared(prefix)"));
     let service = source("crates/modules/rustok-cache/src/service.rs");
     let strict = service
         .split("pub async fn consume_subscription_with_recovery<")
@@ -808,7 +825,11 @@ fn durable_subscribers_require_successful_recovery_before_delivery() {
         let owner_source = source(&format!("apps/server/src/services/{owner}.rs"));
         assert!(owner_source.contains(".consume_subscription_with_recovery("));
         if owner.starts_with("tenant_") {
-            assert!(owner_source.contains(".read_verified_shared(TENANT_CACHE_BACKEND_PREFIX)"));
+            assert!(
+                owner_source.contains(
+                    ".read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)"
+                )
+            );
         }
     }
 }
@@ -818,14 +839,46 @@ fn candidate_transport_reuses_wire_contract_without_serving_publication() {
     let service = source("crates/modules/rustok-cache/src/service.rs");
     let target = source("crates/modules/rustok-cache/src/backend_target.rs");
     let host = source("apps/server/src/services/cache_runtime.rs");
-    assert!(host.contains("CacheService::from_mode_with_candidate_channels("));
-    for channel in [
-        "CHANNEL_RESOLUTION_INVALIDATION_CHANNEL",
-        "RBAC_PERMISSION_INVALIDATION_CHANNEL",
-        "TENANT_CACHE_GENERATION_CHANNEL",
+    assert!(host.contains("CacheService::from_mode("));
+    assert!(!host.contains("CACHE_CANDIDATE_INVALIDATION_CHANNELS"));
+    for (owner, channel) in [
+        (
+            "channel_cache_invalidation",
+            "CHANNEL_RESOLUTION_INVALIDATION_CHANNEL",
+        ),
+        (
+            "rbac_cache_invalidation",
+            "RBAC_PERMISSION_INVALIDATION_CHANNEL",
+        ),
+        ("tenant_cache_generation", "TENANT_CACHE_GENERATION_CHANNEL"),
+        (
+            "tenant_locale_generation",
+            "TENANT_CACHE_GENERATION_CHANNEL",
+        ),
     ] {
-        assert!(host.contains(channel));
+        assert!(!host.contains(channel));
+        let owner_source = source(&format!("apps/server/src/services/{owner}.rs"));
+        let declaration = owner_source
+            .find(&format!(".declare_candidate_channel({channel})"))
+            .unwrap();
+        let local = owner_source[declaration..]
+            .find(".subscribe_local_channel(")
+            .unwrap();
+        assert!(local > 0);
     }
+    let preparation = service
+        .split("pub async fn prepare_value_backend_target(")
+        .nth(1)
+        .unwrap()
+        .split("pub async fn activate_memory_value_backend_target(")
+        .next()
+        .unwrap();
+    let snapshot = preparation.find("candidate_channel_snapshot()?").unwrap();
+    let probe_start = preparation.find("PreparedCacheTarget::prepare(").unwrap();
+    let fence = preparation
+        .find("ensure_candidate_channel_snapshot(&channels)?")
+        .unwrap();
+    assert!(snapshot < probe_start && probe_start < fence);
     assert!(target.contains("verify_candidate_invalidation_transport("));
     assert!(service.contains("open_redis_invalidation_subscription(client, channel).await?"));
     assert!(service.contains("publish_redis_invalidation_message(&mut manager, message).await"));

@@ -488,10 +488,11 @@ fn denied() -> ModuleStaticDistributionRolloutError {
 impl ModuleStaticDistributionRolloutAuthorizer for UpdateStageAuthority {
     async fn authorize_native_update_stage(
         &self,
+        transaction: &sea_orm::DatabaseTransaction,
         command: &ModuleStaticDistributionRolloutRequest,
         stage: &ModuleStaticNativeUpdateStage,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        let now = Utc::now();
+        let now = crate::prepared_core::rollout_authority_now(transaction).await?;
         if command == &self.command
             && stage == &self.stage
             && self.issued_at <= now
@@ -505,30 +506,35 @@ impl ModuleStaticDistributionRolloutAuthorizer for UpdateStageAuthority {
 
     async fn authorize_request(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionRolloutRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
     }
     async fn authorize_report(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionAssignmentReport,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
     }
     async fn authorize_assignment_claim(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionAssignmentClaimCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
     }
     async fn authorize_assignment_heartbeat(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionAssignmentHeartbeatCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
     }
     async fn authorize_recovery(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionRecoveryRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
@@ -610,13 +616,15 @@ mod tests {
     async fn signed_update_decision_can_only_stage_the_exact_candidate() {
         let (preparation, key, now) = fixture();
         let authority = preparation.authority_at(&key, now).unwrap();
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let tx = sea_orm::TransactionTrait::begin(&db).await.unwrap();
         authority
-            .authorize_native_update_stage(&authority.command, &authority.stage)
+            .authorize_native_update_stage(&tx, &authority.command, &authority.stage)
             .await
             .unwrap();
         assert!(
             authority
-                .authorize_request(&authority.command)
+                .authorize_request(&tx, &authority.command)
                 .await
                 .is_err()
         );
@@ -624,7 +632,7 @@ mod tests {
         changed.predecessor_rollout_id = Uuid::new_v4();
         assert!(
             authority
-                .authorize_native_update_stage(&authority.command, &changed)
+                .authorize_native_update_stage(&tx, &authority.command, &changed)
                 .await
                 .is_err()
         );

@@ -5,7 +5,7 @@ import { RichTextHtml } from '@rustok/richtext/view';
 import { CheckCheck, MessageSquare, Reply as ReplyIcon, Pin, Lock } from 'lucide-react';
 import type { ForumTopicDetail, ForumReplyDetail } from '../api/forum';
 import { AuthorBadge, MemberCardContext } from './member-card';
-import { TimelineScroller } from './timeline-scroller';
+import { ThreadEndContinuation, TimelineScroller } from './timeline-scroller';
 import { useComposer } from '../context/composer-context';
 import { TopicStatusLabel } from './topic-status-label';
 import { canReplyToTopic } from './topic-reply-availability';
@@ -95,10 +95,20 @@ export function ThreadPanel({
   const canReply = canReplyToTopic(topic);
 
   return (
-    <aside className="relative flex gap-3 xl:sticky xl:top-6 xl:self-start">
-      <div ref={navigation.postsRef} className="flex-1 space-y-4 rounded-[1.75rem] border border-border bg-card p-6 shadow-sm overflow-hidden">
+    <aside className="grid min-w-0 content-start gap-3 xl:self-start">
+      {/* The preview column is narrow even on desktop. Keep controls above the posts. */}
+      <TimelineScroller
+        currentPost={navigation.currentPost}
+        totalPosts={threadPostTotal(replies.length, repliesTotal, hasMoreReplies)}
+        pendingPost={navigation.pendingPost}
+        postUnavailable={navigation.postUnavailable}
+        onJumpToPost={navigation.jumpToPost}
+        isNavigating={navigation.isNavigating || isLoadingReplies}
+        compact
+      />
+      <div ref={navigation.postsRef} className="min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 shadow-sm overflow-hidden">
         {/* Topic Header & Meta */}
-        <div className="space-y-3">
+        <div data-thread-post-number={1} tabIndex={-1} className="scroll-mt-24 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
               <TopicStatusLabel status={topic.status} />
@@ -122,10 +132,10 @@ export function ThreadPanel({
           </div>
 
           <div>
-            <h3 className="text-2xl font-semibold text-card-foreground">
+            <h3 className="text-2xl font-semibold text-card-foreground [overflow-wrap:anywhere]">
               {topic.title}
             </h3>
-            <p className="mt-1 text-xs text-muted-foreground" dir="ltr">
+            <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" dir="ltr">
               t/{topic.slug}
             </p>
           </div>
@@ -133,7 +143,7 @@ export function ThreadPanel({
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <AuthorBadge authorId={topic.authorId} />
 
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               {onMarkRead && (
                 <button
                   type="button"
@@ -165,7 +175,6 @@ export function ThreadPanel({
           <div
             data-forum-post
             data-forum-quote-body
-            data-thread-post-number={1}
             data-target-kind="TOPIC"
             data-target-id={topic.id}
             data-content-locale={topic.effectiveLocale}
@@ -173,7 +182,7 @@ export function ThreadPanel({
               data-quote-document={JSON.stringify(topic.body.document)}
               data-quote-title={topic.title}
             data-author-handle={topic.authorId ? memberCards.get(topic.authorId)?.profile.handle : undefined}
-            className="rounded-2xl border border-border/80 bg-background/60 p-4"
+            className="scroll-mt-24 rounded-2xl border border-border/80 bg-background/60 p-3"
           >
             <RichTextHtml
               view={topic.body}
@@ -194,7 +203,7 @@ export function ThreadPanel({
         </div>
 
         {/* Replies Section */}
-        <div className="space-y-3 pt-2">
+        <div data-forum-thread-replies="" className="space-y-3 pt-2">
           {focusReplyMissing && focusReplyId && (hasMoreReplies ? (
             <button type="button" disabled={isLoadingReplies}
               onClick={() => onContinueToReply?.(focusReplyId)}
@@ -218,7 +227,7 @@ export function ThreadPanel({
               {canReply ? forum('noRepliesYet') : forum('repliesClosed')}
             </p>
           ) : (
-            <div className="space-y-3">
+            <div data-forum-reply-list="" className="space-y-3">
               {replies.map((reply, index) => {
                 const permalink = forumReplyHref(topic, reply.id);
                 return <article
@@ -233,9 +242,9 @@ export function ThreadPanel({
                   data-quote-revision-id={reply.quoteRevisionId ?? undefined}
                     data-quote-document={JSON.stringify(reply.content.document)}
                   data-author-handle={reply.authorId ? memberCards.get(reply.authorId)?.profile.handle : undefined}
-                        className="scroll-mt-24 rounded-[1.25rem] border border-border bg-card p-4 transition hover:border-border/80 target:ring-2 target:ring-primary/40 data-[focused=true]:border-primary/60 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/40"
+                        className="scroll-mt-24 rounded-[1.25rem] border border-border bg-card p-3 transition hover:border-border/80 target:ring-2 target:ring-primary/40 data-[focused=true]:border-primary/60 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/40"
                 >
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <AuthorBadge authorId={reply.authorId} />
 
                     <div className="flex items-center gap-2">
@@ -279,7 +288,8 @@ export function ThreadPanel({
             </div>
           )}
           {navigation.navigationIncomplete && (
-            <p role="status" className="text-xs text-muted-foreground">{forum('morePostsToEnd')}</p>
+            <ThreadEndContinuation busy={navigation.isNavigating || isLoadingReplies}
+              onResume={() => void navigation.jumpToPost('last')} />
           )}
           {hasMoreReplies && onLoadMoreReplies && (
             <button
@@ -291,18 +301,15 @@ export function ThreadPanel({
               {isLoadingReplies ? forum('loading') : forum('loadMoreReplies')}
             </button>
           )}
+          {(replies.length > 0 || hasMoreReplies) && (
+            <button type="button" disabled={navigation.isNavigating || isLoadingReplies}
+              onClick={() => navigation.jumpToPost(1)}
+              className="text-xs text-muted-foreground hover:underline disabled:opacity-50">
+              {forum('jumpToBeginning')}
+            </button>
+          )}
         </div>
       </div>
-
-      {/* Discourse Timeline Scroller on right */}
-      <TimelineScroller
-        currentPost={navigation.currentPost}
-        totalPosts={threadPostTotal(replies.length, repliesTotal, hasMoreReplies)}
-        pendingPost={navigation.pendingPost}
-        postUnavailable={navigation.postUnavailable}
-        onJumpToPost={navigation.jumpToPost}
-        isNavigating={navigation.isNavigating || isLoadingReplies}
-      />
     </aside>
   );
 }

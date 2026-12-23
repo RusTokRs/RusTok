@@ -31,10 +31,13 @@ use crate::services::stop_handle::{
     StopHandle, may_admit_next_worker_operation, wait_for_worker_retry_or_stop,
 };
 
-const ENABLE_ENV: &str = "RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED";
+use rustok_product::module::{
+    PRODUCT_INDEX_REFRESH_CONSUMER, PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED_ENV as ENABLE_ENV,
+};
 const IDLE_POLL_ENV: &str = "RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_IDLE_POLL_MS";
-pub(crate) const PRODUCT_INDEX_REFRESH_TOPIC: &str = "domain";
-pub(crate) const PRODUCT_INDEX_REFRESH_CONSUMER_GROUP: &str = "rustok-product-index-refresh";
+pub(crate) use rustok_product::module::{
+    PRODUCT_INDEX_REFRESH_CONSUMER_GROUP, PRODUCT_INDEX_REFRESH_TOPIC,
+};
 const METRICS_CONSUMER: &str = "product_index_refresh";
 const STAGE_STARTUP: &str = "startup";
 const STAGE_RECEIVE: &str = "receive";
@@ -91,13 +94,8 @@ struct ProductIndexRefreshRuntime {
 }
 
 pub fn product_index_refresh_consumer_enabled() -> Result<bool> {
-    match env::var(ENABLE_ENV) {
-        Ok(value) => parse_bool(ENABLE_ENV, &value).map_err(Error::Message),
-        Err(env::VarError::NotPresent) => Ok(false),
-        Err(error) => Err(Error::Message(format!(
-            "failed to read {ENABLE_ENV}: {error}"
-        ))),
-    }
+    rustok_events_module::persistent_consumer_enabled(PRODUCT_INDEX_REFRESH_CONSUMER)
+        .map_err(Error::from)
 }
 
 fn require_index_runtime_extensions(
@@ -598,14 +596,6 @@ where
 
 fn record_worker_termination(reason: &'static str) {
     runtime_consumer_metrics::record_worker_termination(METRICS_CONSUMER, reason);
-}
-
-fn parse_bool(name: &str, value: &str) -> std::result::Result<bool, String> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => Ok(true),
-        "0" | "false" | "no" | "off" => Ok(false),
-        _ => Err(format!("{name} must be a boolean value")),
-    }
 }
 
 fn optional_u64_env(name: &str, default: u64) -> Result<u64> {

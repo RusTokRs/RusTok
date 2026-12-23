@@ -15,6 +15,10 @@
 - expose diagnostics with readiness scoring, issue aggregates, hreflang gap detection, canonical redirect chain/loop detection, `cross_link_gap` hints, and image descriptor quality checks (`missing_image_alt`, `missing_image_size`) for SEO-critical targets; diagnostics page contexts are built by the shared render formula (`services::routing::merge_page_context`) so reported canonical/title/alternates/schema always equal public output. Provider state loads go through one batched call per scope (`load_target_states_batch` → `SeoTargetProvider::load_targets`; product ships a four-query lean SEO projection shared by state/bulk/sitemap scans), hreflang treats one href shared by several locales as `duplicate_hreflang_href`, and readiness counts defects only — hygienic Info signals stay visible in issue counts without dragging the score
 - normalize JSON-LD into typed `SeoStructuredDataBlock` records with schema kind, source state, and `@graph` expansion
 - manage manual redirects and canonical overrides
+- obtain bounded local redirect-model and lookup storage and tenant admission tokens through
+  `rustok-cache`. The tenant's configured TTL remains authoritative, zero bypasses both
+  caches, and invalidation rotates the token before eviction. Loads that race a change are
+  retried or read directly from SQL; retired fills cannot become current entries.
 - apply `route.redirect` decisions as real HTTP redirects on **every** storefront route family: the
   Leptos host answers `redirect_response(target, status)` from the resolved context, and the Next
   host applies the same decision in the single `resolveSeoPageContextForRoute` choke point

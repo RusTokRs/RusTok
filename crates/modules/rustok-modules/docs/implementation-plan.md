@@ -1419,8 +1419,38 @@ transaction and again at commit, with independent verification outside the
 transaction. Migration 000343 protects native intake against SQLite rowid
 replacement. Claim/renewal cannot commit after its lease deadline. Release
 revocation clears terminal rollout head references without rewriting their
-status history. Production authority composition, transition-time serving
-predecessor lineage and recovery-source revocation remain open.
+status history. Follow-up rollout requests, staging, recovery and agent
+operations authorize within the owner transaction and recheck authority
+at commit. Signed installer authority uses the database wall clock. The
+direct predecessor is frozen from locked observed serving state; recovery
+follows that exact rollout lineage rather than the admission-time hint.
+Revocation settles invalidated in-flight rollout snapshots, including source
+and unrelated release changes; rollout sequence allocation survives head
+clearance. Recovery of health on the already-active release may reconverge
+without a second activation; loss of the retained predecessor's health
+settles the staged candidate. Claim/report/heartbeat settlement rechecks
+lease expiry. Production
+release-authorizer composition, physical process quiescence, restart and
+sustained Recovery activation remain open. The native drain/launch owner
+now revalidates independent authority and deadlines before decision commit,
+checks the exact trace and correlation on authorization/stop replay, and
+does not redeliver expired or deadline-less stop authority. Dispatch and
+boot settlement check live deadlines after storage. Late authenticated
+exit remains recordable; neither the owner record nor the boot PID proves
+physical process quiescence or application readiness. Native worker, traffic
+and ingress authorization now rechecks independent authority, current owner
+facts and exact persisted context/deadline before commit. One-use worker and
+traffic consumption plus ingress dispatch and observation settlement verify the
+persisted receipt and original deadline after the guarded write. Read-only
+traffic/ingress checks cannot extend the decision or readiness freshness.
+Native serving authorization, continuity and renewal now check the
+exact persisted grant and original deadline; renewal cannot settle after the
+previous generation expires. Update activation rechecks full command
+context, authority and exact release/rollout/assignment/activation facts
+after transactional outbox writes, with the original live lease and fresh
+observation. Recovery cutover inspection validates the same original ingress
+observation digest. Sustained Recovery serving and physical supervision
+remain separate work.
 Platform composition now uses the same platform-scoped context. Its receipt is
 isolated in the shared ledger's explicit `platform` namespace, keeps the full
 context in the request fingerprint, and rejects a tenant-scoped command before

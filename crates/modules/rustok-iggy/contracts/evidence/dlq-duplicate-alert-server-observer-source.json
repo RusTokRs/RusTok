@@ -174,8 +174,13 @@
     "receipt_claim_or_mark": false,
     "broker_configuration_change": false
   },
-  "required_iggy_tests": [
+  "connector_source": "crates/modules/rustok-iggy-connector/src/lib.rs",
+  "connector_session_source": "crates/modules/rustok-iggy-connector/src/session.rs",
+  "required_connector_tests": [
     "bundled_mode_requires_matching_loopback_address",
+    "bundled_read_only_session_rejects_mismatched_address_before_connection"
+  ],
+  "required_iggy_tests": [
     "all_configured_partitions_are_included_in_request",
     "global_fair_and_moving_scan_modes_remain_explicit",
     "moving_window_requires_complete_cycle_capacity",

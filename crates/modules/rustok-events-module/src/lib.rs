@@ -7,6 +7,10 @@
 //! consumes those contracts; keeping the runtime implementation in a separate
 //! crate preserves the dependency direction and avoids a cycle.
 
+#[cfg(feature = "profile-control")]
+mod subscription_inventory;
+#[cfg(feature = "profile-control")]
+pub use subscription_inventory::{compose_required_consumer_groups, persistent_consumer_enabled};
 mod backend_admission;
 #[cfg(feature = "connector-settings")]
 mod connector_settings;
@@ -80,6 +84,8 @@ pub use rustok_iggy_connector::migrations::{
 mod consumer_retry;
 #[cfg(feature = "iggy-worker")]
 pub use consumer_retry::{ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll};
+#[cfg(feature = "iggy-worker")]
+pub mod event_dlq_duplicate_alert_observability;
 #[cfg(feature = "iggy-worker")]
 pub mod event_dlq_duplicate_alert_observer;
 #[cfg(feature = "iggy-worker")]

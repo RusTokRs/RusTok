@@ -2462,11 +2462,113 @@ one receipt; replay requires the original signed build, completion and
 release/admission evidence and a still-fresh target. Ordinary release
 admission cannot authorize a signed-bootstrap preparation.
 
-The owner operations do not establish production authorizer/installer
-composition or outside-candidate process observation. Release lineage
-currently records a predecessor on admission; reconciliation with the
-serving predecessor at transition and revocation of a recovery source
-(not just its target) remain open rollout safety work.
+The owner operations do not establish production release authorizer/installer
+composition or outside-candidate process observation.
+
+### Static rollout authority, lineage and revocation
+
+Rollout request, staging, recovery, claim, heartbeat and report use
+transaction-local command authorization before owner locks and recheck
+authority immediately before commit, including exact replay. Topology
+resolution runs outside the transaction; the owner reauthorizes and compares
+the release before persisting a decision. The signed installer adapters use
+the database wall clock for their signed validity windows. Request receipts
+retain exact trace and correlation identity; a historical replay is not
+a new deployment permission. Install observation authorizes on the same
+transaction and holds the release and rollout state fences.
+
+The current release-admission revision must be selectable at request. An older admitted candidate
+whose selection revision was invalidated cannot be silently reselected; a
+separate current-policy reapproval contract remains open.
+Admission-time predecessor is retained only as historical evidence. The
+direct predecessor is the exact converged observed rollout whose release
+is Active under the locked release head. Recovery follows the recorded
+source rollout's direct predecessor and validates the retained assignments;
+convergence never derives rollback authority from admission lineage.
+An absent or contradictory serving observation denies a new serving
+predecessor selection. Rollout revisions advance from retained owner
+history under the state fence, even after revocation clears desired/observed
+heads. Subsequent native work remains preparation-only unless a separately
+authorized execution path is admitted.
+
+Target or source revocation invalidates matching in-flight work; an unrelated
+revocation also advances the frozen release-state revision, so any affected
+Preparing/Activating rollout is settled as Failed rather than stranded.
+Unrelated serving heads and active-release reconvergence are preserved.
+A retained predecessor's unhealthy observation also settles its staged
+candidate as Failed; it does not prove a stopped process. Exact claim/renewal and a report's
+original claim deadline are checked immediately before successful commit;
+renewals preserve the greater persisted deadline across backwards database
+clock movement. A lost lease or database revocation is not process exit,
+traffic withdrawal or a rollback authorization. Physical supervision and
+sustained Recovery activation are still distinct, unfinished evidence lanes.
+
+### Native maintenance and launch decision settlement
+
+Update and Recovery drain decisions revalidate the host authority, exact
+locked owner plan and live predecessor or serving lease immediately before
+commit. Launch decisions similarly recheck their host authority and bounded
+signed deadline; an exact retry must retain node, actor, trace and correlation.
+Decision settlement reads back the exact stored context and storage-normalized
+deadline, never extending the signed window. Both stop and launch claims
+read back the exact persisted dispatch, recheck the database wall clock after
+storage, and use a monotonic issue timestamp for the returned window.
+An old stop dispatch whose authorization has no live decision deadline
+cannot be redelivered as execution authority. An authenticated late exit
+may still be recorded against the exact historical dispatch and its context;
+there is no alternative operator-side stop receipt entrypoint.
+
+The boot acknowledgement rechecks the live dispatch and decision deadline
+after the conditional PID write and remains single-consumption. These
+owner fences distinguish starting execution from recording historical exit,
+but do not themselves observe process birth, physical exit, network
+quiescence or sustained readiness. The separately authenticated supervisor
+and measured process verifier own those facts.
+
+### Native worker, traffic and ingress decision settlement
+
+Update and Recovery authorization rechecks the independent host authority,
+current owner plan and database-clock deadline after writing the exact
+worker, loopback traffic or ingress publication receipt. Exact replay must
+retain the original actor, trace, correlation, evidence, plan and signed
+deadline. The one-use worker and traffic consumption paths read back their
+exact consumed receipt and recheck the original deadline before commit;
+a consumed worker remains historical startup proof, not a renewable grant.
+Traffic revalidation is bounded by the original observation freshness,
+launch expiry and decision lifetime; a later read cannot extend its window.
+
+Ingress dispatch rechecks the persisted key, ports, parent traffic decision,
+dispatch time and deadline under the owner fences. Its returned window
+uses the latest database wall-clock sample without lengthening the original
+window. Ingress observation settlement verifies the exact persisted evidence,
+the current dispatch and observation freshness after storage. It does not
+create sustained serving authority.
+
+### Native serving lease and activation settlement
+
+The owner reads the original ingress observation JSON and recomputes its
+domain-separated digest, exact bridge/actor/ports and dispatch chronology.
+The serving signer is rechecked after persisting a generation-one offer;
+replay retains the exact operator, trace, correlation, evidence, plan and
+signed horizon. A rewritten or expired receipt rolls back. Continuity
+confirmation requires the actual consumed traffic evidence while its
+original window is live and reads back the exact persisted confirmation.
+Renewal requires both the previous and new lease to be live at settlement;
+the exact generation, observation and unchanged authority are read back.
+Reads use the greater of the persisted issue time and current database time
+and cannot lengthen the original five-second lease.
+
+Activation validates the independently signed full command context again
+after the transactional outbox writes. It checks the exact activation marker,
+release and rollout revisions, predecessor supersession, observed assignment
+including raw release/composition/role/policy fields, original lease and fresh
+renewal observation before commit. Read-side continuity also checks the
+activation's recorded revisions and raw observed release identity. Exact
+activation replays do not duplicate events; a historical semantic-only
+request digest cannot authorize a new replay after this cutover. Existing
+continuity is not rewritten by the request-digest change. Production process
+supervision and sustained Recovery serving cutover remain separate,
+unfinished runtime evidence boundaries.
 
 ### Schedule digest upgrade note (R3-41)
 

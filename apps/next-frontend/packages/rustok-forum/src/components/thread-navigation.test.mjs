@@ -3,6 +3,8 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import {
   findThreadPostIndex,
+  forumThreadPostSelector,
+  FORUM_REPLY_POST_SELECTOR,
   loadThreadReplyPages,
   MAX_THREAD_NAVIGATION_PAGES,
   parseThreadPostNumber,
@@ -287,4 +289,131 @@ test('both timeline forms use the checked post number instead of an ASCII-only i
   assert.match(leptos, /type="submit" disabled=move \|\| paging_busy.get\(\) \|\| target.get\(\).is_none\(\)/);
   assert.doesNotMatch(next, /pattern="\[0-9\]\+"/);
   assert.doesNotMatch(leptos, /pattern="\[0-9\]\+"/);
+});
+
+test('the reading rail tracks actual visible post roots and separates loaded counts', () => {
+  const next = readFileSync(new URL('./timeline-scroller.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/timeline.rs', import.meta.url), 'utf8');
+  const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  assert.match(next, /aria-label=\{forum\('postNumber'\)\} aria-valuemin=\{1\}/);
+  assert.match(leptos, /current_post.get\(\).clamp\(1, loaded_posts.max\(1\)\)/);
+  assert.match(leptos, /aria-valuenow=move \|\| position\(\).to_string\(\)/);
+  assert.match(leptos, /window_event_listener\(ev::scroll/);
+  assert.match(leptos, /scroll.remove\(\);\s+resize.remove\(\);/);
+  assert.ok(leptos.includes(':scope > [data-forum-thread-replies] > [data-forum-reply-list] > article'));
+  assert.match(host, /let current_post = thread_reading_position\(posts_root, replies\)/);
+  assert.match(host, /node_ref=thread_start data-thread-post-number="1"/);
+  assert.match(host, /node_ref=node data-thread-post-number=post_number.to_string\(\)/);
+});
+
+test('compact full-topic timelines keep navigation controls and number input in separate rows', () => {
+  const next = readFileSync(new URL('./timeline-scroller.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/timeline.rs', import.meta.url), 'utf8');
+  const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  for (const source of [next, native]) {
+    assert.match(source, /flex-wrap/);
+    assert.match(source, /grid w-full min-w-0 basis-full grid-cols-\[minmax\(0,1fr\)_minmax\(0,1fr\)\]/);
+    assert.match(source, /\[overflow-wrap:anywhere\]/);
+    assert.match(source, /sr-only/);
+  }
+  assert.match(host, /<TimelineScroller current_post[^>]*compact=true/);
+  assert.match(native, /aria-busy=move \|\| paging_busy.get\(\).to_string\(\)/);
+});
+
+test('thread navigation precedes the reading column without squeezing preview posts', () => {
+  const preview = readFileSync(new URL('./thread-panel.tsx', import.meta.url), 'utf8');
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const panel = host.slice(host.indexOf('fn ForumThreadPanel('), host.indexOf('fn ReplyCard('));
+  for (const source of [preview, panel]) {
+    assert.ok(source.includes('grid min-w-0 content-start gap-3 xl:self-start'));
+    assert.ok(source.includes('bg-card p-4'));
+    assert.doesNotMatch(source, /relative flex gap-3 xl:sticky/);
+  }
+  assert.match(preview, /<TimelineScroller[\s\S]*?\n\s+compact\n\s+\/>/);
+  assert.ok(preview.indexOf('<TimelineScroller') < preview.indexOf('ref={navigation.postsRef}'));
+  assert.ok(detail.indexOf('<TableOfContents') < detail.indexOf('lg:col-start-1 lg:row-start-1'));
+  assert.ok(panel.indexOf('<TimelineScroller') < panel.indexOf('<aside node_ref=posts_root'));
+  assert.match(preview, /onClick=\{\(\) => navigation.jumpToPost\(1\)\}/);
+  assert.match(panel, /full_topic \|\| replies_total > 0/);
+});
+
+test('interactive end and numbered walks retain confirmed pages when a later fetch fails', async () => {
+  for (const target of ['last', 4]) {
+    const calls = [];
+    const errors = [];
+    const first = await loadThreadReplyPages({
+      items: [reply('original')], nextCursor: 'a', target, isCurrent: current,
+      onError: (error) => errors.push(error.message),
+      loadPage: async (after) => {
+        calls.push(after);
+        if (after === 'b') throw new Error('offline');
+        return { items: [reply('second')], nextCursor: 'b' };
+      },
+    });
+    assert.deepEqual(calls, ['a', 'b']);
+    assert.deepEqual(errors, ['offline']);
+    assert.deepEqual(first, { items: [reply('original'), reply('second')], nextCursor: 'b' });
+    assert.deepEqual(threadJumpResult(first, target, true), { post: 3, complete: false, failed: true });
+    const resumed = await loadThreadReplyPages({
+      ...first, target, isCurrent: current,
+      loadPage: async (after) => {
+        calls.push(after);
+        return { items: [reply('third')], nextCursor: null };
+      },
+    });
+    assert.deepEqual(calls, ['a', 'b', 'b']);
+    assert.deepEqual(threadJumpResult(resumed, target), { post: 4, complete: true });
+  }
+});
+
+test('both reading panes offer end continuation and preserve position after a failed jump', () => {
+  for (const name of ['thread-panel.tsx', 'topic-detail-view.tsx']) {
+    const source = readFileSync(new URL('./' + name, import.meta.url), 'utf8');
+    assert.match(source, /navigation\.navigationIncomplete && \(\s*<ThreadEndContinuation/);
+    assert.match(source, /onResume=\{\(\) => void navigation\.jumpToPost\('last'\)\}/);
+  }
+  for (const name of ['forum-section.tsx', 'topic-detail-view.tsx']) {
+    const source = readFileSync(new URL('./' + name, import.meta.url), 'utf8');
+    assert.match(source, /onError: replyId \|\| target !== undefined \?/);
+    assert.match(source, /threadJumpResult\(\w+, target, pageFailed\)/);
+  }
+  const hook = readFileSync(new URL('./use-thread-navigation.ts', import.meta.url), 'utf8');
+  assert.match(hook, /if \(!result.complete\) setIncomplete[^;]+;\s*\/\/[^\n]+\s*if \(result.failed\) return;/);
+  const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  assert.match(host, /else if target == ForumReplyNavigation::End \{\s*set_jump_incomplete.set\(cursor.is_some\(\)\);\s*if !succeeded \{\s*return;/);
+});
+
+test('post selection only addresses owner-rendered opening and direct reply roots', () => {
+  const opening = ':scope > [data-thread-post-number="1"]';
+  const replies = ':scope > [data-forum-thread-replies] > [data-forum-reply-list] > article[data-thread-post-number]';
+  assert.equal(FORUM_REPLY_POST_SELECTOR, replies);
+  assert.equal(forumThreadPostSelector(), opening + ', ' + replies);
+  assert.equal(forumThreadPostSelector(1), opening);
+  assert.equal(forumThreadPostSelector(7), replies + '[data-thread-post-number="7"]');
+  for (const component of ['thread-panel.tsx', 'topic-detail-view.tsx']) {
+    const source = readFileSync(new URL('./' + component, import.meta.url), 'utf8');
+    assert.match(source, /<div[^>]+data-thread-post-number=\{1\} tabIndex=\{-1\}/);
+    assert.match(source, /<div data-forum-thread-replies=""/);
+    assert.match(source, /<div data-forum-reply-list=""/);
+    assert.doesNotMatch(source, /data-forum-post\s+data-thread-post-number=\{1\}/);
+  }
+  const hook = readFileSync(new URL('./use-thread-navigation.ts', import.meta.url), 'utf8');
+  assert.match(hook, /querySelectorAll<HTMLElement>\(\s*forumThreadPostSelector\(\)/);
+  assert.match(hook, /querySelector<HTMLElement>\(\s*forumThreadPostSelector\(jump.post\)/);
+  assert.match(hook, /target.focus\(\{ preventScroll: true \}\);\s*target.scrollIntoView/);
+  const deepLink = readFileSync(new URL('./reply-anchor.ts', import.meta.url), 'utf8');
+  assert.ok(deepLink.includes(replies + '[data-forum-post]'));
+});
+
+test('native reader observes its own reading column and parent layout with explicit cleanup', () => {
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/timeline.rs', import.meta.url), 'utf8');
+  const cargo = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/Cargo.toml', import.meta.url), 'utf8');
+  assert.match(cargo, /"ResizeObserver"/);
+  assert.match(native, /web_sys::ResizeObserver::new/);
+  assert.match(native, /observer.observe\(element\)/);
+  assert.match(native, /element.parent_element\(\)/);
+  assert.match(native, /observer.observe\(&parent\)/);
+  assert.match(native, /impl Drop for LayoutObservation[\s\S]+self.observer.disconnect\(\)/);
+  assert.match(native, /observation.try_set_value\(None\)/);
 });

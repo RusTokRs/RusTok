@@ -302,3 +302,18 @@ fence. Host delivery commits completion before reacquiring it for broker ACK.
 No SQL transaction is held across idle polling or caller-owned effect preparation.
 External broker administration and legacy Outbox/Iggy still require the
 existing deployment quiescence contract.
+
+
+## Native persistent subscription declarations
+
+Native modules expose `RusToKModule::persistent_event_consumers` using the
+transport-neutral `rustok_events::PersistentEventConsumerDeclaration`.
+Events evaluates the declared enable flag and combines exact configured group
+requirements with selected native owners. The registry supplies the identity;
+duplicate native claims, unknown topics, and reserved host groups are rejected.
+This does not create a broker group or start a consumer. Removed owner
+subscriptions recorded in the first-generation journal inventory remain
+retirement obligations; exact broker incarnation and drain checks still apply.
+External or separately deployed consumers must declare their groups in deployment
+configuration. Released successor generations continue to use their separately
+admitted route inventory.

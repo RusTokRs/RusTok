@@ -295,42 +295,56 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   The drain-only agent projection dispatches that decision once for its exact
   running predecessor, binding the authenticated actor and supervisor's key
   to a non-renewable window of up to 15 seconds. The owner revalidates the
-  decision on each replay; no execution-lease credential is returned. Clean
-  exit uses that same dispatch key, even if proof arrives after the window.
-  Neither dispatch nor exit receipt permits successor launch or traffic.
+  decision on each replay; no execution-lease credential is returned. The
+  host authority and live predecessor are checked again before admission
+  commits; the owner reads back the exact stored decision and dispatch,
+  rechecking expiry after storage using the database wall clock. Legacy decisions without a deadline cannot redeliver
+  stop authority. Clean exit uses that same dispatch key, authenticated
+  principal and exact trace/correlation, even if proof arrives after the
+  window; only the authenticated agent port records exit. Neither dispatch
+  nor exit receipt permits successor launch or traffic.
 - The separately authorized host methods `inspect_native_launch_plan`,
   `authorize_native_launch`, and `verify_native_launch_decision` bind the
   successor and its current security epoch to a committed matching stop
   receipt and independent signed launch evidence. The host authorizer
   defaults to deny and must verify the signer, operator and exact evidence on
-  the same transaction. The stored authorization expires within five minutes.
-  With the independently verified evidence digest, the native execution
+  the same transaction, including authority and deadline revalidation before
+  commit and exact context matching on authorization replay. The stored
+  authorization expires within five minutes. With the independently verified
+  evidence digest, the native execution
   principal can claim one exact successor dispatch bound to its node and
   actor. It lasts at most 15 seconds, does not renew or transfer, and does
   not grant the normal rollout assignment, worker startup, public traffic,
   or recovery. `record_native_launch_boot` binds that exact live dispatch and
   the independently verified plan to one process PID in the same fenced
-  owner transaction. The launch-only reply is no longer replayable after
-  boot is committed. Boot acknowledgement is not application readiness.
+  owner transaction. Dispatch and boot expiry are rechecked after the guarded
+  writes. The launch-only reply is no longer replayable after boot is
+  committed. Boot acknowledgement is not application readiness.
   `inspect_native_worker_plan` binds a separate decision to that confirmed
   boot and the current launch plan. `authorize_native_workers` defaults to
-  deny unless the host verifies independent approval in the transaction.
+  deny unless the host verifies independent approval before owner locks and
+  again at commit, including the exact persisted context and signed expiry.
   `consume_native_worker_admission` requires the exact one-use key and evidence
   from the trusted measured host, revalidates the current owner state, and
-  cannot renew or start another PID. It does not change assignment or traffic
+  cannot renew or start another PID. Consumption reads back the exact receipt
+  and checks the database-clock deadline after the update. It does not change assignment or traffic
   state. The managed successor host consumes it via its private control pipe;
   stock orchestration does not issue or deliver these decisions yet.
   `inspect_native_traffic_plan` binds a fresh loopback observation to that
   same confirmed PID, consumed worker decision, exact release and current
   security epoch. `authorize_native_traffic` requires a separate trusted
   attestation and traffic operator, and persists an immutable short-lived
-  decision. The trusted host consumes it exactly once using its matching
+  decision with a second authority and expiry check before commit. The trusted
+  host consumes it exactly once using its matching
   PID, worker key, attestation and port, and may revalidate while the
-  original window is live. Revalidation does not extend the decision.
+  original window is live. Consumption checks the exact persisted receipt
+  after storage; revalidation does not extend the decision or observation age.
   Neither method publishes ingress or moves the rollout to Active. The
   independent ingress publication decision names a different loopback port
   and references the consumed local traffic decision. Its exact execution
   principal alone can claim and revalidate one non-renewable dispatch.
+  Authorization, dispatch and observation settlement check the exact
+  persisted receipt, parent authority and fresh database-clock deadline.
   Publication creates no normal worker, serving or Active assignment.
   `record_native_ingress` accepts one fresh, exact observation per dispatch
   from the authenticated execution actor. It rejects pre-dispatch evidence,
@@ -338,8 +352,12 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   Receipt replay cannot grant new authority or move the rollout phase.
   `authorize_native_serving` requires a separate operator decision and
   an exact, still-fresh ingress receipt. It issues a five-second lease with
-  an explicit authorization horizon. The exact executor may renew only a
-  live generation using a newer ingress measurement; neither a replay nor
+  an explicit authorization horizon. The signed authority, exact operator
+  context, persisted lease and ingress evidence are checked after storage.
+  The exact executor may renew only a live generation using a newer ingress
+  measurement; both the preceding and new generations must be live at
+  write settlement. Reads and renewal use the persisted issue time as a
+  lower bound on their DB-clock sample. Neither a replay nor
   a read extends it. Expiry, revoked epoch or a changed owner plan deny
   renewal. The pre-Active phase remains part of the admission fence until
   the separate owner-only `activate_native_serving` transaction. That
@@ -348,10 +366,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   originally allowed to serve while degraded requires a separate explicit
   degraded-activation approval. It
   requires explicit post-Active protocol support recorded by the exact
-  successor at its generation-one handoff (migration 000335), and
-  commits the release, observed rollout and Active assignment with an
-  immutable continuity record and the transactional outbox events. This
-  preserves only the exact current serving lease; no new ordinary claim
+  successor at its generation-one handoff (migration 000335), using the
+  exact live consumed traffic authority and a confirmed persisted receipt.
+  It commits the release, observed rollout and Active assignment with an
+  immutable continuity record and the transactional outbox events. Before
+  commit the owner rechecks independent authority, original command
+  context, exact persisted activation and observation revisions, serving
+  lease and freshness. This preserves only the exact current serving lease; no new ordinary claim
   or expiry extension is minted. Installer completion refuses expired or
   invalidated marked observations. The stock activation CLI submits this
   independently signed command; the executor cannot grant it.
@@ -590,6 +611,14 @@ restart evidence remains open. See the [Inventory packet](../rustok-inventory/co
   database wall clock after acquiring both state fences and before commit.
   Exact bootstrap replay requires matching persisted signed material and
   a still-fresh target. Neither path activates a running release.
+- `ModuleStaticDistributionRolloutAuthorizer` receives the owner transaction
+  for command/request, staging, recovery and assignment authorization.
+  Implementations acquire authority before owner locks and revalidate it on
+  the same transaction before commit, including replay; topology resolution
+  is outside the transaction. The exact observed serving rollout, not the
+  release-admission predecessor hint, is rollback lineage. Assignment leases
+  and observed release state are database authority only, not physical
+  process supervision.
 
 ### Transaction-bound serving static policy
 

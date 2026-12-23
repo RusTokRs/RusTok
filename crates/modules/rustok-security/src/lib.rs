@@ -35,7 +35,10 @@ mod contract_tests;
 mod entities;
 mod migrations;
 
-pub use adapters::{HoneypotVerifier, MokaBruteForceTracker, MokaRateLimiter, NoopCaptchaVerifier};
+pub use adapters::{
+    CacheBruteForceTracker, CacheRateLimiter, HoneypotVerifier, MokaBruteForceTracker,
+    MokaRateLimiter, NoopCaptchaVerifier,
+};
 #[cfg(feature = "captcha-http")]
 pub use adapters::{RecaptchaVerifier, TurnstileVerifier};
 pub use domain::{

@@ -16,7 +16,6 @@ use crate::common::{
 use crate::context::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, TenantContextExt,
 };
-use crate::services::cache_runtime::TenantCacheVersions;
 use crate::services::channel_cache_invalidation::{
     ChannelCacheInvalidationListenerHandle, channel_invalidation_runtime_required,
 };
@@ -25,6 +24,7 @@ use rustok_api::{
     ChannelResolutionOutcome, ChannelResolutionStage, ChannelResolutionTraceStep,
     context::AuthContextExtension, request::ResolvedRequestLocale,
 };
+use rustok_cache::TenantCacheVersions;
 use rustok_channel::{
     ChannelResolutionOrigin, ChannelResolver, ChannelTargetType, RequestFacts, ResolutionDecision,
     TargetSurface,

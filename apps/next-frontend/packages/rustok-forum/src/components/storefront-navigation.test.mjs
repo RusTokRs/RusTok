@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { tocScrollDelta } from '../../../../src/shared/ui/table-of-contents-scroll.ts';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
 import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
-import { forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
+import { forumThreadActiveAnchor, forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
 
 test('category links use the owner route and reject non-canonical segments', () => {
   assert.equal(forumCategoryHref('en-US', 'platform-news'), '/en-US/forum/c/platform-news');
@@ -26,6 +27,52 @@ test('category context uses only visible ancestors and direct children', () => {
   assert.deepEqual(forumCategoryContext(tree, 'leaf').ancestors, [root, branch]);
   assert.deepEqual(forumCategoryContext(tree, 'unlisted').children, []);
   assert.deepEqual(forumCategoryContext([{ id: 'self', parentId: 'self' }], 'self').children, []);
+});
+
+test('active outline entries reveal themselves inside the list, never by scrolling the page', () => {
+  for (const [top, bottom, itemTop, itemBottom, delta] of [
+    [100, 300, 140, 160, 0],
+    [100, 300, 80, 110, -20],
+    [100, 300, 280, 330, 30],
+    [100, 300, 180, 550, 80],
+    [100, 300, 100, 450, 0],
+    [100, 100, 110, 130, 0],
+  ]) {
+    assert.equal(tocScrollDelta(top, bottom, itemTop, itemBottom), delta);
+  }
+  assert.equal(tocScrollDelta(0, 200, NaN, 20), 0);
+  const nextToc = readFileSync(new URL('../../../../src/shared/ui/table-of-contents.tsx', import.meta.url), 'utf8');
+  const leptosToc = readFileSync(new URL('../../../../../../crates/ui/rustok-ui/leptos/src/toc.rs', import.meta.url), 'utf8');
+  assert.match(nextToc, /if \(activeItemId === undefined \|\| headings.length < minHeadings\) return/);
+  assert.match(nextToc, /if \(delta !== 0\) list.scrollTop \+= delta/);
+  assert.match(leptosToc, /if let Some\(active\) = active_item_id/);
+  assert.match(leptosToc, /list_ref.try_get_untracked\(\).flatten\(\)/);
+  assert.match(leptosToc, /list.set_scroll_top\(/);
+  assert.doesNotMatch(leptosToc, /scroll_into_view\(/);
+});
+
+test('forum outline highlights the same visible post as the reading timeline', () => {
+  const loaded = [{ id: 'a' }, { id: 'b' }];
+  assert.equal(forumThreadActiveAnchor(loaded, 1), 'forum-thread-top');
+  assert.equal(forumThreadActiveAnchor(loaded, 2), threadReplyAnchor('a'));
+  assert.equal(forumThreadActiveAnchor(loaded, 3), threadReplyAnchor('b'));
+  assert.equal(forumThreadActiveAnchor(loaded, 4), 'forum-thread-top');
+  assert.equal(forumThreadActiveAnchor(loaded, 2.5), 'forum-thread-top');
+  assert.equal(forumThreadActiveAnchor([], 2), 'forum-thread-top');
+  assert.equal(forumThreadActiveAnchor([...loaded, { id: 'c' }], 3), threadReplyAnchor('b'));
+
+  const next = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const nextToc = readFileSync(new URL('../../../../src/shared/ui/table-of-contents.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const leptosToc = readFileSync(new URL('../../../../../../crates/ui/rustok-ui/leptos/src/toc.rs', import.meta.url), 'utf8');
+  assert.match(next, /activeItemId=\{forumThreadActiveAnchor\(visibleReplies, navigation.currentPost\)\}/);
+  assert.match(nextToc, /const activeId = activeItemId \?\? observedId/);
+  assert.match(nextToc, /if \(activeItemId !== undefined \|\| headings.length/);
+  assert.match(leptos, /active_item_id=Signal::from\(active_outline_id\)/);
+  assert.match(leptos, /let active_outline_id = Memo::new/);
+  assert.match(leptosToc, /active_item_id: Option<Signal<String>>/);
+  assert.match(leptosToc, /toc_item_classes\(level, is_active.get\(\)\)/);
+  assert.match(leptosToc, /aria-current=move \|\| is_active.get\(\).then_some\("location"\)/);
 });
 
 test('outline adds only loaded replies and keeps post links stable as pages append', () => {
@@ -274,4 +321,26 @@ test('back to discussions uses the visible source category’s current route', (
   assert.equal(forumDiscussionReturnHref(index, [], feed),
     `${index}?category=${category}&tag=${tag}&search=R%26D&tab=unread`);
   assert.equal(forumDiscussionReturnHref(index, visible, {}), index);
+});
+
+test('a forum outline is collapsed on mobile, stays open on desktop and re-reveals its active item', () => {
+  const next = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const toc = readFileSync(new URL('../../../../src/shared/ui/table-of-contents.tsx', import.meta.url), 'utf8');
+  const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/ui/rustok-ui/leptos/src/toc.rs', import.meta.url), 'utf8');
+  assert.match(next, /<TableOfContents[^>]+collapseOnMobile/);
+  assert.match(toc, /collapseOnMobile = false/);
+  assert.match(toc, /const \[mobileOpen, setMobileOpen\] = useState\(false\)/);
+  assert.match(toc, /aria-expanded=\{mobileOpen\}/);
+  assert.match(toc, /collapseOnMobile && !mobileOpen \? "hidden lg:block"/);
+  assert.match(toc, /new ResizeObserver\(revealCurrent\)/);
+  assert.match(toc, /list.clientHeight === 0/);
+  assert.match(host, /let outline_open = RwSignal::new\(false\)/);
+  assert.match(host, /<TableOfContents[^>]+mobile_open=outline_open/);
+  assert.ok(host.indexOf('let outline_open = RwSignal::new(false)') < host.indexOf('mobile_open=outline_open'));
+  assert.match(native, /mobile_open: Option<RwSignal<bool>>/);
+  assert.match(native, /aria-expanded=move \|\| open.get\(\).to_string\(\)/);
+  assert.match(native, /format!\("\{list_class\} hidden lg:block"\)/);
+  assert.match(native, /let _ = mobile_open.map\(\|open\| open.get\(\)\)/);
+  assert.match(native, /list.client_height\(\) == 0/);
 });
