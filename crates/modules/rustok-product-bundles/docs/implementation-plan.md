@@ -22,7 +22,7 @@ Product bundles, kits, configurable sets, item compositions, and package discoun
 ## Current state
 
 - Module schema, entities, service, port, migrations, and SQLite coverage exist.
-- Backend Commerce readers and all five durable commands now select the portable [Bundle contracts](../ports/src/lib.rs); direct owner-runtime import is removed. No UI/GraphQL schema changes. 26 scoped Rust tests passed (including mounted Bundle/Relations providers and native SQLite cascade/replay), four pre-existing PostgreSQL tests ignored without a disposable database. 54 source mutation checks, strict layout and pure Cargo graph passed. Final server verification remains pending.
+- Backend Commerce readers and all five durable commands now select the portable [Bundle contracts](../ports/src/lib.rs); direct owner-runtime import is removed. No UI/GraphQL schema changes. 26 scoped Rust tests passed (including mounted Bundle/Relations providers and native SQLite cascade/replay), four pre-existing PostgreSQL tests ignored without a disposable database. 54 source mutation checks, strict layout and pure Cargo graph passed. Locked default server (including SSR) and Commerce GraphQL parity target compiled after both merges; no remote or browser execution claim.
 - The persistence model couples Bundle owners and component items to tenant-scoped Product and Variant records; a selected item Variant must belong to its selected item Product.
 - `bundle_product_id` is a zero-or-one owner association per Product; it is not a reverse component-membership lookup. Deleting an owner Product cascades to its owned Bundle and Bundle children.
 - All Bundle mutations use durable idempotency receipts at supported command ingress points.

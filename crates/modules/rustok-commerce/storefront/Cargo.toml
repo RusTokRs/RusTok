@@ -15,7 +15,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 hydrate = ["leptos/hydrate"]
-ssr = ["leptos/ssr", "dep:leptos_axum", "dep:rustok-cart", "dep:rustok-commerce", "dep:rustok-inventory", "dep:rustok-pricing", "dep:rustok-region", "rustok-api/server"]
+ssr = ["dep:tokio", "leptos/ssr", "dep:leptos_axum", "dep:rustok-cart", "dep:rustok-commerce", "dep:rustok-inventory", "dep:rustok-pricing", "dep:rustok-region", "rustok-api/server"]
 
 [dependencies]
 rustok-ui.workspace = true
@@ -41,6 +41,7 @@ sea-orm.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tracing.workspace = true
+tokio = { workspace = true, optional = true }
 uuid.workspace = true
 
 [dev-dependencies]
