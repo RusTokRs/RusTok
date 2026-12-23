@@ -34,7 +34,7 @@ hex = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
-utoipa = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true, features = ["uuid"] }
 uuid = { workspace = true, optional = true }
 rustok-content-richtext = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
