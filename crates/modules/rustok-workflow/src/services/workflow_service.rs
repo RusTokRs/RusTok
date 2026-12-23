@@ -23,13 +23,29 @@ use crate::error::{WorkflowError, WorkflowResult};
 use tracing::instrument;
 
 pub struct WorkflowService {
+    extensions: rustok_core::ModuleRuntimeExtensions,
     db: DatabaseConnection,
     events: Option<rustok_core::events::TransactionalEventBus>,
 }
 
 impl WorkflowService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db, events: None }
+        Self {
+            db,
+            events: None,
+            extensions: Default::default(),
+        }
+    }
+
+    pub fn with_extensions(mut self, extensions: &rustok_core::ModuleRuntimeExtensions) -> Self {
+        self.extensions = extensions.clone();
+        self
+    }
+
+    pub(crate) fn engine(&self) -> super::WorkflowEngine {
+        super::WorkflowEngine::new(self.db.clone())
+            .with_event_bus(self.events.clone())
+            .with_extensions(&self.extensions)
     }
 
     pub fn with_event_bus(
@@ -54,6 +70,7 @@ impl WorkflowService {
                 "tenant_id must not be nil".to_string(),
             ));
         }
+        validate_scenario(&input.name, &input.trigger_config)?;
         if input.name.trim().is_empty() || input.name.len() > 255 {
             return Err(WorkflowError::InvalidTriggerConfig(
                 "workflow name must contain 1 to 255 characters".to_string(),
@@ -132,6 +149,7 @@ impl WorkflowService {
         Ok(workflows
             .into_iter()
             .map(|w| WorkflowSummary {
+                is_process: w.trigger_config["type"] == "process",
                 id: w.id,
                 tenant_id: w.tenant_id,
                 name: w.name,
@@ -163,8 +181,22 @@ impl WorkflowService {
             ));
         }
         let transaction = self.db.begin().await?;
-        let existing = lock_workflow_for_update(&transaction, tenant_id, id).await?;
+        let existing = lock_scenario(&transaction, tenant_id, id).await?;
 
+        let trigger = input
+            .trigger_config
+            .as_ref()
+            .unwrap_or(&existing.trigger_config);
+        validate_scenario_edit(&existing.name, input.name.as_deref(), trigger)?;
+        if trigger["type"] == "cron" {
+            for step in WorkflowStepEntity::find()
+                .filter(workflow_step::Column::WorkflowId.eq(id))
+                .all(&transaction)
+                .await?
+            {
+                validate_scenario_step(trigger, &step)?;
+            }
+        }
         let next_webhook_slug = input
             .webhook_slug
             .clone()
@@ -221,7 +253,7 @@ impl WorkflowService {
             return Err(WorkflowError::NotFound(id));
         }
         let transaction = self.db.begin().await?;
-        let existing = lock_workflow_for_update(&transaction, tenant_id, id).await?;
+        let existing = lock_scenario(&transaction, tenant_id, id).await?;
 
         // A hard delete would cascade to the only execution and recovery
         // evidence, even while external effects may still be running.
@@ -280,9 +312,21 @@ impl WorkflowService {
         let transaction = self.db.begin().await?;
         // Lock the parent workflow so concurrent workflow updates/restores cannot
         // interleave with step creation.
-        let parent = lock_workflow_for_update(&transaction, tenant_id, workflow_id).await?;
+        let parent = lock_scenario(&transaction, tenant_id, workflow_id).await?;
 
         let step_id = Uuid::new_v4();
+        validate_scenario_step(
+            &parent.trigger_config,
+            &crate::entities::WorkflowStep {
+                id: step_id,
+                workflow_id,
+                position: input.position,
+                step_type: input.step_type.clone(),
+                config: input.config.clone(),
+                on_error: input.on_error.clone(),
+                timeout_ms: input.timeout_ms,
+            },
+        )?;
         let model = WorkflowStepActiveModel {
             id: Set(step_id),
             workflow_id: Set(workflow_id),
@@ -312,7 +356,7 @@ impl WorkflowService {
         }
         super::engine::validate_step_timeout_ms(input.timeout_ms)?;
         let transaction = self.db.begin().await?;
-        let parent = lock_workflow_for_update(&transaction, tenant_id, workflow_id).await?;
+        let parent = lock_scenario(&transaction, tenant_id, workflow_id).await?;
 
         let existing = WorkflowStepEntity::find_by_id(step_id)
             .filter(workflow_step::Column::WorkflowId.eq(workflow_id))
@@ -320,6 +364,20 @@ impl WorkflowService {
             .await?
             .ok_or(WorkflowError::StepNotFound(step_id))?;
 
+        let mut candidate = existing.clone();
+        if let Some(ref kind) = input.step_type {
+            candidate.step_type = kind.clone();
+        }
+        if let Some(ref cfg) = input.config {
+            candidate.config = cfg.clone();
+        }
+        if let Some(ms) = input.timeout_ms {
+            candidate.timeout_ms = Some(ms);
+        }
+        if let Some(ref on_error) = input.on_error {
+            candidate.on_error = on_error.clone();
+        }
+        validate_scenario_step(&parent.trigger_config, &candidate)?;
         let step_type = input.step_type.as_ref().unwrap_or(&existing.step_type);
         if *step_type == crate::entities::StepType::EmitEvent {
             crate::steps::emit_event::signal_name(
@@ -361,7 +419,7 @@ impl WorkflowService {
             return Err(WorkflowError::StepNotFound(step_id));
         }
         let transaction = self.db.begin().await?;
-        let parent = lock_workflow_for_update(&transaction, tenant_id, workflow_id).await?;
+        let parent = lock_scenario(&transaction, tenant_id, workflow_id).await?;
 
         let existing = WorkflowStepEntity::find_by_id(step_id)
             .filter(workflow_step::Column::WorkflowId.eq(workflow_id))
@@ -412,6 +470,7 @@ impl WorkflowService {
             .await?
             .ok_or(WorkflowError::NotFound(workflow_id))?;
 
+        validate_scenario_trigger(&workflow.trigger_config)?;
         if !force && workflow.status != WorkflowStatus::Active {
             return Err(WorkflowError::NotActive(workflow.status.to_string()));
         }
@@ -423,8 +482,7 @@ impl WorkflowService {
             "payload": payload
         });
 
-        let engine = crate::services::WorkflowEngine::new(self.db.clone())
-            .with_event_bus(self.events.clone());
+        let engine = self.engine();
         let execution_id = engine
             .execute_with_origin(
                 workflow_id,
@@ -468,7 +526,7 @@ impl WorkflowService {
         // A failed/paused workflow must not be re-paused based on a stale read,
         // nor should it overwrite a newer operator status transition.
         let transaction = self.db.begin().await?;
-        let existing = lock_workflow_for_update(&transaction, tenant_id, workflow_id).await?;
+        let existing = lock_scenario(&transaction, tenant_id, workflow_id).await?;
         if existing.status != WorkflowStatus::Active {
             transaction.commit().await?;
             return Ok(());
@@ -619,8 +677,7 @@ impl WorkflowService {
         let payload: serde_json::Value = serde_json::from_slice(body).unwrap_or_else(|_| {
             serde_json::Value::String(String::from_utf8_lossy(body).into_owned())
         });
-        let engine = crate::services::WorkflowEngine::new(self.db.clone())
-            .with_event_bus(self.events.clone());
+        let engine = self.engine();
         let initial_context = serde_json::json!({
             "webhook": { "slug": webhook_slug, "payload": payload }
         });
@@ -797,7 +854,7 @@ impl WorkflowService {
             return Err(WorkflowError::NotFound(workflow_id));
         }
         let transaction = self.db.begin().await?;
-        let existing = lock_workflow_for_update(&transaction, tenant_id, workflow_id).await?;
+        let existing = lock_scenario(&transaction, tenant_id, workflow_id).await?;
 
         let ver = WorkflowVersionEntity::find()
             .filter(workflow_version::Column::WorkflowId.eq(workflow_id))
@@ -807,6 +864,11 @@ impl WorkflowService {
             .ok_or_else(|| WorkflowError::VersionNotFound(workflow_id, version))?;
 
         let snapshot = ver.snapshot.clone();
+        let trigger = snapshot
+            .get("trigger_config")
+            .unwrap_or(&existing.trigger_config)
+            .clone();
+        validate_scenario_edit(&existing.name, snapshot["name"].as_str(), &trigger)?;
         if existing.status == WorkflowStatus::Active {
             validate_active_cron_trigger(
                 snapshot
@@ -859,7 +921,9 @@ impl WorkflowService {
                 let step_type: crate::entities::StepType = step
                     .get("step_type")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or(crate::entities::StepType::Action);
+                    .ok_or_else(|| {
+                        WorkflowError::InvalidStepConfig("Unknown step in snapshot".into())
+                    })?;
                 let config = step
                     .get("config")
                     .cloned()
@@ -874,6 +938,18 @@ impl WorkflowService {
                     crate::steps::emit_event::signal_name(&config)?;
                 }
 
+                validate_scenario_step(
+                    &trigger,
+                    &crate::entities::WorkflowStep {
+                        id: step_id,
+                        workflow_id,
+                        position,
+                        step_type: step_type.clone(),
+                        config: config.clone(),
+                        on_error: on_error.clone(),
+                        timeout_ms,
+                    },
+                )?;
                 let am = WorkflowStepActiveModel {
                     id: Set(step_id),
                     workflow_id: Set(workflow_id),
@@ -891,69 +967,6 @@ impl WorkflowService {
         Ok(())
     }
 
-    // ── Template-based creation ────────────────────────────────────────────────
-
-    /// Create a workflow from a built-in marketplace template.
-    #[instrument(skip(self), fields(tenant_id = %tenant_id, template_id = %template_id))]
-    pub async fn create_from_template(
-        &self,
-        tenant_id: Uuid,
-        actor_id: Option<Uuid>,
-        template_id: &str,
-        name: String,
-    ) -> WorkflowResult<Uuid> {
-        if tenant_id.is_nil() {
-            return Err(WorkflowError::InvalidTriggerConfig(
-                "tenant_id must not be nil".to_string(),
-            ));
-        }
-        let template_id = template_id.trim();
-        if template_id.is_empty() || template_id.len() > 128 {
-            return Err(WorkflowError::TemplateNotFound(template_id.to_string()));
-        }
-        let name = name.trim().to_string();
-        if name.is_empty() || name.len() > 255 {
-            return Err(WorkflowError::InvalidTriggerConfig(
-                "workflow name must contain 1 to 255 characters".to_string(),
-            ));
-        }
-        let template = crate::templates::BUILTIN_TEMPLATES
-            .iter()
-            .find(|t| t.id == template_id)
-            .ok_or_else(|| WorkflowError::TemplateNotFound(template_id.to_string()))?;
-
-        let workflow_id = self
-            .create(
-                tenant_id,
-                actor_id,
-                CreateWorkflowInput {
-                    name,
-                    description: Some(template.description.to_string()),
-                    trigger_config: template.trigger_config.clone(),
-                    webhook_slug: None,
-                    webhook_secret: None,
-                },
-            )
-            .await?;
-
-        for (i, step) in template.steps.iter().enumerate() {
-            self.add_step(
-                tenant_id,
-                workflow_id,
-                crate::dto::CreateWorkflowStepInput {
-                    position: i as i32,
-                    step_type: step.step_type.clone(),
-                    config: step.config.clone(),
-                    on_error: step.on_error.clone(),
-                    timeout_ms: step.timeout_ms,
-                },
-            )
-            .await?;
-        }
-
-        Ok(workflow_id)
-    }
-
     pub async fn reset_failure_count(&self, workflow_id: Uuid) -> WorkflowResult<()> {
         if workflow_id.is_nil() {
             return Ok(());
@@ -967,6 +980,68 @@ impl WorkflowService {
 
         Ok(())
     }
+}
+
+pub(crate) fn validate_scenario(name: &str, trigger: &serde_json::Value) -> WorkflowResult<()> {
+    if name.trim_start().starts_with("process:") {
+        return Err(WorkflowError::InvalidTriggerConfig(
+            "Native process names are reserved".into(),
+        ));
+    }
+    validate_scenario_trigger(trigger)
+}
+
+// Older scenarios could already have a process: label. Only a native trigger
+// identifies a code-owned definition. Reserve the prefix on creation or rename.
+fn validate_scenario_edit(
+    current: &str,
+    proposed: Option<&str>,
+    trigger: &serde_json::Value,
+) -> WorkflowResult<()> {
+    match proposed {
+        Some(name) if name != current => validate_scenario(name, trigger),
+        _ => validate_scenario_trigger(trigger),
+    }
+}
+
+fn validate_scenario_trigger(trigger: &serde_json::Value) -> WorkflowResult<()> {
+    if trigger["type"] == "process" {
+        return Err(WorkflowError::InvalidTriggerConfig(
+            "Native processes are code-owned".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_scenario_step(
+    trigger: &serde_json::Value,
+    step: &crate::entities::WorkflowStep,
+) -> WorkflowResult<()> {
+    use crate::entities::StepType;
+    if step.step_type == StepType::WaitForSignal && step.on_error != crate::entities::OnError::Stop
+    {
+        return Err(WorkflowError::InvalidStepConfig(
+            "A signal wait must stop on timeout".into(),
+        ));
+    }
+    if step.step_type == StepType::Activity {
+        return Err(WorkflowError::InvalidStepConfig(
+            "Native activities cannot be authored".into(),
+        ));
+    }
+    if trigger["type"] == "cron"
+        && (step.step_type == StepType::WaitForSignal
+            || step.step_type == StepType::Delay
+                && (step.config["delay_ms"].as_u64().is_some_and(|n| n > 60000)
+                    || step.config["duration_seconds"]
+                        .as_u64()
+                        .is_some_and(|n| n > 60)))
+    {
+        return Err(WorkflowError::InvalidStepConfig(
+            "Cron requires inline steps with delays up to 60 seconds".into(),
+        ));
+    }
+    super::continuation::validate_wait(step)
 }
 
 fn normalize_webhook_configuration(
@@ -1146,6 +1221,16 @@ pub(crate) async fn lock_workflow_for_update(
     workflow.ok_or(WorkflowError::NotFound(workflow_id))
 }
 
+async fn lock_scenario(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    workflow_id: Uuid,
+) -> WorkflowResult<crate::entities::Workflow> {
+    let workflow = lock_workflow_for_update(txn, tenant_id, workflow_id).await?;
+    validate_scenario_trigger(&workflow.trigger_config)?;
+    Ok(workflow)
+}
+
 fn execution_to_response(
     exec: crate::entities::WorkflowExecution,
     step_execs: Vec<crate::entities::WorkflowStepExecution>,
@@ -1204,6 +1289,19 @@ mod cron_revision_tests {
     use chrono::Duration as ChronoDuration;
     use sea_orm::Database;
     use sea_orm_migration::SchemaManager;
+
+    #[test]
+    fn reserved_prefix_preserves_existing_scenarios_without_conferring_native_ownership() {
+        let old = "process:old";
+        let manual = serde_json::json!({"type":"manual"});
+        let native = serde_json::json!({"type":"process"});
+        assert!(validate_scenario(old, &manual).is_err());
+        assert!(validate_scenario_edit(old, Some(old), &manual).is_ok());
+        assert!(validate_scenario_edit(old, Some("process:new"), &manual).is_err());
+        assert!(validate_scenario_edit(old, Some("renamed"), &manual).is_ok());
+        assert!(validate_scenario_edit(old, None, &native).is_err());
+        assert!(validate_scenario_edit(old, Some("renamed"), &native).is_err());
+    }
 
     #[tokio::test]
     async fn execution_history_batches_steps_without_cross_tenant_leakage() {

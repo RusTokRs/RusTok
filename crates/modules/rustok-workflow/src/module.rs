@@ -7,7 +7,7 @@ use sea_orm_migration::MigrationTrait;
 use crate::migrations;
 use crate::services::WorkflowTriggerHandler;
 
-/// Visual workflow automation and event orchestration.
+/// Durable platform process execution and recovery.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WorkflowModule;
 
@@ -20,7 +20,7 @@ impl WorkflowModule {
 #[async_trait]
 impl RusToKModule for WorkflowModule {
     fn slug(&self) -> &'static str {
-        crate::migrations::MODULE_SLUG
+        "workflow"
     }
 
     fn name(&self) -> &'static str {
@@ -28,7 +28,7 @@ impl RusToKModule for WorkflowModule {
     }
 
     fn description(&self) -> &'static str {
-        "Visual workflow automation and event orchestration"
+        "Durable platform process execution and recovery"
     }
 
     fn version(&self) -> &'static str {
@@ -57,15 +57,33 @@ impl RusToKModule for WorkflowModule {
         ]
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        if extensions.contains::<rustok_workflow_ports::ScenarioFactory>() {
+            return Err(rustok_core::Error::Internal(
+                "Duplicate Workflow scenario provider".into(),
+            ));
+        }
+        extensions.insert(rustok_workflow_ports::process::ProcessFactory(
+            crate::services::process::process_port,
+        ));
+        extensions.insert(rustok_workflow_ports::ScenarioFactory(
+            crate::scenario::bind,
+        ));
+        Ok(())
+    }
+
     fn register_event_listeners(
         &self,
         registry: &mut ModuleEventListenerRegistry,
         ctx: &ModuleEventListenerContext<'_>,
     ) {
-        registry.register(WorkflowTriggerHandler::with_event_bus(
-            ctx.db.clone(),
-            ctx.extensions.get().cloned(),
-        ));
+        registry.register(
+            WorkflowTriggerHandler::with_event_bus(ctx.db.clone(), ctx.extensions.get().cloned())
+                .with_extensions(ctx.extensions),
+        );
     }
 }
 
@@ -82,11 +100,11 @@ mod tests {
     #[tokio::test]
     async fn workflow_module_metadata_and_traits() {
         let module = WorkflowModule::new();
-        assert_eq!(module.slug(), "workflow");
+        assert_eq!(module.slug(), crate::migrations::MODULE_SLUG);
         assert_eq!(module.name(), "Workflow");
         assert_eq!(
             module.description(),
-            "Visual workflow automation and event orchestration"
+            "Durable platform process execution and recovery"
         );
         assert!(!module.version().is_empty());
         assert_eq!(module.kind(), ModuleKind::Optional);

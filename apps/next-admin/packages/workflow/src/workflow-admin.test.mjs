@@ -36,37 +36,13 @@ const createApiModule = (mockGraphqlRequest) => {
       WORKFLOWS_QUERY,
       WORKFLOW_QUERY,
       WORKFLOW_EXECUTIONS_QUERY,
-      CREATE_WORKFLOW_MUTATION,
-      UPDATE_WORKFLOW_MUTATION,
-      DELETE_WORKFLOW_MUTATION,
-      ACTIVATE_WORKFLOW_MUTATION,
-      PAUSE_WORKFLOW_MUTATION,
-      TRIGGER_WORKFLOW_MUTATION,
-      ADD_STEP_MUTATION,
-      UPDATE_STEP_MUTATION,
-      DELETE_STEP_MUTATION,
-      WORKFLOW_TEMPLATES_QUERY,
-      CREATE_FROM_TEMPLATE_MUTATION,
-      GENERATE_WORKFLOW_MUTATION,
       WORKFLOW_VERSIONS_QUERY,
-      RESTORE_VERSION_MUTATION,
+      pendingWait,signalWorkflow,cancelExecution,closeInterrupted,
       listWorkflows,
       getWorkflow,
       listWorkflowExecutions,
-      createWorkflow,
-      updateWorkflow,
-      deleteWorkflow,
-      activateWorkflow,
-      pauseWorkflow,
-      triggerWorkflow,
-      addWorkflowStep,
-      updateWorkflowStep,
-      deleteWorkflowStep,
-      listWorkflowTemplates,
-      createWorkflowFromTemplate,
-      generateWorkflowFromDescription,
       listWorkflowVersions,
-      restoreWorkflowVersion
+
     });`,
     ['graphqlRequest', 'exports']
   )(mockGraphqlRequest, exports);
@@ -93,16 +69,10 @@ test('workflowNavItems specifies correct dashboard routes and keyboard shortcuts
   assert.equal(root.title, 'Workflows');
   assert.equal(root.group, 'modulePlugins');
   assert.equal(root.icon, 'workflow');
-  assert.equal(root.items.length, 2);
-
-  const [allWorkflows, newWorkflow] = root.items;
-  assert.equal(allWorkflows.title, 'All Workflows');
-  assert.equal(allWorkflows.url, '/dashboard/workflows');
-  assert.deepEqual(allWorkflows.shortcut, ['w', 'l']);
-
-  assert.equal(newWorkflow.title, 'New Workflow');
-  assert.equal(newWorkflow.url, '/dashboard/workflows/new');
-  assert.deepEqual(newWorkflow.shortcut, ['w', 'n']);
+  assert.deepEqual(
+    root.items.map((item) => item.url),
+    ['/dashboard/workflows']
+  );
 });
 
 test('GraphQL operations expose required workflow queries and mutations', () => {
@@ -114,188 +84,88 @@ test('GraphQL operations expose required workflow queries and mutations', () => 
     /query WorkflowExecutions\(\$workflowId: UUID!\)/
   );
   assert.match(
-    api.CREATE_WORKFLOW_MUTATION,
-    /mutation CreateWorkflow\(\$input: GqlCreateWorkflowInput!\)/
-  );
-  assert.match(
-    api.UPDATE_WORKFLOW_MUTATION,
-    /mutation UpdateWorkflow\(\$id: UUID!, \$input: GqlUpdateWorkflowInput!\)/
-  );
-  assert.match(
-    api.DELETE_WORKFLOW_MUTATION,
-    /mutation DeleteWorkflow\(\$id: UUID!\)/
-  );
-  assert.match(
-    api.ACTIVATE_WORKFLOW_MUTATION,
-    /mutation ActivateWorkflow\(\$id: UUID!\)/
-  );
-  assert.match(
-    api.PAUSE_WORKFLOW_MUTATION,
-    /mutation PauseWorkflow\(\$id: UUID!\)/
-  );
-  assert.match(
-    api.TRIGGER_WORKFLOW_MUTATION,
-    /mutation TriggerWorkflow\(\$id: UUID!, \$payload: JSON, \$force: Boolean\)/
-  );
-  assert.match(
-    api.ADD_STEP_MUTATION,
-    /mutation AddWorkflowStep\(\$workflowId: UUID!, \$input: GqlCreateStepInput!\)/
-  );
-  assert.match(
-    api.UPDATE_STEP_MUTATION,
-    /mutation UpdateWorkflowStep\(\$workflowId: UUID!, \$stepId: UUID!, \$input: GqlUpdateStepInput!\)/
-  );
-  assert.match(
-    api.DELETE_STEP_MUTATION,
-    /mutation DeleteWorkflowStep\(\$workflowId: UUID!, \$stepId: UUID!\)/
-  );
-  assert.match(api.WORKFLOW_TEMPLATES_QUERY, /query WorkflowTemplates/);
-  assert.match(
-    api.CREATE_FROM_TEMPLATE_MUTATION,
-    /mutation CreateWorkflowFromTemplate\(\$templateId: String!, \$name: String!\)/
-  );
-  assert.match(
-    api.GENERATE_WORKFLOW_MUTATION,
-    /mutation GenerateWorkflowFromDescription\(\$description: String!\)/
-  );
-  assert.match(
     api.WORKFLOW_VERSIONS_QUERY,
     /query WorkflowVersions\(\$workflowId: UUID!\)/
   );
-  assert.match(
-    api.RESTORE_VERSION_MUTATION,
-    /mutation RestoreWorkflowVersion\(\$workflowId: UUID!, \$version: Int!\)/
+  assert.doesNotMatch(
+    apiSource,
+    /workflowTemplates|createWorkflowFromTemplate|addWorkflowStep/
   );
 });
 
-test('workflow lifecycle operations enforce non-empty identifier validation', async () => {
-  const api = createApiModule(async () => ({
-    createWorkflow: 'wf-1',
-    updateWorkflow: true,
-    deleteWorkflow: true,
-    activateWorkflow: true,
-    pauseWorkflow: true,
-    triggerWorkflow: 'exec-1'
-  }));
-
-  // Create validation
-  await assert.rejects(
-    async () => api.createWorkflow({ name: '', triggerConfig: {} }),
-    /Workflow name is required/
-  );
-  await assert.rejects(
-    async () => api.createWorkflow({ name: '   ', triggerConfig: {} }),
-    /Workflow name is required/
-  );
-
-  // Workflow ID validation
-  await assert.rejects(
-    async () => api.getWorkflow(''),
-    /Workflow ID is required/
-  );
-  await assert.rejects(
-    async () => api.updateWorkflow('', {}),
-    /Workflow ID is required/
-  );
-  await assert.rejects(
-    async () => api.deleteWorkflow(''),
-    /Workflow ID is required/
-  );
-  await assert.rejects(
-    async () => api.activateWorkflow(''),
-    /Workflow ID is required/
-  );
-  await assert.rejects(
-    async () => api.pauseWorkflow(''),
-    /Workflow ID is required/
-  );
-  await assert.rejects(
-    async () => api.triggerWorkflow(''),
-    /Workflow ID is required/
-  );
-  await assert.rejects(
-    async () => api.listWorkflowExecutions(''),
-    /Workflow ID is required/
-  );
-});
-
-test('step operations enforce non-empty workflowId and stepId validation', async () => {
-  const api = createApiModule(async () => ({
-    addWorkflowStep: 'step-1',
-    updateWorkflowStep: true,
-    deleteWorkflowStep: true
-  }));
-
-  await assert.rejects(
-    async () =>
-      api.addWorkflowStep('', {
-        position: 1,
-        stepType: 'ACTION',
-        config: {},
-        onError: 'STOP'
-      }),
-    /Workflow ID is required/
-  );
-  await assert.rejects(
-    async () => api.updateWorkflowStep('', 'step-1', {}),
-    /Workflow ID and step ID are required/
-  );
-  await assert.rejects(
-    async () => api.updateWorkflowStep('wf-1', '', {}),
-    /Workflow ID and step ID are required/
-  );
-  await assert.rejects(
-    async () => api.deleteWorkflowStep('', 'step-1'),
-    /Workflow ID and step ID are required/
-  );
-  await assert.rejects(
-    async () => api.deleteWorkflowStep('wf-1', ''),
-    /Workflow ID and step ID are required/
-  );
-});
-
-test('templates and version rollbacks validate required arguments and positive version bounds', async () => {
-  let capturedVars = null;
-  const api = createApiModule(async (query, vars) => {
-    capturedVars = vars;
-    return {
-      createWorkflowFromTemplate: 'wf-template-1',
-      generateWorkflowFromDescription: 'wf-ai-1',
-      restoreWorkflowVersion: true
-    };
+const scope = {
+  tenantSlug: 'tenant',
+  tenantId: 'tenant-id',
+  expectedSessionId: 'session'
+};
+test('signal pins selected step and execution to the dashboard session', async () => {
+  let dispatch;
+  const api = createApiModule(async (doc, vars, token, tenant, opts) => {
+    dispatch = { vars, tenant, opts };
+    return { signalWorkflow: true };
   });
+  await assert.rejects(api.getWorkflow(''), /required/);
+  await assert.rejects(api.listWorkflowExecutions(''), /required/);
+  await assert.rejects(
+    api.signalWorkflow('run', { signal: null, step_id: 'wait' }, '{}', scope),
+    /pending signal/
+  );
+  await assert.rejects(
+    api.signalWorkflow(
+      'run',
+      { signal: 'approve', step_id: 'wait' },
+      '{',
+      scope
+    )
+  );
+  assert.equal(dispatch, undefined);
+  await api.signalWorkflow(
+    'run',
+    { signal: 'approve', step_id: 'wait' },
+    '{"approved":true}',
+    scope
+  );
+  assert.deepEqual(dispatch, {
+    vars: {
+      executionId: 'run',
+      stepId: 'wait',
+      signal: 'approve',
+      payload: { approved: true }
+    },
+    tenant: 'tenant',
+    opts: { tenantId: 'tenant-id', expectedSessionId: 'session' }
+  });
+});
+test('inspection does not grant control and cancellation requires confirmation', async () => {
+  const api = createApiModule(async () => ({
+    workflowPendingWait: null,
+    me: { permissions: ['workflows:read'] },
+    cancelWorkflowExecution: false
+  }));
+  assert.equal((await api.pendingWait('run', scope)).canManage, false);
+  await assert.rejects(api.cancelExecution('run', {}), /Authenticated/);
+  await assert.rejects(api.cancelExecution('run', scope), /not confirmed/);
+});
 
-  // Template instantiation
+test('closing an interrupted execution requires evidence, fencing and an accepted decision', async () => {
+  let calls = 0;
+  const api = createApiModule(async () => {
+    calls++;
+    return { closeInterruptedWorkflow: false };
+  });
+  const evidence = 'Verified reversal with destination, prior worker stopped';
   await assert.rejects(
-    async () => api.createWorkflowFromTemplate('', 'Name'),
-    /Template ID and workflow name are required/
+    api.closeInterrupted('run', evidence, false, scope),
+    /shutdown/
   );
   await assert.rejects(
-    async () => api.createWorkflowFromTemplate('tmpl-1', ''),
-    /Template ID and workflow name are required/
+    api.closeInterrupted('run', 'short', true, scope),
+    /evidence/
   );
-
-  // Description generation
+  assert.equal(calls, 0);
   await assert.rejects(
-    async () => api.generateWorkflowFromDescription('   '),
-    /Description is required/
+    api.closeInterrupted('run', evidence, true, scope),
+    /not confirmed/
   );
-
-  // Version rollback
-  await assert.rejects(
-    async () => api.restoreWorkflowVersion('', 1),
-    /Valid workflow ID and positive version number are required/
-  );
-  await assert.rejects(
-    async () => api.restoreWorkflowVersion('wf-1', 0),
-    /Valid workflow ID and positive version number are required/
-  );
-  await assert.rejects(
-    async () => api.restoreWorkflowVersion('wf-1', -5),
-    /Valid workflow ID and positive version number are required/
-  );
-
-  // Successful restore
-  await api.restoreWorkflowVersion('wf-1', 3);
-  assert.deepEqual(capturedVars, { workflowId: 'wf-1', version: 3 });
+  assert.equal(calls, 1);
 });

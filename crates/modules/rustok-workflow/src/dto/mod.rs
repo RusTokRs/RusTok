@@ -49,6 +49,7 @@ pub struct WorkflowResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkflowSummary {
+    pub is_process: bool,
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub name: String,

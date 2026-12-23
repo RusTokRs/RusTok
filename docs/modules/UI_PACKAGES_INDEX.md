@@ -130,6 +130,7 @@ integration. The canonical source of truth here is only manifest wiring.
 - `rustok-comments` admin UI: [README](../../crates/modules/rustok-comments/admin/README.md)
 - `rustok-forms` admin UI: [README](../../crates/modules/rustok-forms/admin/README.md)
 - `rustok-messenger` admin UI: [README](../../crates/modules/rustok-messenger/admin/README.md)
+- `rustok-automation` admin UI: [README](../../crates/modules/rustok-automation/admin/README.md)
 - `rustok-workflow` admin UI: [README](../../crates/modules/rustok-workflow/admin/README.md)
 - `rustok-translation` admin UI:
   [README](../../crates/modules/rustok-translation/admin/README.md). The
@@ -217,6 +218,7 @@ with `[provides.admin_ui]`; the manifest remains the canonical source for mounte
 - `rustok-forum`: `apps/next-admin/packages/forum/`
 - `rustok-product`: `apps/next-admin/packages/rustok-product/` as the current Next UX package over GraphQL product read-side; `apps/next-admin/src/features/products/` remains only a registration shim.
 - `rustok-search`: `apps/next-admin/packages/search/`
+- `rustok-automation`: `apps/next-admin/packages/automation/`
 - `rustok-workflow`: `apps/next-admin/packages/workflow/`
 - `rustok-rbac`: `apps/next-admin/packages/rbac/`
 - `rustok-email`: `apps/next-admin/packages/email/`

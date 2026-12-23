@@ -1,5 +1,15 @@
 # Implementation plan for `rustok-workflow`
 
+## Platform processes and Automation
+
+The [accepted split](../../../../DECISIONS/2026-12-22-workflow-and-automation.md) governs new work.
+Preserve journal identities and transactional signal delivery. Introduce typed
+plans, durable suspension, retry, cancellation and recovery on the existing
+execution path. Move the builder and connectors to Automation. Test the engine
+with Automation both absent and enabled. Exercise restart, concurrent wake,
+wrong tenant, late signal, version change, failure and compensation. Treat
+prior cron and signal evidence below as evidence for those paths only.
+
 ## Workflow signal delivery verification
 
 On 2026-12-08, the `emit_event` path passed on PostgreSQL 16.13 through
@@ -16,155 +26,121 @@ the same broker messages, and the execution journal retained the original
 execution IDs. Production installer admission is tracked in the
 [Events implementation plan](../../../libs/rustok-events/docs/implementation-plan.md#before-the-first-stable-release).
 
-## Monotonic cron revision follow-up (source only)
-
-Definition timestamps advance strictly across quick edits or backward
-wall clocks; failure-count-only bookkeeping is not a definition change.
-A real auto-pause still invalidates previously queued old-version firings.
-A future-skewed update timestamp cannot seed a cursor beyond the current
-clock and freeze the schedule. Unit source regressions were added; the
-canonical SQLite/PostgreSQL checks were not executed.
-
-## Active cron admission / deletion guards (source-only)
-
-Activating or editing an active cron definition now parses a bounded
-expression at the Workflow owner write boundary. Invalid active cron edits
-and version restores fail within the owning transaction. Hard deletion is
-blocked while any execution remains `running` or
-`reconciliation_required`, or a cron firing is `running` or
-`reconciliation_required`; this preserves evidence needed for recovery.
-Unstarted pending firings are cancelled as part of an explicit deletion.
-Source regressions cover invalid activation/edit and non-destructive
-rejection of admitted/uncertain journals. All verification remains maintainer-owned.
-
-## Step-runner correctness follow-up (source-only, unverified)
-
-The execution journal distinguishes confirmed step failure from
-`reconciliation_required` effects. A user-configured step timeout is now
-bounded (1..=3,600,000 ms) and enforced per attempt; timeout failures of pure
-steps produce terminal `timed_out`, while external step timeouts are
-reconciliation-required. Retry success honors `stop_with` and unknown
-skipped step types are recorded as `skipped`. A stale heartbeat scan cannot
-quarantine a claim that has since refreshed; the terminal firing status is
-derived from the durable execution journal even after an in-memory error.
-Focused source tests were added but have not been run.
-
-## 2026-11-23 — durable cron admission and uncertainty handling (unverified)
-
-Implemented in source: additive cursor/firing/reconciliation schema, bounded
-catch-up and compare-and-set cursor advancement, per-firing claim token,
-stable UUID trigger identity and engine's terminal-record idempotency guard.
-Aged claims are quarantined rather than replayed. An operator may confirm a
-terminal execution, or requeue an unstarted firing only with explicit fenced
-worker attestation and transactionally stored human evidence. REST/GraphQL
-share permissioned owner commands. Workflow step edits now advance schedule
-revisions within their transaction; provider-effect errors never run generic
-blind retry/skip. Event listener acknowledgement follows the synchronous
-engine result rather than fire-and-forget `spawn`.
-
-Before production integration: approve the proposed ADR, apply and review
-migrations for SQLite/PostgreSQL/MySQL, run scoped crate/server checks, exercise
-two independent database connections in parallel, process-crash windows,
-migration rollback and REST/GraphQL authorization. The first 24 hours of
-catch-up are an explicit cutover horizon for workflows lacking a cursor.
-Older, already-persisted cursors continue catching up across subsequent ticks.
-Long-lived preexisting event executions and external provider uncertainty
-remain review-only: never erase their current receipts or auto-replay a
-possible side effect. No commands or checks have been run by the agent.
-
 ## Current state
 
-`rustok-workflow` owns workflow definitions, execution journal, triggers, step
-execution, GraphQL/REST/webhook ingress, and the workflow admin package. It is
-not a generic scripting or event-transport layer. Webhook ingress is an
-owner-owned Axum surface; cron and event-listener execution remain distinct.
-
-The admin package has reached Phase B: a framework-agnostic core, selected
-native/GraphQL transport facade, and explicit Leptos UI adapter. Native server
-functions and HTTP/webhook handlers use `HostRuntimeContext` and narrow
-`WorkflowHttpRuntime`, without host-framework dependencies.
-
-The owner-owned overview and template gallery are mounted at `/modules/workflow`.
-The legacy `/workflows` root redirects there; only workflow detail editing,
-execution history, and version history remain host-composed until their atomic
-transfer to this package.
-
-## FFA/FBA boundary
-
-- FFA status: `phase_b_ready`
-- FBA status: `boundary_ready`
-- Structural shape: `core_transport_ui`
-- The compatible provider-registry baseline is validated through
-  `crates/libs/rustok-fba/contracts/provider-registry.schema.json` before
-  Workflow-specific semantic checks run.
-- FBA provider contract: `WorkflowReadPort` / `workflow.read_projection` in
-  `crates/modules/rustok-workflow/contracts/workflow-fba-registry.json`.
-- Static, runtime-order, and compile-free evidence:
-  `crates/modules/rustok-workflow/contracts/evidence/workflow-contract-test-static-matrix.json`,
-  `crates/modules/rustok-workflow/contracts/evidence/workflow-provider-runtime-order-smoke.json`,
-  and `crates/modules/rustok-workflow/contracts/evidence/workflow-read-projection-runtime-smoke.json`.
-- `scripts/verify/verify-workflow-admin-boundary.mjs` and
-  `npm run verify:workflow:fba` lock the FFA boundary and FBA provider order.
-
-## Open results
-
-1. **Collect live workflow read-parity evidence.** Execute native
-   `list_workflows`, GraphQL selected-path reads, tenant scope, and typed
-   `PortError` mapping in a composed backend before FBA promotion.
-   **Depends on:** a runtime-composed backend and workflow fixtures.
-   **Done when:** native and GraphQL paths provide reproducible parity evidence
-   for the published read-projection profiles.
-
-2. **Finish production execution-history hardening.** Validate tenant isolation,
-   history queries, and failure/retry behavior for the wider execution surface.
-   The [signal delivery verification](#workflow-signal-delivery-verification)
-   covers PostgreSQL journal persistence and broker replay for `emit_event`.
-   **Depends on:** PostgreSQL test environment and trigger runtime fixtures.
-   **Done when:** those remaining cases are validated against the production
-   persistence path.
-
-3. **Evolve steps and observability only through workflow ownership.** Complete
-   `alloy_script` and `notify` capabilities, add `workflow.execution.*`
-   telemetry, and consider DAG/branching only for demonstrated product pressure.
-   **Depends on:** capability contracts, event schema, and product requirements.
-   **Done when:** every new step has execution, failure, observability, and
-   documentation semantics without turning workflow into a generic script host.
+The Workflow owner supplies typed process and scenario admission, a pinned
+non-cron execution cursor, transactional signal delivery and fenced cron
+execution. Automation supplies the builder, templates and integration
+steps. Both packages use existing Workflow permissions. The cutover avoids
+a second journal or a destructive rename.
 
 ## Durable waits and resumable executions
 
-- [ ] Verify the existing cron cursor, claim and reconciliation paths on
-  PostgreSQL across restart and replica contention. Use the
-  [cron proposal](../../../../DECISIONS/2026-11-23-workflow-cron-durable-scheduling-and-recovery.md)
-  for its existing scope.
-- [ ] Prepare an owner ADR for continuing an existing execution after a durable
-  timer expires. Use a delayed reminder for pending editorial review as the
-  first scenario and keep publication in the content owner's command. Resolve
-  the pinned workflow revision, step identity, pause/cancel
-  races, migration of existing definitions, and recovery of ambiguous external
-  effects under the [durable side-effect recovery ADR](../../../../DECISIONS/2026-11-12-durable-side-effect-recovery.md).
-  After approval, verify that stopping the process during the wait and starting
-  two replicas continues from the saved step once without rerunning completed
-  effects or keeping a worker occupied during the wait.
-- [ ] Add signal-based resumption after timer resumption passes. Start with one
-  authenticated approval or provider callback. Verify that duplicate, expired,
-  cancelled and wrong-tenant signals cannot advance the run, and that the
-  operator can see a waiting or reconciliation-required run through the
-  supported admin surfaces. Keep parallel steps and a general DAG behind a
-  workflow that requires them.
+The new migration adds the plan, current position, active flag, generation,
+attempt count, compensation progress and due time. Timer and signal waits
+release the worker. A restart uses the stored plan. The owning activity
+must remain registered at the pinned revision. The worker and execution
+controls use the same claim mechanism. Old unresolved runs without cursors
+remain visible for manual inspection.
+
+## FFA/FBA boundary
+
+- FBA status: `boundary_ready`
+- The `WorkflowReadPort` projection is declared in `crates/modules/rustok-workflow/contracts/workflow-fba-registry.json`.
+- [Static contract matrix](../contracts/evidence/workflow-contract-test-static-matrix.json) and [read projection smoke](../contracts/evidence/workflow-read-projection-runtime-smoke.json) cover the read boundary only.
+
+
+The embedded process and scenario contracts live in the nested ports package.
+The read projection remains available. The admin surfaces expose execution
+inspection and controls. Tenant scenario editing and templates moved to
+Automation. No independent network deployment is claimed.
 
 ## Verification
 
-- `npm run verify:workflow:admin-boundary`
-- `npm run verify:workflow:fba`
-- `cargo xtask module validate workflow`
-- `cargo xtask module test workflow`
-- Targeted trigger, step, execution-journal, tenant-isolation, and admin/runtime
-  contract tests.
+The scoped SQLite tests exercise identity replay, typed plan drift, wrong
+tenant and step, competing wakes, interrupted external dispatch, safe retry,
+cancellation, compensation, author withdrawal, signal delivery and cron
+fencing. Run the following checks after changes.
+
+```sh
+cargo test -p rustok-workflow --lib
+cargo test -p rustok-workflow-ports
+cargo test -p rustok-automation --lib
+cargo test -p rustok-automation --test scenario_graphql
+cargo test -p rustok-workflow-admin -p rustok-automation-admin --lib
+cargo check -p rustok-workflow-admin -p rustok-automation-admin --features ssr
+cargo xtask module validate workflow
+cargo xtask module validate automation
+npm run verify:manifest
+npm run verify:docs
+npm run verify:adrs
+```
+
+## Local evidence on 2026-12-23
+
+The engine tests reproduced a lost external response and restart, rejected a
+second dispatch, fenced the old owner and required a human decision with
+evidence to close the run. The original step receipt survived closure. The
+[scenario integration test](../../rustok-automation/tests/scenario_graphql.rs)
+composed the two module registrations and GraphQL objects over SQLite. It
+verified a manual draft, a false condition, withdrawal for one tenant and
+cross-tenant journal isolation. The process contract example passed as a
+Rust documentation test. Both individual module validations passed.
+The final scoped run passed 47 Workflow, 12 Automation and 3 ports unit
+tests, 19 Leptos admin tests and 12 Next.js admin tests. Both Leptos
+packages also compiled with SSR enabled. The GraphQL test denied an
+attempt by a journal reader to submit a reconciliation decision.
+
+The repository manifest check stops on an existing mismatch between the
+Marketplace Listing admin dependency and the selected module inventory.
+It also fails on the pre-split checkout. No Marketplace module was activated
+as part of this change. The standalone admin delivery verifier reports
+the same pre-split issues with the host enabled-module resource and the
+page-builder backlog count. Neither module uses a client-only resource
+for its main screen.
+
+## PostgreSQL and browser verification on 2026-12-23
+
+PostgreSQL 16.13 passed three consecutive runs of the process test. Set
+`WORKFLOW_TEST_POSTGRES_URL` to a disposable PostgreSQL database with
+schema creation privileges and run the following command.
+
+```sh
+cargo test -p rustok-workflow --lib postgres_upgrade_and_process_recovery -- --ignored --nocapture
+```
+
+Each run creates an isolated schema, applies the prior migrations and seeds
+a definition and a completed execution. The continuation upgrade preserves
+both. The test rolls the migration back before admission and applies it
+again. A child process exits after a simulated HTTP dispatch, before a
+response. The test advances due times and releases three independent
+processes together through a database barrier. They call the worker's
+`recover_due` entry point. The 24 timers complete with one receipt each.
+The interrupted call retains one ambiguous receipt. Recovery does not
+redeliver it. Rollback is refused while there is active work, an unresolved
+effect or a recorded operator decision. The test removes the schema on
+success.
+
+Chrome with Playwright exercised the Next.js Workflow detail component
+and Leptos WorkflowAdmin compiled for CSR. Isolated browser hosts supplied
+a test session and routed requests to the composed GraphQL schema backed
+by PostgreSQL. The Next.js host supplied translation keys. Both clients
+inspected a wait, submitted an approval and confirmed cancellation of a
+different run. A direct database read confirmed two completed executions
+with the expected JSON signal and two cancelled executions. The first
+Leptos run exposed a nonreactive confirmation label. The successful repeat
+required the visible confirmation before submitting the mutation.
+
+## Open results
+
+Production data, actual remote side effects, full host startup, deployed
+authentication, routing and SSR hydration were outside this local exercise.
+Before release, repeat the cutover against a representative backup and
+verify the deployed worker and admin profiles.
 
 ## Change rules
 
-1. Keep workflow orchestration, ingress, and execution history in this module.
-2. Update local docs, `rustok-module.toml`, and event/capability documentation
-   with a workflow contract change.
-3. Update this status block and `docs/modules/registry.md` with an FFA/FBA
-   boundary change.
+Keep immutable native plan revisions, tenant policy and journal authority
+inside their declared boundaries. Preserve prior activity implementations
+until pending runs finish. Add release evidence here and in the
+[Automation plan](../../rustok-automation/docs/implementation-plan.md).

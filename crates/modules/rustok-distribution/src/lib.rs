@@ -383,6 +383,8 @@ pub fn build_registry() -> ModuleRegistry {
     let registry = registry.register(rustok_digital_key::DigitalKeyModule);
     #[cfg(feature = "mod-digiseller_connector")]
     let registry = registry.register(rustok_digiseller_connector::DigisellerConnectorModule);
+    #[cfg(feature = "mod-automation")]
+    let registry = registry.register(rustok_automation::AutomationModule);
     generated_promotions::register_promoted_modules(registry)
 }
 

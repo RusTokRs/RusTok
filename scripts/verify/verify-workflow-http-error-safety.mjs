@@ -11,7 +11,7 @@ const root = configuredRoot
 const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8');
 
 const controller = read('crates/modules/rustok-workflow/src/controllers/workflows.rs');
-const ownerError = read('crates/modules/rustok-workflow/src/error.rs');
+const ownerError = read('crates/modules/rustok-workflow/ports/src/error.rs');
 const ownerService = read('crates/modules/rustok-workflow/src/services/workflow_service.rs');
 const failures = [];
 

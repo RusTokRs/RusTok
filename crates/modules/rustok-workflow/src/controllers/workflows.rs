@@ -189,6 +189,7 @@ pub async fn create(
         "Permission denied: workflows:create required",
     )?;
 
+    runtime.require_author(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     let id = service
         .create(tenant.id, auth.human_user_id(), input)
@@ -210,6 +211,7 @@ pub async fn update(
         "Permission denied: workflows:update required",
     )?;
 
+    runtime.require_author(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     service
         .update(tenant.id, id, auth.human_user_id(), input)
@@ -230,6 +232,7 @@ pub async fn delete_workflow(
         "Permission denied: workflows:delete required",
     )?;
 
+    runtime.require_author(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     service
         .delete(tenant.id, id)
@@ -250,6 +253,7 @@ pub async fn activate(
         "Permission denied: workflows:update required",
     )?;
 
+    runtime.require_author(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     service
         .update(
@@ -278,6 +282,7 @@ pub async fn pause(
         "Permission denied: workflows:update required",
     )?;
 
+    runtime.require_author(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     service
         .update(
@@ -315,6 +320,7 @@ pub async fn trigger_manual(
         "Permission denied: workflows:execute required",
     )?;
 
+    runtime.require_author(tenant.id).await?;
     let execution_id = runtime
         .execution_service()
         .trigger_manual(

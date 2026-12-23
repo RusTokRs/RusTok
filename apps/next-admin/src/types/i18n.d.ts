@@ -108,12 +108,12 @@ export type AppMessageKey =
   | 'app.menu.profile'
   | 'app-menu-security'
   | 'app.menu.security'
-  | 'app-menu-signingOut'
-  | 'app.menu.signingOut'
   | 'app-menu-signOut'
   | 'app.menu.signOut'
   | 'app-menu-signOutFailed'
   | 'app.menu.signOutFailed'
+  | 'app-menu-signingOut'
+  | 'app.menu.signingOut'
   | 'app-menu-userInitial'
   | 'app.menu.userInitial'
   | 'app-nav-access'
@@ -128,6 +128,8 @@ export type AppMessageKey =
   | 'app.nav.appConnections'
   | 'app-nav-attributes'
   | 'app.nav.attributes'
+  | 'app-nav-automation'
+  | 'app.nav.automation'
   | 'app-nav-blog'
   | 'app.nav.blog'
   | 'app-nav-brands'
@@ -214,6 +216,8 @@ export type AppMessageKey =
   | 'app.nav.returnDecisions'
   | 'app-nav-roles'
   | 'app.nav.roles'
+  | 'app-nav-scenarios'
+  | 'app.nav.scenarios'
   | 'app-nav-search'
   | 'app.nav.search'
   | 'app-nav-security'
@@ -292,6 +296,62 @@ export type AppMessageKey =
   | 'auth.title'
   | 'auth-verifyEmailLink'
   | 'auth.verifyEmailLink'
+  | 'automation-activate'
+  | 'automation.activate'
+  | 'automation-append'
+  | 'automation.append'
+  | 'automation-back'
+  | 'automation.back'
+  | 'automation-choose'
+  | 'automation.choose'
+  | 'automation-config'
+  | 'automation.config'
+  | 'automation-description'
+  | 'automation.description'
+  | 'automation-edit'
+  | 'automation.edit'
+  | 'automation-empty'
+  | 'automation.empty'
+  | 'automation-list'
+  | 'automation.list'
+  | 'automation-name'
+  | 'automation.name'
+  | 'automation-new'
+  | 'automation.new'
+  | 'automation-pause'
+  | 'automation.pause'
+  | 'automation-payload'
+  | 'automation.payload'
+  | 'automation-policy'
+  | 'automation.policy'
+  | 'automation-prefix'
+  | 'automation.prefix'
+  | 'automation-remove'
+  | 'automation.remove'
+  | 'automation-restore'
+  | 'automation.restore'
+  | 'automation-run'
+  | 'automation.run'
+  | 'automation-save'
+  | 'automation.save'
+  | 'automation-secret'
+  | 'automation.secret'
+  | 'automation-slug'
+  | 'automation.slug'
+  | 'automation-steps'
+  | 'automation.steps'
+  | 'automation-templates'
+  | 'automation.templates'
+  | 'automation-title'
+  | 'automation.title'
+  | 'automation-trigger'
+  | 'automation.trigger'
+  | 'automation-type'
+  | 'automation.type'
+  | 'automation-use'
+  | 'automation.use'
+  | 'automation-versions'
+  | 'automation.versions'
   | 'blog-categories-actionsHeader'
   | 'blog.categories.actionsHeader'
   | 'blog-categories-add'
@@ -302,20 +362,20 @@ export type AppMessageKey =
   | 'blog.categories.confirmDelete'
   | 'blog-categories-create'
   | 'blog.categories.create'
-  | 'blog-categories-created'
-  | 'blog.categories.created'
   | 'blog-categories-createNewInstead'
   | 'blog.categories.createNewInstead'
+  | 'blog-categories-created'
+  | 'blog.categories.created'
   | 'blog-categories-delete'
   | 'blog.categories.delete'
   | 'blog-categories-deleteConfirm'
   | 'blog.categories.deleteConfirm'
-  | 'blog-categories-deleted'
-  | 'blog.categories.deleted'
   | 'blog-categories-deleteError'
   | 'blog.categories.deleteError'
   | 'blog-categories-deleteTitle'
   | 'blog.categories.deleteTitle'
+  | 'blog-categories-deleted'
+  | 'blog.categories.deleted'
   | 'blog-categories-edit'
   | 'blog.categories.edit'
   | 'blog-categories-editing'
@@ -452,10 +512,10 @@ export type AppMessageKey =
   | 'blog.form.createNewInstead'
   | 'blog-form-createTitle'
   | 'blog.form.createTitle'
-  | 'blog-form-editingBanner'
-  | 'blog.form.editingBanner'
   | 'blog-form-editTitle'
   | 'blog.form.editTitle'
+  | 'blog-form-editingBanner'
+  | 'blog.form.editingBanner'
   | 'blog-form-excerpt'
   | 'blog.form.excerpt'
   | 'blog-form-featuredImage'
@@ -516,10 +576,10 @@ export type AppMessageKey =
   | 'blog.moderation.loading'
   | 'blog-moderation-outcomeUnknown'
   | 'blog.moderation.outcomeUnknown'
-  | 'blog-moderation-pages'
-  | 'blog.moderation.pages'
   | 'blog-moderation-pageSummary'
   | 'blog.moderation.pageSummary'
+  | 'blog-moderation-pages'
+  | 'blog.moderation.pages'
   | 'blog-moderation-rejected'
   | 'blog.moderation.rejected'
   | 'blog-moderation-retry'
@@ -538,10 +598,10 @@ export type AppMessageKey =
   | 'blog.moderation.trash'
   | 'blog-moderation-unavailable'
   | 'blog.moderation.unavailable'
-  | 'blog-moderation-updated'
-  | 'blog.moderation.updated'
   | 'blog-moderation-updateError'
   | 'blog.moderation.updateError'
+  | 'blog-moderation-updated'
+  | 'blog.moderation.updated'
   | 'blog-pagination-next'
   | 'blog.pagination.next'
   | 'blog-pagination-previous'
@@ -612,16 +672,16 @@ export type AppMessageKey =
   | 'blog.table.allStatuses'
   | 'blog-table-archive'
   | 'blog.table.archive'
-  | 'blog-table-archived'
-  | 'blog.table.archived'
   | 'blog-table-archiveError'
   | 'blog.table.archiveError'
+  | 'blog-table-archived'
+  | 'blog.table.archived'
   | 'blog-table-delete'
   | 'blog.table.delete'
-  | 'blog-table-deleted'
-  | 'blog.table.deleted'
   | 'blog-table-deleteError'
   | 'blog.table.deleteError'
+  | 'blog-table-deleted'
+  | 'blog.table.deleted'
   | 'blog-table-edit'
   | 'blog.table.edit'
   | 'blog-table-filterAuthor'
@@ -954,12 +1014,12 @@ export type AppMessageKey =
   | 'digital.keys.help'
   | 'digital-keys-hideCode'
   | 'digital.keys.hideCode'
+  | 'digital-keys-importFile'
+  | 'digital.keys.importFile'
   | 'digital-keys-imported'
   | 'digital.keys.imported'
   | 'digital-keys-importedBatch'
   | 'digital.keys.importedBatch'
-  | 'digital-keys-importFile'
-  | 'digital.keys.importFile'
   | 'digital-keys-insufficient'
   | 'digital.keys.insufficient'
   | 'digital-keys-integer'
@@ -1046,6 +1106,12 @@ export type AppMessageKey =
   | 'digital.keys.pool'
   | 'digital-keys-poolHint'
   | 'digital.keys.poolHint'
+  | 'digital-keys-postIssue'
+  | 'digital.keys.postIssue'
+  | 'digital-keys-postMovement'
+  | 'digital.keys.postMovement'
+  | 'digital-keys-postReceipt'
+  | 'digital.keys.postReceipt'
   | 'digital-keys-postedBy'
   | 'digital.keys.postedBy'
   | 'digital-keys-postedJournalId'
@@ -1060,20 +1126,14 @@ export type AppMessageKey =
   | 'digital.keys.postingOperation'
   | 'digital-keys-postingUnconfirmed'
   | 'digital.keys.postingUnconfirmed'
-  | 'digital-keys-postIssue'
-  | 'digital.keys.postIssue'
-  | 'digital-keys-postMovement'
-  | 'digital.keys.postMovement'
-  | 'digital-keys-postReceipt'
-  | 'digital.keys.postReceipt'
   | 'digital-keys-previous'
   | 'digital.keys.previous'
   | 'digital-keys-receiptId'
   | 'digital.keys.receiptId'
-  | 'digital-keys-receivedAt'
-  | 'digital.keys.receivedAt'
   | 'digital-keys-receiveKeys'
   | 'digital.keys.receiveKeys'
+  | 'digital-keys-receivedAt'
+  | 'digital.keys.receivedAt'
   | 'digital-keys-recent'
   | 'digital.keys.recent'
   | 'digital-keys-recordedBy'
@@ -1096,10 +1156,10 @@ export type AppMessageKey =
   | 'digital.keys.review'
   | 'digital-keys-saleOrder'
   | 'digital.keys.saleOrder'
-  | 'digital-keys-salesChannel'
-  | 'digital.keys.salesChannel'
   | 'digital-keys-saleStore'
   | 'digital.keys.saleStore'
+  | 'digital-keys-salesChannel'
+  | 'digital.keys.salesChannel'
   | 'digital-keys-save'
   | 'digital.keys.save'
   | 'digital-keys-saved'
@@ -1606,10 +1666,10 @@ export type AppMessageKey =
   | 'pages.homepages.loading'
   | 'pages-homepages-noChannels'
   | 'pages.homepages.noChannels'
-  | 'pages-homepages-nonWebHint'
-  | 'pages.homepages.nonWebHint'
   | 'pages-homepages-noSlots'
   | 'pages.homepages.noSlots'
+  | 'pages-homepages-nonWebHint'
+  | 'pages.homepages.nonWebHint'
   | 'pages-homepages-notAssigned'
   | 'pages.homepages.notAssigned'
   | 'pages-homepages-overridden'
@@ -1654,10 +1714,10 @@ export type AppMessageKey =
   | 'pages.homepages.reload'
   | 'pages-homepages-save'
   | 'pages.homepages.save'
-  | 'pages-homepages-saved'
-  | 'pages.homepages.saved'
   | 'pages-homepages-saveError'
   | 'pages.homepages.saveError'
+  | 'pages-homepages-saved'
+  | 'pages.homepages.saved'
   | 'pages-homepages-section'
   | 'pages.homepages.section'
   | 'pages-homepages-shop'
@@ -1780,10 +1840,10 @@ export type AppMessageKey =
   | 'pages.starter.coverOpen'
   | 'pages-starter-delete'
   | 'pages.starter.delete'
-  | 'pages-starter-deleted'
-  | 'pages.starter.deleted'
   | 'pages-starter-deleteWarning'
   | 'pages.starter.deleteWarning'
+  | 'pages-starter-deleted'
+  | 'pages.starter.deleted'
   | 'pages-starter-description'
   | 'pages.starter.description'
   | 'pages-starter-edit'
@@ -1824,8 +1884,6 @@ export type AppMessageKey =
   | 'pages.starter.reload'
   | 'pages-starter-replaceCheck'
   | 'pages.starter.replaceCheck'
-  | 'pages-starter-replaced'
-  | 'pages.starter.replaced'
   | 'pages-starter-replaceEmpty'
   | 'pages.starter.replaceEmpty'
   | 'pages-starter-replaceHint'
@@ -1836,16 +1894,18 @@ export type AppMessageKey =
   | 'pages.starter.replaceSelect'
   | 'pages-starter-replaceTitle'
   | 'pages.starter.replaceTitle'
+  | 'pages-starter-replaced'
+  | 'pages.starter.replaced'
   | 'pages-starter-saveAction'
   | 'pages.starter.saveAction'
   | 'pages-starter-saveChanges'
   | 'pages.starter.saveChanges'
+  | 'pages-starter-saveTitle'
+  | 'pages.starter.saveTitle'
   | 'pages-starter-saved'
   | 'pages.starter.saved'
   | 'pages-starter-savedWarning'
   | 'pages.starter.savedWarning'
-  | 'pages-starter-saveTitle'
-  | 'pages.starter.saveTitle'
   | 'pages-starter-selectionError'
   | 'pages.starter.selectionError'
   | 'pages-starter-sourceLocale'
@@ -1916,8 +1976,6 @@ export type AppMessageKey =
   | 'product.attributeLifecycle.refOptionRule'
   | 'product-attributeLifecycle-refProductValue'
   | 'product.attributeLifecycle.refProductValue'
-  | 'product-attributeLifecycle-refresh'
-  | 'product.attributeLifecycle.refresh'
   | 'product-attributeLifecycle-refSchemaBinding'
   | 'product.attributeLifecycle.refSchemaBinding'
   | 'product-attributeLifecycle-refVariantAxis'
@@ -1926,6 +1984,8 @@ export type AppMessageKey =
   | 'product.attributeLifecycle.refVariantValue'
   | 'product-attributeLifecycle-refVirtualCategory'
   | 'product.attributeLifecycle.refVirtualCategory'
+  | 'product-attributeLifecycle-refresh'
+  | 'product.attributeLifecycle.refresh'
   | 'product-attributeLifecycle-restore'
   | 'product.attributeLifecycle.restore'
   | 'product-attributeLifecycle-selection'
@@ -2110,10 +2170,10 @@ export type AppMessageKey =
   | 'product.categoryImage.reload'
   | 'product-categoryImage-save'
   | 'product.categoryImage.save'
-  | 'product-categoryImage-saved'
-  | 'product.categoryImage.saved'
   | 'product-categoryImage-saveError'
   | 'product.categoryImage.saveError'
+  | 'product-categoryImage-saved'
+  | 'product.categoryImage.saved'
   | 'product-categoryImage-selected'
   | 'product.categoryImage.selected'
   | 'product-categoryImage-title'
@@ -2730,12 +2790,12 @@ export type AppMessageKey =
   | 'register.verifyTokenUnusable'
   | 'reset-badge'
   | 'reset.badge'
-  | 'reset-confirmationUnconfirmed'
-  | 'reset.confirmationUnconfirmed'
   | 'reset-confirmPasswordLabel'
   | 'reset.confirmPasswordLabel'
   | 'reset-confirmRejected'
   | 'reset.confirmRejected'
+  | 'reset-confirmationUnconfirmed'
+  | 'reset.confirmationUnconfirmed'
   | 'reset-emailLabel'
   | 'reset.emailLabel'
   | 'reset-errorRequired'
@@ -2918,6 +2978,8 @@ export type AppMessageKey =
   | 'security.sessionRevoke'
   | 'security-sessionRevoking'
   | 'security.sessionRevoking'
+  | 'security-sessionTimeUnavailable'
+  | 'security.sessionTimeUnavailable'
   | 'security-sessionsFirst'
   | 'security.sessionsFirst'
   | 'security-sessionsNext'
@@ -2926,8 +2988,6 @@ export type AppMessageKey =
   | 'security.sessionsSubtitle'
   | 'security-sessionsTitle'
   | 'security.sessionsTitle'
-  | 'security-sessionTimeUnavailable'
-  | 'security.sessionTimeUnavailable'
   | 'security-signOutAll'
   | 'security.signOutAll'
   | 'security-subtitle'
@@ -3126,6 +3186,8 @@ export type AppMessageKey =
   | 'translation.field.glossaryRevision'
   | 'translation-field-importDocument'
   | 'translation.field.importDocument'
+  | 'translation-field-inReviewItems'
+  | 'translation.field.inReviewItems'
   | 'translation-field-includeExpired'
   | 'translation.field.includeExpired'
   | 'translation-field-includeResolved'
@@ -3134,8 +3196,6 @@ export type AppMessageKey =
   | 'translation.field.includeTombstoned'
   | 'translation-field-includeUnassigned'
   | 'translation.field.includeUnassigned'
-  | 'translation-field-inReviewItems'
-  | 'translation.field.inReviewItems'
   | 'translation-field-interchangeArtifactDocument'
   | 'translation.field.interchangeArtifactDocument'
   | 'translation-field-interchangeArtifactExpiry'
@@ -3220,14 +3280,14 @@ export type AppMessageKey =
   | 'translation.field.retainUntil'
   | 'translation-field-retentionPolicy'
   | 'translation.field.retentionPolicy'
+  | 'translation-field-reviewRequired'
+  | 'translation.field.reviewRequired'
   | 'translation-field-reviewer'
   | 'translation.field.reviewer'
   | 'translation-field-reviewerQueueLimit'
   | 'translation.field.reviewerQueueLimit'
   | 'translation-field-reviewers'
   | 'translation.field.reviewers'
-  | 'translation-field-reviewRequired'
-  | 'translation.field.reviewRequired'
   | 'translation-field-revision'
   | 'translation.field.revision'
   | 'translation-field-sourceCharacters'
@@ -3254,10 +3314,10 @@ export type AppMessageKey =
   | 'translation.field.targetLocaleFilter'
   | 'translation-field-targetRevision'
   | 'translation.field.targetRevision'
-  | 'translation-field-targets'
-  | 'translation.field.targets'
   | 'translation-field-targetText'
   | 'translation.field.targetText'
+  | 'translation-field-targets'
+  | 'translation.field.targets'
   | 'translation-field-tone'
   | 'translation.field.tone'
   | 'translation-field-totalItems'
@@ -3692,6 +3752,12 @@ export type AppMessageKey =
   | 'users.invites.invalidDates'
   | 'users-invites-issueButton'
   | 'users.invites.issueButton'
+  | 'users-invites-issueSubmit'
+  | 'users.invites.issueSubmit'
+  | 'users-invites-issueTitle'
+  | 'users.invites.issueTitle'
+  | 'users-invites-issueUnconfirmed'
+  | 'users.invites.issueUnconfirmed'
   | 'users-invites-issued'
   | 'users.invites.issued'
   | 'users-invites-issuedFrom'
@@ -3700,12 +3766,6 @@ export type AppMessageKey =
   | 'users.invites.issuedNotice'
   | 'users-invites-issuedThrough'
   | 'users.invites.issuedThrough'
-  | 'users-invites-issueSubmit'
-  | 'users.invites.issueSubmit'
-  | 'users-invites-issueTitle'
-  | 'users.invites.issueTitle'
-  | 'users-invites-issueUnconfirmed'
-  | 'users.invites.issueUnconfirmed'
   | 'users-invites-issuing'
   | 'users.invites.issuing'
   | 'users-invites-loadError'
@@ -3716,14 +3776,14 @@ export type AppMessageKey =
   | 'users.invites.noMatches'
   | 'users-invites-revoke'
   | 'users.invites.revoke'
-  | 'users-invites-revoked'
-  | 'users.invites.revoked'
   | 'users-invites-revokeDescription'
   | 'users.invites.revokeDescription'
   | 'users-invites-revokeTitle'
   | 'users.invites.revokeTitle'
   | 'users-invites-revokeUnconfirmed'
   | 'users.invites.revokeUnconfirmed'
+  | 'users-invites-revoked'
+  | 'users.invites.revoked'
   | 'users-invites-revoking'
   | 'users.invites.revoking'
   | 'users-invites-roleColumn'
@@ -3810,14 +3870,46 @@ export type AppMessageKey =
   | 'users.toast.update.error'
   | 'users-toast-update-success'
   | 'users.toast.update.success'
+  | 'workflow-attest'
+  | 'workflow.attest'
+  | 'workflow-cancel'
+  | 'workflow.cancel'
+  | 'workflow-closeRun'
+  | 'workflow.closeRun'
+  | 'workflow-confirm'
+  | 'workflow.confirm'
+  | 'workflow-emptyRuns'
+  | 'workflow.emptyRuns'
+  | 'workflow-evidence'
+  | 'workflow.evidence'
   | 'workflow-failures'
   | 'workflow.failures'
+  | 'workflow-inspect'
+  | 'workflow.inspect'
+  | 'workflow-missing'
+  | 'workflow.missing'
   | 'workflow-name'
   | 'workflow.name'
+  | 'workflow-noReview'
+  | 'workflow.noReview'
+  | 'workflow-noWait'
+  | 'workflow.noWait'
+  | 'workflow-review'
+  | 'workflow.review'
+  | 'workflow-runs'
+  | 'workflow.runs'
+  | 'workflow-signal'
+  | 'workflow.signal'
   | 'workflow-status'
   | 'workflow.status'
+  | 'workflow-steps'
+  | 'workflow.steps'
+  | 'workflow-trigger'
+  | 'workflow.trigger'
   | 'workflow-updated-at'
-  | 'workflow.updated.at';
+  | 'workflow.updated.at'
+  | 'workflow-versions'
+  | 'workflow.versions';
 
 export interface AppMessageArgs {
   'acceptInvite-acceptedNotice'?: Record<string, never>;
@@ -3926,12 +4018,12 @@ export interface AppMessageArgs {
   'app.menu.profile'?: Record<string, never>;
   'app-menu-security'?: Record<string, never>;
   'app.menu.security'?: Record<string, never>;
-  'app-menu-signingOut'?: Record<string, never>;
-  'app.menu.signingOut'?: Record<string, never>;
   'app-menu-signOut'?: Record<string, never>;
   'app.menu.signOut'?: Record<string, never>;
   'app-menu-signOutFailed'?: Record<string, never>;
   'app.menu.signOutFailed'?: Record<string, never>;
+  'app-menu-signingOut'?: Record<string, never>;
+  'app.menu.signingOut'?: Record<string, never>;
   'app-menu-userInitial'?: Record<string, never>;
   'app.menu.userInitial'?: Record<string, never>;
   'app-nav-access'?: Record<string, never>;
@@ -3946,6 +4038,8 @@ export interface AppMessageArgs {
   'app.nav.appConnections'?: Record<string, never>;
   'app-nav-attributes'?: Record<string, never>;
   'app.nav.attributes'?: Record<string, never>;
+  'app-nav-automation'?: Record<string, never>;
+  'app.nav.automation'?: Record<string, never>;
   'app-nav-blog'?: Record<string, never>;
   'app.nav.blog'?: Record<string, never>;
   'app-nav-brands'?: Record<string, never>;
@@ -4032,6 +4126,8 @@ export interface AppMessageArgs {
   'app.nav.returnDecisions'?: Record<string, never>;
   'app-nav-roles'?: Record<string, never>;
   'app.nav.roles'?: Record<string, never>;
+  'app-nav-scenarios'?: Record<string, never>;
+  'app.nav.scenarios'?: Record<string, never>;
   'app-nav-search'?: Record<string, never>;
   'app.nav.search'?: Record<string, never>;
   'app-nav-security'?: Record<string, never>;
@@ -4110,6 +4206,62 @@ export interface AppMessageArgs {
   'auth.title'?: Record<string, never>;
   'auth-verifyEmailLink'?: Record<string, never>;
   'auth.verifyEmailLink'?: Record<string, never>;
+  'automation-activate'?: Record<string, never>;
+  'automation.activate'?: Record<string, never>;
+  'automation-append'?: Record<string, never>;
+  'automation.append'?: Record<string, never>;
+  'automation-back'?: Record<string, never>;
+  'automation.back'?: Record<string, never>;
+  'automation-choose'?: Record<string, never>;
+  'automation.choose'?: Record<string, never>;
+  'automation-config'?: Record<string, never>;
+  'automation.config'?: Record<string, never>;
+  'automation-description'?: Record<string, never>;
+  'automation.description'?: Record<string, never>;
+  'automation-edit'?: Record<string, never>;
+  'automation.edit'?: Record<string, never>;
+  'automation-empty'?: Record<string, never>;
+  'automation.empty'?: Record<string, never>;
+  'automation-list'?: Record<string, never>;
+  'automation.list'?: Record<string, never>;
+  'automation-name'?: Record<string, never>;
+  'automation.name'?: Record<string, never>;
+  'automation-new'?: Record<string, never>;
+  'automation.new'?: Record<string, never>;
+  'automation-pause'?: Record<string, never>;
+  'automation.pause'?: Record<string, never>;
+  'automation-payload'?: Record<string, never>;
+  'automation.payload'?: Record<string, never>;
+  'automation-policy'?: Record<string, never>;
+  'automation.policy'?: Record<string, never>;
+  'automation-prefix'?: Record<string, never>;
+  'automation.prefix'?: Record<string, never>;
+  'automation-remove'?: Record<string, never>;
+  'automation.remove'?: Record<string, never>;
+  'automation-restore'?: Record<string, never>;
+  'automation.restore'?: Record<string, never>;
+  'automation-run'?: Record<string, never>;
+  'automation.run'?: Record<string, never>;
+  'automation-save'?: Record<string, never>;
+  'automation.save'?: Record<string, never>;
+  'automation-secret'?: Record<string, never>;
+  'automation.secret'?: Record<string, never>;
+  'automation-slug'?: Record<string, never>;
+  'automation.slug'?: Record<string, never>;
+  'automation-steps'?: Record<string, never>;
+  'automation.steps'?: Record<string, never>;
+  'automation-templates'?: Record<string, never>;
+  'automation.templates'?: Record<string, never>;
+  'automation-title'?: Record<string, never>;
+  'automation.title'?: Record<string, never>;
+  'automation-trigger'?: Record<string, never>;
+  'automation.trigger'?: Record<string, never>;
+  'automation-type'?: Record<string, never>;
+  'automation.type'?: Record<string, never>;
+  'automation-use'?: Record<string, never>;
+  'automation.use'?: Record<string, never>;
+  'automation-versions'?: Record<string, never>;
+  'automation.versions'?: Record<string, never>;
   'blog-categories-actionsHeader'?: Record<string, never>;
   'blog.categories.actionsHeader'?: Record<string, never>;
   'blog-categories-add'?: Record<string, never>;
@@ -4120,20 +4272,20 @@ export interface AppMessageArgs {
   'blog.categories.confirmDelete'?: Record<string, never>;
   'blog-categories-create'?: Record<string, never>;
   'blog.categories.create'?: Record<string, never>;
-  'blog-categories-created'?: Record<string, never>;
-  'blog.categories.created'?: Record<string, never>;
   'blog-categories-createNewInstead'?: Record<string, never>;
   'blog.categories.createNewInstead'?: Record<string, never>;
+  'blog-categories-created'?: Record<string, never>;
+  'blog.categories.created'?: Record<string, never>;
   'blog-categories-delete'?: Record<string, never>;
   'blog.categories.delete'?: Record<string, never>;
   'blog-categories-deleteConfirm': { 'name': string | number | Date };
   'blog.categories.deleteConfirm': { 'name': string | number | Date };
-  'blog-categories-deleted'?: Record<string, never>;
-  'blog.categories.deleted'?: Record<string, never>;
   'blog-categories-deleteError'?: Record<string, never>;
   'blog.categories.deleteError'?: Record<string, never>;
   'blog-categories-deleteTitle'?: Record<string, never>;
   'blog.categories.deleteTitle'?: Record<string, never>;
+  'blog-categories-deleted'?: Record<string, never>;
+  'blog.categories.deleted'?: Record<string, never>;
   'blog-categories-edit'?: Record<string, never>;
   'blog.categories.edit'?: Record<string, never>;
   'blog-categories-editing'?: Record<string, never>;
@@ -4270,10 +4422,10 @@ export interface AppMessageArgs {
   'blog.form.createNewInstead'?: Record<string, never>;
   'blog-form-createTitle'?: Record<string, never>;
   'blog.form.createTitle'?: Record<string, never>;
-  'blog-form-editingBanner': { 'id': string | number | Date };
-  'blog.form.editingBanner': { 'id': string | number | Date };
   'blog-form-editTitle'?: Record<string, never>;
   'blog.form.editTitle'?: Record<string, never>;
+  'blog-form-editingBanner': { 'id': string | number | Date };
+  'blog.form.editingBanner': { 'id': string | number | Date };
   'blog-form-excerpt'?: Record<string, never>;
   'blog.form.excerpt'?: Record<string, never>;
   'blog-form-featuredImage'?: Record<string, never>;
@@ -4334,10 +4486,10 @@ export interface AppMessageArgs {
   'blog.moderation.loading'?: Record<string, never>;
   'blog-moderation-outcomeUnknown'?: Record<string, never>;
   'blog.moderation.outcomeUnknown'?: Record<string, never>;
-  'blog-moderation-pages'?: Record<string, never>;
-  'blog.moderation.pages'?: Record<string, never>;
   'blog-moderation-pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
   'blog.moderation.pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
+  'blog-moderation-pages'?: Record<string, never>;
+  'blog.moderation.pages'?: Record<string, never>;
   'blog-moderation-rejected'?: Record<string, never>;
   'blog.moderation.rejected'?: Record<string, never>;
   'blog-moderation-retry'?: Record<string, never>;
@@ -4356,10 +4508,10 @@ export interface AppMessageArgs {
   'blog.moderation.trash'?: Record<string, never>;
   'blog-moderation-unavailable'?: Record<string, never>;
   'blog.moderation.unavailable'?: Record<string, never>;
-  'blog-moderation-updated'?: Record<string, never>;
-  'blog.moderation.updated'?: Record<string, never>;
   'blog-moderation-updateError'?: Record<string, never>;
   'blog.moderation.updateError'?: Record<string, never>;
+  'blog-moderation-updated'?: Record<string, never>;
+  'blog.moderation.updated'?: Record<string, never>;
   'blog-pagination-next'?: Record<string, never>;
   'blog.pagination.next'?: Record<string, never>;
   'blog-pagination-previous'?: Record<string, never>;
@@ -4430,16 +4582,16 @@ export interface AppMessageArgs {
   'blog.table.allStatuses'?: Record<string, never>;
   'blog-table-archive'?: Record<string, never>;
   'blog.table.archive'?: Record<string, never>;
-  'blog-table-archived'?: Record<string, never>;
-  'blog.table.archived'?: Record<string, never>;
   'blog-table-archiveError'?: Record<string, never>;
   'blog.table.archiveError'?: Record<string, never>;
+  'blog-table-archived'?: Record<string, never>;
+  'blog.table.archived'?: Record<string, never>;
   'blog-table-delete'?: Record<string, never>;
   'blog.table.delete'?: Record<string, never>;
-  'blog-table-deleted'?: Record<string, never>;
-  'blog.table.deleted'?: Record<string, never>;
   'blog-table-deleteError'?: Record<string, never>;
   'blog.table.deleteError'?: Record<string, never>;
+  'blog-table-deleted'?: Record<string, never>;
+  'blog.table.deleted'?: Record<string, never>;
   'blog-table-edit'?: Record<string, never>;
   'blog.table.edit'?: Record<string, never>;
   'blog-table-filterAuthor'?: Record<string, never>;
@@ -4772,12 +4924,12 @@ export interface AppMessageArgs {
   'digital.keys.help'?: Record<string, never>;
   'digital-keys-hideCode'?: Record<string, never>;
   'digital.keys.hideCode'?: Record<string, never>;
+  'digital-keys-importFile'?: Record<string, never>;
+  'digital.keys.importFile'?: Record<string, never>;
   'digital-keys-imported'?: Record<string, never>;
   'digital.keys.imported'?: Record<string, never>;
   'digital-keys-importedBatch'?: Record<string, never>;
   'digital.keys.importedBatch'?: Record<string, never>;
-  'digital-keys-importFile'?: Record<string, never>;
-  'digital.keys.importFile'?: Record<string, never>;
   'digital-keys-insufficient'?: Record<string, never>;
   'digital.keys.insufficient'?: Record<string, never>;
   'digital-keys-integer'?: Record<string, never>;
@@ -4864,6 +5016,12 @@ export interface AppMessageArgs {
   'digital.keys.pool'?: Record<string, never>;
   'digital-keys-poolHint'?: Record<string, never>;
   'digital.keys.poolHint'?: Record<string, never>;
+  'digital-keys-postIssue'?: Record<string, never>;
+  'digital.keys.postIssue'?: Record<string, never>;
+  'digital-keys-postMovement'?: Record<string, never>;
+  'digital.keys.postMovement'?: Record<string, never>;
+  'digital-keys-postReceipt'?: Record<string, never>;
+  'digital.keys.postReceipt'?: Record<string, never>;
   'digital-keys-postedBy'?: Record<string, never>;
   'digital.keys.postedBy'?: Record<string, never>;
   'digital-keys-postedJournalId'?: Record<string, never>;
@@ -4878,20 +5036,14 @@ export interface AppMessageArgs {
   'digital.keys.postingOperation'?: Record<string, never>;
   'digital-keys-postingUnconfirmed'?: Record<string, never>;
   'digital.keys.postingUnconfirmed'?: Record<string, never>;
-  'digital-keys-postIssue'?: Record<string, never>;
-  'digital.keys.postIssue'?: Record<string, never>;
-  'digital-keys-postMovement'?: Record<string, never>;
-  'digital.keys.postMovement'?: Record<string, never>;
-  'digital-keys-postReceipt'?: Record<string, never>;
-  'digital.keys.postReceipt'?: Record<string, never>;
   'digital-keys-previous'?: Record<string, never>;
   'digital.keys.previous'?: Record<string, never>;
   'digital-keys-receiptId'?: Record<string, never>;
   'digital.keys.receiptId'?: Record<string, never>;
-  'digital-keys-receivedAt'?: Record<string, never>;
-  'digital.keys.receivedAt'?: Record<string, never>;
   'digital-keys-receiveKeys'?: Record<string, never>;
   'digital.keys.receiveKeys'?: Record<string, never>;
+  'digital-keys-receivedAt'?: Record<string, never>;
+  'digital.keys.receivedAt'?: Record<string, never>;
   'digital-keys-recent'?: Record<string, never>;
   'digital.keys.recent'?: Record<string, never>;
   'digital-keys-recordedBy'?: Record<string, never>;
@@ -4914,10 +5066,10 @@ export interface AppMessageArgs {
   'digital.keys.review'?: Record<string, never>;
   'digital-keys-saleOrder'?: Record<string, never>;
   'digital.keys.saleOrder'?: Record<string, never>;
-  'digital-keys-salesChannel'?: Record<string, never>;
-  'digital.keys.salesChannel'?: Record<string, never>;
   'digital-keys-saleStore'?: Record<string, never>;
   'digital.keys.saleStore'?: Record<string, never>;
+  'digital-keys-salesChannel'?: Record<string, never>;
+  'digital.keys.salesChannel'?: Record<string, never>;
   'digital-keys-save'?: Record<string, never>;
   'digital.keys.save'?: Record<string, never>;
   'digital-keys-saved'?: Record<string, never>;
@@ -5424,10 +5576,10 @@ export interface AppMessageArgs {
   'pages.homepages.loading'?: Record<string, never>;
   'pages-homepages-noChannels'?: Record<string, never>;
   'pages.homepages.noChannels'?: Record<string, never>;
-  'pages-homepages-nonWebHint'?: Record<string, never>;
-  'pages.homepages.nonWebHint'?: Record<string, never>;
   'pages-homepages-noSlots'?: Record<string, never>;
   'pages.homepages.noSlots'?: Record<string, never>;
+  'pages-homepages-nonWebHint'?: Record<string, never>;
+  'pages.homepages.nonWebHint'?: Record<string, never>;
   'pages-homepages-notAssigned'?: Record<string, never>;
   'pages.homepages.notAssigned'?: Record<string, never>;
   'pages-homepages-overridden'?: Record<string, never>;
@@ -5472,10 +5624,10 @@ export interface AppMessageArgs {
   'pages.homepages.reload'?: Record<string, never>;
   'pages-homepages-save'?: Record<string, never>;
   'pages.homepages.save'?: Record<string, never>;
-  'pages-homepages-saved'?: Record<string, never>;
-  'pages.homepages.saved'?: Record<string, never>;
   'pages-homepages-saveError'?: Record<string, never>;
   'pages.homepages.saveError'?: Record<string, never>;
+  'pages-homepages-saved'?: Record<string, never>;
+  'pages.homepages.saved'?: Record<string, never>;
   'pages-homepages-section'?: Record<string, never>;
   'pages.homepages.section'?: Record<string, never>;
   'pages-homepages-shop'?: Record<string, never>;
@@ -5598,10 +5750,10 @@ export interface AppMessageArgs {
   'pages.starter.coverOpen'?: Record<string, never>;
   'pages-starter-delete'?: Record<string, never>;
   'pages.starter.delete'?: Record<string, never>;
-  'pages-starter-deleted'?: Record<string, never>;
-  'pages.starter.deleted'?: Record<string, never>;
   'pages-starter-deleteWarning'?: Record<string, never>;
   'pages.starter.deleteWarning'?: Record<string, never>;
+  'pages-starter-deleted'?: Record<string, never>;
+  'pages.starter.deleted'?: Record<string, never>;
   'pages-starter-description'?: Record<string, never>;
   'pages.starter.description'?: Record<string, never>;
   'pages-starter-edit'?: Record<string, never>;
@@ -5642,8 +5794,6 @@ export interface AppMessageArgs {
   'pages.starter.reload'?: Record<string, never>;
   'pages-starter-replaceCheck'?: Record<string, never>;
   'pages.starter.replaceCheck'?: Record<string, never>;
-  'pages-starter-replaced'?: Record<string, never>;
-  'pages.starter.replaced'?: Record<string, never>;
   'pages-starter-replaceEmpty'?: Record<string, never>;
   'pages.starter.replaceEmpty'?: Record<string, never>;
   'pages-starter-replaceHint'?: Record<string, never>;
@@ -5654,16 +5804,18 @@ export interface AppMessageArgs {
   'pages.starter.replaceSelect'?: Record<string, never>;
   'pages-starter-replaceTitle'?: Record<string, never>;
   'pages.starter.replaceTitle'?: Record<string, never>;
+  'pages-starter-replaced'?: Record<string, never>;
+  'pages.starter.replaced'?: Record<string, never>;
   'pages-starter-saveAction'?: Record<string, never>;
   'pages.starter.saveAction'?: Record<string, never>;
   'pages-starter-saveChanges'?: Record<string, never>;
   'pages.starter.saveChanges'?: Record<string, never>;
+  'pages-starter-saveTitle'?: Record<string, never>;
+  'pages.starter.saveTitle'?: Record<string, never>;
   'pages-starter-saved'?: Record<string, never>;
   'pages.starter.saved'?: Record<string, never>;
   'pages-starter-savedWarning'?: Record<string, never>;
   'pages.starter.savedWarning'?: Record<string, never>;
-  'pages-starter-saveTitle'?: Record<string, never>;
-  'pages.starter.saveTitle'?: Record<string, never>;
   'pages-starter-selectionError'?: Record<string, never>;
   'pages.starter.selectionError'?: Record<string, never>;
   'pages-starter-sourceLocale'?: Record<string, never>;
@@ -5734,8 +5886,6 @@ export interface AppMessageArgs {
   'product.attributeLifecycle.refOptionRule'?: Record<string, never>;
   'product-attributeLifecycle-refProductValue'?: Record<string, never>;
   'product.attributeLifecycle.refProductValue'?: Record<string, never>;
-  'product-attributeLifecycle-refresh'?: Record<string, never>;
-  'product.attributeLifecycle.refresh'?: Record<string, never>;
   'product-attributeLifecycle-refSchemaBinding'?: Record<string, never>;
   'product.attributeLifecycle.refSchemaBinding'?: Record<string, never>;
   'product-attributeLifecycle-refVariantAxis'?: Record<string, never>;
@@ -5744,6 +5894,8 @@ export interface AppMessageArgs {
   'product.attributeLifecycle.refVariantValue'?: Record<string, never>;
   'product-attributeLifecycle-refVirtualCategory'?: Record<string, never>;
   'product.attributeLifecycle.refVirtualCategory'?: Record<string, never>;
+  'product-attributeLifecycle-refresh'?: Record<string, never>;
+  'product.attributeLifecycle.refresh'?: Record<string, never>;
   'product-attributeLifecycle-restore'?: Record<string, never>;
   'product.attributeLifecycle.restore'?: Record<string, never>;
   'product-attributeLifecycle-selection'?: Record<string, never>;
@@ -5928,10 +6080,10 @@ export interface AppMessageArgs {
   'product.categoryImage.reload'?: Record<string, never>;
   'product-categoryImage-save'?: Record<string, never>;
   'product.categoryImage.save'?: Record<string, never>;
-  'product-categoryImage-saved'?: Record<string, never>;
-  'product.categoryImage.saved'?: Record<string, never>;
   'product-categoryImage-saveError'?: Record<string, never>;
   'product.categoryImage.saveError'?: Record<string, never>;
+  'product-categoryImage-saved'?: Record<string, never>;
+  'product.categoryImage.saved'?: Record<string, never>;
   'product-categoryImage-selected'?: Record<string, never>;
   'product.categoryImage.selected'?: Record<string, never>;
   'product-categoryImage-title'?: Record<string, never>;
@@ -6548,12 +6700,12 @@ export interface AppMessageArgs {
   'register.verifyTokenUnusable'?: Record<string, never>;
   'reset-badge'?: Record<string, never>;
   'reset.badge'?: Record<string, never>;
-  'reset-confirmationUnconfirmed'?: Record<string, never>;
-  'reset.confirmationUnconfirmed'?: Record<string, never>;
   'reset-confirmPasswordLabel'?: Record<string, never>;
   'reset.confirmPasswordLabel'?: Record<string, never>;
   'reset-confirmRejected'?: Record<string, never>;
   'reset.confirmRejected'?: Record<string, never>;
+  'reset-confirmationUnconfirmed'?: Record<string, never>;
+  'reset.confirmationUnconfirmed'?: Record<string, never>;
   'reset-emailLabel'?: Record<string, never>;
   'reset.emailLabel'?: Record<string, never>;
   'reset-errorRequired'?: Record<string, never>;
@@ -6736,6 +6888,8 @@ export interface AppMessageArgs {
   'security.sessionRevoke'?: Record<string, never>;
   'security-sessionRevoking'?: Record<string, never>;
   'security.sessionRevoking'?: Record<string, never>;
+  'security-sessionTimeUnavailable'?: Record<string, never>;
+  'security.sessionTimeUnavailable'?: Record<string, never>;
   'security-sessionsFirst'?: Record<string, never>;
   'security.sessionsFirst'?: Record<string, never>;
   'security-sessionsNext'?: Record<string, never>;
@@ -6744,8 +6898,6 @@ export interface AppMessageArgs {
   'security.sessionsSubtitle'?: Record<string, never>;
   'security-sessionsTitle'?: Record<string, never>;
   'security.sessionsTitle'?: Record<string, never>;
-  'security-sessionTimeUnavailable'?: Record<string, never>;
-  'security.sessionTimeUnavailable'?: Record<string, never>;
   'security-signOutAll'?: Record<string, never>;
   'security.signOutAll'?: Record<string, never>;
   'security-subtitle'?: Record<string, never>;
@@ -6944,6 +7096,8 @@ export interface AppMessageArgs {
   'translation.field.glossaryRevision'?: Record<string, never>;
   'translation-field-importDocument'?: Record<string, never>;
   'translation.field.importDocument'?: Record<string, never>;
+  'translation-field-inReviewItems'?: Record<string, never>;
+  'translation.field.inReviewItems'?: Record<string, never>;
   'translation-field-includeExpired'?: Record<string, never>;
   'translation.field.includeExpired'?: Record<string, never>;
   'translation-field-includeResolved'?: Record<string, never>;
@@ -6952,8 +7106,6 @@ export interface AppMessageArgs {
   'translation.field.includeTombstoned'?: Record<string, never>;
   'translation-field-includeUnassigned'?: Record<string, never>;
   'translation.field.includeUnassigned'?: Record<string, never>;
-  'translation-field-inReviewItems'?: Record<string, never>;
-  'translation.field.inReviewItems'?: Record<string, never>;
   'translation-field-interchangeArtifactDocument'?: Record<string, never>;
   'translation.field.interchangeArtifactDocument'?: Record<string, never>;
   'translation-field-interchangeArtifactExpiry'?: Record<string, never>;
@@ -7038,14 +7190,14 @@ export interface AppMessageArgs {
   'translation.field.retainUntil'?: Record<string, never>;
   'translation-field-retentionPolicy'?: Record<string, never>;
   'translation.field.retentionPolicy'?: Record<string, never>;
+  'translation-field-reviewRequired'?: Record<string, never>;
+  'translation.field.reviewRequired'?: Record<string, never>;
   'translation-field-reviewer'?: Record<string, never>;
   'translation.field.reviewer'?: Record<string, never>;
   'translation-field-reviewerQueueLimit'?: Record<string, never>;
   'translation.field.reviewerQueueLimit'?: Record<string, never>;
   'translation-field-reviewers'?: Record<string, never>;
   'translation.field.reviewers'?: Record<string, never>;
-  'translation-field-reviewRequired'?: Record<string, never>;
-  'translation.field.reviewRequired'?: Record<string, never>;
   'translation-field-revision'?: Record<string, never>;
   'translation.field.revision'?: Record<string, never>;
   'translation-field-sourceCharacters'?: Record<string, never>;
@@ -7072,10 +7224,10 @@ export interface AppMessageArgs {
   'translation.field.targetLocaleFilter'?: Record<string, never>;
   'translation-field-targetRevision'?: Record<string, never>;
   'translation.field.targetRevision'?: Record<string, never>;
-  'translation-field-targets'?: Record<string, never>;
-  'translation.field.targets'?: Record<string, never>;
   'translation-field-targetText'?: Record<string, never>;
   'translation.field.targetText'?: Record<string, never>;
+  'translation-field-targets'?: Record<string, never>;
+  'translation.field.targets'?: Record<string, never>;
   'translation-field-tone'?: Record<string, never>;
   'translation.field.tone'?: Record<string, never>;
   'translation-field-totalItems'?: Record<string, never>;
@@ -7510,6 +7662,12 @@ export interface AppMessageArgs {
   'users.invites.invalidDates'?: Record<string, never>;
   'users-invites-issueButton'?: Record<string, never>;
   'users.invites.issueButton'?: Record<string, never>;
+  'users-invites-issueSubmit'?: Record<string, never>;
+  'users.invites.issueSubmit'?: Record<string, never>;
+  'users-invites-issueTitle'?: Record<string, never>;
+  'users.invites.issueTitle'?: Record<string, never>;
+  'users-invites-issueUnconfirmed'?: Record<string, never>;
+  'users.invites.issueUnconfirmed'?: Record<string, never>;
   'users-invites-issued'?: Record<string, never>;
   'users.invites.issued'?: Record<string, never>;
   'users-invites-issuedFrom'?: Record<string, never>;
@@ -7518,12 +7676,6 @@ export interface AppMessageArgs {
   'users.invites.issuedNotice'?: Record<string, never>;
   'users-invites-issuedThrough'?: Record<string, never>;
   'users.invites.issuedThrough'?: Record<string, never>;
-  'users-invites-issueSubmit'?: Record<string, never>;
-  'users.invites.issueSubmit'?: Record<string, never>;
-  'users-invites-issueTitle'?: Record<string, never>;
-  'users.invites.issueTitle'?: Record<string, never>;
-  'users-invites-issueUnconfirmed'?: Record<string, never>;
-  'users.invites.issueUnconfirmed'?: Record<string, never>;
   'users-invites-issuing'?: Record<string, never>;
   'users.invites.issuing'?: Record<string, never>;
   'users-invites-loadError'?: Record<string, never>;
@@ -7534,14 +7686,14 @@ export interface AppMessageArgs {
   'users.invites.noMatches'?: Record<string, never>;
   'users-invites-revoke'?: Record<string, never>;
   'users.invites.revoke'?: Record<string, never>;
-  'users-invites-revoked'?: Record<string, never>;
-  'users.invites.revoked'?: Record<string, never>;
   'users-invites-revokeDescription': { 'email': string | number | Date };
   'users.invites.revokeDescription': { 'email': string | number | Date };
   'users-invites-revokeTitle'?: Record<string, never>;
   'users.invites.revokeTitle'?: Record<string, never>;
   'users-invites-revokeUnconfirmed'?: Record<string, never>;
   'users.invites.revokeUnconfirmed'?: Record<string, never>;
+  'users-invites-revoked'?: Record<string, never>;
+  'users.invites.revoked'?: Record<string, never>;
   'users-invites-revoking'?: Record<string, never>;
   'users.invites.revoking'?: Record<string, never>;
   'users-invites-roleColumn'?: Record<string, never>;
@@ -7628,14 +7780,46 @@ export interface AppMessageArgs {
   'users.toast.update.error'?: Record<string, never>;
   'users-toast-update-success'?: Record<string, never>;
   'users.toast.update.success'?: Record<string, never>;
+  'workflow-attest'?: Record<string, never>;
+  'workflow.attest'?: Record<string, never>;
+  'workflow-cancel'?: Record<string, never>;
+  'workflow.cancel'?: Record<string, never>;
+  'workflow-closeRun'?: Record<string, never>;
+  'workflow.closeRun'?: Record<string, never>;
+  'workflow-confirm'?: Record<string, never>;
+  'workflow.confirm'?: Record<string, never>;
+  'workflow-emptyRuns'?: Record<string, never>;
+  'workflow.emptyRuns'?: Record<string, never>;
+  'workflow-evidence'?: Record<string, never>;
+  'workflow.evidence'?: Record<string, never>;
   'workflow-failures'?: Record<string, never>;
   'workflow.failures'?: Record<string, never>;
+  'workflow-inspect'?: Record<string, never>;
+  'workflow.inspect'?: Record<string, never>;
+  'workflow-missing'?: Record<string, never>;
+  'workflow.missing'?: Record<string, never>;
   'workflow-name'?: Record<string, never>;
   'workflow.name'?: Record<string, never>;
+  'workflow-noReview'?: Record<string, never>;
+  'workflow.noReview'?: Record<string, never>;
+  'workflow-noWait'?: Record<string, never>;
+  'workflow.noWait'?: Record<string, never>;
+  'workflow-review'?: Record<string, never>;
+  'workflow.review'?: Record<string, never>;
+  'workflow-runs'?: Record<string, never>;
+  'workflow.runs'?: Record<string, never>;
+  'workflow-signal'?: Record<string, never>;
+  'workflow.signal'?: Record<string, never>;
   'workflow-status'?: Record<string, never>;
   'workflow.status'?: Record<string, never>;
+  'workflow-steps'?: Record<string, never>;
+  'workflow.steps'?: Record<string, never>;
+  'workflow-trigger'?: Record<string, never>;
+  'workflow.trigger'?: Record<string, never>;
   'workflow-updated-at'?: Record<string, never>;
   'workflow.updated.at'?: Record<string, never>;
+  'workflow-versions'?: Record<string, never>;
+  'workflow.versions'?: Record<string, never>;
 }
 
 export interface AppMessages {
@@ -7745,12 +7929,12 @@ export interface AppMessages {
   'app.menu.profile': Record<string, never>;
   'app-menu-security': Record<string, never>;
   'app.menu.security': Record<string, never>;
-  'app-menu-signingOut': Record<string, never>;
-  'app.menu.signingOut': Record<string, never>;
   'app-menu-signOut': Record<string, never>;
   'app.menu.signOut': Record<string, never>;
   'app-menu-signOutFailed': Record<string, never>;
   'app.menu.signOutFailed': Record<string, never>;
+  'app-menu-signingOut': Record<string, never>;
+  'app.menu.signingOut': Record<string, never>;
   'app-menu-userInitial': Record<string, never>;
   'app.menu.userInitial': Record<string, never>;
   'app-nav-access': Record<string, never>;
@@ -7765,6 +7949,8 @@ export interface AppMessages {
   'app.nav.appConnections': Record<string, never>;
   'app-nav-attributes': Record<string, never>;
   'app.nav.attributes': Record<string, never>;
+  'app-nav-automation': Record<string, never>;
+  'app.nav.automation': Record<string, never>;
   'app-nav-blog': Record<string, never>;
   'app.nav.blog': Record<string, never>;
   'app-nav-brands': Record<string, never>;
@@ -7851,6 +8037,8 @@ export interface AppMessages {
   'app.nav.returnDecisions': Record<string, never>;
   'app-nav-roles': Record<string, never>;
   'app.nav.roles': Record<string, never>;
+  'app-nav-scenarios': Record<string, never>;
+  'app.nav.scenarios': Record<string, never>;
   'app-nav-search': Record<string, never>;
   'app.nav.search': Record<string, never>;
   'app-nav-security': Record<string, never>;
@@ -7929,6 +8117,62 @@ export interface AppMessages {
   'auth.title': Record<string, never>;
   'auth-verifyEmailLink': Record<string, never>;
   'auth.verifyEmailLink': Record<string, never>;
+  'automation-activate': Record<string, never>;
+  'automation.activate': Record<string, never>;
+  'automation-append': Record<string, never>;
+  'automation.append': Record<string, never>;
+  'automation-back': Record<string, never>;
+  'automation.back': Record<string, never>;
+  'automation-choose': Record<string, never>;
+  'automation.choose': Record<string, never>;
+  'automation-config': Record<string, never>;
+  'automation.config': Record<string, never>;
+  'automation-description': Record<string, never>;
+  'automation.description': Record<string, never>;
+  'automation-edit': Record<string, never>;
+  'automation.edit': Record<string, never>;
+  'automation-empty': Record<string, never>;
+  'automation.empty': Record<string, never>;
+  'automation-list': Record<string, never>;
+  'automation.list': Record<string, never>;
+  'automation-name': Record<string, never>;
+  'automation.name': Record<string, never>;
+  'automation-new': Record<string, never>;
+  'automation.new': Record<string, never>;
+  'automation-pause': Record<string, never>;
+  'automation.pause': Record<string, never>;
+  'automation-payload': Record<string, never>;
+  'automation.payload': Record<string, never>;
+  'automation-policy': Record<string, never>;
+  'automation.policy': Record<string, never>;
+  'automation-prefix': Record<string, never>;
+  'automation.prefix': Record<string, never>;
+  'automation-remove': Record<string, never>;
+  'automation.remove': Record<string, never>;
+  'automation-restore': Record<string, never>;
+  'automation.restore': Record<string, never>;
+  'automation-run': Record<string, never>;
+  'automation.run': Record<string, never>;
+  'automation-save': Record<string, never>;
+  'automation.save': Record<string, never>;
+  'automation-secret': Record<string, never>;
+  'automation.secret': Record<string, never>;
+  'automation-slug': Record<string, never>;
+  'automation.slug': Record<string, never>;
+  'automation-steps': Record<string, never>;
+  'automation.steps': Record<string, never>;
+  'automation-templates': Record<string, never>;
+  'automation.templates': Record<string, never>;
+  'automation-title': Record<string, never>;
+  'automation.title': Record<string, never>;
+  'automation-trigger': Record<string, never>;
+  'automation.trigger': Record<string, never>;
+  'automation-type': Record<string, never>;
+  'automation.type': Record<string, never>;
+  'automation-use': Record<string, never>;
+  'automation.use': Record<string, never>;
+  'automation-versions': Record<string, never>;
+  'automation.versions': Record<string, never>;
   'blog-categories-actionsHeader': Record<string, never>;
   'blog.categories.actionsHeader': Record<string, never>;
   'blog-categories-add': Record<string, never>;
@@ -7939,20 +8183,20 @@ export interface AppMessages {
   'blog.categories.confirmDelete': Record<string, never>;
   'blog-categories-create': Record<string, never>;
   'blog.categories.create': Record<string, never>;
-  'blog-categories-created': Record<string, never>;
-  'blog.categories.created': Record<string, never>;
   'blog-categories-createNewInstead': Record<string, never>;
   'blog.categories.createNewInstead': Record<string, never>;
+  'blog-categories-created': Record<string, never>;
+  'blog.categories.created': Record<string, never>;
   'blog-categories-delete': Record<string, never>;
   'blog.categories.delete': Record<string, never>;
   'blog-categories-deleteConfirm': { 'name': string | number | Date };
   'blog.categories.deleteConfirm': { 'name': string | number | Date };
-  'blog-categories-deleted': Record<string, never>;
-  'blog.categories.deleted': Record<string, never>;
   'blog-categories-deleteError': Record<string, never>;
   'blog.categories.deleteError': Record<string, never>;
   'blog-categories-deleteTitle': Record<string, never>;
   'blog.categories.deleteTitle': Record<string, never>;
+  'blog-categories-deleted': Record<string, never>;
+  'blog.categories.deleted': Record<string, never>;
   'blog-categories-edit': Record<string, never>;
   'blog.categories.edit': Record<string, never>;
   'blog-categories-editing': Record<string, never>;
@@ -8089,10 +8333,10 @@ export interface AppMessages {
   'blog.form.createNewInstead': Record<string, never>;
   'blog-form-createTitle': Record<string, never>;
   'blog.form.createTitle': Record<string, never>;
-  'blog-form-editingBanner': { 'id': string | number | Date };
-  'blog.form.editingBanner': { 'id': string | number | Date };
   'blog-form-editTitle': Record<string, never>;
   'blog.form.editTitle': Record<string, never>;
+  'blog-form-editingBanner': { 'id': string | number | Date };
+  'blog.form.editingBanner': { 'id': string | number | Date };
   'blog-form-excerpt': Record<string, never>;
   'blog.form.excerpt': Record<string, never>;
   'blog-form-featuredImage': Record<string, never>;
@@ -8153,10 +8397,10 @@ export interface AppMessages {
   'blog.moderation.loading': Record<string, never>;
   'blog-moderation-outcomeUnknown': Record<string, never>;
   'blog.moderation.outcomeUnknown': Record<string, never>;
-  'blog-moderation-pages': Record<string, never>;
-  'blog.moderation.pages': Record<string, never>;
   'blog-moderation-pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
   'blog.moderation.pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
+  'blog-moderation-pages': Record<string, never>;
+  'blog.moderation.pages': Record<string, never>;
   'blog-moderation-rejected': Record<string, never>;
   'blog.moderation.rejected': Record<string, never>;
   'blog-moderation-retry': Record<string, never>;
@@ -8175,10 +8419,10 @@ export interface AppMessages {
   'blog.moderation.trash': Record<string, never>;
   'blog-moderation-unavailable': Record<string, never>;
   'blog.moderation.unavailable': Record<string, never>;
-  'blog-moderation-updated': Record<string, never>;
-  'blog.moderation.updated': Record<string, never>;
   'blog-moderation-updateError': Record<string, never>;
   'blog.moderation.updateError': Record<string, never>;
+  'blog-moderation-updated': Record<string, never>;
+  'blog.moderation.updated': Record<string, never>;
   'blog-pagination-next': Record<string, never>;
   'blog.pagination.next': Record<string, never>;
   'blog-pagination-previous': Record<string, never>;
@@ -8249,16 +8493,16 @@ export interface AppMessages {
   'blog.table.allStatuses': Record<string, never>;
   'blog-table-archive': Record<string, never>;
   'blog.table.archive': Record<string, never>;
-  'blog-table-archived': Record<string, never>;
-  'blog.table.archived': Record<string, never>;
   'blog-table-archiveError': Record<string, never>;
   'blog.table.archiveError': Record<string, never>;
+  'blog-table-archived': Record<string, never>;
+  'blog.table.archived': Record<string, never>;
   'blog-table-delete': Record<string, never>;
   'blog.table.delete': Record<string, never>;
-  'blog-table-deleted': Record<string, never>;
-  'blog.table.deleted': Record<string, never>;
   'blog-table-deleteError': Record<string, never>;
   'blog.table.deleteError': Record<string, never>;
+  'blog-table-deleted': Record<string, never>;
+  'blog.table.deleted': Record<string, never>;
   'blog-table-edit': Record<string, never>;
   'blog.table.edit': Record<string, never>;
   'blog-table-filterAuthor': Record<string, never>;
@@ -8591,12 +8835,12 @@ export interface AppMessages {
   'digital.keys.help': Record<string, never>;
   'digital-keys-hideCode': Record<string, never>;
   'digital.keys.hideCode': Record<string, never>;
+  'digital-keys-importFile': Record<string, never>;
+  'digital.keys.importFile': Record<string, never>;
   'digital-keys-imported': Record<string, never>;
   'digital.keys.imported': Record<string, never>;
   'digital-keys-importedBatch': Record<string, never>;
   'digital.keys.importedBatch': Record<string, never>;
-  'digital-keys-importFile': Record<string, never>;
-  'digital.keys.importFile': Record<string, never>;
   'digital-keys-insufficient': Record<string, never>;
   'digital.keys.insufficient': Record<string, never>;
   'digital-keys-integer': Record<string, never>;
@@ -8683,6 +8927,12 @@ export interface AppMessages {
   'digital.keys.pool': Record<string, never>;
   'digital-keys-poolHint': Record<string, never>;
   'digital.keys.poolHint': Record<string, never>;
+  'digital-keys-postIssue': Record<string, never>;
+  'digital.keys.postIssue': Record<string, never>;
+  'digital-keys-postMovement': Record<string, never>;
+  'digital.keys.postMovement': Record<string, never>;
+  'digital-keys-postReceipt': Record<string, never>;
+  'digital.keys.postReceipt': Record<string, never>;
   'digital-keys-postedBy': Record<string, never>;
   'digital.keys.postedBy': Record<string, never>;
   'digital-keys-postedJournalId': Record<string, never>;
@@ -8697,20 +8947,14 @@ export interface AppMessages {
   'digital.keys.postingOperation': Record<string, never>;
   'digital-keys-postingUnconfirmed': Record<string, never>;
   'digital.keys.postingUnconfirmed': Record<string, never>;
-  'digital-keys-postIssue': Record<string, never>;
-  'digital.keys.postIssue': Record<string, never>;
-  'digital-keys-postMovement': Record<string, never>;
-  'digital.keys.postMovement': Record<string, never>;
-  'digital-keys-postReceipt': Record<string, never>;
-  'digital.keys.postReceipt': Record<string, never>;
   'digital-keys-previous': Record<string, never>;
   'digital.keys.previous': Record<string, never>;
   'digital-keys-receiptId': Record<string, never>;
   'digital.keys.receiptId': Record<string, never>;
-  'digital-keys-receivedAt': Record<string, never>;
-  'digital.keys.receivedAt': Record<string, never>;
   'digital-keys-receiveKeys': Record<string, never>;
   'digital.keys.receiveKeys': Record<string, never>;
+  'digital-keys-receivedAt': Record<string, never>;
+  'digital.keys.receivedAt': Record<string, never>;
   'digital-keys-recent': Record<string, never>;
   'digital.keys.recent': Record<string, never>;
   'digital-keys-recordedBy': Record<string, never>;
@@ -8733,10 +8977,10 @@ export interface AppMessages {
   'digital.keys.review': Record<string, never>;
   'digital-keys-saleOrder': Record<string, never>;
   'digital.keys.saleOrder': Record<string, never>;
-  'digital-keys-salesChannel': Record<string, never>;
-  'digital.keys.salesChannel': Record<string, never>;
   'digital-keys-saleStore': Record<string, never>;
   'digital.keys.saleStore': Record<string, never>;
+  'digital-keys-salesChannel': Record<string, never>;
+  'digital.keys.salesChannel': Record<string, never>;
   'digital-keys-save': Record<string, never>;
   'digital.keys.save': Record<string, never>;
   'digital-keys-saved': Record<string, never>;
@@ -9243,10 +9487,10 @@ export interface AppMessages {
   'pages.homepages.loading': Record<string, never>;
   'pages-homepages-noChannels': Record<string, never>;
   'pages.homepages.noChannels': Record<string, never>;
-  'pages-homepages-nonWebHint': Record<string, never>;
-  'pages.homepages.nonWebHint': Record<string, never>;
   'pages-homepages-noSlots': Record<string, never>;
   'pages.homepages.noSlots': Record<string, never>;
+  'pages-homepages-nonWebHint': Record<string, never>;
+  'pages.homepages.nonWebHint': Record<string, never>;
   'pages-homepages-notAssigned': Record<string, never>;
   'pages.homepages.notAssigned': Record<string, never>;
   'pages-homepages-overridden': Record<string, never>;
@@ -9291,10 +9535,10 @@ export interface AppMessages {
   'pages.homepages.reload': Record<string, never>;
   'pages-homepages-save': Record<string, never>;
   'pages.homepages.save': Record<string, never>;
-  'pages-homepages-saved': Record<string, never>;
-  'pages.homepages.saved': Record<string, never>;
   'pages-homepages-saveError': Record<string, never>;
   'pages.homepages.saveError': Record<string, never>;
+  'pages-homepages-saved': Record<string, never>;
+  'pages.homepages.saved': Record<string, never>;
   'pages-homepages-section': Record<string, never>;
   'pages.homepages.section': Record<string, never>;
   'pages-homepages-shop': Record<string, never>;
@@ -9417,10 +9661,10 @@ export interface AppMessages {
   'pages.starter.coverOpen': Record<string, never>;
   'pages-starter-delete': Record<string, never>;
   'pages.starter.delete': Record<string, never>;
-  'pages-starter-deleted': Record<string, never>;
-  'pages.starter.deleted': Record<string, never>;
   'pages-starter-deleteWarning': Record<string, never>;
   'pages.starter.deleteWarning': Record<string, never>;
+  'pages-starter-deleted': Record<string, never>;
+  'pages.starter.deleted': Record<string, never>;
   'pages-starter-description': Record<string, never>;
   'pages.starter.description': Record<string, never>;
   'pages-starter-edit': Record<string, never>;
@@ -9461,8 +9705,6 @@ export interface AppMessages {
   'pages.starter.reload': Record<string, never>;
   'pages-starter-replaceCheck': Record<string, never>;
   'pages.starter.replaceCheck': Record<string, never>;
-  'pages-starter-replaced': Record<string, never>;
-  'pages.starter.replaced': Record<string, never>;
   'pages-starter-replaceEmpty': Record<string, never>;
   'pages.starter.replaceEmpty': Record<string, never>;
   'pages-starter-replaceHint': Record<string, never>;
@@ -9473,16 +9715,18 @@ export interface AppMessages {
   'pages.starter.replaceSelect': Record<string, never>;
   'pages-starter-replaceTitle': Record<string, never>;
   'pages.starter.replaceTitle': Record<string, never>;
+  'pages-starter-replaced': Record<string, never>;
+  'pages.starter.replaced': Record<string, never>;
   'pages-starter-saveAction': Record<string, never>;
   'pages.starter.saveAction': Record<string, never>;
   'pages-starter-saveChanges': Record<string, never>;
   'pages.starter.saveChanges': Record<string, never>;
+  'pages-starter-saveTitle': Record<string, never>;
+  'pages.starter.saveTitle': Record<string, never>;
   'pages-starter-saved': Record<string, never>;
   'pages.starter.saved': Record<string, never>;
   'pages-starter-savedWarning': Record<string, never>;
   'pages.starter.savedWarning': Record<string, never>;
-  'pages-starter-saveTitle': Record<string, never>;
-  'pages.starter.saveTitle': Record<string, never>;
   'pages-starter-selectionError': Record<string, never>;
   'pages.starter.selectionError': Record<string, never>;
   'pages-starter-sourceLocale': Record<string, never>;
@@ -9553,8 +9797,6 @@ export interface AppMessages {
   'product.attributeLifecycle.refOptionRule': Record<string, never>;
   'product-attributeLifecycle-refProductValue': Record<string, never>;
   'product.attributeLifecycle.refProductValue': Record<string, never>;
-  'product-attributeLifecycle-refresh': Record<string, never>;
-  'product.attributeLifecycle.refresh': Record<string, never>;
   'product-attributeLifecycle-refSchemaBinding': Record<string, never>;
   'product.attributeLifecycle.refSchemaBinding': Record<string, never>;
   'product-attributeLifecycle-refVariantAxis': Record<string, never>;
@@ -9563,6 +9805,8 @@ export interface AppMessages {
   'product.attributeLifecycle.refVariantValue': Record<string, never>;
   'product-attributeLifecycle-refVirtualCategory': Record<string, never>;
   'product.attributeLifecycle.refVirtualCategory': Record<string, never>;
+  'product-attributeLifecycle-refresh': Record<string, never>;
+  'product.attributeLifecycle.refresh': Record<string, never>;
   'product-attributeLifecycle-restore': Record<string, never>;
   'product.attributeLifecycle.restore': Record<string, never>;
   'product-attributeLifecycle-selection': Record<string, never>;
@@ -9747,10 +9991,10 @@ export interface AppMessages {
   'product.categoryImage.reload': Record<string, never>;
   'product-categoryImage-save': Record<string, never>;
   'product.categoryImage.save': Record<string, never>;
-  'product-categoryImage-saved': Record<string, never>;
-  'product.categoryImage.saved': Record<string, never>;
   'product-categoryImage-saveError': Record<string, never>;
   'product.categoryImage.saveError': Record<string, never>;
+  'product-categoryImage-saved': Record<string, never>;
+  'product.categoryImage.saved': Record<string, never>;
   'product-categoryImage-selected': Record<string, never>;
   'product.categoryImage.selected': Record<string, never>;
   'product-categoryImage-title': Record<string, never>;
@@ -10367,12 +10611,12 @@ export interface AppMessages {
   'register.verifyTokenUnusable': Record<string, never>;
   'reset-badge': Record<string, never>;
   'reset.badge': Record<string, never>;
-  'reset-confirmationUnconfirmed': Record<string, never>;
-  'reset.confirmationUnconfirmed': Record<string, never>;
   'reset-confirmPasswordLabel': Record<string, never>;
   'reset.confirmPasswordLabel': Record<string, never>;
   'reset-confirmRejected': Record<string, never>;
   'reset.confirmRejected': Record<string, never>;
+  'reset-confirmationUnconfirmed': Record<string, never>;
+  'reset.confirmationUnconfirmed': Record<string, never>;
   'reset-emailLabel': Record<string, never>;
   'reset.emailLabel': Record<string, never>;
   'reset-errorRequired': Record<string, never>;
@@ -10555,6 +10799,8 @@ export interface AppMessages {
   'security.sessionRevoke': Record<string, never>;
   'security-sessionRevoking': Record<string, never>;
   'security.sessionRevoking': Record<string, never>;
+  'security-sessionTimeUnavailable': Record<string, never>;
+  'security.sessionTimeUnavailable': Record<string, never>;
   'security-sessionsFirst': Record<string, never>;
   'security.sessionsFirst': Record<string, never>;
   'security-sessionsNext': Record<string, never>;
@@ -10563,8 +10809,6 @@ export interface AppMessages {
   'security.sessionsSubtitle': Record<string, never>;
   'security-sessionsTitle': Record<string, never>;
   'security.sessionsTitle': Record<string, never>;
-  'security-sessionTimeUnavailable': Record<string, never>;
-  'security.sessionTimeUnavailable': Record<string, never>;
   'security-signOutAll': Record<string, never>;
   'security.signOutAll': Record<string, never>;
   'security-subtitle': Record<string, never>;
@@ -10763,6 +11007,8 @@ export interface AppMessages {
   'translation.field.glossaryRevision': Record<string, never>;
   'translation-field-importDocument': Record<string, never>;
   'translation.field.importDocument': Record<string, never>;
+  'translation-field-inReviewItems': Record<string, never>;
+  'translation.field.inReviewItems': Record<string, never>;
   'translation-field-includeExpired': Record<string, never>;
   'translation.field.includeExpired': Record<string, never>;
   'translation-field-includeResolved': Record<string, never>;
@@ -10771,8 +11017,6 @@ export interface AppMessages {
   'translation.field.includeTombstoned': Record<string, never>;
   'translation-field-includeUnassigned': Record<string, never>;
   'translation.field.includeUnassigned': Record<string, never>;
-  'translation-field-inReviewItems': Record<string, never>;
-  'translation.field.inReviewItems': Record<string, never>;
   'translation-field-interchangeArtifactDocument': Record<string, never>;
   'translation.field.interchangeArtifactDocument': Record<string, never>;
   'translation-field-interchangeArtifactExpiry': Record<string, never>;
@@ -10857,14 +11101,14 @@ export interface AppMessages {
   'translation.field.retainUntil': Record<string, never>;
   'translation-field-retentionPolicy': Record<string, never>;
   'translation.field.retentionPolicy': Record<string, never>;
+  'translation-field-reviewRequired': Record<string, never>;
+  'translation.field.reviewRequired': Record<string, never>;
   'translation-field-reviewer': Record<string, never>;
   'translation.field.reviewer': Record<string, never>;
   'translation-field-reviewerQueueLimit': Record<string, never>;
   'translation.field.reviewerQueueLimit': Record<string, never>;
   'translation-field-reviewers': Record<string, never>;
   'translation.field.reviewers': Record<string, never>;
-  'translation-field-reviewRequired': Record<string, never>;
-  'translation.field.reviewRequired': Record<string, never>;
   'translation-field-revision': Record<string, never>;
   'translation.field.revision': Record<string, never>;
   'translation-field-sourceCharacters': Record<string, never>;
@@ -10891,10 +11135,10 @@ export interface AppMessages {
   'translation.field.targetLocaleFilter': Record<string, never>;
   'translation-field-targetRevision': Record<string, never>;
   'translation.field.targetRevision': Record<string, never>;
-  'translation-field-targets': Record<string, never>;
-  'translation.field.targets': Record<string, never>;
   'translation-field-targetText': Record<string, never>;
   'translation.field.targetText': Record<string, never>;
+  'translation-field-targets': Record<string, never>;
+  'translation.field.targets': Record<string, never>;
   'translation-field-tone': Record<string, never>;
   'translation.field.tone': Record<string, never>;
   'translation-field-totalItems': Record<string, never>;
@@ -11329,6 +11573,12 @@ export interface AppMessages {
   'users.invites.invalidDates': Record<string, never>;
   'users-invites-issueButton': Record<string, never>;
   'users.invites.issueButton': Record<string, never>;
+  'users-invites-issueSubmit': Record<string, never>;
+  'users.invites.issueSubmit': Record<string, never>;
+  'users-invites-issueTitle': Record<string, never>;
+  'users.invites.issueTitle': Record<string, never>;
+  'users-invites-issueUnconfirmed': Record<string, never>;
+  'users.invites.issueUnconfirmed': Record<string, never>;
   'users-invites-issued': Record<string, never>;
   'users.invites.issued': Record<string, never>;
   'users-invites-issuedFrom': Record<string, never>;
@@ -11337,12 +11587,6 @@ export interface AppMessages {
   'users.invites.issuedNotice': Record<string, never>;
   'users-invites-issuedThrough': Record<string, never>;
   'users.invites.issuedThrough': Record<string, never>;
-  'users-invites-issueSubmit': Record<string, never>;
-  'users.invites.issueSubmit': Record<string, never>;
-  'users-invites-issueTitle': Record<string, never>;
-  'users.invites.issueTitle': Record<string, never>;
-  'users-invites-issueUnconfirmed': Record<string, never>;
-  'users.invites.issueUnconfirmed': Record<string, never>;
   'users-invites-issuing': Record<string, never>;
   'users.invites.issuing': Record<string, never>;
   'users-invites-loadError': Record<string, never>;
@@ -11353,14 +11597,14 @@ export interface AppMessages {
   'users.invites.noMatches': Record<string, never>;
   'users-invites-revoke': Record<string, never>;
   'users.invites.revoke': Record<string, never>;
-  'users-invites-revoked': Record<string, never>;
-  'users.invites.revoked': Record<string, never>;
   'users-invites-revokeDescription': { 'email': string | number | Date };
   'users.invites.revokeDescription': { 'email': string | number | Date };
   'users-invites-revokeTitle': Record<string, never>;
   'users.invites.revokeTitle': Record<string, never>;
   'users-invites-revokeUnconfirmed': Record<string, never>;
   'users.invites.revokeUnconfirmed': Record<string, never>;
+  'users-invites-revoked': Record<string, never>;
+  'users.invites.revoked': Record<string, never>;
   'users-invites-revoking': Record<string, never>;
   'users.invites.revoking': Record<string, never>;
   'users-invites-roleColumn': Record<string, never>;
@@ -11447,14 +11691,46 @@ export interface AppMessages {
   'users.toast.update.error': Record<string, never>;
   'users-toast-update-success': Record<string, never>;
   'users.toast.update.success': Record<string, never>;
+  'workflow-attest': Record<string, never>;
+  'workflow.attest': Record<string, never>;
+  'workflow-cancel': Record<string, never>;
+  'workflow.cancel': Record<string, never>;
+  'workflow-closeRun': Record<string, never>;
+  'workflow.closeRun': Record<string, never>;
+  'workflow-confirm': Record<string, never>;
+  'workflow.confirm': Record<string, never>;
+  'workflow-emptyRuns': Record<string, never>;
+  'workflow.emptyRuns': Record<string, never>;
+  'workflow-evidence': Record<string, never>;
+  'workflow.evidence': Record<string, never>;
   'workflow-failures': Record<string, never>;
   'workflow.failures': Record<string, never>;
+  'workflow-inspect': Record<string, never>;
+  'workflow.inspect': Record<string, never>;
+  'workflow-missing': Record<string, never>;
+  'workflow.missing': Record<string, never>;
   'workflow-name': Record<string, never>;
   'workflow.name': Record<string, never>;
+  'workflow-noReview': Record<string, never>;
+  'workflow.noReview': Record<string, never>;
+  'workflow-noWait': Record<string, never>;
+  'workflow.noWait': Record<string, never>;
+  'workflow-review': Record<string, never>;
+  'workflow.review': Record<string, never>;
+  'workflow-runs': Record<string, never>;
+  'workflow.runs': Record<string, never>;
+  'workflow-signal': Record<string, never>;
+  'workflow.signal': Record<string, never>;
   'workflow-status': Record<string, never>;
   'workflow.status': Record<string, never>;
+  'workflow-steps': Record<string, never>;
+  'workflow.steps': Record<string, never>;
+  'workflow-trigger': Record<string, never>;
+  'workflow.trigger': Record<string, never>;
   'workflow-updated-at': Record<string, never>;
   'workflow.updated.at': Record<string, never>;
+  'workflow-versions': Record<string, never>;
+  'workflow.versions': Record<string, never>;
 }
 
 declare global {

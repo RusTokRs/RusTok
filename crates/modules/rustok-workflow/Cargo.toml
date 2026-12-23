@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Visual workflow automation module for RusToK platform"
+description = "Durable platform process execution for RusToK"
 repository.workspace = true
 readme = "README.md"
 
@@ -25,10 +25,9 @@ server = [
     "dep:chrono",
     "dep:cron",
     "dep:hex",
-    "dep:reqwest",
+    "dep:rustok-workflow-ports",
     "dep:rustok-api",
     "dep:rustok-events",
-    "dep:rustok-tenant",
     "dep:rustok-web",
     "dep:sea-orm",
     "dep:serde",
@@ -48,11 +47,10 @@ chrono = { workspace = true, optional = true }
 cron = { version = "0.17", optional = true }
 hex = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
-reqwest = { workspace = true, optional = true }
+rustok-workflow-ports = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
-rustok-tenant = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

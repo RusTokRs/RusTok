@@ -26,7 +26,7 @@
 - An explicit `timeout_ms` bounds **each** step execution attempt to 1–3,600,000 ms (one hour). `None` means no engine-level deadline. Owner service validates new/updated/restored step configurations, and the engine applies the bound to first and retry attempts.
 - Pure steps have retry/skip/stop semantics; `stop_with` must stop the chain even when returned after a successful retry. Typed `StepTimedOut` produces an overall `timed_out` terminal state when a pure step fails without recovery.
 - Potentially external HTTP/notify/script/event steps fail closed on any executor error, including timeout or a misleading validation error. The individual step and parent execution use `reconciliation_required`; a generic retry/skip policy cannot establish whether a remote effect was already accepted.
-- Unknown executor types with `on_error=skip` record the step as `skipped`, not `failed`.
+- An unavailable executor rejects admission even if the requested policy is skip.
 
 ## Durable cron owner contract (proposed, 2026-11-23)
 
@@ -47,8 +47,9 @@
   checks and one owner reconciliation transaction. Requeuing requires
   `prior_worker_fenced` attestation, evidence and absence of an execution
   record; confirmed terminal decisions require terminal journal evidence.
-- The decision remains **Proposed**, and no compilation, tests or migration
-  deployment evidence has been obtained.
+- The cron decision remains **Proposed**. Scoped SQLite tests cover claim
+  and recovery behavior. The [verification plan](docs/implementation-plan.md)
+  distinguishes that evidence from multi-replica deployment tests.
 
 ## Cron lifecycle ownership (2026-11-23)
 
@@ -63,70 +64,76 @@ added by this local lifecycle fix.
 
 ## Public surface
 
-### Public modules
-
-- `controllers`, `dto`, `entities`, `error`, `graphql`, `migration`, `migrations`, `ports`, `services`, `steps`, `templates`, `module`
+WorkflowModule publishes the WorkflowQuery and WorkflowMutation objects,
+the authenticated REST API, the read projection and the runtime contracts
+in [rustok-workflow-ports](ports/README.md). The journal and engine stay
+inside the owner. The operator UI uses these same contracts.
 
 ## Platform Capability Bindings
 
-- **Core Module Registration**: Exposes `WorkflowModule` implementing `RusToKModule` (slug `"workflow"`) and `MigrationSource`.
-- **Workflow Services and Engines**:
-  - `WorkflowService`: CRUD and orchestration use-cases for visual workflows and execution runs.
-  - `WorkflowEngine`: Linear step execution engine and step registry runtime dispatch.
-  - `WorkflowTriggerHandler`: Event-driven trigger listener subscribing to domain events.
-  - `WorkflowCronScheduler`: Schedule-driven trigger runner.
-- **Workflow Steps and Integrations**:
-  - `AlloyScriptStep` / `ScriptRunner`: Sandboxed scripting step runner.
-  - `NotifyStep` / `NotificationSender`: Notification dispatch step.
-  - `BUILTIN_TEMPLATES`: Curated reusable workflow templates.
+The module registry installs ProcessFactory and ScenarioFactory. The host
+supplies the database, ModuleRuntimeExtensions and transactional event writer.
+The supervised WorkflowCronScheduler checks durable storage at startup and
+drains accepted work at shutdown. Enable background workers and
+`workflow_cron_enabled` on at least one worker profile.
 
 ## Domain Collaborations
 
-- **`rustok-events` / `rustok-outbox`**: Trigger source for event-driven workflows and destination for emitted events.
-- **`rustok-notifications`**: Target domain for notification steps.
+Domain modules register typed activities through ActivityRegistry. Automation
+provides the scenario author, templates, webhook endpoint and step executors.
+Removing Automation closes the authoring surface. Native processes retain
+their identity, permissions and journal.
 
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
 
-- `CreateWorkflowInput`, `UpdateWorkflowInput`, `WorkflowFilter`: Workflow authoring and query inputs.
-- `CreateWorkflowStepInput`, `UpdateWorkflowStepInput`: Step configuration inputs.
-- `ExecuteWorkflowInput`: Manual and webhook workflow trigger payloads.
+- `ProcessPort::start_process::<P>` takes an authenticated context, a command
+  UUID and a serializable input. It returns an execution UUID. Read the
+  execution to determine its outcome.
+- `ScenarioPort::create_draft` accepts an authorized tenant, optional actor
+  and complete ScenarioDraft. The draft and all steps commit together.
+- `CreateWorkflowInput`, `UpdateWorkflowInput`, `CreateWorkflowStepInput`
+  and `UpdateWorkflowStepInput` describe editable definitions only.
+- `workflowExecutionReview` and `closeInterruptedWorkflow` inspect and close an interrupted non-cron run after human review.
+- `workflowPendingWait`, `signalWorkflow` and `cancelWorkflowExecution`
+  inspect or control an individual admitted run. See the
+  [operator contract](docs/README.md#execution-controls).
 
 ### Domain Invariants
 
-- All write/read operations are tenant-scoped.
-- Workflow execution path is strictly separated from the authoring path.
-- Step execution goes through a typed step runtime (`WorkflowStep` contract).
-- Trigger paths (manual/webhook/event/cron) converge into a single execution orchestration.
-- Execution and configuration errors must be returned as typed domain errors without silent fallback.
+A native process is keyed by tenant, process key and revision. A repeated
+command must have the same actor, input and plan. A successful inverse only
+runs for confirmed forward work. A delayed or duplicated signal cannot
+advance a different step. Missing bindings, forged native steps and withdrawn
+authority fail closed.
 
 ### Events / Outbox Side Effects
 
-- `emit_event` publishes the sealed `WorkflowSignalEvent` through the host-supplied
-  `TransactionalEventBus`. The event ID equals the step execution ID.
-- `WorkflowTriggerHandler` accepts the sealed signal for exact
-  `workflow.signal.<name>` selectors in the same tenant. It skips any Workflow
-  already in the signal chain and stops dispatch at the chain limit.
-- Execution lifecycle status remains in the Workflow journal.
+A committed `emit_event` writes a `workflow.signal.emitted` envelope and the
+step receipt transactionally. Addressed control signals wake existing runs.
+Incoming events deduplicate by definition and event ID. Replaying an
+acknowledged suspension does not restart the plan.
 
 ### Errors / Failure Codes
 
-- `WorkflowError` variants: `Validation`, `NotFound`, `Execution`, `Database`, `StepFailed`, `Internal`.
-- All errors preserve structured context and map cleanly to GraphQL/REST error representations.
+The public WorkflowError distinguishes invalid inputs, missing definitions,
+unavailable steps, expired deadlines, blocked deletion, unknown outcomes
+and cron reconciliation conflicts. Public controls return false for a stale
+address or a lost race. They never authorize a blind retry.
 
 ## Execution Model
 
-- `WorkflowService` is responsible for CRUD and orchestration use-cases.
-- `WorkflowEngine` executes steps and manages step registry/runtime dispatch.
-- `WorkflowTriggerHandler` integrates the event-driven trigger path.
-- `WorkflowCronScheduler` covers the schedule-driven trigger path.
+The versioned plan and its progress are in `workflow_continuations` for
+non-cron executions. The existing execution row holds the current context
+and terminal outcome. The step journal retains inputs, output and status.
+A generation compare-and-set elects the next writer. An interrupted
+external dispatch enters reconciliation. An interrupted transactional
+signal can recover from its committed receipt.
 
 ## Extensibility Contract
 
-Custom steps are connected via the `WorkflowStep` trait and registration in the engine runtime (`with_step(...)`).
-Requirements for steps:
-- Deterministic behavior given the same input context;
-- Correct error handling via `WorkflowResult`;
-- No tenant-boundary bypass;
-- No hidden side effects outside the step contract.
+Only trusted Rust modules can register activities. A user-defined scenario
+cannot name an activity to bypass the provider's authority. A new activity
+requires a real owner and a versioned contract. Keep the old provider
+available while an admitted run can still need it.

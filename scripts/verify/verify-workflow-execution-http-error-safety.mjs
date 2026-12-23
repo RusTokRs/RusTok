@@ -11,7 +11,7 @@ const root = configuredRoot
 const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8');
 
 const controller = read('crates/modules/rustok-workflow/src/controllers/executions.rs');
-const ownerError = read('crates/modules/rustok-workflow/src/error.rs');
+const ownerError = read('crates/modules/rustok-workflow/ports/src/error.rs');
 const ownerService = read('crates/modules/rustok-workflow/src/services/workflow_service.rs');
 const failures = [];
 
@@ -118,9 +118,16 @@ for (const [value, label] of [
   ['.ok_or(WorkflowError::ExecutionNotFound(execution_id))?', 'owner execution guard'],
 ]) requireText(ownerExecutionQueries, value, label);
 
-const mapperUses = controller.match(/map_workflow_execution_error\(/g) ?? [];
-if (mapperUses.length !== 3) {
-  failures.push(`expected mapper definition plus two uses, found ${mapperUses.length}`);
+for (const operation of [
+  'list_executions', 'get_execution', 'list_unconfirmed_executions',
+  'list_cron_reconciliation', 'reconcile_cron_firing',
+  'pending_wait', 'signal', 'cancel',
+]) {
+  const start = controller.indexOf(`pub async fn ${operation}(`);
+  const end = controller.indexOf('pub async fn ', start + 1);
+  if (start < 0 || !controller.slice(start, end < 0 ? undefined : end).includes('map_workflow_execution_error(')) {
+    failures.push(`${operation} must use the workflow execution error mapper`);
+  }
 }
 
 if (failures.length > 0) {

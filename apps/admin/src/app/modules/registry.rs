@@ -178,13 +178,13 @@ mod tests {
     #[test]
     fn child_page_resolution_matches_exact_and_nested_paths() {
         let registration = AdminPageRegistration {
-            module_slug: "workflow",
-            route_segment: "workflow",
-            title: "Workflow",
+            module_slug: "automation",
+            route_segment: "automation",
+            title: "Automation",
             child_pages: &[
                 AdminChildPageRegistration {
                     subpath: "templates",
-                    title: "Workflow Templates",
+                    title: "Automation Templates",
                     nav_label: "Templates",
                 },
                 AdminChildPageRegistration {
@@ -206,7 +206,7 @@ mod tests {
             registration
                 .child_page_for_subpath("templates")
                 .map(|page| page.title),
-            Some("Workflow Templates")
+            Some("Automation Templates")
         );
         assert_eq!(
             registration

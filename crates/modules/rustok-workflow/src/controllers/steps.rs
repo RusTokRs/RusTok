@@ -138,6 +138,7 @@ pub async fn add_step(
 ) -> HttpResult<Json<serde_json::Value>> {
     ensure_workflow_permission(&auth)?;
 
+    runtime.require_author(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     let step_id = service
         .add_step(tenant.id, id, input)
@@ -155,6 +156,7 @@ pub async fn update_step(
 ) -> HttpResult<Json<serde_json::Value>> {
     ensure_workflow_permission(&auth)?;
 
+    runtime.require_author(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     service
         .update_step(tenant.id, id, step_id, input)
@@ -173,6 +175,7 @@ pub async fn delete_step(
 ) -> HttpResult<Json<serde_json::Value>> {
     ensure_workflow_permission(&auth)?;
 
+    runtime.require_author(tenant.id).await?;
     let service = WorkflowService::new(runtime.db_clone());
     service
         .delete_step(tenant.id, id, step_id)

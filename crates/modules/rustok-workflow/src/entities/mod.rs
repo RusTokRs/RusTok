@@ -1,4 +1,5 @@
 pub mod workflow;
+pub(crate) mod workflow_continuation;
 pub mod workflow_cron_cursor;
 pub mod workflow_cron_firing;
 pub mod workflow_cron_review;

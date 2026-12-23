@@ -21,20 +21,23 @@ default = []
 csr = ["leptos/csr", "rustok-auth-ui/csr", "rustok-grid-leptos/csr"]
 hydrate = [
   "leptos/hydrate",
+  "leptos-ui-routing/hydrate",
   "rustok-auth-ui/hydrate",
   "rustok-grid-leptos/hydrate",
 ]
 ssr = [
   "leptos/ssr",
+  "leptos-ui-routing/ssr",
   "rustok-auth-ui/ssr",
   "rustok-grid-leptos/ssr",
   "rustok-api/server",
   "dep:leptos_axum",
-  "dep:rustok-core",
+  "dep:http",
   "dep:rustok-workflow",
 ]
 
 [dependencies]
+http = {workspace = true, optional = true}
 rustok-ui-core.workspace = true
 rustok-ui-transport.workspace = true
 rustok-grid.workspace = true
@@ -47,9 +50,9 @@ leptos_router.workspace = true
 rustok-api = { workspace = true, default-features = false }
 
 rustok-ui-i18n.workspace = true
-rustok-core = { workspace = true, optional = true }
 rustok-workflow = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
-web-sys = { version = "0.3", features = ["Location", "Window"] }
+rustok-ui-leptos.workspace = true
+leptos-ui-routing.workspace = true

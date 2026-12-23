@@ -353,7 +353,17 @@ const movedModuleSurfaces = [
   {
     file: "crates/modules/rustok-workflow/admin/src/ui/leptos.rs",
     marker: "let workflows_resource = loaded_resource(",
-    description: "the workflow admin resolves its workflows and templates during the render",
+    description: "the workflow admin resolves its process list during the render",
+  },
+  {
+    file: "crates/modules/rustok-workflow/admin/src/ui/leptos.rs",
+    marker: "let entry = loaded_resource(",
+    description: "the workflow admin resolves its execution journal during the render",
+  },
+  {
+    file: "crates/modules/rustok-automation/admin/src/ui/leptos.rs",
+    marker: "let screen = Resource::new(",
+    description: "the automation admin resolves scenarios and templates during the render",
   },
   {
     file: "crates/modules/rustok-groups/admin/src/ui/leptos.rs",

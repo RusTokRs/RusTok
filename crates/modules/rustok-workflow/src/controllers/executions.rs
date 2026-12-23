@@ -308,3 +308,139 @@ fn ensure_execution_permission(
 
     Ok(())
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignalRequest {
+    step_id: Uuid,
+    signal: String,
+    payload: serde_json::Value,
+}
+
+async fn control_engine(
+    runtime: &super::WorkflowHttpRuntime,
+    tenant: Uuid,
+    auth: &AuthContext,
+    permission: Permission,
+) -> HttpResult<crate::WorkflowEngine> {
+    ensure_execution_permission(auth, &[permission], "Workflow permission required")?;
+    if auth.tenant_id != tenant
+        || !runtime
+            .execution_service()
+            .engine()
+            .modules_enabled(tenant, &["workflow"])
+            .await
+            .map_err(|_| {
+                HttpError::forbidden("workflow_policy_failed", "Workflow policy unavailable")
+            })?
+    {
+        return Err(HttpError::forbidden(
+            "workflow_disabled",
+            "Workflow unavailable",
+        ));
+    }
+    Ok(runtime.execution_service().engine())
+}
+
+pub async fn pending_wait(
+    State(runtime): State<super::WorkflowHttpRuntime>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+) -> HttpResult<Json<Option<serde_json::Value>>> {
+    control_engine(
+        &runtime,
+        tenant.id,
+        &auth,
+        Permission::WORKFLOW_EXECUTIONS_READ,
+    )
+    .await?
+    .pending_wait(tenant.id, id)
+    .await
+    .map(Json)
+    .map_err(|err| map_workflow_execution_error(err, "pending_wait", tenant.id, None, Some(id)))
+}
+
+pub async fn signal(
+    State(runtime): State<super::WorkflowHttpRuntime>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+    Json(body): Json<SignalRequest>,
+) -> HttpResult<Json<bool>> {
+    control_engine(&runtime, tenant.id, &auth, Permission::WORKFLOWS_MANAGE)
+        .await?
+        .signal(tenant.id, id, body.step_id, &body.signal, body.payload)
+        .await
+        .map(Json)
+        .map_err(|err| map_workflow_execution_error(err, "signal", tenant.id, None, Some(id)))
+}
+
+pub async fn cancel(
+    State(runtime): State<super::WorkflowHttpRuntime>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+) -> HttpResult<Json<bool>> {
+    control_engine(&runtime, tenant.id, &auth, Permission::WORKFLOWS_MANAGE)
+        .await?
+        .cancel(tenant.id, id)
+        .await
+        .map(Json)
+        .map_err(|err| map_workflow_execution_error(err, "cancel", tenant.id, None, Some(id)))
+}
+
+pub async fn review(
+    State(runtime): State<super::WorkflowHttpRuntime>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+) -> HttpResult<Json<Option<serde_json::Value>>> {
+    control_engine(
+        &runtime,
+        tenant.id,
+        &auth,
+        Permission::WORKFLOW_EXECUTIONS_READ,
+    )
+    .await?
+    .execution_review(tenant.id, id)
+    .await
+    .map(Json)
+    .map_err(|err| map_workflow_execution_error(err, "review", tenant.id, None, Some(id)))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewRequest {
+    evidence: String,
+    prior_worker_fenced: bool,
+}
+
+pub async fn close_interrupted(
+    State(runtime): State<super::WorkflowHttpRuntime>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+    Json(body): Json<ReviewRequest>,
+) -> HttpResult<Json<bool>> {
+    let engine = control_engine(&runtime, tenant.id, &auth, Permission::WORKFLOWS_MANAGE).await?;
+    let actor = auth.human_user_id().ok_or_else(|| {
+        HttpError::forbidden(
+            "workflow_reconciliation_actor_required",
+            "An authenticated human operator is required",
+        )
+    })?;
+    engine
+        .close_interrupted(
+            tenant.id,
+            id,
+            actor,
+            &body.evidence,
+            body.prior_worker_fenced,
+        )
+        .await
+        .map(Json)
+        .map_err(|err| {
+            map_workflow_execution_error(err, "close_interrupted", tenant.id, None, Some(id))
+        })
+}

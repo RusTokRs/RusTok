@@ -18,24 +18,6 @@
       "tenant_source": "TenantContext",
       "service_call": "WorkflowService::list",
       "projection_mapper": "map_workflow_summary"
-    },
-    {
-      "operation": "list_templates",
-      "source": "crates/modules/rustok-workflow/admin/src/transport/native_server_adapter.rs",
-      "server_fn_endpoint": "workflow-admin/templates",
-      "required_permission": null,
-      "tenant_source": null,
-      "service_call": "BUILTIN_TEMPLATES",
-      "projection_mapper": "WorkflowTemplateDto"
-    },
-    {
-      "operation": "create_from_template",
-      "source": "crates/modules/rustok-workflow/admin/src/transport/native_server_adapter.rs",
-      "server_fn_endpoint": "workflow-admin/create-from-template",
-      "required_permission": "workflows:create",
-      "tenant_source": "TenantContext",
-      "service_call": "WorkflowService::create_from_template",
-      "projection_mapper": "Uuid::to_string"
     }
   ],
   "graphql_fallback_entrypoints": [
@@ -44,18 +26,6 @@
       "source": "crates/modules/rustok-workflow/admin/src/transport/graphql_adapter.rs",
       "query_marker": "query Workflows",
       "projection_field": "workflows"
-    },
-    {
-      "operation": "list_templates",
-      "source": "crates/modules/rustok-workflow/admin/src/transport/graphql_adapter.rs",
-      "query_marker": "query WorkflowTemplates",
-      "projection_field": "workflowTemplates"
-    },
-    {
-      "operation": "create_from_template",
-      "source": "crates/modules/rustok-workflow/admin/src/transport/graphql_adapter.rs",
-      "query_marker": "mutation CreateWorkflowFromTemplate",
-      "projection_field": "createWorkflowFromTemplate"
     }
   ],
   "facade_assertions": [

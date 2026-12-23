@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::N(32))")]
 #[serde(rename_all = "snake_case")]
 pub enum StepType {
+    #[sea_orm(string_value = "activity")]
+    Activity,
+    #[sea_orm(string_value = "wait_for_signal")]
+    WaitForSignal,
     #[sea_orm(string_value = "action")]
     Action,
     #[sea_orm(string_value = "condition")]
@@ -26,6 +30,8 @@ pub enum StepType {
 impl std::fmt::Display for StepType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Activity => write!(f, "activity"),
+            Self::WaitForSignal => write!(f, "wait_for_signal"),
             Self::Action => write!(f, "action"),
             Self::Condition => write!(f, "condition"),
             Self::Delay => write!(f, "delay"),

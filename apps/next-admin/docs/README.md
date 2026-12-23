@@ -356,6 +356,11 @@ after logout, or failure during local cookie cleanup.
 
 ## Packages and Integrations
 
+The Workflow package mounts inspection and execution controls at
+`/dashboard/workflows`. Automation owns `/dashboard/automation`, its template
+gallery, `new` and `[workflowId]` editor routes. The editor requires both
+modules. Workflow remains usable when Automation is disabled.
+
 - shared UI and frontend contracts go through `UI/next` and internal transport/auth packages;
 - backend — `apps/server`;
 - module-owned Next admin packages live in `apps/next-admin/packages/*`;

@@ -4,7 +4,7 @@ use sea_orm::DatabaseConnection;
 
 pub mod executions;
 pub mod steps;
-pub mod webhook;
+
 pub mod workflows;
 
 use crate::error::WorkflowResult;
@@ -12,6 +12,7 @@ use crate::error::WorkflowResult;
 #[derive(Clone)]
 pub struct WorkflowHttpRuntime {
     db: DatabaseConnection,
+    extensions: rustok_core::ModuleRuntimeExtensions,
     events: Option<rustok_core::events::TransactionalEventBus>,
 }
 
@@ -25,12 +26,40 @@ impl WorkflowHttpRuntime {
     fn from_host(runtime: &HostRuntimeContext) -> Self {
         Self {
             db: runtime.db_clone(),
+            extensions: runtime
+                .shared_get::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
+                .as_deref()
+                .cloned()
+                .unwrap_or_default(),
             events: runtime.shared_get(),
         }
     }
 
+    async fn require_author(&self, tenant: uuid::Uuid) -> rustok_web::HttpResult<()> {
+        if !self
+            .execution_service()
+            .engine()
+            .author_enabled(tenant)
+            .await
+            .map_err(|_| {
+                rustok_web::HttpError::forbidden(
+                    "scenario_policy_failed",
+                    "Scenario policy unavailable",
+                )
+            })?
+        {
+            return Err(rustok_web::HttpError::forbidden(
+                "scenario_disabled",
+                "Scenario authoring is disabled",
+            ));
+        }
+        Ok(())
+    }
+
     fn execution_service(&self) -> crate::WorkflowService {
-        crate::WorkflowService::new(self.db_clone()).with_event_bus(self.events.clone())
+        crate::WorkflowService::new(self.db_clone())
+            .with_event_bus(self.events.clone())
+            .with_extensions(&self.extensions)
     }
 }
 
@@ -78,15 +107,21 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> WorkflowResult<axum::Router>
             "/api/workflows/cron/reconciliation/{firing_id}",
             post(executions::reconcile_cron_firing),
         )
-        .with_state(state))
-}
-
-pub fn axum_webhook_router(runtime: &HostRuntimeContext) -> WorkflowResult<axum::Router> {
-    let state = WorkflowHttpRuntime::from_host(runtime);
-    Ok(axum::Router::new()
         .route(
-            "/webhooks/{tenant_slug}/{webhook_slug}",
-            post(webhook::receive),
+            "/api/workflows/executions/{execution_id}/wait",
+            get(executions::pending_wait),
+        )
+        .route(
+            "/api/workflows/executions/{execution_id}/signal",
+            post(executions::signal),
+        )
+        .route(
+            "/api/workflows/executions/{execution_id}/review",
+            get(executions::review).post(executions::close_interrupted),
+        )
+        .route(
+            "/api/workflows/executions/{execution_id}/cancel",
+            post(executions::cancel),
         )
         .with_state(state))
 }

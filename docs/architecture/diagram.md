@@ -90,6 +90,7 @@ graph TD
         OPT_CALLS["calls"]
         OPT_CALENDAR["calendar"]
         OPT_TASKS["tasks"]
+        OPT_AUTOMATION["automation"]
     end
 
     subgraph Extensions["Capability extensions (runtime = \"extension\")"]

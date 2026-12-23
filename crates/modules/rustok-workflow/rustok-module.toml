@@ -2,7 +2,7 @@
 slug = "workflow"
 name = "Workflow"
 version = "0.1.0"
-description = "Visual workflow automation and event orchestration"
+description = "Durable platform process execution and recovery"
 ownership = "first_party"
 trust_level = "verified"
 ui_classification = "admin_only"
@@ -17,7 +17,6 @@ mutation = "graphql::WorkflowMutation"
 
 [provides.http]
 axum_router = "controllers::axum_router"
-axum_webhook_router = "controllers::axum_webhook_router"
 
 [provides.admin_ui]
 leptos_crate = "rustok-workflow-admin"
@@ -28,11 +27,6 @@ nav_label = "Workflow"
 default_locale = "en"
 supported_locales = ["en", "ru"]
 leptos_locales_path = "admin/locales"
-
-[[provides.admin_ui.child_pages]]
-subpath = "templates"
-title = "Workflow Templates"
-nav_label = "Templates"
 
 [fba.provider]
 registry = "contracts/workflow-fba-registry.json"

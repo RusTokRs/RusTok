@@ -1,5 +1,43 @@
 # `rustok-workflow` Documentation
 
+## Purpose
+
+Provide a durable execution service for platform modules and a single
+journal for plans supplied by the optional scenario author.
+
+## Responsibility Zone
+
+[Platform processes and tenant automation](../../../../DECISIONS/2026-12-22-workflow-and-automation.md)
+separates native processes from user-authored scenarios. The [delivery plan](implementation-plan.md) records verified paths and rollout checks.
+
+| Operation | Responsible owner | Required evidence |
+| --- | --- | --- |
+| Define and start | Domain module through Workflow | Stable definition identity, version, tenant, correlation and authorized input |
+| Execute an activity | Domain owner | Durable receipt or idempotency key for the logical effect |
+| Sleep or wait for a signal | Workflow | Pinned plan, cursor, context, due time or expected signal and step ID |
+| Resume | Workflow worker or authorized controller | Conditional ownership of the current wait and current tenant authority |
+| Cancel | Authorized operator | A completed cancellation cannot be resumed by a late timer or signal |
+| Compensate | Domain owner under Workflow sequencing | Explicit inverse of completed work in reverse order |
+| Reconcile | Human operator and effect owner | Verified effect outcome and evidence that the previous worker is fenced |
+
+For example, an approval process records the request, waits for a decision
+and publishes a signal after approval. Address the decision to the exact
+tenant, execution and waiting step. A second approval for an old step cannot
+approve a later step. Configure a deadline where a missing decision must
+end the run. A workflow signal emitted on the event bus is a separate
+mechanism for triggering a new execution.
+
+On upgrade, migrate before starting new workers. Never reconstruct the next
+step of an old interrupted execution from an edited definition. Inspect old
+unresolved work manually. Check worker health, overdue timers, pending human
+decisions and uncertain effects separately. A pending decision does not
+require an active process thread. On rollback, drain new work and preserve all
+continuation and evidence rows until every affected execution is accounted for.
+The down migration refuses to drop active cursors, unresolved runs and
+recorded operator reviews. Leave the additive table in place during an
+application rollback when those records must be retained. Stop writers
+before any schema downgrade.
+
 ## Monotonic schedule versions and clock skew
 
 The owner derives the schedule revision from the Workflow definition update
@@ -36,7 +74,7 @@ the executor's own limits in effect. Invalid values are rejected on creation,
 update and version restore. For a pure step, an exhausted timeout ends in
 `timed_out` (or may be skipped/retried by the declared error policy).
 On retry success, `stop_with` ends the chain just as it does on the first
-attempt. Unknown skipped steps are represented as `skipped` in receipts.
+attempt. A missing provider is an admission error even when the step requests skip.
 
 A timeout or error from an external step does not prove cancellation of remote
 side effects; the step and execution are `reconciliation_required` instead of
@@ -80,7 +118,7 @@ transaction as the firing status; a stale attempt cannot commit afterward.
 This contract does not make arbitrary external providers exactly-once, and
 an attestation is not a technical proof that a still-running remote side
 effect was cancelled. Review any old `running` execution before retry; do
-not reset it based solely on time. The migration and tests have not been run.
+not reset it based solely on time. See the plan for test evidence.
 Architecture is tracked in [the proposed ADR](../../../../DECISIONS/2026-11-23-workflow-cron-durable-scheduling-and-recovery.md).
 
 ## Cron execution task lifecycle (2026-11-23)
@@ -95,46 +133,71 @@ dropping the scheduler's task cancels remaining children instead of leaving
 them detached. The existing `start` API still supports callers without a host
 stop signal, but it also owns its execution tasks.
 
-This is **process-local shutdown supervision**, not durable schedule delivery.
-Multiple hosts can still execute the same cron firing, skipped seconds or
-process death can miss firings, and forcibly aborted or crashed executions may
-retain `running` rows. Cross-replica claims, recovery, and execution idempotency
-need separate Workflow-owned durable design and verification. Tests are
-source-only and unrun here.
+The database schedule claims and fencing described above coordinate replicas.
+A shutdown alone cannot resolve an external call with a missing response.
 
-`rustok-workflow` — visual automation module on the platform queue and
-event infrastructure. It orchestrates workflow execution over platform
-events and must not become a second event bus or transport runtime.
+## Execution controls
 
-## Purpose
+| GraphQL | REST under `/api/workflows/executions/{id}` | Required permission |
+| --- | --- | --- |
+| `workflowPendingWait(executionId)` | GET `/wait` | `workflow_executions:read` |
+| `signalWorkflow(executionId, stepId, signal, payload)` | POST `/signal` | `workflows:manage` |
+| `cancelWorkflowExecution(executionId)` | POST `/cancel` | `workflows:manage` |
+| `workflowExecutionReview(executionId)` | GET `/review` | `workflow_executions:read` |
+| `closeInterruptedWorkflow(executionId, evidence, priorWorkerFenced)` | POST `/review` | Human with `workflows:manage` |
 
-- publish the canonical workflow runtime contract for triggers, steps and executions;
-- keep the workflow engine, execution journal and module-owned transport/UI surfaces inside the module;
-- evolve the automation layer over platform events without duplicating event transport.
+For a non-cron execution in reconciliation, inspect the failed attempt with
+the domain owner, stop the previous worker and account for all effects and
+any manual compensation. If the review returns `pending`, submit
+`{"prior_worker_fenced":true,"evidence":"Ticket OPS-4821 confirms reversal and worker termination"}`.
+Use 32 to 2048 UTF-8 bytes of evidence without secrets. The operation closes
+the interrupted run as failed. It never repeats work or marks the remaining
+steps successful. The original step receipt remains unchanged. The review
+then shows the operator ID and closure time. The owner retains evidence
+in the cursor until the parent history is deleted. Cron and historical
+runs without a cursor cannot be closed through this operation.
 
-## Scope
+Read the wait before sending a decision. A live wait reports `phase`,
+`step_id`, `wake_at`, `signal`, `attempt` and `compensating`. For example,
+POST the following object to the signal endpoint using the returned step ID.
 
-- `WorkflowService`, `WorkflowEngine`, trigger handlers and execution lifecycle;
-- REST/webhook handlers on narrow `WorkflowHttpRuntime` with an explicit DB handle, built by module-owned Axum routers from `HostRuntimeContext`;
-- module-owned admin native server-function transport on `rustok_api::HostRuntimeContext`, with GraphQL kept as the parallel selected path;
-- workflow storage: definitions, versions, steps, executions and step executions;
-- transport surfaces: GraphQL, REST/webhook ingress and module-owned admin UI package;
-- step taxonomy (`action`, `emit_event`, `condition`, `delay`, `http`, `alloy_script`, `notify`);
-- tenant isolation, RBAC and execution audit for the workflow domain.
+```json
+{"step_id":"418b91ed-5cf3-4826-b97b-7f11783be567","signal":"approved","payload":{"decision":"approve"}}
+```
+
+A false result means that no transition was accepted. Refresh the same run.
+An accepted signal continues the pinned plan and does not create a new run.
+Cancellation is cooperative. In-flight effects and compensation cannot be
+cancelled. A cancelled run may finish its explicit inverse steps before
+becoming terminal. Waiting runs remain `running` and carry a separate
+checkpoint. The unconfirmed list excludes active continuations.
 
 ## Integration
 
-- consumes committed event envelopes through the platform `EventHandler` contract;
-- may use `alloy` as a capability for individual workflow steps without a hard registry dependency;
-- `apps/server` for workflow remains a composition root, not the owner of transport business logic;
-- event-driven trigger handling is published through `WorkflowModule::register_event_listeners(...)`, and `WorkflowCronScheduler` remains a separate host background runtime and is not considered an `event_listener`;
-- The `emit_event` step publishes the registered `workflow.signal.emitted`
-  contract through the host-selected Events writer. The event and completed
-  step receipt share one transaction and one UUID.
-- event-triggered execution is idempotent by `(workflow_id, trigger_event_id)`: repeated
-  delivery of a *terminal* execution returns the existing result without
-  re-running steps; an unresolved running or reconciliation-required journal
-  fails closed and keeps its durable event source unacknowledged.
+The [process API](../ports/README.md) describes registration, typed inputs
+and inverse actions. A plan accepts up to 256 operations. Non-cron timers
+accept `delay_ms` or `duration_seconds` up to 365 days. Signal waits use
+`{"signal":"approved"}` with an optional deadline. A timeout stops a
+decision step. A retry of proven safe work uses at most 10 retries and an
+exponential delay capped at 300 seconds. A missing provider or unknown
+external outcome cannot be skipped. An unconfirmed effect needs investigation.
+
+The worker requires the Workflow migration that adds `workflow_continuations`.
+Run the background worker profile with `workflow_cron_enabled` enabled.
+It scans overdue tenants in bounded pages, checks tenant enablement and
+claims a generation before each transition. There is no open transaction
+during a domain call. Timers and decision waits release the worker.
+An interrupted external call can remain in flight until the recorded
+deadline plus a grace interval. Never infer its result from elapsed time.
+
+The [Automation guide](../../rustok-automation/docs/README.md) owns the
+template catalog and webhook entry. Core storage retains executable
+definitions, their version history and existing execution identifiers.
+Operators inspect native plans alongside scenarios. The reserved `process:`
+name prefix is unavailable for new names. A pre-existing scenario with this
+prefix keeps its identity and can still be edited or renamed. The trigger
+determines ownership. Scenario authors cannot submit a process trigger or
+native activity steps.
 
 ## Workflow signals
 
@@ -159,7 +222,7 @@ step's error policy. An uncertain commit requires reconciliation.
 - `node scripts/verify/verify-workflow-admin-boundary.mjs`
 - targeted tests for trigger matching, step execution, tenant isolation and transport/UI contracts
 
-## Related documents
+## Related Documentation
 
 - [README crate](../README.md)
 - [Implementation plan](./implementation-plan.md)

@@ -680,6 +680,13 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                 .to_string(),
         )
     })?;
+    // Background dispatch uses the same effective tenant policy as HTTP.
+    extensions.insert(
+        crate::services::effective_module_policy::ServerEffectiveModulePolicyReader::shared(
+            runtime_ctx.db_clone(),
+            registry.clone(),
+        ),
+    );
     install_configured_recovery_email_binding(
         &runtime_ctx,
         registry,

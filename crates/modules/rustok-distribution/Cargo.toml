@@ -73,6 +73,7 @@ mod-ai = ["dep:rustok-ai", "rustok-ai/server"]
 ai-translation = ["mod-ai", "mod-translation", "dep:rustok-ai-translation"]
 mod-digital_key = ["dep:rustok-digital-key"]
 mod-digiseller_connector = ["dep:rustok-digiseller-connector", "mod-digital_key"]
+mod-automation = ["mod-workflow", "dep:rustok-automation"]
 
 [dependencies]
 rustok-tasks = { workspace = true, optional = true }
@@ -168,6 +169,7 @@ tracing.workspace = true
 uuid.workspace = true
 rustok-digital-key = { workspace = true, optional = true, features = ["server"] }
 rustok-digiseller-connector = { workspace = true, optional = true }
+rustok-automation = { workspace = true, optional = true }
 
 [dev-dependencies]
 rustok-search = { workspace = true, features = ["graphql"] }

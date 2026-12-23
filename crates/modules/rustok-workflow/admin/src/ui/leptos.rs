@@ -1,18 +1,18 @@
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use leptos_router::components::A;
+use leptos_ui_routing::use_route_query_value;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_grid_leptos::{GridExportColumn, prelude::*};
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Button, Input, Textarea};
 
 use crate::core::{
     WorkflowRowViewModel, WorkflowStatusPresentation, filter_workflows,
-    workflow_admin_nav_view_model, workflow_admin_transport_context, workflow_error_view_model,
-    workflow_grid_columns, workflow_row_view_model, workflow_template_card_view_model,
-    workflow_template_create_command,
+    workflow_admin_transport_context, workflow_error_view_model, workflow_grid_columns,
+    workflow_row_view_model,
 };
 use crate::i18n::t;
-use crate::model::{WorkflowSummary, WorkflowTemplateDto};
+use crate::model::WorkflowSummary;
 use crate::transport;
 
 /// Builds a resource the response resolves.
@@ -42,42 +42,35 @@ pub fn WorkflowAdmin() -> impl IntoView {
         let operator = operator.get()?;
         Some(format!("leptos-admin:{tenant}:{}:workflow", operator.id))
     });
-    let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
+    let selected = use_route_query_value("workflow_id");
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let badge = t(locale.as_deref(), "workflow.badge", "workflow");
-    let title = t(locale.as_deref(), "workflow.title", "Workflow Automation");
+    let title = t(locale.as_deref(), "workflow.title", "Workflow");
     let subtitle = t(
         locale.as_deref(),
         "workflow.subtitle",
-        "Module-owned admin surface for workflow templates and automation overview.",
-    );
-    let open_overview = t(locale.as_deref(), "workflow.openOverview", "Open overview");
-    let open_templates = t(
-        locale.as_deref(),
-        "workflow.openTemplates",
-        "Open templates",
+        "Inspect process definitions, execution history and pending waits.",
     );
     let section_title = t(locale.as_deref(), "workflow.section.title", "Workflows");
     let section_subtitle = t(
         locale.as_deref(),
         "workflow.section.subtitle",
-        "This root page is now published from the module crate instead of being wired manually in apps/admin.",
+        "Select a process to inspect its journal.",
     );
     let load_workflows_error = t(
         locale.as_deref(),
         "workflow.error.loadWorkflows",
         "Failed to load workflows",
     );
-    let showing_templates = route_context.subpath_matches("templates");
-    let nav =
-        workflow_admin_nav_view_model(route_context.route_segment.as_deref(), showing_templates);
-
     let workflows_resource = loaded_resource(
-        move || (token.get(), tenant.get(), refresh_nonce.get()),
-        move |(token_value, tenant_value, _)| async move {
-            transport::fetch_workflows(workflow_admin_transport_context(token_value, tenant_value))
-                .await
+        move || (token.get(), tenant.get(), operator.get().map(|u| u.id)),
+        move |(token_value, tenant_value, actor)| async move {
+            transport::fetch_workflows(
+                workflow_admin_transport_context(token_value, tenant_value),
+                actor,
+            )
+            .await
         },
     );
 
@@ -95,32 +88,9 @@ pub fn WorkflowAdmin() -> impl IntoView {
                         {subtitle.clone()}
                     </p>
                 </div>
-                <div class="flex flex-wrap gap-2">
-                    <A
-                        href=nav.toggle_href.clone()
-                        attr:class="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground transition hover:bg-accent hover:text-accent-foreground"
-                    >
-                        {if showing_templates {
-                            open_overview.clone()
-                        } else {
-                            open_templates.clone()
-                        }}
-                    </A>
-                </div>
             </header>
 
-            <Show when=move || showing_templates>
-                <div class="rounded-2xl border border-border bg-card p-6 shadow-sm">
-                    <TemplateGallery
-                        token=token.get()
-                        tenant_slug=tenant.get()
-                        on_created=Callback::new(move |_| {
-                            set_refresh_nonce.update(|value| *value += 1);
-                        })
-                    />
-                </div>
-            </Show>
-
+            {move || selected.get().map(|id| view!{<Journal id/>})}
             <section class="rounded-2xl border border-border bg-card p-6 shadow-sm">
                 <div class="mb-4 flex items-center justify-between gap-3">
                     <div>
@@ -170,17 +140,13 @@ fn WorkflowList(workflows: Vec<WorkflowSummary>, layout_key: Option<String>) -> 
         .as_deref()
         .map(|s| s.starts_with("ru"))
         .unwrap_or(false);
-    let empty_message = t(
-        locale.as_deref(),
-        "workflow.empty",
-        "No workflows yet. Start with a template or open the legacy workflow screens.",
-    );
+    let empty_message = t(locale.as_deref(), "workflow.empty", "No workflows yet.");
     let details_label = t(
         locale.as_deref(),
         "workflow.table.details",
         "View details ->",
     );
-    let clear_label = t(locale.as_deref(), "workflow.table.clear", "Clear");
+    let clear_label = StoredValue::new(t(locale.as_deref(), "workflow.table.clear", "Clear"));
     let search_placeholder = t(
         locale.as_deref(),
         "workflow.search.placeholder",
@@ -324,27 +290,12 @@ fn WorkflowList(workflows: Vec<WorkflowSummary>, layout_key: Option<String>) -> 
                     <span class="font-medium text-foreground">
                         {move || format!("{} {}", selection.get().count(), if is_ru { "выбрано процессов" } else { "workflows selected" })}
                     </span>
-                    <button
-                        type="button"
-                        class="h-6 px-2.5 rounded-lg text-xs text-muted-foreground hover:text-foreground transition border border-border bg-background"
-                        on:click=move |_| selection.update(|s| s.clear())
-                    >
-                        {clear_label.clone()}
-                    </button>
+                    <Button on_click=Box::new(move || selection.update(|s|s.clear()))>{clear_label.get_value()}</Button>
                 </div>
             </Show>
 
             <div class="flex items-center justify-between gap-4">
-                <input
-                    type="text"
-                    placeholder=search_placeholder.clone()
-                    class="w-full max-w-xs px-3 py-1.5 border border-border rounded-lg text-sm bg-background text-foreground"
-                    prop:value=move || search.get()
-                    on:input=move |ev| {
-                        pagination.update(|page| page.set_page(1));
-                        set_search.set(event_target_value(&ev));
-                    }
-                />
+                <Input placeholder=search_placeholder.clone() value=search set_value=set_search on_change=Callback::new(move |_:String|pagination.update(|page|page.set_page(1)))/>
                 <span class="text-xs text-muted-foreground whitespace-nowrap">
                     {move || format!("{}: {}", if is_ru { "Всего процессов" } else { "Total workflows" }, pagination.get().total)}
                 </span>
@@ -385,198 +336,166 @@ fn StatusBadge(status: WorkflowStatusPresentation) -> impl IntoView {
     }
 }
 
-#[component]
-fn TemplateGallery(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    on_created: Callback<String>,
-) -> impl IntoView {
-    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-    let templates_title = t(
-        locale.as_deref(),
-        "workflow.templates.title",
-        "Workflow Templates",
-    );
-    let templates_subtitle = t(
-        locale.as_deref(),
-        "workflow.templates.subtitle",
-        "Create a workflow from a starter template directly from the module package.",
-    );
-    let default_name_prefix = t(
-        locale.as_deref(),
-        "workflow.template.defaultNamePrefix",
-        "Workflow from",
-    );
-    let load_templates_error = t(
-        locale.as_deref(),
-        "workflow.error.loadTemplates",
-        "Failed to load templates",
-    );
-    let create_template_error = t(
-        locale.as_deref(),
-        "workflow.error.createTemplate",
-        "Failed to create workflow from template",
-    );
-    let (pending_id, set_pending_id) = signal(Option::<String>::None);
-    let (name_input, set_name_input) = signal(String::new());
-    let (action_error, set_action_error) = signal(Option::<String>::None);
+use crate::model::{JournalRequest, PendingWait};
 
-    let token_for_templates = token.clone();
-    let tenant_for_templates = tenant_slug.clone();
-    let templates_resource = loaded_resource(
-        move || (token_for_templates.clone(), tenant_for_templates.clone()),
-        move |(token_value, tenant_value)| async move {
-            transport::fetch_templates(workflow_admin_transport_context(token_value, tenant_value))
-                .await
+#[component]
+fn Journal(id: String) -> impl IntoView {
+    let token = use_token();
+    let tenant = use_tenant();
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let entry = loaded_resource(
+        move || (token.get(), tenant.get(), id.clone()),
+        move |(token, tenant, id)| {
+            transport::inspect(workflow_admin_transport_context(token, tenant), id)
         },
     );
-
+    let reload = Callback::new(move |_: ()| entry.refetch());
+    let runs = t(locale.as_deref(), "workflow.runs", "Executions");
+    let revisions = t(locale.as_deref(), "workflow.versions", "Versions");
+    let missing = t(locale.as_deref(), "workflow.missing", "Process not found");
     view! {
-        <div class="space-y-4">
-            <div class="space-y-1">
-                <h2 class="text-lg font-semibold text-card-foreground">
-                    {templates_title}
-                </h2>
-                <p class="text-sm text-muted-foreground">
-                    {templates_subtitle}
-                </p>
-            </div>
-
-            <Show when=move || action_error.get().is_some()>
-                <div class="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-                    {
-                        let create_template_error = create_template_error.clone();
-                        move || {
-                            let err_msg = action_error.get().unwrap_or_default();
-                            workflow_error_view_model(&create_template_error, err_msg).message
-                        }
-                    }
-                </div>
-            </Show>
-
-            <Suspense fallback=move || view! {
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {(0..4).map(|_| view! {
-                        <div class="h-28 animate-pulse rounded-xl bg-muted"></div>
-                    }).collect_view()}
-                </div>
-            }>
-                {move || {
-                    let pending = pending_id.get();
-                    let current_name = name_input.get();
-
-                    templates_resource.get().map(|result| {
-                        match result {
-                            Ok(templates) => view! {
-                                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                    {templates.into_iter().map(|template| {
-                                        let template_id = template.id.clone();
-                                        let token_for_request = token.clone();
-                                        let tenant_for_request = tenant_slug.clone();
-                                        let is_pending = pending.as_deref() == Some(template_id.as_str());
-                                        let default_name_prefix = default_name_prefix.clone();
-
-                                        view! {
-                                            <TemplateCard
-                                                template=template
-                                                is_pending=is_pending
-                                                name=current_name.clone()
-                                                on_name_change=Callback::new(move |value| set_name_input.set(value))
-                                                on_use=Callback::new(move |_| {
-                                                    set_action_error.set(None);
-                                                    let context = workflow_admin_transport_context(
-                                                        token_for_request.clone(),
-                                                        tenant_for_request.clone(),
-                                                    );
-                                                    let template_id = template_id.clone();
-                                                    let command = workflow_template_create_command(
-                                                        &template_id,
-                                                        &name_input.get_untracked(),
-                                                        &default_name_prefix,
-                                                    );
-                                                    set_pending_id.set(Some(command.template_id.clone()));
-
-                                                    spawn_local(async move {
-                                                        match transport::create_from_template(context, command).await {
-                                                            Ok(workflow_id) => {
-                                                                set_pending_id.set(None);
-                                                                set_name_input.set(String::new());
-                                                                set_action_error.set(None);
-                                                                on_created.run(workflow_id);
-                                                            }
-                                                            Err(err) => {
-                                                                set_pending_id.set(None);
-                                                                set_action_error.set(Some(err.to_string()));
-                                                            }
-                                                        }
-                                                    });
-                                                })
-                                            />
-                                        }
-                                    }).collect_view()}
-                                </div>
-                            }.into_any(),
-                            Err(err) => view! {
-                                <div class="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-                                    {workflow_error_view_model(&load_templates_error, err).message}
-                                </div>
-                            }.into_any(),
-                        }
-                    })
-                }}
-            </Suspense>
-        </div>
+     <section class="rounded-xl border p-4 space-y-3">
+      <A href="/modules/workflow">{t(locale.as_deref(),"workflow.openOverview","Open overview")}</A>
+      <Suspense fallback=||view!{<p>"…"</p>}>
+       {move||entry.get().map(|result|{
+         let journal=match result{Ok(value)=>value,Err(error)=>return view!{<p role="alert">{error}</p>}.into_any()};
+         let Some(workflow)=journal.workflow else{return view!{<p>{missing.clone()}</p>}.into_any()};
+         view!{
+          <h2 class="text-xl font-semibold">{workflow.name}</h2>
+          <ol>{workflow.steps.into_iter().map(|s|view!{<li>{s.position}" · "{s.step_type}" · "{s.on_error}</li>}).collect_view()}</ol>
+          <h3 class="font-semibold">{runs.clone()}</h3>
+          {journal.workflow_executions.into_iter().map(|run|{
+            let controllable=crate::core::can_control(&run.status);
+            let review=matches!(run.status.as_str(), "RECONCILIATION_REQUIRED" | "FAILED");
+            view!{<details class="py-2 border-b">
+             <summary>{run.started_at}" · "{run.status}" · "{run.id.clone()}</summary>
+             <p>{run.error}</p>
+             <ol>{run.step_executions.into_iter().map(|s|view!{<li>{s.step_id}" · "{s.status}" "{s.error}</li>}).collect_view()}</ol>
+             {(controllable || review).then(||view!{<Controls id=run.id reload review/>})}
+            </details>}
+          }).collect_view()}
+          <h3 class="font-semibold">{revisions.clone()}</h3>
+          <ol>{journal.workflow_versions.into_iter().map(|v|view!{<li>"v"{v.version}" · "{v.created_at}</li>}).collect_view()}</ol>
+         }.into_any()
+       })}
+      </Suspense>
+     </section>
     }
 }
 
 #[component]
-fn TemplateCard(
-    template: WorkflowTemplateDto,
-    is_pending: bool,
-    name: String,
-    on_name_change: Callback<String>,
-    on_use: Callback<()>,
-) -> impl IntoView {
+fn Controls(id: String, reload: Callback<()>, review: bool) -> impl IntoView {
+    let token = use_token();
+    let tenant = use_tenant();
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-    let placeholder = t(
+    let (payload, set_payload) = signal("{}".to_owned());
+    let pending = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let wait = RwSignal::new(None::<PendingWait>);
+    let manage = RwSignal::new(false);
+    let review_pending = RwSignal::new(false);
+    let review_detail = RwSignal::new(None::<String>);
+    let (evidence, set_evidence) = signal(String::new());
+    let fenced = RwSignal::new(false);
+    let no_review = StoredValue::new(t(
         locale.as_deref(),
-        "workflow.template.placeholder",
-        "Workflow name...",
-    );
-    let use_label = t(locale.as_deref(), "workflow.template.use", "Use");
-    let pending_label = t(locale.as_deref(), "workflow.template.pending", "...");
-    let template = workflow_template_card_view_model(template);
-    let category_color = template.category_class_name;
-
+        "workflow.noReview",
+        "No continuation review available",
+    ));
+    let confirm = RwSignal::new(false);
+    let issue = Callback::new(move |command: Result<JournalRequest, String>| {
+        if pending.get_untracked() {
+            return;
+        }
+        confirm.set(false);
+        let op = match command {
+            Ok(op) => op,
+            Err(message) => {
+                error.set(Some(message));
+                return;
+            }
+        };
+        let ctx = workflow_admin_transport_context(token.get_untracked(), tenant.get_untracked());
+        pending.set(true);
+        error.set(None);
+        leptos::task::spawn_local(async move {
+            let result = transport::journal(ctx.clone(), op).await;
+            if token.try_get_untracked() != Some(ctx.token)
+                || tenant.try_get_untracked() != Some(ctx.tenant_slug)
+            {
+                return;
+            }
+            pending.try_set(false);
+            match result {
+                Ok(data) if data["accepted"] == true => reload.run(()),
+                Ok(data) if data.get("workflowPendingWait").is_some() => {
+                    if review {
+                        let record = &data["workflowExecutionReview"];
+                        review_pending.set(record["pending"] == true);
+                        review_detail.set(
+                            match (record["actor_id"].as_str(), record["closed_at"].as_str()) {
+                                (Some(actor), Some(time)) => Some(format!("{actor} · {time}")),
+                                _ if record.is_null() => Some(no_review.get_value()),
+                                _ => None,
+                            },
+                        );
+                    }
+                    match crate::core::parse_wait(data) {
+                        Ok((waiting, allowed)) => {
+                            wait.set(waiting);
+                            manage.set(allowed);
+                        }
+                        Err(message) => error.set(Some(message)),
+                    }
+                }
+                Ok(_) => error.set(Some("Request not confirmed".into())),
+                Err(message) => error.set(Some(message)),
+            }
+        });
+    });
+    let run = StoredValue::new(id);
+    let busy = Signal::derive(move || pending.get());
+    let send = StoredValue::new(t(locale.as_deref(), "workflow.signal", "Send signal"));
+    let cancel = StoredValue::new(t(locale.as_deref(), "workflow.cancel", "Cancel execution"));
+    let close = StoredValue::new(t(locale.as_deref(), "workflow.closeRun", "Close as failed"));
+    let attest = StoredValue::new(t(
+        locale.as_deref(),
+        "workflow.attest",
+        "I stopped the previous worker and verified all effects",
+    ));
+    let prompt = StoredValue::new(t(
+        locale.as_deref(),
+        "workflow.evidence",
+        "Evidence without secrets (32–2048 bytes)",
+    ));
+    let disable_close = Signal::derive(move || {
+        pending.get() || !fenced.get() || !(32..=2048).contains(&evidence.get().trim().len())
+    });
+    let confirm_label = StoredValue::new(t(
+        locale.as_deref(),
+        "workflow.confirm",
+        "Confirm cancellation",
+    ));
     view! {
-        <div class="flex flex-col gap-2 rounded-xl border border-border bg-background p-4">
-            <div class="flex items-start justify-between gap-2">
-                <span class=format!("rounded-full px-2 py-0.5 text-xs font-medium {category_color}")>
-                    {template.category.clone()}
-                </span>
-            </div>
-            <h3 class="text-sm font-semibold text-foreground leading-tight">{template.name.clone()}</h3>
-            <p class="text-xs text-muted-foreground line-clamp-2">{template.description.clone()}</p>
-            <div class="mt-auto flex gap-2 pt-2">
-                <input
-                    type="text"
-                    placeholder=placeholder
-                    class="flex-1 min-w-0 rounded-lg border border-input bg-background px-2 py-1 text-xs"
-                    prop:value=name
-                    on:input=move |ev| on_name_change.run(event_target_value(&ev))
-                />
-                <button
-                    on:click=move |_| on_use.run(())
-                    disabled=is_pending
-                    class="rounded-lg bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                >
-                    {if is_pending {
-                        pending_label
-                    } else {
-                        use_label
-                    }}
-                </button>
-            </div>
-        </div>
-    }
+    <div class="space-y-2">
+    <Button disabled=busy on_click=Box::new(move||issue.run(Ok(JournalRequest::Wait(run.get_value()))))>{if review {t(locale.as_deref(),"workflow.review","Review interruption")} else {t(locale.as_deref(),"workflow.inspect","Inspect wait")}}</Button>
+    {move||wait.get().map(|value|view!{<p>{value.wake_at}" "{value.signal}</p>})}
+    {move||wait.get().filter(|v|manage.get()&&v.signal.is_some()).map(|waiting|view!{
+      <Textarea value=payload set_value=set_payload aria_label="JSON"/>
+      <Button disabled=busy on_click=Box::new(move||issue.run(crate::core::signal_request(&run.get_value(),&waiting,&payload.get_untracked())))>{send.get_value()}</Button>
+    })}
+    <p>{move||review_detail.get()}</p>
+    {move||(review && manage.get() && review_pending.get()).then(||view!{
+      <p>{prompt.get_value()}</p>
+      <Textarea value=evidence set_value=set_evidence aria_label="Evidence"/>
+      <label><input type="checkbox" prop:checked=move||fenced.get() on:change=move|ev|fenced.set(event_target_checked(&ev))/> {attest.get_value()}</label>
+      <Button disabled=disable_close on_click=Box::new(move||issue.run(Ok(JournalRequest::CloseInterrupted {
+        execution_id: run.get_value(), evidence: evidence.get_untracked(), prior_worker_fenced: fenced.get_untracked()
+      })))>{close.get_value()}</Button>
+    })}
+    {move||(!review && manage.get()).then(||view!{
+      <Button disabled=busy on_click=Box::new(move||{if confirm.get_untracked(){issue.run(Ok(JournalRequest::Cancel(run.get_value())))}else{confirm.set(true)}})>{move || if confirm.get(){confirm_label.get_value()}else{cancel.get_value()}}</Button>
+    })}
+    <p role="alert">{move||error.get()}</p>
+    </div>}
 }

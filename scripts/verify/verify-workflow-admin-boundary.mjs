@@ -75,10 +75,8 @@ function assertWorkflowAdminBoundary() {
     libPath,
     `${coreDirPath}/mod.rs`,
     `${coreDirPath}/presentation.rs`,
-    `${coreDirPath}/navigation.rs`,
     `${coreDirPath}/transport_context.rs`,
     `${coreDirPath}/error.rs`,
-    `${coreDirPath}/command.rs`,
     uiPath,
     transportModPath,
     nativeAdapterPath,
@@ -114,17 +112,17 @@ function assertWorkflowAdminBoundary() {
     assertNotContains(core, marker, `${coreDirPath}: core must stay Leptos/server-function free (${marker})`);
   }
   for (const marker of [
-    "workflow_admin_nav_view_model",
+    "signal_request",
     "WorkflowAdminTransportContext",
     "workflow_error_view_model",
-    "workflow_template_create_command",
+    "parse_wait",
   ]) {
     assertContains(core, marker, `${coreDirPath}: core must own workflow admin ${marker} policy`);
   }
 
   assertContains(ui, "use crate::transport;", `${uiPath}: Leptos adapter must call the module-owned transport facade`);
   assertContains(ui, "workflow_admin_transport_context", `${uiPath}: Leptos adapter must consume core-owned transport context`);
-  assertContains(ui, "workflow_admin_nav_view_model", `${uiPath}: Leptos adapter must consume core-owned route/navigation policy`);
+  assertContains(ui, "signal_request", `${uiPath}: Leptos adapter must consume core-owned signal command policy`);
   for (const marker of [
     "crate::api",
     /(^|[^A-Za-z0-9_])api::/,
@@ -142,21 +140,29 @@ function assertWorkflowAdminBoundary() {
   assertContains(transportMod, "native_server_adapter::fetch_workflows_native", `${transportModPath}: facade must prefer native workflow list path`);
   assertContains(transportMod, "graphql_adapter::fetch_workflows", `${transportModPath}: facade must keep GraphQL workflow list fallback`);
   assertContains(transportMod, "WorkflowAdminTransportContext", `${transportModPath}: facade must accept core-owned context DTO`);
-  assertContains(transportMod, "WorkflowTemplateCreateCommand", `${transportModPath}: facade must accept core-owned create command DTO`);
+  assertContains(transportMod, "JournalRequest", `${transportModPath}: facade must accept journal request DTO`);
   assertNotContains(transportMod, "#[server", `${transportModPath}: server-function endpoints belong in native_server_adapter.rs`);
   assertNotContains(transportMod, "execute_graphql", `${transportModPath}: raw GraphQL execution belongs in graphql_adapter.rs`);
 
   assertContains(nativeAdapter, "#[server", `${nativeAdapterPath}: native adapter must contain server-function endpoints`);
   assertContains(nativeAdapter, "HostRuntimeContext", `${nativeAdapterPath}: native adapter must consume neutral host runtime context`);
   assertContains(nativeAdapter, "fetch_workflows_native", `${nativeAdapterPath}: native adapter must own workflow list endpoint`);
-  assertContains(nativeAdapter, "fetch_templates_native", `${nativeAdapterPath}: native adapter must own template list endpoint`);
-  assertContains(nativeAdapter, "create_from_template_native", `${nativeAdapterPath}: native adapter must own create-from-template endpoint`);
   assertNotContains(nativeAdapter, "execute_graphql", `${nativeAdapterPath}: native adapter must not own GraphQL fallback calls`);
 
   assertContains(graphqlAdapter, "rustok_graphql", `${graphqlAdapterPath}: GraphQL adapter must own GraphQL client dependency`);
   assertContains(graphqlAdapter, "fetch_workflows", `${graphqlAdapterPath}: GraphQL adapter must expose workflow list fallback`);
-  assertContains(graphqlAdapter, "fetch_templates", `${graphqlAdapterPath}: GraphQL adapter must expose template fallback`);
-  assertContains(graphqlAdapter, "create_from_template", `${graphqlAdapterPath}: GraphQL adapter must expose create-from-template fallback`);
+  assertContains(nativeAdapter, "journal_native", "Workflow must expose its journal");
+  assertNotContains(graphqlAdapter, /workflowTemplates|createWorkflowFromTemplate|addWorkflowStep/, "Workflow must not absorb scenario authoring");
+  const owner = "crates/modules/rustok-automation/admin";
+  const authoring = readRepo(owner + "/src/transport/graphql_adapter.rs");
+  assertContains(authoring, "workflowTemplates", "Automation must list templates");
+  assertContains(authoring, "createWorkflowFromTemplate", "Automation must create template drafts");
+  assertContains(authoring, "addWorkflowStep", "Automation must own the step editor");
+  assertNotContains(readRepo(owner + "/Cargo.toml"), /rustok-workflow(?:\.workspace)?\s*=/, "Automation UI must not link the Workflow runtime");
+  assertNotContains(readCoreSources(owner + "/src/core"), /leptos::|#\[server|#\[component/, "Automation core must stay Leptos/server-function free");
+  assertContains(readRepo(owner + "/src/transport/native_server_adapter.rs"), "#[server", "Automation needs its native adapter");
+  assertContains(readRepo(owner + "/src/transport/mod.rs"), "execute_selected_transport", "Automation must use selected transport");
+  assertNotContains(readRepo(owner + "/src/ui/leptos.rs"), /native_server_adapter::|graphql_adapter::|rustok_graphql::/, "Automation UI must use the owner facade");
   assertNotContains(graphqlAdapter, "#[server", `${graphqlAdapterPath}: GraphQL adapter must not contain server-function endpoints`);
 }
 

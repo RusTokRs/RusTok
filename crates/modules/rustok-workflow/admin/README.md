@@ -1,42 +1,19 @@
 # rustok-workflow-admin
 
-> **For contributors and AI agents - read before modifying this package:**
-> [Architecture](../../../../docs/UI/module-package-architecture.md) |
-> [Implementation](../../../../docs/UI/module-package-implementation.md) |
-> [Verification](../../../../docs/UI/module-package-verification.md)
+## Purpose
 
-Leptos admin UI package for the `rustok-workflow` module.
+Leptos admin package for workflow.
 
 ## Responsibilities
 
-- Exposes the workflow admin root view used by `apps/admin`.
-- Keeps workflow-specific admin UI inside the module boundary instead of `apps/admin`.
-- Keeps status/table/template presentation rules in framework-agnostic `src/core.rs` so future host adapters can reuse the same view-model mapping without depending on Leptos runtime.
-- Participates in manifest-driven host composition through `rustok-module.toml`.
+Inspect process definitions, step policies, execution and version history. The journal is owned by Workflow. An operator may look up a pending wait for a selected execution. Managing a run requires `workflows:manage`. A signal addresses the current step and execution, and cancellation requires confirmation. After the worker is stopped and the effects have been verified, a human manager can supply evidence to close an interrupted non-cron run as failed. Its review displays the operator ID and closure time. The workspace never edits process definitions.
 
-## Entry Points
+## Entry points
 
-- `WorkflowAdmin` - root admin page component re-exported from `src/ui/leptos.rs`.
-- `src/core.rs` - framework-agnostic FFA slice for workflow row view-models, status presentation, template category styling, and template-name normalization.
-- `src/transport/mod.rs` - thin module-owned build-profile-selected transport facade for native `#[server]` and GraphQL paths.
-- `src/transport/native_server_adapter.rs` - native server-function adapter that consumes host-provided `rustok_api::HostRuntimeContext`, not a host-wide `AppContext`.
-- `src/ui/leptos.rs` - Leptos-only render adapter; crate root only wires modules and re-exports `WorkflowAdmin`.
-- `rustok-module.toml [provides.admin_ui]` advertises `leptos_crate`, `route_segment`, `nav_label`, and manifest-driven nested subpages such as `templates`.
+`WorkflowAdmin` at `/modules/workflow`. Use ?workflow_id=<uuid> to select a process.
 
 ## Interactions
 
-- Consumed by `apps/admin` via manifest-driven `build.rs` code generation.
-- Mounted by the Leptos admin host under `/modules/workflow` and `/modules/workflow/templates` through the generic module page route contract.
-- Leptos adapter uses shared auth and the module-owned transport facade, which preserves the existing GraphQL adapter as fallback.
-- Uses shared `UiRouteContext` to branch between overview and templates without `apps/admin` knowing workflow-specific routes.
-- Temporarily links workflow rows back to the legacy `/workflows/:id` detail flow until the full editor also moves behind the module-owned contract.
-- Passes the complete filtered workflow list to DataGrid for numbered navigation
-  or infinite scrolling,
-  sticky headers and column edges, result selection and CSV export. The CSV
-  includes the displayed name, status, failure count and update time. A
-  browser-local layout is scoped to the authenticated operator and tenant.
+The host registers the package from the admin UI manifest. Selection uses the workflow_id query key. The server function accepts typed operations and uses the authenticated GraphQL contract for journal and scenario operations. CSR uses the same operations directly. Mutations need hydration or CSR. The native list uses WorkflowService with HostRuntimeContext, the matching actor and tenant, an enabled module and workflows:list.
 
-## Documentation
-
-- [CRATE_API.md](CRATE_API.md)
-- See [platform docs](../../../../docs/index.md).
+See [CRATE_API.md](CRATE_API.md) for the client contract.

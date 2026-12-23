@@ -1,0 +1,39 @@
+[package]
+name = "rustok-automation-admin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Leptos admin UI package for the rustok-automation module"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = []
+csr = ["leptos/csr", "rustok-auth-ui/csr"]
+hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate", "leptos-ui-routing/hydrate"]
+ssr = ["dep:http", "dep:leptos_axum", "rustok-api/server", "leptos/ssr", "rustok-auth-ui/ssr", "leptos-ui-routing/ssr"]
+
+[dependencies]
+leptos_axum = {workspace = true, optional = true}
+rustok-api = {workspace = true, default-features = false}
+http = {workspace = true, optional = true}
+leptos.workspace = true
+leptos_router.workspace = true
+leptos-ui-routing.workspace = true
+rustok-ui-core.workspace = true
+rustok-ui-transport.workspace = true
+rustok-ui-leptos.workspace = true
+rustok-auth-ui.workspace = true
+rustok-graphql.workspace = true
+rustok-ui-i18n.workspace = true
+serde.workspace = true
+serde_json.workspace = true

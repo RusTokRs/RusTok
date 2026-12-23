@@ -382,18 +382,19 @@ pub(super) async fn execute_claim(
     let current = workflow::Entity::find_by_id(item.workflow_id)
         .one(db)
         .await?;
-    let eligible = current.as_ref().is_some_and(|wf| {
-        wf.tenant_id == item.tenant_id
-            && wf.status == WorkflowStatus::Active
-            && wf.trigger_config.get("type").and_then(|v| v.as_str()) == Some("cron")
-            && wf
-                .trigger_config
-                .get("expression")
-                .and_then(|v| v.as_str())
-                .is_some_and(|expression| {
-                    schedule_revision(wf, expression) == item.schedule_revision
-                })
-    });
+    let eligible = engine.author_enabled(item.tenant_id).await?
+        && current.as_ref().is_some_and(|wf| {
+            wf.tenant_id == item.tenant_id
+                && wf.status == WorkflowStatus::Active
+                && wf.trigger_config.get("type").and_then(|v| v.as_str()) == Some("cron")
+                && wf
+                    .trigger_config
+                    .get("expression")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|expression| {
+                        schedule_revision(wf, expression) == item.schedule_revision
+                    })
+        });
     if !eligible {
         settle_claim(
             db,
@@ -646,7 +647,15 @@ pub async fn unconfirmed_executions_for_tenant(
     if tenant_id.is_nil() {
         return Ok(Vec::new());
     }
+    use crate::entities::workflow_continuation as continuation;
+    let scheduled = sea_orm::sea_query::Query::select()
+        .column(continuation::Column::ExecutionId)
+        .from(continuation::Entity)
+        .and_where(continuation::Column::TenantId.eq(tenant_id))
+        .and_where(continuation::Column::Active.eq(true))
+        .to_owned();
     Ok(WorkflowExecutionEntity::find()
+        .filter(workflow_execution::Column::Id.not_in_subquery(scheduled))
         .filter(workflow_execution::Column::TenantId.eq(tenant_id))
         .filter(workflow_execution::Column::Status.is_in([
             ExecutionStatus::Running.to_string(),

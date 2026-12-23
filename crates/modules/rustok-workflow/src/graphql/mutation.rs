@@ -58,7 +58,7 @@ impl WorkflowMutation {
         ctx: &Context<'_>,
         input: GqlCreateWorkflowInput,
     ) -> Result<Uuid> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_author(ctx).await?;
         let (db, tenant) = extract_graphql_context(ctx)?;
         let auth = require_workflow_permission(
             ctx,
@@ -89,7 +89,7 @@ impl WorkflowMutation {
         id: Uuid,
         input: GqlUpdateWorkflowInput,
     ) -> Result<bool> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_author(ctx).await?;
         let (db, tenant) = extract_graphql_context(ctx)?;
         let auth = require_workflow_permission(
             ctx,
@@ -119,7 +119,7 @@ impl WorkflowMutation {
     }
 
     async fn delete_workflow(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_author(ctx).await?;
         let (db, tenant) = extract_graphql_context(ctx)?;
         require_workflow_permission(
             ctx,
@@ -137,7 +137,7 @@ impl WorkflowMutation {
     }
 
     async fn activate_workflow(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_author(ctx).await?;
         let (db, tenant) = extract_graphql_context(ctx)?;
         let auth = require_workflow_permission(
             ctx,
@@ -163,7 +163,7 @@ impl WorkflowMutation {
     }
 
     async fn pause_workflow(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_author(ctx).await?;
         let (db, tenant) = extract_graphql_context(ctx)?;
         let auth = require_workflow_permission(
             ctx,
@@ -195,7 +195,7 @@ impl WorkflowMutation {
         payload: Option<Value>,
         force: Option<bool>,
     ) -> Result<Uuid> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_author(ctx).await?;
         let (db, tenant) = extract_graphql_context(ctx)?;
         let auth = require_workflow_permission(
             ctx,
@@ -204,6 +204,7 @@ impl WorkflowMutation {
         )?;
 
         WorkflowService::new(db.clone())
+            .with_extensions(ctx.data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?)
             .with_event_bus(
                 ctx.data_opt::<rustok_core::events::TransactionalEventBus>()
                     .cloned(),
@@ -225,7 +226,7 @@ impl WorkflowMutation {
         workflow_id: Uuid,
         input: GqlCreateStepInput,
     ) -> Result<Uuid> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_author(ctx).await?;
         let (db, tenant) = extract_graphql_context(ctx)?;
         require_workflow_permission(
             ctx,
@@ -257,7 +258,7 @@ impl WorkflowMutation {
         step_id: Uuid,
         input: GqlUpdateStepInput,
     ) -> Result<bool> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_author(ctx).await?;
         let (db, tenant) = extract_graphql_context(ctx)?;
         require_workflow_permission(
             ctx,
@@ -291,7 +292,7 @@ impl WorkflowMutation {
         workflow_id: Uuid,
         step_id: Uuid,
     ) -> Result<bool> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_author(ctx).await?;
         let (db, tenant) = extract_graphql_context(ctx)?;
         require_workflow_permission(
             ctx,
@@ -308,34 +309,13 @@ impl WorkflowMutation {
         Ok(true)
     }
 
-    async fn create_workflow_from_template(
-        &self,
-        ctx: &Context<'_>,
-        template_id: String,
-        name: String,
-    ) -> Result<Uuid> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
-        let (db, tenant) = extract_graphql_context(ctx)?;
-        let auth = require_workflow_permission(
-            ctx,
-            &[Permission::WORKFLOWS_CREATE],
-            "Permission denied: workflows:create required",
-        )?;
-
-        let service = WorkflowService::new(db.clone());
-        service
-            .create_from_template(tenant.id, auth.human_user_id(), &template_id, name)
-            .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
-    }
-
     async fn restore_workflow_version(
         &self,
         ctx: &Context<'_>,
         workflow_id: Uuid,
         version: i32,
     ) -> Result<bool> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_author(ctx).await?;
         let (db, tenant) = extract_graphql_context(ctx)?;
         let auth = require_workflow_permission(
             ctx,
@@ -352,88 +332,62 @@ impl WorkflowMutation {
         Ok(true)
     }
 
-    async fn generate_workflow_from_description(
+    async fn signal_workflow(
         &self,
         ctx: &Context<'_>,
-        description: String,
-    ) -> Result<Uuid> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
-        let (db, tenant) = extract_graphql_context(ctx)?;
-        let auth = require_workflow_permission(
-            ctx,
-            &[Permission::WORKFLOWS_CREATE],
-            "Permission denied: workflows:create required",
-        )?;
-
-        let generated = if let Ok(runner) = ctx.data::<Arc<dyn crate::steps::ScriptRunner>>() {
-            let params = serde_json::json!({ "description": description });
-            match runner.run_script("system/generate_workflow", params).await {
-                Ok(result) => result,
-                Err(_) => default_generated_workflow(&description),
-            }
-        } else {
-            default_generated_workflow(&description)
-        };
-
-        let trigger_config = generated
-            .get("trigger_config")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({ "type": "manual" }));
-
-        let service = WorkflowService::new(db.clone());
-        service
-            .create(
-                tenant.id,
-                auth.human_user_id(),
-                CreateWorkflowInput {
-                    name: generated
-                        .get("name")
-                        .and_then(|value| value.as_str())
-                        .unwrap_or("Generated Workflow")
-                        .to_string(),
-                    description: generated
-                        .get("description")
-                        .and_then(|value| value.as_str())
-                        .map(str::to_string),
-                    trigger_config,
-                    webhook_slug: None,
-                    webhook_secret: None,
-                },
-            )
+        execution_id: Uuid,
+        step_id: Uuid,
+        signal: String,
+        payload: Value,
+    ) -> Result<bool> {
+        let (tenant, engine) = super::control_engine(ctx, Permission::WORKFLOWS_MANAGE).await?;
+        engine
+            .signal(tenant, execution_id, step_id, &signal, payload)
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(|_| async_graphql::Error::new("Workflow signal was rejected"))
+    }
+
+    async fn close_interrupted_workflow(
+        &self,
+        ctx: &Context<'_>,
+        execution_id: Uuid,
+        evidence: String,
+        prior_worker_fenced: bool,
+    ) -> Result<bool> {
+        let (tenant, engine) = super::control_engine(ctx, Permission::WORKFLOWS_MANAGE).await?;
+        let actor = ctx
+            .data::<rustok_api::AuthContext>()?
+            .human_user_id()
+            .ok_or_else(|| {
+                async_graphql::Error::new("An authenticated human operator is required")
+            })?;
+        engine
+            .close_interrupted(tenant, execution_id, actor, &evidence, prior_worker_fenced)
+            .await
+            .map_err(|_| {
+                async_graphql::Error::new(
+                    "Execution review failed its evidence or state precondition",
+                )
+            })
+    }
+
+    async fn cancel_workflow_execution(
+        &self,
+        ctx: &Context<'_>,
+        execution_id: Uuid,
+    ) -> Result<bool> {
+        let (tenant, engine) = super::control_engine(ctx, Permission::WORKFLOWS_MANAGE).await?;
+        engine
+            .cancel(tenant, execution_id)
+            .await
+            .map_err(|_| async_graphql::Error::new("Workflow cancellation was rejected"))
     }
 }
 
-fn default_generated_workflow(description: &str) -> serde_json::Value {
-    let name_snippet: String = description.chars().take(50).collect();
-    serde_json::json!({
-        "name": format!("Workflow: {name_snippet}"),
-        "description": description,
-        "trigger_config": { "type": "manual" },
-        "steps": []
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_default_generated_workflow_utf8_boundary_safety() {
-        // Cyrillic string where byte 50 would split a 2-byte UTF-8 char
-        let description =
-            "Создание автоматического процесса для синхронизации всех заказов в платформе";
-        let workflow = default_generated_workflow(description);
-        let name = workflow["name"].as_str().unwrap();
-        assert!(name.starts_with("Workflow: Создание"));
-        assert_eq!(workflow["description"], description);
-    }
-
-    #[test]
-    fn test_default_generated_workflow_short_string() {
-        let description = "Simple";
-        let workflow = default_generated_workflow(description);
-        assert_eq!(workflow["name"], "Workflow: Simple");
-    }
+async fn require_author(ctx: &Context<'_>) -> Result<()> {
+    let author = ctx
+        .data::<Arc<rustok_core::ModuleRuntimeExtensions>>()?
+        .get::<rustok_workflow_ports::ScenarioAuthor>()
+        .ok_or_else(|| async_graphql::Error::new("Scenario author unavailable"))?;
+    rustok_api::graphql::require_modules_enabled(ctx, &[MODULE_SLUG, author.slug()]).await
 }

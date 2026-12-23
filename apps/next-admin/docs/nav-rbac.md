@@ -100,7 +100,7 @@ The shell groups already-filtered items via the `group` field, falling back to
 
 - `Overview` — `Dashboard`.
 - `Management` — collapsible `Access`, `Platform`, `Operations`.
-- `Module Plugins` — collapsible module-owned containers `Blog`, `Forum`, `Catalog`, `Workflows`.
+- `Module Plugins` — collapsible module-owned containers `Blog`, `Forum`, `Catalog`, `Workflows`, `Automation`.
 - `Account` — `Profile`; `Sign Out` remains in the footer user menu.
 
 Core Next Admin navigation uses `i18nKey` for all host-owned labels.

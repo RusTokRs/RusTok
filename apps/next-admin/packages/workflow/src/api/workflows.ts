@@ -5,6 +5,8 @@ export type { GqlOpts };
 
 type WorkflowStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'ARCHIVED';
 type StepType =
+  | 'ACTIVITY'
+  | 'WAIT_FOR_SIGNAL'
   | 'ACTION'
   | 'CONDITION'
   | 'DELAY'
@@ -14,9 +16,20 @@ type StepType =
   | 'NOTIFY'
   | 'TRANSFORM';
 type OnError = 'STOP' | 'SKIP' | 'RETRY';
-type ExecutionStatus = 'RUNNING' | 'COMPLETED' | 'FAILED' | 'TIMED_OUT';
+type ExecutionStatus =
+  | 'RUNNING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'TIMED_OUT'
+  | 'RECONCILIATION_REQUIRED'
+  | 'CANCELLED';
 type StepExecutionStatus =
-  'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'SKIPPED';
+  | 'PENDING'
+  | 'RUNNING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'SKIPPED'
+  | 'RECONCILIATION_REQUIRED';
 
 export interface WorkflowSummary {
   id: string;
@@ -34,7 +47,6 @@ export interface WorkflowStep {
   workflowId: string;
   position: number;
   stepType: StepType;
-  config: Record<string, unknown>;
   onError: OnError;
   timeoutMs: number | null;
 }
@@ -57,11 +69,8 @@ export interface WorkflowResponse {
 
 interface StepExecution {
   id: string;
-  executionId: string;
   stepId: string;
   status: StepExecutionStatus;
-  input: Record<string, unknown>;
-  output: Record<string, unknown>;
   error: string | null;
   startedAt: string;
   completedAt: string | null;
@@ -71,59 +80,17 @@ export interface WorkflowExecution {
   id: string;
   workflowId: string;
   tenantId: string;
-  triggerEventId: string | null;
   status: ExecutionStatus;
-  context: Record<string, unknown>;
   error: string | null;
   startedAt: string;
   completedAt: string | null;
   stepExecutions: StepExecution[];
 }
 
-export interface CreateWorkflowInput {
-  name: string;
-  description?: string;
-  triggerConfig: Record<string, unknown>;
-  webhookSlug?: string;
-}
-
-export interface UpdateWorkflowInput {
-  name?: string;
-  description?: string;
-  status?: WorkflowStatus;
-  triggerConfig?: Record<string, unknown>;
-  webhookSlug?: string;
-}
-
-// ---------- Phase 4 Types ----------
-
-export interface WorkflowTemplate {
-  id: string;
-  name: string;
-  description: string;
-  category: string;
-}
-
 export interface WorkflowVersionSummary {
   version: number;
   createdAt: string;
   createdBy: string | null;
-}
-
-export interface CreateStepInput {
-  position: number;
-  stepType: StepType;
-  config: Record<string, unknown>;
-  onError: OnError;
-  timeoutMs?: number;
-}
-
-interface UpdateStepInput {
-  position?: number;
-  stepType?: StepType;
-  config?: Record<string, unknown>;
-  onError?: OnError;
-  timeoutMs?: number;
 }
 
 // ---------- GraphQL operations (tenantId resolved server-side from headers) ----------
@@ -162,7 +129,6 @@ query Workflow($id: UUID!) {
       workflowId
       position
       stepType
-      config
       onError
       timeoutMs
     }
@@ -188,51 +154,6 @@ query WorkflowExecutions($workflowId: UUID!) {
       completedAt
     }
   }
-}`;
-
-export const CREATE_WORKFLOW_MUTATION = `
-mutation CreateWorkflow($input: GqlCreateWorkflowInput!) {
-  createWorkflow(input: $input)
-}`;
-
-export const UPDATE_WORKFLOW_MUTATION = `
-mutation UpdateWorkflow($id: UUID!, $input: GqlUpdateWorkflowInput!) {
-  updateWorkflow(id: $id, input: $input)
-}`;
-
-export const DELETE_WORKFLOW_MUTATION = `
-mutation DeleteWorkflow($id: UUID!) {
-  deleteWorkflow(id: $id)
-}`;
-
-export const ACTIVATE_WORKFLOW_MUTATION = `
-mutation ActivateWorkflow($id: UUID!) {
-  activateWorkflow(id: $id)
-}`;
-
-export const PAUSE_WORKFLOW_MUTATION = `
-mutation PauseWorkflow($id: UUID!) {
-  pauseWorkflow(id: $id)
-}`;
-
-export const TRIGGER_WORKFLOW_MUTATION = `
-mutation TriggerWorkflow($id: UUID!, $payload: JSON, $force: Boolean) {
-  triggerWorkflow(id: $id, payload: $payload, force: $force)
-}`;
-
-export const ADD_STEP_MUTATION = `
-mutation AddWorkflowStep($workflowId: UUID!, $input: GqlCreateStepInput!) {
-  addWorkflowStep(workflowId: $workflowId, input: $input)
-}`;
-
-export const UPDATE_STEP_MUTATION = `
-mutation UpdateWorkflowStep($workflowId: UUID!, $stepId: UUID!, $input: GqlUpdateStepInput!) {
-  updateWorkflowStep(workflowId: $workflowId, stepId: $stepId, input: $input)
-}`;
-
-export const DELETE_STEP_MUTATION = `
-mutation DeleteWorkflowStep($workflowId: UUID!, $stepId: UUID!) {
-  deleteWorkflowStep(workflowId: $workflowId, stepId: $stepId)
 }`;
 
 // ---------- API functions ----------
@@ -289,214 +210,6 @@ export async function listWorkflowExecutions(
   return data.workflowExecutions;
 }
 
-export async function createWorkflow(
-  input: CreateWorkflowInput,
-  opts: GqlOpts = {}
-): Promise<string> {
-  const cleanName = input.name?.trim();
-  if (!cleanName) {
-    throw new Error('Workflow name is required');
-  }
-  const payload: CreateWorkflowInput = {
-    ...input,
-    name: cleanName
-  };
-  const data = await graphqlRequest<
-    { input: CreateWorkflowInput },
-    { createWorkflow: string }
-  >(CREATE_WORKFLOW_MUTATION, { input: payload }, undefined, opts.tenantSlug, {
-    tenantId: opts.tenantId,
-    expectedSessionId: opts.expectedSessionId
-  });
-  return data.createWorkflow;
-}
-
-export async function updateWorkflow(
-  id: string,
-  input: UpdateWorkflowInput,
-  opts: GqlOpts = {}
-): Promise<void> {
-  const cleanId = id?.trim();
-  if (!cleanId) {
-    throw new Error('Workflow ID is required');
-  }
-  await graphqlRequest<
-    { id: string; input: UpdateWorkflowInput },
-    { updateWorkflow: boolean }
-  >(
-    UPDATE_WORKFLOW_MUTATION,
-    { id: cleanId, input },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
-}
-
-export async function deleteWorkflow(
-  id: string,
-  opts: GqlOpts = {}
-): Promise<void> {
-  const cleanId = id?.trim();
-  if (!cleanId) {
-    throw new Error('Workflow ID is required');
-  }
-  await graphqlRequest<{ id: string }, { deleteWorkflow: boolean }>(
-    DELETE_WORKFLOW_MUTATION,
-    { id: cleanId },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
-}
-
-export async function activateWorkflow(
-  id: string,
-  opts: GqlOpts = {}
-): Promise<void> {
-  const cleanId = id?.trim();
-  if (!cleanId) {
-    throw new Error('Workflow ID is required');
-  }
-  await graphqlRequest<{ id: string }, { activateWorkflow: boolean }>(
-    ACTIVATE_WORKFLOW_MUTATION,
-    { id: cleanId },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
-}
-
-export async function pauseWorkflow(
-  id: string,
-  opts: GqlOpts = {}
-): Promise<void> {
-  const cleanId = id?.trim();
-  if (!cleanId) {
-    throw new Error('Workflow ID is required');
-  }
-  await graphqlRequest<{ id: string }, { pauseWorkflow: boolean }>(
-    PAUSE_WORKFLOW_MUTATION,
-    { id: cleanId },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
-}
-
-export async function triggerWorkflow(
-  id: string,
-  payload?: Record<string, unknown>,
-  force?: boolean,
-  opts: GqlOpts = {}
-): Promise<string> {
-  const cleanId = id?.trim();
-  if (!cleanId) {
-    throw new Error('Workflow ID is required');
-  }
-  const data = await graphqlRequest<
-    { id: string; payload?: Record<string, unknown>; force?: boolean },
-    { triggerWorkflow: string }
-  >(
-    TRIGGER_WORKFLOW_MUTATION,
-    { id: cleanId, payload, force },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
-  return data.triggerWorkflow;
-}
-
-export async function addWorkflowStep(
-  workflowId: string,
-  input: CreateStepInput,
-  opts: GqlOpts = {}
-): Promise<string> {
-  const cleanId = workflowId?.trim();
-  if (!cleanId) {
-    throw new Error('Workflow ID is required');
-  }
-  const data = await graphqlRequest<
-    { workflowId: string; input: CreateStepInput },
-    { addWorkflowStep: string }
-  >(
-    ADD_STEP_MUTATION,
-    { workflowId: cleanId, input },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
-  return data.addWorkflowStep;
-}
-
-export async function updateWorkflowStep(
-  workflowId: string,
-  stepId: string,
-  input: UpdateStepInput,
-  opts: GqlOpts = {}
-): Promise<void> {
-  const cleanWorkflowId = workflowId?.trim();
-  const cleanStepId = stepId?.trim();
-  if (!cleanWorkflowId || !cleanStepId) {
-    throw new Error('Workflow ID and step ID are required');
-  }
-  await graphqlRequest<
-    { workflowId: string; stepId: string; input: UpdateStepInput },
-    { updateWorkflowStep: boolean }
-  >(
-    UPDATE_STEP_MUTATION,
-    { workflowId: cleanWorkflowId, stepId: cleanStepId, input },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
-}
-
-export async function deleteWorkflowStep(
-  workflowId: string,
-  stepId: string,
-  opts: GqlOpts = {}
-): Promise<void> {
-  const cleanWorkflowId = workflowId?.trim();
-  const cleanStepId = stepId?.trim();
-  if (!cleanWorkflowId || !cleanStepId) {
-    throw new Error('Workflow ID and step ID are required');
-  }
-  await graphqlRequest<
-    { workflowId: string; stepId: string },
-    { deleteWorkflowStep: boolean }
-  >(
-    DELETE_STEP_MUTATION,
-    { workflowId: cleanWorkflowId, stepId: cleanStepId },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
-}
-
-// ---------- Phase 4: Templates ----------
-
-export const WORKFLOW_TEMPLATES_QUERY = `
-query WorkflowTemplates {
-  workflowTemplates {
-    id
-    name
-    description
-    category
-  }
-}`;
-
-export const CREATE_FROM_TEMPLATE_MUTATION = `
-mutation CreateWorkflowFromTemplate($templateId: String!, $name: String!) {
-  createWorkflowFromTemplate(templateId: $templateId, name: $name)
-}`;
-
-export const GENERATE_WORKFLOW_MUTATION = `
-mutation GenerateWorkflowFromDescription($description: String!) {
-  generateWorkflowFromDescription(description: $description)
-}`;
-
-// ---------- Phase 4: Versions ----------
-
 export const WORKFLOW_VERSIONS_QUERY = `
 query WorkflowVersions($workflowId: UUID!) {
   workflowVersions(workflowId: $workflowId) {
@@ -505,70 +218,6 @@ query WorkflowVersions($workflowId: UUID!) {
     createdBy
   }
 }`;
-
-export const RESTORE_VERSION_MUTATION = `
-mutation RestoreWorkflowVersion($workflowId: UUID!, $version: Int!) {
-  restoreWorkflowVersion(workflowId: $workflowId, version: $version)
-}`;
-
-// ---------- Phase 4 API functions ----------
-
-export async function listWorkflowTemplates(
-  opts: GqlOpts = {}
-): Promise<WorkflowTemplate[]> {
-  const data = await graphqlRequest<
-    Record<string, never>,
-    { workflowTemplates: WorkflowTemplate[] }
-  >(WORKFLOW_TEMPLATES_QUERY, {}, undefined, opts.tenantSlug, {
-    tenantId: opts.tenantId,
-    expectedSessionId: opts.expectedSessionId
-  });
-  return data.workflowTemplates;
-}
-
-export async function createWorkflowFromTemplate(
-  templateId: string,
-  name: string,
-  opts: GqlOpts = {}
-): Promise<string> {
-  const cleanTemplateId = templateId?.trim();
-  const cleanName = name?.trim();
-  if (!cleanTemplateId || !cleanName) {
-    throw new Error('Template ID and workflow name are required');
-  }
-  const data = await graphqlRequest<
-    { templateId: string; name: string },
-    { createWorkflowFromTemplate: string }
-  >(
-    CREATE_FROM_TEMPLATE_MUTATION,
-    { templateId: cleanTemplateId, name: cleanName },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
-  return data.createWorkflowFromTemplate;
-}
-
-export async function generateWorkflowFromDescription(
-  description: string,
-  opts: GqlOpts = {}
-): Promise<string> {
-  const cleanDescription = description?.trim();
-  if (!cleanDescription) {
-    throw new Error('Description is required');
-  }
-  const data = await graphqlRequest<
-    { description: string },
-    { generateWorkflowFromDescription: string }
-  >(
-    GENERATE_WORKFLOW_MUTATION,
-    { description: cleanDescription },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
-  return data.generateWorkflowFromDescription;
-}
 
 export async function listWorkflowVersions(
   workflowId: string,
@@ -591,25 +240,97 @@ export async function listWorkflowVersions(
   return data.workflowVersions;
 }
 
-export async function restoreWorkflowVersion(
-  workflowId: string,
-  version: number,
-  opts: GqlOpts = {}
-): Promise<void> {
-  const cleanId = workflowId?.trim();
-  if (!cleanId || version <= 0) {
-    throw new Error(
-      'Valid workflow ID and positive version number are required'
-    );
-  }
-  await graphqlRequest<
-    { workflowId: string; version: number },
-    { restoreWorkflowVersion: boolean }
-  >(
-    RESTORE_VERSION_MUTATION,
-    { workflowId: cleanId, version },
+export type PendingWait = {
+  step_id: string;
+  signal: string | null;
+  wake_at: string | null;
+};
+
+function controlRequest<T>(
+  opts: GqlOpts,
+  document: string,
+  variables: Record<string, unknown>
+) {
+  if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId)
+    throw new Error('Authenticated workflow scope required.');
+  return graphqlRequest<Record<string, unknown>, T>(
+    document,
+    variables,
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
+}
+
+export async function pendingWait(executionId: string, opts: GqlOpts) {
+  const data = await controlRequest<{
+    workflowPendingWait: PendingWait | null;
+    workflowExecutionReview: {
+      pending: boolean;
+      actor_id?: string;
+      closed_at?: string;
+    } | null;
+    me: { permissions: string[] };
+  }>(
+    opts,
+    'query WorkflowWait($executionId: UUID!) { me { permissions } workflowPendingWait(executionId: $executionId) workflowExecutionReview(executionId:$executionId) }',
+    { executionId }
+  );
+  return {
+    wait: data.workflowPendingWait,
+    review: data.workflowExecutionReview,
+    canManage: data.me.permissions.some((p) =>
+      ['*', '*:*', 'workflows:*', 'workflows:manage'].includes(p)
+    )
+  };
+}
+
+export async function signalWorkflow(
+  executionId: string,
+  wait: PendingWait,
+  text: string,
+  opts: GqlOpts
+) {
+  if (!wait.signal || !wait.step_id)
+    throw new Error('A pending signal is required.');
+  const result = await controlRequest<{ signalWorkflow: boolean }>(
+    opts,
+    'mutation SignalWorkflow($executionId: UUID!, $stepId: UUID!, $signal: String!, $payload: JSON!) { signalWorkflow(executionId:$executionId, stepId:$stepId, signal:$signal, payload:$payload) }',
+    {
+      executionId,
+      stepId: wait.step_id,
+      signal: wait.signal,
+      payload: JSON.parse(text)
+    }
+  );
+  if (result.signalWorkflow !== true)
+    throw new Error('Signal was not accepted.');
+}
+
+export async function cancelExecution(executionId: string, opts: GqlOpts) {
+  const result = await controlRequest<{ cancelWorkflowExecution: boolean }>(
+    opts,
+    'mutation CancelWorkflowExecution($executionId: UUID!) { cancelWorkflowExecution(executionId:$executionId) }',
+    { executionId }
+  );
+  if (result.cancelWorkflowExecution !== true)
+    throw new Error('Cancellation was not confirmed.');
+}
+
+export async function closeInterrupted(
+  executionId: string,
+  evidence: string,
+  priorWorkerFenced: boolean,
+  opts: GqlOpts
+) {
+  const size = new TextEncoder().encode(evidence.trim()).length;
+  if (!priorWorkerFenced || size < 32 || size > 2048)
+    throw new Error('Review requires evidence and worker shutdown.');
+  const result = await controlRequest<{ closeInterruptedWorkflow: boolean }>(
+    opts,
+    'mutation CloseInterrupted($executionId: UUID!, $evidence: String!, $priorWorkerFenced: Boolean!) { closeInterruptedWorkflow(executionId:$executionId,evidence:$evidence,priorWorkerFenced:$priorWorkerFenced) }',
+    { executionId, evidence, priorWorkerFenced }
+  );
+  if (result.closeInterruptedWorkflow !== true)
+    throw new Error('Closure was not confirmed.');
 }

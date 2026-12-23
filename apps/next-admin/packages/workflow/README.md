@@ -1,19 +1,19 @@
 # @rustok/workflow-admin
 
-Module-owned Next.js administration package for the RusToK Workflows platform.
+## Purpose
 
-## Overview
+Next.js admin package for workflow.
 
-This package provides the administration interface for event-driven workflows, visual step orchestration, execution tracing, and version control:
+## Responsibilities
 
-- **Workflows Management**: List, filter, inspect, and toggle workflow lifecycle states (`DRAFT`, `ACTIVE`, `PAUSED`, `ARCHIVED`).
-- **Step Orchestration**: Configure linear and branching execution pipelines (`ACTION`, `CONDITION`, `DELAY`, `ALLOY_SCRIPT`, `EMIT_EVENT`, `HTTP`, `NOTIFY`, `TRANSFORM`).
-- **Execution History**: Inspect real-time and historical workflow runs, step-by-step inputs/outputs, error logs, and execution duration.
-- **Templates & AI Generation**: Initialize workflows from pre-built starter templates or generate definitions from natural language prompts.
-- **Version Control & Rollbacks**: View immutable revision history and restore previous versions.
+Inspect process definitions, step policies, execution and version history. The journal is owned by Workflow. An operator may look up a pending wait for a selected execution. Managing a run requires `workflows:manage`. A signal addresses the current step and execution, and cancellation requires confirmation. After the worker is stopped and the effects have been verified, a human manager can supply evidence to close an interrupted non-cron run as failed. Its review displays the operator ID and closure time. The workspace never edits process definitions.
 
-## Architecture
+## Entry points
 
-- **Host Integration**: Registers `/dashboard/workflows` under the `modulePlugins` navigation group via `@/modules/registry`.
-- **Backend Boundary**: Loads workflows and sends commands through the Next Admin GraphQL gateway with tenant and expected session binding.
-- **Shared FFA Primitives**: Renders data using `@/widgets/data-table`, `@/shared/ui/shadcn/*`, and `@/shared/ui/module-unavailable`.
+`WorkflowsPage and WorkflowDetailPage` at `/dashboard/workflows`. Use /dashboard/workflows/<workflowId> to select a process.
+
+## Interactions
+
+The host composes the package through the module registry. Dashboard requests carry the expected session ID and tenant scope to the shared GraphQL gateway.
+
+See [CRATE_API.md](CRATE_API.md) for the client contract.

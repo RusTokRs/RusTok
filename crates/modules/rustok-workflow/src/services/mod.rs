@@ -1,6 +1,8 @@
+pub(crate) mod continuation;
 mod cron_durable;
 pub mod cron_scheduler;
 pub mod engine;
+pub mod process;
 pub mod trigger_handler;
 pub mod workflow_service;
 

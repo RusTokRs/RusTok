@@ -14,15 +14,11 @@ use tracing::{error, info, instrument, warn};
 use uuid::Uuid;
 
 use crate::entities::{
-    ExecutionStatus, OnError, StepExecutionStatus, StepType, WorkflowExecutionActiveModel,
-    WorkflowStepExecutionActiveModel, workflow_cron_firing, workflow_execution,
-    workflow_step_execution,
+    ExecutionStatus, OnError, StepExecutionStatus, StepType, WorkflowStepExecutionActiveModel,
+    workflow_cron_firing, workflow_execution, workflow_step_execution,
 };
 use crate::error::{WorkflowError, WorkflowResult};
-use crate::steps::{
-    ActionStep, AlloyScriptStep, ConditionStep, DelayStep, EmitEventStep, HttpStep, NotifyStep,
-    StepContext, StepOutput, WorkflowStep,
-};
+use crate::steps::{DelayStep, EmitEventStep, StepContext, StepOutput, WorkflowStep};
 
 /// A configured step timeout is an actual deadline, not stored-only
 /// metadata. Very large or nonpositive durations are rejected explicitly.
@@ -62,7 +58,7 @@ async fn execute_with_step_timeout(
 
 /// External or script steps do not support blind retries. Their owners need
 /// an idempotency receipt or explicit reconciliation before re-dispatch.
-fn potentially_external_step(step_type: &StepType) -> bool {
+pub(super) fn potentially_external_step(step_type: &StepType) -> bool {
     matches!(
         step_type,
         StepType::Http | StepType::Notify | StepType::AlloyScript
@@ -74,36 +70,62 @@ type StepRegistry = HashMap<String, Arc<dyn WorkflowStep>>;
 
 fn default_registry() -> StepRegistry {
     let mut map: StepRegistry = HashMap::new();
-    map.insert("action".into(), Arc::new(ActionStep));
     map.insert("emit_event".into(), Arc::new(EmitEventStep));
-    map.insert("condition".into(), Arc::new(ConditionStep));
     map.insert("delay".into(), Arc::new(DelayStep));
-    map.insert("http".into(), Arc::new(HttpStep::new()));
-    map.insert("alloy_script".into(), Arc::new(AlloyScriptStep::stub()));
-    map.insert("notify".into(), Arc::new(NotifyStep::stub()));
-    map.insert("transform".into(), Arc::new(ActionStep)); // placeholder
     map
 }
 
 /// Executes workflow step chains linearly, persisting execution logs.
+#[derive(Clone)]
 pub struct WorkflowEngine {
-    db: DatabaseConnection,
-    steps: StepRegistry,
+    pub(crate) policy: Option<rustok_api::module_policy::SharedModuleEffectivePolicyReader>,
+    pub(super) author: Option<rustok_workflow_ports::ScenarioAuthor>,
+    pub(super) db: DatabaseConnection,
+    pub(super) activities: super::process::ActivityRegistry,
+    pub(super) steps: StepRegistry,
     events: Option<TransactionalEventBus>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct WorkflowEventOrigin {
     pub actor_id: Option<Uuid>,
     pub causation_id: Option<Uuid>,
     pub workflow_chain: Vec<Uuid>,
 }
 
-struct StepAttempt<'a> {
-    execution_id: Uuid,
-    step_execution_id: Uuid,
-    cron_fence: Option<(Uuid, Uuid)>,
-    origin: &'a WorkflowEventOrigin,
+pub(super) struct StepAttempt<'a> {
+    pub(super) execution_id: Uuid,
+    pub(super) step_execution_id: Uuid,
+    pub(super) cron_fence: Option<(Uuid, Uuid)>,
+    pub(super) origin: &'a WorkflowEventOrigin,
+}
+
+pub(crate) async fn modules_enabled(
+    db: &DatabaseConnection,
+    reader: Option<&rustok_api::module_policy::SharedModuleEffectivePolicyReader>,
+    tenant: Uuid,
+    slugs: &[&str],
+) -> WorkflowResult<bool> {
+    if let Some(reader) = reader {
+        let snapshot = reader
+            .0
+            .resolve(tenant)
+            .await
+            .map_err(|_| WorkflowError::NotActive("Tenant policy unavailable".into()))?;
+        return Ok(slugs.iter().all(|slug| {
+            snapshot
+                .decisions
+                .iter()
+                .any(|d| d.module_slug == *slug && d.enabled)
+        }));
+    }
+    // Detached engines can check explicit tenant intent only.
+    for slug in slugs {
+        if !rustok_api::is_tenant_module_enabled(db, tenant, slug).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 impl WorkflowEngine {
@@ -111,11 +133,54 @@ impl WorkflowEngine {
         Self {
             db,
             steps: default_registry(),
+            author: None,
+            policy: None,
+            activities: Default::default(),
             events: None,
         }
     }
 
-    pub(crate) fn with_event_bus(mut self, events: Option<TransactionalEventBus>) -> Self {
+    pub fn with_extensions(mut self, extensions: &rustok_core::ModuleRuntimeExtensions) -> Self {
+        self.policy = extensions.get().cloned();
+        self.author = extensions
+            .get::<rustok_workflow_ports::ScenarioAuthor>()
+            .copied();
+        if let Some(registry) = extensions.get::<super::process::ActivityRegistry>() {
+            self.activities = registry.clone();
+        }
+        if let Some(providers) = extensions.get::<rustok_workflow_ports::StepProviders>() {
+            for (owner, step) in providers.entries() {
+                self.steps.insert(
+                    step.step_type().into(),
+                    Arc::new(crate::scenario::BoundStep {
+                        db: self.db.clone(),
+                        owner,
+                        policy: self.policy.clone(),
+                        step,
+                    }),
+                );
+            }
+        }
+        self
+    }
+
+    pub(crate) async fn author_enabled(&self, tenant: Uuid) -> WorkflowResult<bool> {
+        let Some(author) = self.author else {
+            return Ok(false);
+        };
+        self.modules_enabled(tenant, &["workflow", author.slug()])
+            .await
+    }
+
+    pub(crate) async fn modules_enabled(
+        &self,
+        tenant: Uuid,
+        slugs: &[&str],
+    ) -> WorkflowResult<bool> {
+        modules_enabled(&self.db, self.policy.as_ref(), tenant, slugs).await
+    }
+
+    pub fn with_event_bus(mut self, events: Option<TransactionalEventBus>) -> Self {
         self.events = events;
         self
     }
@@ -154,38 +219,16 @@ impl WorkflowEngine {
         initial_context: Value,
         origin: WorkflowEventOrigin,
     ) -> WorkflowResult<Uuid> {
-        if let Some(event_id) = trigger_event_id
-            && let Some(existing) = self.event_execution(workflow_id, event_id).await?
-        {
-            return Self::replay_terminal_execution(existing, event_id);
-        }
-
-        let execution_id = Uuid::new_v4();
-        let now = Utc::now().fixed_offset();
-
-        // Create execution record
-        let execution = WorkflowExecutionActiveModel {
-            id: Set(execution_id),
-            workflow_id: Set(workflow_id),
-            tenant_id: Set(tenant_id),
-            trigger_event_id: Set(trigger_event_id),
-            status: Set(ExecutionStatus::Running),
-            context: Set(initial_context.clone()),
-            error: Set(None),
-            started_at: Set(now),
-            completed_at: Set(None),
-        };
-        if let Err(error) = execution.insert(&self.db).await {
-            if let Some(event_id) = trigger_event_id
-                && let Some(existing) = self.event_execution(workflow_id, event_id).await?
-            {
-                return Self::replay_terminal_execution(existing, event_id);
-            }
-            return Err(error.into());
-        }
-
-        self.run_recorded_execution(execution_id, steps, initial_context, None, &origin)
-            .await
+        self.admit(
+            workflow_id,
+            tenant_id,
+            trigger_event_id,
+            steps,
+            initial_context,
+            origin,
+            false,
+        )
+        .await
     }
 
     /// The Workflow cron owner inserts a trigger journal and checks its firing
@@ -224,7 +267,31 @@ impl WorkflowEngine {
             "Starting workflow execution"
         );
 
+        let tenant_id = workflow_execution::Entity::find_by_id(execution_id)
+            .one(&self.db)
+            .await?
+            .ok_or(WorkflowError::ExecutionNotFound(execution_id))?
+            .tenant_id;
         let mut context = StepContext::new(initial_context);
+        // A cron lease cannot be handed off to a non-cron continuation.
+        // Refuse the entire plan before any side effects.
+        if steps.iter().any(|step| {
+            matches!(step.step_type, StepType::WaitForSignal | StepType::Activity)
+                || !self.steps.contains_key(&step.step_type.to_string())
+        }) {
+            if let Some((firing_id, token)) = cron_fence {
+                self.finish_claimed_cron_execution(
+                    execution_id,
+                    firing_id,
+                    token,
+                    ExecutionStatus::Failed,
+                    context.data,
+                    Some("Cron requires bound inline steps".into()),
+                )
+                .await?;
+            }
+            return Ok(execution_id);
+        }
         let mut failed = false;
         let mut timed_out = false;
         let mut failure_msg = String::new();
@@ -237,6 +304,12 @@ impl WorkflowEngine {
             if let Some((firing_id, token)) = cron_fence {
                 self.assert_cron_attempt(firing_id, token).await?;
             }
+            context.tenant_id = Some(tenant_id);
+            context.effect_key = Some(super::continuation::effect_key(
+                tenant_id,
+                execution_id,
+                step.id,
+            ));
             let step_execution_id = Uuid::new_v4();
             let attempt = StepAttempt {
                 execution_id,
@@ -274,27 +347,9 @@ impl WorkflowEngine {
                     )
                     .await?;
 
-                    match step.on_error {
-                        OnError::Stop => {
-                            failed = true;
-                            failure_msg = format!("Unknown step type: {step_type_str}");
-                            break 'steps;
-                        }
-                        OnError::Skip => {
-                            self.update_step_status(
-                                step_execution_id,
-                                StepExecutionStatus::Skipped,
-                            )
-                            .await?;
-                            continue 'steps;
-                        }
-                        OnError::Retry => {
-                            // Retry once (simple implementation)
-                            failed = true;
-                            failure_msg = format!("Unknown step type: {step_type_str}");
-                            break 'steps;
-                        }
-                    }
+                    failed = true;
+                    failure_msg = format!("Unknown step type: {step_type_str}");
+                    break 'steps;
                 }
             };
 
@@ -544,7 +599,7 @@ impl WorkflowEngine {
         Ok(execution_id)
     }
 
-    async fn execute_step(
+    pub(super) async fn execute_step(
         &self,
         executor: &dyn WorkflowStep,
         step: &crate::entities::WorkflowStep,
@@ -688,43 +743,6 @@ impl WorkflowEngine {
             ));
         }
         Ok(())
-    }
-
-    /// A duplicate trigger is safe to replay only when the first execution
-    /// has a *terminal* durable result. A running execution may have sent an
-    /// external effect and then lost its acknowledgement; returning success
-    /// here would incorrectly acknowledge the source event as delivered.
-    fn replay_terminal_execution(
-        existing: workflow_execution::Model,
-        trigger_event_id: Uuid,
-    ) -> WorkflowResult<Uuid> {
-        if matches!(
-            existing.status,
-            ExecutionStatus::Running | ExecutionStatus::ReconciliationRequired
-        ) {
-            return Err(crate::error::WorkflowError::ExecutionOutcomeUncertain(
-                existing.id,
-            ));
-        }
-        info!(
-            execution_id = %existing.id,
-            trigger_event_id = %trigger_event_id,
-            status = %existing.status,
-            "Replaying terminal workflow event execution without re-running steps"
-        );
-        Ok(existing.id)
-    }
-
-    async fn event_execution(
-        &self,
-        workflow_id: Uuid,
-        trigger_event_id: Uuid,
-    ) -> WorkflowResult<Option<workflow_execution::Model>> {
-        Ok(workflow_execution::Entity::find()
-            .filter(workflow_execution::Column::WorkflowId.eq(workflow_id))
-            .filter(workflow_execution::Column::TriggerEventId.eq(trigger_event_id))
-            .one(&self.db)
-            .await?)
     }
 
     async fn finish_step_execution(
@@ -1036,16 +1054,11 @@ mod durable_external_step_tests {
                 .contains("must stay local")
         );
 
-        let handler = crate::WorkflowTriggerHandler::with_event_bus(db.clone(), Some(events));
+        let handler = crate::WorkflowTriggerHandler::with_event_bus(db.clone(), Some(events))
+            .with_extensions(&crate::scenario::test_extensions());
         handler.handle_contract(envelope).await.unwrap();
         assert_eq!(recorded_signals(&db).await.len(), 1);
-        db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?, 'workflow', 1)",
-            [tenant_id.to_string().into()],
-        ))
-        .await
-        .unwrap();
+        crate::scenario::enable_test_author(&db, tenant_id).await;
         handler.handle_contract(envelope).await.unwrap();
         handler.handle_contract(envelope).await.unwrap();
         let envelopes = recorded_signals(&db).await;

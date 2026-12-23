@@ -58,6 +58,7 @@ const baseConfig = {
     '@rustok/richtext',
     '@rustok/search-admin',
     '@rustok/translation-admin',
+    '@rustok/automation-admin',
     '@rustok/workflow-admin'
   ],
   turbopack: {

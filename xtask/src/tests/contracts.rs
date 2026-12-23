@@ -2729,99 +2729,42 @@ fn validate_module_event_listener_contract_accepts_index_factory_listener_delega
 }
 
 #[test]
-fn validate_module_event_ingress_contract_rejects_workflow_without_axum_webhook_router() {
-    let base = env::temp_dir().join(format!(
-        "xtask-event-ingress-missing-{}",
-        std::process::id()
-    ));
-    let workflow_controllers_dir = base
-        .join("crates")
-        .join("rustok-workflow")
-        .join("src")
-        .join("controllers");
-    let workflow_services_dir = base
-        .join("crates")
-        .join("rustok-workflow")
-        .join("src")
-        .join("services");
-    std::fs::create_dir_all(&workflow_controllers_dir)
-        .expect("temporary workflow controllers dir should exist");
-    std::fs::create_dir_all(&workflow_services_dir)
-        .expect("temporary workflow services dir should exist");
-    std::fs::write(
-        workflow_controllers_dir.join("mod.rs"),
-        "pub fn axum_router() {}\n",
-    )
-    .expect("temporary workflow controllers mod.rs should be writable");
-    std::fs::write(
-        workflow_services_dir.join("trigger_handler.rs"),
-        "impl EventHandler for WorkflowTriggerHandler {}\n",
-    )
-    .expect("temporary trigger_handler.rs should be writable");
-    let manifest_path = base.join("modules.toml");
-    std::fs::write(&manifest_path, "app = \"rustok-server\"\nschema = 2\n")
-        .expect("temporary modules.toml should be writable");
-    let module_root = base.join("crates").join("rustok-workflow");
-
-    let error = validate_module_event_ingress_contract(&manifest_path, "workflow", &module_root)
-        .expect_err("missing workflow Axum webhook router must fail");
-    assert!(error.to_string().contains("axum_webhook_router"));
-
-    let _ = std::fs::remove_file(workflow_controllers_dir.join("mod.rs"));
-    let _ = std::fs::remove_file(workflow_services_dir.join("trigger_handler.rs"));
-    let _ = std::fs::remove_file(&manifest_path);
-    let _ = std::fs::remove_dir(&workflow_controllers_dir);
-    let _ = std::fs::remove_dir(&workflow_services_dir);
-    let _ = std::fs::remove_dir(base.join("crates").join("rustok-workflow").join("src"));
-    let _ = std::fs::remove_dir(base.join("crates").join("rustok-workflow"));
-    let _ = std::fs::remove_dir(base.join("crates"));
-    let _ = std::fs::remove_dir(&base);
+fn validate_module_event_ingress_contract_checks_both_owners() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/modules");
+    for slug in ["workflow", "automation"] {
+        validate_module_event_ingress_contract(
+            Path::new("modules.toml"),
+            slug,
+            &root.join(format!("rustok-{slug}")),
+        )
+        .unwrap();
+    }
 }
 
 #[test]
-fn validate_module_event_ingress_contract_accepts_workflow_axum_webhook_router() {
-    let base = env::temp_dir().join(format!("xtask-event-ingress-ok-{}", std::process::id()));
-    let workflow_controllers_dir = base
-        .join("crates")
-        .join("rustok-workflow")
-        .join("src")
-        .join("controllers");
-    let workflow_services_dir = base
-        .join("crates")
-        .join("rustok-workflow")
-        .join("src")
-        .join("services");
-    std::fs::create_dir_all(&workflow_controllers_dir)
-        .expect("temporary workflow controllers dir should exist");
-    std::fs::create_dir_all(&workflow_services_dir)
-        .expect("temporary workflow services dir should exist");
+fn validate_module_event_ingress_contract_rejects_reversed_ownership() {
+    let root = env::temp_dir().join(format!("xtask-event-ingress-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let manifest = root.join("rustok-module.toml");
     std::fs::write(
-        workflow_controllers_dir.join("mod.rs"),
-        "pub fn axum_router() {}\npub fn axum_webhook_router() { axum::Router::new().route(\"/webhooks/{tenant_slug}/{webhook_slug}\", axum::routing::post(todo!())); }\n",
+        &manifest,
+        "[provides.http]\naxum_webhook_router='webhook::axum_webhook_router'",
     )
-    .expect("temporary workflow controllers mod.rs should be writable");
+    .unwrap();
+    let error =
+        validate_module_event_ingress_contract(Path::new("modules.toml"), "workflow", &root)
+            .unwrap_err();
+    assert!(error.to_string().contains("must not publish"));
     std::fs::write(
-        workflow_services_dir.join("trigger_handler.rs"),
-        "impl EventHandler for WorkflowTriggerHandler {}\n",
+        root.join("src/webhook.rs"),
+        "pub fn axum_webhook_router() {}",
     )
-    .expect("temporary trigger_handler.rs should be writable");
-    let manifest_path = base.join("modules.toml");
-    std::fs::write(&manifest_path, "app = \"rustok-server\"\nschema = 2\n")
-        .expect("temporary modules.toml should be writable");
-    let module_root = base.join("crates").join("rustok-workflow");
-
-    validate_module_event_ingress_contract(&manifest_path, "workflow", &module_root)
-        .expect("workflow Axum event ingress contract should validate");
-
-    let _ = std::fs::remove_file(workflow_controllers_dir.join("mod.rs"));
-    let _ = std::fs::remove_file(workflow_services_dir.join("trigger_handler.rs"));
-    let _ = std::fs::remove_file(&manifest_path);
-    let _ = std::fs::remove_dir(&workflow_controllers_dir);
-    let _ = std::fs::remove_dir(&workflow_services_dir);
-    let _ = std::fs::remove_dir(base.join("crates").join("rustok-workflow").join("src"));
-    let _ = std::fs::remove_dir(base.join("crates").join("rustok-workflow"));
-    let _ = std::fs::remove_dir(base.join("crates"));
-    let _ = std::fs::remove_dir(&base);
+    .unwrap();
+    let error =
+        validate_module_event_ingress_contract(Path::new("modules.toml"), "automation", &root)
+            .unwrap_err();
+    assert!(error.to_string().contains("/webhooks"));
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

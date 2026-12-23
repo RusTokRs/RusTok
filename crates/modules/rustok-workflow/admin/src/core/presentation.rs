@@ -2,7 +2,7 @@ use rustok_grid::{
     ColumnAlign, ColumnFilters, FilterOption, FilterValue, GridColumnDef, GridFilterType,
 };
 
-use crate::model::{WorkflowStatus, WorkflowSummary, WorkflowTemplateDto};
+use crate::model::{WorkflowStatus, WorkflowSummary};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowStatusPresentation {
@@ -19,15 +19,6 @@ pub struct WorkflowRowViewModel {
     pub updated_at: String,
     pub detail_href: String,
     pub status: WorkflowStatusPresentation,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkflowTemplateCardViewModel {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub category: String,
-    pub category_class_name: &'static str,
 }
 
 pub fn workflow_status_presentation(status: &WorkflowStatus) -> WorkflowStatusPresentation {
@@ -47,7 +38,12 @@ pub fn workflow_status_presentation(status: &WorkflowStatus) -> WorkflowStatusPr
             fallback_label: "Archived",
             class_name: "bg-muted text-muted-foreground",
         },
-        WorkflowStatus::Draft | WorkflowStatus::Unknown => WorkflowStatusPresentation {
+        WorkflowStatus::Unknown => WorkflowStatusPresentation {
+            i18n_key: "workflow.status.unknown",
+            fallback_label: "Unknown",
+            class_name: "bg-muted text-muted-foreground",
+        },
+        WorkflowStatus::Draft => WorkflowStatusPresentation {
             i18n_key: "workflow.status.draft",
             fallback_label: "Draft",
             class_name: "bg-primary/10 text-primary",
@@ -67,7 +63,7 @@ pub fn workflow_row_view_model(workflow: WorkflowSummary) -> WorkflowRowViewMode
 }
 
 pub fn workflow_detail_href(workflow_id: &str) -> String {
-    format!("/workflows/{workflow_id}")
+    format!("/modules/workflow?workflow_id={workflow_id}")
 }
 
 pub fn workflow_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
@@ -186,31 +182,6 @@ pub fn filter_workflows(
         .collect()
 }
 
-pub fn template_category_class_name(category: &str) -> &'static str {
-    match category {
-        "content" => "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
-        "commerce" => "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
-        "auth" => "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300",
-        "reporting" => "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300",
-        "integrations" => {
-            "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
-        }
-        _ => "bg-muted text-muted-foreground",
-    }
-}
-
-pub fn workflow_template_card_view_model(
-    template: WorkflowTemplateDto,
-) -> WorkflowTemplateCardViewModel {
-    WorkflowTemplateCardViewModel {
-        id: template.id,
-        name: template.name,
-        description: template.description,
-        category_class_name: template_category_class_name(&template.category),
-        category: template.category,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,7 +202,7 @@ mod tests {
         );
         assert_eq!(
             workflow_status_presentation(&WorkflowStatus::Unknown).i18n_key,
-            "workflow.status.draft"
+            "workflow.status.unknown"
         );
     }
 
@@ -251,45 +222,8 @@ mod tests {
         assert_eq!(row.name, "Publish flow");
         assert_eq!(row.failure_count, "3");
         assert_eq!(row.updated_at, "2026-05-02T00:00:00Z");
-        assert_eq!(row.detail_href, "/workflows/wf-1");
+        assert_eq!(row.detail_href, "/modules/workflow?workflow_id=wf-1");
         assert_eq!(row.status.i18n_key, "workflow.status.active");
-    }
-
-    #[test]
-    fn template_view_model_maps_known_and_unknown_category_styles() {
-        let template = workflow_template_card_view_model(WorkflowTemplateDto {
-            id: "tpl-1".to_string(),
-            name: "Content moderation".to_string(),
-            description: "Review new content".to_string(),
-            category: "content".to_string(),
-            trigger_config: serde_json::json!({"type": "manual"}),
-        });
-
-        assert_eq!(template.id, "tpl-1");
-        assert_eq!(
-            template.category_class_name,
-            "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
-        );
-        assert_eq!(
-            template_category_class_name("commerce"),
-            "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
-        );
-        assert_eq!(
-            template_category_class_name("auth"),
-            "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300"
-        );
-        assert_eq!(
-            template_category_class_name("reporting"),
-            "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
-        );
-        assert_eq!(
-            template_category_class_name("integrations"),
-            "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
-        );
-        assert_eq!(
-            template_category_class_name("custom"),
-            "bg-muted text-muted-foreground"
-        );
     }
 
     #[test]
@@ -312,7 +246,7 @@ mod tests {
             name: "Order Processing".into(),
             failure_count: "0".into(),
             updated_at: "2026-06-01".into(),
-            detail_href: "/workflows/1".into(),
+            detail_href: "/modules/workflow?workflow_id=1".into(),
             status: workflow_status_presentation(&WorkflowStatus::Active),
         };
         let wf2 = WorkflowRowViewModel {
@@ -320,7 +254,7 @@ mod tests {
             name: "User Sync".into(),
             failure_count: "5".into(),
             updated_at: "2026-06-02".into(),
-            detail_href: "/workflows/2".into(),
+            detail_href: "/modules/workflow?workflow_id=2".into(),
             status: workflow_status_presentation(&WorkflowStatus::Paused),
         };
         let list = vec![wf1.clone(), wf2.clone()];

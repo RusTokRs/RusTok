@@ -2,7 +2,7 @@
 //!
 //! Leptos admin UI package for the `rustok-workflow` module.
 //!
-//! Exposes workflow administration, step-by-step executions, templates, and
+//! Exposes process inspection, execution controls, and
 //! operational state tracking.
 
 #![recursion_limit = "256"]

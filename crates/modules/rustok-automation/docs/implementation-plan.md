@@ -1,0 +1,42 @@
+# Implementation plan for `rustok-automation`
+
+## Current state
+
+The scaffolded module owns both admin authoring packages, the template
+catalog, webhook ingress and the installed scenario step providers.
+The Workflow ports package is the only dependency on the process domain.
+There are no Automation tables or background workers.
+
+## Delivery contract
+
+1. Publish the [ownership decision](../../../../DECISIONS/2026-12-22-workflow-and-automation.md) and document operator cutover.
+2. Generate the optional native module through `cargo xtask module new automation`. Select Workflow as its dependency and keep storage with Workflow.
+3. Move templates, authoring UI, incoming webhook handling and integration steps. Reject unsupported actions. Exercise a real template through the runtime.
+4. Verify that withdrawing Automation prevents use of its integrations for that tenant while another enabled tenant and native Workflow operations continue.
+5. Validate both admin packages, generated registry, module metadata and documentation. Record evidence separately from deployment acceptance.
+
+## Local evidence on 2026-12-23
+
+The native scaffold registered the module with the workspace and Distribution.
+The initial command omitted a database and generated UI so the existing
+authoring surfaces could be moved into the new owner.
+
+```sh
+cargo xtask module new automation --title Automation --description "Tenant-authored scenarios and integrations powered by Workflow" --category productivity --no-db --no-ui
+```
+
+This is the creation record. Do not rerun it for an existing installation.
+The module contract and step unit tests passed. The [GraphQL integration
+test](../tests/scenario_graphql.rs) exercised the installed author and a
+real template with two tenants. Both admin packages passed the Next.js test
+command, ESLint and TypeScript checks. The [Workflow plan](../../rustok-workflow/docs/implementation-plan.md)
+tracks the shared manifest check and outstanding deployment evidence.
+
+## Verification
+
+Use a fresh database and a copy with existing definitions. Confirm the same
+IDs, versions, permissions and receipt counts before and after cutover. Enable
+both modules for one tenant and Workflow alone for another. Verify successful
+execution, denied catalog access, missing provider, duplicate event delivery
+and no automatic redelivery of an ambiguous external request. Retain the
+previous binary until all in-flight work has been accounted for.

@@ -100,6 +100,7 @@ native-composition-opt-ins = [
     "mod-marketplace_balance",
     "mod-marketplace_payout",
     "mod-marketplace",
+    "mod-automation",
 ]
 redis-cache = []
 embed-admin = ["dep:rustok-admin", "dep:leptos", "dep:leptos_axum", "embed-admin-assets", "richtext-assets", "checkout-schema", "comments-schema", "product-relations-schema", "seo-schema"]
@@ -188,6 +189,7 @@ mod-ai        = ["dep:rustok-ai", "rustok-distribution/mod-ai", "rustok-admin?/u
 ai-translation = ["mod-ai", "mod-translation", "rustok-distribution/ai-translation"]
 mod-digital_key = ["dep:rustok-digital-key", "rustok-distribution/mod-digital_key", "rustok-admin?/ui-digital-key"]
 mod-digiseller_connector = ["mod-digital_key", "dep:rustok-digiseller-connector", "rustok-distribution/mod-digiseller_connector"]
+mod-automation = ["mod-workflow", "rustok-admin?/ui-automation", "dep:rustok-automation", "rustok-distribution/mod-automation"]
 
 [dependencies]
 rustok-customer-ports = { workspace = true, optional = true }
@@ -360,6 +362,7 @@ rustok-migrations = { workspace = true, features = ["composition-base"] }
 sea-orm-migration.workspace = true
 rustok-digiseller-connector = { workspace = true, optional = true }
 rustok-digital-key = { workspace = true, optional = true, features = ["server"] }
+rustok-automation = { workspace = true, optional = true }
 
 [dev-dependencies]
 rustok-search-ports = { workspace = true, features = ["embedded"] }
@@ -387,5 +390,5 @@ rustok-manifest = { workspace = true, default-features = false }
 
 [package.metadata.cargo-udeps.ignore]
 development = ["serial_test"]
-normal = ["rustok-rbac", "rustok-tenant", "rustok-docs", "rustok-party", "rustok-deal", "rustok-billing", "rustok-finance", "rustok-calls", "rustok-calendar", "rustok-tasks", "rustok-digital-key"]
+normal = ["rustok-rbac", "rustok-tenant", "rustok-docs", "rustok-party", "rustok-deal", "rustok-billing", "rustok-finance", "rustok-calls", "rustok-calendar", "rustok-tasks", "rustok-digital-key", "rustok-automation"]
 

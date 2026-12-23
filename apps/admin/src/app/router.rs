@@ -199,14 +199,6 @@ pub fn App() -> impl IntoView {
                                 <Route path=path!("/ai") view=|| view! { <Redirect path="/modules/ai" /> } />
                                 <Route path=path!("/ai/diagnostics") view=|| view! { <Redirect path="/modules/ai/diagnostics" /> } />
                                 <Route path=path!("/mcp") view=rustok_mcp_admin::McpAdminRoute />
-                                <Route
-                                    path=path!("/workflows")
-                                    view=|| view! { <Redirect path="/modules/workflow" /> }
-                                />
-                                <Route
-                                    path=path!("/workflows/:id")
-                                    view=|| view! { <Redirect path="/modules/workflow" /> }
-                                />
                                 <Route path=path!("/email") view=|| view! { <Redirect path="/modules/email" /> } />
                                 <Route path=path!("/cache") view=|| view! { <Redirect path="/modules/cache" /> } />
                                 <Route path=path!("/design-system") view=DesignSystemPage />

@@ -2,13 +2,16 @@ use leptos::prelude::*;
 
 #[cfg(feature = "ssr")]
 use crate::model::WorkflowStatus;
-use crate::model::{WorkflowSummary, WorkflowTemplateDto};
+use crate::model::WorkflowSummary;
 
-#[server(prefix = "/api/fn", endpoint = "workflow-admin/list-workflows")]
-pub async fn fetch_workflows_native() -> Result<Vec<WorkflowSummary>, ServerFnError> {
+#[server(prefix = "/api/fn", endpoint = "workflow-admin/list-workflows", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub async fn fetch_workflows_native(
+    actor: Option<String>,
+    slug: Option<String>,
+) -> Result<Vec<WorkflowSummary>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use leptos::prelude::expect_context;
+        use leptos::prelude::use_context;
         use rustok_api::Permission;
         use rustok_api::{
             AuthContext, HostRuntimeContext, TenantContext, has_any_effective_permission,
@@ -24,6 +27,8 @@ pub async fn fetch_workflows_native() -> Result<Vec<WorkflowSummary>, ServerFnEr
         if auth.tenant_id.is_nil()
             || tenant.id.is_nil()
             || auth.tenant_id != tenant.id
+            || actor.as_deref() != Some(auth.user_id.to_string().as_str())
+            || slug.as_deref() != Some(tenant.slug.as_str())
             || auth.user_id.is_nil()
         {
             return Err(ServerFnError::new("Permission denied: tenant mismatch"));
@@ -33,7 +38,14 @@ pub async fn fetch_workflows_native() -> Result<Vec<WorkflowSummary>, ServerFnEr
             return Err(ServerFnError::new("workflows:list required"));
         }
 
-        let runtime_ctx = expect_context::<HostRuntimeContext>();
+        let runtime_ctx = use_context::<HostRuntimeContext>()
+            .ok_or_else(|| ServerFnError::new("Workflow host unavailable"))?;
+        if !rustok_api::is_tenant_module_enabled(runtime_ctx.db(), tenant.id, "workflow")
+            .await
+            .map_err(|_| ServerFnError::new("Workflow availability unknown"))?
+        {
+            return Err(ServerFnError::new("Workflow disabled"));
+        }
         rustok_workflow::WorkflowService::new(runtime_ctx.db_clone())
             .list(tenant.id)
             .await
@@ -48,116 +60,6 @@ pub async fn fetch_workflows_native() -> Result<Vec<WorkflowSummary>, ServerFnEr
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "workflow-admin/templates")]
-pub async fn fetch_templates_native() -> Result<Vec<WorkflowTemplateDto>, ServerFnError> {
-    #[cfg(feature = "ssr")]
-    {
-        use rustok_api::{AuthContext, Permission, has_any_effective_permission};
-
-        let auth = leptos_axum::extract::<AuthContext>()
-            .await
-            .map_err(ServerFnError::new)?;
-        if auth.tenant_id.is_nil() || auth.user_id.is_nil() {
-            return Err(ServerFnError::new(
-                "Unauthorized: missing user or tenant context",
-            ));
-        }
-        if !has_any_effective_permission(
-            &auth.permissions,
-            &[
-                Permission::WORKFLOWS_READ,
-                Permission::WORKFLOWS_LIST,
-                Permission::WORKFLOWS_CREATE,
-            ],
-        ) {
-            return Err(ServerFnError::new(
-                "workflow read, list, or create permission required",
-            ));
-        }
-
-        Ok(rustok_workflow::BUILTIN_TEMPLATES
-            .iter()
-            .map(|template| WorkflowTemplateDto {
-                id: template.id.to_string(),
-                name: template.name.to_string(),
-                description: template.description.to_string(),
-                category: template.category.to_string(),
-                trigger_config: template.trigger_config.clone(),
-            })
-            .collect())
-    }
-    #[cfg(not(feature = "ssr"))]
-    {
-        Err(ServerFnError::new(
-            "workflow-admin/templates requires the `ssr` feature",
-        ))
-    }
-}
-
-#[server(prefix = "/api/fn", endpoint = "workflow-admin/create-from-template")]
-pub async fn create_from_template_native(
-    template_id: String,
-    name: String,
-) -> Result<String, ServerFnError> {
-    #[cfg(feature = "ssr")]
-    {
-        use leptos::prelude::expect_context;
-        use rustok_api::Permission;
-        use rustok_api::{
-            AuthContext, HostRuntimeContext, TenantContext, has_any_effective_permission,
-        };
-
-        let auth = leptos_axum::extract::<AuthContext>()
-            .await
-            .map_err(ServerFnError::new)?;
-        let tenant = leptos_axum::extract::<TenantContext>()
-            .await
-            .map_err(ServerFnError::new)?;
-
-        if auth.tenant_id.is_nil()
-            || tenant.id.is_nil()
-            || auth.tenant_id != tenant.id
-            || auth.user_id.is_nil()
-        {
-            return Err(ServerFnError::new("Permission denied: tenant mismatch"));
-        }
-
-        if !has_any_effective_permission(&auth.permissions, &[Permission::WORKFLOWS_CREATE]) {
-            return Err(ServerFnError::new("workflows:create required"));
-        }
-
-        let template_id = template_id.trim();
-        if template_id.is_empty() || template_id.len() > 128 {
-            return Err(ServerFnError::new("Invalid template_id"));
-        }
-        let name = name.trim();
-        if name.is_empty() || name.len() > 255 {
-            return Err(ServerFnError::new(
-                "Workflow name must contain 1 to 255 characters",
-            ));
-        }
-
-        let runtime_ctx = expect_context::<HostRuntimeContext>();
-        rustok_workflow::WorkflowService::new(runtime_ctx.db_clone())
-            .create_from_template(
-                tenant.id,
-                auth.human_user_id(),
-                template_id,
-                name.to_string(),
-            )
-            .await
-            .map(|id| id.to_string())
-            .map_err(map_workflow_error)
-    }
-    #[cfg(not(feature = "ssr"))]
-    {
-        let _ = (template_id, name);
-        Err(ServerFnError::new(
-            "workflow-admin/create-from-template requires the `ssr` feature",
-        ))
-    }
-}
-
 #[cfg(feature = "ssr")]
 fn map_workflow_error(err: rustok_workflow::WorkflowError) -> ServerFnError {
     match err {
@@ -167,9 +69,6 @@ fn map_workflow_error(err: rustok_workflow::WorkflowError) -> ServerFnError {
         rustok_workflow::WorkflowError::VersionNotFound(id, version) => ServerFnError::new(
             format!("Workflow version not found: workflow_id={id}, version={version}"),
         ),
-        rustok_workflow::WorkflowError::TemplateNotFound(id) => {
-            ServerFnError::new(format!("Workflow template not found: {id}"))
-        }
         rustok_workflow::WorkflowError::StepNotFound(id) => {
             ServerFnError::new(format!("Workflow step not found: {id}"))
         }
@@ -221,4 +120,52 @@ fn map_workflow_summary(value: rustok_workflow::WorkflowSummary) -> WorkflowSumm
         created_at: value.created_at.to_rfc3339(),
         updated_at: value.updated_at.to_rfc3339(),
     }
+}
+
+/// Keep the journal and its control decisions on the public Workflow contract.
+/// The server only accepts typed operations, never arbitrary GraphQL documents.
+#[server(prefix = "/api/fn", endpoint = "workflow-admin/journal", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub async fn journal_native(
+    actor: Option<String>,
+    slug: String,
+    operation: crate::model::JournalRequest,
+) -> Result<serde_json::Value, ServerFnError> {
+    let token =
+        if let Some(snapshot) = use_context::<rustok_auth_ui::ui::leptos::ServerAuthSnapshot>() {
+            let session = snapshot
+                .session
+                .ok_or_else(|| ServerFnError::new("Sign in required"))?;
+            let user = snapshot
+                .user
+                .ok_or_else(|| ServerFnError::new("Sign in required"))?;
+            if session.tenant != slug || actor.as_ref() != Some(&user.id) {
+                return Err(ServerFnError::new("Session changed"));
+            }
+            session.token
+        } else {
+            let auth = leptos_axum::extract::<rustok_api::AuthContext>()
+                .await
+                .map_err(ServerFnError::new)?;
+            let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
+                .await
+                .map_err(ServerFnError::new)?;
+            if auth.tenant_id != tenant.id
+                || tenant.slug != slug
+                || actor.as_ref() != Some(&auth.user_id.to_string())
+            {
+                return Err(ServerFnError::new("Session changed"));
+            }
+            let headers = leptos_axum::extract::<http::HeaderMap>()
+                .await
+                .map_err(ServerFnError::new)?;
+            headers
+                .get(http::header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.strip_prefix("Bearer "))
+                .ok_or_else(|| ServerFnError::new("Sign in required"))?
+                .to_owned()
+        };
+    super::graphql_adapter::journal(token, slug, operation)
+        .await
+        .map_err(|_| ServerFnError::new("Workflow journal request failed"))
 }

@@ -1,15 +1,4 @@
-//! # rustok-workflow
-//!
-//! Visual workflow automation module for the RusToK platform.
-//!
-//! Provides visual workflow automation — an n8n/Directus Flows-style
-//! orchestrator that integrates with the platform's event infrastructure.
-//!
-//! # Architecture
-//!
-//! Workflows are triggered by domain events, cron schedules, webhooks, or
-//! manually. Each workflow is a linear chain of steps (Phase 1). Steps can
-//! perform actions, evaluate conditions, emit new domain events, etc.
+//! Durable process execution, scheduling, signals and operator controls.
 
 #[cfg(feature = "server")]
 pub mod controllers;
@@ -18,7 +7,7 @@ pub mod dto;
 #[cfg(feature = "server")]
 pub mod entities;
 #[cfg(feature = "server")]
-pub mod error;
+pub use rustok_workflow_ports::error;
 #[cfg(feature = "server")]
 pub mod graphql;
 #[cfg(feature = "migrations")]
@@ -30,11 +19,11 @@ pub mod module;
 #[cfg(feature = "server")]
 pub mod ports;
 #[cfg(feature = "server")]
+mod scenario;
+#[cfg(feature = "server")]
 pub mod services;
 #[cfg(feature = "server")]
 pub mod steps;
-#[cfg(feature = "server")]
-pub mod templates;
 
 #[cfg(feature = "server")]
 pub use dto::{
@@ -58,10 +47,6 @@ pub use services::{
     WorkflowCronScheduler, WorkflowEngine, WorkflowService, WorkflowTriggerHandler,
 };
 #[cfg(feature = "server")]
-pub use steps::{AlloyScriptStep, NotificationSender, NotifyStep, ScriptRunner};
-#[cfg(feature = "server")]
-pub use templates::{BUILTIN_TEMPLATES, WorkflowTemplate};
-
 #[cfg(test)]
 #[cfg(feature = "server")]
 mod contract_tests;

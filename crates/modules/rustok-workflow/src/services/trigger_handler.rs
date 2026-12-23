@@ -20,6 +20,11 @@ pub struct WorkflowTriggerHandler {
 }
 
 impl WorkflowTriggerHandler {
+    pub fn with_extensions(mut self, extensions: &rustok_core::ModuleRuntimeExtensions) -> Self {
+        self.engine = Arc::new((*self.engine).clone().with_extensions(extensions));
+        self
+    }
+
     pub fn new(db: DatabaseConnection) -> Self {
         Self::with_event_bus(db, None)
     }
@@ -89,14 +94,6 @@ impl EventHandler for WorkflowTriggerHandler {
         if signal.workflow_chain.len() >= MAX_WORKFLOW_SIGNAL_CHAIN {
             return Ok(());
         }
-        if !rustok_api::is_tenant_module_enabled(&self.db, envelope.tenant_id(), "workflow")
-            .await
-            .map_err(|error| {
-                rustok_core::Error::External(format!("Workflow signal module policy: {error}"))
-            })?
-        {
-            return Ok(());
-        }
         let selector = format!("workflow.signal.{}", signal.signal);
         self.dispatch(
             envelope.tenant_id(),
@@ -154,7 +151,11 @@ impl WorkflowTriggerHandler {
             })
             .collect();
 
-        if matching.is_empty() {
+        if matching.is_empty()
+            || !self.engine.author_enabled(tenant_id).await.map_err(|e| {
+                rustok_core::Error::External(format!("Scenario admission policy failed: {e}"))
+            })?
+        {
             return Ok(());
         }
 
@@ -184,7 +185,7 @@ impl WorkflowTriggerHandler {
                 }
             };
             // A source event is acknowledged only after its matching
-            // workflow executions reach durable terminal states. Unresolved
+            // executions have durable checkpoints or terminal states. Unresolved
             // receipts fail closed, while other independent workflows still
             // make progress in this same delivery attempt.
             if let Err(error) = self
@@ -264,6 +265,7 @@ mod tests {
         }
 
         let tenant_id = Uuid::new_v4();
+        crate::scenario::enable_test_author(&db, tenant_id).await;
         let workflow_id = Uuid::new_v4();
         let now = Utc::now().fixed_offset();
         workflow::ActiveModel {
@@ -297,6 +299,7 @@ mod tests {
         );
 
         WorkflowTriggerHandler::new(db.clone())
+            .with_extensions(&crate::scenario::test_extensions())
             .handle(&envelope)
             .await
             .expect("first delivery");
@@ -304,6 +307,7 @@ mod tests {
 
         // A new handler models a consumer process restarted with the same durable database.
         WorkflowTriggerHandler::new(db.clone())
+            .with_extensions(&crate::scenario::test_extensions())
             .handle(&envelope)
             .await
             .expect("redelivery after restart");

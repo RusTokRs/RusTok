@@ -104,6 +104,8 @@ members = [
     "crates/modules/rustok-auth/ui",
     "crates/modules/rustok-rbac/admin",
     "crates/modules/rustok-workflow/admin",
+    "crates/modules/rustok-automation/admin",
+    "crates/modules/rustok-workflow/ports",
     "crates/modules/rustok-marketplace-seller/admin",
     "crates/modules/rustok-marketplace-listing/admin",
     "crates/modules/rustok-brand/admin",
@@ -541,10 +543,12 @@ rustok-rbac-cli = { path = "crates/modules/rustok-rbac/cli" }
 flex = { path = "crates/modules/flex", default-features = false }
 flex-ports = { path = "crates/modules/flex/ports" }
 alloy = { path = "crates/modules/alloy" }
+rustok-workflow-ports = { path = "crates/modules/rustok-workflow/ports" }
 rustok-workflow = { path = "crates/modules/rustok-workflow" }
 schemars = "1.2"
 rustok-digital-key = { path = "crates/modules/rustok-digital-key", default-features = false }
 rustok-digiseller-connector = { path = "crates/modules/rustok-digiseller-connector" }
+rustok-automation = { path = "crates/modules/rustok-automation" }
 
 [profile.dev]
 debug = 0

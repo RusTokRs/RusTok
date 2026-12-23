@@ -12,6 +12,32 @@ pub struct WorkflowQuery;
 
 #[Object]
 impl WorkflowQuery {
+    async fn workflow_execution_review(
+        &self,
+        ctx: &Context<'_>,
+        execution_id: Uuid,
+    ) -> Result<Option<serde_json::Value>> {
+        let (tenant, engine) =
+            super::control_engine(ctx, Permission::WORKFLOW_EXECUTIONS_READ).await?;
+        engine
+            .execution_review(tenant, execution_id)
+            .await
+            .map_err(|_| async_graphql::Error::new("Execution review unavailable"))
+    }
+
+    async fn workflow_pending_wait(
+        &self,
+        ctx: &Context<'_>,
+        execution_id: Uuid,
+    ) -> Result<Option<serde_json::Value>> {
+        let (tenant, engine) =
+            super::control_engine(ctx, Permission::WORKFLOW_EXECUTIONS_READ).await?;
+        engine
+            .pending_wait(tenant, execution_id)
+            .await
+            .map_err(|_| async_graphql::Error::new("Workflow wait is unavailable"))
+    }
+
     async fn workflows(&self, ctx: &Context<'_>) -> Result<Vec<GqlWorkflowSummary>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let (db, tenant) = extract_graphql_context(ctx)?;
@@ -138,12 +164,6 @@ impl WorkflowQuery {
             .map(crate::WorkflowCronReconciliationItem::from)
             .map(Into::into)
             .collect())
-    }
-
-    async fn workflow_templates(&self, ctx: &Context<'_>) -> Result<Vec<GqlWorkflowTemplate>> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
-
-        Ok(crate::BUILTIN_TEMPLATES.iter().map(Into::into).collect())
     }
 
     async fn workflow_versions(

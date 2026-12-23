@@ -1,29 +1,31 @@
-# rustok-workflow-admin / CRATE_API
+# rustok-workflow-admin
 
 ## Platform Capability Bindings
-- Implements Leptos FFA UI components for workflow administration, execution tracing, and templates.
-- Integrates with `rustok-grid-leptos`, `rustok-ui-core`, `rustok-ui-transport`, and `rustok-ui-i18n`.
+
+The host registers the package from the admin UI manifest. Selection uses the workflow_id query key. The server function accepts typed operations and uses the authenticated GraphQL contract for journal and scenario operations. CSR uses the same operations directly. Mutations need hydration or CSR. The native list uses WorkflowService with HostRuntimeContext, the matching actor and tenant, an enabled module and workflows:list.
 
 ## Domain Collaborations
-- Collaborates with `rustok-workflow` for workflow engine orchestration, definitions, and executions.
-- Collaborates with `apps/admin` as a registered admin module package.
+
+Inspect process definitions, step policies, execution and version history. The journal is owned by Workflow. An operator may look up a pending wait for a selected execution. Managing a run requires `workflows:manage`. A signal addresses the current step and execution, and cancellation requires confirmation. The workspace never edits process definitions.
 
 ## Public surface
-- `pub use ui::leptos::WorkflowAdmin`: Root admin page component for workflow operations.
+
+`WorkflowAdmin` at `/modules/workflow`. Use ?workflow_id=<uuid> to select a process.
 
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
-- Workflow execution and template filter parameters.
-- Workflow row view-models, execution statuses, and template metadata.
+
+Workflow summary, definition, execution, version and pending wait. Signal input retains execution ID, step ID, signal and a JSON payload.
 
 ### Domain Invariants
-- FFA boundary separation: `core/` contains no UI framework types.
-- Native server functions consume host-provided `HostRuntimeContext`.
-- Status and template presentations are pure and framework-agnostic.
+
+The owner validates current tenant access, operation permission and state. UI selection and module visibility grant no authority.
 
 ### Events / Outbox Side Effects
-- Admin UI adapter package; workflow mutations delegate execution to `rustok-workflow`.
+
+The UI issues commands only. Workflow owns execution receipts and durable effects.
 
 ### Errors / Failure Codes
-- Transport and execution errors are preserved and surfaced through typed UI signals.
+
+Missing targets, unavailable reads or rejected mutations are shown as failures. A missing confirmation does not authorize automatic replay.

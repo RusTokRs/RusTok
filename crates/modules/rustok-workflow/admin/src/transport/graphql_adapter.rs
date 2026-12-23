@@ -1,42 +1,19 @@
 use rustok_graphql::{GraphqlHttpError, GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
-use crate::model::{WorkflowSummary, WorkflowTemplateDto};
+use crate::model::WorkflowSummary;
 
 pub type TransportError = GraphqlHttpError;
 
 const WORKFLOWS_QUERY: &str =
     "query Workflows { workflows { id tenantId name status failureCount createdAt updatedAt } }";
-const WORKFLOW_TEMPLATES_QUERY: &str =
-    "query WorkflowTemplates { workflowTemplates { id name description category triggerConfig } }";
-const CREATE_FROM_TEMPLATE_MUTATION: &str = "mutation CreateWorkflowFromTemplate($templateId: String!, $name: String!) { createWorkflowFromTemplate(templateId: $templateId, name: $name) }";
-
 #[derive(Debug, Deserialize)]
 struct WorkflowsResponse {
     workflows: Vec<WorkflowSummary>,
 }
 
-#[derive(Debug, Deserialize)]
-struct TemplatesResponse {
-    #[serde(rename = "workflowTemplates")]
-    workflow_templates: Vec<WorkflowTemplateDto>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CreateFromTemplateResponse {
-    #[serde(rename = "createWorkflowFromTemplate")]
-    create_workflow_from_template: String,
-}
-
 #[derive(Debug, Serialize)]
 struct EmptyVars {}
-
-#[derive(Debug, Serialize)]
-struct CreateFromTemplateVars {
-    #[serde(rename = "templateId")]
-    template_id: String,
-    name: String,
-}
 
 async fn request<V, T>(
     query: &str,
@@ -67,31 +44,6 @@ pub async fn fetch_workflows(
     Ok(response.workflows)
 }
 
-pub async fn fetch_templates(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-) -> Result<Vec<WorkflowTemplateDto>, TransportError> {
-    let response: TemplatesResponse =
-        request(WORKFLOW_TEMPLATES_QUERY, EmptyVars {}, token, tenant_slug).await?;
-    Ok(response.workflow_templates)
-}
-
-pub async fn create_from_template(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    template_id: String,
-    name: String,
-) -> Result<String, TransportError> {
-    let response: CreateFromTemplateResponse = request(
-        CREATE_FROM_TEMPLATE_MUTATION,
-        CreateFromTemplateVars { template_id, name },
-        token,
-        tenant_slug,
-    )
-    .await?;
-    Ok(response.create_workflow_from_template)
-}
-
 #[cfg(test)]
 mod tests {
     use rustok_graphql::graphql_endpoint_from_base;
@@ -107,4 +59,45 @@ mod tests {
             "http://localhost:5150/api/graphql"
         );
     }
+}
+
+pub async fn journal(
+    token: String,
+    slug: String,
+    op: crate::model::JournalRequest,
+) -> Result<serde_json::Value, TransportError> {
+    use crate::model::JournalRequest::*;
+    use serde_json::json;
+    let (query, vars) = match op {
+        Inspect(id) => (
+            "query InspectWorkflow($id:UUID!){workflow(id:$id){name steps{position stepType onError}} workflowExecutions(workflowId:$id){id status startedAt error stepExecutions{stepId status error}} workflowVersions(workflowId:$id){version createdAt}}",
+            json!({"id":id}),
+        ),
+        Wait(id) => (
+            "query PendingWait($id:UUID!){workflowPendingWait(executionId:$id) workflowExecutionReview(executionId:$id) me{permissions}}",
+            json!({"id":id}),
+        ),
+        CloseInterrupted {
+            execution_id,
+            evidence,
+            prior_worker_fenced,
+        } => (
+            "mutation CloseInterrupted($id:UUID!,$evidence:String!,$fenced:Boolean!){accepted:closeInterruptedWorkflow(executionId:$id,evidence:$evidence,priorWorkerFenced:$fenced)}",
+            json!({"id":execution_id,"evidence":evidence,"fenced":prior_worker_fenced}),
+        ),
+        Cancel(id) => (
+            "mutation CancelExecution($id:UUID!){accepted:cancelWorkflowExecution(executionId:$id)}",
+            json!({"id":id}),
+        ),
+        Signal {
+            execution_id,
+            step_id,
+            signal,
+            payload,
+        } => (
+            "mutation SignalExecution($id:UUID!,$step:UUID!,$signal:String!,$payload:JSON!){accepted:signalWorkflow(executionId:$id,stepId:$step,signal:$signal,payload:$payload)}",
+            json!({"id":execution_id,"step":step_id,"signal":signal,"payload":payload}),
+        ),
+    };
+    request(query, vars, Some(token), Some(slug)).await
 }

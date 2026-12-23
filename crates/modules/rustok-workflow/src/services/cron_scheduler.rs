@@ -26,6 +26,11 @@ pub struct WorkflowCronScheduler {
 }
 
 impl WorkflowCronScheduler {
+    pub fn with_extensions(mut self, extensions: &rustok_core::ModuleRuntimeExtensions) -> Self {
+        self.engine = Arc::new((*self.engine).clone().with_extensions(extensions));
+        self
+    }
+
     pub fn new(db: DatabaseConnection) -> Self {
         Self::with_event_bus(db, None)
     }
@@ -46,7 +51,9 @@ impl WorkflowCronScheduler {
     /// Validate the Workflow-owned cursor/firing schema before publishing the
     /// host scheduler handle. A missing migration is a fatal readiness error.
     pub async fn validate_persistence(&self) -> crate::error::WorkflowResult<()> {
-        crate::services::cron_durable::verify_cron_schema(&self.db).await
+        crate::services::cron_durable::verify_cron_schema(&self.db).await?;
+        WorkflowEngine::due_tenants(&self.db, 1).await?;
+        Ok(())
     }
 
     /// Start the scheduler without a host shutdown signal.
@@ -90,6 +97,7 @@ impl WorkflowCronScheduler {
         interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut executions = JoinSet::new();
         let mut workflow_cursor = None;
+        let mut tenant_cursor = None;
 
         loop {
             // Reap every completed execution so panics are observable and the
@@ -121,14 +129,27 @@ impl WorkflowCronScheduler {
                     break;
                 }
                 if let Err(error) = self
-                    .tick(&mut executions, Some(stop), &mut workflow_cursor)
+                    .tick(
+                        &mut executions,
+                        Some(stop),
+                        &mut workflow_cursor,
+                        &mut tenant_cursor,
+                    )
                     .await
                 {
                     error!(%error, "CronScheduler tick error");
                 }
             } else {
                 interval.tick().await;
-                if let Err(error) = self.tick(&mut executions, None, &mut workflow_cursor).await {
+                if let Err(error) = self
+                    .tick(
+                        &mut executions,
+                        None,
+                        &mut workflow_cursor,
+                        &mut tenant_cursor,
+                    )
+                    .await
+                {
                     error!(%error, "CronScheduler tick error");
                 }
             }
@@ -146,8 +167,33 @@ impl WorkflowCronScheduler {
         executions: &mut JoinSet<()>,
         stop_rx: Option<&watch::Receiver<bool>>,
         workflow_cursor: &mut Option<uuid::Uuid>,
+        tenant_cursor: &mut Option<uuid::Uuid>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         const WORKFLOW_PAGE_SIZE: u64 = 100;
+        // Reserve at most half the available capacity for continuations.
+        // Move the keyset cursor even when a tenant is currently disabled.
+        let slots = MAX_ACTIVE_EXECUTIONS
+            .saturating_sub(executions.len())
+            .div_ceil(2);
+        if slots > 0 {
+            let tenants =
+                WorkflowEngine::due_tenants_after(&self.db, *tenant_cursor, slots as u64).await?;
+            *tenant_cursor = tenants.last().copied();
+            for tenant in tenants {
+                if stop_rx.is_some_and(|rx| *rx.borrow()) {
+                    return Ok(());
+                }
+                if !self.engine.modules_enabled(tenant, &["workflow"]).await? {
+                    continue;
+                }
+                let engine = Arc::clone(&self.engine);
+                executions.spawn(async move {
+                    if let Err(error) = engine.recover_due(tenant, 16).await {
+                        error!(%tenant,%error,"Workflow recovery failed");
+                    }
+                });
+            }
+        }
         let now = chrono::Utc::now();
 
         // Bounded keyset pagination gives every active tenant's workflow a
@@ -172,6 +218,9 @@ impl WorkflowCronScheduler {
             }
             let trigger = &wf.trigger_config;
             if trigger.get("type").and_then(|v| v.as_str()) != Some("cron") {
+                continue;
+            }
+            if !self.engine.author_enabled(wf.tenant_id).await? {
                 continue;
             }
             let expr = match trigger.get("expression").and_then(|v| v.as_str()) {

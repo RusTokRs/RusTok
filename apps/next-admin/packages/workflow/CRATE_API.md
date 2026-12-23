@@ -1,69 +1,31 @@
-# @rustok/workflow-admin — Canonical API Specification
+# @rustok/workflow-admin
 
-## 1. Package Overview
+## Platform Capability Bindings
 
-`@rustok/workflow-admin` provides the module-owned Next.js administration interface for the RusToK Workflows platform. It manages event-driven workflow definitions, linear/branching step pipelines, real-time and historical execution monitoring, starter template instantiation, natural language workflow generation, and version rollbacks.
+The host composes the package through the module registry. Dashboard requests carry the expected session ID and tenant scope to the shared GraphQL gateway.
 
-- **Package Name**: `@rustok/workflow-admin`
-- **Location**: `apps/next-admin/packages/workflow`
-- **Owner**: `rustok-workflow` module frontend surface
-- **Status**: Stable / Verified
+## Domain Collaborations
 
-## 2. Public API Surface
+Inspect process definitions, step policies, execution and version history. The journal is owned by Workflow. An operator may look up a pending wait for a selected execution. Managing a run requires `workflows:manage`. A signal addresses the current step and execution, and cancellation requires confirmation. The workspace never edits process definitions.
 
-### Exported Components & Pages
+## Public surface
 
-- `WorkflowsPage` (default export & alias `WorkflowsAdminPage`): Server component listing tenant workflows with failure counters, lifecycle statuses, and template gallery.
-- `WorkflowDetailPage`: Component rendering complete workflow definition, execution telemetry, and version revision history.
-- `WorkflowFormPage`: Form component for creating or editing workflow metadata and triggers.
-- `WorkflowStepEditor`: Interactive step reordering, step creation (`ACTION`, `CONDITION`, `DELAY`, etc.), and step deletion.
-- `ExecutionHistory`: Table of recent executions with granular step-by-step inputs, outputs, errors, and timing.
-- `TemplateGallery`: Pre-built workflow templates that can be instantiated into active workflows.
-- `VersionHistory`: Immutable revision history with one-click restore capabilities.
+`WorkflowsPage and WorkflowDetailPage` at `/dashboard/workflows`. Use /dashboard/workflows/<workflowId> to select a process.
 
-### Navigation
+## Minimum Contract Set
 
-- `workflowNavItems: NavItem[]`: Declares `/dashboard/workflows` and `/dashboard/workflows/new` under the `modulePlugins` navigation group with shortcuts (`w, l` and `w, n`).
+### Input DTOs/Commands
 
-### API & Data Fetching Operations
+Workflow summary, definition, execution, version and pending wait. Signal input retains execution ID, step ID, signal and a JSON payload.
 
-- `WORKFLOWS_QUERY`: Retrieves tenant workflow summaries.
-- `WORKFLOW_QUERY`: Retrieves single workflow definition and its ordered steps.
-- `WORKFLOW_EXECUTIONS_QUERY`: Retrieves workflow executions with step execution details.
-- `CREATE_WORKFLOW_MUTATION`: Mutation creating a new workflow definition.
-- `UPDATE_WORKFLOW_MUTATION`: Mutation updating workflow metadata and triggers.
-- `DELETE_WORKFLOW_MUTATION`: Mutation deleting a workflow.
-- `ACTIVATE_WORKFLOW_MUTATION`: Transitions workflow to `ACTIVE` status.
-- `PAUSE_WORKFLOW_MUTATION`: Transitions workflow to `PAUSED` status.
-- `TRIGGER_WORKFLOW_MUTATION`: Manually triggers workflow execution with payload.
-- `ADD_STEP_MUTATION`: Appends an execution step to a workflow pipeline.
-- `UPDATE_STEP_MUTATION`: Updates configuration or error policy of an execution step.
-- `DELETE_STEP_MUTATION`: Removes an execution step.
-- `WORKFLOW_TEMPLATES_QUERY`: Lists pre-built workflow templates.
-- `CREATE_FROM_TEMPLATE_MUTATION`: Clones a template into a tenant workflow.
-- `GENERATE_WORKFLOW_MUTATION`: Generates workflow JSON definition via AI description.
-- `WORKFLOW_VERSIONS_QUERY`: Lists version snapshots.
-- `RESTORE_VERSION_MUTATION`: Restores a workflow to a specific version number.
+### Domain Invariants
 
-## 3. Dependencies & Architecture Boundaries
+The owner validates current tenant access, operation permission and state. UI selection and module visibility grant no authority.
 
-- **Direct Dependencies**: `react: ^19.2.0`, `next: ^15.0.0` (peer / host).
-- **Host Integration**: Registered in the Next.js admin registry via `registerAdminModule({ id: 'workflow', name: 'Workflows', navItems: workflowNavItems })`.
-- **Backend Boundary**: Communicates with the `rustok-workflow` async-graphql schema via `graphqlRequest`.
+### Events / Outbox Side Effects
 
-## 4. Invariants & Security
+The UI issues commands only. Workflow owns execution receipts and durable effects.
 
-- **Fail-Closed Input Validation**: Non-empty IDs and workflow names are enforced before initiating network calls.
-- **Graceful Module Degradation**: When the backend workflow module is disabled for a tenant or unavailable, `WorkflowsPage` gracefully renders `ModuleUnavailable` instead of crashing.
-- **Version Integrity**: Rollback mutations validate positive version numbers (`version > 0`).
-- **Tenant Isolation**: All operations forward tenant and authorization tokens via request headers.
+### Errors / Failure Codes
 
-## 5. Verification & Testing
-
-- **Contract Tests**: `packages/workflow/src/workflow-admin.test.mjs` executed via `npm --prefix apps/next-admin run test:workflow`.
-- **Verified Coverage**:
-  - `workflowNavItems` routing, sub-items, and shortcuts (`w, l` and `w, n`).
-  - GraphQL documents (queries, mutations).
-  - Validation guards on `createWorkflow`, `updateWorkflow`, `deleteWorkflow`, `activateWorkflow`, `pauseWorkflow`, `triggerWorkflow`.
-  - Validation guards on step management (`addWorkflowStep`, `updateWorkflowStep`, `deleteWorkflowStep`).
-  - Validation guards on templates and version rollbacks (`createWorkflowFromTemplate`, `restoreWorkflowVersion`).
+Missing targets, unavailable reads or rejected mutations are shown as failures. A missing confirmation does not authorize automatic replay.

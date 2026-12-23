@@ -4,35 +4,35 @@
 
 use rustok_core::ModuleRegistry;
 
-use alloy::AlloyModule;
-use flex::FlexModule;
 use rustok_accounting::AccountingModule;
+use alloy::AlloyModule;
 use rustok_auth::AuthModule;
+use rustok_automation::AutomationModule;
+use rustok_billing::BillingModule;
 use rustok_blog::BlogModule;
 use rustok_brand::BrandModule;
 use rustok_cache::CacheModule;
+use rustok_calendar::CalendarModule;
+use rustok_calls::CallsModule;
 use rustok_cart::CartModule;
 use rustok_channel::ChannelModule;
 use rustok_comments::CommentsModule;
 use rustok_commerce::CommerceModule;
 use rustok_content::ContentModule;
 use rustok_customer::CustomerModule;
+use rustok_deal::DealModule;
 use rustok_docs::DocsModule;
 use rustok_email::EmailModule;
 use rustok_events_module::EventsModule;
+use rustok_finance::FinanceModule;
+use flex::FlexModule;
 use rustok_forms::FormsModule;
 use rustok_forum::ForumModule;
 use rustok_fulfillment::FulfillmentModule;
 use rustok_groups::GroupsModule;
+use rustok_iggy_connector::IggyConnectorModule;
 use rustok_index::IndexModule;
 use rustok_inventory::InventoryModule;
-use rustok_marketplace::MarketplaceModule;
-use rustok_marketplace_allocation::Marketplace_allocationModule;
-use rustok_marketplace_balance::Marketplace_balanceModule;
-use rustok_marketplace_commission::Marketplace_commissionModule;
-use rustok_marketplace_listing::Marketplace_listingModule;
-use rustok_marketplace_payout::Marketplace_payoutModule;
-use rustok_marketplace_seller::Marketplace_sellerModule;
 use rustok_media::MediaModule;
 use rustok_messenger::MessengerModule;
 use rustok_moderation::ModerationModule;
@@ -42,20 +42,23 @@ use rustok_newsletter::NewsletterModule;
 use rustok_notifications::NotificationsModule;
 use rustok_order::OrderModule;
 use rustok_outbox::OutboxModule;
-use rustok_page_builder::Page_builderModule;
+use rustok_page_builder::PageBuilderModule;
 use rustok_pages::PagesModule;
+use rustok_party::PartyModule;
 use rustok_payment::PaymentModule;
 use rustok_pricing::PricingModule;
 use rustok_product::ProductModule;
-use rustok_product_bundles::Product_bundlesModule;
-use rustok_product_relations::Product_relationsModule;
+use rustok_product_bundles::ProductBundlesModule;
+use rustok_product_relations::ProductRelationsModule;
 use rustok_profiles::ProfilesModule;
 use rustok_rbac::RbacModule;
 use rustok_reactions::ReactionsModule;
 use rustok_region::RegionModule;
 use rustok_search::SearchModule;
 use rustok_seo::SeoModule;
-use rustok_social_graph::Social_graphModule;
+use rustok_social_graph::SocialGraphModule;
+use rustok_tasks::TasksModule;
+use rustok_tax::TaxModule;
 use rustok_taxonomy::TaxonomyModule;
 use rustok_tenant::TenantModule;
 use rustok_translation::TranslationModule;
@@ -74,6 +77,12 @@ pub fn build_registry() -> ModuleRegistry {
     // Register auth module
     registry.register(Box::new(AuthModule::new()));
 
+    // Register automation module
+    registry.register(Box::new(AutomationModule::new()));
+
+    // Register billing module
+    registry.register(Box::new(BillingModule::new()));
+
     // Register blog module
     registry.register(Box::new(BlogModule::new()));
 
@@ -82,6 +91,12 @@ pub fn build_registry() -> ModuleRegistry {
 
     // Register cache module
     registry.register(Box::new(CacheModule::new()));
+
+    // Register calendar module
+    registry.register(Box::new(CalendarModule::new()));
+
+    // Register calls module
+    registry.register(Box::new(CallsModule::new()));
 
     // Register cart module
     registry.register(Box::new(CartModule::new()));
@@ -101,6 +116,9 @@ pub fn build_registry() -> ModuleRegistry {
     // Register customer module
     registry.register(Box::new(CustomerModule::new()));
 
+    // Register deal module
+    registry.register(Box::new(DealModule::new()));
+
     // Register docs module
     registry.register(Box::new(DocsModule::new()));
 
@@ -109,6 +127,9 @@ pub fn build_registry() -> ModuleRegistry {
 
     // Register events module
     registry.register(Box::new(EventsModule::new()));
+
+    // Register finance module
+    registry.register(Box::new(FinanceModule::new()));
 
     // Register flex module
     registry.register(Box::new(FlexModule::new()));
@@ -125,32 +146,14 @@ pub fn build_registry() -> ModuleRegistry {
     // Register groups module
     registry.register(Box::new(GroupsModule::new()));
 
+    // Register iggy_connector module
+    registry.register(Box::new(IggyConnectorModule::new()));
+
     // Register index module
     registry.register(Box::new(IndexModule::new()));
 
     // Register inventory module
     registry.register(Box::new(InventoryModule::new()));
-
-    // Register marketplace module
-    registry.register(Box::new(MarketplaceModule::new()));
-
-    // Register marketplace_allocation module
-    registry.register(Box::new(Marketplace_allocationModule::new()));
-
-    // Register marketplace_balance module
-    registry.register(Box::new(Marketplace_balanceModule::new()));
-
-    // Register marketplace_commission module
-    registry.register(Box::new(Marketplace_commissionModule::new()));
-
-    // Register marketplace_listing module
-    registry.register(Box::new(Marketplace_listingModule::new()));
-
-    // Register marketplace_payout module
-    registry.register(Box::new(Marketplace_payoutModule::new()));
-
-    // Register marketplace_seller module
-    registry.register(Box::new(Marketplace_sellerModule::new()));
 
     // Register media module
     registry.register(Box::new(MediaModule::new()));
@@ -180,10 +183,13 @@ pub fn build_registry() -> ModuleRegistry {
     registry.register(Box::new(OutboxModule::new()));
 
     // Register page_builder module
-    registry.register(Box::new(Page_builderModule::new()));
+    registry.register(Box::new(PageBuilderModule::new()));
 
     // Register pages module
     registry.register(Box::new(PagesModule::new()));
+
+    // Register party module
+    registry.register(Box::new(PartyModule::new()));
 
     // Register payment module
     registry.register(Box::new(PaymentModule::new()));
@@ -195,10 +201,10 @@ pub fn build_registry() -> ModuleRegistry {
     registry.register(Box::new(ProductModule::new()));
 
     // Register product_bundles module
-    registry.register(Box::new(Product_bundlesModule::new()));
+    registry.register(Box::new(ProductBundlesModule::new()));
 
     // Register product_relations module
-    registry.register(Box::new(Product_relationsModule::new()));
+    registry.register(Box::new(ProductRelationsModule::new()));
 
     // Register profiles module
     registry.register(Box::new(ProfilesModule::new()));
@@ -219,7 +225,13 @@ pub fn build_registry() -> ModuleRegistry {
     registry.register(Box::new(SeoModule::new()));
 
     // Register social_graph module
-    registry.register(Box::new(Social_graphModule::new()));
+    registry.register(Box::new(SocialGraphModule::new()));
+
+    // Register tasks module
+    registry.register(Box::new(TasksModule::new()));
+
+    // Register tax module
+    registry.register(Box::new(TaxModule::new()));
 
     // Register taxonomy module
     registry.register(Box::new(TaxonomyModule::new()));

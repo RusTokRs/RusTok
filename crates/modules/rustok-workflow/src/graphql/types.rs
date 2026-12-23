@@ -3,7 +3,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::entities::{ExecutionStatus, OnError, StepExecutionStatus, StepType, WorkflowStatus};
-use crate::templates::WorkflowTemplate;
+
 use crate::{
     WorkflowExecutionResponse, WorkflowResponse, WorkflowStepExecutionResponse,
     WorkflowStepResponse, WorkflowSummary, WorkflowVersionDetail, WorkflowVersionSummary,
@@ -41,6 +41,8 @@ impl From<GqlWorkflowStatus> for WorkflowStatus {
 
 #[derive(Enum, Copy, Clone, Eq, PartialEq, Debug)]
 pub enum GqlStepType {
+    Activity,
+    WaitForSignal,
     Action,
     Condition,
     Delay,
@@ -54,6 +56,8 @@ pub enum GqlStepType {
 impl From<StepType> for GqlStepType {
     fn from(step_type: StepType) -> Self {
         match step_type {
+            StepType::Activity => Self::Activity,
+            StepType::WaitForSignal => Self::WaitForSignal,
             StepType::Action => Self::Action,
             StepType::Condition => Self::Condition,
             StepType::Delay => Self::Delay,
@@ -69,6 +73,8 @@ impl From<StepType> for GqlStepType {
 impl From<GqlStepType> for StepType {
     fn from(step_type: GqlStepType) -> Self {
         match step_type {
+            GqlStepType::Activity => Self::Activity,
+            GqlStepType::WaitForSignal => Self::WaitForSignal,
             GqlStepType::Action => Self::Action,
             GqlStepType::Condition => Self::Condition,
             GqlStepType::Delay => Self::Delay,
@@ -110,6 +116,7 @@ impl From<GqlOnError> for OnError {
 
 #[derive(Enum, Copy, Clone, Eq, PartialEq, Debug)]
 pub enum GqlExecutionStatus {
+    Cancelled,
     Running,
     Completed,
     Failed,
@@ -120,6 +127,7 @@ pub enum GqlExecutionStatus {
 impl From<ExecutionStatus> for GqlExecutionStatus {
     fn from(status: ExecutionStatus) -> Self {
         match status {
+            ExecutionStatus::Cancelled => Self::Cancelled,
             ExecutionStatus::Running => Self::Running,
             ExecutionStatus::Completed => Self::Completed,
             ExecutionStatus::Failed => Self::Failed,
@@ -154,6 +162,7 @@ impl From<StepExecutionStatus> for GqlStepExecutionStatus {
 
 #[derive(SimpleObject)]
 pub struct GqlWorkflowSummary {
+    pub is_process: bool,
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub name: String,
@@ -167,6 +176,7 @@ pub struct GqlWorkflowSummary {
 impl From<WorkflowSummary> for GqlWorkflowSummary {
     fn from(workflow: WorkflowSummary) -> Self {
         Self {
+            is_process: workflow.is_process,
             id: workflow.id,
             tenant_id: workflow.tenant_id,
             name: workflow.name,
@@ -455,27 +465,6 @@ impl From<WorkflowVersionDetail> for GqlWorkflowVersionDetail {
             snapshot: version.snapshot,
             created_by: version.created_by,
             created_at: version.created_at.to_rfc3339(),
-        }
-    }
-}
-
-#[derive(SimpleObject)]
-pub struct GqlWorkflowTemplate {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub category: String,
-    pub trigger_config: Value,
-}
-
-impl From<&WorkflowTemplate> for GqlWorkflowTemplate {
-    fn from(template: &WorkflowTemplate) -> Self {
-        Self {
-            id: template.id.to_string(),
-            name: template.name.to_string(),
-            description: template.description.to_string(),
-            category: template.category.to_string(),
-            trigger_config: template.trigger_config.clone(),
         }
     }
 }

@@ -1,0 +1,42 @@
+[module]
+slug = "automation"
+name = "Automation"
+version = "0.1.0"
+description = "Tenant-authored scenarios and integrations powered by Workflow"
+ownership = "first_party"
+trust_level = "verified"
+ui_classification = "admin_only"
+recommended_admin_surfaces = ["leptos-admin"]
+
+[dependencies]
+workflow = { version_req = ">=0.1.0" }
+
+[marketplace]
+category = "productivity"
+tags = ["automation"]
+
+[crate]
+entry_type = "AutomationModule"
+
+[provides.graphql]
+query = "graphql::AutomationQuery"
+mutation = "graphql::AutomationMutation"
+
+[provides.http]
+axum_webhook_router = "webhook::axum_webhook_router"
+
+[provides.admin_ui]
+leptos_crate = "rustok-automation-admin"
+route_segment = "automation"
+nav_label = "Automation"
+
+[provides.admin_ui.i18n]
+default_locale = "en"
+supported_locales = ["en", "ru"]
+leptos_locales_path = "admin/locales"
+
+[[provides.admin_ui.child_pages]]
+subpath = "templates"
+title = "Automation Templates"
+nav_label = "Templates"
+

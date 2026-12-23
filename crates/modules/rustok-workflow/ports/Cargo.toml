@@ -1,0 +1,21 @@
+[package]
+name = "rustok-workflow-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Workflow activity and executable scenario contracts"
+
+[lints]
+workspace = true
+
+[dependencies]
+rustok-api = { workspace = true, features = ["server"] }
+serde.workspace = true
+tracing.workspace = true
+async-trait.workspace = true
+rustok-core.workspace = true
+sea-orm.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

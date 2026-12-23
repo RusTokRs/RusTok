@@ -3,6 +3,8 @@ mod m20260316_000007_alter_workflows_add_failure_tracking;
 mod m20260627_000008_add_event_execution_idempotency;
 mod m20261123_000009_add_durable_cron;
 
+mod m20261222_000010_add_workflow_continuations;
+
 use sea_orm_migration::MigrationTrait;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
@@ -11,6 +13,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260316_000007_alter_workflows_add_failure_tracking::Migration),
         Box::new(m20260627_000008_add_event_execution_idempotency::Migration),
         Box::new(m20261123_000009_add_durable_cron::Migration),
+        Box::new(m20261222_000010_add_workflow_continuations::Migration),
     ]
 }
 

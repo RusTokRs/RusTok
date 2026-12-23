@@ -12,7 +12,7 @@ export default function WorkflowsLayout({
       fallback={
         <ModuleUnavailable
           title='Workflow module is disabled'
-          description='Enable the workflow module on the modules page to manage automated workflows.'
+          description='Enable the workflow module on the modules page to inspect process executions.'
         />
       }
     >

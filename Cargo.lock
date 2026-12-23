@@ -12681,6 +12681,7 @@ dependencies = [
  "rustok-api",
  "rustok-auth-admin",
  "rustok-auth-ui",
+ "rustok-automation-admin",
  "rustok-billing-admin",
  "rustok-blog-admin",
  "rustok-brand-admin",
@@ -12744,7 +12745,6 @@ dependencies = [
  "rustok-ui-leptos",
  "rustok-ui-transport",
  "rustok-web",
- "rustok-workflow",
  "rustok-workflow-admin",
  "sea-orm",
  "serde",
@@ -13116,6 +13116,49 @@ dependencies = [
  "tracing",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "rustok-automation"
+version = "0.1.0"
+dependencies = [
+ "async-graphql",
+ "async-trait",
+ "axum",
+ "reqwest 0.13.5",
+ "rustok-api",
+ "rustok-core",
+ "rustok-tenant",
+ "rustok-web",
+ "rustok-workflow",
+ "rustok-workflow-ports",
+ "sea-orm",
+ "sea-orm-migration",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-automation-admin"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "leptos",
+ "leptos-ui-routing",
+ "leptos_axum",
+ "leptos_router",
+ "rustok-api",
+ "rustok-auth-ui",
+ "rustok-graphql",
+ "rustok-ui-core",
+ "rustok-ui-i18n",
+ "rustok-ui-leptos",
+ "rustok-ui-transport",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -14400,6 +14443,7 @@ dependencies = [
  "rustok-ai-translation",
  "rustok-api",
  "rustok-auth",
+ "rustok-automation",
  "rustok-billing",
  "rustok-blog",
  "rustok-blog-ports",
@@ -17604,6 +17648,7 @@ dependencies = [
  "rustok-api",
  "rustok-auth",
  "rustok-auth-ui",
+ "rustok-automation",
  "rustok-billing",
  "rustok-blog",
  "rustok-brand",
@@ -18358,12 +18403,11 @@ dependencies = [
  "chrono",
  "cron",
  "hex",
- "reqwest 0.13.5",
  "rustok-api",
  "rustok-core",
  "rustok-events",
- "rustok-tenant",
  "rustok-web",
+ "rustok-workflow-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -18379,23 +18423,39 @@ dependencies = [
 name = "rustok-workflow-admin"
 version = "0.1.0"
 dependencies = [
+ "http",
  "leptos",
+ "leptos-ui-routing",
  "leptos_axum",
  "leptos_router",
  "rustok-api",
  "rustok-auth-ui",
- "rustok-core",
  "rustok-graphql",
  "rustok-grid",
  "rustok-grid-leptos",
  "rustok-ui-core",
  "rustok-ui-i18n",
+ "rustok-ui-leptos",
  "rustok-ui-transport",
  "rustok-workflow",
  "serde",
  "serde_json",
  "tracing",
- "web-sys",
+]
+
+[[package]]
+name = "rustok-workflow-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
+ "rustok-core",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

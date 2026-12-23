@@ -45,7 +45,8 @@ pub(crate) fn validate_module_event_listener_contract(
         ],
         "workflow" => &[
             "fn register_event_listeners(",
-            "registry.register(WorkflowTriggerHandler::with_event_bus(",
+            "WorkflowTriggerHandler::with_event_bus(",
+            ".with_extensions(ctx.extensions)",
             "ctx.extensions.get().cloned()",
         ],
         _ => return Ok(()),
@@ -69,38 +70,38 @@ pub(crate) fn validate_module_event_ingress_contract(
     slug: &str,
     module_root: &Path,
 ) -> Result<()> {
-    if slug != "workflow" {
+    if !matches!(slug, "workflow" | "automation") {
         return Ok(());
     }
-
-    let controllers_mod_path = module_root.join("src").join("controllers").join("mod.rs");
-    let trigger_handler_path = module_root
-        .join("src")
-        .join("services")
-        .join("trigger_handler.rs");
-    let controllers_mod = fs::read_to_string(&controllers_mod_path)
-        .with_context(|| format!("Failed to read {}", controllers_mod_path.display()))?;
-    let trigger_handler = fs::read_to_string(&trigger_handler_path)
-        .with_context(|| format!("Failed to read {}", trigger_handler_path.display()))?;
-
-    if !controllers_mod.contains("pub fn axum_webhook_router(") {
-        anyhow::bail!(
-            "Module '{slug}' event ingress contract drift: {} must export axum_webhook_router()",
-            controllers_mod_path.display()
-        );
+    let manifest = module_root.join("rustok-module.toml");
+    let package: toml::Table = fs::read_to_string(&manifest)
+        .with_context(|| format!("Failed to read {}", manifest.display()))?
+        .parse()?;
+    let route = package
+        .get("provides")
+        .and_then(|p| p.get("http"))
+        .and_then(|h| h.get("axum_webhook_router"))
+        .and_then(toml::Value::as_str);
+    if slug == "workflow" {
+        if route.is_some() {
+            anyhow::bail!("Workflow must not publish the Automation webhook router");
+        }
+        let source = module_root.join("src/services/trigger_handler.rs");
+        let trigger = fs::read_to_string(&source)
+            .with_context(|| format!("Failed to read {}", source.display()))?;
+        if !trigger.contains("impl EventHandler for WorkflowTriggerHandler") {
+            anyhow::bail!("Workflow event handler missing from {}", source.display());
+        }
+    } else {
+        let source = module_root.join("src/webhook.rs");
+        let webhook = fs::read_to_string(&source)
+            .with_context(|| format!("Failed to read {}", source.display()))?;
+        if route != Some("webhook::axum_webhook_router")
+            || !webhook.contains("pub fn axum_webhook_router(")
+            || !webhook.contains("/webhooks/{tenant_slug}/{webhook_slug}")
+        {
+            anyhow::bail!("Automation must publish axum_webhook_router under /webhooks");
+        }
     }
-    if !controllers_mod.contains("/webhooks/{tenant_slug}/{webhook_slug}") {
-        anyhow::bail!(
-            "Module '{slug}' event ingress contract drift: {} must keep webhook ingress under the '/webhooks' path",
-            controllers_mod_path.display()
-        );
-    }
-    if !trigger_handler.contains("impl EventHandler for WorkflowTriggerHandler") {
-        anyhow::bail!(
-            "Module '{slug}' event ingress contract drift: {} must implement EventHandler for WorkflowTriggerHandler",
-            trigger_handler_path.display()
-        );
-    }
-
     Ok(())
 }

@@ -101,12 +101,11 @@ The same sidebar and its module/permission filters are available below the deskt
 breakpoint, including in scriptless documents. The panel is bounded and scrollable.
 Mounted browser verification remains pending.
 
-`/workflows` redirects to the owner-owned overview and templates surface at
-`/modules/workflow`. The host still composes only the workflow detail editor, execution history,
-and version history through `src/features/workflow/`; its native server-function adapter uses
-`HostRuntimeContext`. The outstanding ownership transfer must move that remaining detail
-surface atomically into `crates/modules/rustok-workflow/admin/` and delete the host feature; no second
-transport path is to be introduced.
+Workflow exposes its operator journal at `/modules/workflow?workflow_id=<uuid>`.
+The `ui-automation` feature contributes `/modules/automation`, the scenario editor
+and its `templates` child page. Both modules must be enabled for authoring.
+Each owner package provides the screen and transport. Mutations need a
+hydrated or CSR client.
 
 The host-owned `/modules` control plane also receives only a narrow database snapshot from
 `HostRuntimeContext`; `apps/admin` has no host-framework dependency.

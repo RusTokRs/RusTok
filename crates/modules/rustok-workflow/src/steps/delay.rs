@@ -7,9 +7,8 @@ use crate::error::{WorkflowError, WorkflowResult};
 
 /// Delay step — pauses execution for a specified number of milliseconds.
 ///
-/// For short delays (< 60s) this uses tokio::time::sleep.
-/// Per architecture, longer delays should use scheduled events via EventTransport
-/// (planned for Phase 4).
+/// Fenced cron executions use this inline runner for waits up to 60 seconds.
+/// Other plans suspend using a persisted continuation.
 ///
 /// Step config format:
 /// ```json
@@ -44,7 +43,7 @@ impl WorkflowStep for DelayStep {
         if delay_ms > MAX_INLINE_DELAY_MS {
             return Err(WorkflowError::InvalidStepConfig(format!(
                 "delay: delay_ms={delay_ms} exceeds max inline delay {MAX_INLINE_DELAY_MS}ms. \
-                 Use EventTransport-based scheduling for long delays."
+                 Use a non-cron process for longer waits."
             )));
         }
 
