@@ -1767,11 +1767,17 @@ impl EventRuntime {
     }
 
     #[cfg(feature = "iggy-worker")]
-    pub async fn shutdown_iggy(&self) -> rustok_core::Result<()> {
+    pub async fn shutdown_transport(&self) -> rustok_core::Result<()> {
         match self.iggy_consumer_runtime.as_ref() {
             Some(runtime) => runtime.shutdown().await,
             None => Ok(()),
         }
+    }
+
+    /// Compatibility for callers of the historical broker-specific API.
+    #[cfg(feature = "iggy-worker")]
+    pub async fn shutdown_iggy(&self) -> rustok_core::Result<()> {
+        self.shutdown_transport().await
     }
 
     #[cfg(feature = "outbox-publisher")]

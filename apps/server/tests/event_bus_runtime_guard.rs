@@ -1368,7 +1368,7 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
     assert!(gate < stop && stop < connector && connector < graph);
 
     let shutdown = include_str!("../src/services/app_lifecycle.rs");
-    assert!(shutdown.contains("event_runtime.shutdown_iggy()"));
+    assert!(shutdown.contains("event_runtime.shutdown_transport()"));
     assert!(build.contains("rustok_events_module::prepare_event_graph("));
     assert!(!build.contains("match delivery_profile"));
     assert!(!build.contains("IggyTransport"));

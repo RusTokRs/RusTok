@@ -7,20 +7,21 @@ use tokio::task::{JoinError, JoinHandle, JoinSet};
 
 #[cfg(feature = "mod-seo")]
 use crate::services::event_bus::transactional_event_bus_from_context;
-use crate::services::event_transport_factory::{
-    EventRuntime, OutboxRetentionRuntimeConfig, RelayRuntimeConfig, spawn_outbox_relay_worker,
-};
+use crate::services::event_transport_factory::EventRuntime;
+#[cfg(test)]
 use crate::services::iggy_module_delivery_worker::{
-    IggyJournalPublisherConfig, IggyJournalPublisherHandle, IggyModuleDeliveryConfig,
-    IggyModuleDeliveryWorkerHandle,
+    IggyJournalPublisherHandle, IggyModuleDeliveryWorkerHandle,
 };
 use crate::services::module_transition_watchdog::ModuleTransitionWatchdogHandle;
-use crate::services::outbox_retention_worker::{
-    spawn_outbox_retention_worker, spawn_owner_receipt_retention_worker,
-};
 use crate::services::server_runtime_context::{ServerRuntimeContext, published_worker_running};
 #[cfg(feature = "mod-seo")]
 use rustok_core::ModuleRuntimeExtensions;
+use rustok_events_module::worker_lifecycle::{
+    self as event_workers, EventWorkerHost, EventWorkerTask,
+};
+pub use rustok_events_module::worker_lifecycle::{
+    OutboxRelayWorkerHandle, OutboxRetentionWorkerHandle, OwnerReceiptRetentionWorkerHandle,
+};
 use rustok_modules::ModuleControlPlane;
 #[cfg(feature = "mod-seo")]
 use rustok_seo::{SeoApplicationServices, SeoWorkerAuthorization};
@@ -30,8 +31,6 @@ use rustok_seo::{SeoApplicationServices, SeoWorkerAuthorization};
 pub use crate::services::stop_handle::StopHandle;
 use crate::services::stop_handle::{await_worker_startup_or_stop, may_admit_next_worker_operation};
 
-static OUTBOX_RELAY_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
-static OUTBOX_RETENTION_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 static AUTH_RETENTION_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 static REMOTE_EXECUTOR_REAPER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 #[cfg(feature = "mod-seo")]
@@ -89,60 +88,6 @@ impl RuntimeWorkerLifecycleState {
             (false, Some(true)) => Self::Degraded,
             (false, _) => Self::Ready,
         }
-    }
-}
-
-pub struct OutboxRelayWorkerHandle {
-    instance_id: u64,
-    _handle: JoinHandle<()>,
-}
-
-impl OutboxRelayWorkerHandle {
-    pub fn instance_id(&self) -> u64 {
-        self.instance_id
-    }
-
-    pub fn is_finished(&self) -> bool {
-        self._handle.is_finished()
-    }
-
-    pub async fn join(self) -> std::result::Result<(), tokio::task::JoinError> {
-        self._handle.await
-    }
-
-    fn into_task(self) -> JoinHandle<()> {
-        self._handle
-    }
-}
-
-pub struct OutboxRetentionWorkerHandle {
-    instance_id: u64,
-    _handle: JoinHandle<()>,
-}
-
-impl OutboxRetentionWorkerHandle {
-    pub fn instance_id(&self) -> u64 {
-        self.instance_id
-    }
-
-    pub fn is_finished(&self) -> bool {
-        self._handle.is_finished()
-    }
-
-    pub async fn join(self) -> std::result::Result<(), tokio::task::JoinError> {
-        self._handle.await
-    }
-
-    fn into_task(self) -> JoinHandle<()> {
-        self._handle
-    }
-}
-
-pub struct OwnerReceiptRetentionWorkerHandle(JoinHandle<()>);
-
-impl OwnerReceiptRetentionWorkerHandle {
-    pub fn is_finished(&self) -> bool {
-        self.0.is_finished()
     }
 }
 
@@ -538,61 +483,22 @@ pub(crate) fn runtime_worker_snapshots(ctx: &ServerRuntimeContext) -> Vec<Runtim
     let settings = ctx.settings();
     let local = settings.runtime.runs_background_workers();
     let event_runtime = ctx.shared_get::<std::sync::Arc<EventRuntime>>();
-    let mut snapshots = vec![
-        RuntimeWorkerSnapshot {
-            name: "outbox_relay",
-            required: local
-                && event_runtime
-                    .as_ref()
-                    .is_some_and(|runtime| runtime.delivery_profile.requires_outbox_relay()),
-            finished: ctx
-                .shared_map::<OutboxRelayWorkerHandle, _>(OutboxRelayWorkerHandle::is_finished),
-        },
-        RuntimeWorkerSnapshot {
-            name: "iggy_module_delivery",
-            required: local
-                && event_runtime
-                    .as_ref()
-                    .is_some_and(|runtime| runtime.delivery_profile.requires_iggy()),
-            finished: ctx
-                .shared_map::<IggyModuleDeliveryWorkerHandle, _>(|worker| !worker.is_ready()),
-        },
-        RuntimeWorkerSnapshot {
-            name: "iggy_journal_publisher",
-            required: local
-                && event_runtime.as_ref().is_some_and(|runtime| {
-                    runtime.delivery_profile == crate::common::settings::EventDeliveryProfile::Iggy
-                }),
-            finished: ctx.shared_map::<IggyJournalPublisherHandle, _>(|worker| !worker.is_ready()),
-        },
-        RuntimeWorkerSnapshot {
-            name: "outbox_retention",
-            required: local
-                && event_runtime
-                    .as_ref()
-                    .is_some_and(|runtime| runtime.outbox_retention.is_some()),
-            finished: ctx.shared_map::<OutboxRetentionWorkerHandle, _>(
-                OutboxRetentionWorkerHandle::is_finished,
-            ),
-        },
-        RuntimeWorkerSnapshot {
-            name: "owner_receipt_retention",
-            required: local
-                && event_runtime
-                    .as_ref()
-                    .is_some_and(|runtime| runtime.owner_receipt_retention.is_some()),
-            finished: ctx.shared_map::<OwnerReceiptRetentionWorkerHandle, _>(
-                OwnerReceiptRetentionWorkerHandle::is_finished,
-            ),
-        },
-        RuntimeWorkerSnapshot {
-            name: "remote_executor_reaper",
-            required: local && settings.registry.remote_executor.enabled,
-            finished: ctx.shared_map::<RemoteExecutorReaperHandle, _>(
-                RemoteExecutorReaperHandle::is_finished,
-            ),
-        },
-    ];
+    let stop = StopHandle::ensure(ctx);
+    let host = EventsLifecycleHost { ctx, stop: &stop };
+    let mut snapshots = event_workers::worker_snapshots(&host, event_runtime.as_deref(), local)
+        .into_iter()
+        .map(|worker| RuntimeWorkerSnapshot {
+            name: worker.name,
+            required: worker.required,
+            finished: worker.finished,
+        })
+        .collect::<Vec<_>>();
+    snapshots.push(RuntimeWorkerSnapshot {
+        name: "remote_executor_reaper",
+        required: local && settings.registry.remote_executor.enabled,
+        finished: ctx
+            .shared_map::<RemoteExecutorReaperHandle, _>(RemoteExecutorReaperHandle::is_finished),
+    });
     snapshots.extend(additional_runtime_worker_snapshots(ctx));
     // All three SEO legs share one task. Sample it once and derive both
     // readiness and metrics from the same configured leg inventory.
@@ -861,6 +767,86 @@ where
     Ok(())
 }
 
+/// Generic worker registry adapter. Events supplies the actual typed
+/// configurations, requirements, startup order and drain inventory.
+struct EventsLifecycleHost<'a> {
+    ctx: &'a ServerRuntimeContext,
+    stop: &'a StopHandle,
+}
+
+#[async_trait::async_trait]
+impl EventWorkerHost for EventsLifecycleHost<'_> {
+    fn stop_receiver(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.stop.subscribe()
+    }
+
+    fn request_stop(&self) {
+        self.stop.request_stop();
+    }
+
+    fn get<T: 'static + Send + Sync + Clone>(&self) -> Option<T> {
+        self.ctx.shared_get::<T>()
+    }
+
+    fn observe<T: 'static + Send + Sync>(&self, observe: impl FnOnce(&T) -> bool) -> Option<bool> {
+        self.ctx.shared_map::<T, _>(observe)
+    }
+
+    fn running<T: 'static + Send + Sync>(
+        &self,
+        name: &'static str,
+        is_finished: impl FnOnce(&T) -> bool,
+    ) -> rustok_core::Result<bool> {
+        published_worker_running::<T>(self.ctx, name, is_finished)
+            .map_err(|error| rustok_core::Error::External(error.to_string()))
+    }
+
+    fn publish_started<T: 'static + Send + Sync>(&self, value: T) -> std::result::Result<(), T> {
+        register_started_event_worker(self.ctx, self.stop, value)
+    }
+
+    fn create_and_publish<T: 'static + Send + Sync>(&self, create: impl FnOnce() -> T) -> bool {
+        let registration = DirectWorkerRegistrationLock::ensure(self.ctx);
+        let _guard = registration
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.stop.is_stopping() {
+            return false;
+        }
+        self.ctx.shared_insert(create());
+        true
+    }
+
+    fn take<T: 'static + Send + Sync>(&self) -> Option<T> {
+        take_direct_worker_for_shutdown(self.ctx)
+    }
+
+    async fn drain_task(&self, task: EventWorkerTask) {
+        match task {
+            EventWorkerTask::Fallible { name, task } => {
+                drain_fallible_event_worker(self.ctx, name, task).await;
+            }
+            EventWorkerTask::Unit { name, task, failed } => {
+                if !await_runtime_worker_shutdown(name, Some(task)).await
+                    || failed.is_some_and(|flag| flag.load(Ordering::Acquire))
+                {
+                    record_runtime_shutdown_failure(self.ctx, name);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) async fn event_transport_readiness(
+    ctx: &ServerRuntimeContext,
+    runtime: &EventRuntime,
+) -> std::result::Result<(), String> {
+    let stop = StopHandle::ensure(ctx);
+    event_workers::check_transport_readiness(&EventsLifecycleHost { ctx, stop: &stop }, runtime)
+        .await
+}
+
 /// The caller owns the host worker startup reservation. The registration lock
 /// keeps the prepared consumer and relay from publishing after shutdown.
 /// Bind a domain acceptance handler to the same dispatcher and selected
@@ -891,159 +877,28 @@ pub(super) async fn start_event_delivery_workers(
     let runtime = ctx
         .shared_get::<std::sync::Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime not initialized".to_string()))?;
-    // Worker requirements come from the admitted profile, not from whether
-    // composition happened to provide a configuration.
-    if runtime.delivery_profile.requires_outbox_relay() != runtime.relay_config.is_some() {
-        return Err(Error::Message(format!(
-            "Outbox relay configuration does not match selected Events profile '{}'",
-            runtime.delivery_profile.as_str(),
-        )));
-    }
-    let relay = match &runtime.relay_config {
-        Some(config)
-            if !published_worker_running::<OutboxRelayWorkerHandle>(
-                ctx,
-                "Outbox relay worker",
-                OutboxRelayWorkerHandle::is_finished,
-            )? =>
-        {
-            Some(config.clone())
-        }
-        _ => None,
-    };
-    let consumer_config = if runtime.delivery_profile.requires_iggy()
-        && !published_worker_running::<IggyModuleDeliveryWorkerHandle>(
-            ctx,
-            "Iggy module delivery",
-            IggyModuleDeliveryWorkerHandle::is_finished,
-        )? {
-        let config = ctx
-            .shared_get::<IggyModuleDeliveryConfig>()
-            .ok_or_else(|| {
-                Error::Message(
-                    "Iggy module delivery is missing from the selected event runtime".into(),
-                )
-            })?;
-        Some(config)
-    } else {
-        None
-    };
-
-    let publisher_started =
-        if let Some(worker) = prepare_iggy_journal_publisher(ctx, &runtime, stop).await? {
-            // Opening module cursors below can await external I/O. Do not keep a
-            // running publisher in that cancellable future's local variables.
-            if let Err(worker) = register_started_event_worker(ctx, stop, worker) {
-                drain_iggy_journal_publisher(ctx, worker).await;
-                return Ok(());
-            }
-            true
-        } else {
-            false
-        };
-    let mut consumer = if let Some(config) = consumer_config {
-        match config.start(stop.subscribe()).await {
-            Ok(worker) => Some(worker),
-            Err(error) => {
-                if publisher_started {
-                    // The publisher is already registered. Keep its handle
-                    // for the ordered host drain, even if this caller is
-                    // cancelled during error propagation.
-                    stop.request_stop();
-                }
-                return Err(error.into());
-            }
-        }
-    } else {
-        None
-    };
-
-    if relay.is_none() && consumer.is_none() {
-        return Ok(());
-    }
-
-    let registration = DirectWorkerRegistrationLock::ensure(ctx);
-    {
-        let _guard = registration
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !stop.is_stopping() {
-            // Both starts are governed by the selected profile. When the
-            // transition still uses a relay, require the Iggy cursors first.
-            if let Some(worker) = consumer.take() {
-                ctx.shared_insert(worker);
-            }
-            if let Some(config) = relay {
-                ctx.shared_insert(spawn_relay_worker_handle(config, stop.subscribe()));
-            }
-        }
-    }
-    if let Some(worker) = consumer {
-        drain_iggy_module_delivery(ctx, worker).await;
-    }
-    Ok(())
+    Ok(event_workers::start_delivery_workers(&EventsLifecycleHost { ctx, stop }, &runtime).await?)
 }
 
-async fn prepare_iggy_journal_publisher(
-    ctx: &ServerRuntimeContext,
-    runtime: &EventRuntime,
-    stop: &StopHandle,
-) -> Result<Option<IggyJournalPublisherHandle>> {
-    if runtime.delivery_profile != crate::common::settings::EventDeliveryProfile::Iggy
-        || published_worker_running::<IggyJournalPublisherHandle>(
-            ctx,
-            "Iggy journal publisher",
-            IggyJournalPublisherHandle::is_finished,
-        )?
-    {
-        return Ok(None);
-    }
-    let config = ctx
-        .shared_get::<IggyJournalPublisherConfig>()
-        .ok_or_else(|| {
-            Error::Message(
-                "Iggy journal publisher is missing from the selected event runtime".into(),
-            )
-        })?;
-    Ok(Some(config.start(stop.subscribe()).await?))
-}
-
-/// A combined host must bind the WAL journal before provisioning can write.
-/// Module consumers still start once the host has composed its handlers.
-pub(super) async fn admit_iggy_journal_for_bootstrap(
+/// A combined host must admit its durable Events writer before provisioning.
+pub(super) async fn admit_event_writer_for_bootstrap(
     ctx: &ServerRuntimeContext,
     runtime: &EventRuntime,
     stop: &StopHandle,
 ) -> Result<()> {
-    if runtime.delivery_profile != crate::common::settings::EventDeliveryProfile::Iggy
-        || !ctx.settings().runtime.runs_background_workers()
-    {
+    if !event_workers::requires_bootstrap_writer(
+        runtime,
+        ctx.settings().runtime.runs_background_workers(),
+    ) {
         return Ok(());
     }
     let initialization = ModuleArtifactMaintenanceInitializationLock::ensure(ctx);
     let Some(_startup) = await_worker_startup_or_stop(stop, initialization.0.lock()).await else {
         return Err(Error::Message(
-            "server shutdown started before bootstrap journal admission".into(),
+            "server shutdown started before bootstrap event writer admission".into(),
         ));
     };
-    let Some(worker) = prepare_iggy_journal_publisher(ctx, runtime, stop).await? else {
-        return Ok(());
-    };
-    let Err(worker) = register_started_event_worker(ctx, stop, worker) else {
-        return Ok(());
-    };
-    drain_iggy_journal_publisher(ctx, worker).await;
-    Err(Error::Message(
-        "server shutdown started during bootstrap journal admission".into(),
-    ))
-}
-
-async fn drain_iggy_journal_publisher(
-    ctx: &ServerRuntimeContext,
-    worker: IggyJournalPublisherHandle,
-) {
-    drain_fallible_event_worker(ctx, "Iggy journal publisher", worker.into_task()).await;
+    Ok(event_workers::admit_bootstrap_writer(&EventsLifecycleHost { ctx, stop }, runtime).await?)
 }
 
 // Preserve transport close failures as well as task join failures.
@@ -1075,18 +930,6 @@ async fn drain_fallible_event_worker(
             tracing::warn!(worker = stage, "Event worker shutdown timed out");
             record_runtime_shutdown_failure(ctx, stage);
         }
-    }
-}
-
-async fn drain_iggy_module_delivery(
-    ctx: &ServerRuntimeContext,
-    worker: IggyModuleDeliveryWorkerHandle,
-) {
-    let (task, failed) = worker.into_task();
-    if !await_runtime_worker_shutdown("Iggy module delivery", Some(task)).await
-        || failed.load(Ordering::Acquire)
-    {
-        record_runtime_shutdown_failure(ctx, "Iggy module delivery");
     }
 }
 
@@ -1175,34 +1018,16 @@ pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeCont
         return Ok(());
     }
 
-    if !published_worker_running::<OutboxRetentionWorkerHandle>(
-        &runtime_ctx,
-        "Outbox retention worker",
-        OutboxRetentionWorkerHandle::is_finished,
-    )? {
-        let retention_config = runtime_ctx
-            .shared_get::<std::sync::Arc<EventRuntime>>()
-            .and_then(|runtime| runtime.outbox_retention.clone());
-        if let Some(retention_config) = retention_config {
-            runtime_ctx.shared_insert(spawn_outbox_retention_handle(
-                retention_config,
-                stop_rx.clone(),
-            ));
-        }
-    }
-
-    if !published_worker_running::<OwnerReceiptRetentionWorkerHandle>(
-        &runtime_ctx,
-        "Owner receipt retention worker",
-        OwnerReceiptRetentionWorkerHandle::is_finished,
-    )? && let Some(config) = runtime_ctx
+    let runtime = runtime_ctx
         .shared_get::<std::sync::Arc<EventRuntime>>()
-        .and_then(|runtime| runtime.owner_receipt_retention.clone())
-    {
-        runtime_ctx.shared_insert(OwnerReceiptRetentionWorkerHandle(
-            spawn_owner_receipt_retention_worker(config, stop_rx.clone()),
-        ));
-    }
+        .ok_or_else(|| Error::Message("EventRuntime not initialized".into()))?;
+    event_workers::start_retention_workers(
+        &EventsLifecycleHost {
+            ctx: &runtime_ctx,
+            stop: &stop_handle,
+        },
+        &runtime,
+    )?;
 
     if settings.runtime.background_workers.auth_retention_enabled
         && !published_worker_running::<AuthRetentionWorkerHandle>(
@@ -1650,46 +1475,13 @@ async fn drain_runtime_workers(
         }
     };
 
-    let relay_drain = async {
-        if let Some(worker) =
-            take_direct_worker_for_shutdown::<OutboxRelayWorkerHandle>(runtime_ctx)
-            && !await_runtime_worker_shutdown("Outbox relay worker", Some(worker.into_task())).await
-        {
-            failures.record("Outbox relay worker");
-        }
-    };
-
-    let retention_drain = async {
-        if let Some(worker) = runtime_ctx.shared_take::<OutboxRetentionWorkerHandle>()
-            && !await_runtime_worker_shutdown("Outbox retention worker", Some(worker.into_task()))
-                .await
-        {
-            failures.record("Outbox retention worker");
-        }
-    };
-
-    let owner_receipt_retention_drain = async {
-        if let Some(worker) = runtime_ctx.shared_take::<OwnerReceiptRetentionWorkerHandle>()
-            && !await_runtime_worker_shutdown("Owner receipt retention worker", Some(worker.0))
-                .await
-        {
-            failures.record("Owner receipt retention worker");
-        }
-    };
-
-    let iggy_module_delivery_drain = async {
-        if let Some(worker) =
-            take_direct_worker_for_shutdown::<IggyModuleDeliveryWorkerHandle>(runtime_ctx)
-        {
-            drain_iggy_module_delivery(runtime_ctx, worker).await;
-        }
-    };
-    let iggy_journal_publisher_drain = async {
-        if let Some(worker) =
-            take_direct_worker_for_shutdown::<IggyJournalPublisherHandle>(runtime_ctx)
-        {
-            drain_iggy_journal_publisher(runtime_ctx, worker).await;
-        }
+    let event_workers_drain = async {
+        let stop = StopHandle::ensure(runtime_ctx);
+        event_workers::drain_workers(&EventsLifecycleHost {
+            ctx: runtime_ctx,
+            stop: &stop,
+        })
+        .await;
     };
 
     let auth_retention_drain = async {
@@ -2260,11 +2052,7 @@ async fn drain_runtime_workers(
     tokio::join!(
         storage_health_probe_drain,
         rate_limit_cleanup_drain,
-        relay_drain,
-        iggy_module_delivery_drain,
-        iggy_journal_publisher_drain,
-        retention_drain,
-        owner_receipt_retention_drain,
+        event_workers_drain,
         auth_retention_drain,
         auth_email_drain,
         auth_recovery_email_drain,
@@ -2316,17 +2104,16 @@ async fn drain_runtime_workers(
     event_forwarder_drain.await;
     if let Some(event_runtime) = runtime_ctx
         .shared_get::<std::sync::Arc<crate::services::event_transport_factory::EventRuntime>>()
-        && event_runtime.iggy_consumer_runtime.is_some()
     {
-        match tokio::time::timeout(timeout_duration, event_runtime.shutdown_iggy()).await {
+        match tokio::time::timeout(timeout_duration, event_runtime.shutdown_transport()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                failures.record("Iggy connector");
-                tracing::warn!(%error, "Iggy connector shutdown failed");
+                failures.record("Events transport");
+                tracing::warn!(%error, "Events transport shutdown failed");
             }
             Err(_) => {
-                failures.record("Iggy connector");
-                tracing::warn!("Iggy connector shutdown timed out");
+                failures.record("Events transport");
+                tracing::warn!("Events transport shutdown timed out");
             }
         }
     }
@@ -2585,38 +2372,6 @@ fn await_module_worker_shutdown_with_timeout(
                 false
             }
         }
-    }
-}
-
-fn spawn_relay_worker_handle(
-    relay_config: RelayRuntimeConfig,
-    stop_rx: tokio::sync::watch::Receiver<bool>,
-) -> OutboxRelayWorkerHandle {
-    let instance_id = OUTBOX_RELAY_WORKER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed);
-    tracing::info!(
-        worker = "outbox_relay",
-        instance_id,
-        "Starting runtime worker"
-    );
-    OutboxRelayWorkerHandle {
-        instance_id,
-        _handle: spawn_outbox_relay_worker(relay_config, stop_rx),
-    }
-}
-
-fn spawn_outbox_retention_handle(
-    retention_config: OutboxRetentionRuntimeConfig,
-    stop_rx: tokio::sync::watch::Receiver<bool>,
-) -> OutboxRetentionWorkerHandle {
-    let instance_id = OUTBOX_RETENTION_WORKER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed);
-    tracing::info!(
-        worker = "outbox_retention",
-        instance_id,
-        "Starting runtime worker"
-    );
-    OutboxRetentionWorkerHandle {
-        instance_id,
-        _handle: spawn_outbox_retention_worker(retention_config, stop_rx),
     }
 }
 
@@ -3719,13 +3474,13 @@ mod tests {
         let stop = super::StopHandle::ensure(&ctx);
         let mut stopped = stop.subscribe();
         let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
-        let worker = OutboxRelayWorkerHandle {
-            instance_id: 1,
-            _handle: tokio::spawn(async move {
+        let worker = OutboxRelayWorkerHandle::from_task(
+            1,
+            tokio::spawn(async move {
                 stopped.wait_for(|requested| *requested).await.unwrap();
                 let _ = finished_tx.send(());
             }),
-        };
+        );
         let mut startup = Box::pin(async {
             assert!(super::register_started_event_worker(&ctx, &stop, worker).is_ok());
             std::future::pending::<()>().await;
@@ -3740,6 +3495,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stopped_event_worker_creation_never_spawns_a_task() {
+        use rustok_events_module::worker_lifecycle::EventWorkerHost;
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        let stop = super::StopHandle::ensure(&ctx);
+        let host = super::EventsLifecycleHost {
+            ctx: &ctx,
+            stop: &stop,
+        };
+        stop.stop().await;
+        assert!(
+            !host.create_and_publish::<OutboxRelayWorkerHandle>(|| panic!(
+                "stop won before event worker creation"
+            ))
+        );
+        assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
+    }
+
+    #[tokio::test]
     async fn stopped_event_worker_registration_returns_handle_for_cleanup() {
         let ctx = ServerRuntimeContext::new(
             sea_orm::DatabaseConnection::default(),
@@ -3747,10 +3523,7 @@ mod tests {
         );
         let stop = super::StopHandle::ensure(&ctx);
         stop.stop().await;
-        let worker = OutboxRelayWorkerHandle {
-            instance_id: 1,
-            _handle: tokio::spawn(async {}),
-        };
+        let worker = OutboxRelayWorkerHandle::from_task(1, tokio::spawn(async {}));
         let Err(worker) = super::register_started_event_worker(&ctx, &stop, worker) else {
             panic!("stopped runtime must not accept a worker");
         };
@@ -3787,15 +3560,15 @@ mod tests {
             }));
             if relay_running {
                 let mut stopped = stop.subscribe();
-                ctx.shared_insert(OutboxRelayWorkerHandle {
-                    instance_id: 1,
-                    _handle: tokio::spawn(async move {
+                ctx.shared_insert(OutboxRelayWorkerHandle::from_task(
+                    1,
+                    tokio::spawn(async move {
                         stopped
                             .wait_for(|requested| *requested)
                             .await
                             .expect("test stop signal");
                     }),
-                });
+                ));
             }
 
             let snapshots = super::runtime_worker_snapshots(&ctx);
@@ -4344,10 +4117,7 @@ mod tests {
             started_tx.send(()).expect("relay started draining");
             finish_rx.await.expect("complete acknowledged delivery");
         });
-        ctx.shared_insert(OutboxRelayWorkerHandle {
-            instance_id: 1,
-            _handle: in_flight_relay,
-        });
+        ctx.shared_insert(OutboxRelayWorkerHandle::from_task(1, in_flight_relay));
 
         let shutdown_ctx = ctx.clone();
         let shutdown = tokio::spawn(async move {

@@ -10,6 +10,10 @@ on:
       - "apps/server/src/services/event_transport_factory/**"
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
       - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
+      - "crates/modules/rustok-events-module/src/worker_lifecycle.rs"
+      - "apps/server/src/services/app_lifecycle.rs"
+      - "apps/server/tests/rbac_startup_invalidation_architecture_guard.rs"
+      - "apps/server/tests/tenant_cache_architecture_guard.rs"
       - "crates/modules/rustok-events-module/src/backend_admission.rs"
       - "crates/modules/rustok-events-module/src/profile_control.rs"
       - "crates/modules/rustok-events-module/src/publisher.rs"
@@ -37,6 +41,10 @@ on:
       - "apps/server/src/services/event_transport_factory/**"
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
       - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
+      - "crates/modules/rustok-events-module/src/worker_lifecycle.rs"
+      - "apps/server/src/services/app_lifecycle.rs"
+      - "apps/server/tests/rbac_startup_invalidation_architecture_guard.rs"
+      - "apps/server/tests/tenant_cache_architecture_guard.rs"
       - "crates/modules/rustok-events-module/src/backend_admission.rs"
       - "crates/modules/rustok-events-module/src/profile_control.rs"
       - "crates/modules/rustok-events-module/src/publisher.rs"
@@ -143,6 +151,11 @@ jobs:
           grep -F 'test runtime_preparation::tests::local_graph_never_reads_connector_configuration_or_journal_obligations ... ok' "$RUNNER_TEMP/events-graph.log"
           grep -F 'test runtime_preparation::tests::invalid_channel_capacity_is_rejected_before_route_admission ... ok' "$RUNNER_TEMP/events-graph.log"
           grep -F 'test runtime_preparation::tests::uninstalled_broker_graph_never_opens_resources ... ok' "$RUNNER_TEMP/events-graph.log"
+      - name: Verify Events worker requirements are profile-owned
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-events-module --no-default-features --features profile-control --lib worker_lifecycle::tests | tee "$RUNNER_TEMP/events-worker-requirements.log"
+          grep -F 'test worker_lifecycle::tests::worker_requirements_follow_profile_even_without_configurations ... ok' "$RUNNER_TEMP/events-worker-requirements.log"
       - name: Verify host preserves Events cleanup outcomes
         shell: bash
         run: |
@@ -170,3 +183,15 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --no-default-features --test tenant_generation_delivery_gate_guard every_runtime_transport_uses_the_canonical_listener_gate -- --exact | tee "$RUNNER_TEMP/events-effects.log"
           grep -F 'test every_runtime_transport_uses_the_canonical_listener_gate ... ok' "$RUNNER_TEMP/events-effects.log"
+      - name: Verify fenced Events worker registration and ordered shutdown
+        shell: bash
+        run: |
+          for test in started_event_worker_remains_owned_when_later_startup_is_cancelled stopped_event_worker_creation_never_spawns_a_task stopped_event_worker_registration_returns_handle_for_cleanup iggy_consumer_admission_is_independent_of_outbox_relay event_worker_start_rejects_relay_configuration_that_conflicts_with_profile connect_runtime_workers_is_idempotent_for_outbox_relay_handle shutdown_drains_outbox_relay_before_stopping_module_dispatcher; do
+            cargo test --locked -p rustok-server --no-default-features --lib "services::app_lifecycle::tests::$test" -- --exact | tee "$RUNNER_TEMP/events-worker-$test.log"
+            grep -F "test services::app_lifecycle::tests::$test ... ok" "$RUNNER_TEMP/events-worker-$test.log"
+          done
+      - name: Verify bootstrap and cache delivery route ordering
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --test tenant_cache_architecture_guard outbox_keeps_transactional_transport_separate_from_delivery_effects -- --exact | tee "$RUNNER_TEMP/events-cache-order.log"
+          grep -F 'test outbox_keeps_transactional_transport_separate_from_delivery_effects ... ok' "$RUNNER_TEMP/events-cache-order.log"

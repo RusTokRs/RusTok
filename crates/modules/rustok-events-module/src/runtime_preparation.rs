@@ -42,7 +42,7 @@ pub struct PreparedEventGraph {
 impl PreparedEventGraph {
     /// The graph was never published; no worker owns the connection yet.
     pub async fn abort(&self) -> rustok_core::Result<()> {
-        self.runtime.shutdown_iggy().await
+        self.runtime.shutdown_transport().await
     }
 }
 

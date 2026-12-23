@@ -11,6 +11,8 @@ mod backend_admission;
 #[cfg(feature = "connector-settings")]
 mod connector_settings;
 pub mod module;
+#[cfg(feature = "profile-control")]
+pub mod worker_lifecycle;
 pub use backend_admission::{BackendNotInstalled, EventModuleSelection};
 #[cfg(feature = "profile-control")]
 mod runtime_preparation;

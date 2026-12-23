@@ -51,9 +51,11 @@ contracts through Events rather than connector-storage imports.
 
 Events now owns profile-specific graph preparation, route verification and
 compensating close; the host supplies a backend-neutral acknowledged-effect
-decorator, admitted group declarations and publication fence. Remaining native
-composition work includes profile-specific worker startup, readiness/metrics
-orchestration, and offline historical cutover/group inventories. Events derives
+decorator, admitted group declarations and publication fence. Events also owns worker requirements, startup order, retention and drain
+inventory, with generic host publication/take and bounded join callbacks. The
+host preserves dispatcher/forwarder drain ordering. Remaining native
+composition work includes backend-specific diagnostics and offline historical
+cutover/group inventories. Events derives
 route prerequisites from the immutable, validated manifest module selection;
 registry-only hosts must also validate the database-resolved writer. An absent
 connector reports inactive without querying its private table or secrets, and

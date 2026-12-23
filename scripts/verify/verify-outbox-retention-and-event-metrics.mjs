@@ -145,10 +145,11 @@ requireText(
 );
 
 const factory = readRepo("apps/server/src/services/event_transport_factory.rs");
+const preparation = readRepo("crates/modules/rustok-events-module/src/runtime_preparation.rs");
 requireText(
-  factory,
-  /let outbox_retention\s*=\s*rustok_events_module::resolve_outbox_retention\(\s*ctx\.db\(\),\s*&settings\.events\.outbox_retention\s*,?\s*\)\?;/,
-  "event runtime must resolve the retention policy from settings",
+  preparation,
+  /let retention\s*=\s*crate::resolve_outbox_retention\(request.db, request.retention\)\?;/,
+  "Events runtime must resolve the retention policy from settings",
 );
 requireText(
   eventRuntime,
@@ -214,36 +215,15 @@ if (!workerLoop.includes("tokio::select!")) {
 }
 
 const lifecycle = readRepo("apps/server/src/services/app_lifecycle.rs");
-requireText(
-  lifecycle,
-  "pub struct OutboxRetentionWorkerHandle {",
-  "retention worker lifecycle handle",
-);
-requireText(
-  lifecycle,
-  "published_worker_running::<OutboxRetentionWorkerHandle>(",
-  "retention worker must validate the existing owner handle before spawning",
-);
-requireText(
-  lifecycle,
-  "ModuleArtifactMaintenanceInitializationLock::ensure(&runtime_ctx)",
-  "runtime worker registration must be serialized per host generation",
-);
-requireText(
-  lifecycle,
-  "runtime_ctx.shared_insert(spawn_outbox_retention_handle(",
-  "retention worker must publish one lifecycle-owned handle",
-);
-requireText(
-  lifecycle,
-  ".and_then(|runtime| runtime.outbox_retention.clone());",
-  "retention worker must only start when retention is enabled",
-);
-requireText(
-  lifecycle,
-  "_handle: spawn_outbox_retention_worker(retention_config, stop_rx),",
-  "retention worker must be spawned through the owner supervisor",
-);
+const lifecycleOwner = readRepo("crates/modules/rustok-events-module/src/worker_lifecycle.rs");
+requireText(lifecycleOwner, "worker_handle!(OutboxRetentionWorkerHandle);", "retention worker lifecycle handle");
+requireText(lifecycleOwner, "host.running::<OutboxRetentionWorkerHandle>(", "retention worker must validate the existing owner handle before spawning");
+requireText(lifecycle, "ModuleArtifactMaintenanceInitializationLock::ensure(&runtime_ctx)", "runtime worker registration must be serialized per host generation");
+requireText(lifecycle, "event_workers::start_retention_workers(", "host delegates retention worker admission to Events");
+requireText(lifecycleOwner, "let Some(config) = runtime.outbox_retention.clone()", "retention worker must only start when retention is enabled");
+requireText(lifecycleOwner, "host.create_and_publish(|| spawn_retention(config, host.stop_receiver()))", "retention worker starts only inside the host publication fence");
+requireText(lifecycleOwner, "OutboxRetentionWorkerHandle::from_task(id, spawn_outbox_retention_worker(config, stop))", "retention worker must be spawned through the owner supervisor");
+requireText(lifecycleOwner, "host.take::<OutboxRetentionWorkerHandle>()", "Events must drain the published retention handle");
 
 const health = readRepo("apps/server/src/controllers/health.rs");
 requireText(
@@ -280,7 +260,7 @@ requireText(
 );
 
 // --- local SQL acknowledgement belongs to Events, not broadcast delivery ---
-requireText(factory, "LocalEventDeliveryTransport::new(listener_bus.clone())", "host must compose the Events acknowledgement target");
+requireText(preparation, /decorate\(Arc::new\(LocalEventDeliveryTransport::new\(\s*listener_bus.clone\(\)/, "Events must compose the acknowledged local target");
 requireText(localDelivery, ".publish_root_envelope_and_wait(envelope)", "root envelopes must await local handlers");
 requireText(localDelivery, ".listeners.publish_contract_envelope(envelope).await", "contract-wrapped roots and sealed events must await local handlers");
 requireText(localDelivery, "EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed)", "local failure must remain observable");

@@ -668,7 +668,7 @@ where
         >,
 {
     use crate::services::app_lifecycle::{
-        admit_iggy_journal_for_bootstrap, shutdown_runtime_workers,
+        admit_event_writer_for_bootstrap, shutdown_runtime_workers,
     };
     use crate::services::event_transport_factory::build_event_runtime;
 
@@ -683,7 +683,7 @@ where
         if runtime.delivery_profile != ctx.settings().events.delivery_profile {
             return Err("prepared database selected a different Events profile".into());
         }
-        admit_iggy_journal_for_bootstrap(ctx, &runtime, &StopHandle::ensure(ctx)).await?;
+        admit_event_writer_for_bootstrap(ctx, &runtime, &StopHandle::ensure(ctx)).await?;
         test().await
     };
     let result = AssertUnwindSafe(run).catch_unwind().await;
