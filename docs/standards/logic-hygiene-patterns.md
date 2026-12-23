@@ -2332,6 +2332,16 @@ let category = self.taxonomy()?
      before loading related evidence. Keep both reads in one snapshot and
      restrict the batch to the selected tenant-owned IDs. See
      [Modules lifecycle recovery](../../crates/modules/rustok-modules/src/recovery.rs).
+* **Detection:** The lexical check retains its existing scope. An additional
+  syntax-backed observation covers a rustfmt-split `.all(db).await` in a
+  repeated body when the visible chain starts with a qualified `Entity::find`
+  (including an `*Entity` alias) and contains only explicit equality filters
+  and ordering. Explicit `is_in` batches, unknown query shapes, deferred
+  bodies and migration files are not newly reported. No runtime I/O, query
+  cost, or safe batch replacement is inferred from the shape. Multiline
+  `.one()` observations were not promoted: two transaction-local Forum/SEO
+  examples require owner review of sequential writes, not a new finding.
+
 
 ---
 

@@ -187,6 +187,40 @@ fixed-arity and whitespace findings remained at their original lines.
 Four targeted tests passed. No new compiler adapter, lint level, gate,
 application change or workflow.
 
+### Maintenance: a multiline N+1 read missed by the lexical scanner
+
+Input main: `d5f3ad09062b620315d5c7c0ed8704317d85cf03`. In the real
+[Workflow fix `32a05230`](https://github.com/RusTokRs/RusTok/commit/32a052304040f9fef647313b956f3335e10d5890),
+step history was loaded inside the execution loop via `.all(&self.db)` on
+one line and `.await?` on the next. The original `P-BATCH-QUERY` line regex
+missed this rustfmt shape. The fixed query batches execution IDs outside the
+loop (N reads become one for nonempty input; this is a source-level I/O count,
+not a measured latency multiplier). On the exact historical file the amended
+scanner reports line 446; the corrected file and the explicit bounded
+[SEO batch `0e476cc2`](https://github.com/RusTokRs/RusTok/commit/0e476cc24ee40ec7883bbd2e0ec9979e766fdb47)
+are clean for this rule, with no AST failures. A typed reduced query-builder
+replay compiled under pinned Rust, and default plus all/pedantic/nursery
+Clippy did not report the repeated read (unrelated stub and documentation
+warnings only). This does not claim measured database latency.
+
+Extend the existing rule, not the catalog count or gate: use the existing
+AST repeated-body boundary, a bounded 16-step query-chain walk, an explicit
+qualified entity constructor, equality filters and a directly named database
+handle. The terminal `.all` and `.await` must be split across lines to avoid
+replacing or duplicating the existing single-line lexical check. Unknown
+shapes, explicit IN batches, deferred async bodies and migrations stay out
+of this new advisory. During exploration, broader `.one()` matching surfaced
+`rustok-forum/src/services/topic_fork/implementation.rs:1099` and
+`rustok-seo/src/services/meta.rs:210`; neither establishes avoidable I/O
+because the reads are part of transaction-local mutation flows. Do not promote
+that shape without a concrete owner-reviewed witness. The final scoped
+Workflow/Forum/SEO scan covered 60/662/82 Rust files respectively, no AST
+failures and no `P-BATCH-QUERY` findings; keep that negative result recorded
+rather than reopening the same sweep. Two focused regressions, strict
+Doctor Clippy, formatting and remediation diff/dependency checks passed.
+No Product scan or application edit; no new blocking rule or helper-call
+inference.
+
 ### Post-release: distinguish propagated errors from discarded values
 
 Input main: `ccb141408606ef46e0f8c74ad3348ba04f2a9090`. A compiled Rust fixture reproduced two false

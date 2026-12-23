@@ -1207,6 +1207,7 @@ fn scan_crate_source_observed(
             &lines,
             scan.test_file,
             !scan.test_file && !scan.build_file,
+            !scan.migration,
         );
         let map = map_ast_evidence
             .then(|| crate::dataflow::SourceMap::new(content, &parsed))

@@ -407,6 +407,60 @@ fn detects_queries_after_an_inner_loop() {
 }
 
 #[test]
+fn detects_rustfmt_multiline_per_item_queries_without_flagging_batches() {
+    // Workflow before 32a05230 and bounded SEO batch control 0e476cc2.
+    let source = r#"async fn list(&self, executions: Vec<Execution>) {
+    for exec in executions {
+        let step_execs = WorkflowStepExecutionEntity::find()
+            .filter(workflow_step_execution::Column::ExecutionId.eq(exec.id))
+            .order_by(workflow_step_execution::Column::StartedAt, Order::Asc)
+            .all(&self.db)
+            .await?;
+        result.push(execution_to_response(exec, step_execs));
+    }
+    for target_ids in target_ids.chunks(BULK_META_BATCH_SIZE) {
+        let metas = seo_meta::Entity::find()
+            .filter(seo_meta::Column::TargetId.is_in(target_ids.iter().copied()))
+            .all(&self.db)
+            .await?;
+    }
+    let step_rows = WorkflowStepExecutionEntity::find()
+        .filter(workflow_step_execution::Column::ExecutionId.is_in(execution_ids))
+        .all(&self.db)
+        .await?;
+    for exec in executions {
+        let deferred = async move {
+            WorkflowStepExecutionEntity::find()
+                .filter(workflow_step_execution::Column::ExecutionId.eq(exec.id))
+                .all(&db)
+                .await
+        };
+        let other = unrelated().all(db)
+            .await;
+        Entity::find().all(db).await;
+    }
+    for translation in input.translations {
+        let existing_translation = meta_translation::Entity::find()
+            .filter(meta_translation::Column::MetaId.eq(meta.id))
+            .filter(meta_translation::Column::Locale.eq(translation.locale.clone()))
+            .one(txn)
+            .await?;
+        persist(existing_translation, translation, txn).await?;
+    }
+}"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let mut lines: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-BATCH-QUERY")
+        .map(|f| f.line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [6, 29]);
+    let migration = rustok_doctor::scan_source(Path::new("migration/src/m20260101.rs"), source);
+    assert!(!migration.iter().any(|f| f.pattern_id == "P-BATCH-QUERY"));
+}
+
+#[test]
 fn detects_multiline_include_without_flagging_generated_sources() {
     let source =
         "include!(\n  \"local.rs\"\n);\ninclude!(concat!(env!(\"OUT_DIR\"), \"generated.rs\"));\n";
