@@ -545,7 +545,7 @@ function TopicDetailContent({
           {showTimeline && (
             <div className="row-start-1 min-w-0 lg:col-start-2">
               <div className="space-y-3 lg:sticky lg:top-20">
-                <TableOfContents items={outline} activeItemId={forumThreadActiveAnchor(visibleReplies, navigation.currentPost)} sticky={false} title={forum('threadContents')} className="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]" />
+                <TableOfContents items={outline} activeItemId={forumThreadActiveAnchor(visibleReplies, navigation.currentPost)} sticky={false} collapseOnMobile title={forum('threadContents')} className="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]" />
                 <TimelineScroller
                   currentPost={navigation.currentPost}
                   totalPosts={threadPostTotal(replies.length, repliesTotal, Boolean(repliesCursor))}

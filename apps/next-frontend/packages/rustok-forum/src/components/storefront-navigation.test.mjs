@@ -322,3 +322,25 @@ test('back to discussions uses the visible source category’s current route', (
     `${index}?category=${category}&tag=${tag}&search=R%26D&tab=unread`);
   assert.equal(forumDiscussionReturnHref(index, visible, {}), index);
 });
+
+test('a forum outline is collapsed on mobile, stays open on desktop and re-reveals its active item', () => {
+  const next = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const toc = readFileSync(new URL('../../../../src/shared/ui/table-of-contents.tsx', import.meta.url), 'utf8');
+  const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/ui/rustok-ui/leptos/src/toc.rs', import.meta.url), 'utf8');
+  assert.match(next, /<TableOfContents[^>]+collapseOnMobile/);
+  assert.match(toc, /collapseOnMobile = false/);
+  assert.match(toc, /const \[mobileOpen, setMobileOpen\] = useState\(false\)/);
+  assert.match(toc, /aria-expanded=\{mobileOpen\}/);
+  assert.match(toc, /collapseOnMobile && !mobileOpen \? "hidden lg:block"/);
+  assert.match(toc, /new ResizeObserver\(revealCurrent\)/);
+  assert.match(toc, /list.clientHeight === 0/);
+  assert.match(host, /let outline_open = RwSignal::new\(false\)/);
+  assert.match(host, /<TableOfContents[^>]+mobile_open=outline_open/);
+  assert.ok(host.indexOf('let outline_open = RwSignal::new(false)') < host.indexOf('mobile_open=outline_open'));
+  assert.match(native, /mobile_open: Option<RwSignal<bool>>/);
+  assert.match(native, /aria-expanded=move \|\| open.get\(\).to_string\(\)/);
+  assert.match(native, /format!\("\{list_class\} hidden lg:block"\)/);
+  assert.match(native, /let _ = mobile_open.map\(\|open\| open.get\(\)\)/);
+  assert.match(native, /list.client_height\(\) == 0/);
+});

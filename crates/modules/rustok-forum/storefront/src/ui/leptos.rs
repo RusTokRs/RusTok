@@ -1401,6 +1401,8 @@ fn ForumThreadPanel(
     );
     let posts_root = NodeRef::<leptos::html::Aside>::new();
     let current_post = thread_reading_position(posts_root, replies);
+    // Keep the disclosure stable when the reactive reply-page outline is rebuilt.
+    let outline_open = RwSignal::new(false);
     let active_outline_id = Memo::new(move |_| {
         let index = current_post
             .get()
@@ -1449,7 +1451,7 @@ fn ForumThreadPanel(
                 } else {
                     "min-w-0 self-start"
                 }>
-                    {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
+                    {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) mobile_open=outline_open title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
                     <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump compact=true
                         on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
                         on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />

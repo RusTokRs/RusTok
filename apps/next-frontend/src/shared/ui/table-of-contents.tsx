@@ -27,6 +27,8 @@ export interface TableOfContentsProps {
   items?: readonly TocItem[];
   /** Optional owner-controlled active section (for example, the forum timeline). */
   activeItemId?: string;
+  /** Collapse the list below the large breakpoint; keep desktop navigation visible. */
+  collapseOnMobile?: boolean;
   /**
    * CSS selector for the content container containing headings.
    * Defaults to targeting rich text containers and standard content ids
@@ -88,6 +90,7 @@ function generateSlug(text: string, index: number): string {
 export function TableOfContents({
   items,
   activeItemId,
+  collapseOnMobile = false,
   contentSelector = '[data-richtext], #article-body, #product-description, #forum-post, main article',
   locale = 'en',
   minHeadings = 2,
@@ -101,6 +104,7 @@ export function TableOfContents({
   const [observedId, setObservedId] = useState<string>('');
   const activeId = activeItemId ?? observedId;
   const listRef = useRef<HTMLUListElement>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
     if (items) return;
@@ -179,13 +183,22 @@ export function TableOfContents({
     // the list itself must never scroll the page or steal keyboard focus.
     if (activeItemId === undefined || headings.length < minHeadings) return;
     const list = listRef.current;
-    const item = list?.querySelector<HTMLAnchorElement>(':scope > li > a[aria-current="location"]');
-    if (!list || !item || list.scrollHeight <= list.clientHeight) return;
-    const top = list.getBoundingClientRect().top + list.clientTop;
-    const rect = item.getBoundingClientRect();
-    const delta = tocScrollDelta(top, top + list.clientHeight, rect.top, rect.bottom);
-    if (delta !== 0) list.scrollTop += delta;
-  }, [activeItemId, headings.length, minHeadings]);
+    if (!list) return;
+    const revealCurrent = () => {
+      const item = list.querySelector<HTMLAnchorElement>(':scope > li > a[aria-current="location"]');
+      if (!item || list.clientHeight === 0 || list.scrollHeight <= list.clientHeight) return;
+      const top = list.getBoundingClientRect().top + list.clientTop;
+      const rect = item.getBoundingClientRect();
+      const delta = tocScrollDelta(top, top + list.clientHeight, rect.top, rect.bottom);
+      if (delta !== 0) list.scrollTop += delta;
+    };
+    revealCurrent();
+    // Reopening on mobile or crossing the breakpoint makes the list measurable again.
+    if (typeof ResizeObserver === 'undefined') return;
+    const resize = new ResizeObserver(revealCurrent);
+    resize.observe(list);
+    return () => resize.disconnect();
+  }, [activeItemId, headings.length, minHeadings, mobileOpen]);
 
   if (headings.length < minHeadings) {
     return null;
@@ -214,14 +227,22 @@ export function TableOfContents({
       aria-label={effectiveTitle}
       className={`${stickyClasses} rounded-2xl border border-border bg-card p-5 shadow-sm space-y-3 ${className}`.trim()}
     >
-      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground border-b border-border pb-3">
+      {collapseOnMobile && (
+        <button type="button" aria-expanded={mobileOpen}
+          onClick={() => setMobileOpen((open) => !open)}
+          className="flex w-full min-w-0 items-center justify-between gap-2 text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground lg:hidden">
+          <span>{effectiveTitle}</span>
+          <span aria-hidden="true" className="text-base leading-none">{mobileOpen ? '−' : '+'}</span>
+        </button>
+      )}
+      <div className={`${collapseOnMobile ? 'hidden lg:flex' : 'flex'} items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground border-b border-border pb-3`}>
         <AlignLeft className="h-4 w-4 text-primary" />
         <span>{effectiveTitle}</span>
       </div>
       <ul
         ref={listRef}
         role="list"
-        className="space-y-1.5 text-sm max-h-[calc(100vh-12rem)] overflow-y-auto pr-1"
+        className={`space-y-1.5 text-sm max-h-[calc(100vh-12rem)] overflow-y-auto pr-1 ${collapseOnMobile && !mobileOpen ? "hidden lg:block" : ""}`}
       >
         {headings.map((item) => {
           const isActive = activeId === item.id;
