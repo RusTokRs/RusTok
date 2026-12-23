@@ -17,11 +17,12 @@ pub async fn native_role_permission_granted_on(
     }
     let backend = tx.get_database_backend();
     if backend == DbBackend::Postgres {
-        tx.execute_unprepared("LOCK TABLE users, roles, user_roles, rbac_native_role_permissions IN ACCESS SHARE MODE NOWAIT").await?;
+        tx.execute_unprepared("LOCK TABLE tenants, users, roles, user_roles, rbac_native_role_permissions IN ACCESS SHARE MODE NOWAIT").await?;
         let row = tx
             .query_one_raw(Statement::from_string(
                 backend,
                 "SELECT current_setting('transaction_isolation') = 'read committed'
+                 AND NOT row_security_active('tenants'::regclass)
                  AND NOT row_security_active('users'::regclass)
                  AND NOT row_security_active('roles'::regclass)
                  AND NOT row_security_active('user_roles'::regclass)
@@ -44,10 +45,11 @@ pub async fn native_role_permission_granted_on(
             backend,
             format!(
                 "SELECT 1 FROM users u
+             JOIN tenants t ON t.id = u.tenant_id
              JOIN user_roles m ON m.user_id = u.id
              JOIN roles r ON r.id = m.role_id AND r.tenant_id = u.tenant_id
              JOIN rbac_native_role_permissions g ON g.role_id = r.id AND g.tenant_id = r.tenant_id
-             WHERE u.tenant_id = {tenant} AND u.id = {user} AND u.status = 'active'
+             WHERE u.tenant_id = {tenant} AND u.id = {user} AND u.status = 'active' AND t.is_active = TRUE
                AND g.permission_key = {permission}
              LIMIT 1"
             ),
@@ -95,6 +97,7 @@ mod tests {
             "TEXT"
         };
         for statement in [
+            format!("CREATE TABLE tenants (id {identity} PRIMARY KEY, is_active BOOLEAN NOT NULL)"),
             format!(
                 "CREATE TABLE roles (tenant_id {identity} NOT NULL, id {identity} PRIMARY KEY, UNIQUE(tenant_id, id))"
             ),
@@ -125,6 +128,8 @@ mod tests {
         let approve: NativePermissionKey = "native:partner_reports:approve".parse().unwrap();
         let export: NativePermissionKey = "native:partner_reports:export".parse().unwrap();
         for (query, values) in [
+            ("INSERT INTO tenants VALUES (?, TRUE)", vec![tenant.into()]),
+            ("INSERT INTO tenants VALUES (?, TRUE)", vec![other.into()]),
             (
                 "INSERT INTO roles VALUES (?, ?)",
                 vec![tenant.into(), role.into()],
@@ -198,6 +203,30 @@ mod tests {
         ))
         .await
         .unwrap();
+        tx.execute_raw(sql(
+            tx,
+            "UPDATE tenants SET is_active = FALSE WHERE id = ?",
+            vec![tenant.into()],
+        ))
+        .await
+        .unwrap();
+        assert!(
+            !native_role_permission_granted_on(tx, tenant, user, &approve)
+                .await
+                .unwrap()
+        );
+        tx.execute_raw(sql(
+            tx,
+            "UPDATE tenants SET is_active = TRUE WHERE id = ?",
+            vec![tenant.into()],
+        ))
+        .await
+        .unwrap();
+        assert!(
+            native_role_permission_granted_on(tx, tenant, user, &approve)
+                .await
+                .unwrap()
+        );
         tx.execute_unprepared("DELETE FROM rbac_native_role_permissions")
             .await
             .unwrap();

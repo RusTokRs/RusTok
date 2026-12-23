@@ -3510,6 +3510,52 @@ async fn native_role_permission_writer_checks_host_authority_and_replays_exactly
         .await
         .unwrap();
 
+    // Older deployments need the owner settlement check even before the
+    // immutable-receipt migration is applied. Simulate a late grant trigger.
+    db.execute_unprepared(
+        "CREATE TRIGGER erase_native_receipt AFTER INSERT ON rbac_native_role_permissions
+         FOR EACH ROW BEGIN DELETE FROM rbac_native_role_permission_operations; END",
+    )
+    .await
+    .unwrap();
+    let erased = admin
+        .execute(mutation(Uuid::new_v4(), role, key, true))
+        .await;
+    assert_eq!(erased.errors.len(), 1);
+    for table in [
+        "rbac_native_role_permissions",
+        "rbac_native_role_permission_operations",
+    ] {
+        assert!(
+            db.query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                format!("SELECT 1 FROM {table}")
+            ))
+            .await
+            .unwrap()
+            .is_none()
+        );
+    }
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        baseline
+    );
+    db.execute_unprepared("DROP TRIGGER erase_native_receipt")
+        .await
+        .unwrap();
+    let migration = db.begin().await.unwrap();
+    rustok_rbac::RbacModule
+        .migrations()
+        .into_iter()
+        .find(|m| m.name() == "m20261223_900001_preserve_native_grant_receipts")
+        .unwrap()
+        .up(&sea_orm_migration::SchemaManager::new(&migration))
+        .await
+        .unwrap();
+    migration.commit().await.unwrap();
+
     let grant = Uuid::new_v4();
     let created = admin.execute(mutation(grant, role, key, true)).await;
     assert!(created.errors.is_empty(), "{:?}", created.errors);

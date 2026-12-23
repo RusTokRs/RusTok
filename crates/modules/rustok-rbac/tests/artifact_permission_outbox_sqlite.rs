@@ -74,7 +74,8 @@ async fn setup_database() -> DatabaseConnection {
         "CREATE TABLE rbac_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL, updated_at TEXT NOT NULL)",
         "INSERT INTO rbac_invalidation_state (scope, generation, updated_at) VALUES ('permissions', 0, CURRENT_TIMESTAMP)",
         "CREATE TABLE roles (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, UNIQUE (tenant_id, id))",
-        "CREATE TABLE users (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, UNIQUE (tenant_id, id))",
+        "CREATE TABLE tenants (id TEXT PRIMARY KEY, is_active BOOLEAN NOT NULL DEFAULT TRUE)",
+        "CREATE TABLE users (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', UNIQUE (tenant_id, id))",
         "CREATE TABLE user_roles (user_id TEXT NOT NULL, role_id TEXT NOT NULL)",
         "CREATE TABLE rbac_artifact_permission_installations (installation_id TEXT PRIMARY KEY, scope_key TEXT NOT NULL, module_slug TEXT NOT NULL, release_digest TEXT NOT NULL, registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE (installation_id, scope_key, module_slug, release_digest))",
         "CREATE TABLE rbac_artifact_permission_definitions (id TEXT PRIMARY KEY, scope_key TEXT NOT NULL, installation_id TEXT NOT NULL, module_slug TEXT NOT NULL, release_digest TEXT NOT NULL, permission_key TEXT NOT NULL, registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (installation_id, scope_key, module_slug, release_digest) REFERENCES rbac_artifact_permission_installations (installation_id, scope_key, module_slug, release_digest) ON UPDATE RESTRICT ON DELETE RESTRICT, UNIQUE (id, scope_key), UNIQUE (scope_key, installation_id, permission_key))",
@@ -116,6 +117,13 @@ async fn insert_role_and_actor(
     role_id: Uuid,
     actor_id: Uuid,
 ) {
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT OR IGNORE INTO tenants (id) VALUES (?1)",
+        [tenant_id.to_string().into()],
+    ))
+    .await
+    .unwrap();
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
         "INSERT INTO roles (id, tenant_id) VALUES (?1, ?2)",
@@ -862,6 +870,29 @@ async fn fenced_artifact_keys_require_exact_scope_release_and_membership() {
             }
         );
     }
+    for statement in [
+        "UPDATE users SET status = 'banned'",
+        "UPDATE users SET status = 'active'; UPDATE tenants SET is_active = FALSE",
+    ] {
+        tx.execute_unprepared(statement).await.unwrap();
+        assert!(
+            SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+                &tx,
+                tenant,
+                actor,
+                installation,
+                ArtifactPermissionAssignmentScope::Tenant,
+                "sample",
+                digest,
+            )
+            .await
+            .unwrap()
+            .is_empty()
+        );
+    }
+    tx.execute_unprepared("UPDATE tenants SET is_active = TRUE")
+        .await
+        .unwrap();
     tx.execute_unprepared("DELETE FROM user_roles")
         .await
         .unwrap();

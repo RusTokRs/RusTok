@@ -469,7 +469,13 @@ even when a declaration is dormant. Its tenant-scoped request UUID may be
 replayed only against the exact original actor, role, key, and action. The
 stored operation and its one durable generation advance are committed in
 the same transaction as the change; no-op operations keep a receipt but do
-not advance the generation. V1 does not consume these native keys. The composed
+not advance the generation. The maintenance migration
+`m20261223_900001_preserve_native_grant_receipts` prevents receipt updates,
+replacement and deletion while the tenant exists, including SQLite REPLACE.
+Tenant retirement retains its existing cascade policy. Native commands
+recheck their receipt after the grant and generation effects. Native/artifact
+storage decisions also require an active tenant and active user. V1 does not
+consume these native keys. The composed
 host exposes `NativePermissionDecisionHandle` for native callers. It takes the
 user and tenant from the live direct request, checks registered module ownership
 and current tenant enablement, then resolves the exact persisted role grant under
