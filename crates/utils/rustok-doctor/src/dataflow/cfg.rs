@@ -1192,11 +1192,27 @@ impl<'ast> Lower<'ast> {
                 self.graph.connect(no, join, EdgeKind::Normal)?;
                 Ok(join)
             }
-            // Preserve operand evaluation without claiming overloaded
-            // equality is pure or assigning semantics to struct construction.
-            Expr::Binary(value) if matches!(&value.op, BinOp::Eq(_) | BinOp::Ne(_)) => {
+            // Preserve operand evaluation for comparisons without claiming
+            // overloaded PartialEq/PartialOrd are pure or known truth.
+            Expr::Binary(value)
+                if matches!(
+                    &value.op,
+                    BinOp::Eq(_)
+                        | BinOp::Ne(_)
+                        | BinOp::Lt(_)
+                        | BinOp::Le(_)
+                        | BinOp::Gt(_)
+                        | BinOp::Ge(_)
+                ) =>
+            {
                 let tail = self.expr(&value.left, from, depth)?;
                 let tail = self.expr(&value.right, tail, depth)?;
+                self.opaque(tail, expr.span())
+            }
+            // The value is evaluated before a cast. Keep its effects but
+            // leave conversion behavior/type validity opaque.
+            Expr::Cast(value) => {
+                let tail = self.expr(&value.expr, from, depth)?;
                 self.opaque(tail, expr.span())
             }
             Expr::Struct(value) if value.fields.iter().all(|field| field.attrs.is_empty()) => {
@@ -1761,6 +1777,50 @@ mod tests {
             graph.may_reach(graph.entry, NodeId(usize::MAX), &mut budget),
             Err(GraphError::InvalidNode)
         );
+    }
+
+    #[test]
+    fn relational_and_cast_operands_preserve_order_and_opaque_effects() {
+        for comparison in ["<", "<=", ">", ">="] {
+            let source = block(&format!(
+                "{{ if (left()? as u64) {comparison} right() {{ accepted; }} else {{ rejected; }} }}"
+            ));
+            let graph = Lower::block(&source, Limits::default()).expect("graph");
+            let left = evaluation(&graph, "left");
+            let right = evaluation(&graph, "right");
+            let mut budget = QueryBudget::default();
+            assert_eq!(graph.dominates(left, right, &mut budget), Ok(true));
+            for branch in ["accepted", "rejected"] {
+                assert_eq!(
+                    graph.dominates(right, evaluation(&graph, branch), &mut budget),
+                    Ok(true)
+                );
+            }
+            assert!(
+                graph
+                    .nodes
+                    .iter()
+                    .filter(|node| matches!(node.kind, NodeKind::Opaque))
+                    .count()
+                    >= 2
+            );
+            assert!(
+                graph
+                    .nodes
+                    .iter()
+                    .any(|node| matches!(node.kind, NodeKind::Try(_))
+                        && node.successors.contains(&Edge {
+                            target: graph.exit,
+                            kind: EdgeKind::TryResidual
+                        }))
+            );
+        }
+        let source = block("{ ({ return stopped; } as u64) > unreachable_rhs(); after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let reached = reachable_from(&graph, graph.entry);
+        assert!(reached[evaluation(&graph, "stopped").0]);
+        assert!(!reached[evaluation(&graph, "unreachable_rhs").0]);
+        assert!(!reached[evaluation(&graph, "after").0]);
     }
 
     #[test]

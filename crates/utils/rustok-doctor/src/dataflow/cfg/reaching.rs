@@ -11,7 +11,7 @@ mod solver;
 pub(crate) use solver::visit_completed_calls;
 pub(crate) use solver::{
     visit_completed_calls_with_unresolved, visit_guarded_receivers, visit_ordered_targets,
-    visit_replaced_results, visit_result_lifecycle,
+    visit_replaced_results, visit_result_lifecycle, visit_single_use_call_origins,
 };
 #[cfg(test)]
 pub(crate) use solver::{
@@ -401,7 +401,20 @@ impl<'ast> FileFlow<'ast> {
     }
 
     fn bounded(file: &'ast syn::File, budget: usize) -> Self {
-        let discovered = FileAnalysis::analyze(file, BindingLimits::default());
+        Self::from_discovered(
+            FileAnalysis::analyze(file, BindingLimits::default()),
+            budget,
+        )
+    }
+
+    fn selected_top_level_functions(file: &'ast syn::File, blocks: &[&syn::Block]) -> Self {
+        Self::from_discovered(
+            FileAnalysis::selected_top_level_functions(file, BindingLimits::default(), blocks),
+            MAX_QUERY_WORK,
+        )
+    }
+
+    fn from_discovered(discovered: FileAnalysis<'ast>, budget: usize) -> Self {
         let mut result = Self {
             roots: Vec::new(),
             discovery_incomplete: discovered.incomplete,

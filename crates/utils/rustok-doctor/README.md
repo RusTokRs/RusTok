@@ -80,6 +80,43 @@ risks, and unsafe memory/pinning operations. These are heuristic candidates, not
 native checks do not invoke Clippy. The existing explicit Cargo-diagnostics
 input remains a separate optional adapter.
 
+Six narrow JSON reviews (named stateful SHA-256 update, a named digest
+result formatted at return, a direct file-local digest helper, defaulted
+serialization used as an ordinary fingerprint, checked byte count,
+and casted byte count compared with a field limit)
+share selected-function binding, CFG and fixpoint analysis. Selection
+matches exact file-level function and method bodies without descending
+into unrelated bodies or inline modules. The selected root retains its
+ordinary local limits, lexical and enclosing cfg/test context. This
+prevents unrelated discovery depth from hiding independent findings.
+The query indexes local occurrences once per root and charges bounded source/operand
+walks only for selected sinks. This remains a bounded single-use check:
+unknown effects, conditional or unsupported shapes and exhausted work
+can withhold the corresponding advisory. The six families admit at most
+64 candidates per file in deterministic traversal order; further candidates
+are not assessed by this query, but do not erase findings for the admitted
+prefix. Direct non-flow reviews remain independent of this admission limit.
+It does not establish general type, alias or interprocedural semantics, and the wider D03 migration
+is not complete. A file-local helper call must additionally have
+an unbound callee in the root's lexical binding analysis, while the
+rule independently verifies its private root definition and exact digest
+body. This is not general call-graph or imported-item resolution.
+Direct inline JSON update into a freshly constructed
+SHA-256 hasher is reviewed by the same suffix recognizer without a local
+flow pass, because there is no buffer binding to resolve.
+Actual build scripts also use the common selected-root query to annotate
+a defaulted standard file read when the same named buffer is passed to a
+standard filesystem write. This strengthens the existing I/O observation
+without activating unrelated production rules or adding a duplicate.
+The ordinary error review identifies a configured reqwest builder's
+immediate build().unwrap_or_default() fallback when timeout or redirect
+controls may be discarded; it does not infer a production failure.
+Direct qualified directory enumeration followed by `filter_map(Result::ok)`
+is reviewed for silently discarded per-entry errors. Discarded call.ok()
+statements are instead imported from opt-in rustc `unused_results` when
+a supplied Cargo diagnostic confirms an unused Option at the exact
+highlighted statement; the ordinary scanner does not duplicate this lint.
+
 Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
 
 
