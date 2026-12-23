@@ -35,6 +35,13 @@
   ascending by UUID value with an exclusive cursor, including across SQLite
   TEXT and BLOB representations. The cursor does not require its tenant row
   to remain present. It does not authorize subsequent effects.
+- `TenantService::list_tenant_statuses_after(after: Option<Uuid>, limit: u64)`
+  returns the same bounded exclusive UUID keyset, but projects only
+  `TenantStatusProjection { id, is_active }` for **all** tenants. Trusted host
+  recovery workers use it to settle already-admitted durable effects even
+  after tenant deactivation; it is not a public cross-tenant transport or
+  authority to accept new tenant work. SQLite shares the active-only cursor's
+  normalization and PostgreSQL uses native UUID ordering.
 - `TenantService::filter_active_tenant_ids_postgres(ids: &[Uuid])` filters a
   bounded deployment allowlist (at most 256 non-nil UUIDs) to its currently
   active IDs. It is a PostgreSQL scheduling hint, not execution authority.

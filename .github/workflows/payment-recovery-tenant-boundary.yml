@@ -1,0 +1,62 @@
+name: Payment recovery Tenant owner boundary
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/server/src/services/payment_provider_event_worker.rs"
+      - "apps/server/tests/module_surface_boundary_guard.rs"
+      - "crates/modules/rustok-tenant/src/services/tenant_service.rs"
+      - "crates/modules/rustok-tenant/src/sqlite_active_tenant_cursor.rs"
+      - ".github/workflows/payment-recovery-tenant-boundary.yml"
+  pull_request:
+    paths:
+      - "apps/server/src/services/payment_provider_event_worker.rs"
+      - "apps/server/tests/module_surface_boundary_guard.rs"
+      - "crates/modules/rustok-tenant/src/services/tenant_service.rs"
+      - "crates/modules/rustok-tenant/src/sqlite_active_tenant_cursor.rs"
+      - ".github/workflows/payment-recovery-tenant-boundary.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  owner-boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Verify payment recovery has no Tenant persistence dependency
+        shell: bash
+        run: |
+          CARGO_MANIFEST_DIR="$PWD/apps/server" rustc --edition 2024 --test apps/server/tests/module_surface_boundary_guard.rs -o "$RUNNER_TEMP/payment-tenant-boundary"
+          "$RUNNER_TEMP/payment-tenant-boundary" --exact payment_recovery_enumerates_tenants_through_owner_contract
+      - name: Test owner cursor and its active-only index
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-tenant --lib 'services::tenant_service::tests::tenant_status_cursor_includes_inactive_and_survives_deleted_cursor' -- --exact | tee "$RUNNER_TEMP/tenant-status-cursor.log"
+          grep -F 'test services::tenant_service::tests::tenant_status_cursor_includes_inactive_and_survives_deleted_cursor ... ok' "$RUNNER_TEMP/tenant-status-cursor.log"
+          cargo test --locked -p rustok-tenant --lib 'sqlite_active_tenant_cursor_uses_its_partial_index' | tee "$RUNNER_TEMP/tenant-active-cursor-index.log"
+          grep -F 'sqlite_active_tenant_cursor_uses_its_partial_index ... ok' "$RUNNER_TEMP/tenant-active-cursor-index.log"
+      - name: Test the feature-gated payment recovery worker
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-payment --lib 'services::payment_provider_event_worker::tests' | tee "$RUNNER_TEMP/payment-worker.log"
+          grep -F 'test services::payment_provider_event_worker::tests::recovery_tenant_scan_does_not_skip_after_previous_tenant_is_deleted ... ok' "$RUNNER_TEMP/payment-worker.log"
+          grep -F 'test services::payment_provider_event_worker::tests::recovery_scan_includes_inactive_legacy_text_tenants_in_uuid_order ... ok' "$RUNNER_TEMP/payment-worker.log"
