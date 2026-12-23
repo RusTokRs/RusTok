@@ -28,6 +28,8 @@ const FIXTURE_FILES = [
   "crates/modules/rustok-channel/src/translation_target.rs",
   "crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs",
   "crates/modules/rustok-channel/src/migrations/m20261213_000018_unique_channel_target_identity.rs",
+  "crates/modules/rustok-channel/src/homepage_assignments.rs",
+  "crates/modules/rustok-channel/src/homepage_web_routing.rs",
 ];
 
 function buildFixture(mutate = () => {}) {
@@ -371,4 +373,22 @@ test("fails when the native policy writer loses admitted namespace", () => {
       ".remove_resolution_rule(policy_set_uuid,",
     ));
   }, "carries admitted scope into remove_resolution_rule");
+});
+
+
+test("fails when target deletion leaves its homepage profile behind", () => {
+  expectFailure(({ write, original }) => {
+    const source = original(SERVICE);
+    const start = source.indexOf("pub async fn delete_target_for_tenant_checked(");
+    write(SERVICE, source.slice(0, start) + source.slice(start).replace(
+      "remove_target_homepage_profile_on", "ignore_target_homepage_profile_on",
+    ));
+  }, "target deletion retires its homepage profile");
+});
+
+test("fails when a stale Web routing target silently inherits", () => {
+  expectFailure(({ write, original }) => {
+    const file = "crates/modules/rustok-channel/src/homepage_web_routing.rs";
+    write(file, original(file) + "\nenum WebRoutingTargetPolicy { InheritIfMissing }\n");
+  }, "stale Web routing target must not inherit");
 });

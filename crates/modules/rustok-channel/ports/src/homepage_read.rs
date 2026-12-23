@@ -37,6 +37,9 @@ pub enum ChannelHomepageAssignment {
 
 /// Reads a binding, not the Pages artifact or its visibility policy. The caller
 /// must already have admitted the tenant, locale, channel and requested section.
+/// A supplied Web domain must still be attached to the selected Channel.
+/// An unattached target returns Unassigned, never inherited Channel or legacy
+/// data. Only an explicitly channel-only selection may inherit its settings.
 #[async_trait]
 pub trait ChannelHomepageReadPort: Send + Sync {
     async fn read_homepage(

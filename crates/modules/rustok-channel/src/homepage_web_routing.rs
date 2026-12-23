@@ -1,12 +1,12 @@
 //! Web routing overrides attached to Channel homepage profiles, not to mobile targets.
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use rustok_api::{ChannelContext, TenantLocale};
 use rustok_channel_ports::{
     ChannelShopLocaleRoute, ChannelShopRoutes, DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
 };
 use rustok_core::tenant_validation::TenantIdentifierValidator;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -208,32 +208,13 @@ impl ChannelHomepages {
     }
 }
 
-#[derive(Clone, Copy)]
-enum WebRoutingTargetPolicy {
-    InheritIfMissing,
-    RequireCurrentSelection,
-}
-
 impl ChannelService {
-    /// Locale and section reads preserve their established inheritance behavior.
+    /// Every storefront route projection uses the same current Channel/target
+    /// identity. Channel-only selections inherit; stale explicit targets do not.
     pub(crate) async fn storefront_homepage_web_routing(
         &self,
         tenant_id: Uuid,
         selected: &ChannelContext,
-    ) -> ChannelResult<HomepageWebRouting> {
-        self.read_web_routing_snapshot(
-            tenant_id,
-            selected,
-            WebRoutingTargetPolicy::InheritIfMissing,
-        )
-        .await
-    }
-
-    async fn read_web_routing_snapshot(
-        &self,
-        tenant_id: Uuid,
-        selected: &ChannelContext,
-        policy: WebRoutingTargetPolicy,
     ) -> ChannelResult<HomepageWebRouting> {
         let missing = || ChannelError::NotFound(selected.id);
         if selected.tenant_id != tenant_id || !selected.is_active {
@@ -244,41 +225,25 @@ impl ChannelService {
         if !row.is_active || row.slug != selected.slug {
             return Err(missing());
         }
-        let require_current = matches!(policy, WebRoutingTargetPolicy::RequireCurrentSelection);
-        let selected_target = match (
+        let target = match (
             selected.target_type.as_deref(),
             selected.target_value.as_deref(),
         ) {
             (None, None) => None,
-            (Some(kind), Some(value)) if require_current => {
+            (Some(kind), Some(value)) => {
                 let kind = ChannelTargetType::parse(kind).ok_or_else(missing)?;
-                Some((
-                    kind,
-                    normalize_target_value(kind, value).ok_or_else(missing)?,
-                ))
+                let value = normalize_target_value(kind, value).ok_or_else(missing)?;
+                let attached = channel_target::Entity::find()
+                    .filter(channel_target::Column::TenantId.eq(tenant_id))
+                    .filter(channel_target::Column::ChannelId.eq(selected.id))
+                    .filter(channel_target::Column::TargetType.eq(kind.as_str()))
+                    .filter(channel_target::Column::Value.eq(value))
+                    .one(&txn)
+                    .await?
+                    .ok_or_else(missing)?;
+                (kind == ChannelTargetType::WebDomain).then_some(attached.id)
             }
-            (Some("web_domain"), Some(value)) => ChannelTargetType::WebDomain
-                .normalize_value(value)
-                .map(|value| (ChannelTargetType::WebDomain, value)),
-            _ if require_current => return Err(missing()),
-            _ => None,
-        };
-        let target = if let Some((kind, value)) = selected_target {
-            let attached = channel_target::Entity::find()
-                .filter(channel_target::Column::TenantId.eq(tenant_id))
-                .filter(channel_target::Column::ChannelId.eq(selected.id))
-                .filter(channel_target::Column::TargetType.eq(kind.as_str()))
-                .filter(channel_target::Column::Value.eq(value))
-                .one(&txn)
-                .await?;
-            if require_current && attached.is_none() {
-                return Err(missing());
-            }
-            attached
-                .filter(|_| kind == ChannelTargetType::WebDomain)
-                .map(|target| target.id)
-        } else {
-            None
+            _ => return Err(missing()),
         };
         let profile = ChannelHomepages::from_channel_settings(&row.settings)?;
         let routing = profile.effective_web_routing(target);
@@ -294,12 +259,8 @@ impl ChannelService {
     ) -> ChannelResult<ChannelShopRoutes> {
         let routing = match selected {
             Some(channel) => {
-                self.read_web_routing_snapshot(
-                    tenant_id,
-                    channel,
-                    WebRoutingTargetPolicy::RequireCurrentSelection,
-                )
-                .await?
+                self.storefront_homepage_web_routing(tenant_id, channel)
+                    .await?
             }
             None => {
                 let any = channel::Entity::find()
@@ -349,15 +310,7 @@ impl ChannelService {
         if !row.is_active {
             return Err(ChannelError::InactiveChannel(channel_id));
         }
-        let web_targets: BTreeSet<_> = channel_target::Entity::find()
-            .filter(channel_target::Column::TenantId.eq(tenant_id))
-            .filter(channel_target::Column::ChannelId.eq(channel_id))
-            .filter(channel_target::Column::TargetType.eq("web_domain"))
-            .all(&txn)
-            .await?
-            .into_iter()
-            .map(|target| target.id)
-            .collect();
+        let web_targets = Self::attached_homepage_web_targets(&txn, tenant_id, channel_id).await?;
         if web_targets.is_empty() || edit.target_id.is_some_and(|id| !web_targets.contains(&id)) {
             return Err(ChannelError::Validation(
                 "Web routing requires an attached Web target".into(),
@@ -396,9 +349,7 @@ impl ChannelService {
             &edit.site_locales,
             DEFAULT_FORUM_SEGMENT,
         )?;
-        profile
-            .web_targets
-            .retain(|id, routing| web_targets.contains(id) && !routing.is_empty());
+        profile.retain_attached_web_targets(&web_targets);
         if profile.web_targets.len() > MAX_TARGET_ROUTING_OVERRIDES
             || std::iter::once(&profile.web)
                 .chain(profile.web_targets.values())
@@ -429,16 +380,7 @@ impl ChannelService {
             ));
         }
         if profile != previous {
-            profile.revision = profile
-                .revision
-                .checked_add(1)
-                .ok_or_else(|| ChannelError::Conflict("homepage revision limit reached".into()))?;
-            let settings = profile.clone().into_settings(row.settings.clone())?;
-            let mut active: channel::ActiveModel = row.into();
-            active.settings = Set(settings);
-            active.updated_at = Set(chrono::Utc::now().into());
-            active.update(&txn).await?;
-            self.publish_index_refresh(&txn, tenant_id, channel_id, false)
+            self.persist_homepage_profile_on(&txn, row, &mut profile)
                 .await?;
         }
         txn.commit().await?;

@@ -371,7 +371,7 @@ async fn update_target(
         ));
     }
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let target: ChannelTargetResponse = service
         .update_target_for_tenant_checked(tenant.id, channel_id, target_id, input, request.expected)
         .await
@@ -418,7 +418,7 @@ async fn delete_target_with_expectation(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
     let target: ChannelTargetResponse = service
         .delete_target_for_tenant_checked(tenant.id, channel_id, target_id, expected)
         .await

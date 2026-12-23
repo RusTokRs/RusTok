@@ -297,6 +297,20 @@ const childWrites = new Map([
 ].map(([name, args]) => [name, checkedChildWrite(name, args)]));
 requireOrder(childWrites.get("add_target"), "clear_primary_target(&txn, channel_id, None, now)", ".insert(&txn)", "add_target demotes the previous primary before inserting");
 requireOrder(childWrites.get("update_target"), "clear_primary_target(&txn, channel_id, Some(target_id), now)", "active.update(&txn)", "update_target demotes the previous primary before promoting");
+const homepageOwner = read("crates/modules/rustok-channel/src/homepage_assignments.rs");
+const webRoutingOwner = read("crates/modules/rustok-channel/src/homepage_web_routing.rs");
+requireOrder(childWrites.get("delete_target"), ".exec(&txn)", ".remove_target_homepage_profile_on", "target deletion retires its homepage profile after child DML");
+requireOrder(childWrites.get("delete_target"), ".remove_target_homepage_profile_on", "txn.commit()", "target profile retirement precedes commit");
+requireOrder(childWrites.get("update_target"), "active.update(&txn)", ".remove_target_homepage_profile_on", "target kind change retires its old homepage profile");
+requireText(childWrites.get("update_target"), "if type_changed {", "target profile cleanup is limited to a target kind change");
+const profileRetirement = functionBody(homepageOwner, "pub(crate) async fn remove_target_homepage_profile_on(");
+requireOrder(profileRetirement, "profile.remove_web_target(target_id)", "self.persist_homepage_profile_on", "target profile removes both types of override before persistence");
+const profilePersistence = functionBody(homepageOwner, "pub(crate) async fn persist_homepage_profile_on(");
+requireOrder(profilePersistence, "active.update(txn)", "persisted.settings != settings", "homepage profile verifies the persisted settings");
+requireOrder(profilePersistence, "persisted.settings != settings", "self.publish_index_refresh", "homepage profile verifies settings before publication");
+requirePattern(homepageOwner, /let Some\(target\) = target else \{[\s\S]*?return Ok\(Unassigned\);/, "stale homepage Web target must not inherit");
+if (webRoutingOwner.includes("InheritIfMissing")) problems.push("stale Web routing target must not inherit");
+requireText(webRoutingOwner, ".ok_or_else(missing)?", "Web routing demands an attached target");
 const beginChannelChildWrite = functionBody(service, "async fn begin_channel_child_write(");
 requireOrder(
   beginChannelChildWrite, "self.begin_lifecycle_tx(tenant_id)", "Self::load_channel_for_write",

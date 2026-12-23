@@ -429,6 +429,17 @@ the Channel runtime. The PostgreSQL fixture requires a disposable
 `ChannelHomepageReadPort` in `rustok-channel-ports` returns the page ID and
 whether publication may fall back to the tenant language. The owner resolves the
 exact active tenant/channel ID and slug, locale, slot and optional Web override.
+A supplied Web domain must still be attached; an unknown or removed target
+does not inherit shared or legacy homepage settings. All Web routing reads
+reject stale or incomplete target identities, while channel-only reads and
+currently attached non-Web targets inherit the Channel's routing.
+Removing a target or changing its target kind retires its per-target homepage
+and routing overrides within the same Channel transaction, bumps the profile
+revision and publishes the resulting index revision when configured. Renaming
+a domain while keeping the same Web target preserves its overrides for the
+new domain, not the old one. Profile edits remove previously orphaned entries
+before applying bounds. Shared/legacy assignments and unrelated settings
+are preserved; the exact persisted settings are verified before publishing.
 A tenant with inactive Channel records still has channels and does not qualify
 for pre-channel settings. Pages owns publication and visibility checks.
 

@@ -1513,6 +1513,8 @@ impl ChannelService {
             clear_primary_target(&txn, channel_id, Some(target_id), now).await?;
         }
 
+        let type_changed =
+            ChannelTargetType::parse(&existing_target.target_type) != Some(target_type);
         let mut active: channel_target::ActiveModel = existing_target.into();
         active.target_type = Set(target_type.as_str().to_string());
         active.value = Set(target_value.clone());
@@ -1543,6 +1545,10 @@ impl ChannelService {
             }
         };
 
+        if type_changed {
+            self.remove_target_homepage_profile_on(&txn, tenant_id, channel_id, target_id)
+                .await?;
+        }
         txn.commit().await?;
         Ok(to_channel_target_response(updated))
     }
@@ -1603,6 +1609,8 @@ impl ChannelService {
         if deleted.rows_affected == 0 {
             return Err(ChannelError::NotFound(target_id));
         }
+        self.remove_target_homepage_profile_on(&txn, tenant_id, channel_id, target_id)
+            .await?;
         txn.commit().await?;
         Ok(response)
     }
