@@ -2,16 +2,42 @@ use crate::catalog::{Rule, rule::*};
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use crate::{Confidence, Evidence, Finding, Severity, discovery::Target};
 
+// Cargo streams records that can include full rendered diagnostics.
+// Bound each record before allocating or deserializing it; retain only
+// unique verification witnesses, under independent memory/work limits.
+const MAX_CARGO_RECORD_BYTES: usize = 4 * 1024 * 1024;
+const MAX_IMPORT_OBSERVATIONS: usize = 100_000;
+const MAX_IMPORT_EVIDENCE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_CACHED_ALIASES: usize = 4096;
+const MAX_CACHED_ALIAS_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Copy)]
+struct ImportLimits {
+    record_bytes: usize,
+    observations: usize,
+    evidence_bytes: usize,
+    aliases: usize,
+    alias_bytes: usize,
+}
+
+const IMPORT_LIMITS: ImportLimits = ImportLimits {
+    record_bytes: MAX_CARGO_RECORD_BYTES,
+    observations: MAX_IMPORT_OBSERVATIONS,
+    evidence_bytes: MAX_IMPORT_EVIDENCE_BYTES,
+    aliases: MAX_CACHED_ALIASES,
+    alias_bytes: MAX_CACHED_ALIAS_BYTES,
+};
+
 pub(crate) struct CargoDiagnostics {
     pub build_succeeded: bool,
-    by_file: BTreeMap<PathBuf, Vec<Observation>>,
+    by_file: BTreeMap<PathBuf, BTreeMap<ObservationKey, Lint>>,
 }
 
 #[derive(Deserialize)]
@@ -67,10 +93,28 @@ struct SpanLine {
     highlight_end: Option<usize>,
 }
 
-struct Observation {
-    lint: Lint,
-    span: Span,
+// Preserve exact source-verification identity. A conflicting diagnostic
+// at the same location but with different span text/range is not a duplicate
+// and must still fail the stale-source check.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct ObservationKey {
+    line_start: usize,
+    column_start: usize,
     code: String,
+    line_end: usize,
+    text: Vec<String>,
+}
+
+impl ObservationKey {
+    fn evidence_bytes(&self) -> usize {
+        // Include empty span-line slots as well as their text, so a large
+        // vector of empty source snippets cannot evade the retained budget.
+        std::mem::size_of::<Self>()
+            + std::mem::size_of::<Lint>()
+            + self.code.len()
+            + self.text.len() * std::mem::size_of::<String>()
+            + self.text.iter().map(String::len).sum::<usize>()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -156,37 +200,39 @@ fn stripped(expression: &syn::Expr) -> Option<&syn::Expr> {
     None
 }
 
-fn unused_option_call_span(span: &Span) -> bool {
+fn checked_unused_option_call_span(span: &Span) -> Result<bool, crate::source::RustParseError> {
     let Some(source) = highlighted_statement(span) else {
-        return false;
+        return Ok(false);
     };
-    let Ok(block) = syn::parse_str::<syn::Block>(&format!("{{{source}}}")) else {
-        return false;
+    let wrapped = format!("{{{source}}}");
+    crate::source::lex(&wrapped).check_ast_budget()?;
+    let Ok(block) = syn::parse_str::<syn::Block>(&wrapped) else {
+        return Ok(false);
     };
     let [syn::Stmt::Expr(expression, Some(_))] = block.stmts.as_slice() else {
-        return false;
+        return Ok(false);
     };
     let Some(syn::Expr::MethodCall(ok)) = stripped(expression) else {
-        return false;
+        return Ok(false);
     };
     if ok.method != "ok" || !ok.attrs.is_empty() || !ok.args.is_empty() || ok.turbofish.is_some() {
-        return false;
+        return Ok(false);
     }
     let Some(receiver) = stripped(&ok.receiver) else {
-        return false;
+        return Ok(false);
     };
     let receiver = if let syn::Expr::Await(awaited) = receiver {
         if !awaited.attrs.is_empty() {
-            return false;
+            return Ok(false);
         }
         let Some(base) = stripped(&awaited.base) else {
-            return false;
+            return Ok(false);
         };
         base
     } else {
         receiver
     };
-    match receiver {
+    Ok(match receiver {
         syn::Expr::Call(call) if call.attrs.is_empty() => {
             // Qualified filesystem Result::ok already has source review.
             !matches!(stripped(&call.func), Some(syn::Expr::Path(path))
@@ -204,7 +250,7 @@ fn unused_option_call_span(span: &Span) -> bool {
                 )
         }
         _ => false,
-    }
+    })
 }
 
 fn lint(code: &str, message: &Diagnostic) -> Option<Lint> {
@@ -314,6 +360,15 @@ fn lint(code: &str, message: &Diagnostic) -> Option<Lint> {
 
 impl CargoDiagnostics {
     pub(crate) fn read(root: &Path, path: &Path, targets: &[Target]) -> Result<Self, String> {
+        Self::read_with_limits(root, path, targets, IMPORT_LIMITS)
+    }
+
+    fn read_with_limits(
+        root: &Path,
+        path: &Path,
+        targets: &[Target],
+        limits: ImportLimits,
+    ) -> Result<Self, String> {
         let input = File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
         let mut selected = BTreeMap::new();
         for target in targets {
@@ -325,18 +380,39 @@ impl CargoDiagnostics {
         }
         // Cache resolutions of non-exact span paths across repeated diagnostics.
         let mut aliases = BTreeMap::new();
-        let mut by_file: BTreeMap<PathBuf, Vec<Observation>> = BTreeMap::new();
+        let mut by_file: BTreeMap<PathBuf, BTreeMap<ObservationKey, Lint>> = BTreeMap::new();
         let mut build_succeeded = None;
+        let mut retained_observations = 0;
+        let mut retained_evidence_bytes = 0;
+        let mut cached_alias_bytes = 0;
+        let mut input = BufReader::new(input);
+        let mut record = Vec::new();
+        let mut line_number = 0;
 
-        for (index, line) in BufReader::new(input).lines().enumerate() {
+        loop {
+            line_number += 1;
             let invalid = |error: &dyn std::fmt::Display| {
-                format!("{}:{}: {error}", path.display(), index + 1)
+                format!("{}:{line_number}: {error}", path.display())
             };
-            let line = line.map_err(|error| invalid(&error))?;
-            let line = if index == 0 {
+            record.clear();
+            let bytes = (&mut input)
+                .take(limits.record_bytes as u64 + 1)
+                .read_until(b'\n', &mut record)
+                .map_err(|error| invalid(&error))?;
+            if bytes == 0 {
+                break;
+            }
+            if bytes > limits.record_bytes {
+                return Err(invalid(&format!(
+                    "Cargo record exceeds {} byte limit",
+                    limits.record_bytes
+                )));
+            }
+            let line = std::str::from_utf8(&record).map_err(|error| invalid(&error))?;
+            let line = if line_number == 1 {
                 line.trim_start_matches('\u{feff}')
             } else {
-                &line
+                line
             };
             if line.trim().is_empty() {
                 continue;
@@ -357,26 +433,51 @@ impl CargoDiagnostics {
                         continue;
                     };
                     for span in message.spans.into_iter().filter(|span| span.is_primary) {
-                        if code == "unused_results" && !unused_option_call_span(&span) {
-                            continue;
-                        }
                         let span_path = root.join(&span.file_name);
                         let target = selected.get(&span_path).copied().or_else(|| {
-                            *aliases.entry(span_path.clone()).or_insert_with(|| {
-                                fs::canonicalize(&span_path)
-                                    .ok()
-                                    .and_then(|canonical| selected.get(&canonical).copied())
-                            })
+                            if let Some(cached) = aliases.get(&span_path) {
+                                return *cached;
+                            }
+                            let resolved = fs::canonicalize(&span_path)
+                                .ok()
+                                .and_then(|canonical| selected.get(&canonical).copied());
+                            let bytes = span_path.as_os_str().len();
+                            if aliases.len() < limits.aliases
+                                && bytes <= limits.alias_bytes - cached_alias_bytes
+                            {
+                                cached_alias_bytes += bytes;
+                                aliases.insert(span_path, resolved);
+                            }
+                            resolved
                         });
-                        if let Some(target) = target {
-                            by_file
-                                .entry(target.clone())
-                                .or_default()
-                                .push(Observation {
-                                    lint,
-                                    span,
-                                    code: code.clone(),
-                                });
+                        let Some(target) = target else { continue };
+                        if code == "unused_results"
+                            && !checked_unused_option_call_span(&span)
+                                .map_err(|error| invalid(&error))?
+                        {
+                            continue;
+                        }
+                        let key = ObservationKey {
+                            line_start: span.line_start,
+                            column_start: span.column_start,
+                            code: code.clone(),
+                            line_end: span.line_end,
+                            text: span.text.into_iter().map(|line| line.text).collect(),
+                        };
+                        let bytes = key.evidence_bytes();
+                        if let std::collections::btree_map::Entry::Vacant(entry) =
+                            by_file.entry(target.clone()).or_default().entry(key)
+                        {
+                            if retained_observations == limits.observations
+                                || bytes > limits.evidence_bytes - retained_evidence_bytes
+                            {
+                                return Err(invalid(
+                                    &"Cargo retained diagnostic evidence exceeds import budget",
+                                ));
+                            }
+                            retained_observations += 1;
+                            retained_evidence_bytes += bytes;
+                            entry.insert(lint);
                         }
                     }
                 }
@@ -399,7 +500,8 @@ impl CargoDiagnostics {
         let lines: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
         let file = crate::source::report_path(path);
         let mut findings = BTreeMap::new();
-        for Observation { lint, span, code } in observations {
+        for (span, lint) in observations {
+            let code = &span.code;
             let first = span.line_start.saturating_sub(1);
             let matching_lines = lines.get(first..span.line_end).filter(|current| {
                 span.line_start != 0
@@ -408,7 +510,7 @@ impl CargoDiagnostics {
                     && current
                         .iter()
                         .copied()
-                        .eq(span.text.iter().map(|line| line.text.as_str()))
+                        .eq(span.text.iter().map(String::as_str))
             });
             let Some([line, ..]) = matching_lines
                 .filter(|current| span.column_start <= current[0].chars().count() + 1)
@@ -451,6 +553,78 @@ impl CargoDiagnostics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn unused_option_call_span(span: &Span) -> bool {
+        checked_unused_option_call_span(span).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn cargo_import_budgets_unique_evidence_without_losing_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("cargo.jsonl");
+        let text = "pub fn check() {}";
+        std::fs::write(root.join("selected.rs"), text).unwrap();
+        let targets = [Target {
+            path: PathBuf::from("selected.rs"),
+            blob: None,
+        }];
+        let record = |line: usize, text: &str| {
+            serde_json::json!({
+                "reason": "compiler-message",
+                "message": {
+                    "code": {"code": "let_underscore_lock"},
+                    "level": "warning",
+                    "spans": [{"file_name":"selected.rs","line_start":line,"line_end":line,
+                        "column_start":1,"is_primary":true,"text":[{"text":text}]}]
+                }
+            })
+        };
+        let write = |messages: &[serde_json::Value]| {
+            let mut lines: Vec<_> = messages.iter().map(ToString::to_string).collect();
+            lines.push(r#"{"reason":"build-finished","success":true}"#.to_owned());
+            std::fs::write(&path, lines.join("\n")).unwrap();
+        };
+        let mut limits = ImportLimits {
+            observations: 1,
+            ..IMPORT_LIMITS
+        };
+        write(&[record(1, text), record(1, text), record(1, text)]);
+        let result = CargoDiagnostics::read_with_limits(root, &path, &targets, limits).unwrap();
+        assert_eq!(result.by_file[Path::new("selected.rs")].len(), 1);
+        assert_eq!(
+            result
+                .findings(Path::new("selected.rs"), text)
+                .unwrap()
+                .len(),
+            1
+        );
+        write(&[record(1, text), record(1, "different text")]);
+        assert!(
+            CargoDiagnostics::read_with_limits(root, &path, &targets, limits)
+                .err()
+                .unwrap()
+                .contains("retained diagnostic evidence")
+        );
+        limits.observations = 2;
+        let result = CargoDiagnostics::read_with_limits(root, &path, &targets, limits).unwrap();
+        assert_eq!(result.by_file[Path::new("selected.rs")].len(), 2);
+        assert!(result.findings(Path::new("selected.rs"), text).is_err());
+        limits.evidence_bytes = 1;
+        assert!(
+            CargoDiagnostics::read_with_limits(root, &path, &targets, limits)
+                .err()
+                .unwrap()
+                .contains("retained diagnostic evidence")
+        );
+        limits.record_bytes = 8;
+        assert!(
+            CargoDiagnostics::read_with_limits(root, &path, &targets, limits)
+                .err()
+                .unwrap()
+                .contains("record exceeds 8 byte limit")
+        );
+    }
 
     fn span(lines: &[&str], ranges: &[(usize, usize)]) -> Span {
         Span {

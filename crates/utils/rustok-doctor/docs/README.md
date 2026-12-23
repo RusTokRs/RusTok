@@ -30,6 +30,20 @@ Select a single Rust file or directory with `--path`, one
 or more comma-separated crate names with `--crate`, all modules with
 `--all-modules`, or `crates/`, `apps/`, `ops/`, and `xtask/` with `--all`.
 Unknown and ambiguous crate names return exit code 2.
+Hygiene workers dynamically claim the next file when idle, using a lazy Git
+batch reader per worker and thread-local cloned regex handles that share
+compiled read-only patterns but avoid contended search state. Reports preserve the selected target order, and
+a target-specific failure is chosen by that order rather than completion
+timing. Up to 20 files are scanned serially; larger selections use at most
+the requested `--threads N` and a 32-worker ceiling. Actual admitted byte
+length chooses the active source weight (minimum 16 KiB, total budget
+512 KiB; larger sources occupy it exclusively). Versions at least 256 KiB
+use a single persistent heavy AST lane in parallel mode; the requesting
+worker remains blocked on that result. This limits simultaneous lexical/AST
+work and confines heavy thread-local allocations without extra Git size
+queries. It is not a hard process-memory ceiling: bounded waiting source
+buffers, cached regex state, retained findings and patch data remain separate.
+Serial mode does not create a heavy lane.
 Target options are mutually exclusive: combining selectors returns exit code 2
 instead of silently choosing one. `--strict` and `--fail-on` are also exclusive.
 
@@ -45,6 +59,35 @@ selectors require Git. All Git
 selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
+
+Before recursive Rust parsing, a common input guard caps physical
+delimiter nesting and active recursive punctuation at 128 each outside
+masked comments and literals. The second budget covers visible nested
+angle candidates, operator and method chains; it conservatively counts
+ambiguous angle tokens without resolving Rust types. Independent statement
+and operand boundaries reset their respective counters, while unmatched
+angles persist across commas. Attached identifier! macro token trees
+remain subject to the physical depth limit, not the flat expression
+punctuation count. Ordinary hygiene retains lexical observations
+and reports the file as incomplete; strict/threshold gates return exit 2.
+The selected pagination review applies the same guard to both source and DTO
+files and rejects an over-limit review with exit 2. This does not prove all
+forms of Rust parser recursion bounded.
+
+Hygiene full-source admission caps each current, staged or baseline Rust
+version at 2 MiB and 65,536 lexical lines (including a trailing empty line).
+A rejected version is not parsed, partially scanned or used to validate
+compiler diagnostics. JSON `ast_parse_failures` retains its existing
+schema and marks this case with the optional `lexical_skipped: true`;
+strict and threshold gates return exit 2 and the remaining selected files
+retain their normal findings. Cargo-diagnostic import also returns exit 2
+when an unadmitted current file prevents span verification, without
+discarding valid imports from admitted files. Source-read I/O and invalid UTF-8 errors
+remain operational failures. Required Cargo manifests use a 1 MiB read
+limit and cannot establish dependency context when over limit. A malformed
+or over-limit historical manifest in a current-only comparison still
+selects affected sources for review. Hotspots uses its separate streaming
+source reader without the hygiene full-source cap.
 
 For parsed Rust, line-oriented checks use the bounds of test-only modules,
 functions, and methods. A `test` or `tests` module without conditional
@@ -402,6 +445,18 @@ from warning or error diagnostics at primary spans. It matches source paths
 against the current selection, resolving existing filesystem path aliases when
 an exact path does not match. It checks reported lines against current source and
 deduplicates the same lint at the same file, line, and column across build targets.
+Individual JSON records are admitted up to 4 MiB (including line ending);
+oversized records are rejected without deserializing a prefix. Exact
+selected-source verification witnesses (normalized path, lint, span range,
+column and text) are deduplicated before retention, so repeated build-target
+messages do not multiply memory. Conflicting text/ranges are still retained
+and checked. The retained evidence budget is 100,000 observations and 32 MiB
+of accounted observation/text storage; alias caching is bounded to 4,096
+paths and 1 MiB of path bytes, with uncached resolution still available.
+The optional highlighted-statement import uses the shared syntax admission
+guard on selected fragments before its AST parse. A budget violation returns
+exit 2 with a capture line and does not write a partial report. These are
+admission/accounting limits, not an exact process-memory guarantee.
 Normal profile selection determines whether tests, examples, build scripts, or
 feature-gated code were compiled. Keep Cargo's stderr for its full error messages.
 
