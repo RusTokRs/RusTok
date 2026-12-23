@@ -22,6 +22,7 @@ Product bundles, kits, configurable sets, item compositions, and package discoun
 ## Current state
 
 - Module schema, entities, service, port, migrations, and SQLite coverage exist.
+- Backend Commerce readers and all five durable commands now select the portable [Bundle contracts](../ports/src/lib.rs); direct owner-runtime import is removed. No UI/GraphQL schema changes. 26 scoped Rust tests passed (including mounted Bundle/Relations providers and native SQLite cascade/replay), four pre-existing PostgreSQL tests ignored without a disposable database. 54 source mutation checks, strict layout and pure Cargo graph passed. Final server verification remains pending.
 - The persistence model couples Bundle owners and component items to tenant-scoped Product and Variant records; a selected item Variant must belong to its selected item Product.
 - `bundle_product_id` is a zero-or-one owner association per Product; it is not a reverse component-membership lookup. Deleting an owner Product cascades to its owned Bundle and Bundle children.
 - All Bundle mutations use durable idempotency receipts at supported command ingress points.
@@ -66,7 +67,7 @@ does not prove transport or runtime parity.
 - Tenant isolation: every Bundle query and mutation requires a non-nil `tenant_id`.
 - Unique slug: each Bundle slug must be unique within its tenant.
 - Owner cardinality: a Product can own at most one Bundle; component membership remains many-to-many in effect through item rows.
-- Item integrity: quantity is at least one, position is non-negative and unique within a Bundle, discount rate is in the inclusive range zero to one, and any selected Variant belongs to the selected Product.
+- Item integrity: quantity is at least one, position is non-negative and unique within a Bundle (sparse positions remain valid after component Product or Variant FK cascade), discount rate is in the inclusive range zero to one, and any selected Variant belongs to the selected Product.
 - Translation integrity: translation locales use the shared canonical locale tag, normalized-locale duplicates are rejected, names are nonblank and fit the storage bound, and locale storage supports the platform's 32-character canonical tag width.
 - Receipt integrity: a completed Bundle mutation persists its response in the same transaction as the state transition; a database unique-claim race is classified as a terminal conflict and replayed consistently.
 - Event status: no Bundle lifecycle outbox event is claimed until a shared event-contract design is accepted.
