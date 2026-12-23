@@ -773,6 +773,42 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         .expect("update cart request should succeed");
     assert_eq!(update_cart_response.status(), StatusCode::OK);
 
+    for missing in ["product", "pricing", "inventory"] {
+        let mut selected = test_app_context(db.clone());
+        match missing {
+            "product" => selected.selected_product_catalog_read_port = None,
+            "pricing" => selected.pricing_read_port = None,
+            "inventory" => selected.inventory_availability_port = None,
+            _ => unreachable!(),
+        }
+        let refused = commerce_transport_router(selected, tenant.clone())
+            .with_guest_cart_token(token.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/store/carts/{cart_id}/line-items"))
+                    .header("content-type", "application/json")
+                    .header("X-Tenant-ID", tenant_id.to_string())
+                    .body(Body::from(
+                        json!({"variant_id": variant.id, "quantity": 1}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            refused.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{missing}"
+        );
+        let snapshot = crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .cart_service(db.clone())
+            .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
+            .await
+            .unwrap();
+        assert!(snapshot.line_items.is_empty(), "{missing}");
+    }
+
     let add_line_item_response = app
         .clone()
         .oneshot(
@@ -833,6 +869,14 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
             ))
             .expect("request")
     };
+    let mut runtime_without_product = test_app_context(db.clone());
+    runtime_without_product.selected_product_catalog_read_port = None;
+    let without_product = commerce_transport_router(runtime_without_product, tenant.clone())
+        .with_guest_cart_token(token.clone());
+    let mut runtime_without_inventory = test_app_context(db.clone());
+    runtime_without_inventory.checkout_inventory = None;
+    let without_inventory = commerce_transport_router(runtime_without_inventory, tenant.clone())
+        .with_guest_cart_token(token.clone());
     let mut runtime_without_pricing = test_app_context(db.clone());
     runtime_without_pricing.pricing_read_port = None;
     let without_pricing =
@@ -844,6 +888,27 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         .get_cart(tenant_id, cart_key)
         .await
         .expect("read cart");
+    // No Product (even with a concrete native runtime still present) or
+    // Inventory is allowed to start a fresh staged checkout.
+    for missing in [&without_product, &without_inventory] {
+        let refused = missing
+            .clone()
+            .oneshot(complete_checkout_request())
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let still_active = carts.get_cart(tenant_id, cart_key).await.unwrap();
+        assert_eq!(still_active.status, "active");
+    }
+    use sea_orm::EntityTrait;
+    assert!(
+        crate::entities::checkout_operation::Entity::find()
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
     let refused = without_pricing
         .clone()
         .oneshot(complete_checkout_request())
@@ -902,6 +967,63 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
         .await
         .expect("guest checkout replay without capability should respond");
     assert_eq!(replay_without_access.status(), StatusCode::NOT_FOUND);
+
+    let saved_operation = crate::entities::checkout_operation::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    for missing in [without_product, without_inventory] {
+        let replay = missing
+            .clone()
+            .oneshot(complete_checkout_request())
+            .await
+            .unwrap();
+        let status = replay.status();
+        let bytes = to_bytes(replay.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+        let replayed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(replayed["order"]["id"], completed["order"]["id"]);
+        assert_eq!(
+            replayed["payment_collection"]["id"],
+            completed["payment_collection"]["id"]
+        );
+        let (parts, _) = complete_checkout_request().into_parts();
+        let changed = Request::from_parts(
+            parts,
+            Body::from(json!({"create_fulfillment": true}).to_string()),
+        );
+        assert!(
+            !missing
+                .clone()
+                .oneshot(changed)
+                .await
+                .unwrap()
+                .status()
+                .is_success()
+        );
+        missing.clear_guest_cart_token();
+        assert_eq!(
+            missing
+                .oneshot(complete_checkout_request())
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        crate::entities::checkout_operation::Entity::find()
+            .all(&db)
+            .await
+            .unwrap(),
+        [saved_operation]
+    );
 
     let get_order_response = authed_app
         .clone()
@@ -1229,7 +1351,7 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     let mut channel = sample_channel_context("marketplace-eu");
     channel.tenant_id = tenant_id;
     let channel_id = channel.id;
-    seed_channel_binding(&db, &channel, MODULE_SLUG, true).await;
+    seed_active_channel_fixture(&db, &channel, true).await;
     use sea_orm::EntityTrait;
     use std::sync::atomic::{AtomicBool, Ordering};
 

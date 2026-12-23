@@ -10,27 +10,7 @@ use crate::{
     UpdatePriceListOwnerInput,
 };
 
-#[async_trait]
-pub trait PriceListOwnerPort: Send + Sync {
-    async fn create_price_list(
-        &self,
-        context: PortContext,
-        input: CreatePriceListOwnerInput,
-    ) -> Result<PriceListOwnerSnapshot, PortError>;
-
-    async fn update_price_list(
-        &self,
-        context: PortContext,
-        price_list_id: Uuid,
-        input: UpdatePriceListOwnerInput,
-    ) -> Result<PriceListOwnerSnapshot, PortError>;
-
-    async fn delete_price_list(
-        &self,
-        context: PortContext,
-        price_list_id: Uuid,
-    ) -> Result<(), PortError>;
-}
+pub use rustok_pricing_ports::PriceListOwnerPort;
 
 #[async_trait]
 impl PriceListOwnerPort for PriceListOwnerService {

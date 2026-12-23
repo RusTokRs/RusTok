@@ -7,32 +7,7 @@ use crate::ports::diagnostics::{
     validate_non_nil_uuid,
 };
 
-#[async_trait]
-pub trait PricingWritePort: Send + Sync {
-    async fn upsert_variant_price(
-        &self,
-        context: PortContext,
-        request: UpsertVariantPriceRequest,
-    ) -> Result<crate::AdminPricingPrice, PortError>;
-
-    async fn set_price_list_scope(
-        &self,
-        context: PortContext,
-        request: SetPriceListScopeRequest,
-    ) -> Result<crate::ActivePriceListOption, PortError>;
-
-    async fn apply_variant_discount(
-        &self,
-        context: PortContext,
-        request: ApplyVariantDiscountRequest,
-    ) -> Result<crate::PriceAdjustmentPreview, PortError>;
-
-    async fn set_price_list_percentage_rule(
-        &self,
-        context: PortContext,
-        request: SetPriceListPercentageRuleRequest,
-    ) -> Result<crate::ActivePriceListOption, PortError>;
-}
+pub use rustok_pricing_ports::PricingWritePort;
 
 #[async_trait]
 impl PricingWritePort for crate::PricingService {

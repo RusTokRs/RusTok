@@ -42,6 +42,7 @@ async fn admin_pricing_native_update_variant_price_supports_quantity_tiers() {
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingPriceDraft {
             currency_code: "usd".to_string(),
@@ -127,6 +128,7 @@ async fn admin_pricing_native_update_variant_price_supports_active_price_list_ov
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingPriceDraft {
             currency_code: "usd".to_string(),
@@ -217,6 +219,7 @@ async fn admin_pricing_native_update_variant_price_supports_channel_scoped_base_
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingPriceDraft {
             currency_code: "usd".to_string(),
@@ -304,6 +307,7 @@ async fn admin_pricing_native_update_variant_price_persists_decimal_and_legacy_c
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingPriceDraft {
             currency_code: "kwd".to_string(),
@@ -368,6 +372,7 @@ async fn admin_pricing_native_update_variant_price_clears_compare_at_on_existing
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingPriceDraft {
             currency_code: "usd".to_string(),
@@ -387,6 +392,7 @@ async fn admin_pricing_native_update_variant_price_clears_compare_at_on_existing
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingPriceDraft {
             currency_code: "usd".to_string(),
@@ -448,6 +454,7 @@ async fn admin_pricing_native_update_variant_price_requires_products_update_perm
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingPriceDraft {
             currency_code: "USD".to_string(),
@@ -501,6 +508,7 @@ async fn admin_pricing_native_update_variant_price_rejects_compare_at_below_amou
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingPriceDraft {
             currency_code: "usd".to_string(),
@@ -516,11 +524,7 @@ async fn admin_pricing_native_update_variant_price_rejects_compare_at_below_amou
     .await
     .expect_err("invalid compare_at should be rejected");
 
-    assert!(
-        error
-            .to_string()
-            .contains("Compare at price must be greater than amount")
-    );
+    assert!(error.to_string().contains("PRICING_REQUEST_INVALID"));
 
     let detail = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
@@ -614,6 +618,7 @@ async fn admin_pricing_native_update_variant_price_rejects_compare_at_below_amou
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingPriceDraft {
             currency_code: "usd".to_string(),
@@ -629,11 +634,7 @@ async fn admin_pricing_native_update_variant_price_rejects_compare_at_below_amou
     .await
     .expect_err("invalid compare_at should be rejected for override");
 
-    assert!(
-        error
-            .to_string()
-            .contains("Compare at price must be greater than amount")
-    );
+    assert!(error.to_string().contains("PRICING_REQUEST_INVALID"));
 
     let detail = embedded_pricing_service(db.clone(), mock_transactional_event_bus())
         .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(

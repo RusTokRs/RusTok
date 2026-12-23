@@ -22,23 +22,19 @@ function fixture(options = {}) {
   const runtimeSource = options.missingRuntime
     ? "pub struct CommerceGraphqlRuntimeData;"
     : `
-      use rustok_product::ProductCatalogReadRuntime;
-      tokio::task_local! { static CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME: ProductCatalogReadRuntime; }
-      struct CommerceGraphqlRuntimeData { product_catalog_read_runtime: ProductCatalogReadRuntime }
-      impl CommerceGraphqlRuntimeData { pub fn product_catalog_read_runtime(&self) { } }
-      fn scope() { runtime_data.product_catalog_read_runtime(); CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME; }
-      fn attach_schema_data() { inputs.shared_get::<ProductCatalogReadRuntime>().ok_or(CommerceGraphqlRuntimeError::MissingHostDependency("ProductCatalogReadRuntime"))?; }
-      pub(crate) fn product_catalog_read_runtime_for_current_graphql_scope() { try_with(Clone::clone); ProductCatalogReadRuntime::in_process_with_collaborators(db, event_bus, Some(pricing), Some(inventory), None,); }
+      struct CommerceGraphqlRuntimeData { product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>> }
+      fn selected_product_read_from_host() { host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>(); }
+      pub(crate) fn selected_product_catalog_read_port() { ${options.inputsFirst ? "return selected_product_read_from_host(inputs.host()); return data.product_catalog_read_port.clone();" : "return data.product_catalog_read_port.clone(); return selected_product_read_from_host(inputs.host());"} }
     `;
   write(root, "crates/modules/rustok-commerce/src/graphql_runtime.rs", runtimeSource);
   const wrapperCatalog = options.wrapperCatalog ? "CatalogService::new;" : "";
   const mutationScope = options.missingScope
     ? ""
-    : ".with_product_catalog_read_runtime(product_catalog_read_runtime_for_current_graphql_scope());";
+    : ".with_product_catalog_read_port(selected_product_catalog_read_port());";
   write(
     root,
     "crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs",
-    `pub async fn complete_storefront_checkout_input() { runtime.product_catalog_read_runtime(); complete_storefront_checkout_input_with_product_runtime; ${wrapperCatalog} }`,
+    `pub async fn complete_storefront_checkout_input() { runtime.selected_product_catalog_read_port(); ${wrapperCatalog} }`,
   );
   write(
     root,
@@ -134,4 +130,8 @@ test("GraphQL checkout guard rejects stale registry state", () => {
 
 test("GraphQL checkout guard rejects missing plan handoff", () => {
   reject({ omitPlan: true }, /Product implementation plan/);
+});
+
+test("GraphQL checkout rejects alternate inputs overriding mounted Product selection", () => {
+  reject({ inputsFirst: true }, /prioritize mounted data/);
 });

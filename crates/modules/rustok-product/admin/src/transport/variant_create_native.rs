@@ -73,7 +73,7 @@ pub(super) async fn create_variant_native(
 ) -> Result<VariantCreateOutcome, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (runtime, auth, tenant, locale) =
+        let (port, auth, tenant, locale) =
             catalog_update_scope(&tenant_id, &actor_id, &locale).await?;
         if !crate::core::variant_create::valid_input(&input)
             || !crate::core::write_journal::valid_uuid(&idempotency_key)
@@ -91,8 +91,7 @@ pub(super) async fn create_variant_native(
             Some(product_id),
             &idempotency_key,
         )?;
-        let result = runtime
-            .command_port()
+        let result = port
             .create_variant(context, product_id, owner_input(input)?)
             .await;
         Ok(match result {
@@ -106,9 +105,9 @@ pub(super) async fn create_variant_native(
                 tracing::warn!(operation = "create_product_variant", kind = ?error.kind,
                     code_length = error.code.len(), retryable = error.retryable,
                     "Product native SKU creation did not return success");
-                match crate::core::variant_create::normalized_refusal(&error.code)
-                    .filter(|_| rustok_product::product_catalog_command_error_is_terminal(&error))
-                {
+                match crate::core::variant_create::normalized_refusal(&error.code).filter(|_| {
+                    rustok_product_ports::product_catalog_command_error_is_terminal(&error)
+                }) {
                     Some(code) => VariantCreateOutcome::Rejected {
                         code: code.to_owned(),
                     },

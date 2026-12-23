@@ -22,10 +22,8 @@ ssr = [
   "rustok-grid-leptos/ssr",
   "dep:leptos_axum",
   "dep:rustok-channel-ports",
-  "dep:rustok-core",
-  "dep:rustok-pricing",
+  "dep:rustok-pricing-ports",
     "dep:rustok-product-ports",
-  "dep:sea-orm",
   "dep:tokio",
   "rustok-api/server",
 ]
@@ -44,10 +42,8 @@ rustok-api = { workspace = true, default-features = false }
 rustok-ui-i18n.workspace = true
 leptos-ui-routing.workspace = true
 rustok-channel-ports = { workspace = true, optional = true }
-rustok-core = { workspace = true, optional = true }
-rustok-pricing = { workspace = true, optional = true }
+rustok-pricing-ports = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
-sea-orm = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 rust_decimal.workspace = true
@@ -56,6 +52,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-core.workspace = true
 async-trait.workspace = true
 rustok-outbox.workspace = true
 rustok-cart.workspace = true

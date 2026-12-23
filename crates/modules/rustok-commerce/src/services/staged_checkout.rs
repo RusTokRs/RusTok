@@ -668,7 +668,7 @@ fn checkout_port_error(stage: &'static str, error: PortError) -> CheckoutError {
     }
 }
 
-/// An admitted Cart may read its completed checkout without an Inventory binding.
+/// An admitted Cart may read its completed checkout without Product or Inventory bindings.
 pub(crate) async fn read_completed_checkout(
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,

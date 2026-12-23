@@ -3708,7 +3708,17 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
         request_context(tenant_id, "de"),
         None,
     );
-    let without_region = build_schema_with_region(
+    // Commerce's metadata reader is absent, while selected Pricing retains its
+    // own verified Region authority. This must not reintroduce local quote IO.
+    let without_region = build_schema_with_region_and_pricing_region(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "de"),
+        None,
+        None,
+        Some(rustok_region::in_process_region_read_port(db.clone())),
+    );
+    let without_both = build_schema_with_region(
         &db,
         tenant_context(tenant_id),
         request_context(tenant_id, "de"),
@@ -3725,6 +3735,19 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
             cart.id,
         )
     };
+    let unpriced = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        without_both.execute(payment()),
+    )
+    .await;
+    assert_eq!(unpriced.errors.len(), 1);
+    assert_eq!(
+        unpriced.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("CART_REPRICE_FAILED"))
+    );
     let denied = rustok_cart::with_guest_cart_request_scope(
         guest_token.clone(),
         without_region.execute(payment()),
@@ -3751,6 +3774,19 @@ async fn storefront_graphql_checkout_reuses_cart_payment_collection_for_guest_ca
     .await;
     assert!(reused.errors.is_empty(), "{:?}", reused.errors);
     assert_eq!(reused.data.into_json().unwrap(), created);
+    let unpriced_reuse = rustok_cart::with_guest_cart_request_scope(
+        guest_token.clone(),
+        without_both.execute(payment()),
+    )
+    .await;
+    assert_eq!(unpriced_reuse.errors.len(), 1);
+    assert_eq!(
+        unpriced_reuse.errors[0]
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.get("code")),
+        Some(&async_graphql::Value::from("CART_REPRICE_FAILED"))
+    );
 
     let response = rustok_cart::with_guest_cart_request_scope(guest_token, async {
         schema

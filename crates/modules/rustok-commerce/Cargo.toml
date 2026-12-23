@@ -38,14 +38,15 @@ server = [
     "dep:rustok-customer-ports",
     "dep:rustok-product",
     "dep:rustok-product-ports",
-    "dep:rustok-product-relations",
+    "dep:rustok-product-relations-ports",
     "dep:rustok-brand",
     "dep:rustok-media-ports",
-    "dep:rustok-product-bundles",
+    "dep:rustok-product-bundles-ports",
     "dep:rustok-region",
     "dep:rustok-tax",
     "dep:rustok-tax-ports",
     "dep:rustok-pricing",
+    "dep:rustok-pricing-ports",
     "dep:rustok-inventory",
     "dep:rustok-order",
     "dep:rustok-payment",
@@ -98,14 +99,15 @@ rustok-cart = { workspace = true, optional = true }
 rustok-cart-ports = { workspace = true, optional = true }
 rustok-product = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
-rustok-product-relations = { workspace = true, optional = true }
+rustok-product-relations-ports = { workspace = true, optional = true }
 rustok-brand = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true }
-rustok-product-bundles = { workspace = true, optional = true }
+rustok-product-bundles-ports = { workspace = true, optional = true }
 rustok-region = { workspace = true, optional = true }
 rustok-tax = { workspace = true, optional = true }
 rustok-tax-ports = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
+rustok-pricing-ports = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
 rustok-inventory-ports = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true, features = ["server"] }
@@ -274,4 +276,14 @@ required-features = ["server"]
 [[test]]
 name = "storefront_returns_graphql_test"
 path = "tests/storefront_returns_graphql_test.rs"
+required-features = ["server"]
+
+[[test]]
+name = "relations_public_contract_test"
+path = "tests/relations_public_contract_test.rs"
+required-features = ["server"]
+
+[[test]]
+name = "bundles_public_contract_test"
+path = "tests/bundles_public_contract_test.rs"
 required-features = ["server"]

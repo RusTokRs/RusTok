@@ -151,7 +151,7 @@ fn map_product_unique_violation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ports::{NoopProductTaxonomyPort, ProductTaxonomyPort};
+    use crate::ports::{NativeProductTaxonomyPort, NoopProductTaxonomyPort};
     use rustok_test_utils::mock_transactional_event_bus;
     use sea_orm::Database;
     use std::sync::Arc;
@@ -161,7 +161,7 @@ mod tests {
         let database = Database::connect("sqlite::memory:")
             .await
             .expect("database should connect");
-        let taxonomy: Arc<dyn ProductTaxonomyPort> = Arc::new(NoopProductTaxonomyPort);
+        let taxonomy: Arc<NativeProductTaxonomyPort> = Arc::new(NoopProductTaxonomyPort);
         let catalog = CatalogService::new(database, mock_transactional_event_bus())
             .with_taxonomy_port(taxonomy.clone());
 
@@ -186,7 +186,7 @@ pub struct CatalogService {
     pub(crate) storefront_card_price_port:
         Option<std::sync::Arc<dyn rustok_pricing_ports::StorefrontCardPriceReadPort>>,
     pub(crate) inventory_port: Option<std::sync::Arc<crate::ports::NativeProductInventoryPort>>,
-    pub(crate) taxonomy_port: Option<std::sync::Arc<dyn crate::ports::ProductTaxonomyPort>>,
+    pub(crate) taxonomy_port: Option<std::sync::Arc<crate::ports::NativeProductTaxonomyPort>>,
     pub(crate) category_parents_port:
         Option<std::sync::Arc<dyn rustok_taxonomy_ports::ProductCategoryParentsReadPort>>,
     taxonomy_term_names_port:
@@ -279,7 +279,7 @@ impl CatalogService {
 
     pub fn with_taxonomy_port(
         mut self,
-        port: std::sync::Arc<dyn crate::ports::ProductTaxonomyPort>,
+        port: std::sync::Arc<crate::ports::NativeProductTaxonomyPort>,
     ) -> Self {
         self.taxonomy_port = Some(port);
         self
@@ -308,7 +308,7 @@ impl CatalogService {
             .unwrap_or_else(|| std::sync::Arc::new(crate::ports::NoopProductInventoryPort))
     }
 
-    pub(crate) fn taxonomy(&self) -> std::sync::Arc<dyn crate::ports::ProductTaxonomyPort> {
+    pub(crate) fn taxonomy(&self) -> std::sync::Arc<crate::ports::NativeProductTaxonomyPort> {
         self.taxonomy_port
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(crate::ports::NoopProductTaxonomyPort))

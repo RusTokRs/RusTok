@@ -1,5 +1,11 @@
 # rustok-pricing
 
+For consumers, the canonical `rustok-pricing-ports` package exposes the nine
+Pricing read and four write operations, request/observation DTOs and safe
+public error policy without owner runtime or ORM. Native factories and
+storage/money validation remain in this crate. The existing card-price RPC is
+unchanged; the other ports are transport-neutral, not a claim of a new RPC.
+
 ## Purpose
 
 `rustok-pricing` is the default pricing submodule of the `Ecommerce` family.
@@ -194,8 +200,8 @@ Regression sources are added but unrun; the limitations below still apply.
   in the implementation environment. Static formatting/type checks do not prove SQL,
   async traits/macros, isolation, deadline cancellation or mounted parity.
 - The four `PricingWritePort` operations check an idempotency key but do not persist
-  command receipts or expose expected-price state/CAS. Native mutation flows still
-  include direct Pricing owner-service calls. Do not apply Product's receipt/journal
+  command receipts or expose expected-price state/CAS. Native Pricing Admin mutation flows now use selected Pricing write ports;
+  private owner SDK and explicit native composition remain. Do not apply Product's receipt/journal
   guarantees to Pricing writes or advertise durable retries for them.
 - Price List rule/scope event/invalidation completeness must be implemented before
   price caching. This quote block adds no cache or promotion provider fallback.

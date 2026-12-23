@@ -180,6 +180,11 @@ are not reported by that rule. JSON clone-for-status review is limited to
 qualified deserialization of an explicit clone where the result is
 immediately reduced to `is_ok()` or `is_err()`. It does not assume that
 borrowing is always cheaper or that custom visitors behave identically.
+JSON clone review also covers qualified from_value(clone) followed by
+map_err/ok when a decoded result is consumed, and a leading typed
+Option<&serde_json::Value> clone before a pure JSON kind filter. The
+iterator-only eager-cloning shape remains with default Clippy; moving or
+borrowing a JSON value is a review decision, not an automatic fix.
 
 Native memory review also recognizes directly discarded Box/Rc/Arc into_raw results, immediately forgotten fresh owners, immediate raw ownership and ManuallyDrop round trips, repeated literal byte-array zero fills, and empty or literal-only unsafe blocks. The MaybeUninit proof rule distinguishes immediate uninit/assume_init from other initialization audit candidates. These checks do not resolve allocator contracts, pointer provenance, aliasing, type validity or arbitrary ownership flow.
 

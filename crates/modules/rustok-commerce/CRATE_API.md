@@ -22,7 +22,8 @@
 
 - **`rustok-customer-ports`**: Buyer identity via the host-selected reader; embedded Customer is not a runtime module dependency.
 - **`rustok-cart`**: Active shopping carts, line items, and cart validation for checkout conversion.
-- **`rustok-product` & `rustok-pricing`**: Product/SKU identity and authoritative context/tier pricing. Tax remains a separate owner contract.
+- **`rustok-product-ports`**: Selected Product catalog projection, commands, schema and Media maintenance. Mounted REST/GraphQL holds only selected catalog/structure/media/list/detail bindings, not a concrete Product runtime. Owner runtime imports remain for detached compatibility and other domain DTO/error/service surfaces. Pricing read and write are independently selected from the canonical `rustok-pricing-ports` declarations; absent custom capabilities never synthesize a local owner. The same package supplies their DTOs and safe error presentation; Pricing root imports remain only for explicit native compatibility composition. **Pricing** supplies its own selected authoritative context/tier quotes; Tax remains separate.
+- **`rustok-product-relations-ports`**: selected backend owner reads, recommendations and receipt-bound commands. Mounted GraphQL only maps trusted caller context and canonical public request/result DTOs. Relations selects Product visibility and optional Pricing itself; all schemas, including detached schemas, require an explicitly supplied public Relations provider. No Relations owner runtime is imported by Commerce. Existing UI GraphQL schema is unchanged.
 - **`rustok-inventory`**: Identity reservations for staged checkout, public-channel availability, and fulfillment-owned shipment/return stock movement. Order placement alone is not a stock decrement.
 - **`rustok-order`**: Order lifecycle state machine, order persistence, and line item tracking.
 - **`rustok-payment`**: Payment transaction capture, authorization, and refund orchestration.
@@ -40,6 +41,13 @@
 - `pub async fn read_storefront_cart_line_quote(...)`: shared Cart-to-Pricing orchestration
   adapter over a supplied `PricingReadPort`, admitted `PortContext`, saved `CartResponse`,
   original line UUID and requested positive quantity; returns Pricing's owner snapshot.
+- `StorefrontCheckoutRuntime::from_host_shipping_option_reader(host, events)` resolves
+  the selected optional public Product catalog read port without constructing a local owner.
+  `with_product_catalog_read_port(Option<Arc<dyn ProductCatalogReadPort>>)` binds the same
+  capability for REST/GraphQL orchestration. `storefront_staged_checkout_runtime::complete_storefront_checkout_input`
+  is the shared staged completion entrypoint; the command wrapper `complete_storefront_checkout`
+  delegates to it. No duplicate Product runtime parameter. Fresh checkout requires the selected
+  Product and Inventory bindings; exact admitted completed receipt replay does not.
 - `pub enum CommerceError`, `pub type CommerceResult<T>`
 
 ## Split boundary

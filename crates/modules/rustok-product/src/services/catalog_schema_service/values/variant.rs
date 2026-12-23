@@ -135,7 +135,7 @@ impl ProductCatalogSchemaService {
     /// batches without opening a nested transaction or publishing a second aggregate event.
     pub(crate) async fn apply_variant_attribute_value_batches_in_tx(
         txn: &DatabaseTransaction,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        taxonomy_port: &crate::ports::NativeProductTaxonomyPort,
         tenant_id: Uuid,
         variant_id: Uuid,
         batches: &[crate::dto::ProductAttributeValueBatch],

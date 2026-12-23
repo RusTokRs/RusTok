@@ -110,8 +110,7 @@ for (const required of [
   "fn product_schema_read_port_context(",
   ".with_deadline(std::time::Duration::from_secs(2))",
   "fn product_schema_read_port(",
-  "product_catalog_read_runtime_for_current_graphql_scope(",
-  ".schema_read_port()",
+  "selected_product_schema_read_port(",
   '"product.schema_read_unavailable"',
 ]) {
   requireText(commerceQuery, required, `Commerce schema read boundary must contain ${required}`);

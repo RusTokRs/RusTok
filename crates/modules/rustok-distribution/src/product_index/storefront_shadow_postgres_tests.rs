@@ -641,7 +641,14 @@ impl TaxonomyTermNamesReadPort for CategoryTaxonomyFixture {
 }
 
 #[async_trait::async_trait]
-impl ProductTaxonomyPort for CategoryTaxonomyFixture {
+impl
+    ProductTaxonomyPort<
+        sea_orm::DatabaseConnection,
+        sea_orm::DatabaseTransaction,
+        rustok_product::CommerceError,
+        rustok_product::category_image_admin::CategoryImageScope,
+    > for CategoryTaxonomyFixture
+{
     async fn resolve_term_names_in_tx(
         &self,
         txn: &sea_orm::DatabaseTransaction,

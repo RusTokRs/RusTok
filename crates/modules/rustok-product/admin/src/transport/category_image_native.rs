@@ -19,8 +19,8 @@ pub enum CategoryImageSelection {
 }
 
 #[cfg(feature = "ssr")]
-impl From<rustok_product::category_image_admin::CategoryImageSnapshot> for AdminCategoryImage {
-    fn from(value: rustok_product::category_image_admin::CategoryImageSnapshot) -> Self {
+impl From<rustok_product_ports::CategoryImageSnapshot> for AdminCategoryImage {
+    fn from(value: rustok_product_ports::CategoryImageSnapshot) -> Self {
         Self {
             category_id: value.category_id.to_string(),
             image_media_id: value.image_media_id.map(|id| id.to_string()),
@@ -43,16 +43,14 @@ pub async fn product_admin_category_image(
     #[cfg(feature = "ssr")]
     {
         let (host, auth, tenant) = category_image_context(&tenant_id, &actor_id).await?;
-        rustok_product::category_image_admin::read_category_image(
-            &host,
-            &tenant,
-            &auth,
-            &locale,
-            parse_id(&category_id)?,
-        )
-        .await
-        .map(Into::into)
-        .map_err(super::native_server_adapter::map_schema_port_error)
+        selected_port(&host)?
+            .read_category_image(
+                trusted_context(&tenant, &auth, &locale),
+                parse_id(&category_id)?,
+            )
+            .await
+            .map(Into::into)
+            .map_err(super::native_server_adapter::map_schema_port_error)
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -79,9 +77,7 @@ pub async fn product_admin_set_category_image(
     #[cfg(feature = "ssr")]
     {
         use super::native_server_adapter::map_schema_port_error;
-        use rustok_product::category_image_admin::{
-            CategoryImageWrite, parse_category_image_revision, write_category_image,
-        };
+        use rustok_product_ports::{CategoryImageWrite, parse_category_image_revision};
         let (host, auth, tenant) = category_image_context(&tenant_id, &actor_id).await?;
         let image_media_id = match selection {
             CategoryImageSelection::Assign { media_id } => Some(parse_id(&media_id)?),
@@ -89,20 +85,18 @@ pub async fn product_admin_set_category_image(
         };
         let expected_revision =
             parse_category_image_revision(&expected_revision).map_err(map_schema_port_error)?;
-        write_category_image(
-            &host,
-            &tenant,
-            &auth,
-            &locale,
-            parse_id(&category_id)?,
-            CategoryImageWrite {
-                expected_revision,
-                image_media_id,
-            },
-        )
-        .await
-        .map(Into::into)
-        .map_err(map_schema_port_error)
+        selected_port(&host)?
+            .write_category_image(
+                trusted_context(&tenant, &auth, &locale),
+                parse_id(&category_id)?,
+                CategoryImageWrite {
+                    expected_revision,
+                    image_media_id,
+                },
+            )
+            .await
+            .map(Into::into)
+            .map_err(map_schema_port_error)
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -152,4 +146,32 @@ async fn category_image_context(
         return Err(ServerFnError::new("Product authenticated context changed"));
     }
     Ok((host, auth, tenant))
+}
+
+#[cfg(feature = "ssr")]
+fn selected_port(
+    host: &rustok_api::HostRuntimeContext,
+) -> Result<std::sync::Arc<dyn rustok_product_ports::ProductCategoryImageAdminPort>, ServerFnError>
+{
+    host.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCategoryImageAdminPort>>>()
+        .flatten()
+        .ok_or_else(|| super::native_server_adapter::map_schema_port_error(rustok_product_ports::category_image_unavailable()))
+}
+
+#[cfg(feature = "ssr")]
+fn trusted_context(
+    tenant: &rustok_api::TenantContext,
+    auth: &rustok_api::AuthContext,
+    locale: &str,
+) -> rustok_product_ports::CategoryImageAdminContext {
+    rustok_product_ports::CategoryImageAdminContext {
+        tenant_id: tenant.id,
+        authenticated_tenant_id: auth.tenant_id,
+        actor_id: auth.user_id,
+        grant_type: auth.grant_type.clone(),
+        client_id: auth.client_id,
+        session_id: auth.session_id,
+        permissions: auth.permissions.clone(),
+        locale: locale.to_owned(),
+    }
 }

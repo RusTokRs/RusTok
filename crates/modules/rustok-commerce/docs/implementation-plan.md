@@ -421,16 +421,30 @@ receipt or downstream event/outbox completion is claimed; Product step 8 remains
   `ports` paths now use the same admitted wrapper; the raw persistence implementation is private.
   Touched Inventory entry logs retain bounded request facts, not caller payloads.
 
+### Mounted catalog and selected Pricing read/write continuation (2026-12-23)
+
+REST and GraphQL receive explicit optional Product catalog, structural proof,
+legacy HTTP list, filtered list, stock-hydrated detail, command/schema/Media
+capabilities. Mounted state no longer holds Product read runtime. Existing
+Cart quantity, context and payment preparation now select host Pricing and
+Inventory availability instead of recreating owners; the original observation
+guard, exact SKU/parent/quantity/currency/channel correlation and single guarded
+Cart write remain. Empty context updates may proceed without a Pricing reader;
+new SKU quotes fail closed without one. Pricing query/preview/write paths
+select read and write independently from host composition (no local fallback
+when an explicit provider lacks its other capability). Only a truly detached
+schema retains the compatibility baseline.
+
 ### Selected Product identity -> Pricing continuation (source only)
 
-The same full `ProductCatalogReadRuntime` now reaches canonical Pricing read/write factories,
-REST and resolver-scoped GraphQL Cart operations, shipping/context repricing, CheckoutRuntime,
-and the staged Pricing resolver. The richer completion APIs are
-`complete_storefront_checkout_with_product_runtime` and
-`complete_storefront_checkout_input_with_product_runtime`; a bare catalog Arc is insufficient
-because it loses lean identity selection. Native Product/Cart/Pricing and Order/Payment/
-Fulfillment preparation retain the host selection, with embedded baseline only when no host
-runtime was selected. Native admin metadata and quotes capture one runtime per request.
+Pricing read/write factories and Cart repricing retain the selected Product identity/native
+proof capabilities. The checkout plan itself needs only `ProductCatalogReadPort`; the three
+mounted transports now supply one selected optional read port to `StorefrontCheckoutRuntime`
+and share `complete_storefront_checkout_input`. Pricing separately receives its selected
+`PricingReadPort` (which retains its own identity admission). This removes duplicate runtime
+parameters and prevents an accidental second Product selection. Missing Product or Inventory
+blocks fresh checkout but permits exact authorized completed receipt replay. Native
+Product/Cart/Pricing and Order/Payment/Fulfillment preparation retain host selection.
 
 Pricing validates exact tenant/SKU/optional parent and response order before money IO; bounded
 inspection pages use the same selected catalog/identity owner. Missing or failed capability is
@@ -2269,8 +2283,8 @@ and [source packet](../../rustok-inventory/contracts/evidence/source-index-consu
 
 ## Commerce extraction boundary review (2026-11-22)
 
-The mounted storefront checkout obtains its Product read port from the host-selected
-`ProductCatalogReadRuntime`. It runs a staged process with durable operation identities,
+The mounted storefront checkout obtains the authoritative optional public `ProductCatalogReadPort`
+from host composition, without a Product runtime carrier in Order Storefront. It runs a staged process with durable operation identities,
 leases, checkpoints, compensation and transactional operation events. See
 [`storefront_staged_checkout_runtime.rs`](../src/storefront_staged_checkout_runtime.rs),
 [`staged_checkout.rs`](../src/services/staged_checkout.rs), and

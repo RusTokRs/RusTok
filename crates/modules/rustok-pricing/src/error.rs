@@ -1,78 +1,7 @@
-//! Pricing-owned public presentation. Error payloads and rich metadata are never public copy.
-use rustok_api::{PortError, PortErrorKind};
+//! Pricing owner classification and diagnostics. Safe port presentation is published.
 use rustok_commerce_foundation::CommerceError;
-use uuid::Uuid;
-
-/// Safe public fields, with a fresh reference unrelated to resource IDs or rich trace IDs.
-#[derive(Debug)]
-pub struct PricingPublicError {
-    pub message: &'static str,
-    pub code: &'static str,
-    pub retryable: bool,
-    pub correlation_id: Uuid,
-}
-
-impl std::fmt::Display for PricingPublicError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "{} (code: {}; reference: {})",
-            self.message, self.code, self.correlation_id
-        )
-    }
-}
-
-impl std::error::Error for PricingPublicError {}
-
-fn public_error(kind: &PortErrorKind, owner_retryable: bool) -> PricingPublicError {
-    let (code, message) = match kind {
-        PortErrorKind::Validation => ("PRICING_REQUEST_INVALID", "Pricing request is invalid"),
-        PortErrorKind::NotFound => (
-            "PRICING_RESOURCE_NOT_FOUND",
-            "Pricing resource was not found",
-        ),
-        PortErrorKind::Conflict => (
-            "PRICING_STATE_CONFLICT",
-            "Pricing operation conflicts with the current state",
-        ),
-        PortErrorKind::Forbidden => (
-            "PRICING_ACCESS_DENIED",
-            "Pricing operation is not permitted",
-        ),
-        PortErrorKind::Unavailable | PortErrorKind::Timeout => (
-            "PRICING_TEMPORARILY_UNAVAILABLE",
-            "Pricing is temporarily unavailable",
-        ),
-        PortErrorKind::InvariantViolation => (
-            "PRICING_OPERATION_FAILED",
-            "Pricing operation could not be completed safely",
-        ),
-    };
-    PricingPublicError {
-        message,
-        code,
-        // The owner, not presentation, decides whether retrying the same request can help.
-        retryable: owner_retryable,
-        correlation_id: Uuid::new_v4(),
-    }
-}
-
-/// Pure port presentation; the boundary logs only bounded facts using this reference.
-/// Arbitrary port codes/messages are not trusted as public content.
-pub fn map_pricing_port_error(error: &PortError) -> PricingPublicError {
-    let mut public = public_error(&error.kind, error.retryable);
-    if error.kind == PortErrorKind::Unavailable
-        && matches!(
-            error.code.as_str(),
-            "pricing.product_identity_capability_unavailable"
-                | "pricing.product_write_capability_unavailable"
-        )
-    {
-        public.code = "PRICING_CAPABILITY_UNAVAILABLE";
-        public.message = "The selected Product owner does not support this pricing operation";
-    }
-    public
-}
+use rustok_pricing_ports::error::public_error;
+pub use rustok_pricing_ports::{PricingPublicError, map_pricing_port_error};
 
 /// Classify through the canonical Pricing owner policy and record bounded service facts.
 pub fn map_pricing_service_error(
@@ -89,7 +18,9 @@ pub fn map_pricing_service_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustok_api::{PortError, PortErrorKind};
     use rustok_core::error::{Error as CoreError, ErrorKind, RichError};
+    use uuid::Uuid;
 
     const SECRET: &str = "private-sql-sku-token@example.invalid";
 

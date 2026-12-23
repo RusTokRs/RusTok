@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
-use ::rustok_api::{PortContext, PortError, PortErrorKind, graphql::GraphqlRuntimeInputs};
-use ::rustok_channel_ports::ActiveChannelSelectionPort;
+use ::rustok_api::{PortContext, PortError, PortErrorKind};
 use ::rustok_core::events::TransactionalEventBus;
-use ::rustok_pricing::PricingReadPort as OwnerPricingReadPort;
-pub(crate) use ::rustok_pricing::{
+use ::rustok_pricing_ports::PricingReadPort as OwnerPricingReadPort;
+pub(crate) use ::rustok_pricing_ports::{
     ActivePriceListProjectionRequest, AdminProductPricingProjectionRequest, PriceResolutionContext,
     ResolveProductPricesRequest, StorefrontProductPricingListRequest,
     StorefrontProductPricingProjectionRequest,
@@ -190,31 +189,31 @@ pub(crate) trait PricingReadPort: Send + Sync {
         &self,
         context: PortContext,
         request: ResolveProductPricesRequest,
-    ) -> Result<::rustok_pricing::ResolvedProductPricesSnapshot, PricingQueryPortError>;
+    ) -> Result<::rustok_pricing_ports::ResolvedProductPricesSnapshot, PricingQueryPortError>;
 
     async fn list_storefront_product_pricing(
         &self,
         context: PortContext,
         request: StorefrontProductPricingListRequest,
-    ) -> Result<::rustok_pricing::StorefrontPricingProductList, PricingQueryPortError>;
+    ) -> Result<::rustok_pricing_ports::StorefrontPricingProductList, PricingQueryPortError>;
 
     async fn list_active_price_list_projections(
         &self,
         context: PortContext,
         request: ActivePriceListProjectionRequest,
-    ) -> Result<Vec<::rustok_pricing::ActivePriceListProjectionSnapshot>, PricingQueryPortError>;
+    ) -> Result<Vec<::rustok_pricing_ports::ActivePriceListProjectionSnapshot>, PricingQueryPortError>;
 
     async fn read_admin_product_pricing_projection(
         &self,
         context: PortContext,
         request: AdminProductPricingProjectionRequest,
-    ) -> Result<::rustok_pricing::AdminPricingProductDetail, PricingQueryPortError>;
+    ) -> Result<::rustok_pricing_ports::AdminPricingProductDetail, PricingQueryPortError>;
 
     async fn read_storefront_product_pricing_projection(
         &self,
         context: PortContext,
         request: StorefrontProductPricingProjectionRequest,
-    ) -> Result<Option<::rustok_pricing::StorefrontPricingProductDetail>, PricingQueryPortError>;
+    ) -> Result<Option<::rustok_pricing_ports::StorefrontPricingProductDetail>, PricingQueryPortError>;
 }
 
 /// Typed error-presentation adapter for the Commerce pricing query source.
@@ -226,43 +225,23 @@ pub(crate) struct PricingQueryReadPort {
     inner: Arc<dyn OwnerPricingReadPort>,
 }
 
-pub(crate) fn in_process_pricing_read_port(
+pub(crate) fn selected_pricing_query_port(
+    ctx: &::async_graphql::Context<'_>,
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
-    product_runtime: ::rustok_product::ProductCatalogReadRuntime,
-    inputs: Option<&GraphqlRuntimeInputs>,
-) -> Arc<dyn PricingReadPort> {
-    let inner: Arc<dyn OwnerPricingReadPort> = match inputs {
-        Some(inputs) => {
-            let channel = inputs.shared_get::<::rustok_pricing::PricingChannelRuntime>();
-            let active = match channel.as_ref() {
-                Some(runtime) => runtime.active_selection(),
-                None => inputs.shared_get::<Arc<dyn ActiveChannelSelectionPort>>(),
-            };
-            Arc::new(::rustok_pricing::InProcessPricingReadPort::from_service(
-                ::rustok_pricing::PricingService::new_with_product_catalog_read_runtime(
-                    db,
-                    event_bus,
-                    product_runtime,
-                )
-                .with_channel_runtime(channel)
-                .with_channel_selection(active)
-                .with_region_read_port(
-                    inputs.shared_get::<::rustok_pricing::PricingRegionReadPort>(),
+) -> Result<Arc<dyn PricingReadPort>, BoundaryError> {
+    let inner = crate::graphql_runtime::selected_pricing_read_port(ctx, db, event_bus).ok_or_else(
+        || {
+            PricingGraphqlMessage {
+                error: PortError::unavailable(
+                    "commerce.pricing_provider_missing",
+                    "Pricing provider is unavailable",
                 ),
-            ))
-        }
-        // Detached domain schemas explicitly use the embedded baseline.
-        // A mounted schema never uses it to recover a missing or failed provider.
-        None => ::rustok_pricing::in_process_pricing_read_port(
-            db.clone(),
-            event_bus,
-            product_runtime,
-            crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
-            Some(rustok_region::in_process_region_read_port(db.clone())),
-        ),
-    };
-    Arc::new(PricingQueryReadPort { inner })
+            }
+            .into_query_boundary()
+        },
+    )?;
+    Ok(Arc::new(PricingQueryReadPort { inner }))
 }
 
 #[::async_trait::async_trait]
@@ -271,7 +250,7 @@ impl PricingReadPort for PricingQueryReadPort {
         &self,
         context: PortContext,
         request: ResolveProductPricesRequest,
-    ) -> Result<::rustok_pricing::ResolvedProductPricesSnapshot, PricingQueryPortError> {
+    ) -> Result<::rustok_pricing_ports::ResolvedProductPricesSnapshot, PricingQueryPortError> {
         self.inner
             .resolve_product_prices(context, request)
             .await
@@ -282,7 +261,7 @@ impl PricingReadPort for PricingQueryReadPort {
         &self,
         context: PortContext,
         request: StorefrontProductPricingListRequest,
-    ) -> Result<::rustok_pricing::StorefrontPricingProductList, PricingQueryPortError> {
+    ) -> Result<::rustok_pricing_ports::StorefrontPricingProductList, PricingQueryPortError> {
         self.inner
             .list_storefront_product_pricing(context, request)
             .await
@@ -293,7 +272,7 @@ impl PricingReadPort for PricingQueryReadPort {
         &self,
         context: PortContext,
         request: ActivePriceListProjectionRequest,
-    ) -> Result<Vec<::rustok_pricing::ActivePriceListProjectionSnapshot>, PricingQueryPortError>
+    ) -> Result<Vec<::rustok_pricing_ports::ActivePriceListProjectionSnapshot>, PricingQueryPortError>
     {
         self.inner
             .list_active_price_list_projections(context, request)
@@ -305,7 +284,7 @@ impl PricingReadPort for PricingQueryReadPort {
         &self,
         context: PortContext,
         request: AdminProductPricingProjectionRequest,
-    ) -> Result<::rustok_pricing::AdminPricingProductDetail, PricingQueryPortError> {
+    ) -> Result<::rustok_pricing_ports::AdminPricingProductDetail, PricingQueryPortError> {
         self.inner
             .read_admin_product_pricing_projection(context, request)
             .await
@@ -316,7 +295,7 @@ impl PricingReadPort for PricingQueryReadPort {
         &self,
         context: PortContext,
         request: StorefrontProductPricingProjectionRequest,
-    ) -> Result<Option<::rustok_pricing::StorefrontPricingProductDetail>, PricingQueryPortError>
+    ) -> Result<Option<::rustok_pricing_ports::StorefrontPricingProductDetail>, PricingQueryPortError>
     {
         self.inner
             .read_storefront_product_pricing_projection(context, request)

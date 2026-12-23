@@ -87,15 +87,15 @@ requires(mountedGate, [
 ], 'Mounted Pricing channel admission');
 const pricingFactory = between(
   pricingShim,
-  'fn in_process_pricing_read_port(',
+  'fn selected_pricing_query_port(',
   '#[::async_trait::async_trait]',
 );
 requires(pricingFactory, [
-  'Some(inputs) =>',
-  '.with_channel_selection(inputs.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())',
-  'None => ::rustok_pricing::in_process_pricing_read_port(db, event_bus, product_runtime)',
-], 'Hosted Pricing channel selection');
-forbids(pricingFactory, /unwrap_or|or_else/, 'Hosted Pricing embedded fallback');
+  'selected_pricing_read_port(ctx, db, event_bus)',
+  'PricingQueryReadPort { inner }',
+], 'Hosted selected Pricing capability');
+forbids(pricingFactory, /in_process_pricing_read_port|PricingService::new|unwrap_or/, 'Hosted Pricing embedded fallback');
+
 
 for (const [resolverName, end] of [
   ['storefront_active_price_lists', 'storefront_pricing_catalog'],
@@ -105,7 +105,7 @@ for (const [resolverName, end] of [
   const body = between(query, `async fn ${resolverName}(`, `async fn ${end}`);
   requires(body, [
     'super::require_pricing_storefront_channel_enabled(ctx).await?',
-    'ctx.data_opt::<GraphqlRuntimeInputs>(),',
+    'selected_pricing_query_port(ctx, db.clone(), event_bus.clone())',
   ], resolverName);
   forbids(body, /require_storefront_channel_enabled\(/, resolverName);
 }

@@ -5,7 +5,9 @@ use rustok_cart::{
     AtomicCartCheckoutPricingResolver, CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan,
     CartPricingAdjustmentUpdate, CartResponse, PrepareCartCheckoutSnapshotRequest,
 };
-use rustok_pricing::{PricingReadPort, ResolveProductPriceRequest, ResolvedProductPriceSnapshot};
+use rustok_pricing_ports::{
+    PricingReadPort, ResolveProductPriceRequest, ResolvedProductPriceSnapshot,
+};
 use serde_json::Value;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -135,11 +137,20 @@ pub async fn prepare_storefront_cart_context(
     cart: &CartResponse,
     input: rustok_cart::UpdateCartContextInput,
 ) -> Result<rustok_cart::CartContextUpdateRequest, PortError> {
+    prepare_storefront_cart_context_with_selected_pricing(Some(pricing), context, cart, input).await
+}
+
+pub(crate) async fn prepare_storefront_cart_context_with_selected_pricing(
+    pricing: Option<&dyn PricingReadPort>,
+    context: PortContext,
+    cart: &CartResponse,
+    input: rustok_cart::UpdateCartContextInput,
+) -> Result<rustok_cart::CartContextUpdateRequest, PortError> {
     use rustok_cart::{
         CartContextPricing, CartContextPricingPlan, CartLineItemPricingUpdate,
         CartPricingContextGuard, CartPricingScope, CartStatus,
     };
-    use rustok_pricing::{
+    use rustok_pricing_ports::{
         MAX_PRICE_RESOLUTION_VARIANTS, PriceResolutionContext, ResolveProductPricesRequest,
     };
     use std::collections::BTreeMap;
@@ -195,6 +206,12 @@ pub async fn prepare_storefront_cart_context(
                         quantity: Some(quantity),
                     },
                 };
+                let pricing = pricing.ok_or_else(|| {
+                    PortError::unavailable(
+                        "commerce.storefront_pricing_provider_missing",
+                        "Storefront Pricing provider is unavailable",
+                    )
+                })?;
                 let batch = pricing
                     .resolve_product_prices(read_context.clone(), request)
                     .await?;
@@ -462,7 +479,7 @@ pub(crate) fn cart_quote_matches(
 fn checkout_resolution_error(error: PortError) -> PortError {
     // The owner decides retryability, including permanent Unavailable/Timeout refusals.
     // Presentation sanitizes diagnostics but must not turn missing capability into a retry loop.
-    let public = rustok_pricing::map_pricing_port_error(&error);
+    let public = rustok_pricing_ports::map_pricing_port_error(&error);
     let code = if matches!(
         error.kind,
         PortErrorKind::Unavailable | PortErrorKind::Timeout
@@ -791,10 +808,10 @@ mod tests {
             currency_code: "USD".to_string(),
         };
         let quote = ResolvedProductPriceSnapshot {
-            source: rustok_pricing::PriceResolutionSource::Base {
+            source: rustok_pricing_ports::PriceResolutionSource::Base {
                 price_id: Uuid::from_u128(6),
             },
-            context: rustok_pricing::PriceResolutionContext {
+            context: rustok_pricing_ports::PriceResolutionContext {
                 currency_code: request.currency_code.clone(),
                 region_id: request.region_id,
                 channel_id: request.channel_id,

@@ -7,6 +7,7 @@ async fn admin_graphql_exposes_shipping_profile_slug_for_products() {
     let actor_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
 
+    let catalog = catalog_with_bulky_shipping_profile(&db, tenant_id, catalog).await;
     let mut input = create_product_input();
     input.shipping_profile_slug = Some("Bulky".to_string());
     let created = catalog
@@ -1005,7 +1006,7 @@ async fn storefront_graphql_shipping_options_resolves_saved_cart_channel_without
     let tenant_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
     let channel_id = Uuid::new_v4();
-    seed_channel_binding(&db, tenant_id, channel_id, "saved-cart", true).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "saved-cart", true).await;
     let (metadata, guest_token) =
         rustok_cart::prepare_guest_cart_metadata(None, serde_json::json!({}));
     let cart = carts

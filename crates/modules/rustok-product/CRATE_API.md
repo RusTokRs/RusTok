@@ -10,7 +10,7 @@
 - `fulfillment`: Product shipping and fulfillment requirement definitions.
 - `migrations`: SeaORM database migrations for product schema and variant definitions.
 - `module`: Lifecycle descriptor `ProductModule` implementing `RusToKModule`.
-- `ports`: Owner-defined cross-boundary read ports and projection request types, including the shared `ProductTaxonomyPortFactory` composition seam.
+- `rustok-product-ports`: canonical cross-boundary read/write and native collaboration declarations, including generic `ProductTaxonomyPort` and selected `ProductCategoryImageAdminPort`. The runtime `ports` module chooses the concrete borrowed handle/error types in `NativeProductTaxonomyPort`; `ProductTaxonomyPortFactory` remains the native composition seam.
 - `services`: Domain services for catalog operations, schema handling, and media references.
   `services::catalog_references` provides tenant-scoped existence and Variant parent
   checks and source Product locking for co-located extensions inside their transaction.
@@ -33,7 +33,7 @@
 - **Runtime Extensions**:
   - `ProductRuntimeSelected` typed marker registered into `ModuleRuntimeExtensions`
   - `ProductSeoTargetProvider` registered via `rustok_seo_targets::register_seo_target_provider`
-  - `ProductTaxonomyPortFactory` supplied by Distribution when Product and Taxonomy are selected; native SSR injects the database-bound adapter into Product catalog/schema services
+  - `ProductTaxonomyPortFactory` supplied by Distribution when Product and Taxonomy are selected; the host injects the database-bound adapter into Product catalog/schema services; native SSR selects the published catalog/schema and category-image capabilities instead of constructing one
 - **Database Migrations**: Sea-ORM migrations defined in `src/migrations/mod.rs` with dependency on `taxonomy` migration sequence.
 
 ### Selected identity capability

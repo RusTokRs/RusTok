@@ -74,7 +74,7 @@ for (const [value, label] of [
 ]) requireText(storeRouter, value, label);
 
 for (const [value, label] of [
-  ['runtime\n        .product_catalog_read_runtime()', 'host-selected Product read port'],
+  ['runtime\n        .product_detail_read_port()?', 'host-selected Product read port'],
   ['.read_storefront_detail(', 'owner storefront detail call'],
   ['StorefrontProductProjectionRequest {', 'typed owner detail request'],
   ['StorefrontProductProjectionSubject::ProductId { product_id: id }', 'typed Product subject'],
@@ -122,8 +122,8 @@ for (const value of ['error = ?error', 'error.message', 'error.to_string()', 'er
 
 for (const [value, label] of [
   ['fn product_catalog_read_port(', 'HTTP Product read accessor'],
-  ['self.product_catalog_read_runtime.read_port()', 'HTTP Product read projection'],
-  ['shared_get::<rustok_product::ProductCatalogReadRuntime>()', 'host-selected Product runtime'],
+  ['self.product_detail_read_port', 'HTTP Product read projection'],
+  ['selected_product_detail_from_host(runtime)', 'host-selected Product runtime'],
 ]) requireText(httpRuntime, value, label);
 
 requireText(productContractsPorts, 'pub trait ProductCatalogReadPort', 'Product owner read port');

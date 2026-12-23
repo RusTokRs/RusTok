@@ -32,6 +32,14 @@ use sea_orm_migration::MigrationTrait;
 pub const MODULE_BINDING_RETIREMENT_MIGRATION: &str =
     "m20261224_000024_retire_channel_module_bindings";
 
+/// The process must not admit frontend traffic before the cutover that
+/// preserves meaningful legacy restrictions and freezes the old writers.
+pub async fn require_module_binding_retirement(
+    db: &sea_orm_migration::sea_orm::DatabaseConnection,
+) -> Result<(), sea_orm_migration::sea_orm::DbErr> {
+    m20261224_000024_retire_channel_module_bindings::require_retirement(db).await
+}
+
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20260325_000001_create_channels::Migration),

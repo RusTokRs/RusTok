@@ -25,7 +25,7 @@ Module-owned storefront UI package for `rustok-order`.
 
 `rustok-commerce-storefront` may pass aggregate checkout completion snapshots into this package and execute the async native/GraphQL orchestration callback, but checkout result presentation, complete-checkout request construction, and completion command metadata stay here.
 
-The native callback still calls the explicit `rustok_commerce::storefront_checkout_runtime` orchestration API during the handoff window, but the storefront package receives host state through `HostRuntimeContext` DB/event-bus handles rather than a host-wide `AppContext`.
+The native callback uses Commerce staged checkout orchestration and receives host state through `HostRuntimeContext` DB/event-bus handles rather than a host-wide `AppContext`. Commerce selects the public Product catalog read port once from the host; this package no longer imports Product runtime directly. A missing Product capability blocks fresh planning while an admitted, exact completed receipt can still replay.
 
 ## Private order reads
 

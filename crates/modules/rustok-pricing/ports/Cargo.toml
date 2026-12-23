@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Published read contracts for the RusToK Pricing owner"
+description = "Published read and write contracts for the RusToK Pricing owner"
 repository.workspace = true
 readme = "README.md"
 
@@ -15,6 +15,9 @@ grpc-server = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vend
 
 [dependencies]
 async-trait.workspace = true
+chrono.workspace = true
+rustok-product-ports.workspace = true
+serde.workspace = true
 rust_decimal.workspace = true
 rustok-api.workspace = true
 uuid.workspace = true

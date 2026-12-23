@@ -9,7 +9,7 @@ The directory call uses the trusted tenant, a service actor, a dedicated read
 claim and a two-second deadline.
 
 Mounted Pricing storefront queries use the selected
-`ChannelPublicModuleReadPort` for the request channel's Commerce admission.
+`ActiveChannelSelectionPort` for the request channel's exact active identity.
 Pricing catalog, product, quote, and price-list reads use the host-selected
 `ActiveChannelSelectionPort` for canonical Pricing scope. A missing provider
 does not fall back to local Channel storage or silently broaden a scoped

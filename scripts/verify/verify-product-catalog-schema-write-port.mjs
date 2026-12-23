@@ -86,7 +86,7 @@ forbidText(
 );
 for (const required of [
   "ProductCatalogSchemaWritePort",
-  ".schema_write_port()",
+  "selected_product_schema_write_port(",
   "product.schema_write_port_unavailable",
 ]) {
   requireText(commerceMutations, required, "mounted Commerce schema-write owner boundary");

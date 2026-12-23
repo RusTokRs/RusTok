@@ -19,73 +19,11 @@ use crate::{
     ProductStorefrontHttpReadPort, ProductStorefrontTagReadPort, ProductVariantIdentityReadPort,
 };
 
-/// The mounted filtered list operation. Facets and other reads retain their existing
-/// owner ports; this binding does not replace or wrap the entire Product read runtime.
-#[async_trait::async_trait]
-pub trait ProductStorefrontCatalogListPort: Send + Sync {
-    async fn list_filtered_published_products(
-        &self,
-        context: PortContext,
-        request: crate::FilteredPublishedProductsRequest,
-    ) -> Result<crate::StorefrontProductList, PortError>;
-}
-
-#[derive(Clone)]
-pub struct ProductStorefrontCatalogListRuntime {
-    port: Arc<dyn ProductStorefrontCatalogListPort>,
-}
-
-impl ProductStorefrontCatalogListRuntime {
-    pub fn new(port: Arc<dyn ProductStorefrontCatalogListPort>) -> Self {
-        Self { port }
-    }
-
-    pub async fn list_filtered_published_products(
-        &self,
-        context: PortContext,
-        request: crate::FilteredPublishedProductsRequest,
-    ) -> Result<crate::StorefrontProductList, PortError> {
-        let tag_id = request.query.tag_id;
-        let price_filter = request.query.price_filter.clone();
-        let page = self
-            .port
-            .list_filtered_published_products(context, request)
-            .await?;
-        if page.applied_tag_id != tag_id {
-            return Err(PortError::invariant_violation(
-                "product.storefront_catalog_tag_scope_mismatch",
-                "the Product catalog provider did not apply the requested tag",
-            ));
-        }
-        if page.applied_price_filter != price_filter {
-            return Err(PortError::invariant_violation(
-                "product.storefront_catalog_price_scope_mismatch",
-                "the Product catalog provider did not apply the requested price filter",
-            ));
-        }
-        Ok(page)
-    }
-
-    pub fn missing_binding() -> PortError {
-        PortError::unavailable(
-            "product.storefront_catalog_list_binding_unavailable",
-            "the Product storefront catalog list binding is unavailable",
-        )
-    }
-}
-
-pub use rustok_product_ports::ProductCatalogReadProfile;
-
-/// Buyer detail hydration selected by the host. This does not change owner
-/// identity reads, pricing quotes, checkout, or other catalog operations.
-#[async_trait::async_trait]
-pub trait ProductStorefrontStockHydrator: Send + Sync {
-    async fn hydrate_storefront_stock(
-        &self,
-        context: PortContext,
-        product: &mut crate::dto::ProductResponse,
-    ) -> Result<(), PortError>;
-}
+use rustok_product_ports::ProductStorefrontDetailReadPort;
+pub use rustok_product_ports::{
+    ProductCatalogReadProfile, ProductStorefrontCatalogListPort,
+    ProductStorefrontCatalogListRuntime, ProductStorefrontStockHydrator,
+};
 
 /// Canonical host-composed Product catalog read capability.
 ///
@@ -160,7 +98,7 @@ impl ProductCatalogReadRuntime {
         event_bus: TransactionalEventBus,
         pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
         inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
-        taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
+        taxonomy_port: Option<Arc<crate::ports::NativeProductTaxonomyPort>>,
     ) -> Self {
         Self::in_process_with_flex_schema(
             db,
@@ -177,7 +115,7 @@ impl ProductCatalogReadRuntime {
         event_bus: TransactionalEventBus,
         pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
         inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
-        taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
+        taxonomy_port: Option<Arc<crate::ports::NativeProductTaxonomyPort>>,
         flex_schema: Option<Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>,
     ) -> Self {
         let search_projection_ready =
@@ -461,6 +399,10 @@ impl ProductCatalogReadRuntime {
         })?
     }
 
+    pub fn storefront_detail_read_port(&self) -> Arc<dyn ProductStorefrontDetailReadPort> {
+        Arc::new(self.clone())
+    }
+
     /// Search must read the same owner service and collaborators selected for Product.
     /// External or partially configured runtimes intentionally expose no local source.
     pub fn search_projection_catalog_service(&self) -> Option<Arc<CatalogService>> {
@@ -597,7 +539,7 @@ impl ProductCatalogCommandRuntime {
         event_bus: TransactionalEventBus,
         pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
         inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
-        taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
+        taxonomy_port: Option<Arc<crate::ports::NativeProductTaxonomyPort>>,
     ) -> Self {
         let mut catalog = CatalogService::new(db.clone(), event_bus.clone());
         catalog.pricing_port = pricing_port;
@@ -667,7 +609,7 @@ impl ProductCatalogCommandRuntime {
 
     pub fn with_taxonomy_port(
         mut self,
-        port: Arc<dyn crate::ports::ProductTaxonomyPort>,
+        port: Arc<crate::ports::NativeProductTaxonomyPort>,
     ) -> Result<Self, PortError> {
         let catalog = self
             .embedded_catalog
@@ -709,6 +651,15 @@ impl ProductCatalogCommandRuntime {
 
     pub fn schema_write_port(&self) -> Option<Arc<dyn ProductCatalogSchemaWritePort>> {
         self.schema_write_port.clone()
+    }
+
+    /// The selected co-located Taxonomy participant, without a default/no-op
+    /// substitution. Category image admission uses the same owner as the
+    /// native Product command runtime.
+    pub(crate) fn selected_native_taxonomy_port(
+        &self,
+    ) -> Option<crate::ports::SharedProductTaxonomyPort> {
+        self.embedded_catalog.as_ref()?.taxonomy_port.clone()
     }
 
     /// Present only when the host selects this runtime's actual embedded Product owner.
@@ -917,7 +868,7 @@ impl ProductCatalogCommandRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ports::{NoopProductTaxonomyPort, ProductTaxonomyPort};
+    use crate::ports::{NativeProductTaxonomyPort, NoopProductTaxonomyPort};
     use rustok_test_utils::mock_transactional_event_bus;
     use sea_orm::Database;
 
@@ -964,7 +915,7 @@ mod tests {
         let database = Database::connect("sqlite::memory:")
             .await
             .expect("database should connect");
-        let taxonomy: Arc<dyn ProductTaxonomyPort> = Arc::new(NoopProductTaxonomyPort);
+        let taxonomy: Arc<NativeProductTaxonomyPort> = Arc::new(NoopProductTaxonomyPort);
 
         let runtime =
             ProductCatalogCommandRuntime::in_process(database, mock_transactional_event_bus())
@@ -977,5 +928,16 @@ mod tests {
             .expect("embedded schema service should remain available");
         assert!(Arc::ptr_eq(&taxonomy, &schema_service.taxonomy()));
         assert!(runtime.schema_write_port().is_some());
+    }
+}
+
+#[async_trait::async_trait]
+impl ProductStorefrontDetailReadPort for ProductCatalogReadRuntime {
+    async fn read_storefront_detail(
+        &self,
+        context: PortContext,
+        request: crate::StorefrontProductProjectionRequest,
+    ) -> Result<Option<crate::dto::ProductResponse>, PortError> {
+        ProductCatalogReadRuntime::read_storefront_detail(self, context, request).await
     }
 }

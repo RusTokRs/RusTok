@@ -73,14 +73,13 @@ for (const required of [
 
 for (const required of [
   "ProductCatalogCommandRuntime",
-  "CURRENT_COMMERCE_PRODUCT_CATALOG_COMMAND_RUNTIME",
-  "runtime_data.product_catalog_command_runtime()",
-  "product_catalog_command_runtime_for_current_graphql_scope(",
+  "selected_product_command_from_host(",
+  "selected_product_command_port(",
   "ProductCatalogCommandRuntime::in_process_with_collaborators(",
   "rustok_pricing::in_process_product_pricing_port(",
   "Some(rustok_product::in_process_product_variant_pricing_reference_port())",
-  "product_catalog_command_runtime: ProductCatalogCommandRuntime",
-  "pub fn product_catalog_command_runtime(&self) -> ProductCatalogCommandRuntime",
+  "product_catalog_command_port: Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>",
+  "return data.product_catalog_command_port.clone()",
   ".shared_get::<ProductCatalogCommandRuntime>()",
   "CommerceGraphqlRuntimeError::MissingHostDependency(",
   '"ProductCatalogCommandRuntime"',
@@ -89,8 +88,8 @@ for (const required of [
 }
 
 for (const required of [
-  "ProductCatalogCommandRuntime",
-  "product_catalog_command_runtime_for_current_graphql_scope(",
+  "ProductCatalogCommandPort",
+  "selected_product_command_port(",
   "MAX_PRODUCT_GRAPHQL_IDEMPOTENCY_KEY_LENGTH: usize = 191",
   "PRODUCT_COMMAND_DEADLINE: Duration = Duration::from_secs(2)",
   "idempotency_key: String",
@@ -174,8 +173,7 @@ for (const [slice, operation, permission, portCall, productIdentity] of [
     "product_command_context(",
     productIdentity,
     `"${operation}"`,
-    "product_command_runtime(ctx)?",
-    ".command_port()",
+    "product_command_port(ctx, &port_context,",
     portCall,
     "product_command_port_error(",
   ]) {
@@ -231,7 +229,7 @@ forbidText(
 );
 for (const required of [
   "ProductCatalogSchemaWritePort",
-  ".schema_write_port()",
+  "selected_product_schema_write_port(",
   "product.schema_write_port_unavailable",
 ]) {
   requireText(mutations, required, "Product schema-write owner boundary");

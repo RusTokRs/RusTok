@@ -117,27 +117,30 @@ assertAll('crates/modules/rustok-blog/CRATE_API.md', [
 ]);
 
 assertAll('crates/modules/rustok-commerce/src/storefront_shop_routes.rs', [
-  'public_channel_modules_available(',
-  '&["commerce", "product"]',
+  'public_channel_identity_available(',
 ]);
 const commerceChannel = assertAll('crates/modules/rustok-commerce/src/storefront_channel.rs', [
-  'ChannelPublicModuleSelector::IdAndSlug',
-  'shared_get::<Arc<dyn ChannelPublicModuleReadPort>>()',
-  'for &module in modules',
-  'public_channel_modules_available_with_port(provider.as_deref(), tenant_id, request, modules)',
+  'ChannelSelection::IdAndSlug',
+  'shared_get::<Arc<dyn ActiveChannelSelectionPort>>()',
+  'public_channel_identity_available_with_port(provider.as_deref(), tenant_id, request)',
 ]);
 const publicAdmission = commerceChannel
-  .split('async fn public_channel_modules_available(')[1]
+  .split('async fn public_channel_identity_available(')[1]
   ?.split('pub(crate) fn normalize_public_channel_slug(')[0];
 if (!publicAdmission
   || !publicAdmission.includes('provider.ok_or_else(')
-  || !publicAdmission.includes('.is_public_module_available(')
+  || !publicAdmission.includes('.resolve_active_selection(')
+  || !publicAdmission.includes('identity.tenant_id == tenant_id')
+  || !publicAdmission.includes('identity.id == id')
+  || !publicAdmission.includes('identity.slug == slug')
+  || !publicAdmission.includes('tokio::time::timeout(')
+  || publicAdmission.includes('module_slug')
   || publicAdmission.includes('ChannelService::new')
   || publicAdmission.includes('get_channel_by_slug')) {
-  fail('Shop and catalog admission must use the host-selected Channel port');
+  fail('Shop and catalog admission must verify exact identity through the host-selected Channel port');
 }
 assertAll('crates/modules/rustok-commerce/src/graphql/catalog_channel.rs', [
-  'public_channel_modules_available(host, tenant.id, request, modules)',
+  'public_channel_identity_available(host, tenant.id, request)',
 ]);
 assertAll('crates/modules/rustok-commerce/src/graphql/query.rs', [
   'shop_route_channel_admitted(host, tenant.id, request)',
@@ -147,14 +150,14 @@ assertAll('crates/modules/rustok-commerce/storefront/src/transport/mod.rs', [
 ]);
 
 assertAll('crates/modules/rustok-commerce/src/controllers/store/mod.rs', [
-  'public_channel_modules_available_with_port(',
-  'runtime.channel_public_module_read_port.as_deref()',
-  "The commerce module is not available for the current channel",
+  'public_channel_identity_available_with_port(',
+  'runtime.stored_channel_admission.as_deref()',
+  "The current storefront channel is unavailable",
   'request_context',
 ]);
 assertAll('crates/modules/rustok-commerce/src/graphql/mod.rs', [
-  'public_channel_modules_available(host, tenant_id, request_context, &[MODULE_SLUG])',
-  "Commerce is not enabled for the current channel",
+  'public_channel_identity_available(host, tenant_id, request_context)',
+  "The current storefront channel is unavailable",
 ]);
 assertAll('crates/modules/rustok-commerce/storefront/src/transport/native_server_adapter.rs', [
   'request_context.channel_slug',

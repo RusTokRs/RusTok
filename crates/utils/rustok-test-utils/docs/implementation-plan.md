@@ -1,5 +1,19 @@
 # rustok-test-utils implementation plan
 
+## Start here
+
+This work runs alongside [public contract migration](../../../../docs/roadmaps/platform-delivery.md#1-public-contracts-for-every-module).
+The first deliverable is a strict response check that fails on malformed
+JSON even when the status is correct. Build it with synthetic responses
+inside this crate. Work on the [fixture safeguards](#fixture-safeguards)
+before using shared databases or claiming rollback coverage.
+
+Keep the first changes local to `rustok-test-utils`. Use the existing Blog
+and Digital Keys tests as input. Coordinate consumer edits with their
+owners once the helpers pass. Leave production ports, Doctor, product
+builds and generator changes with their owners. No running platform,
+broker, external credentials or PostgreSQL instance is needed to start.
+
 ## Current state
 
 `rustok-test-utils` is the shared test-time composition crate. It provides
@@ -8,9 +22,17 @@ and schema assertions, event-bus/transport doubles, fixtures, identity
 helpers, and common assertions. It is used by the server and multiple domain
 modules and must remain confined to test dependencies; it owns no production
 runtime or domain behavior.
-The opt-in JWT fixture module generates independent RSA pairs in memory;
-Auth owns validation of the resulting document. Initial Auth and server
-consumers are migrated; broader fixture migration and execution remain open.
+The opt-in JWT module creates in-memory keyring fixtures. Auth owns
+validation. [Translation](../src/translation.rs) already provides reusable
+cursor replay and trimmed text boundary checks. Keep those checks with
+their existing consumers.
+
+Planning snapshot on 2026-12-23 at `1a419676bf`. Local Cargo metadata
+listed 27 direct consumers, all dev dependencies. The [contract surface
+test](../tests/contract_surface.rs) checks a plan marker and the [library
+contract test](../src/contract_tests.rs) checks documentation headings.
+Neither exercises a helper. Refresh this baseline in the execution
+checkout and record test results there. The checkboxes below are open.
 
 ## Boundary
 
@@ -20,30 +42,80 @@ consumers are migrated; broader fixture migration and execution remain open.
 - `rustok-core`, `rustok-events`, and `rustok-api` contracts remain canonical;
   test utilities provide fixtures and doubles rather than replacement runtime
   semantics.
-- The crate depends only on shared foundation/event test contracts. Domain
-  modules must not be pulled into its dependency graph.
+- Keep domain setup and decisions with the owner. Reuse the [existing
+  dependencies](../Cargo.toml), including the test-only Outbox adapter.
+  Keep new HTTP and GraphQL dependencies out of unrelated test builds.
+  Prefer testing values supplied by the consumer before adding adapters.
 
 ## Next results
 
-Start with [mounted consumer tests](#mounted-consumer-tests) for the
-[platform roadmap](../../../../docs/roadmaps/platform-delivery.md). Use the
-results to guide migration of the remaining callers.
+1. [ ] **Lock the public mock and fixture contract.** Add executable
+   tests through the crate's public imports. Preserve existing consumers.
+   Cover [response failures](#acceptance-cases), identity, database
+   isolation, event recording and time. Keep optional features isolated.
+2. [ ] **Prove the helpers in two consumers.** Follow the [adoption order](#adoption-order).
+   Keep the same business assertions and run the existing tests before
+   and after migration. Demonstrate a failure the original check missed.
+3. [ ] **Publish the tested recipe.** Synchronize [CRATE_API.md](../CRATE_API.md),
+   examples and owner evidence. Inventory actual server fixture callers
+   before proposing replacements. Remove duplication only after equivalent
+   coverage passes. Hand the tested recipe to the scaffold owner.
 
-1. **Finish the neutral server-test migration.** Replace remaining
-   legacy framework test-context use with reusable `rustok-test-utils` server/runtime
-   fixtures. Done when the server test
-   suite no longer needs framework test-context imports outside an explicitly
-   temporary, named migration bridge.
-2. **Lock the public mock and fixture contract.** Add focused regression tests
-   for database transaction isolation, fixture defaults, tenant/RBAC context,
-   event publication order, tenant filtering, and clear/reset behavior. Done
-   when a breaking helper change fails self-tests rather than a downstream
-   module suite.
-3. **Publish supported testing recipes from real consumers.** Maintain a small
-   scenario-to-helper guide for database, event/outbox, tenancy/RBAC, and
-   cross-module integration tests; remove duplicated local helpers only after
-   equivalent shared coverage exists. Done when new module tests can select a
-   documented shared pattern without importing production logic.
+## Fixture safeguards
+
+### Database isolation
+
+- [ ] **PostgreSQL ownership first.** [Name generation](../src/db.rs) uses
+  a truncated prefix, milliseconds and process ID. Calls in one process
+  can collide. A standalone local probe of those functions produced only
+  four distinct names in 1,000 same-prefix calls. This demonstrates the
+  naming risk without accessing PostgreSQL. Use a fresh unique suffix
+  within 63 bytes and treat successful exclusive creation as ownership.
+  A collision must fail or retry with a new name. Never drop a database
+  to make room for a test.
+- [ ] Trace existing drop-before-create callers, including [product images](../../../../apps/server/tests/product_image_translation_target_postgres.rs)
+  and [static settings](../../../../apps/server/tests/static_settings_translation_target_postgres.rs).
+  Coordinate their migration with the owners. Test duplicate names, common
+  long prefixes, invalid identifiers and URL query preservation locally.
+  On an explicitly disposable PostgreSQL target, verify that a pre-existing
+  sentinel survives a collision. Test cleanup after success, migration
+  failure, panic and cancellation. Close connections, preserve both primary
+  and cleanup failures and identify any resources left for recovery.
+  Follow [fixture ownership](../../../../docs/standards/logic-hygiene-patterns.md#pattern-26-clean-up-only-created-fixtures-p-fixture-ownership).
+- [ ] **SQLite.** Plain setup currently allows five connections. Migrated
+  setup allows one. Check schema visibility and isolation under concurrent
+  use of both helpers. Cover migration errors and verify rollback from
+  a subsequent read. Exercise a real awaited query in `with_test_transaction`.
+  Revisit the ignored SQLite smoke test because the manifest enables the
+  driver. Reconcile the single-connection claim in the API reference.
+
+### Identity, time and effects
+
+- [ ] Verify [context helpers](../src/helpers.rs) against [Core authority](../../../libs/rustok-core/src/rbac.rs).
+  `super_admin_context()` currently returns system authority without a
+  user ID. Test an authenticated administrator, system, anonymous and
+  service actors separately. Preserve explicit fixture IDs, distinguish
+  permissions from service scopes and check revocation on a later request.
+- [ ] Cover [fixture defaults and overrides](../src/fixtures.rs), including
+  linked IDs and deliberately invalid inputs. Document which builders only
+  construct values. Keep domain validation in the owning module.
+- [ ] `wait_for` measures elapsed time with `std::time::Instant` and
+  sleeps on Tokio time. Use one time source for local deadlines. Exercise
+  immediate success, zero timeout, the deadline boundary, expiry and
+  cancellation under controlled time. Keep database time and lease tests
+  on the real integration path.
+- [ ] Separate attempted publication, accepted publication, durable
+  commit and delivery. [MockEventBus](../src/events.rs) records before
+  forwarding. The mock transport counts both domain and contract events
+  but `events_of_type` returns domain events only. Test both kinds, tenant
+  filtering, per-stream ordering, clone visibility, clear and independent
+  recorders. Document the difference between a shared clone and a fresh bus.
+- [ ] The [test fallback](../../../libs/rustok-core/src/events/transactional.rs)
+  can publish to an in-memory recorder before commit. Use the real
+  [transactional Outbox tests](../../../modules/rustok-outbox/tests/transactional_events_integration_test.rs)
+  to prove commit and rollback. Verify rejection of a non-transactional
+  transport separately with the fallback disabled. Never infer delivery
+  or a committed business effect from a mock count.
 
 ## Mounted consumer tests
 
@@ -78,6 +150,10 @@ let other_id = result.assert_no_errors().data_at::<Uuid>("createPost")?;
 For each negative control, deliberately corrupt one expectation and prove
 the helper reports the operation, failed assertion and safe field path.
 Exclude bodies, tokens, redeemable keys and personal data from diagnostics.
+Use synthetic markers and inspect the failure text, including nested
+decoding errors. Check the exact body limit and one byte over it, failures
+while reading a body, arrays, missing paths and explicit null. Keep schema
+execution distinct from HTTP authentication and middleware coverage.
 
 ### Adoption order
 
@@ -91,25 +167,36 @@ Exclude bodies, tokens, redeemable keys and personal data from diagnostics.
   recorded calls and controllable clocks to each test. Prove parallel
   isolation, retry deadlines and expiry without sleeping. Add mail, payment,
   storage, notification or AI doubles only at a demonstrated consumer port.
+  Exercise timeout, cancellation and retry with one stable operation ID.
+  Fail on an unmatched call before network access and on unused required
+  expectations at teardown. State which clients the double intercepts.
 - [ ] Publish the proven recipe for [generated checks](../../../../xtask/docs/implementation-plan.md#generated-api-tests).
   Keep separate real PostgreSQL clock, locking, restart, delivery and
   explicitly configured external adapter checks.
 
 ## Verification
 
-Record results for the helper regressions and both consumers separately.
-For the current targets use the following scoped commands.
+Run in the agent's checkout. Record revision, features, command, executed
+count, skips and failures per step. A filter matching zero tests or an
+unavailable service leaves the corresponding check open.
 
-- `cargo test -p rustok-test-utils --lib`
-- `cargo test -p rustok-blog --test post_edit_transport`
-- `cargo test -p rustok-digital-key --lib bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client`
+| When | Scoped checks |
+| --- | --- |
+| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly. |
+| Feature isolation | `cargo test --locked -p rustok-test-utils --lib --features jwt`. Compare the default and opt-in dependency graphs. |
+| SQLite baseline | `cargo test --locked -p rustok-test-utils --lib test_setup_test_db -- --include-ignored`. After resolving the skip, require it in the ordinary run. |
+| Blog | `cargo test --locked -p rustok-blog --test post_edit_transport` |
+| Digital Keys | `cargo test --locked -p rustok-digital-key --lib bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client` plus the new replay cases |
+| Transaction evidence | `cargo test --locked -p rustok-outbox --test transactional_events_integration_test` in a separate invocation. Confirm the rejection case actually runs. |
 
-Retain the existing checks.
-
-- `cargo test -p rustok-test-utils --features jwt`
-- `scripts/verify/verify-code-quality.sh` (test-utils remains dev-only for
-  consumers)
-- Targeted server test migration checks from the server test plan.
+Use `cargo metadata --locked --no-deps --format-version 1` to check every
+workspace consumer by package name and dependency kind, including renamed,
+target-specific and build dependencies. Require dev-only use. The current
+[shell check](../../../../scripts/verify/verify-code-quality.sh) misses nested
+crate manifests. Compare normal and build graphs of affected consumers
+with their test graphs to rule out runtime activation of test features.
+Repeat isolation cases concurrently and serially. Record disposable
+PostgreSQL evidence separately from the local suite.
 
 ## References
 

@@ -25,24 +25,28 @@ function fixture(options = {}) {
     root,
     "crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs",
     `
-    pub async fn complete_storefront_checkout_with_product_runtime(product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime) { complete_storefront_checkout_input_with_product_runtime(); }
-    pub async fn complete_storefront_checkout_input() { runtime.product_catalog_read_runtime(); ${compatibilityCatalog} }
-    pub async fn complete_storefront_checkout_input_with_product_runtime(product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime) { StorefrontCheckoutPricingResolver::new(runtime.selected_pricing_read_port()); CheckoutPlanBuilder::new(product_catalog_read_runtime.read_port()); ${composedCatalog} }
+    pub async fn complete_storefront_checkout() { complete_storefront_checkout_input(); ${compatibilityCatalog} }
+    pub async fn complete_storefront_checkout_input() { StorefrontCheckoutPricingResolver::new(runtime.selected_pricing_read_port()); runtime.selected_product_catalog_read_port(); CheckoutPlanBuilder::with_selected_region(product_catalog_read_port); read_completed_checkout(); ${composedCatalog} }
     `,
   );
+  write(root, "crates/modules/rustok-commerce/src/storefront_checkout_runtime.rs", `
+    struct StorefrontCheckoutRuntime { product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>> }
+    pub fn from_host_shipping_option_reader() { ${options.missingSelection ? "" : "host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>().flatten().with_product_catalog_read_port("} ${options.hostFallback ? "ProductCatalogReadRuntime::in_process" : ""} }
+    pub(crate) fn cart_shipping_runtime() {}
+  `);
   write(
     root,
     "crates/modules/rustok-order/storefront/src/transport/native_server_adapter/server_functions.rs",
     options.nativeDirect
       ? "CatalogService::new"
-      : `shared_get::<ProductCatalogReadRuntime>() .with_host_pricing_read_port(&runtime_ctx) complete_storefront_checkout_with_product_runtime(product_catalog_read_runtime, ) dependency = "ProductCatalogReadRuntime"`,
+      : `from_host_shipping_option_reader(&runtime_ctx, event_bus) .with_host_pricing_read_port(&runtime_ctx) storefront_staged_checkout_runtime::complete_storefront_checkout(`,
   );
   write(
     root,
     "crates/modules/rustok-order/storefront/Cargo.toml",
-    options.omitProductDependency
-      ? `[features]\nhydrate = ["leptos/hydrate"]\nssr = ["leptos/ssr"]\n[dependencies]`
-      : `[features]\nhydrate = ["leptos/hydrate"]\nssr = ["leptos/ssr", "dep:rustok-product"]\n[dependencies]\nrustok-product = { workspace = true, optional = true }`,
+    options.productDependency
+      ? `[features]\nhydrate = ["leptos/hydrate"]\nssr = ["leptos/ssr", "dep:rustok-product"]\n[dependencies]\nrustok-product = { workspace = true, optional = true }`
+      : `[features]\nhydrate = ["leptos/hydrate"]\nssr = ["leptos/ssr"]\n[dependencies]`,
   );
   const complete = options.registryPending
     ? ["ai-product", "marketplace-listing"]
@@ -113,15 +117,15 @@ test("native checkout guard rejects Product construction in composed body", () =
 });
 
 test("native checkout guard rejects Product construction in compatibility wrapper", () => {
-  reject({ compatibilityCatalog: true }, /compatibility wrapper must not construct CatalogService/);
+  reject({ compatibilityCatalog: true }, /checkout wrapper must not construct CatalogService/);
 });
 
 test("native checkout guard rejects direct native Product construction", () => {
   reject({ nativeDirect: true }, /Order native checkout/);
 });
 
-test("native checkout guard rejects missing Product SSR dependency", () => {
-  reject({ omitProductDependency: true }, /Order storefront SSR dependency/);
+test("native checkout guard rejects direct Product SSR dependency", () => {
+  reject({ productDependency: true }, /Order storefront SSR dependency/);
 });
 
 test("native checkout guard rejects stale registry pending state", () => {
@@ -130,4 +134,11 @@ test("native checkout guard rejects stale registry pending state", () => {
 
 test("native checkout guard rejects missing plan handoff", () => {
   reject({ omitPlan: true }, /Product implementation plan/);
+});
+
+test("native checkout guard rejects absent host selection", () => {
+  reject({ missingSelection: true }, /host-selected checkout Product port/);
+});
+test("native checkout guard rejects local fallback", () => {
+  reject({ hostFallback: true }, /must not fallback/);
 });

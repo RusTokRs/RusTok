@@ -219,12 +219,8 @@ pub async fn create_payment_collection(
         .map_err(rustok_web::port_error_to_http_error)?;
     super::ensure_store_cart_access(&cart, customer_id, auth.0.as_ref())?;
     super::ensure_cart_allows_payment_collection(&cart)?;
-    let cart = super::reprice_storefront_cart_line_items_for_db(
-        runtime.db(),
-        runtime.event_bus(),
-        runtime.product_catalog_read_runtime(),
-        runtime.pricing_channel_runtime(),
-        runtime.region_read_port.clone(),
+    let cart = super::reprice_storefront_cart_line_items(
+        runtime.pricing_read_port.as_deref(),
         tenant.id,
         &request_context,
         cart_storefront_port.as_ref(),
@@ -392,36 +388,36 @@ pub async fn complete_cart_checkout(
             runtime.cart_shipping_runtime(),
         )
         .with_customer_read_port(runtime.customer_read_port.clone())
-        .with_product_catalog_read_runtime(runtime.product_catalog_read_runtime())
+        .with_product_catalog_read_port(runtime.selected_product_catalog_read_port.clone())
         .with_pricing_read_port(runtime.pricing_read_port.clone())
         .with_region_read_port(runtime.region_read_port.clone())
         .with_checkout_inventory(runtime.checkout_inventory.clone())
         .with_order_compensation_port(runtime.selected_order_compensation_port())
         .with_payment_compensation_port(runtime.selected_payment_compensation_port())
         .with_stored_channel_admission(runtime.stored_channel_admission.clone());
-    let response = crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input_with_product_runtime(
-        &storefront_runtime,
-        runtime.payment_provider_registry(),
-        runtime.product_catalog_read_runtime(),
-        tenant.id,
-        &request_context,
-        auth.0,
-        idempotency_key,
-        checkout_input,
-    )
-    .await
-    .map_err(|error| {
-        storefront_checkout_http_error(
-            StorefrontCheckoutErrorContext::new(
-                tenant.id,
-                actor_id,
-                cart_id,
-                &request_context,
-                "complete_cart_checkout",
-            ),
-            error,
+    let response =
+        crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input(
+            &storefront_runtime,
+            runtime.payment_provider_registry(),
+            tenant.id,
+            &request_context,
+            auth.0,
+            idempotency_key,
+            checkout_input,
         )
-    })?;
+        .await
+        .map_err(|error| {
+            storefront_checkout_http_error(
+                StorefrontCheckoutErrorContext::new(
+                    tenant.id,
+                    actor_id,
+                    cart_id,
+                    &request_context,
+                    "complete_cart_checkout",
+                ),
+                error,
+            )
+        })?;
 
     Ok(Json(response))
 }

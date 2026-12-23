@@ -90,7 +90,7 @@ pub async fn list_products(
         None => port_context,
     };
     let products = runtime
-        .product_catalog_read_port()
+        .product_catalog_read_port()?
         .list_admin_products(
             port_context.clone(),
             rustok_product::AdminProductsRequest {
@@ -202,7 +202,7 @@ pub async fn create_product(
         idempotency_key,
     );
     let product = runtime
-        .product_catalog_command_port()
+        .product_catalog_command_port()?
         .create_product(port_context.clone(), input)
         .await
         .map_err(|error| {
@@ -273,7 +273,7 @@ pub async fn show_product(
         None => port_context,
     };
     let product = runtime
-        .product_catalog_read_port()
+        .product_catalog_read_port()?
         .read_product_projection(
             port_context.clone(),
             rustok_product::ProductProjectionRequest {
@@ -355,7 +355,7 @@ pub async fn update_product(
         idempotency_key,
     );
     let product = runtime
-        .product_catalog_command_port()
+        .product_catalog_command_port()?
         .update_product(port_context.clone(), id, input)
         .await
         .map_err(|error| {

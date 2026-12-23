@@ -16,7 +16,10 @@ const verifier = path.join(here, "verify-product-relations-bundles-idempotency.m
 const verifierInputs = [
   "crates/modules/rustok-product-relations/src/services/receipts.rs",
   "crates/modules/rustok-product-relations/src/services/relation_service.rs",
-  "crates/modules/rustok-product-relations/src/dto.rs",
+  "crates/modules/rustok-product-relations/ports/src/dto.rs",
+  "crates/modules/rustok-product-relations/ports/src/key.rs",
+  "crates/modules/rustok-product-relations/src/services/public_ports.rs",
+  "crates/modules/rustok-commerce/src/graphql_runtime.rs",
   "crates/modules/rustok-product-relations/src/services/mod.rs",
   "crates/modules/rustok-product-relations/src/lib.rs",
   "crates/modules/rustok-product-relations/Cargo.toml",
@@ -25,7 +28,9 @@ const verifierInputs = [
   "crates/modules/rustok-product-relations/src/migrations/m20261017_000005_remove_redundant_product_tenant_key.rs",
   "crates/modules/rustok-product-bundles/src/services/receipts.rs",
   "crates/modules/rustok-product-bundles/src/services/bundle_service.rs",
-  "crates/modules/rustok-product-bundles/src/dto.rs",
+  "crates/modules/rustok-product-bundles/ports/src/dto.rs",
+  "crates/modules/rustok-product-bundles/ports/src/key.rs",
+  "crates/modules/rustok-product-bundles/src/services/public_ports.rs",
   "crates/modules/rustok-product-bundles/src/migrations/mod.rs",
   "crates/modules/rustok-product-bundles/src/migrations/m20261017_000002_normalize_bundle_translation_locales.rs",
   "crates/modules/rustok-product-bundles/src/migrations/m20261017_000004_enforce_bundle_tenant_integrity.rs",
@@ -152,11 +157,11 @@ test("a receipt that is never completed fails the contract", () => {
 test("a Commerce mutation cannot return to a plain relation service call", () => {
   const relative = "crates/modules/rustok-commerce/src/graphql/mutations/catalog.rs";
   const fixtureRoot = writeFixture({
-    [relative]: replaceRequired(relative, ".create_relation_idempotent(", ".create_relation("),
+    [relative]: replaceRequired(relative, "crate::graphql_runtime::selected_relations_write_port(ctx)", "rustok_product_relations::services::ProductRelationService::new(db.clone())"),
   });
   const result = runVerifier(fixtureRoot);
   assert.notEqual(result.status, 0);
-  assert.match(result.output, /catalog write ingress: forbidden \.create_relation\(/);
+  assert.match(result.output, /catalog write ingress: forbidden ProductRelationService::new/);
 });
 
 test("an admin adapter that discards the caller key fails the contract", () => {
@@ -524,7 +529,7 @@ test("deployed Product receipt keys cannot silently switch to the framed key for
 });
 
 test("deployed Relation receipt keys cannot silently switch to the framed key formula", () => {
-  const relative = "crates/modules/rustok-product-relations/src/services/receipts.rs";
+  const relative = "crates/modules/rustok-product-relations/ports/src/key.rs";
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,
@@ -541,7 +546,7 @@ test("deployed Relation receipt keys cannot silently switch to the framed key fo
 });
 
 test("deployed Bundle receipt keys cannot silently switch to the framed key formula", () => {
-  const relative = "crates/modules/rustok-product-bundles/src/lib.rs";
+  const relative = "crates/modules/rustok-product-bundles/ports/src/key.rs";
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,
@@ -714,7 +719,7 @@ test("a Next bundle add must preserve omitted position for append allocation", (
 });
 
 test("Bundle receipt serialization cannot collapse owner keep and clear", () => {
-  const relative = "crates/modules/rustok-product-bundles/src/dto.rs";
+  const relative = "crates/modules/rustok-product-bundles/ports/src/dto.rs";
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,
@@ -889,4 +894,32 @@ test("a Product schema write cannot return an undurable terminal failure", () =>
     result.output,
     /Product schema receipt finalizer propagation: missing return Err\(schema_receipt_error\(context, operation, receipt_error\)\);/,
   );
+});
+
+test("a selected Relations command must delegate to durable receipt admission", () => {
+  const relative = "crates/modules/rustok-product-relations/src/services/public_ports.rs";
+  const fixtureRoot = writeFixture({
+    [relative]: replaceRequired(relative, "self.create_relation_idempotent(", "self.create_relation("),
+  });
+  const result = runVerifier(fixtureRoot);
+  assert.notEqual(result.status, 0);
+  assert.match(result.output, /public Relations receipt-bound owner implementation: missing/);
+});
+
+test("public Bundle writes cannot bypass the durable owner receipt", () => {
+  const relative = "crates/modules/rustok-product-bundles/src/services/public_ports.rs";
+  const result = runVerifier(writeFixture({
+    [relative]: replaceRequired(relative, "self.create_bundle_idempotent(", "self.create_bundle("),
+  }));
+  assert.notEqual(result.status, 0);
+  assert.match(result.output, /public Bundles receipt-bound owner implementation/);
+});
+
+test("Commerce cannot reconstruct a Bundle runtime instead of its selected owner", () => {
+  const relative = "crates/modules/rustok-commerce/src/graphql/mutations/catalog.rs";
+  const result = runVerifier(writeFixture({
+    [relative]: replaceRequired(relative, "bundle_write_port(ctx, operation)?", "rustok_product_bundles::BundleService::new(db.clone())"),
+  }));
+  assert.notEqual(result.status, 0);
+  assert.match(result.output, /Commerce Bundles local construction/);
 });

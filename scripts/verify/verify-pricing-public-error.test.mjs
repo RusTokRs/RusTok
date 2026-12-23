@@ -9,13 +9,15 @@ import { fileURLToPath } from 'node:url';
 const guard = fileURLToPath(new URL('./verify-pricing-public-error.mjs', import.meta.url));
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const diagnostics = 'crates/modules/rustok-pricing/src/ports/diagnostics.rs';
-const presentation = 'crates/modules/rustok-pricing/src/error.rs';
+const presentation = 'crates/modules/rustok-pricing/ports/src/error.rs';
+const servicePresentation = 'crates/modules/rustok-pricing/src/error.rs';
 const read = 'crates/modules/rustok-pricing/src/ports/read.rs';
 const native = 'crates/modules/rustok-product/storefront/src/transport/native_server_adapter.rs';
 const query = 'crates/modules/rustok-commerce/src/graphql/safe_query/source/rustok_pricing_shim.rs';
 const files = [
   diagnostics,
   presentation,
+  servicePresentation,
   read,
   native,
   query,
@@ -54,7 +56,7 @@ for (const [name, file, from, to, diagnostic] of [
     'String::from("unreviewed owner data"),', /Commerce: wrong outcome for CommerceError::InvalidPrice/],
   ['unconstrained owner policy message', diagnostics, "    message: &'static str,",
     '    message: String,', /owner policy must constrain code\/copy/],
-  ['native raw error copy', native, 'rustok_pricing::map_pricing_port_error(&error).to_string()',
+  ['native raw error copy', native, 'rustok_pricing_ports::map_pricing_port_error(&error).to_string()',
     'error.to_string()', /native: payload\/metadata escape/],
   ['presentation that invents retries', presentation, 'retryable: owner_retryable,',
     'retryable: true,', /public presentation must preserve exact owner retryability/],

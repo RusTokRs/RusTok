@@ -41,6 +41,7 @@ async fn admin_pricing_native_update_price_list_rule_updates_active_option() {
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListRuleDraft {
             adjustment_percent: "15".to_string(),
@@ -87,6 +88,7 @@ async fn admin_pricing_native_update_price_list_rule_clears_active_option_metada
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListRuleDraft {
             adjustment_percent: "15".to_string(),
@@ -99,6 +101,7 @@ async fn admin_pricing_native_update_price_list_rule_clears_active_option_metada
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListRuleDraft {
             adjustment_percent: "".to_string(),
@@ -145,6 +148,7 @@ async fn admin_pricing_native_update_price_list_rule_rejects_draft_price_list() 
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListRuleDraft {
             adjustment_percent: "15".to_string(),
@@ -153,11 +157,7 @@ async fn admin_pricing_native_update_price_list_rule_rejects_draft_price_list() 
     .await
     .expect_err("draft list should be rejected");
 
-    assert!(
-        error
-            .to_string()
-            .contains("price_list_id must reference an active price list")
-    );
+    assert!(error.to_string().contains("PRICING_REQUEST_INVALID"));
 }
 
 #[tokio::test]
@@ -193,6 +193,7 @@ async fn admin_pricing_native_update_price_list_rule_rejects_future_price_list()
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListRuleDraft {
             adjustment_percent: "15".to_string(),
@@ -201,7 +202,7 @@ async fn admin_pricing_native_update_price_list_rule_rejects_future_price_list()
     .await
     .expect_err("future list should be rejected");
 
-    assert!(error.to_string().contains("not active yet"));
+    assert!(error.to_string().contains("PRICING_REQUEST_INVALID"));
 }
 
 #[tokio::test]
@@ -237,6 +238,7 @@ async fn admin_pricing_native_update_price_list_rule_rejects_expired_price_list(
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListRuleDraft {
             adjustment_percent: "15".to_string(),
@@ -245,7 +247,7 @@ async fn admin_pricing_native_update_price_list_rule_rejects_expired_price_list(
     .await
     .expect_err("expired list should be rejected");
 
-    assert!(error.to_string().contains("already expired"));
+    assert!(error.to_string().contains("PRICING_REQUEST_INVALID"));
 }
 
 #[tokio::test]
@@ -304,6 +306,7 @@ async fn admin_pricing_native_update_price_list_scope_updates_active_option_and_
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListScopeDraft {
             channel_id: channel_id.to_string(),
@@ -401,6 +404,7 @@ async fn admin_pricing_native_update_price_list_scope_clears_active_option_and_r
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListScopeDraft {
             channel_id: channel_id.to_string(),
@@ -414,6 +418,7 @@ async fn admin_pricing_native_update_price_list_scope_clears_active_option_and_r
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListScopeDraft {
             channel_id: "".to_string(),
@@ -500,6 +505,7 @@ async fn admin_pricing_native_update_price_list_scope_refreshes_active_price_lis
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListScopeDraft {
             channel_id: channel_id.to_string(),
@@ -609,6 +615,7 @@ async fn admin_pricing_native_update_price_list_scope_refreshes_active_price_lis
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListScopeDraft {
             channel_id: "".to_string(),
@@ -668,6 +675,7 @@ async fn admin_pricing_native_update_price_list_rule_requires_products_update_pe
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         price_list_id.to_string(),
         PricingPriceListRuleDraft {
             adjustment_percent: "15".to_string(),

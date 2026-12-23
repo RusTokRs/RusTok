@@ -6,9 +6,9 @@ use crate::model::{
     PricingProductTranslation, PricingResolutionContext, PricingVariant,
 };
 
-pub(crate) fn map_adjustment_kind(kind: rustok_pricing::PriceAdjustmentKind) -> String {
+pub(crate) fn map_adjustment_kind(kind: rustok_pricing_ports::PriceAdjustmentKind) -> String {
     match kind {
-        rustok_pricing::PriceAdjustmentKind::PercentageDiscount => {
+        rustok_pricing_ports::PriceAdjustmentKind::PercentageDiscount => {
             "percentage_discount".to_string()
         }
     }
@@ -16,7 +16,7 @@ pub(crate) fn map_adjustment_kind(kind: rustok_pricing::PriceAdjustmentKind) -> 
 
 #[cfg(feature = "ssr")]
 pub(crate) fn map_adjustment_preview(
-    value: rustok_pricing::PriceAdjustmentPreview,
+    value: rustok_pricing_ports::PriceAdjustmentPreview,
 ) -> PricingAdjustmentPreview {
     PricingAdjustmentPreview {
         kind: map_adjustment_kind(value.kind),
@@ -46,7 +46,7 @@ pub(crate) fn map_current_tenant(tenant: &rustok_api::TenantContext) -> CurrentT
 
 #[cfg(feature = "ssr")]
 pub(crate) fn map_native_price_list_option(
-    value: rustok_pricing::ActivePriceListOption,
+    value: rustok_pricing_ports::ActivePriceListOption,
 ) -> PricingPriceListOption {
     PricingPriceListOption {
         id: value.id.to_string(),
@@ -83,7 +83,7 @@ pub(crate) fn map_channel_option(
 #[cfg(feature = "ssr")]
 
 pub(crate) fn map_native_list_item(
-    value: rustok_pricing::AdminPricingProductListItem,
+    value: rustok_pricing_ports::AdminPricingProductListItem,
 ) -> PricingProductListItem {
     PricingProductListItem {
         id: value.id.to_string(),
@@ -102,7 +102,7 @@ pub(crate) fn map_native_list_item(
 
 #[cfg(feature = "ssr")]
 pub(crate) fn map_native_list(
-    value: rustok_pricing::AdminPricingProductList,
+    value: rustok_pricing_ports::AdminPricingProductList,
 ) -> PricingProductList {
     PricingProductList {
         items: value.items.into_iter().map(map_native_list_item).collect(),
@@ -115,7 +115,7 @@ pub(crate) fn map_native_list(
 
 #[cfg(feature = "ssr")]
 pub(crate) fn map_native_effective_price(
-    value: rustok_pricing::ResolvedPrice,
+    value: rustok_pricing_ports::ResolvedPrice,
 ) -> PricingEffectivePrice {
     PricingEffectivePrice {
         source: crate::model::PricingPriceSource {
@@ -150,7 +150,7 @@ pub(crate) fn map_native_effective_price(
 
 #[cfg(feature = "ssr")]
 pub(crate) fn map_native_detail(
-    value: rustok_pricing::AdminPricingProductDetail,
+    value: rustok_pricing_ports::AdminPricingProductDetail,
 ) -> PricingProductDetail {
     PricingProductDetail {
         resolution_context: None,
@@ -212,7 +212,7 @@ pub(crate) fn map_native_detail(
 
 #[cfg(feature = "ssr")]
 pub(crate) fn map_resolution_context(
-    value: rustok_pricing::PriceResolutionContext,
+    value: rustok_pricing_ports::PriceResolutionContext,
 ) -> crate::model::PricingResolutionContext {
     crate::model::PricingResolutionContext {
         currency_code: value.currency_code,

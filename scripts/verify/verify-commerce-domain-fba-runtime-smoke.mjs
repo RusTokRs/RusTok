@@ -254,7 +254,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
   ]) {
     const body = functionBody(cartPromotionMutationSource, functionName);
     if (!body) fail(`GraphQL pricing mutation implementation body missing: ${functionName}`);
-    for (const marker of ['in_process_pricing_write_port(', `.${operation}(`, request, 'pricing_write_port_context(']) {
+    for (const marker of ['selected_pricing_write_port(', `.${operation}(`, request, 'pricing_write_port_context(']) {
       if (!body.includes(marker)) {
         fail(`GraphQL pricing mutation ${functionName} missing PricingWritePort marker: ${marker}`);
       }
@@ -307,7 +307,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
   for (const functionName of ['admin_pricing_product', 'storefront_pricing_product']) {
     const body = functionBody(pricingQuerySource, functionName);
     if (!body) fail(`GraphQL pricing query implementation body missing: ${functionName}`);
-    for (const marker of ['in_process_pricing_read_port(', 'attach_effective_prices(']) {
+    for (const marker of ['selected_pricing_query_port(', 'attach_effective_prices(']) {
       if (!body.includes(marker)) {
         fail(`GraphQL pricing query ${functionName} missing PricingReadPort composition marker: ${marker}`);
       }
@@ -319,7 +319,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
   const activePriceListsBody = functionBody(pricingQuerySource, 'storefront_active_price_lists');
   if (!activePriceListsBody) fail('GraphQL active-price-list query implementation body missing');
   for (const marker of [
-    'in_process_pricing_read_port(',
+    'selected_pricing_query_port(',
     '.list_active_price_list_projections(',
     'ActivePriceListProjectionRequest {',
     'pricing_active_lists_port_context(',
@@ -337,11 +337,11 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
   }
   for (const [surface, source, functionName] of [
     ['GraphQL storefront repricing helper', graphqlMutationHelpersSource, 'reprice_storefront_cart_line_items'],
-    ['REST storefront repricing helper', storefrontControllerSource, 'reprice_storefront_cart_line_items_for_db'],
+    ['REST storefront repricing helper', storefrontControllerSource, 'reprice_storefront_cart_line_items'],
   ]) {
     const body = functionBody(source, functionName);
-    if (!body || !body.includes('in_process_pricing_read_port(') || !body.includes('crate::read_storefront_cart_line_quote(')) {
-      fail(`${surface} must construct selected Pricing and delegate to the shared admitted quote adapter`);
+    if (!body || !body.includes('pricing_read_port') || !body.includes('crate::read_storefront_cart_line_quote(')) {
+      fail(`${surface} must accept selected Pricing and delegate to the shared admitted quote adapter`);
     }
     if (body.includes('PricingService::new(') || body.includes('.resolve_variant_price(')) fail(`${surface} bypasses PricingReadPort`);
   }

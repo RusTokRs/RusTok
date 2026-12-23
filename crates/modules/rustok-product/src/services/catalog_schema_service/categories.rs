@@ -1032,7 +1032,7 @@ async fn load_live_category_owner_in(
     let owners = service
         .taxonomy()
         .load_scoped_categories(
-            txn.into(),
+            TaxonomyConnection::Transaction(txn),
             tenant_id,
             Some(&[category_id]),
             PLATFORM_FALLBACK_LOCALE,
@@ -1101,7 +1101,7 @@ async fn load_category_parent_path_in(
         let owners = service
             .taxonomy()
             .load_scoped_categories(
-                txn.into(),
+                TaxonomyConnection::Transaction(txn),
                 tenant_id,
                 Some(&[id]),
                 PLATFORM_FALLBACK_LOCALE,

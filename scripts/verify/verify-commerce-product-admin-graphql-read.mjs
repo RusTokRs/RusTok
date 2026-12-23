@@ -59,13 +59,12 @@ for (const required of [
   "PortActor::user(auth.user_id.to_string())",
   ".with_deadline(std::time::Duration::from_secs(2))",
   "context.channel_slug.as_deref()",
-  "product_catalog_read_runtime_for_current_graphql_scope(",
-  ".read_port()",
+  "selected_product_catalog_read_port(",
   ".list_admin_products(",
   "rustok_product::AdminProductsRequest",
   "fallback_locale: Some(tenant.default_locale.clone())",
   "raw_status: None",
-  "vendor: None",
+  "vendor,",
   "product_type: None",
   "empty_missing_title: false",
   "product_catalog_port_error(&port_context, error, \"admin_product_catalog\")",
@@ -82,10 +81,10 @@ for (const forbidden of [
 }
 
 for (const required of [
-  "require_storefront_channel_enabled(ctx)",
+  "require_catalog_channel_enabled(ctx)",
   "PortActor::service(\"commerce-storefront-graphql\")",
   ".with_deadline(std::time::Duration::from_secs(2))",
-  "product_catalog_read_runtime_for_current_graphql_scope(",
+  "product_storefront_catalog_list_runtime)",
   ".list_filtered_published_products(",
   "rustok_product::FilteredPublishedProductsRequest",
   "product_catalog_port_error(&port_context, error, \"storefront_product_catalog\")",
@@ -124,8 +123,7 @@ for (const required of [
   "super::require_storefront_channel_enabled(ctx)",
   "rustok_api::PortActor::user(auth.user_id.to_string())",
   ".with_deadline(std::time::Duration::from_secs(2))",
-  "product_catalog_read_runtime_for_current_graphql_scope(",
-  ".read_port()",
+  "selected_product_catalog_read_port(",
   ".read_product_projection(",
   "rustok_product::ProductProjectionRequest",
   "PortErrorKind::NotFound",
@@ -144,7 +142,7 @@ for (const required of [
   "product_query_tenant(ctx, tenant_id)",
   "rustok_api::PortActor::user(auth.user_id.to_string())",
   ".with_deadline(std::time::Duration::from_secs(2))",
-  "product_catalog_read_runtime_for_current_graphql_scope(",
+  "selected_product_catalog_read_port(",
   ".list_legacy_admin_products(",
   "rustok_product::LegacyAdminProductsRequest",
   "status: filter.status.map(Into::into)",
@@ -192,9 +190,9 @@ for (const required of [
 
 const runtime = read("crates/modules/rustok-commerce/src/graphql_runtime.rs");
 for (const required of [
-  "CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME",
-  "product_catalog_read_runtime_for_current_graphql_scope(",
-  "runtime_data.product_catalog_read_runtime()",
+  "product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>",
+  "selected_product_catalog_read_port(",
+  "return data.product_catalog_read_port.clone()",
 ]) {
   requireText(runtime, required, `mounted GraphQL runtime must contain ${required}`);
 }

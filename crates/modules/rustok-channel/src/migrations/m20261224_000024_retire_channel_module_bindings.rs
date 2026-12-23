@@ -32,6 +32,65 @@ CREATE TRIGGER channel_retired_module_bindings_update
     BEGIN SELECT RAISE(ABORT, 'Channel module bindings are retired; use Module Manager or Tenant'); END;
 "#;
 
+/// Read-only startup proof; the retired writers may not be used on a host
+/// whose migration was skipped, rolled back or whose freeze was removed.
+pub(super) async fn require_retirement(db: &impl ConnectionTrait) -> Result<(), DbErr> {
+    let backend = db.get_database_backend();
+    let (journal, triggers, expected, review) = match backend {
+        DbBackend::Postgres => (
+            "SELECT COUNT(*) AS present FROM public.seaql_migrations WHERE version = $1",
+            "SELECT COUNT(*) AS present FROM pg_catalog.pg_trigger WHERE tgrelid = 'public.channel_module_bindings'::regclass AND tgname = 'channel_retired_module_bindings_write' AND tgenabled IN ('O', 'A') AND NOT tgisinternal",
+            1,
+            POSTGRES_REVIEW_SQL,
+        ),
+        DbBackend::Sqlite => (
+            "SELECT COUNT(*) AS present FROM seaql_migrations WHERE version = ?",
+            "SELECT COUNT(*) AS present FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'channel_module_bindings' AND name IN ('channel_retired_module_bindings_insert', 'channel_retired_module_bindings_update')",
+            2,
+            SQLITE_REVIEW_SQL,
+        ),
+        _ => {
+            return Err(DbErr::Custom(
+                "Channel module binding retirement backend unsupported".into(),
+            ));
+        }
+    };
+    let missing = || {
+        DbErr::Custom(
+        "Required Channel module binding retirement migration is absent or incomplete; apply the approved migrations before startup".into()
+    )
+    };
+    let observed = db
+        .query_one_raw(Statement::from_sql_and_values(
+            backend,
+            journal,
+            [super::MODULE_BINDING_RETIREMENT_MIGRATION.into()],
+        ))
+        .await?
+        .ok_or_else(missing)?
+        .try_get::<i64>("", "present")?;
+    if observed != 1 {
+        return Err(missing());
+    }
+    let observed = db
+        .query_one_raw(Statement::from_string(backend, triggers))
+        .await?
+        .ok_or_else(missing)?
+        .try_get::<i64>("", "present")?;
+    if observed != expected {
+        return Err(missing());
+    }
+    let blocked = db
+        .query_one_raw(Statement::from_string(backend, review))
+        .await?
+        .ok_or_else(missing)?
+        .try_get::<i64>("", "blocked")?;
+    if blocked != 0 {
+        return Err(DbErr::Custom(LEGACY_POLICY_PRESENT.into()));
+    }
+    Ok(())
+}
+
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
@@ -138,7 +197,24 @@ mod tests {
         db.execute_unprepared("DELETE FROM channel_module_bindings WHERE id <> 'neutral'")
             .await
             .unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE seaql_migrations(version TEXT PRIMARY KEY, applied_at BIGINT)",
+        )
+        .await
+        .unwrap();
+        assert!(require_retirement(&db).await.is_err());
         Migration.up(&manager).await.unwrap();
+        assert!(
+            require_retirement(&db).await.is_err(),
+            "freeze without journal is not sufficient"
+        );
+        db.execute_unprepared(&format!(
+            "INSERT INTO seaql_migrations VALUES ('{}', 1)",
+            super::super::MODULE_BINDING_RETIREMENT_MIGRATION
+        ))
+        .await
+        .unwrap();
+        require_retirement(&db).await.unwrap();
         assert!(
             db.execute_unprepared("INSERT INTO channel_module_bindings VALUES ('new',1,'{}')")
                 .await
@@ -161,6 +237,10 @@ mod tests {
             .is_some()
         );
         Migration.down(&manager).await.unwrap();
+        assert!(
+            require_retirement(&db).await.is_err(),
+            "journal without freeze is not sufficient"
+        );
         db.execute_unprepared(
             "UPDATE channel_module_bindings SET is_enabled = 0 WHERE id = 'neutral'",
         )

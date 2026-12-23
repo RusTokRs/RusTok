@@ -15,6 +15,52 @@ and contributes its own menu entry. The Product editor consumes its public
 APIs and reusable controls only under the effective module policy. This
 ownership cutover does not certify browser parity.
 
+## Portable Relations owner and native Product deletion boundary (2026-12-24)
+
+- Publish the existing Relation identity, type, order and input DTOs, deployed
+  receipt-key derivation, bounded read/recommendation and receipt-only command
+  contracts in `rustok-product-relations-ports`. Keep the native storage and
+  persisted receipt implementation in Relations. The existing native SDK
+  remains a compatibility entry point.
+- Mounted Commerce backend selects host Relations read/write capability; a
+  missing optional slot is authoritative. The selected owner uses Product
+  visibility and optional Pricing readers; Commerce neither fetches local
+  relation storage nor builds a local owner on failure. Detached schemas also
+  require an explicitly supplied public capability; Commerce no longer imports
+  the Relations runtime. Existing GraphQL schema is unchanged.
+- Native composite FKs on both endpoints remain the owner-approved atomic
+  cleanup when Product deletes a source or target. Target deletion can leave
+  a sparse persisted sort key in a surviving group. Public list, reverse,
+  exact and metadata-update projections expose the dense ordinal in the
+  full source/type group, not the raw storage key. Ordered mutations continue
+  to compact the group under the selected source lock. This avoids inverse
+  Product locks or writes on reads and preserves the same receipt identity
+  and original committed response on replay.
+- The existing Relations ADR names accepted lifecycle events, but their
+  registry/producers and serving subscribers are not implemented. No new
+  event family or imaginary subscriber is added by this native cutover.
+  There is no current materialized Relations/Bundle serving cache; Related
+  cards read actual edges and selected Product visibility on each request.
+  Future independent stores or adopted lifecycle event consumers require
+  explicit owner contracts and separate evidence.
+- Strict Relations layout passed; locked Cargo inventory reviewed slice
+  now 28 ports packages, 62 public / 58 runtime owner pairs (Commerce removes
+  its Relations runtime import). The portable normal/build tree
+  excludes Relations/Product/Pricing runtime, Core and database drivers.
+  Owner verification: 11 library, 10 SQLite service and 2 pure DTO tests
+  passed, including actual native target FK cascade and dense read/reverse/exact
+  ordering, receipt replay after cascade, key conflict and metadata/reorder.
+  One existing disposable PostgreSQL recommendations test remains ignored.
+  52 negative source/receipt-contract tests passed. Actual mounted Commerce
+  GraphQL regression (no local database) passed list, recommendations and
+  receipt-keyed write through the selected provider, including explicit
+  absence despite a bare override. Together 24 scoped Rust tests passed.
+  Final removal of the explicit detached native factory/root dependency
+  leaves mounted behavior unchanged; Commerce normal/build tree now
+  excludes Relations runtime. Final locked offline default server/native SSR
+  check passed (3m 54s), including Commerce and Relations owner composition.
+  No remote, PostgreSQL or browser execution claim.
+
 ## Scope
 
 Product relations, merchandising associations (cross-sells, up-sells, related, accessories, alternatives), and deterministic reordering.
@@ -28,6 +74,7 @@ Product relations, merchandising associations (cross-sells, up-sells, related, a
 - Dedicated Leptos FFA admin package `rustok-product-relations-admin` provides native server functions and a parallel GraphQL contract.
 - The SQLite fixture provisions the Product lock table required by normal CRUD paths.
 - Product Relation lifecycle outbox events are not implemented.
+- Recommendation Pricing quote declarations and DTOs now come directly from `rustok-pricing-ports`; Product Relations has no normal/build foreign owner-runtime imports. Comparison scope uses the platform canonical money utility and the selected Pricing owner decides the prices.
 
 ## FFA/FBA status
 

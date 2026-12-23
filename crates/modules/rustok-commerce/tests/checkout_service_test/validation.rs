@@ -7,7 +7,7 @@ async fn complete_checkout_rejects_shipping_option_hidden_for_cart_channel() {
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store").await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store").await;
 
     let shipping_option = fulfillment
         .create_shipping_option(
@@ -104,7 +104,7 @@ async fn complete_checkout_rejects_line_item_hidden_for_cart_channel() {
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store").await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store").await;
 
     let catalog = checkout_catalog_fixture(&db);
     let mut product_input = create_product_input();
@@ -217,7 +217,7 @@ async fn complete_checkout_rejects_line_item_without_channel_visible_inventory()
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store").await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store").await;
 
     let catalog = checkout_catalog_fixture(&db);
     let created = catalog
@@ -437,7 +437,7 @@ async fn complete_checkout_rejects_channel_hidden_inventory_on_deny_policy() {
 
     let channel_id = Uuid::new_v4();
     let channel_slug = format!("web-{}", Uuid::new_v4());
-    seed_channel_binding(&db, tenant_id, channel_id, &channel_slug).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, &channel_slug).await;
 
     let region = RegionService::new(db.clone())
         .create_region(
@@ -600,7 +600,7 @@ async fn complete_checkout_allows_backorder_variant_when_channel_inventory_hidde
 
     let channel_id = Uuid::new_v4();
     let channel_slug = format!("app-{}", Uuid::new_v4());
-    seed_channel_binding(&db, tenant_id, channel_id, &channel_slug).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, &channel_slug).await;
 
     let region = RegionService::new(db.clone())
         .create_region(
@@ -781,7 +781,7 @@ async fn complete_checkout_accepts_variant_when_stock_location_visible_for_cart_
 
     let channel_id = Uuid::new_v4();
     let channel_slug = format!("shop-{}", Uuid::new_v4());
-    seed_channel_binding(&db, tenant_id, channel_id, &channel_slug).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, &channel_slug).await;
 
     let region = RegionService::new(db.clone())
         .create_region(

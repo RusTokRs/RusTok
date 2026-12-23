@@ -71,8 +71,8 @@ fn maintenance(
     runtime: &CommerceHttpRuntime,
 ) -> HttpResult<std::sync::Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>> {
     runtime
-        .product_catalog_command_runtime
-        .media_maintenance_port()
+        .product_media_maintenance_port
+        .clone()
         .ok_or_else(|| {
             HttpError::new(
                 axum::http::StatusCode::SERVICE_UNAVAILABLE,

@@ -8,3 +8,6 @@ pub use receipts::{
     relation_command_error, scoped_caller_idempotency_key,
 };
 pub use relation_service::ProductRelationService;
+
+mod public_ports;
+pub use public_ports::ProductRelationsReadRuntime;

@@ -109,27 +109,62 @@ pub(crate) fn parse_product_id(value: &str) -> Result<Uuid, ServerFnError> {
 }
 
 #[cfg(feature = "ssr")]
-
-pub(crate) fn transactional_event_bus_from_runtime(
-    runtime_ctx: &HostRuntimeContext,
-) -> Result<rustok_core::events::TransactionalEventBus, ServerFnError> {
-    runtime_ctx
-        .shared_get::<rustok_core::events::TransactionalEventBus>()
-        .ok_or_else(|| {
-            ServerFnError::new(
-                "Pricing admin requires TransactionalEventBus in host runtime context",
-            )
-        })
+pub(crate) fn selected_pricing_read_port(
+    host: &HostRuntimeContext,
+) -> Result<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>, ServerFnError> {
+    // Only the host's optional capability is authoritative. Do not revive a
+    // deselected owner from a bare legacy Arc or from Product's native bindings.
+    host.shared_get::<Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>>()
+        .flatten()
+        .ok_or_else(|| ServerFnError::new("Selected Pricing read capability is unavailable"))
 }
 
 #[cfg(feature = "ssr")]
-pub(crate) fn product_read_bindings(
-    app_ctx: &HostRuntimeContext,
-) -> Result<rustok_pricing::PricingProductReadBindings, ServerFnError> {
-    app_ctx
-        .shared_get::<Option<rustok_pricing::PricingProductReadBindings>>()
+pub(crate) fn selected_pricing_write_port(
+    host: &HostRuntimeContext,
+) -> Result<std::sync::Arc<dyn rustok_pricing_ports::PricingWritePort>, ServerFnError> {
+    host.shared_get::<Option<std::sync::Arc<dyn rustok_pricing_ports::PricingWritePort>>>()
         .flatten()
-        .ok_or_else(|| ServerFnError::new("Selected Product pricing capability is unavailable"))
+        .ok_or_else(|| ServerFnError::new("Selected Pricing write capability is unavailable"))
+}
+
+/// A native request is one command invocation. This key admits the existing
+/// write port; it is not a promise of durable replay across HTTP attempts.
+#[cfg(feature = "ssr")]
+pub(crate) fn pricing_admin_write_context(
+    tenant: &rustok_api::TenantContext,
+    auth: &rustok_api::AuthContext,
+    request: &rustok_api::RequestContext,
+    channel_slug: Option<String>,
+) -> Result<rustok_api::PortContext, ServerFnError> {
+    let locale = resolve_requested_locale(None, Some(&request.locale), &tenant.default_locale);
+    let mut context = pricing_admin_read_context(tenant, auth, request, &locale)?
+        .with_idempotency_key(format!("pricing-admin:{}", Uuid::new_v4()))
+        .with_deadline(PRICING_ADMIN_WRITE_DEADLINE);
+    // These commands address explicitly scoped rows/lists. No route scope inheritance.
+    context.channel = channel_slug;
+    Ok(context)
+}
+
+#[cfg(feature = "ssr")]
+const PRICING_ADMIN_WRITE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Bound the wait even for a selected non-native writer. A lost response may
+/// have committed; without a durable receipt we must not invite an automatic retry.
+#[cfg(feature = "ssr")]
+pub(crate) async fn pricing_admin_write_call<T>(
+    future: impl std::future::Future<Output = Result<T, rustok_api::PortError>>,
+) -> Result<T, ServerFnError> {
+    let result = tokio::time::timeout(PRICING_ADMIN_WRITE_DEADLINE, future).await;
+    match result {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(error)) => Err(ServerFnError::new(
+            rustok_pricing_ports::map_pricing_port_error(&error).to_string(),
+        )),
+        Err(_) => Err(ServerFnError::new(
+            "Pricing command outcome is unknown; refresh before retrying",
+        )),
+    }
 }
 
 #[cfg(feature = "ssr")]
@@ -164,15 +199,102 @@ pub(crate) fn pricing_admin_read_context(
     Ok(context)
 }
 
+/// Verify the selected owner echoed the requested cohort and scope; an
+/// inconsistent provider must not bind another Product's prices to this page.
+#[cfg(feature = "ssr")]
+pub(crate) fn validate_admin_quote_snapshot(
+    product_id: Uuid,
+    variant_ids: &[Uuid],
+    requested: &rustok_pricing_ports::PriceResolutionContext,
+    snapshot: &rustok_pricing_ports::ResolvedProductPricesSnapshot,
+) -> Result<(), ServerFnError> {
+    use std::collections::BTreeSet;
+    let expected: BTreeSet<_> = variant_ids.iter().copied().collect();
+    let actual: BTreeSet<_> = snapshot.items.iter().map(|item| item.variant_id).collect();
+    let resolved = &snapshot.context;
+    let scope_matches = resolved.currency_code == requested.currency_code
+        && resolved.region_id == requested.region_id
+        && resolved.price_list_id == requested.price_list_id
+        && resolved.quantity == Some(requested.quantity.unwrap_or(1))
+        && requested
+            .channel_id
+            .is_none_or(|id| resolved.channel_id == Some(id))
+        && requested
+            .channel_slug
+            .as_ref()
+            .is_none_or(|slug| resolved.channel_slug.as_ref() == Some(slug));
+    if expected.len() != variant_ids.len()
+        || expected.iter().any(Uuid::is_nil)
+        || actual != expected
+        || snapshot.items.len() != expected.len()
+        || snapshot
+            .items
+            .iter()
+            .any(|item| item.product_id != product_id)
+        || !scope_matches
+    {
+        return Err(ServerFnError::new("Pricing quote is inconsistent"));
+    }
+    Ok(())
+}
+
 #[cfg(all(test, feature = "ssr"))]
 mod selected_product_tests {
-    use super::product_read_bindings;
+    use super::{selected_pricing_read_port, selected_pricing_write_port};
     #[test]
-    fn missing_selected_product_binding_is_unavailable_even_with_event_bus() {
+    fn missing_selected_pricing_read_binding_does_not_construct_owner() {
         let host = rustok_api::HostRuntimeContext::new(sea_orm::DatabaseConnection::default())
             .with_shared_value(rustok_test_utils::mock_transactional_event_bus());
-        assert!(product_read_bindings(&host).is_err());
-        let host = host.with_shared_value(None::<rustok_pricing::PricingProductReadBindings>);
-        assert!(product_read_bindings(&host).is_err());
+        assert!(selected_pricing_read_port(&host).is_err());
+        let host = host
+            .with_shared_value(None::<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>);
+        assert!(selected_pricing_read_port(&host).is_err());
+    }
+    #[test]
+    fn selected_admin_quote_rejects_divergent_cohort_and_scope() {
+        use rustok_pricing_ports::{
+            PriceResolutionContext, ProductPriceResolutionSnapshot, ResolvedProductPricesSnapshot,
+        };
+        let product_id = uuid::Uuid::new_v4();
+        let variant_id = uuid::Uuid::new_v4();
+        let requested = PriceResolutionContext {
+            currency_code: "USD".into(),
+            region_id: None,
+            price_list_id: None,
+            channel_id: None,
+            channel_slug: None,
+            quantity: Some(1),
+        };
+        let mut snapshot = ResolvedProductPricesSnapshot {
+            context: requested.clone(),
+            resolved_at: Default::default(),
+            items: vec![ProductPriceResolutionSnapshot {
+                product_id,
+                variant_id,
+                price: None,
+            }],
+        };
+        let validate = |snapshot: &ResolvedProductPricesSnapshot| {
+            super::validate_admin_quote_snapshot(product_id, &[variant_id], &requested, snapshot)
+        };
+        assert!(validate(&snapshot).is_ok());
+        snapshot.items[0].product_id = uuid::Uuid::new_v4();
+        assert!(validate(&snapshot).is_err());
+        snapshot.items[0].product_id = product_id;
+        snapshot.items.push(snapshot.items[0].clone());
+        assert!(validate(&snapshot).is_err());
+        snapshot.items.pop();
+        snapshot.context.currency_code = "EUR".into();
+        assert!(validate(&snapshot).is_err());
+    }
+
+    #[test]
+    fn missing_selected_pricing_writer_is_unavailable_even_with_event_bus() {
+        let host = rustok_api::HostRuntimeContext::new(sea_orm::DatabaseConnection::default())
+            .with_shared_value(rustok_test_utils::mock_transactional_event_bus());
+        assert!(selected_pricing_write_port(&host).is_err());
+        let host = host
+            .with_shared_value(None::<std::sync::Arc<dyn rustok_pricing_ports::PricingWritePort>>);
+        assert!(selected_pricing_write_port(&host).is_err());
     }
 }

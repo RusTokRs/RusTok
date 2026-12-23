@@ -14,13 +14,14 @@ Product Relation mutations currently complete in the owner transaction with a du
 
 ## Interactions
 
-- **`rustok-product-ports`**: The selected native structural proof supplies source Product serialization and exact target identity inside the Relations transaction. The owner keeps the source-lock/reload order and FK checks, with no Product runtime import. Storefront Product reads likewise use pure ports; Pricing quote remains an existing runtime-declared contract.
+- **`rustok-product-ports`**: The selected native structural proof supplies source Product serialization and exact target identity inside the Relations transaction. The owner keeps the source-lock/reload order and FK checks, with no Product runtime import. Storefront Product reads likewise use pure ports; Pricing quote uses the existing selected public `rustok-pricing-ports::PricingReadPort`; no Pricing runtime import.
 - **`rustok-outbox-storage`**: Provides the shared SQL receipt ledger for every Relation write command.
 - **`rustok-commerce`**: Exposes relations through GraphQL queries and mutations.
 
 ## Entry points
 
-- [`ProductRelationsPort`](src/ports/mod.rs): Service and application port for relationship management.
+- [`rustok-product-relations-ports`](ports/README.md): canonical portable selected-owner read/recommendation and receipt-bound write contracts for backend consumers.
+- [`ProductRelationsPort`](src/ports/mod.rs): native owner SDK compatibility; not the mounted Commerce owner selection.
 - [`ProductRelationService`](src/services/relation_service.rs): Domain service orchestrating validation, persistence, and ordering normalization.
 - [`ProductRelationsModule`](src/module.rs): Platform module registration and migration provider.
 

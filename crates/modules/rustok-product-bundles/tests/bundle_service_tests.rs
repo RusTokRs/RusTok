@@ -1139,3 +1139,153 @@ async fn structural_proof_required_and_receipt_replays_without_product() {
     assert_eq!(created.id, replayed.id);
     assert_eq!(created.items[0].variant_id, Some(variant_id));
 }
+
+#[tokio::test]
+async fn selected_public_bundle_replay_does_not_revive_cascaded_items_or_owner() {
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use rustok_product_bundles_ports::{
+        ProductBundlesReadPort as Read, ProductBundlesWritePort as Write,
+    };
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+    use std::time::Duration;
+
+    let db = setup_test_db().await;
+    rustok_outbox::SysEventsMigration
+        .up(&SchemaManager::new(&db))
+        .await
+        .unwrap();
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let owner = Uuid::new_v4();
+    let component = Uuid::new_v4();
+    let variant_parent = Uuid::new_v4();
+    let variant = Uuid::new_v4();
+    let survivor = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    for id in [owner, component, variant_parent, survivor] {
+        insert_test_product(&db, tenant, id).await;
+    }
+    insert_test_product(&db, other, foreign).await;
+    insert_test_variant(&db, tenant, variant_parent, variant).await;
+    let service = BundleService::new(db.clone()).with_product_reference_port(Some(
+        rustok_product::in_process_product_structural_reference_port(),
+    ));
+    let ctx = |tenant: Uuid| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("bundle-test"),
+            "en",
+            "fk",
+        )
+        .with_deadline(Duration::from_secs(5))
+    };
+    let item = |product_id, variant_id| BundleItemInput {
+        product_id,
+        variant_id,
+        quantity: 1,
+        is_optional: None,
+        discount_rate: None,
+        position: None,
+    };
+    let input = |product, slug: &str, items| CreateBundleInput {
+        bundle_product_id: Some(product),
+        slug: slug.into(),
+        bundle_type: None,
+        status: None,
+        discount_type: None,
+        discount_value: None,
+        metadata: None,
+        translations: vec![],
+        items,
+    };
+    let input_a = input(
+        owner,
+        "cascade-main",
+        vec![
+            item(component, None),
+            item(variant_parent, Some(variant)),
+            item(survivor, None),
+        ],
+    );
+    let create_ctx = ctx(tenant).with_idempotency_key("bundle-create");
+    assert!(
+        Write::create_bundle(&service, ctx(tenant), input_a.clone())
+            .await
+            .is_err()
+    );
+    let a = Write::create_bundle(&service, create_ctx.clone(), input_a.clone())
+        .await
+        .unwrap();
+    let b = Write::create_bundle(
+        &service,
+        ctx(other).with_idempotency_key("bundle-other"),
+        input(foreign, "cascade-other", vec![]),
+    )
+    .await
+    .unwrap();
+    for (table, column, id) in [
+        ("product_variants", "id", variant),
+        ("products", "id", component),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            format!("DELETE FROM {table} WHERE {column} = ?1 AND tenant_id = ?2"),
+            [id.into(), tenant.into()],
+        ))
+        .await
+        .unwrap();
+    }
+    let current = Read::get_bundle(&service, ctx(tenant), a.id, None)
+        .await
+        .unwrap();
+    assert_eq!(current.items.len(), 1);
+    assert_eq!(current.items[0].product_id, survivor);
+    assert_eq!(current.items[0].position, 2);
+    let missing_product = BundleService::new(db.clone());
+    let replay = Write::create_bundle(&missing_product, create_ctx.clone(), input_a.clone())
+        .await
+        .unwrap();
+    assert_eq!(replay.items.len(), 3);
+    assert_eq!(
+        Read::get_bundle(&service, ctx(tenant), a.id, None)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "DELETE FROM products WHERE id = ?1 AND tenant_id = ?2",
+        [owner.into(), tenant.into()],
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        Read::get_bundle(&service, ctx(tenant), a.id, None)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::NotFound
+    );
+    assert_eq!(
+        Write::create_bundle(&missing_product, create_ctx, input_a)
+            .await
+            .unwrap()
+            .id,
+        a.id
+    );
+    assert!(
+        Read::get_owned_bundle_for_product(&service, ctx(tenant), owner, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        Read::get_bundle(&service, ctx(other), b.id, None)
+            .await
+            .unwrap()
+            .id,
+        b.id
+    );
+}

@@ -115,18 +115,17 @@ async fn admin_graphql_rejects_foreign_actor_for_every_product_mutation() {
         Some(foreign_auth),
     );
     let id = Uuid::new_v4();
-    let response = schema
-        .execute(Request::new(format!(
-            r#"
-            mutation {{
-              create: createProduct(idempotencyKey: "foreign-actor-create-all", input: {{
-                translations: [{{ locale: "en", title: "Blocked", handle: "blocked" }}]
-                variants: [{{ sku: "BLOCKED", prices: [{{ currencyCode: "EUR", amount: "1.00" }}] }}]
-              }}) {{ id }}
-              update: updateProduct(idempotencyKey: "foreign-actor-update-all", id: "{id}", input: {{}}) {{ id }}
-              publish: publishProduct(idempotencyKey: "foreign-actor-publish-all", id: "{id}") {{ id }}
-              delete: deleteProduct(idempotencyKey: "foreign-actor-delete-all", id: "{id}")
-              createAttribute: createProductAttribute(idempotencyKey: "foreign-actor-create-attribute-all", locale: "en", input: {{
+    // Execute each root independently: a validation error or non-null root
+    // refusal must never prevent the other 18 operations from reaching admission.
+    let mutations = [
+        r#"create: createProduct(idempotencyKey: "foreign-actor-create-all", input: {
+                translations: [{ locale: "en", title: "Blocked", handle: "blocked" }]
+                variants: [{ sku: "BLOCKED", prices: [{ currencyCode: "EUR", amount: "1.00" }] }]
+              }) { id }"#,
+        r#"update: updateProduct(idempotencyKey: "foreign-actor-update-all", id: "{id}", input: {}) { id }"#,
+        r#"publish: publishProduct(idempotencyKey: "foreign-actor-publish-all", id: "{id}") { id }"#,
+        r#"delete: deleteProduct(idempotencyKey: "foreign-actor-delete-all", id: "{id}")"#,
+        r#"createAttribute: createProductAttribute(idempotencyKey: "foreign-actor-create-attribute-all", locale: "en", input: {
                 code: "blocked"
                 valueType: "text"
                 label: "Blocked"
@@ -135,105 +134,114 @@ async fn admin_graphql_rejects_foreign_actor_for_every_product_mutation() {
                 isSearchable: false
                 isSortable: false
                 showOnStorefront: false
-              }})
-              createOption: createProductAttributeOption(idempotencyKey: "foreign-actor-create-option-all", locale: "en", input: {{
+              })"#,
+        r#"createOption: createProductAttributeOption(idempotencyKey: "foreign-actor-create-option-all", locale: "en", input: {
                 attributeId: "{id}"
                 code: "blocked"
                 label: "Blocked"
                 position: 0
-              }})
-              createCategory: createCatalogCategory(idempotencyKey: "foreign-actor-create-category-all", locale: "en", input: {{
+              })"#,
+        r#"createCategory: createCatalogCategory(idempotencyKey: "foreign-actor-create-category-all", locale: "en", input: {
                 code: "blocked"
                 slug: "blocked"
                 kind: "structural"
                 name: "Blocked"
-              }})
-              deleteCategory: deleteCatalogCategory(idempotencyKey: "foreign-actor-delete-category-all", input: {{
+              })"#,
+        r#"deleteCategory: deleteCatalogCategory(idempotencyKey: "foreign-actor-delete-category-all", input: {
                 categoryId: "{id}"
                 expectedOwnerRevision: "1"
                 expectedParentId: null
                 expectedPosition: 0
-              }})
-              updateCategorySeo: updateCatalogCategorySeo(idempotencyKey: "foreign-actor-edit-category-seo-all", input: {{
+              })"#,
+        r#"updateCategorySeo: updateCatalogCategorySeo(idempotencyKey: "foreign-actor-edit-category-seo-all", input: {
                 categoryId: "{id}"
                 locale: "en"
                 expectedResourceRevision: "product-category-seo-resource-v1:1"
                 metaTitle: null
                 metaDescription: null
-              }}) {{ categoryId resourceRevision }}
-              updateCategoryCopy: updateCatalogCategoryCopy(idempotencyKey: "foreign-actor-edit-category-all", input: {{
+              }) { categoryId resourceRevision }"#,
+        r#"updateCategoryCopy: updateCatalogCategoryCopy(idempotencyKey: "foreign-actor-edit-category-all", input: {
                 categoryId: "{id}"
                 locale: "en"
                 expectedOwnerRevision: "1"
                 name: "Blocked"
                 slug: "blocked"
-              }}) {{ categoryId ownerRevision }}
-              moveCategory: moveCatalogCategory(idempotencyKey: "foreign-actor-move-category-all", input: {{
+              }) { categoryId ownerRevision }"#,
+        r#"moveCategory: moveCatalogCategory(idempotencyKey: "foreign-actor-move-category-all", input: {
                 categoryId: "{id}"
+                expectedOwnerRevision: "1"
                 expectedParentId: null
                 expectedPosition: 0
+                expectedDestinationParentId: null
+                expectedDestinationSiblingIds: []
                 parentId: null
                 position: 0
-              }}) {{ categoryId }}
-              createSchema: createProductAttributeSchema(idempotencyKey: "foreign-actor-create-schema-all", locale: "en", input: {{
+              }) { categoryId }"#,
+        r#"createSchema: createProductAttributeSchema(idempotencyKey: "foreign-actor-create-schema-all", locale: "en", input: {
                 code: "blocked"
                 name: "Blocked"
-              }})
-              createSchemaGroup: createProductAttributeSchemaGroup(idempotencyKey: "foreign-actor-create-schema-group-all", locale: "en", input: {{
+              })"#,
+        r#"createSchemaGroup: createProductAttributeSchemaGroup(idempotencyKey: "foreign-actor-create-schema-group-all", locale: "en", input: {
                 schemaId: "{id}"
                 code: "blocked"
                 label: "Blocked"
                 position: 0
-              }})
-              createCategoryGroup: createCatalogCategoryAttributeGroup(idempotencyKey: "foreign-actor-create-category-group-all", locale: "en", input: {{
+              })"#,
+        r#"createCategoryGroup: createCatalogCategoryAttributeGroup(idempotencyKey: "foreign-actor-create-category-group-all", locale: "en", input: {
                 categoryId: "{id}"
                 code: "blocked"
                 label: "Blocked"
                 position: 0
-              }})
-              setSchemaMode: setCatalogCategorySchemaMode(idempotencyKey: "foreign-actor-set-schema-mode-all", input: {{
+              })"#,
+        r#"setSchemaMode: setCatalogCategorySchemaMode(idempotencyKey: "foreign-actor-set-schema-mode-all", input: {
                 categoryId: "{id}"
                 mode: "inherit"
-              }})
-              bindSchemaAttribute: bindProductAttributeSchemaAttribute(idempotencyKey: "foreign-actor-bind-schema-attribute-all", input: {{
+              })"#,
+        r#"bindSchemaAttribute: bindProductAttributeSchemaAttribute(idempotencyKey: "foreign-actor-bind-schema-attribute-all", input: {
                 schemaId: "{id}"
                 attributeId: "{id}"
                 isRequired: false
                 isDisabled: false
                 position: 0
-              }})
-              bindCategoryAttribute: bindCatalogCategoryAttribute(idempotencyKey: "foreign-actor-bind-category-attribute-all", input: {{
+              })"#,
+        r#"bindCategoryAttribute: bindCatalogCategoryAttribute(idempotencyKey: "foreign-actor-bind-category-attribute-all", input: {
                 categoryId: "{id}"
                 attributeId: "{id}"
                 bindingKind: "addition"
                 isDisabled: false
-              }})
-              saveValues: saveProductAttributeValues(
+              })"#,
+        r#"saveValues: saveProductAttributeValues(
                 idempotencyKey: "foreign-actor-save-values-all"
                 productId: "{id}"
                 locale: "en"
                 patches: []
-              ) {{ attributeId }}
-              clearValues: clearDetachedProductAttributeValues(
+              ) { attributeId }"#,
+        r#"clearValues: clearDetachedProductAttributeValues(
                 idempotencyKey: "foreign-actor-clear-values-all"
                 productId: "{id}"
                 locale: "en"
                 attributeIds: []
-              ) {{ attributeId }}
-            }}
-            "#
-        )))
-        .await;
-
-    assert_eq!(response.errors.len(), 19, "{:#?}", response.errors);
-    assert!(
-        response
-            .errors
-            .iter()
-            .all(|error| error.message == "Authenticated actor is not bound to the current tenant"),
-        "{:#?}",
-        response.errors
-    );
+              ) { attributeId }"#,
+    ];
+    assert_eq!(mutations.len(), 19);
+    for mutation in mutations {
+        let document = format!(
+            "mutation {{ {} }}",
+            mutation.replace("{id}", &id.to_string())
+        );
+        let response = schema.execute(Request::new(document)).await;
+        assert_eq!(
+            response.errors.len(),
+            1,
+            "{mutation}: {:#?}",
+            response.errors
+        );
+        assert_eq!(
+            response.errors[0].message, "Authenticated actor is not bound to the current tenant",
+            "{mutation}: {:#?}",
+            response.errors
+        );
+    }
 }
 
 #[tokio::test]
@@ -320,7 +328,7 @@ async fn storefront_graphql_filters_channel_hidden_products() {
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store", true).await;
 
     let mut visible_input = create_product_input();
     visible_input.translations[0].title = "Visible Product".to_string();
@@ -482,7 +490,7 @@ async fn storefront_graphql_product_uses_channel_visible_inventory() {
     let actor_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store", true).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store", true).await;
 
     let mut input = create_product_input();
     input.translations[0].handle = Some(unique_slug("inventory-visible-product-en"));
@@ -552,12 +560,12 @@ async fn storefront_graphql_product_uses_channel_visible_inventory() {
 }
 
 #[tokio::test]
-async fn storefront_graphql_rejects_disabled_channel_module() {
+async fn storefront_graphql_rejects_inactive_channel() {
     let (db, _, _) = setup().await;
     let tenant_id = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed_tenant_context(&db, tenant_id).await;
-    seed_channel_binding(&db, tenant_id, channel_id, "web-store", false).await;
+    seed_active_channel_fixture(&db, tenant_id, channel_id, "web-store", false).await;
 
     let schema = build_schema(
         &db,
@@ -609,7 +617,7 @@ async fn storefront_graphql_rejects_disabled_channel_module() {
     );
     let query_error = &query_response.errors[0];
     assert!(
-        query_error.message.contains("not enabled"),
+        query_error.message.contains("channel is unavailable"),
         "unexpected query error message: {}",
         query_error.message
     );

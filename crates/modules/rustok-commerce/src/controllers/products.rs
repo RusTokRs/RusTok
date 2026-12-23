@@ -476,7 +476,7 @@ pub async fn delete_product(
         idempotency_key,
     );
     runtime
-        .product_catalog_command_port()
+        .product_catalog_command_port()?
         .delete_product(port_context.clone(), id)
         .await
         .map_err(|error| {
@@ -542,7 +542,7 @@ pub async fn publish_product(
         idempotency_key,
     );
     let product = runtime
-        .product_catalog_command_port()
+        .product_catalog_command_port()?
         .publish_product(port_context.clone(), id)
         .await
         .map_err(|error| {
@@ -608,7 +608,7 @@ pub async fn unpublish_product(
         idempotency_key,
     );
     let product = runtime
-        .product_catalog_command_port()
+        .product_catalog_command_port()?
         .unpublish_product(port_context.clone(), id)
         .await
         .map_err(|error| {
@@ -679,7 +679,7 @@ pub async fn archive_product(
         idempotency_key,
     );
     let product = runtime
-        .product_catalog_command_port()
+        .product_catalog_command_port()?
         .archive_product(port_context.clone(), id)
         .await
         .map_err(|error| {

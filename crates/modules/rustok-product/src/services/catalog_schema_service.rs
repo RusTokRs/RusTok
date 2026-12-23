@@ -66,7 +66,7 @@ fn ensure_schema_list_within_limit(row_count: usize, subject: &str) -> CommerceR
 pub struct ProductCatalogSchemaService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
-    pub(crate) taxonomy_port: Option<std::sync::Arc<dyn crate::ports::ProductTaxonomyPort>>,
+    pub(crate) taxonomy_port: Option<std::sync::Arc<crate::ports::NativeProductTaxonomyPort>>,
 }
 
 impl ProductCatalogSchemaService {
@@ -80,7 +80,7 @@ impl ProductCatalogSchemaService {
 
     pub fn with_taxonomy_port(
         mut self,
-        port: std::sync::Arc<dyn crate::ports::ProductTaxonomyPort>,
+        port: std::sync::Arc<crate::ports::NativeProductTaxonomyPort>,
     ) -> Self {
         self.taxonomy_port = Some(port);
         self
@@ -102,7 +102,7 @@ impl ProductCatalogSchemaService {
         .await
     }
 
-    pub(crate) fn taxonomy(&self) -> std::sync::Arc<dyn crate::ports::ProductTaxonomyPort> {
+    pub(crate) fn taxonomy(&self) -> std::sync::Arc<crate::ports::NativeProductTaxonomyPort> {
         self.taxonomy_port
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(crate::ports::NoopProductTaxonomyPort))

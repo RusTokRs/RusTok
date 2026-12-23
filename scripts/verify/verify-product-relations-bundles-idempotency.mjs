@@ -44,9 +44,10 @@ const relationsReceiptsPath =
   "crates/modules/rustok-product-relations/src/services/receipts.rs";
 const relationsServicePath =
   "crates/modules/rustok-product-relations/src/services/relation_service.rs";
-const relationsDtoPath = fs.existsSync(path.join(root, "crates/modules/rustok-product-relations/src/dto.rs"))
-  ? "crates/modules/rustok-product-relations/src/dto.rs"
-  : "crates/modules/rustok-product-relations/src/dto/mod.rs";
+const relationsDtoPath = "crates/modules/rustok-product-relations/ports/src/dto.rs";
+const relationsKeyPath = "crates/modules/rustok-product-relations/ports/src/key.rs";
+const relationsPublicPortPath = "crates/modules/rustok-product-relations/src/services/public_ports.rs";
+const relationsGraphqlRuntimePath = "crates/modules/rustok-commerce/src/graphql_runtime.rs";
 const relationsServicesModPath = "crates/modules/rustok-product-relations/src/services/mod.rs";
 const relationsLibPath = "crates/modules/rustok-product-relations/src/lib.rs";
 const relationsManifestPath = "crates/modules/rustok-product-relations/Cargo.toml";
@@ -57,7 +58,9 @@ const relationsTenantKeyCleanupMigrationPath =
   "crates/modules/rustok-product-relations/src/migrations/m20261017_000005_remove_redundant_product_tenant_key.rs";
 const bundlesReceiptsPath = "crates/modules/rustok-product-bundles/src/services/receipts.rs";
 const bundlesServicePath = "crates/modules/rustok-product-bundles/src/services/bundle_service.rs";
-const bundlesDtoPath = "crates/modules/rustok-product-bundles/src/dto.rs";
+const bundlesDtoPath = "crates/modules/rustok-product-bundles/ports/src/dto.rs";
+const bundlesKeyPath = "crates/modules/rustok-product-bundles/ports/src/key.rs";
+const bundlesPublicPortPath = "crates/modules/rustok-product-bundles/src/services/public_ports.rs";
 const bundlesMigrationsPath = "crates/modules/rustok-product-bundles/src/migrations/mod.rs";
 const bundlesLocaleMigrationPath =
   "crates/modules/rustok-product-bundles/src/migrations/m20261017_000002_normalize_bundle_translation_locales.rs";
@@ -102,6 +105,9 @@ for (const relative of [
   relationsReceiptsPath,
   relationsServicePath,
   relationsDtoPath,
+  relationsKeyPath,
+  relationsPublicPortPath,
+  relationsGraphqlRuntimePath,
   relationsServicesModPath,
   relationsLibPath,
   relationsManifestPath,
@@ -111,6 +117,8 @@ for (const relative of [
   bundlesReceiptsPath,
   bundlesServicePath,
   bundlesDtoPath,
+  bundlesKeyPath,
+  bundlesPublicPortPath,
   bundlesMigrationsPath,
   bundlesLocaleMigrationPath,
   bundlesIntegrityMigrationPath,
@@ -151,6 +159,9 @@ if (failures.length > 0) {
 const relationsReceipts = read(relationsReceiptsPath);
 const relationsService = read(relationsServicePath);
 const relationsDto = read(relationsDtoPath);
+const relationsKey = read(relationsKeyPath);
+const relationsPublicPort = read(relationsPublicPortPath);
+const relationsRuntime = read(relationsGraphqlRuntimePath);
 const relationsServicesMod = read(relationsServicesModPath);
 const relationsLib = read(relationsLibPath);
 const relationsManifest = read(relationsManifestPath);
@@ -239,6 +250,8 @@ const productReceiptCompletionFailure = slice(
 );
 const bundlesServicesMod = read(bundlesServicesModPath);
 const bundlesLib = read(bundlesLibPath);
+const bundlesKey = read(bundlesKeyPath);
+const bundlesPublicPort = read(bundlesPublicPortPath);
 const bundlesManifest = read(bundlesManifestPath);
 const bundlesAdapter = read(bundlesAdapterPath);
 const outboxIdempotency = read(outboxIdempotencyPath);
@@ -334,13 +347,13 @@ forbid(
 );
 for (const [source, namespace, compatibilityMarker, label] of [
   [
-    relationsReceipts,
+    relationsKey,
     'RELATION_CALLER_IDEMPOTENCY_NAMESPACE: &str = "commerce-graphql-relation"',
     "This deployed Product Relation namespace deliberately retains its original digest framing",
     "relations deployed receipt key compatibility",
   ],
   [
-    bundlesLib,
+    bundlesKey,
     'BUNDLE_CALLER_IDEMPOTENCY_NAMESPACE: &str = "commerce-graphql-bundle"',
     "This deployed Product Bundle namespace deliberately retains its original digest framing",
     "bundles deployed receipt key compatibility",
@@ -555,7 +568,7 @@ need(
 need(relationsService, "pub(crate) fn database(&self) -> &DatabaseConnection", "relations service");
 for (const marker of [
   "pub const MAX_RELATION_TYPE_LEN: usize = 32;",
-  "pub fn storage_key(&self) -> Result<String, ProductRelationError>",
+  "pub fn storage_key(&self) -> Result<String, InvalidRelationType>",
   "normalized.chars().count() > MAX_RELATION_TYPE_LEN",
   "normalized.contains('\\0')",
 ]) {
@@ -931,9 +944,9 @@ for (const marker of ["BundleCommandContext", "BundleCommandError", "bundle_comm
 // Keep the GraphQL slices explicit: adding a write without a required caller key or changing an
 // existing write back to a plain service call must fail this repository guard.
 const relationGraphqlWrites = [
-  ["add_product_relation", "async fn add_product_relation(", "async fn remove_product_relation(", ".create_relation_idempotent(", "None,"],
-  ["remove_product_relation", "async fn remove_product_relation(", "async fn reorder_product_relations(", ".delete_relation_idempotent(", "Some(id),"],
-  ["reorder_product_relations", "async fn reorder_product_relations(", "async fn create_brand(", ".reorder_relations_idempotent(", "Some(product_id),"],
+  ["add_product_relation", "async fn add_product_relation(", "async fn remove_product_relation(", ".create_relation(", "None,"],
+  ["remove_product_relation", "async fn remove_product_relation(", "async fn reorder_product_relations(", ".delete_relation(", "Some(id),"],
+  ["reorder_product_relations", "async fn reorder_product_relations(", "async fn create_brand(", ".reorder_relations(", "Some(product_id),"],
 ];
 for (const [operation, start, end, receiptCall, subject] of relationGraphqlWrites) {
   const mutation = slice(graphql, start, end);
@@ -943,21 +956,36 @@ for (const [operation, start, end, receiptCall, subject] of relationGraphqlWrite
     `let operation = "${operation}";`,
     "scoped_relation_caller_key(",
     subject,
-    "ProductRelationCommandContext::new(",
+    "relation_write_context(ctx, tenant_id, user_id, scoped_key)",
+    "selected_relations_write_port(ctx)",
     receiptCall,
-    "relation_command_graphql_error(operation, error)",
+    "selected_relation_write(",
   ]) {
     need(mutation, marker, `${operation} GraphQL mutation`);
   }
   forbid(mutation, "idempotency_key: Option<String>", `${operation} GraphQL mutation`);
 }
 
+for (const marker of [
+  "self.create_relation_idempotent(",
+  "self.update_relation_idempotent(",
+  "self.delete_relation_idempotent(",
+  "self.reorder_relations_idempotent(",
+  "context.require_policy(policy)?;",
+  "ProductRelationCommandContext::new(tenant_id, actor_id, key)",
+]) need(relationsPublicPort, marker, "public Relations receipt-bound owner implementation");
+for (const marker of ["fn selected_relations_write_port(", "data.relations_write_port.clone()", "selected_relations_write_from_host(inputs.host())"]) {
+  need(relationsRuntime, marker, "mounted Relations selected writer");
+}
+forbid(graphql, "ProductRelationService::new(", "catalog write ingress");
+forbid(relationsRuntime, "rustok_product_relations::", "Commerce Relations runtime import");
+need(graphql, "tokio::time::timeout(Duration::from_secs(5), future)", "selected Relations bounded write wait");
 const bundleGraphqlWrites = [
-  ["create_bundle", "async fn create_bundle(", "async fn update_bundle(", ".create_bundle_idempotent(", "None,"],
-  ["update_bundle", "async fn update_bundle(", "async fn delete_bundle(", ".update_bundle_idempotent(", "Some(id),"],
-  ["delete_bundle", "async fn delete_bundle(", "async fn add_bundle_item(", ".delete_bundle_idempotent(", "Some(id),"],
-  ["add_bundle_item", "async fn add_bundle_item(", "async fn remove_bundle_item(", ".add_bundle_item_idempotent(", "Some(bundle_id),"],
-  ["remove_bundle_item", "async fn remove_bundle_item(", "async fn create_product_attribute(", ".remove_bundle_item_idempotent(", "Some(bundle_id),"],
+  ["create_bundle", "async fn create_bundle(", "async fn update_bundle(", ".create_bundle(", "None,"],
+  ["update_bundle", "async fn update_bundle(", "async fn delete_bundle(", ".update_bundle(", "Some(id),"],
+  ["delete_bundle", "async fn delete_bundle(", "async fn add_bundle_item(", ".delete_bundle(", "Some(id),"],
+  ["add_bundle_item", "async fn add_bundle_item(", "async fn remove_bundle_item(", ".add_bundle_item(", "Some(bundle_id),"],
+  ["remove_bundle_item", "async fn remove_bundle_item(", "async fn update_product_attribute_definition(", ".remove_bundle_item(", "Some(bundle_id),"],
 ];
 for (const [operation, start, end, receiptCall, subject] of bundleGraphqlWrites) {
   const mutation = slice(graphql, start, end);
@@ -967,13 +995,32 @@ for (const [operation, start, end, receiptCall, subject] of bundleGraphqlWrites)
     `let operation = "${operation}";`,
     "scoped_bundle_caller_key(",
     subject,
-    "BundleCommandContext::new(",
+    "bundle_write_context(ctx, tenant_id, user_id, scoped_key,",
     receiptCall,
-    "bundle_command_graphql_error(operation, error)",
+    "selected_bundle_write(",
+    "bundle_write_port(ctx, operation)?",
   ]) {
-    need(mutation, marker, `${operation} GraphQL mutation`);
+    need(compactCall(mutation), compactCall(marker), `${operation} GraphQL mutation`);
   }
   forbid(mutation, "idempotency_key: Option<String>", `${operation} GraphQL mutation`);
+}
+for (const marker of [
+  "self.create_bundle_idempotent(",
+  "self.update_bundle_idempotent(",
+  "self.delete_bundle_idempotent(",
+  "self.add_bundle_item_idempotent(",
+  "self.remove_bundle_item_idempotent(",
+  "context.require_policy(policy)?;",
+  "BundleCommandContext::new(tenant_id, actor_id, key)",
+]) need(bundlesPublicPort, marker, "public Bundles receipt-bound owner implementation");
+for (const marker of [
+  "fn selected_bundles_read_port(", "fn selected_bundles_write_port(",
+  "data.bundles_read_port.clone()", "data.bundles_write_port.clone()",
+  "selected_bundles_read_from_host(inputs.host())", "selected_bundles_write_from_host(inputs.host())",
+]) need(relationsRuntime, marker, "mounted Bundles selected owner");
+for (const source of [graphql, productCatalogGraphql, relationsRuntime]) {
+  forbid(source, "rustok_product_bundles::", "Commerce Bundles runtime import");
+  forbid(source, "BundleService::new(", "Commerce Bundles local construction");
 }
 const updateBundleMutation = slice(
   graphql,
@@ -1031,6 +1078,8 @@ for (const [name, start, end] of [
     "require_product_bundle_read(ctx)?;",
     `${name} GraphQL query authorization`,
   );
+  need(query, "bundle_read_port(ctx, operation)?", `${name} selected Bundle read owner`);
+  need(query, "selected_bundle_read(", `${name} bounded Bundle read`);
   forbid(
     query,
     ".map_err(|e| async_graphql::Error::new(e.to_string()))?;",
@@ -1062,9 +1111,9 @@ for (const marker of [
 }
 
 for (const marker of [
-  "impl TryFrom<rustok_product_relations::dto::RelationType> for GqlRelationType",
+  "impl TryFrom<rustok_product_relations_ports::dto::RelationType> for GqlRelationType",
   "custom relation types are unavailable through the GraphQL enum contract",
-  "impl TryFrom<rustok_product_relations::dto::ProductRelationDto> for GqlProductRelation",
+  "impl TryFrom<rustok_product_relations_ports::dto::ProductRelationDto> for GqlProductRelation",
 ]) {
   need(graphqlTypes, marker, "GraphQL relation type projection");
 }
@@ -1118,19 +1167,6 @@ for (const marker of [
   need(graphql, marker, "catalog write ingress");
 }
 forbid(graphql, "fn scoped_catalog_operation_key(", "catalog write ingress");
-for (const plainCall of [
-  ".create_relation(",
-  ".delete_relation(",
-  ".reorder_relations(",
-  ".create_bundle(",
-  ".update_bundle(",
-  ".delete_bundle(",
-  ".add_bundle_item(",
-  ".remove_bundle_item(",
-]) {
-  forbid(graphql, plainCall, "catalog write ingress");
-}
-
 // ── Native admin ingress must derive exactly the same owner key as GraphQL ───────────────────
 for (const [source, helper, ownerHelper, label] of [
   [relationsAdapter, "scoped_relation_command_key(", "rustok_product_relations::scoped_caller_idempotency_key(", "relations native adapter"],

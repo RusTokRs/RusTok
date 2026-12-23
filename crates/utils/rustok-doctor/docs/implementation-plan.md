@@ -1296,6 +1296,98 @@ retirement. Main refreshed to `fead1b08`; no relevant Doctor, dependencies,
 toolchain, xtask, workflow or replayed owner inputs changed.
 No Product scan, owner edits or manually dispatched full CI.
 
+### JSON clone before filter and decode — 2026-12-24
+
+Input PR #4928 `b273666` (main `fead1b08`). Pages
+`src/services/page/helpers.rs:369` clones the typed
+`Option<&serde_json::Value>` before rejecting non-object metadata.
+The rejected input can be an allocated large array or string.
+PageBuilder admin `src/browser_intent.rs:142` clones its borrowed
+JSON payload before deserializing the existing
+`SsrLocalePolicyRequest` and mapping the error; unconsumed fields
+are copied too. Pages generic artifact decoder `from_json` and
+Core API `TenantContext::get_setting` contain the same qualified
+from_value(clone) cost. These are source review candidates, not
+claims about current runtime payload size or a change to contracts.
+
+Expand two existing native IDs, no new rules:
+
+- P-RUST-ZERO-COPY-OPPORTUNITY recognizes only an explicit,
+  qualified serde_json::from_value supplied with a zero-argument
+  clone of a simple local, one local dereference, or one field on
+  a local, followed directly by map_err(...) or ok(). The existing
+  P-RUST-JSON-CLONE-FOR-STATUS remains the sole direct is_ok/is_err
+  owner. Computed/indexed clone receivers, unqualified/custom
+  deserializers, other consumers and already borrowed deserialization
+  stay out of this extension. Moving a no-longer-needed original
+  can also be correct; a borrowed Value deserializer may allocate
+  for output or call different custom visitor callbacks, so measure
+  and compare output/error behavior before changing the implementation.
+- P-RUST-CLONE-BEFORE-FILTER now reports a leading local initializer
+  using an explicit Option<&serde_json::Value> function/method parameter,
+  cloned before a pure is_object/is_array/is_string predicate on its
+  closure binding, optionally followed by unwrap_or_else. This narrow
+  leading initializer avoids local shadowing; cheap null-only rejection
+  (real SEO snapshot at meta.rs:838–839), unknown types/predicates,
+  and already-filtered input remain clean. Native direct iterator
+  iter().cloned().filter is removed: pinned Clippy default
+  iter_overeager_cloned reports the typed String iterator, corrected
+  filter-before-cloned control is clean, and no direct real production
+  matches were found in the explored non-Product paths. Leave that
+  form to Clippy instead of importing another duplicate. Record the
+  negative search and verified overlap.
+
+Typed control: exact PageBuilder locale-policy DTO fields and Pages
+metadata helper body are reproduced in
+`tests/fixtures/json_clone_ownership.rs`. With project-pinned
+serde 1.0.229 / serde_json 1.0.157 and Rust 1.100.1, independent
+borrowed implementations equal the owned implementations for
+accepted output, rejection error text, empty/null inputs and
+accepted/rejected metadata. Normal and opt-in Clippy
+redundant_clone/clone_on_copy/iter_overeager_cloned/
+unnecessary_to_owned do not flag these actual borrowed JSON
+clone/decode or Option shape expressions (the opt-in replay did
+flag unrelated fixture input construction clones). Default Clippy
+does catch the iterator-only case above.
+
+Separate locked Release allocation-counter replay uses 50,000
+128-byte strings in an ignored input field or rejected array,
+ten invocations per variant, source construction outside the
+measurement, two repeated runs with identical allocation counts.
+Total requested allocation bytes, not RSS or live bytes:
+
+| Case | Old allocations / bytes | Borrowed or filtered allocations / bytes |
+| --- | ---: | ---: |
+| Accepted DTO, large ignored field | 500,070 / 80,006,770 | 20 / 70 |
+| Rejected DTO, wrong field type | 500,080 / 80,008,330 | 40 / 1,800 |
+| Rejected metadata array | 500,040 / 80,006,440 | 30 / 6,440 |
+| Accepted small metadata object | 90 / 12,940 | 90 / 12,940 |
+
+The cost here is material (about 8 MB of allocation requests per call
+on the deliberately large ignored/rejected value); the accepted-object
+control shows why there is no universal zero-copy claim. No owner
+implementation was changed. Do not extrapolate these measurements
+to ordinary input sizes or to every reported DTO.
+
+Nine real owner selections (Modules, Page Builder, Pages, Blog,
+Sandbox, Installer, Docs, SEO, Core API), 1,298 Rust files,
+302→348 findings: 45 direct cloned-decode review locations and
+one Pages shape-filter location, all other findings identical,
+no AST failures. Examples include capability decoding in Sandbox,
+event/schedule delivery in Modules, and bulk decode in SEO.
+No native iterator-only warning removed on this corpus; new
+findings are source-level candidates, not runtime-proven defects
+or blanket speedup promises. Six targeted hygiene tests (typed
+replay, exact source boundaries, existing status and ownership
+fixtures, iterator overlap and snapshot) plus two scoped CLI tests
+passed. Strict Clippy/fmt and strict three-Rust-file delta (1/4
+byte-identical, exit 0, one baseline match, zero new/parse) passed.
+Current catalog remains 832/218/12/602. Refreshed main
+`fc036c5f`: Doctor's 61-package locked dependency closure,
+toolchain, workflow and xtask unchanged; changed PageBuilder Rust
+file replayed with zero findings, byte-identical. Product not
+scanned, owner code untouched, no manually dispatched full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -5097,7 +5189,7 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-RUST-ALLOCATING-SORT-KEY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-BOOLEAN-PARAMETER-TRAP` | `R::check_boolean_arguments` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-CLONE-BEFORE-FILTER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-CLONE-BEFORE-FILTER` | `R::visit_item_fn/visit_impl_item_fn`, `json_option_clone_before_shape_filter` | `examples::borrowed_json_decode_and_shape_filter_review_only_bounded_shapes`; typed replay; default Clippy owns iterator-only shape |
 | `P-RUST-CLONE-BEFORE-SEARCH` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-CONSTANT-ASYNC-FUNCTION` | `R::visit_item_fn` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-CONSTANT-VALIDATION` | `R::check_input_independent_contract` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
@@ -5153,7 +5245,7 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-RUST-UNNECESSARY-NESTED-INDIRECTION` | `R::visit_type_path` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-UNNECESSARY-OWNED-CONVERSION` | `R::check_borrowed_conversion` | `examples::ast_rust_engineering_reports_borrowed_clone_and_owned_conversion_candidates` |
 | `P-RUST-UNNECESSARY-TASK-SPAWN` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-ZERO-COPY-OPPORTUNITY` | `R::check_zero_copy_deserialization` | `examples::ast_rust_engineering_reports_owned_deserialization_with_borrowed_input` |
+| `P-RUST-ZERO-COPY-OPPORTUNITY` | `R::check_zero_copy_deserialization`, `R::visit_expr_method_call` (qualified cloned JSON decode followed by map_err/ok) | `examples::ast_rust_engineering_reports_owned_deserialization_with_borrowed_input`; `examples::borrowed_json_decode_and_shape_filter_review_only_bounded_shapes`; typed replay |
 | `P-SHADOW-MACRO-HIJACK` | `L::check_rules` | `examples::include_scan_preserves_all_occurrences_on_the_same_line`; `examples::include_scan_preserves_multiline_positions_and_ignores_literal_text` |
 | `P-SLOP-COMMENT` | `L::scan_crate_source_with_status` | `examples::identifies_slop_comments_while_allowing_rationale_and_docs` |
 | `P-SPLIT-INHERENT-IMPL-HACK` | `A::check_split_inherent_impl` | `examples::detects_multiple_rust_includes_in_one_inherent_impl` |

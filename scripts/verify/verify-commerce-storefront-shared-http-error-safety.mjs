@@ -209,14 +209,14 @@ for (const value of [
 }
 
 for (const [value, label] of [
-  ['public_channel_modules_available_with_port(', 'channel module check'],
-  ['runtime.channel_public_module_read_port.as_deref()', 'selected Channel owner port'],
+  ['public_channel_identity_available_with_port(', 'channel module check'],
+  ['runtime.stored_channel_admission.as_deref()', 'selected Channel owner port'],
   ['map_storefront_channel_error(error, request_context)', 'typed channel mapper use'],
   ['if !enabled {', 'disabled module policy'],
   ['"commerce_store_denied"', 'disabled module public code'],
   // The denial answers a static message: the caller's channel slug is never echoed
   // back and no channel value is interpolated into the public response.
-  ['"The commerce module is not available for the current channel"', 'disabled module bounded message'],
+  ['"The current storefront channel is unavailable"', 'disabled module bounded message'],
 ]) {
   requireText(channelHandler, value, label);
 }
@@ -249,9 +249,9 @@ for (const [content, value, label] of [
   [channelOwner, 'Database(#[from] DbErr)', 'channel owner database variant'],
   [channelOwner, 'Serialization(#[from] SerdeJsonError)', 'channel owner serialization variant'],
   [channelBoundary, '-> Result<bool, PortError>', 'typed channel boundary result'],
-  [channelBoundary, '.is_public_module_available(', 'Channel owner port operation'],
+  [channelBoundary, '.resolve_active_selection(', 'Channel owner port operation'],
   [channelBoundary, 'request.tenant_id != tenant_id', 'tenant boundary check'],
-  [channelBoundary, 'ChannelPublicModuleSelector::IdAndSlug {', 'exact tenant-scoped Channel selector'],
+  [channelBoundary, 'ChannelSelection::IdAndSlug {', 'exact tenant-scoped Channel selector'],
   [apiPorts, 'pub struct PortError {', 'owner port error type'],
   [apiPorts, 'pub kind: PortErrorKind', 'owner port kind'],
   [apiPorts, 'pub retryable: bool', 'owner port retryability'],
@@ -292,7 +292,7 @@ for (const [value, label] of [
   // The patch merge lives in `requested_cart_context`; the enrichment pass is the
   // pricing-owner repricing step. Both keep the typed port/error boundary.
   ['pub(crate) fn requested_cart_context(', 'cart patch helper'],
-  ['pub(crate) async fn reprice_storefront_cart_line_items_for_db(', 'cart enrichment helper'],
+  ['pub(crate) async fn reprice_storefront_cart_line_items(', 'cart enrichment helper'],
   ['pub struct StoreListProductsParams', 'product params DTO'],
   ['pub struct StoreCreateCartInput', 'create cart DTO'],
   ['pub struct StoreCompleteCartInput', 'checkout DTO'],

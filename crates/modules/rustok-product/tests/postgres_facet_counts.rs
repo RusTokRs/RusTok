@@ -469,7 +469,14 @@ impl TaxonomyTermNamesReadPort for FacetTaxonomyPort {
 }
 
 #[async_trait]
-impl ProductTaxonomyPort for FacetTaxonomyPort {
+impl
+    ProductTaxonomyPort<
+        sea_orm::DatabaseConnection,
+        sea_orm::DatabaseTransaction,
+        rustok_product::CommerceError,
+        rustok_product::category_image_admin::CategoryImageScope,
+    > for FacetTaxonomyPort
+{
     async fn resolve_term_names_in_tx(
         &self,
         _txn: &DatabaseTransaction,

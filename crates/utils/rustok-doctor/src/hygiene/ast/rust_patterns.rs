@@ -814,6 +814,17 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
         self.check_http_length_preflight(&item.sig, &item.block);
+        if let Some(line) = json_option_clone_before_shape_filter(&item.sig, &item.block) {
+            self.add(
+                line,
+                RUST_CLONE_BEFORE_FILTER,
+                "Borrowed JSON Cloned Before Shape Filter",
+                Severity::Medium,
+                "A typed Option<&serde_json::Value> parameter is cloned before a JSON kind predicate that can reject allocated objects, arrays or strings. Rejected values can be deep-copied just to discard them.",
+                "Apply the pure JSON kind predicate to the borrowed Option before cloning an accepted value. Preserve any required independent owned result. Measure accepted and rejected inputs.",
+            );
+        }
+
         if item.attrs.is_empty() {
             self.check_logic_forwarding(&item.sig, &item.block);
         }
@@ -903,6 +914,17 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
         self.check_http_length_preflight(&item.sig, &item.block);
+        if let Some(line) = json_option_clone_before_shape_filter(&item.sig, &item.block) {
+            self.add(
+                line,
+                RUST_CLONE_BEFORE_FILTER,
+                "Borrowed JSON Cloned Before Shape Filter",
+                Severity::Medium,
+                "A typed Option<&serde_json::Value> parameter is cloned before a JSON kind predicate that can reject allocated objects, arrays or strings. Rejected values can be deep-copied just to discard them.",
+                "Apply the pure JSON kind predicate to the borrowed Option before cloning an accepted value. Preserve any required independent owned result. Measure accepted and rejected inputs.",
+            );
+        }
+
         if item.attrs.is_empty() {
             self.check_logic_forwarding(&item.sig, &item.block);
         }
@@ -1771,6 +1793,21 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         {
             self.report_immediate_assume_init(item.span().start().line);
         }
+        if item.attrs.is_empty()
+            && item.turbofish.is_none()
+            && ((method == "map_err" && item.args.len() == 1)
+                || (method == "ok" && item.args.is_empty()))
+            && let Some(line) = json_clone_decode(&item.receiver)
+        {
+            self.add(
+                line,
+                RUST_ZERO_COPY_OPPORTUNITY,
+                "JSON Cloned Before Owned Deserialization",
+                Severity::Medium,
+                "A local JSON value or field is cloned into serde_json::from_value before the Result is mapped to an error or Option. A deep clone can duplicate even fields that the returned type never reads.",
+                "Move the original value if it is no longer needed, or review deserialization from a borrowed Value when the input must remain available. Compare the accepted output and rejection behavior, including custom Serde visitors. Owned deserialization can reuse allocations, so measure rather than assuming a universal improvement.",
+            );
+        }
         if let Some(reason) = redundant_whitespace_adapter(item) {
             self.add(
                 item.method.span().start().line,
@@ -1779,24 +1816,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 Severity::Medium,
                 reason,
                 "When the receiver is the standard str iterator, remove this adapter and retain the same split method. Do not remove trimming or empty checks after arbitrary delimiter splits or token transformations.",
-            );
-        }
-        if method == "filter"
-            && item.args.len() == 1
-            && item.turbofish.is_none()
-            && let Expr::MethodCall(clone) = strip_parens(&item.receiver)
-            && clone.method == "cloned"
-            && clone.args.is_empty()
-            && clone.turbofish.is_none()
-            && direct_iter(&clone.receiver)
-        {
-            self.add(
-                clone.span().start().line,
-                RUST_CLONE_BEFORE_FILTER,
-                "Iterator Clones Before Filtering",
-                Severity::Medium,
-                "An explicit iter().cloned() chain clones each examined element before applying a filter, including rejected elements.",
-                "Consider filtering borrowed elements before cloning survivors. Check the predicate's reference type, Clone side effects and drop timing.",
             );
         }
         if matches!(method.as_str(), "chain" | "zip")
@@ -3949,15 +3968,122 @@ fn full_char_count_over_limit(count: &Expr, limit: &Expr) -> bool {
                 }) && path.path.segments.iter().all(|segment| segment.arguments.is_empty())))
 }
 
-fn json_clone_for_status(status: &ExprMethodCall) -> Option<usize> {
-    if !status.attrs.is_empty()
-        || !status.args.is_empty()
-        || status.turbofish.is_some()
-        || !single_argument_call(&status.receiver, &["serde_json::from_value"])
+// Only the leading local initializer can establish the parameter's identity
+// without a general binding pass. The explicit standard Option/reference
+// shape and qualified JSON Value bound the predicate to a known API shape.
+fn json_option_clone_before_shape_filter(
+    signature: &Signature,
+    block: &syn::Block,
+) -> Option<usize> {
+    let syn::Stmt::Local(local) = block.stmts.first()? else {
+        return None;
+    };
+    if !local.attrs.is_empty() {
+        return None;
+    }
+    let mut expression = strip_parens(&local.init.as_ref()?.expr);
+    if let Expr::MethodCall(fallback) = expression
+        && fallback.method == "unwrap_or_else"
+        && fallback.attrs.is_empty()
+        && fallback.turbofish.is_none()
+        && fallback.args.len() == 1
+    {
+        expression = strip_parens(&fallback.receiver);
+    }
+    let Expr::MethodCall(filter) = expression else {
+        return None;
+    };
+    if filter.method != "filter"
+        || !filter.attrs.is_empty()
+        || filter.turbofish.is_some()
+        || filter.args.len() != 1
+        || conditional_expression(&local.init.as_ref()?.expr)
     {
         return None;
     }
-    let Expr::Call(decode) = strip_parens(&status.receiver) else {
+    let Expr::MethodCall(clone) = strip_parens(&filter.receiver) else {
+        return None;
+    };
+    if clone.method != "cloned"
+        || !clone.attrs.is_empty()
+        || clone.turbofish.is_some()
+        || !clone.args.is_empty()
+    {
+        return None;
+    }
+    let parameter = local_path_name(&clone.receiver)?;
+    if !signature.inputs.iter().any(|argument| {
+        let FnArg::Typed(argument) = argument else {
+            return false;
+        };
+        if !argument.attrs.is_empty() || plain_binding(&argument.pat) != Some(parameter) {
+            return false;
+        }
+        let Type::Path(option) = argument.ty.as_ref() else {
+            return false;
+        };
+        if option.qself.is_some()
+            || !path_matches(
+                &option.path,
+                &["Option", "std::option::Option", "core::option::Option"],
+            )
+        {
+            return false;
+        }
+        let Some(Type::Reference(reference)) = option
+            .path
+            .segments
+            .last()
+            .and_then(|segment| first_type_argument(&segment.arguments))
+        else {
+            return false;
+        };
+        reference.mutability.is_none()
+            && matches!(reference.elem.as_ref(), Type::Path(value)
+                if value.qself.is_none() && path_matches(&value.path, &["serde_json::Value"]))
+    }) {
+        return None;
+    }
+    let Expr::Closure(predicate) = filter.args.first()? else {
+        return None;
+    };
+    if !predicate.attrs.is_empty()
+        || predicate.asyncness.is_some()
+        || predicate.constness.is_some()
+        || predicate.lifetimes.is_some()
+        || !matches!(predicate.output, ReturnType::Default)
+        || predicate.inputs.len() != 1
+        || predicate.capture.is_some()
+    {
+        return None;
+    }
+    let binding = plain_binding(predicate.inputs.first()?)?;
+    let Expr::MethodCall(kind) = strip_parens(&predicate.body) else {
+        return None;
+    };
+    // A null-only rejection is cheap to clone, so do not report it.
+    (matches!(
+        kind.method.to_string().as_str(),
+        "is_object" | "is_array" | "is_string"
+    ) && kind.attrs.is_empty()
+        && kind.turbofish.is_none()
+        && kind.args.is_empty()
+        && local_path_name(&kind.receiver) == Some(binding))
+    .then(|| clone.method.span().start().line)
+}
+
+fn json_clone_for_status(status: &ExprMethodCall) -> Option<usize> {
+    if !status.attrs.is_empty() || !status.args.is_empty() || status.turbofish.is_some() {
+        return None;
+    }
+    json_clone_decode(&status.receiver)
+}
+
+fn json_clone_decode(expression: &Expr) -> Option<usize> {
+    if !single_argument_call(expression, &["serde_json::from_value"]) {
+        return None;
+    }
+    let Expr::Call(decode) = strip_parens(expression) else {
         return None;
     };
     let argument = decode.args.first()?;

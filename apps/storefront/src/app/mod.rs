@@ -332,14 +332,16 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                             });
                             page_render()
                         });
-                    (None, (render.0)(Some(fallback), None, None, Some(forum_slot)))
+                    (
+                        None,
+                        (render.0)(Some(fallback), None, None, Some(forum_slot)),
+                    )
                 }
                 Some(render) => (Some((render.0)(None, None, None, None)), (page.render)()),
                 None => (None, (page.render)()),
             };
             #[cfg(not(feature = "ssr"))]
-            let (decoration, module_body): (Option<AnyView>, AnyView) =
-                (None, (page.render)());
+            let (decoration, module_body): (Option<AnyView>, AnyView) = (None, (page.render)());
             if page.full_width {
                 view! {
                     <main class="w-full px-2 sm:px-6 py-4">

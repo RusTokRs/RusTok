@@ -31,14 +31,28 @@ pub fn test_app_context(db: sea_orm::DatabaseConnection) -> HostRuntimeContext {
         db.clone(),
         mock_transactional_event_bus(),
     );
-    HostRuntimeContext::new(db.clone())
-        .with_shared_value(Some(rustok_pricing::PricingProductReadBindings::from(
-            product,
-        )))
-        .with_shared_value(mock_transactional_event_bus())
-        .with_shared_value(rustok_pricing::PricingChannelRuntime::from(
-            rustok_channel::ports::in_process_channel_reference_runtime(db),
-        ))
+    let product = rustok_pricing::PricingProductReadBindings::from(product);
+    let events = mock_transactional_event_bus();
+    let channel = rustok_pricing::PricingChannelRuntime::from(
+        rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+    );
+    let pricing = rustok_pricing::in_process_pricing_read_port(
+        db.clone(),
+        events.clone(),
+        product.clone(),
+        Some(channel.clone()),
+        None,
+    );
+    let writer = rustok_pricing::in_process_pricing_write_port(
+        db.clone(),
+        events.clone(),
+        product.clone(),
+        Some(channel.clone()),
+    );
+    // Mount only the selected public capabilities, not their native composition inputs.
+    HostRuntimeContext::new(db)
+        .with_shared_value(Some(pricing))
+        .with_shared_value(Some(writer))
 }
 
 pub fn test_catalog(db: sea_orm::DatabaseConnection) -> CatalogService {
@@ -449,4 +463,19 @@ pub(super) fn embedded_pricing_service(
 ) -> rustok_pricing::PricingService {
     let product = rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
     rustok_pricing::PricingService::new_with_product_catalog_read_runtime(db, events, product)
+}
+
+pub fn test_pricing_request(
+    auth: &rustok_api::AuthContext,
+    tenant: &rustok_api::TenantContext,
+) -> rustok_api::RequestContext {
+    rustok_api::RequestContext {
+        tenant_id: tenant.id,
+        user_id: Some(auth.user_id),
+        channel_id: None,
+        channel_slug: None,
+        channel_resolution_source: None,
+        locale: tenant.default_locale.clone(),
+        correlation_id: Uuid::new_v4().to_string(),
+    }
 }

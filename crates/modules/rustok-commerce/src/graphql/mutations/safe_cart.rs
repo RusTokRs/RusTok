@@ -344,7 +344,7 @@ mod cart_storefront_owner_boundary {
 mod pricing_read_owner_boundary {
     use std::sync::Arc;
 
-    use ::rustok_pricing::{
+    use ::rustok_pricing_ports::{
         ActivePriceListProjectionRequest, ActivePriceListProjectionSnapshot,
         AdminProductPricingProjectionRequest, PreviewVariantDiscountRequest,
         PriceListProjectionRequest, PriceListProjectionSnapshot, PricingReadPort,
@@ -489,8 +489,8 @@ mod pricing_read_owner_boundary {
         async fn resolve_product_prices(
             &self,
             context: PortContext,
-            request: ::rustok_pricing::ResolveProductPricesRequest,
-        ) -> Result<::rustok_pricing::ResolvedProductPricesSnapshot, PortError> {
+            request: ::rustok_pricing_ports::ResolveProductPricesRequest,
+        ) -> Result<::rustok_pricing_ports::ResolvedProductPricesSnapshot, PortError> {
             let error_context = context.clone();
             let result = self.inner.resolve_product_prices(context, request).await;
             retain_pricing_owner_context(&error_context, "resolve_product_prices", result)
@@ -499,8 +499,8 @@ mod pricing_read_owner_boundary {
         async fn list_storefront_product_pricing(
             &self,
             context: PortContext,
-            request: ::rustok_pricing::StorefrontProductPricingListRequest,
-        ) -> Result<::rustok_pricing::StorefrontPricingProductList, PortError> {
+            request: ::rustok_pricing_ports::StorefrontProductPricingListRequest,
+        ) -> Result<::rustok_pricing_ports::StorefrontPricingProductList, PortError> {
             let error_context = context.clone();
             let result = self
                 .inner
@@ -539,11 +539,24 @@ mod pricing_read_owner_boundary {
             )
         }
 
+        async fn list_admin_product_pricing(
+            &self,
+            context: PortContext,
+            request: ::rustok_pricing_ports::AdminProductPricingListRequest,
+        ) -> Result<::rustok_pricing_ports::AdminPricingProductList, PortError> {
+            let error_context = context.clone();
+            let result = self
+                .inner
+                .list_admin_product_pricing(context, request)
+                .await;
+            retain_pricing_owner_context(&error_context, "list_admin_product_pricing", result)
+        }
+
         async fn read_admin_product_pricing_projection(
             &self,
             context: PortContext,
             request: AdminProductPricingProjectionRequest,
-        ) -> Result<::rustok_pricing::AdminPricingProductDetail, PortError> {
+        ) -> Result<::rustok_pricing_ports::AdminPricingProductDetail, PortError> {
             let error_context = context.clone();
             let result = self
                 .inner
@@ -560,7 +573,8 @@ mod pricing_read_owner_boundary {
             &self,
             context: PortContext,
             request: StorefrontProductPricingProjectionRequest,
-        ) -> Result<Option<::rustok_pricing::StorefrontPricingProductDetail>, PortError> {
+        ) -> Result<Option<::rustok_pricing_ports::StorefrontPricingProductDetail>, PortError>
+        {
             let error_context = context.clone();
             let result = self
                 .inner
@@ -577,35 +591,21 @@ mod pricing_read_owner_boundary {
             &self,
             context: PortContext,
             request: PreviewVariantDiscountRequest,
-        ) -> Result<::rustok_pricing::PriceAdjustmentPreview, PortError> {
+        ) -> Result<::rustok_pricing_ports::PriceAdjustmentPreview, PortError> {
             let error_context = context.clone();
             let result = self.inner.preview_variant_discount(context, request).await;
             retain_pricing_owner_context(&error_context, "preview_variant_discount", result)
         }
     }
 
-    pub(crate) fn in_process_pricing_read_port(
-        db: sea_orm::DatabaseConnection,
-        event_bus: rustok_core::events::TransactionalEventBus,
-        product_runtime: ::rustok_product::ProductCatalogReadRuntime,
+    pub(crate) fn contextual_pricing_read_port(
+        inner: Arc<dyn PricingReadPort>,
     ) -> Arc<dyn PricingReadPort> {
-        Arc::new(ContextualPricingReadPort {
-            inner: ::rustok_pricing::in_process_pricing_read_port(
-                db.clone(),
-                event_bus,
-                product_runtime,
-                crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(
-                    db.clone(),
-                ),
-                crate::graphql_runtime::pricing_region_read_port_for_current_graphql_scope(
-                    db.clone(),
-                ),
-            ),
-        })
+        Arc::new(ContextualPricingReadPort { inner })
     }
 }
 
-pub(crate) use pricing_read_owner_boundary::in_process_pricing_read_port as contextual_pricing_read_port;
+pub(crate) use pricing_read_owner_boundary::contextual_pricing_read_port;
 
 mod rustok_cart_shim {
     pub(crate) use super::cart_storefront_owner_boundary::contextual_cart_storefront_port;
@@ -616,12 +616,12 @@ mod rustok_cart_shim {
 }
 
 mod rustok_pricing_shim {
-    pub(crate) use super::pricing_read_owner_boundary::in_process_pricing_read_port;
+    pub(crate) use super::pricing_read_owner_boundary::contextual_pricing_read_port;
     #[expect(
         unused_imports,
         reason = "contracted export required by verify-commerce-graphql-cart-pricing-context"
     )]
-    pub use ::rustok_pricing::{ResolveProductPriceRequest, ResolvedPrice};
+    pub use ::rustok_pricing_ports::{ResolveProductPriceRequest, ResolvedPrice};
 }
 
 mod async_graphql_shim {

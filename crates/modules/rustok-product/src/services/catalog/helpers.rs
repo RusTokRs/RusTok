@@ -8,7 +8,8 @@ use crate::index_channel_visibility::{
     MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES, MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS,
     ProductChannelVisibility, decode_product_visibility,
 };
-use crate::ports::{AsTaxonomyConnection, ProductTaxonomyPort};
+use crate::ports::AsTaxonomyConnection;
+use crate::ports::NativeProductTaxonomyPort;
 use crate::services::catalog_schema_service::effective_forms::load_taxonomy_category_parent_map;
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, locale_tags_match};
 use rustok_core::field_schema::{
@@ -314,7 +315,7 @@ struct CategoryFilterSubtreeRow {
 /// not silently promoted to a root, but traversal only follows active structural nodes.
 pub async fn load_category_filter_subtree<C>(
     conn: &C,
-    taxonomy_port: &dyn ProductTaxonomyPort,
+    taxonomy_port: &NativeProductTaxonomyPort,
     tenant_id: Uuid,
     category_id: Uuid,
 ) -> CommerceResult<Vec<Uuid>>

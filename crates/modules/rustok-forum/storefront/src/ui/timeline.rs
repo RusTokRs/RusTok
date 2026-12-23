@@ -106,11 +106,9 @@ pub(crate) fn thread_reading_position(
                 };
                 let position = if opening.is_some() || reply_column.is_some() {
                     let first = top_at(1).map(|top| (1, top));
-                    let reply = thread_post_at_offset(
-                        loaded.saturating_sub(1),
-                        line,
-                        |index| top_at(index + 1),
-                    )
+                    let reply = thread_post_at_offset(loaded.saturating_sub(1), line, |index| {
+                        top_at(index + 1)
+                    })
                     .and_then(|index| top_at(index + 1).map(|top| (index + 1, top)));
                     thread_reading_candidate(first, reply, line)
                 } else {

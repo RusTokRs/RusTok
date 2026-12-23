@@ -161,6 +161,16 @@ impl PricingReadPort for PricingProbe {
             "Unexpected price-list listing",
         ))
     }
+    async fn list_admin_product_pricing(
+        &self,
+        _: PortContext,
+        _: pricing::AdminProductPricingListRequest,
+    ) -> Result<pricing::AdminPricingProductList, PortError> {
+        Err(PortError::invariant_violation(
+            "test.unexpected_read",
+            "Unexpected admin listing",
+        ))
+    }
     async fn read_admin_product_pricing_projection(
         &self,
         _: PortContext,
@@ -418,6 +428,34 @@ async fn id_only_cart_uses_owner_channel_completion_and_empty_cart_needs_no_mone
     };
     assert!(plan.updates.is_empty());
     assert!(empty_owner.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn absent_selected_pricing_allows_empty_context_but_refuses_populated_cart() {
+    let (context, mut cart, _) = super::tests::cart_fixture();
+    let error = prepare_storefront_cart_context_with_selected_pricing(
+        None,
+        context.clone(),
+        &cart,
+        target_input(&cart),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::Unavailable);
+    assert_eq!(error.code, "commerce.storefront_pricing_provider_missing");
+    cart.line_items.clear();
+    let command = prepare_storefront_cart_context_with_selected_pricing(
+        None,
+        context,
+        &cart,
+        target_input(&cart),
+    )
+    .await
+    .unwrap();
+    let CartContextPricing::Reprice(plan) = command.pricing else {
+        panic!("missing guarded pricing plan")
+    };
+    assert!(plan.updates.is_empty());
 }
 
 #[test]

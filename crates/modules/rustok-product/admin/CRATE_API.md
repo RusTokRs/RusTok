@@ -80,7 +80,7 @@ recovery for lifecycle commands other than axes and standalone creation remain o
 `VariantAxisReassignmentDraft`. `VariantAxesPreview` carries complete bounded SKU tuples and
 closed conflict kinds; `VariantAxesApplyOutcome` distinguishes confirmed axes, durable owner
 refusal and unknown outcome. Native SSR/hydrate JSON endpoints and the GraphQL adapter use the
-selected Product command runtime; no post-failure fallback is allowed. The mounted workflow and
+selected public Product command port; no post-failure fallback is allowed. The mounted workflow and
 axes-specific immutable browser recovery contract are documented
 [here](../docs/variant-axis-reconfiguration.md); source checks do not certify runtime behavior.
 

@@ -1,5 +1,93 @@
 # Implementation Plan for `rustok-pricing`
 
+## Pricing Admin full selected capability cutover (2026-12-24)
+
+- The remaining administrative catalog list is a ninth portable
+  `PricingReadPort` operation with a bounded page, status, locale and search.
+  The canonical owner still selects Product and validates the Product projection;
+  the native UI checks selected response page and exact item identities before
+  mapping. Existing mounted query/context adapters retain their diagnostics.
+- All four native Pricing Admin write operations now consume the authoritative
+  selected `PricingWritePort` (variant price upsert, discount, list rule and
+  scope). They preserve authenticated tenant/actor/request and explicit scope,
+  with a fresh identity per admitted invocation and a bounded wait. A missing
+  optional write binding cannot revive either a bare override or a native
+  owner. No UI-local database query, EventBus or Product owner bindings remain.
+  Price List rule admission uses the existing owner lock/window check and
+  response projection **inside the write transaction**, replacing the duplicated
+  native precheck SQL and out-of-transaction projection read.
+- Price List response identity and command scope/value are checked before
+  display/success. Public errors use the safe Pricing error policy, not private
+  owner text. A timed-out command may have committed: no automatic retry or
+  durable replay claim. Durable write receipts/CAS for the four Pricing
+  commands, and list invalidation/event completeness, remain explicit open
+  work under the uniform guarantee pass.
+- Existing `PriceListOwnerPort` create/update/delete and their DTOs now have
+  one portable declaration in Pricing ports with identity-preserving owner
+  re-exports; its existing native owner and localized Translation journal
+  stay in the runtime. No mounted production lifecycle CRUD consumer was
+  identified, so no speculative host registration or UI route is added.
+- Pricing Admin SSR normal/build tree has no Pricing or Product owner runtime;
+  pure Pricing ports normal/build excludes owner runtime, core and ORM. The
+  domain-owner inventory counts remain 61 public / 59 runtime in the reviewed
+  slice. One locked offline grouped run passed **174** Rust tests: 99 Pricing,
+  4 Price List lifecycle port integration, 56 Pricing Admin SSR, 2 portable
+  Pricing ports and 13 Product Relations (one existing disposable PostgreSQL
+  Relations case ignored). The selected writer probe exercised all four commands
+  with no local DB or Product runtime, including trusted actor/scope, distinct
+  command identities, missing optional binding with a bare override, foreign
+  tenant refusal and sanitized failures. Selected catalog list passed and
+  explicit absence was refused. Existing Admin write scenarios passed under
+  the same owner, with raw error-text expectations replaced by stable public
+  codes and existing no-mutation assertions preserved.
+- Seven affected source guards, 33 source mutation tests, docs governance and
+  architecture table/staged gate passed. Final locked offline default server
+  library/native SSR compilation passed (3m 48s), including Pricing Admin,
+  Commerce and affected storefront profiles. No PostgreSQL, remote service or
+  browser execution claim.
+
+## Portable Pricing read/write declarations and selected native readers (2026-12-23)
+
+- Eight read and four write operations, quote/projection/command DTOs, price
+  provenance, and the safe public error presentation move into the existing
+  `rustok-pricing-ports` package. The owner re-exports identical declarations,
+  and keeps the canonical money/currency checks and all write/transaction and
+  policy implementation. No new transport or replay receipt is claimed.
+- Commerce mounted REST/GraphQL and server composition import the pure types
+  directly; detached native composition remains in Commerce. Cart Storefront,
+  Product Storefront and Pricing Storefront no longer import Pricing runtime
+  directly. Product Relations replaces its final foreign-owner runtime dependency
+  with the public Pricing quote port. Its one-unit comparison context uses
+  canonical platform money normalization and preserves the exact owner response
+  correlation. Base and gRPC-client normal/build Cargo trees of Pricing ports
+  exclude Pricing/Product owner runtime, rustok-core, SeaORM and SQLx.
+- CodeGraph located native preview, Product inspection and active-list factory
+  calls outside composition. Pricing Admin now takes the same selected Pricing reader for discount preview,
+  active price lists, Product detail and contextual batch quote; absent optional
+  binding cannot revive a local owner from Product proofs. It verifies the
+  returned Product identity and exact returned SKU cohort and quote scope before
+  showing money. The original tenant/actor/channel request context and
+  rejection policy are retained. Same-owner Admin writes, administration list
+  and Price List lifecycle remain runtime-root and are a separate follow-up.
+- Locked offline grouped unit verification: **168 tests passed** (99 Pricing,
+  54 Pricing Admin SSR, 2 pure Pricing ports, 13 Product Relations). The
+  existing disposable PostgreSQL Relations snapshot scenario remains ignored.
+  The first compile exposed the Relations call to the previously runtime-root
+  scope normalizer; its comparison scope now uses the canonical platform money
+  utility. The first Admin run passed all owner reads/writes except three
+  assertions for the old lowercase error message. They now assert the safe
+  public static copy and `PRICING_REQUEST_INVALID` code (plus absence of
+  internal validation data); the full grouped rerun passed.
+- Six affected source guards and all 30 source mutation tests pass; the older
+  query-pricing guard now sees the split declaration/factory sources and selected
+  resolver, but still flags existing textual query inclusion drift. The
+  locked FBA table and staged remediation gate pass. The reviewed graph is
+  61 public / 59 runtime owner pairs (68 owners, 27 ports packages), with
+  unchanged strict layout status. Final locked offline default server/native SSR check passed (3m 58s),
+  including Pricing Admin, Pricing/Product/Cart Storefront and Commerce. No
+  PostgreSQL, browser or independent provider execution claim.
+
+
 ## Product runtime dependency cutover — 2026-12-23
 
 On merged main `2b974b6403`, Pricing stores the narrow

@@ -52,51 +52,25 @@ const registrySource = read(registryPath);
 const plan = read(planPath);
 
 for (const marker of [
-  "CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME",
-  "runtime_data.product_catalog_read_runtime()",
-  "product_catalog_read_runtime: ProductCatalogReadRuntime",
-  "pub fn product_catalog_read_runtime(&self)",
-  "shared_get::<ProductCatalogReadRuntime>()",
-  "product_catalog_read_runtime_for_current_graphql_scope",
-]) {
-  requireText(graphqlRuntime, marker, "Commerce GraphQL runtime");
-}
+  "product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>",
+  "selected_product_read_from_host(inputs.host())",
+  "host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()",
+]) requireText(graphqlRuntime, marker, "Commerce GraphQL runtime");
 
-const attach = findFunctionBody(graphqlRuntime, "attach_schema_data") ?? "";
-if (!/\.shared_get::<ProductCatalogReadRuntime>\(\)\s*\.ok_or\(\s*CommerceGraphqlRuntimeError::MissingHostDependency\(\s*"ProductCatalogReadRuntime"\s*,?\s*\)\s*,?\s*\)\?/.test(attach)) {
-  failures.push("Commerce GraphQL runtime must require the host Product catalog read binding");
-}
-
-const scopeHelper = findFunctionBody(
-  graphqlRuntime,
-  "product_catalog_read_runtime_for_current_graphql_scope",
-);
-if (!scopeHelper) {
-  failures.push("Commerce GraphQL Product runtime scope helper is missing");
-} else {
-  requireText(scopeHelper, "try_with(Clone::clone)", "Commerce GraphQL Product runtime scope helper");
-  if (!/ProductCatalogReadRuntime::in_process_with_collaborators\(\s*db\s*,\s*event_bus\s*,\s*Some\(pricing\)\s*,\s*Some\(inventory\)\s*,\s*None\s*,?\s*\)/.test(scopeHelper)) {
-    failures.push("Commerce GraphQL Product runtime scope helper must compose the embedded owner with Pricing and Inventory");
+const scopeHelper = findFunctionBody(graphqlRuntime, "selected_product_catalog_read_port");
+if (!scopeHelper) failures.push("Commerce GraphQL runtime: Product scope helper is missing");
+else {
+  requireText(scopeHelper, "return selected_product_read_from_host(inputs.host())", "Commerce GraphQL Product runtime scope helper");
+  requireText(scopeHelper, "return data.product_catalog_read_port.clone()", "Commerce GraphQL Product runtime scope helper");
+  if (scopeHelper.indexOf("return data.product_catalog_read_port.clone()") > scopeHelper.indexOf("return selected_product_read_from_host(inputs.host())")) {
+    failures.push("Commerce GraphQL checkout must prioritize mounted data over alternate inputs");
   }
 }
-
 const wrapperBody = findFunctionBody(staged, "complete_storefront_checkout_input");
-if (!wrapperBody) {
-  failures.push("Commerce GraphQL checkout compatibility wrapper is missing");
-} else {
-  requireText(
-    wrapperBody,
-    "runtime.product_catalog_read_runtime()",
-    "Commerce GraphQL checkout compatibility wrapper",
-  );
-  requireText(
-    wrapperBody,
-    "complete_storefront_checkout_input_with_product_runtime",
-    "Commerce GraphQL checkout compatibility wrapper",
-  );
-  if (wrapperBody.includes("CatalogService::new")) {
-    failures.push("Commerce GraphQL checkout compatibility wrapper must not construct CatalogService");
-  }
+if (!wrapperBody) failures.push("Commerce GraphQL checkout pipeline is missing");
+else {
+  requireText(wrapperBody, "runtime.selected_product_catalog_read_port()", "Commerce GraphQL checkout pipeline");
+  if (/CatalogService::new|ProductCatalogReadRuntime/.test(wrapperBody)) failures.push("Commerce GraphQL checkout pipeline must not construct CatalogService or carry Product runtime");
 }
 
 const mutationBody = findFunctionBody(mutation, "complete_storefront_checkout");
@@ -105,12 +79,12 @@ if (!mutationBody) {
 } else {
   requireText(
     mutationBody,
-    ".with_product_catalog_read_runtime(",
+    ".with_product_catalog_read_port(",
     "Commerce GraphQL checkout mutation",
   );
   requireText(
     mutationBody,
-    "product_catalog_read_runtime_for_current_graphql_scope",
+    "selected_product_catalog_read_port",
     "Commerce GraphQL checkout mutation",
   );
   requireText(

@@ -1,3 +1,6 @@
+#[path = "fixtures/json_clone_ownership.rs"]
+mod json_clone_ownership;
+
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -4479,6 +4482,74 @@ fn inspect(entry: &serde_json::Value, job: &Job) {
 }
 
 #[test]
+fn borrowed_json_decode_and_shape_filter_review_only_bounded_shapes() {
+    let source = r#"
+fn from_json<T>(value: &serde_json::Value) -> Result<T, Error> {
+    serde_json::from_value(value.clone()).map_err(convert) // borrowed decode
+}
+fn read_settings(value: &serde_json::Value, model: &Model) {
+    let _ = serde_json::from_value::<Record>(value.clone()).ok(); // borrowed decode
+    let _ = ::serde_json::from_value::<Record>(model.payload.clone()).map_err(convert); // borrowed decode
+    let _ = serde_json::from_value::<Record>((*value).clone()).ok(); // borrowed decode
+    let _ = serde_json::from_value::<Record>(value.clone()).is_ok(); // status only
+    let _ = serde_json::from_value::<Record>(model.payload).map_err(convert);
+    let _ = serde_json::from_value::<Record>(make().clone()).map_err(convert);
+    let _ = serde_json::from_value::<Record>(value["data"].clone()).ok();
+    let _ = another::from_value::<Record>(value.clone()).map_err(convert);
+    let _ = serde_json::from_value::<Record>(value.clone()).map(convert);
+    let _ = Record::deserialize(value).map_err(convert);
+}
+fn metadata(existing: Option<&serde_json::Value>) {
+    let mut data = existing.cloned() // shape filter
+        .filter(|value| value.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    data = adjust(data);
+}
+fn array(existing: std::option::Option<&serde_json::Value>) {
+    let data = existing.cloned().filter(|value| value.is_array()); // shape filter
+}
+fn already_filtered(existing: Option<&serde_json::Value>) {
+    let data = existing.filter(|value| value.is_object()).cloned();
+}
+fn cheap_null_rejection(existing: Option<&serde_json::Value>) {
+    let data = existing.cloned().filter(|value| !value.is_null());
+}
+fn unknown_type(existing: Option<&custom::Value>) {
+    let data = existing.cloned().filter(|value| value.is_object());
+}
+fn unknown_predicate(existing: Option<&serde_json::Value>) {
+    let data = existing.cloned().filter(|value| inspect(value));
+}
+fn shadowed(existing: Option<&serde_json::Value>) {
+    let existing = other();
+    let data = existing.cloned().filter(|value| value.is_object());
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/json_input.rs"), source);
+    for (rule, marker) in [
+        ("P-RUST-ZERO-COPY-OPPORTUNITY", "// borrowed decode"),
+        ("P-RUST-CLONE-BEFORE-FILTER", "// shape filter"),
+        ("P-RUST-JSON-CLONE-FOR-STATUS", "// status only"),
+    ] {
+        let expected: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter_map(|(index, line)| line.contains(marker).then_some(index + 1))
+            .collect();
+        let actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            })
+            .collect();
+        assert_eq!(actual, expected, "{rule}");
+    }
+}
+
+#[test]
 fn repeated_linear_lookup_reviews_leading_for_loop_searches() {
     let source = r#"
 fn review() {
@@ -4720,7 +4791,7 @@ fn conversions() {
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/iterators.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-CLONE-BEFORE-FILTER", &["let early ="][..]),
+        ("P-RUST-CLONE-BEFORE-FILTER", &[][..]),
         (
             "P-RUST-COUNT-FOR-EXISTENCE",
             &["let exists =", "let empty ="][..],

@@ -72,6 +72,17 @@ During architectural code review against platform standards (`AGENTS.md`), sever
 
 All relation position re-ordering and pair insertions execute in atomic database transactions (`DatabaseTransaction`). Unique constraint `uq_product_relations_tenant_product_type_position` prevents position collision races. Foreign key cascades cleanly delete relation edges upon product deletion.
 
+**Native target deletion clarification (2026-12-24):** the unique non-negative
+persisted position is a sort key. Native FK cleanup can leave gaps in a surviving
+source group without a Relations command. The public live ordinal is always
+dense across the full source/type group; owner ordering writes compact its
+storage keys under the source lock. Exact and reverse reads derive the ordinal
+from that same group. No inverse Product lock is introduced by deleting a target.
+Durable command receipts retain their original committed snapshots on replay.
+This preserves native FK correctness and the public ordering promise without
+an asynchronous repair or cross-owner storage write.
+
+
 ## Context dimensions
 
 - Tenant: Mandatory tenant isolation across all queries, indexes, and unique constraints.

@@ -6,10 +6,9 @@ use rustok_api::{
 use uuid::Uuid;
 
 use rustok_cart::{CartPromotionKindRequest, CartPromotionRequest, CartPromotionScopeRequest};
-use rustok_pricing::{
+use rustok_pricing_ports::{
     ApplyVariantDiscountRequest, PreviewVariantDiscountRequest, SetPriceListPercentageRuleRequest,
-    SetPriceListScopeRequest, UpsertVariantPriceRequest, in_process_pricing_read_port,
-    in_process_pricing_write_port,
+    SetPriceListScopeRequest, UpsertVariantPriceRequest,
 };
 
 use super::super::{MODULE_SLUG, current_tenant_scope, require_commerce_permission, types::*};
@@ -77,7 +76,7 @@ fn pricing_port_graphql_error(
     operation: &'static str,
     error: PortError,
 ) -> async_graphql::Error {
-    let public = rustok_pricing::map_pricing_port_error(&error);
+    let public = rustok_pricing_ports::map_pricing_port_error(&error);
     tracing::error!(
         owner = "rustok_pricing",
         boundary = "commerce_graphql_pricing_mutation",
@@ -250,33 +249,36 @@ impl CommercePricingMutation {
         );
         let error_context = port_context.clone();
 
-        let price = in_process_pricing_write_port(
-            db.clone(),
-            event_bus.clone(),
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            ),
-            crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
-        )
-        .upsert_variant_price(
-            port_context,
-            UpsertVariantPriceRequest {
-                variant_id,
-                price_list_id: input.price_list_id,
-                currency_code,
-                amount,
-                compare_at_amount,
-                channel_id: input.channel_id,
-                channel_slug,
-                min_quantity: input.min_quantity,
-                max_quantity: input.max_quantity,
-            },
-        )
-        .await
-        .map_err(|error| {
-            pricing_port_graphql_error(&error_context, "upsert_variant_price", error)
-        })?;
+        let price =
+            crate::graphql_runtime::selected_pricing_write_port(ctx, db.clone(), event_bus.clone())
+                .ok_or_else(|| {
+                    pricing_port_graphql_error(
+                        &error_context,
+                        "upsert_variant_price",
+                        PortError::unavailable(
+                            "commerce.pricing_write_provider_missing",
+                            "Pricing write provider is unavailable",
+                        ),
+                    )
+                })?
+                .upsert_variant_price(
+                    port_context,
+                    UpsertVariantPriceRequest {
+                        variant_id,
+                        price_list_id: input.price_list_id,
+                        currency_code,
+                        amount,
+                        compare_at_amount,
+                        channel_id: input.channel_id,
+                        channel_slug,
+                        min_quantity: input.min_quantity,
+                        max_quantity: input.max_quantity,
+                    },
+                )
+                .await
+                .map_err(|error| {
+                    pricing_port_graphql_error(&error_context, "upsert_variant_price", error)
+                })?;
 
         Ok(price.into())
     }
@@ -313,31 +315,33 @@ impl CommercePricingMutation {
         );
         let error_context = port_context.clone();
 
-        let preview = in_process_pricing_read_port(
-            db.clone(),
-            event_bus.clone(),
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            ),
-            crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
-            crate::graphql_runtime::pricing_region_read_port_for_current_graphql_scope(db.clone()),
-        )
-        .preview_variant_discount(
-            port_context,
-            PreviewVariantDiscountRequest {
-                variant_id,
-                price_list_id: input.price_list_id,
-                currency_code,
-                discount_percent,
-                channel_id: input.channel_id,
-                channel_slug,
-            },
-        )
-        .await
-        .map_err(|error| {
-            pricing_port_graphql_error(&error_context, "preview_variant_discount", error)
-        })?;
+        let preview =
+            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone())
+                .ok_or_else(|| {
+                    pricing_port_graphql_error(
+                        &error_context,
+                        "preview_variant_discount",
+                        PortError::unavailable(
+                            "commerce.pricing_provider_missing",
+                            "Pricing provider is unavailable",
+                        ),
+                    )
+                })?
+                .preview_variant_discount(
+                    port_context,
+                    PreviewVariantDiscountRequest {
+                        variant_id,
+                        price_list_id: input.price_list_id,
+                        currency_code,
+                        discount_percent,
+                        channel_id: input.channel_id,
+                        channel_slug,
+                    },
+                )
+                .await
+                .map_err(|error| {
+                    pricing_port_graphql_error(&error_context, "preview_variant_discount", error)
+                })?;
 
         Ok(preview.into())
     }
@@ -372,30 +376,33 @@ impl CommercePricingMutation {
         );
         let error_context = port_context.clone();
 
-        let preview = in_process_pricing_write_port(
-            db.clone(),
-            event_bus.clone(),
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            ),
-            crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
-        )
-        .apply_variant_discount(
-            port_context,
-            ApplyVariantDiscountRequest {
-                variant_id,
-                price_list_id: input.price_list_id,
-                currency_code,
-                discount_percent,
-                channel_id: input.channel_id,
-                channel_slug,
-            },
-        )
-        .await
-        .map_err(|error| {
-            pricing_port_graphql_error(&error_context, "apply_variant_discount", error)
-        })?;
+        let preview =
+            crate::graphql_runtime::selected_pricing_write_port(ctx, db.clone(), event_bus.clone())
+                .ok_or_else(|| {
+                    pricing_port_graphql_error(
+                        &error_context,
+                        "apply_variant_discount",
+                        PortError::unavailable(
+                            "commerce.pricing_write_provider_missing",
+                            "Pricing write provider is unavailable",
+                        ),
+                    )
+                })?
+                .apply_variant_discount(
+                    port_context,
+                    ApplyVariantDiscountRequest {
+                        variant_id,
+                        price_list_id: input.price_list_id,
+                        currency_code,
+                        discount_percent,
+                        channel_id: input.channel_id,
+                        channel_slug,
+                    },
+                )
+                .await
+                .map_err(|error| {
+                    pricing_port_graphql_error(&error_context, "apply_variant_discount", error)
+                })?;
 
         Ok(preview.into())
     }
@@ -429,27 +436,34 @@ impl CommercePricingMutation {
             price_list_id,
         );
         let error_context = port_context.clone();
-        let option = in_process_pricing_write_port(
-            db.clone(),
-            event_bus.clone(),
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            ),
-            crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
-        )
-        .set_price_list_percentage_rule(
-            port_context,
-            SetPriceListPercentageRuleRequest {
-                price_list_id,
-                adjustment_percent,
-                fallback_locale: Some(tenant.default_locale.clone()),
-            },
-        )
-        .await
-        .map_err(|error| {
-            pricing_port_graphql_error(&error_context, "set_price_list_percentage_rule", error)
-        })?;
+        let option =
+            crate::graphql_runtime::selected_pricing_write_port(ctx, db.clone(), event_bus.clone())
+                .ok_or_else(|| {
+                    pricing_port_graphql_error(
+                        &error_context,
+                        "set_price_list_percentage_rule",
+                        PortError::unavailable(
+                            "commerce.pricing_write_provider_missing",
+                            "Pricing write provider is unavailable",
+                        ),
+                    )
+                })?
+                .set_price_list_percentage_rule(
+                    port_context,
+                    SetPriceListPercentageRuleRequest {
+                        price_list_id,
+                        adjustment_percent,
+                        fallback_locale: Some(tenant.default_locale.clone()),
+                    },
+                )
+                .await
+                .map_err(|error| {
+                    pricing_port_graphql_error(
+                        &error_context,
+                        "set_price_list_percentage_rule",
+                        error,
+                    )
+                })?;
 
         Ok(option.into())
     }
@@ -483,27 +497,30 @@ impl CommercePricingMutation {
             price_list_id,
         );
         let error_context = port_context.clone();
-        let option = in_process_pricing_write_port(
-            db.clone(),
-            event_bus.clone(),
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            ),
-            crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
-        )
-        .set_price_list_scope(
-            port_context,
-            SetPriceListScopeRequest {
-                price_list_id,
-                channel_id: input.channel_id,
-                channel_slug: normalize_pricing_channel_slug(input.channel_slug.as_deref()),
-            },
-        )
-        .await
-        .map_err(|error| {
-            pricing_port_graphql_error(&error_context, "set_price_list_scope", error)
-        })?;
+        let option =
+            crate::graphql_runtime::selected_pricing_write_port(ctx, db.clone(), event_bus.clone())
+                .ok_or_else(|| {
+                    pricing_port_graphql_error(
+                        &error_context,
+                        "set_price_list_scope",
+                        PortError::unavailable(
+                            "commerce.pricing_write_provider_missing",
+                            "Pricing write provider is unavailable",
+                        ),
+                    )
+                })?
+                .set_price_list_scope(
+                    port_context,
+                    SetPriceListScopeRequest {
+                        price_list_id,
+                        channel_id: input.channel_id,
+                        channel_slug: normalize_pricing_channel_slug(input.channel_slug.as_deref()),
+                    },
+                )
+                .await
+                .map_err(|error| {
+                    pricing_port_graphql_error(&error_context, "set_price_list_scope", error)
+                })?;
 
         Ok(option.into())
     }

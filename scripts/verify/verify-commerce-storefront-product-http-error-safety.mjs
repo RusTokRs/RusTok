@@ -131,7 +131,7 @@ forbidText(detailHandler, 'product_id = %id', 'bounded mounted detail diagnostic
 
 for (const [value, label] of [
   ['ensure_storefront_channel_enabled(&runtime, &request_context).await?;', 'detail channel guard'],
-  ['runtime\n        .product_catalog_read_runtime()', 'detail host-selected Product read port'],
+  ['runtime\n        .product_detail_read_port()?', 'detail host-selected Product read port'],
   ['.read_storefront_detail(', 'detail owner read'],
   ['StorefrontProductProjectionSubject::ProductId { product_id: id }', 'detail Product identity'],
   ['locale: Some(request_context.locale.clone())', 'detail requested locale'],

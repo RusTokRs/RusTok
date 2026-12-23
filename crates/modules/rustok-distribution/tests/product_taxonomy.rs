@@ -530,7 +530,13 @@ async fn product_category_schema_and_service_use_canonical_same_id_taxonomy() ->
     .await?;
     let selected = [child.id];
     let in_tx = port
-        .load_scoped_categories((&txn).into(), tenant_id, Some(&selected), "en", None)
+        .load_scoped_categories(
+            rustok_product::ports::TaxonomyConnection::Transaction(&txn),
+            tenant_id,
+            Some(&selected),
+            "en",
+            None,
+        )
         .await;
     assert!(matches!(
         in_tx,
@@ -1047,6 +1053,84 @@ async fn category_thumbnail_admin_needs_the_live_structural_product_row() -> Tes
     assert_eq!(loaded.category_id, category_id);
     assert_eq!(loaded.revision, 0);
 
+    // The mounted public port must reach the same native Taxonomy owner without
+    // a second factory, and preserve the exact CAS and live Product identity gate.
+    use rustok_api::module_policy::{
+        ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+        ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
+        ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
+    };
+    use rustok_product_ports::{CategoryImageAdminContext, ProductCategoryImageAdminPort};
+    use std::sync::Arc;
+    struct Policy;
+    #[async_trait::async_trait]
+    impl ModuleEffectivePolicyReader for Policy {
+        async fn resolve(
+            &self,
+            _: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "fixture".into(),
+                decisions: ["product", "taxonomy"]
+                    .into_iter()
+                    .map(|slug| ModuleEffectivePolicyDecisionView {
+                        module_slug: slug.into(),
+                        enabled: true,
+                        selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
+                        policy_revision: "fixture".into(),
+                        denial_reasons: vec![],
+                    })
+                    .collect(),
+            })
+        }
+    }
+    let events = mock_transactional_event_bus();
+    let read = rustok_product::ProductCatalogReadRuntime::in_process_with_collaborators(
+        db.clone(),
+        events.clone(),
+        None,
+        None,
+        Some(port.clone()),
+    );
+    let command = rustok_product::ProductCatalogCommandRuntime::in_process_with_collaborators(
+        db.clone(),
+        events,
+        None,
+        None,
+        Some(port.clone()),
+    );
+    let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(Some(read.read_port()))
+        .with_shared_value(read)
+        .with_shared_value(command)
+        .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(Policy)));
+    let host = rustok_product::category_image_admin::attach_product_category_image_admin_port(host);
+    let public = host
+        .shared_get::<Option<Arc<dyn ProductCategoryImageAdminPort>>>()
+        .flatten()
+        .expect("selected category image administration capability");
+    let actor_id = Uuid::new_v4();
+    let context = CategoryImageAdminContext {
+        tenant_id,
+        authenticated_tenant_id: tenant_id,
+        actor_id,
+        grant_type: "direct".into(),
+        client_id: None,
+        session_id: Uuid::new_v4(),
+        locale: "en".into(),
+        permissions: SecurityContext::new(UserRole::Admin, Some(actor_id))
+            .permissions()
+            .iter()
+            .copied()
+            .collect(),
+    };
+    assert_eq!(
+        public
+            .read_category_image(context.clone(), category_id)
+            .await?,
+        loaded
+    );
+
     let clear = CategoryImageWrite {
         expected_revision: loaded.revision,
         image_media_id: None,
@@ -1055,12 +1139,26 @@ async fn category_thumbnail_admin_needs_the_live_structural_product_row() -> Tes
         .write_category_image(scope(), category_id, clear)
         .await?;
     assert_eq!(saved, loaded);
+    assert_eq!(
+        public
+            .write_category_image(context.clone(), category_id, clear)
+            .await?,
+        loaded
+    );
     let stale = CategoryImageWrite {
         expected_revision: 1,
         ..clear
     };
     assert_eq!(
         port.write_category_image(scope(), category_id, stale)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    assert_eq!(
+        public
+            .write_category_image(context.clone(), category_id, stale)
             .await
             .unwrap_err()
             .kind,
@@ -1079,5 +1177,14 @@ async fn category_thumbnail_admin_needs_the_live_structural_product_row() -> Tes
             .kind,
         PortErrorKind::NotFound
     );
+    assert_eq!(
+        public
+            .write_category_image(context, category_id, clear)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::NotFound
+    );
+
     Ok(())
 }

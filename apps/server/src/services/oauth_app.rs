@@ -1113,7 +1113,8 @@ impl OAuthAppService {
         // Generate a fresh code only after the caller has passed authoritative
         // checks. Hashing an opaque random code does not leak plaintext to DB.
         // Use the Auth owner's fallible CSPRNG; preserve base64url wire format.
-        let code = rustok_auth::generate_oauth_authorization_code().map_err(auth::auth_err)?;
+        let code = rustok_auth::generate_oauth_authorization_code()
+            .map_err(|_| Error::InternalServerError)?;
         let code_hash = auth::hash_refresh_token(&code);
 
         let verified = rustok_auth::application_clock::verified_now(&tx).await?;

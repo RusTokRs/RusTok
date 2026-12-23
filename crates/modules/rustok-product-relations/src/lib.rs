@@ -19,12 +19,13 @@
 //!   `product_relations` table.
 //! - **Tenant isolation**: Enforces tenant scoping and tenant-coupled foreign keys to source and
 //!   target products; self-relations are rejected.
-//! - **Contiguous ordering**: Maintains a complete, non-negative contiguous ordering `0..N` per
-//!   `(tenant_id, product_id, relation_type)`. Reordering requests must supply the complete group.
+//! - **Contiguous ordering**: Projects a complete, non-negative contiguous ordering `0..N` per
+//!   `(tenant_id, product_id, relation_type)`. Native cascades may leave sparse storage sort keys.
+//!   Reordering requests must supply the complete group.
 //! - **Durable receipts**: Create, update, delete, and reorder commands complete durable owner
 //!   receipts inside the same transaction as the write, replaying stored responses on retries.
-//! - **Deadlock-free locking**: Concurrent writes take pessimistic product locks ordered by UUID
-//!   and reload models to eliminate check-then-act race conditions.
+//! - **Owner-held source lock**: Concurrent ordered writes serialize on their source Product
+//!   through the selected native capability, with exact reference integrity enforced by FKs.
 //!
 //! ## Entry Points
 //!
@@ -66,6 +67,8 @@ pub use error::{ProductRelationError, ProductRelationResult};
 pub use module::ProductRelationsModule;
 #[cfg(feature = "server")]
 pub use ports::ProductRelationsPort;
+#[cfg(feature = "server")]
+pub use services::ProductRelationsReadRuntime;
 #[cfg(feature = "server")]
 pub use services::{
     CREATE_RELATION_OPERATION, DELETE_RELATION_OPERATION, PRODUCT_RELATION_OWNER_SLUG,

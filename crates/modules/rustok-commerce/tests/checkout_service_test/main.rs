@@ -148,7 +148,7 @@ pub(crate) fn create_product_input() -> CreateProductInput {
     }
 }
 
-pub(crate) async fn seed_channel_binding(
+pub(crate) async fn seed_active_channel_fixture(
     db: &DatabaseConnection,
     tenant_id: Uuid,
     channel_id: Uuid,
@@ -169,21 +169,6 @@ pub(crate) async fn seed_channel_binding(
     ))
     .await
     .expect("channel should be inserted");
-
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "INSERT INTO channel_module_bindings (id, channel_id, module_slug, is_enabled, settings, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        vec![
-            Uuid::new_v4().into(),
-            channel_id.into(),
-            "commerce".into(),
-            true.into(),
-            serde_json::json!({}).to_string().into(),
-        ],
-    ))
-    .await
-    .expect("channel binding should be inserted");
 }
 
 pub(crate) async fn set_stock_location_channel_visibility(

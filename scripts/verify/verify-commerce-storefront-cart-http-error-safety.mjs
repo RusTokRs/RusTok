@@ -260,13 +260,14 @@ for (const [value, label] of [
     "shared add workflow",
   ],
   [
-    "runtime.checkout_inventory()?.availability_port()",
+    "runtime.inventory_availability_port()?",
     "explicit Inventory owner",
   ],
   [
-    "runtime.product_catalog_read_runtime()",
-    "selected Product runtime for Pricing",
+    "runtime.product_catalog_read_port()?",
+    "selected Product projection",
   ],
+  ["runtime.pricing_read_port()?", "selected Pricing owner"],
   [
     "crate::storefront_cart_runtime::StorefrontCartAddCommand {",
     "typed add command",

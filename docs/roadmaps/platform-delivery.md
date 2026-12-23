@@ -39,7 +39,14 @@ passes. Record remaining paths even when the module already has a ports package.
 **Ready for builds** when every owner has been reviewed, all existing
 cross-module operations use verified public contracts, no private access
 or unexplained implementation coupling remains, and each requirement has
-an explicit owner. Track [coverage by operation](../research/fluid-backend-architecture-unified-plan.md#how-to-measure-progress).
+an explicit owner. Complete both passes of the
+[uniform public-contract standard and convergence gate](../research/fluid-backend-architecture-unified-plan.md#uniform-public-contract-standard-and-convergence):
+first migrate and align guarantees, then repeat the entire in-scope owner
+inventory with [CodeGraph and source cross-checks](../research/fluid-backend-architecture-unified-plan.md#mandatory-second-round-codegraph-inventory)
+and repair newly discovered boundaries before bringing every applicable
+published contract to the same final structure, naming, presentation and test
+conventions.
+Track [coverage by operation](../research/fluid-backend-architecture-unified-plan.md#how-to-measure-progress).
 Independent deployment and new features have their own later checks.
 
 #### API tests during contract migration

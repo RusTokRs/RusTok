@@ -154,7 +154,9 @@ pub(crate) async fn fetch_storefront_pricing(
 }
 
 #[cfg(feature = "ssr")]
-fn map_native_list(value: rustok_pricing::StorefrontPricingProductList) -> PricingProductList {
+fn map_native_list(
+    value: rustok_pricing_ports::StorefrontPricingProductList,
+) -> PricingProductList {
     PricingProductList {
         items: value.items.into_iter().map(map_native_list_item).collect(),
         total: value.total,
@@ -166,7 +168,7 @@ fn map_native_list(value: rustok_pricing::StorefrontPricingProductList) -> Prici
 
 #[cfg(feature = "ssr")]
 fn map_native_list_item(
-    value: rustok_pricing::StorefrontPricingProductListItem,
+    value: rustok_pricing_ports::StorefrontPricingProductListItem,
 ) -> PricingProductListItem {
     PricingProductListItem {
         id: value.id.to_string(),
@@ -185,7 +187,7 @@ fn map_native_list_item(
 
 #[cfg(feature = "ssr")]
 fn map_native_detail(
-    value: rustok_pricing::StorefrontPricingProductDetail,
+    value: rustok_pricing_ports::StorefrontPricingProductDetail,
 ) -> PricingProductDetail {
     PricingProductDetail {
         resolution_context: None,
@@ -235,7 +237,7 @@ fn map_native_detail(
 }
 
 #[cfg(feature = "ssr")]
-fn map_native_effective_price(value: rustok_pricing::ResolvedPrice) -> PricingEffectivePrice {
+fn map_native_effective_price(value: rustok_pricing_ports::ResolvedPrice) -> PricingEffectivePrice {
     PricingEffectivePrice {
         source: crate::model::PricingPriceSource {
             price_id: value.source.price_id().to_string(),
@@ -290,7 +292,7 @@ async fn storefront_pricing_native(
         use rustok_channel_ports::{
             CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort,
         };
-        use rustok_pricing::{
+        use rustok_pricing_ports::{
             PriceResolutionContext, PricingReadPort, ResolveProductPricesRequest,
             StorefrontProductPricingListRequest, StorefrontProductPricingProjectionRequest,
         };
@@ -408,7 +410,7 @@ async fn storefront_pricing_native(
         let active_price_lists = pricing_read_port
             .list_active_price_list_projections(
                 active_context,
-                rustok_pricing::ActivePriceListProjectionRequest {
+                rustok_pricing_ports::ActivePriceListProjectionRequest {
                     channel_id: selected_channel_id,
                     channel_slug: selected_channel_slug.clone(),
                     fallback_locale: Some(tenant.default_locale.clone()),
@@ -416,7 +418,7 @@ async fn storefront_pricing_native(
             )
             .await
             .map_err(|error| {
-                ServerFnError::new(rustok_pricing::map_pricing_port_error(&error).to_string())
+                ServerFnError::new(rustok_pricing_ports::map_pricing_port_error(&error).to_string())
             })?
             .into_iter()
             .map(|item| PricingPriceListOption {
@@ -458,7 +460,7 @@ async fn storefront_pricing_native(
             )
             .await
             .map_err(|error| {
-                ServerFnError::new(rustok_pricing::map_pricing_port_error(&error).to_string())
+                ServerFnError::new(rustok_pricing_ports::map_pricing_port_error(&error).to_string())
             })?;
         let resolved_handle = query
             .selected_handle
@@ -493,7 +495,9 @@ async fn storefront_pricing_native(
                 )
                 .await
                 .map_err(|error| {
-                    ServerFnError::new(rustok_pricing::map_pricing_port_error(&error).to_string())
+                    ServerFnError::new(
+                        rustok_pricing_ports::map_pricing_port_error(&error).to_string(),
+                    )
                 })?
                 .map(map_native_detail);
 
@@ -536,7 +540,7 @@ async fn storefront_pricing_native(
                         .await
                         .map_err(|error| {
                             ServerFnError::new(
-                                rustok_pricing::map_pricing_port_error(&error).to_string(),
+                                rustok_pricing_ports::map_pricing_port_error(&error).to_string(),
                             )
                         })?;
                 let mut quotes = snapshot
@@ -590,7 +594,7 @@ async fn storefront_pricing_native(
 
 #[cfg(feature = "ssr")]
 fn map_resolution_context(
-    value: rustok_pricing::PriceResolutionContext,
+    value: rustok_pricing_ports::PriceResolutionContext,
 ) -> crate::model::PricingResolutionContext {
     crate::model::PricingResolutionContext {
         currency_code: value.currency_code,

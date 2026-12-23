@@ -275,12 +275,12 @@ fn request_context_with_channel(
     }
 }
 
-async fn seed_channel_binding(
+async fn seed_active_channel_fixture(
     db: &DatabaseConnection,
     tenant_id: Uuid,
     channel_id: Uuid,
     channel_slug: &str,
-    is_enabled: bool,
+    is_active: bool,
 ) {
     db.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Sqlite,
@@ -290,28 +290,13 @@ async fn seed_channel_binding(
             channel_id.into(),
             tenant_id.into(),
             channel_slug.into(),
-            true.into(),
+            is_active.into(),
             false.into(),
             serde_json::json!({}).to_string().into(),
         ],
     ))
     .await
     .expect("channel should be inserted");
-
-    db.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Sqlite,
-        "INSERT INTO channel_module_bindings (id, channel_id, module_slug, is_enabled, settings, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        vec![
-            Uuid::new_v4().into(),
-            channel_id.into(),
-            "commerce".into(),
-            is_enabled.into(),
-            serde_json::json!({}).to_string().into(),
-        ],
-    ))
-    .await
-    .expect("channel binding should be inserted");
 }
 
 async fn seed_active_price_list(
@@ -549,21 +534,86 @@ fn build_schema_with_region(
     auth: Option<AuthContext>,
     region: Option<Arc<dyn rustok_region::RegionReadPort>>,
 ) -> CommerceSchema {
+    build_schema_with_region_and_pricing_region(
+        db,
+        tenant,
+        request_context,
+        auth,
+        region.clone(),
+        region,
+    )
+}
+
+fn build_schema_with_region_and_pricing_region(
+    db: &DatabaseConnection,
+    tenant: TenantContext,
+    request_context: RequestContext,
+    auth: Option<AuthContext>,
+    region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+    pricing_region: Option<Arc<dyn rustok_region::RegionReadPort>>,
+) -> CommerceSchema {
     let event_bus = mock_transactional_event_bus();
     let cart_shipping = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone());
+    // Explicit detached fixture composition. Product capabilities are no longer
+    // manufactured by GraphQL merely because a host has no Product binding.
+    let channel = Some(rustok_pricing::PricingChannelRuntime::from(
+        rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
+    ));
+    let product_pricing = rustok_pricing::in_process_product_pricing_port(
+        Some(rustok_product::in_process_product_variant_pricing_reference_port()),
+        event_bus.clone(),
+        channel.clone(),
+    );
+    let product_inventory = rustok_inventory::in_process_product_inventory_port(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        db.clone(),
+        event_bus.clone(),
+    );
+    let product_read = rustok_product::ProductCatalogReadRuntime::in_process_with_collaborators(
+        db.clone(),
+        event_bus.clone(),
+        Some(product_pricing.clone()),
+        Some(product_inventory.clone()),
+        None,
+    );
+    let product_command =
+        rustok_product::ProductCatalogCommandRuntime::in_process_with_collaborators(
+            db.clone(),
+            event_bus.clone(),
+            Some(product_pricing),
+            Some(product_inventory),
+            None,
+        )
+        .with_brand_reference_port(Some(rustok_brand::in_process_brand_reference_port()))
+        .unwrap()
+        .with_shipping_profile_port(Arc::new(ShippingProfileService::new(db.clone())))
+        .unwrap();
+
     let host = rustok_api::HostRuntimeContext::new(db.clone())
         .with_shared_value(cart_shipping.clone())
+        .with_shared_value(Some(product_read.read_port()))
+        .with_shared_value(Some(product_read.storefront_detail_read_port()))
+        .with_shared_value(product_read.schema_read_port())
+        .with_shared_value(product_read.structural_reference_port())
+        .with_shared_value(Some(rustok_pricing::in_process_pricing_write_port(
+            db.clone(),
+            event_bus.clone(),
+            product_read.clone(),
+            channel.clone(),
+        )))
+        .with_shared_value(Some(product_command.command_port()))
+        .with_shared_value(product_command.schema_write_port())
         .with_shared_value(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         ))
         .with_shared_value(rustok_pricing::in_process_pricing_read_port(
             db.clone(),
             event_bus.clone(),
-            rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone()),
+            product_read,
             Some(rustok_pricing::PricingChannelRuntime::from(
                 rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
             )),
-            region.clone(),
+            pricing_region,
         ))
         .with_shared_value(cart_shipping.storefront_port(db.clone()))
         .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()))
@@ -577,9 +627,6 @@ fn build_schema_with_region(
                 FixtureModulePolicy(db.clone()),
             )),
         )
-        .with_shared_value(rustok_channel::in_process_public_module_read_port(
-            db.clone(),
-        ))
         .with_shared_value(rustok_channel::ports::in_process_active_selection_port(
             db.clone(),
         ));

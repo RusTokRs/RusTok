@@ -30,7 +30,7 @@ use uuid::Uuid;
 
 use crate::dto::{StorefrontProductAttributeResponse, StorefrontProductAttributeValueResponse};
 use crate::error::{CommerceError, CommerceResult};
-use crate::ports::{AsTaxonomyConnection, ProductTaxonomyPort};
+use crate::ports::{AsTaxonomyConnection, NativeProductTaxonomyPort};
 use crate::search_consistency::{ProductSearchAttributeValue, ProductSearchRootAttributeFacts};
 use crate::services::catalog_schema::AttributeValueType;
 use crate::services::catalog_schema_service::ProductCatalogSchemaService;
@@ -320,7 +320,7 @@ impl SearchRootLabels {
 
 pub(super) async fn load_search_root_attributes_batch_in(
     db: &DatabaseTransaction,
-    taxonomy_port: &dyn ProductTaxonomyPort,
+    taxonomy_port: &NativeProductTaxonomyPort,
     tenant_id: Uuid,
     products: &[(Uuid, Option<Uuid>)],
     locale: &str,

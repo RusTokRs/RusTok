@@ -31,7 +31,7 @@ forbidText(
   "mounted Commerce GraphQL must not construct the Product schema service directly",
 );
 requireText(server, "ProductCatalogSchemaWritePort", "mounted Commerce must depend on the typed Product schema-write port");
-requireText(server, ".schema_write_port()", "mounted Commerce must resolve schema writes from the host-selected Product command runtime");
+requireText(server, "selected_product_schema_write_port(", "mounted Commerce must resolve schema writes from the host-selected Product command runtime");
 requireText(server, "product.schema_write_port_unavailable", "missing external schema-write capability must fail closed");
 forbidText(server, "Product schema mutation idempotency key is required", "mounted schema SDL must no longer rely on nullable-key omission handling");
 requireText(server, "with_idempotency_key(scoped_key)", "schema writes must reuse the scoped Product PortContext idempotency identity");

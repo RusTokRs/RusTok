@@ -122,6 +122,7 @@ async fn admin_pricing_native_apply_variant_discount_updates_base_row_only() {
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingDiscountDraft {
             currency_code: "USD".to_string(),
@@ -236,6 +237,7 @@ async fn admin_pricing_native_apply_variant_discount_targets_channel_scoped_base
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingDiscountDraft {
             currency_code: "USD".to_string(),
@@ -339,6 +341,7 @@ async fn admin_pricing_native_apply_variant_discount_requires_products_update_pe
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingDiscountDraft {
             currency_code: "USD".to_string(),
@@ -490,7 +493,8 @@ async fn admin_pricing_native_preview_variant_discount_rejects_future_price_list
     .expect_err("future list should be rejected");
 
     let public = error.to_string();
-    assert!(public.contains("pricing request is invalid"), "{public}");
+    assert!(public.contains("Pricing request is invalid"), "{public}");
+    assert!(public.contains("PRICING_REQUEST_INVALID"), "{public}");
     assert!(!public.contains("not active yet"));
 }
 
@@ -551,7 +555,8 @@ async fn admin_pricing_native_preview_variant_discount_rejects_expired_price_lis
     .expect_err("expired list should be rejected");
 
     let public = error.to_string();
-    assert!(public.contains("pricing request is invalid"), "{public}");
+    assert!(public.contains("Pricing request is invalid"), "{public}");
+    assert!(public.contains("PRICING_REQUEST_INVALID"), "{public}");
     assert!(!public.contains("already expired"));
 }
 
@@ -630,7 +635,8 @@ async fn admin_pricing_native_preview_variant_discount_rejects_channel_mismatch_
     .expect_err("mismatched channel should be rejected");
 
     let public = error.to_string();
-    assert!(public.contains("pricing request is invalid"), "{public}");
+    assert!(public.contains("Pricing request is invalid"), "{public}");
+    assert!(public.contains("PRICING_REQUEST_INVALID"), "{public}");
     assert!(!public.contains("price_list_id is not available for the requested channel"));
 }
 
@@ -688,6 +694,7 @@ async fn admin_pricing_native_apply_variant_discount_targets_active_price_list_o
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingDiscountDraft {
             currency_code: "USD".to_string(),
@@ -790,6 +797,7 @@ async fn admin_pricing_native_apply_variant_discount_rejects_future_price_list_o
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingDiscountDraft {
             currency_code: "USD".to_string(),
@@ -804,7 +812,7 @@ async fn admin_pricing_native_apply_variant_discount_rejects_future_price_list_o
 
     let count_after = count_prices(&db, variant_id, price_list_id).await;
 
-    assert!(error.to_string().contains("not active yet"));
+    assert!(error.to_string().contains("PRICING_REQUEST_INVALID"));
     assert_eq!(count_before, 0);
     assert_eq!(count_after, 0);
 }
@@ -847,6 +855,7 @@ async fn admin_pricing_native_apply_variant_discount_rejects_expired_price_list_
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingDiscountDraft {
             currency_code: "USD".to_string(),
@@ -861,7 +870,7 @@ async fn admin_pricing_native_apply_variant_discount_rejects_expired_price_list_
 
     let count_after = count_prices(&db, variant_id, price_list_id).await;
 
-    assert!(error.to_string().contains("already expired"));
+    assert!(error.to_string().contains("PRICING_REQUEST_INVALID"));
     assert_eq!(count_before, 0);
     assert_eq!(count_after, 0);
 }
@@ -937,6 +946,7 @@ async fn admin_pricing_native_apply_variant_discount_rejects_channel_mismatch_wi
         &app_ctx,
         &auth,
         &tenant,
+        &test_pricing_request(&auth, &tenant),
         variant_id.to_string(),
         PricingDiscountDraft {
             currency_code: "USD".to_string(),
@@ -974,11 +984,7 @@ async fn admin_pricing_native_apply_variant_discount_rejects_channel_mismatch_wi
         .find(|price| price.price_list_id == Some(price_list_id))
         .expect("scoped price should exist");
 
-    assert!(
-        error
-            .to_string()
-            .contains("price_list_id is not available for the requested channel")
-    );
+    assert!(error.to_string().contains("PRICING_REQUEST_INVALID"));
     assert_eq!(count_before, 1);
     assert_eq!(count_after, 1);
     assert_eq!(

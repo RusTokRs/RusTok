@@ -13775,7 +13775,7 @@ dependencies = [
  "rustok-core",
  "rustok-graphql",
  "rustok-inventory-ports",
- "rustok-pricing",
+ "rustok-pricing-ports",
  "rustok-pricing-storefront",
  "rustok-product-ports",
  "rustok-region-ports",
@@ -14049,10 +14049,11 @@ dependencies = [
  "rustok-outbox-storage",
  "rustok-payment",
  "rustok-pricing",
+ "rustok-pricing-ports",
  "rustok-product",
- "rustok-product-bundles",
+ "rustok-product-bundles-ports",
  "rustok-product-ports",
- "rustok-product-relations",
+ "rustok-product-relations-ports",
  "rustok-region",
  "rustok-tax",
  "rustok-tax-ports",
@@ -16307,7 +16308,6 @@ dependencies = [
  "rustok-graphql",
  "rustok-order",
  "rustok-payment",
- "rustok-product",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-transport",
@@ -16738,6 +16738,7 @@ dependencies = [
  "rustok-outbox",
  "rustok-payment",
  "rustok-pricing",
+ "rustok-pricing-ports",
  "rustok-product",
  "rustok-product-ports",
  "rustok-region",
@@ -16761,10 +16762,13 @@ name = "rustok-pricing-ports"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "prost",
  "protoc-bin-vendored",
  "rust_decimal",
  "rustok-api",
+ "rustok-product-ports",
+ "serde",
  "sha2 0.11.3",
  "subtle",
  "tokio",
@@ -16788,7 +16792,7 @@ dependencies = [
  "rustok-channel-ports",
  "rustok-core",
  "rustok-graphql",
- "rustok-pricing",
+ "rustok-pricing-ports",
  "rustok-product-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
@@ -16893,6 +16897,7 @@ dependencies = [
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-product",
+ "rustok-product-bundles-ports",
  "rustok-product-ports",
  "sea-orm",
  "sea-orm-migration",
@@ -16929,6 +16934,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-product-bundles-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "rust_decimal",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "uuid",
+]
+
+[[package]]
 name = "rustok-product-ports"
 version = "0.1.0"
 dependencies = [
@@ -16940,6 +16960,7 @@ dependencies = [
  "protoc-bin-vendored",
  "rust_decimal",
  "rustok-api",
+ "rustok-taxonomy-ports",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -16968,9 +16989,10 @@ dependencies = [
  "rustok-events",
  "rustok-outbox",
  "rustok-outbox-storage",
- "rustok-pricing",
+ "rustok-pricing-ports",
  "rustok-product",
  "rustok-product-ports",
+ "rustok-product-relations-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -17005,6 +17027,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-product-relations-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "rustok-api",
+ "rustok-product-ports",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "rustok-product-relations-storefront"
 version = "0.1.0"
 dependencies = [
@@ -17032,7 +17070,7 @@ dependencies = [
  "rustok-core",
  "rustok-graphql",
  "rustok-grid",
- "rustok-pricing",
+ "rustok-pricing-ports",
  "rustok-pricing-storefront",
  "rustok-product",
  "rustok-product-ports",
@@ -17825,10 +17863,13 @@ dependencies = [
  "rustok-payment",
  "rustok-payment-ports",
  "rustok-pricing",
+ "rustok-pricing-ports",
  "rustok-product",
  "rustok-product-bundles",
+ "rustok-product-bundles-ports",
  "rustok-product-ports",
  "rustok-product-relations",
+ "rustok-product-relations-ports",
  "rustok-profiles",
  "rustok-rbac",
  "rustok-rbac-ports",
