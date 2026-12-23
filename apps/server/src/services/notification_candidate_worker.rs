@@ -24,6 +24,35 @@ use crate::services::server_runtime_context::{
 };
 use crate::services::stop_handle::{StopHandle, may_admit_next_worker_operation};
 
+pub const NOTIFICATION_CANDIDATE_WORKER_ENABLED_ENV: &str =
+    "RUSTOK_NOTIFICATIONS_CANDIDATE_WORKER_ENABLED";
+
+pub(crate) fn candidate_worker_enabled_from_environment() -> bool {
+    match std::env::var(NOTIFICATION_CANDIDATE_WORKER_ENABLED_ENV) {
+        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" => true,
+            "" | "0" | "false" | "no" | "off" => false,
+            _ => {
+                tracing::warn!(
+                    variable = NOTIFICATION_CANDIDATE_WORKER_ENABLED_ENV,
+                    value,
+                    "Invalid notification candidate worker enable flag; keeping worker disabled"
+                );
+                false
+            }
+        },
+        Err(std::env::VarError::NotPresent) => false,
+        Err(error) => {
+            tracing::warn!(
+                variable = NOTIFICATION_CANDIDATE_WORKER_ENABLED_ENV,
+                error = %error,
+                "Notification candidate worker enable flag is unreadable; keeping worker disabled"
+            );
+            false
+        }
+    }
+}
+
 const CANDIDATE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const NOTIFICATIONS_MODULE_SLUG: &str = "notifications";
 const MODULE_LIFECYCLE_POLICY_CONSUMER: &str = "module.lifecycle";
@@ -115,6 +144,40 @@ impl NotificationCandidateWorkerHandle {
     }
 }
 
+/// Explicitly requested delivery must fail startup when its privacy
+/// authority cannot be composed. An unconfigured, absent worker stays inert.
+fn select_candidate_policy(
+    ctx: &ServerRuntimeContext,
+    extensions: &ModuleRuntimeExtensions,
+    configured_without_runtime: impl FnOnce() -> bool,
+) -> Result<Option<(ModuleRegistry, NotificationRecipientPolicyRuntime)>> {
+    let Some(policy_runtime) = extensions
+        .get::<NotificationRecipientPolicyRuntime>()
+        .cloned()
+    else {
+        if configured_without_runtime() {
+            ctx.require_worker_owner("notifications", "Notification candidate worker")?;
+            ctx.require_runtime_worker::<NotificationCandidateWorkerHandle>();
+            return Err(Error::Message(
+                "Notification candidate worker requires a selected recipient policy runtime".into(),
+            ));
+        }
+        return Ok(None);
+    };
+    if !policy_runtime.candidate_worker_enabled() {
+        return Ok(None);
+    }
+    let module_registry =
+        ctx.require_worker_owner("notifications", "Notification candidate worker")?;
+    ctx.require_runtime_worker::<NotificationCandidateWorkerHandle>();
+    if !policy_runtime.relation_ports_ready() || !policy_runtime.candidate_worker_ready() {
+        return Err(Error::Message(
+            "Notification candidate worker requires ready recipient relation ports".into(),
+        ));
+    }
+    Ok(Some((module_registry, policy_runtime)))
+}
+
 pub fn start_notification_candidate_worker_if_ready(ctx: &ServerRuntimeContext) -> Result<()> {
     if !ctx.settings().runtime.runs_background_workers() {
         return Ok(());
@@ -130,32 +193,11 @@ pub fn start_notification_candidate_worker_if_ready(ctx: &ServerRuntimeContext) 
     let extensions = ctx
         .shared_get::<Arc<ModuleRuntimeExtensions>>()
         .ok_or_else(|| Error::Message("module runtime extensions are unavailable".to_string()))?;
-    let Some(policy_runtime) = extensions
-        .get::<NotificationRecipientPolicyRuntime>()
-        .cloned()
+    let Some((module_registry, policy_runtime)) =
+        select_candidate_policy(ctx, &extensions, candidate_worker_enabled_from_environment)?
     else {
-        tracing::info!(
-            "Notification candidate worker disabled: recipient policy runtime is absent"
-        );
         return Ok(());
     };
-
-    if !policy_runtime.candidate_worker_enabled() {
-        tracing::info!("Notification candidate worker disabled by explicit runtime flag");
-        return Ok(());
-    }
-    let module_registry =
-        ctx.require_worker_owner("notifications", "Notification candidate worker")?;
-    ctx.require_runtime_worker::<NotificationCandidateWorkerHandle>();
-    if !policy_runtime.relation_ports_ready() {
-        tracing::warn!(
-            "Notification candidate worker not started: recipient relation ports are not ready"
-        );
-        return Ok(());
-    }
-    if !policy_runtime.candidate_worker_ready() {
-        return Ok(());
-    }
 
     let registry = rustok_notifications::api::notification_source_registry_from_extensions(
         extensions.as_ref(),
@@ -452,5 +494,68 @@ mod worker_identity_tests {
             first.len() <= 191,
             "owner identity must fit the module contract"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustok_notifications::{
+        NotificationRecipientPolicy, NotificationRecipientPolicyDecision,
+        NotificationRecipientPolicyError, NotificationRecipientPolicyRequest,
+    };
+
+    struct DenyingPolicy;
+    #[async_trait]
+    impl NotificationRecipientPolicy for DenyingPolicy {
+        async fn evaluate(
+            &self,
+            _: NotificationRecipientPolicyRequest,
+        ) -> std::result::Result<
+            NotificationRecipientPolicyDecision,
+            NotificationRecipientPolicyError,
+        > {
+            Err(NotificationRecipientPolicyError::retryable())
+        }
+    }
+
+    #[test]
+    fn explicit_candidate_worker_requires_selected_owner_and_ready_privacy() {
+        for selected in [false, true] {
+            let ctx = ServerRuntimeContext::new(
+                DatabaseConnection::default(),
+                crate::common::settings::RustokSettings::default(),
+            );
+            let mut registry = ModuleRegistry::new();
+            if selected {
+                registry = registry.register(rustok_notifications::NotificationsModule);
+            }
+            ctx.shared_insert(registry);
+            let mut extensions = ModuleRuntimeExtensions::default();
+
+            assert!(
+                select_candidate_policy(&ctx, &extensions, || false)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(!ctx.runtime_worker_required::<NotificationCandidateWorkerHandle>());
+            assert!(select_candidate_policy(&ctx, &extensions, || true).is_err());
+            for (enabled, ready) in [(false, false), (true, false), (true, true)] {
+                extensions.insert(
+                    NotificationRecipientPolicyRuntime::new(Arc::new(DenyingPolicy), ready)
+                        .with_candidate_worker_enabled(enabled),
+                );
+                let result = select_candidate_policy(&ctx, &extensions, || {
+                    panic!("published runtime controls its own enablement")
+                });
+                if !enabled {
+                    assert!(result.unwrap().is_none());
+                } else if selected && ready {
+                    assert!(result.unwrap().is_some());
+                } else {
+                    assert!(result.is_err());
+                }
+            }
+        }
     }
 }

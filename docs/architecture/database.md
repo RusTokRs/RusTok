@@ -239,18 +239,20 @@ than a live Blog-local translation mirror:
 
 - `blog_categories` remains Blog-owned for module membership, settings, positive
   owner revision, and local command invariants;
-- the typed Blog-to-Taxonomy Category binding preserves the consumer ownership
-  boundary and rejects cross-tenant drift;
+- Category identity is shared with the canonical Taxonomy owner by ID within
+  the tenant; the temporary Blog-to-Taxonomy Category binding table is retired;
 - canonical Category localized `name`, `slug`, `description`, route aliases and
   hierarchy projection live in Taxonomy-owned Category storage;
 - historical migration `m20260824_000020_backfill_blog_categories_to_taxonomy`
-  copies donor Category data into same-ID Taxonomy ownership for upgrades;
-- forward migration `m20260828_000021_retire_blog_category_legacy_storage`
-  fails closed until matching same-ID Taxonomy ownership is proven, then
-  irreversibly drops `blog_category_translations` and
-  `blog_translation_changes`;
-- the remaining crate-private Blog Category translation entity is an upgrade-only
-  donor seam for historical `000020`, not a runtime storage contract.
+  copied donor Category data into same-ID Taxonomy ownership in the former
+  unreleased development chain;
+- historical migration `m20260828_000021_retire_blog_category_legacy_storage`
+  retired the Blog-local donor translation and change tables after matching
+  same-ID ownership. These historical cutover steps are not active entries
+  in the consolidated `m20261029_000001_create_blog_schema` baseline;
+- the current baseline creates only the canonical Blog Category membership
+  and owner settings; no Blog-local translation donor or binding table is
+  reintroduced.
 
 The former Blog `blog/category` Translation provider and Blog Category change
 journal are retired. Translation of canonical Blog Category copy is Taxonomy-owned;

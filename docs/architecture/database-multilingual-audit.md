@@ -64,8 +64,9 @@ are checked by `scripts/verify/verify-db-multilingual-contract.mjs`.
   `VARCHAR(32)` without narrowing rollback.
 - **Blog canonical routing** — `blog_posts.slug` is an explicitly locale-neutral
   canonical route identifier. Localized post copy stays in
-  `blog_post_translations`; localized category names, slugs, and descriptions
-  stay in `blog_category_translations`.
+  `blog_post_translations`; localized Blog Category names, slugs, and
+  descriptions are Taxonomy-owned. The old Blog-local category translation
+  donor and binding tables are retired from the consolidated schema.
 - **Profiles localized copy** — `profiles` owns language-neutral identity, media,
   visibility, status, and locale preference only. `display_name` and `bio` are
   authoritative in `profile_translations`. Unmatched legacy copy is retained as

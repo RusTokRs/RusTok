@@ -21,7 +21,7 @@ redesign is not a prerequisite for shipping the already working quality tool.
   worker behavior have focused acceptance evidence. PR gates distinguish
   high-confidence new findings from advisory or incomplete results. Doctor
   reports evidence and suggested review actions, never rewrites source.
-- Current main reference `5a9883dff48a77b0044180c8b49bb6dfdef66928`:
+- Historical main reference `5a9883dff48a77b0044180c8b49bb6dfdef66928`:
   actual coverage of its catalog reports **824 entries** (220 native source,
   10 compiler imports, 594 owner review). Seventy source IDs are deferred
   contract review, so 150 source IDs are eligible in ordinary quality
@@ -31,11 +31,12 @@ redesign is not a prerequisite for shipping the already working quality tool.
 - [PR #4922](https://github.com/RusTokRs/RusTok/pull/4922) was manually
   integrated as `a36cedc1`; its Doctor job was 569 passed / 0 failed /
   6 ignored. [PR #4923](https://github.com/RusTokRs/RusTok/pull/4923),
-  protecting Cargo.lock and Git metadata from report output, remains
-  open at this checkpoint; [its existing Doctor job](https://github.com/RusTokRs/RusTok/actions/runs/51294060194/job/158452265297)
+  protecting Cargo.lock and Git metadata from report output, was
+  merged normally as `5207d3a725d654b2a521cc0c9c14518e2ffaf563`. The
+  [Doctor job on its prior head](https://github.com/RusTokRs/RusTok/actions/runs/51294060194/job/158452265297)
   passed **572 / 0 / 6**, including 108 named dataflow unit tests, and
   strict PR review found zero new findings. This is Doctor evidence,
-  not overall repository CI or an integration decision.
+  not overall repository CI or a new release decision.
 - The next sequential batch is saved on the prepared branch at
   `d16824c518979dc179bdf9de74f729ea46c77f3b`: three existing-rule
   maintenance changes, nine actual source-review observations
@@ -48,6 +49,31 @@ redesign is not a prerequisite for shipping the already working quality tool.
   Candidate catalog coverage: 220 source, 10 compiler, 592 owner review
   (older base). No new executable IDs, Product edits or manual full
   CI dispatch; do not claim this packet is in main yet.
+
+### Reconciled PR candidate — 2026-12-23
+
+Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
+without conflicts into the prepared batch at `538ff31e71e472f5ae660bfa0b86a045c481e57b`.
+The six-file candidate delta contains only Doctor source/tests/plan and
+the canonical hygiene catalog; the four changed Rust files match the
+prepared branch exactly. The merged catalog preserves concurrent entries:
+830 total (220 native, 10 compiler, 600 owner review), 70 contract-review
+native IDs, 150 native IDs in the ordinary quality scope. No executable
+rule IDs were added.
+
+On this reconciled source, locked offline Rust 1.100.1: five focused
+hygiene regressions and nine report-destination/Git-snapshot CLI tests
+passed, strict Doctor-only Clippy and formatting passed. Strict ordinary
+quality comparison against the refreshed main scanned four Rust files,
+omitted one matching baseline finding, found zero new findings and zero
+AST failures, exited 0, and emitted identical JSON at one and four workers.
+Scoped remediation diff and architecture dependency checks passed.
+The prior integrated performance and parity rehearsal below remains
+revision-specific evidence (the pinned Cargo inputs, Doctor/xtask executable
+sources and measured corpus inputs match); this is not a new full package
+test or performance measurement. The candidate still requires normal PR
+integration and acceptance evidence on its actual final revision. No Product
+edits/scans and no manually dispatched full CI.
 
 ### Plan status and release boundary
 
@@ -63,8 +89,8 @@ redesign is not a prerequisite for shipping the already working quality tool.
 
 ### Next actions, in order
 
-1. Integrate #4923 and the three verified maintenance changes in one
-   subsequent ordinary PR from refreshed main. Preserve concurrent catalog,
+1. With #4923 integrated, deliver the three verified maintenance changes
+   in one subsequent ordinary PR from refreshed main. Preserve concurrent catalog,
    source and dependency changes. Reuse verification only where the relevant
    exact inputs match; no forced merges, additional parallel PR workflows,
    Product scans or full manual workspace CI.
@@ -676,8 +702,8 @@ not Product, other owner code, workflow, or dependency changes.
 
 - Existing PR job evidence is independent: #4920 Doctor 566 passed / 0 failed /
   6 ignored, #4921 Doctor 565 passed / 0 failed / 6 ignored. Both strict PR
-  checks found zero new findings. Both PRs remain open: their separate
-  migration compatibility checks fail because Blog backfill contracts 15, 35
+  checks found zero new findings. At the time of the original candidate, both PRs were open and their separate
+  migration compatibility checks failed because Blog backfill contracts 15, 35
   and 36 refer to absent plan entries. The same three entries still appear in
   the current contract; do not change migration history or bypass approval in
   a Doctor patch.
@@ -693,12 +719,41 @@ not Product, other owner code, workflow, or dependency changes.
 diff/dependency guard passed. This is not the full Doctor suite or overall
 CI status.
 
-The first internal release remains pinned to `f2fb4367`; this candidate is
-not a new release or a merged PR. Reconcile and verify the base again before
-integration, especially dependency/toolchain/workflow inputs. Preserve both
-existing PRs until an explicit integration decision; do not create another
-full CI run merely to accumulate overlapping evidence. Existing no-signal
-and Clippy-overlap results remain parked.
+Integration result: [PR #4922](https://github.com/RusTokRs/RusTok/pull/4922)
+superseded #4920 and #4921 (closed without individual merges).
+The consolidated [Doctor CI job](https://github.com/RusTokRs/RusTok/actions/runs/51286322049/job/158426102602)
+on head `d12a3c45643f1211b632b008967b221a5b62f25e` passed 569 tests with
+0 failures and 6 ignored; the strict PR scan returned zero new findings.
+Independent repository checks failed, including the same three Blog migration
+contracts. The maintainer manually merged #4922 as
+`a36cedc1b21fc462e7583bcc58801cd597a61f25` and removed its head branch.
+The merge retains the tested Doctor source; concurrent Cargo.lock and catalog
+changes mean the job is evidence for its recorded SHA, not a fresh run on
+the merge. The first internal release remains pinned to `f2fb4367`.
+Existing no-signal and Clippy-overlap results remain parked.
+
+### Maintenance: preserve Git metadata and Cargo lockfiles during reports
+
+Input main: `a36cedc1b21fc462e7583bcc58801cd597a61f25`. A reproduction
+in an isolated Git repository showed a successful CSV report overwriting
+Cargo.lock and the Git index; subsequent Git status failed with a corrupt
+index. The three focused CLI regressions fail against the input Doctor
+binary (exit 0 instead of 2). Complete the existing report destination
+preflight rather than adding an application diagnostic: reject lockfile
+names, .git paths and destinations within the resolved per-worktree and
+common Git directories before any report is opened. Cover direct names,
+symlink aliases, separately located Git directories, a linked worktree's
+shared configuration, missing destinations and normal reports. Preserve the
+existing manifest, Rust-source, hard-link and output-alias checks. All
+eight targeted report-output regressions and four existing output/snapshot
+controls passed (12 total). Refreshed against main
+`5ed698766e40aa72b05d697fddc9e914e125b034`; Doctor, catalog, dependency,
+toolchain and workflow inputs were unchanged from the tested base. Local
+strict new-findings scan: two Rust files, five matching baseline findings
+omitted, zero new findings or parse failures, exit 0. Scoped strict Clippy,
+formatting, and staged remediation diff/dependency checks passed. No
+application code, new diagnostic, gate threshold, workflow or dependency
+change.
 
 ## Resume here
 

@@ -1824,6 +1824,55 @@ mod tests {
         ));
     }
 
+    // This fixture models an already admitted host execution. Runtime
+    // composition must supply its actual credential and effect authority;
+    // a resolver with no fence is deliberately denied.
+    #[derive(Clone)]
+    struct TestSecretEffectAuthority {
+        scope: ArtifactCapabilityScope,
+        commits: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl crate::ArtifactSqlEffectAuthorizer for TestSecretEffectAuthority {
+        async fn prepare(
+            &self,
+            call: &CapabilityCall,
+        ) -> rustok_sandbox::SandboxResult<Box<dyn crate::ArtifactSqlEffectFence>> {
+            if call.context.tenant_id != Some(self.scope.tenant_id)
+                || !self.scope.matches_subject(&call.subject)
+                || call.capability.as_str() != "platform.secrets"
+                || call.operation != "acquire_handle"
+            {
+                return Err(rustok_sandbox::SandboxError::CapabilityDenied(
+                    call.capability.clone(),
+                ));
+            }
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    #[async_trait]
+    impl crate::ArtifactSqlEffectFence for TestSecretEffectAuthority {
+        async fn lock_on(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+        ) -> rustok_sandbox::SandboxResult<Box<dyn crate::ArtifactSqlEffectCommitGuard>> {
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    #[async_trait]
+    impl crate::ArtifactSqlEffectCommitGuard for TestSecretEffectAuthority {
+        async fn check_before_commit(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+        ) -> rustok_sandbox::SandboxResult<()> {
+            self.commits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
     #[tokio::test]
     async fn stateless_secret_route_isolates_owners_and_instances_with_the_same_slug() {
         use crate::{ArtifactCapabilityBrokerResolver, ModuleControlPlane};
@@ -1840,6 +1889,23 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let first = active_secret_policy_fixture(&database, tenant_id).await;
         let second = active_secret_policy_fixture(&database, tenant_id).await;
+        // Same-tenant, same-slug installations cannot both be selected.
+        // Exercise a real predecessor/successor sequence, not an ambiguous
+        // serving catalog that the canonical resolver must reject.
+        let set_status = |installation_id: Uuid, status: &str| {
+            Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE module_artifact_admissions SET status=?1 WHERE installation_id=?2",
+                vec![status.to_owned().into(), installation_id.to_string().into()],
+            )
+        };
+        database
+            .execute_raw(set_status(
+                second.scope.capability.installation_id,
+                "inactive",
+            ))
+            .await
+            .unwrap();
         assert_eq!(
             first.scope.capability.release.slug,
             second.scope.capability.release.slug
@@ -1870,7 +1936,7 @@ mod tests {
         );
         assert_eq!(
             handles.acquire_handle(second.clone()).await,
-            Err(ArtifactSecretError::HandleUnavailable)
+            Err(ArtifactSecretError::PolicyDenied)
         );
         assert_eq!(
             handles
@@ -1878,6 +1944,29 @@ mod tests {
                 .await
                 .expect("first handle"),
             bound
+        );
+
+        database
+            .execute_raw(set_status(
+                first.scope.capability.installation_id,
+                "inactive",
+            ))
+            .await
+            .unwrap();
+        database
+            .execute_raw(set_status(
+                second.scope.capability.installation_id,
+                "active",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            handles.acquire_handle(first.clone()).await,
+            Err(ArtifactSecretError::PolicyDenied)
+        );
+        assert_eq!(
+            handles.acquire_handle(second.clone()).await,
+            Err(ArtifactSecretError::HandleUnavailable)
         );
 
         let mut second_binding = first_binding.clone();
@@ -1905,13 +1994,24 @@ mod tests {
             handles.acquire_handle(transplanted).await,
             Err(ArtifactSecretError::PolicyDenied)
         );
-        let mut wrong_instance = first.clone();
-        wrong_instance.scope.secret_instance_id = second.scope.secret_instance_id;
+        let mut wrong_instance = second.clone();
+        wrong_instance.scope.secret_instance_id = first.scope.secret_instance_id;
         assert_eq!(
             handles.acquire_handle(wrong_instance).await,
             Err(ArtifactSecretError::PolicyDenied)
         );
 
+        database
+            .execute_raw(set_status(
+                second.scope.capability.installation_id,
+                "inactive",
+            ))
+            .await
+            .unwrap();
+        database
+            .execute_raw(set_status(first.scope.capability.installation_id, "active"))
+            .await
+            .unwrap();
         let capability = CapabilityName::new("platform.secrets").expect("capability");
         let execution = crate::ArtifactCapabilityExecution {
             installation_id: first.scope.capability.installation_id,
@@ -1921,6 +2021,18 @@ mod tests {
             digest: first.scope.capability.release.digest.clone(),
         };
         let resolver = owner.artifact_secret_capability(owner.artifact_secret_handle_policy());
+        assert!(
+            resolver
+                .resolve_broker(&execution, &capability)
+                .await
+                .is_err(),
+            "a dynamic secret route without host SQL authority must fail closed"
+        );
+        let effect_commits = Arc::new(AtomicUsize::new(0));
+        let resolver = resolver.with_sql_effect_authorizer(Arc::new(TestSecretEffectAuthority {
+            scope: first.scope.capability.clone(),
+            commits: Arc::clone(&effect_commits),
+        }));
         let broker = resolver
             .resolve_broker(&execution, &capability)
             .await
@@ -1950,6 +2062,7 @@ mod tests {
         let returned: ArtifactSecretHandle =
             serde_json::from_value(response.output).expect("opaque handle");
         assert_eq!(returned, bound);
+        assert_eq!(effect_commits.load(Ordering::SeqCst), 1);
         let event_count = database.query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
             "SELECT COUNT(*) AS count FROM sys_events WHERE event_type='module.artifact.secret_bound'",

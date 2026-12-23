@@ -1,11 +1,17 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use rustok_core::{MigrationSource, events::TransactionalEventBus};
 use rustok_outbox::OutboxTransport;
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, QueryResult,
-    Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, QueryResult, Statement, TransactionTrait,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -16,12 +22,21 @@ use super::super::{
         CommentsTcpDelegationScheduleAuditHandoffError,
         PostgresCommentsTcpDelegationScheduleAuditCanonicalHandoff,
     },
-    keyring_schedule_audit_publication::SharedCommentsTcpDelegationScheduleAuditCanonicalWriter,
+    keyring_schedule_audit_publication::{
+        CommentsTcpDelegationScheduleAuditCanonicalPublication,
+        CommentsTcpDelegationScheduleAuditCanonicalWriteError,
+        CommentsTcpDelegationScheduleAuditCanonicalWriter,
+        SharedCommentsTcpDelegationScheduleAuditCanonicalWriter,
+    },
     keyring_schedule_audit_recovery_postgres::{
         CommentsTcpDelegationScheduleAuditRecoveryError,
         CommentsTcpDelegationScheduleAuditRecoveryOutcome,
         CommentsTcpDelegationScheduleAuditRecoveryRequest,
         PostgresCommentsTcpDelegationScheduleAuditRecoveryStore,
+    },
+    keyring_schedule_audit_source_retry_postgres::{
+        CommentsTcpDelegationScheduleAuditSourceFailureTransition,
+        PostgresCommentsTcpDelegationScheduleAuditSourceRetryPolicy,
     },
 };
 
@@ -63,6 +78,23 @@ impl PostgresRestartEvidenceDb {
         let manager = SchemaManager::new(&db);
         let migration_result = async {
             for migration in rustok_outbox::OutboxModule.migrations() {
+                migration.up(&manager).await?;
+            }
+            // The current Blog schema owns composite foreign keys into the
+            // Taxonomy identity table. Install the actual owner migrations
+            // supplying that table and its tenant-composite key.
+            let taxonomy_prerequisites = [
+                "m20260329_000001_create_taxonomy_tables",
+                "m20260711_000001_add_tenant_identity_key",
+            ];
+            let taxonomy = rustok_taxonomy::TaxonomyModule.migrations();
+            for name in taxonomy_prerequisites {
+                let migration = taxonomy
+                    .iter()
+                    .find(|migration| migration.name() == name)
+                    .ok_or_else(|| {
+                        sea_orm::DbErr::Custom(format!("Missing Taxonomy prerequisite {name}"))
+                    })?;
                 migration.up(&manager).await?;
             }
             let mut applied = Vec::new();
@@ -243,6 +275,181 @@ async fn expired_claim_is_reclaimed_after_restart_and_old_token_is_fenced() -> R
         }
         .await;
 
+    context.cleanup().await?;
+    outcome
+}
+
+fn sleep_until_claim_expiry_statement(request_id: Uuid) -> Statement {
+    Statement::from_string(
+        DatabaseBackend::Postgres,
+        format!(
+            "SELECT pg_sleep((GREATEST(0, EXTRACT(EPOCH FROM (handoff_claim_expires_at - clock_timestamp()))) + 0.05)::double precision) FROM {SOURCE_TABLE} WHERE request_id = '{request_id}'"
+        ),
+    )
+}
+
+struct ExpiringAuditWriter {
+    inner: CommentsScheduleAuditEventWriter,
+    wrote: Arc<AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl CommentsTcpDelegationScheduleAuditCanonicalWriter for ExpiringAuditWriter {
+    async fn write_once_in_transaction(
+        &self,
+        tx: &DatabaseTransaction,
+        publication: &CommentsTcpDelegationScheduleAuditCanonicalPublication,
+    ) -> std::result::Result<Uuid, CommentsTcpDelegationScheduleAuditCanonicalWriteError> {
+        let id = self
+            .inner
+            .write_once_in_transaction(tx, publication)
+            .await?;
+        self.wrote.store(true, Ordering::SeqCst);
+        tx.query_one_raw(sleep_until_claim_expiry_statement(publication.request_id()))
+            .await
+            .map_err(|_| CommentsTcpDelegationScheduleAuditCanonicalWriteError::Unavailable)?;
+        Ok(id)
+    }
+}
+
+/// Keep the exact source row locked until its lease expires. Confirm the
+/// competing operation really waited in PostgreSQL before releasing the lock;
+/// otherwise scheduler jitter could turn this into a false-positive expiry test.
+async fn expire_claim_while_waiting<T: Send + 'static>(
+    context: &PostgresRestartEvidenceDb,
+    worker: &DatabaseConnection,
+    request_id: Uuid,
+    operation: impl std::future::Future<Output = T> + Send + 'static,
+) -> Result<T> {
+    let pid = scalar_i64(worker, "SELECT pg_backend_pid()::bigint AS value".into()).await?;
+    let lock = context.db.begin().await?;
+    lock.execute_unprepared(&format!(
+        "UPDATE {SOURCE_TABLE} SET handoff_claim_expires_at = clock_timestamp() + INTERVAL '5 seconds' WHERE request_id = '{request_id}'"
+    )).await?;
+    let task = tokio::spawn(operation);
+    let blocked = async {
+        tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                let row = query_one(&context.control, format!(
+                    "SELECT cardinality(pg_blocking_pids({pid}::int)) > 0 AS blocked"
+                )).await?;
+                if row.try_get::<bool>("", "blocked")? {
+                    return Ok::<(), anyhow::Error>(());
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await??;
+        let active = lock.query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            format!("SELECT handoff_claim_expires_at > clock_timestamp() AS active FROM {SOURCE_TABLE} WHERE request_id = '{request_id}'"),
+        )).await?.context("locked source row")?.try_get::<bool>("", "active")?;
+        ensure!(active, "contending transaction must start while the lease is active");
+        lock.query_one_raw(sleep_until_claim_expiry_statement(request_id)).await?;
+        Ok::<(), anyhow::Error>(())
+    }.await;
+    // Always release the database lock before joining the competing operation.
+    lock.commit().await?;
+    let result = tokio::time::timeout(Duration::from_secs(10), task).await??;
+    blocked?;
+    Ok(result)
+}
+
+#[tokio::test]
+#[ignore = "requires maintainer PostgreSQL execution"]
+async fn expired_locked_claim_cannot_publish_or_settle_after_wait() -> Result<()> {
+    let Some(context) = PostgresRestartEvidenceDb::setup("locked_expiry").await? else {
+        anyhow::bail!("PostgreSQL URL required for locked claim expiry regression");
+    };
+    let outcome = async {
+        let tenant_id = Uuid::new_v4();
+        let request_id = Uuid::new_v4();
+        seed_source_row(
+            &context.db,
+            request_id,
+            Uuid::new_v4(),
+            1,
+            2,
+            SourceFixtureState::Pending,
+        )
+        .await?;
+        let worker = context.peer().await?;
+        let owner = handoff(worker.clone(), tenant_id)?;
+        let first = owner
+            .claim_next_retry_ready(8)
+            .await
+            .map_err(map_handoff_error)?
+            .context("first source claim")?;
+        let publish_owner = owner.clone();
+        let stale_publish = expire_claim_while_waiting(&context, &worker, request_id, async move {
+            publish_owner.publish_claimed(first).await
+        })
+        .await?;
+        ensure!(stale_publish == Err(CommentsTcpDelegationScheduleAuditHandoffError::Conflict));
+        ensure!(canonical_event_count(&context.db, request_id).await? == 0);
+        let stored = source_state(&context.db, request_id).await?;
+        ensure!(!stored.published && stored.claim_token == Some(first.claim_token()));
+
+        let second = owner
+            .claim_next_retry_ready(8)
+            .await
+            .map_err(map_handoff_error)?
+            .context("second source claim")?;
+        let policy = PostgresCommentsTcpDelegationScheduleAuditSourceRetryPolicy::new(
+            worker.clone(),
+            8,
+            Duration::from_secs(30),
+        )
+        .map_err(anyhow::Error::msg)?;
+        let stale_failure = expire_claim_while_waiting(&context, &worker, request_id, async move {
+            policy
+                .record_active_failure(
+                    second,
+                    CommentsTcpDelegationScheduleAuditHandoffError::Unavailable,
+                )
+                .await
+        })
+        .await?;
+        ensure!(
+            stale_failure
+                == Ok(CommentsTcpDelegationScheduleAuditSourceFailureTransition::StaleClaim)
+        );
+        let stored = source_state(&context.db, request_id).await?;
+        ensure!(!stored.dead_lettered && stored.claim_token == Some(second.claim_token()));
+        ensure!(stored.attempt_count == 2);
+
+        let third = owner
+            .claim_next_retry_ready(8)
+            .await
+            .map_err(map_handoff_error)?
+            .context("third source claim")?;
+        // Expiry after the canonical insert must roll back that insert as well
+        // as the source mark. The flag proves we actually reached the writer.
+        context.db.execute_unprepared(&format!(
+            "UPDATE {SOURCE_TABLE} SET handoff_claim_expires_at = clock_timestamp() + INTERVAL '5 seconds' WHERE request_id = '{request_id}'",
+        )).await?;
+        let wrote = Arc::new(AtomicBool::new(false));
+        let writer = Arc::new(ExpiringAuditWriter {
+            inner: CommentsScheduleAuditEventWriter::new(TransactionalEventBus::new(
+                Arc::new(OutboxTransport::new(worker.clone())),
+            )),
+            wrote: wrote.clone(),
+        });
+        let slow_owner = PostgresCommentsTcpDelegationScheduleAuditCanonicalHandoff::new(
+            worker.clone(), tenant_id, writer, Duration::from_secs(60),
+        ).map_err(anyhow::Error::msg)?;
+        ensure!(slow_owner.publish_claimed(third).await == Err(CommentsTcpDelegationScheduleAuditHandoffError::Conflict));
+        ensure!(wrote.load(Ordering::SeqCst), "canonical insert must precede expiry");
+        ensure!(canonical_event_count(&context.db, request_id).await? == 0);
+        let stored = source_state(&context.db, request_id).await?;
+        ensure!(!stored.published && stored.claim_token == Some(third.claim_token()));
+
+        let fourth = owner.claim_next_retry_ready(8).await.map_err(map_handoff_error)?
+            .context("fourth source claim")?;
+        ensure!(owner.publish_claimed(fourth).await.map_err(map_handoff_error)? == request_id);
+        ensure!(canonical_event_count(&context.db, request_id).await? == 1);
+        Ok(())
+    }
+    .await;
     context.cleanup().await?;
     outcome
 }

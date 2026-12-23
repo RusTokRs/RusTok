@@ -22,6 +22,8 @@
     "requires_relation_ports_ready": true,
     "requires_candidate_worker_ready": true,
     "requires_module_registry": true,
+    "explicit_enablement_without_policy_fails_startup": true,
+    "explicit_enablement_without_relation_ports_fails_startup": true,
     "production_uses_guarded_constructor": true
   },
   "bounded_loop": {

@@ -147,7 +147,7 @@ fn compose_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>> 
         canonical_route_resolver: canonical_route_resolver_from_ctx(ctx),
         #[cfg(feature = "mod-media")]
         storage: storage_from_ctx(ctx),
-    }));
+    })?);
 
     tracing::debug!("GraphQL schema composition initialized successfully");
     Ok(schema)

@@ -19,17 +19,18 @@
 //! pre-authorized.
 
 use chrono::{DateTime, Utc};
-use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, Statement, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, QueryResult, Statement};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::backend::SupportedBackend;
-use crate::installation::sha256_digest;
+use crate::installation::valid_digest;
 use crate::transition_store::RetentionHoldStore;
 use crate::{
-    ConflictFenceSet, ModuleArtifactDescriptor, ModuleInstallationScope, RetentionHoldRecord,
-    RetentionTarget, UpdateMode,
+    ArtifactReleaseRef, ConflictFenceSet, ModuleArtifactDescriptor,
+    ModuleArtifactRegistryReleaseStatus, ModuleArtifactSecurityStatus, ModuleInstallationScope,
+    RetentionHoldRecord, RetentionTarget, SeaOrmModuleArtifactSecurityResolver, UpdateMode,
 };
 
 /// Canonical presentation state tokens.
@@ -133,9 +134,10 @@ pub struct ModuleVersionDiff {
 /// Operator blast radius evaluation for preflight and preview.
 ///
 /// Every field is derived from canonical state:
-/// - `affected_tenants_count`: for a tenant-scoped transition, exactly the
-///   targeted tenant (1); for a platform-scoped preview, the number of
-///   distinct tenants that have their own installation of the module.
+/// - `affected_tenants_count`: exactly one for a tenant-scoped transition.
+///   None for a platform preview: this internal read model cannot enumerate
+///   the Tenant owner's users of shared platform installations. Counting
+///   tenant-specific installations is not equivalent to the affected fleet.
 /// - `affected_nodes`: distinct node identifiers holding a reconciliation
 ///   assignment for the active installation (empty before any assignment).
 /// - `dependent_modules`: slugs of other installations in the same scope
@@ -152,7 +154,7 @@ pub struct ModuleVersionDiff {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleBlastRadius {
     pub affected_scope: ModuleInstallationScope,
-    pub affected_tenants_count: u64,
+    pub affected_tenants_count: Option<u64>,
     pub affected_nodes: Vec<String>,
     pub dependent_modules: Vec<String>,
     pub has_schema_migration: bool,
@@ -193,6 +195,10 @@ pub struct ModuleStatusProjection {
     pub installation_id: Option<Uuid>,
     pub presentation_state: CanonicalPresentationState,
     pub display_label: String,
+    /// Security is a projection separate from lifecycle operation state.
+    pub security_status: Option<ModuleArtifactSecurityStatus>,
+    pub registry_status: Option<ModuleArtifactRegistryReleaseStatus>,
+    pub tenant_enabled: Option<bool>,
     pub containment_outcome: Option<ContainmentOutcome>,
     pub current_identity: Option<ModuleReleaseCoordinate>,
     pub candidate_identity: Option<ModuleReleaseCoordinate>,
@@ -215,6 +221,9 @@ pub struct ModuleSupportBundle {
     pub operation_id: Option<Uuid>,
     pub generated_at: DateTime<Utc>,
     pub presentation_state: CanonicalPresentationState,
+    pub security_status: Option<ModuleArtifactSecurityStatus>,
+    pub registry_status: Option<ModuleArtifactRegistryReleaseStatus>,
+    pub tenant_enabled: Option<bool>,
     pub containment_outcome: Option<ContainmentOutcome>,
     pub diagnostics: Vec<String>,
     pub recovery_action: Option<String>,
@@ -281,15 +290,6 @@ fn uuid_column(
     backend.uuid_from_row(row, column).map_err(database_error)
 }
 
-fn parse_descriptor(
-    raw: &str,
-    context: &str,
-) -> Result<ModuleArtifactDescriptor, ModuleOperatorError> {
-    serde_json::from_str(raw).map_err(|e| {
-        ModuleOperatorError::Database(format!("stored descriptor for {context} is invalid: {e}"))
-    })
-}
-
 /// Data-schema fingerprint of an admitted descriptor: the persistence
 /// contract schema digest and the declared data schema digest. A change in
 /// either means live data may require conversion.
@@ -303,19 +303,12 @@ fn data_schema_fingerprint(descriptor: &ModuleArtifactDescriptor) -> (Option<&st
     )
 }
 
-fn coordinate_digest(coordinate: &Option<ModuleReleaseCoordinate>) -> &str {
-    match coordinate {
-        Some(ModuleReleaseCoordinate::Dynamic { release_digest, .. }) => release_digest.as_str(),
-        Some(ModuleReleaseCoordinate::Static {
-            bundle_root_digest, ..
-        }) => bundle_root_digest.as_str(),
-        None => "none",
-    }
-}
-
 /// One installation row joined with its admission status, newest first.
 struct InstallationRow {
     installation_id: Uuid,
+    previous_installation_id: Option<Uuid>,
+    uninstalled: bool,
+    tenant_enabled: Option<bool>,
     version: String,
     manifest_digest: String,
     payload_digest: String,
@@ -327,15 +320,42 @@ struct InstallationRow {
 
 impl InstallationRow {
     fn from_row(row: &QueryResult, backend: SupportedBackend) -> Result<Self, ModuleOperatorError> {
-        let descriptor_json: String = row.try_get("", "descriptor_json").map_err(database_error)?;
+        let descriptor = crate::installation_selection::descriptor_with_identity(row)
+            .map_err(database_error)?
+            .ok_or_else(|| {
+                database_error(
+                    "operator installation/admission descriptor identity is inconsistent",
+                )
+            })?;
         let manifest_digest: String = row.try_get("", "manifest_digest").map_err(database_error)?;
+        if !valid_digest(&manifest_digest) {
+            return Err(database_error(
+                "operator installation manifest digest is invalid",
+            ));
+        }
         Ok(Self {
             installation_id: uuid_column(row, backend, "installation_id")?,
+            previous_installation_id: backend
+                .optional_uuid_from_row(row, "previous_installation_id")
+                .map_err(database_error)?,
+            uninstalled: backend
+                .bool_from_row(row, "uninstalled")
+                .map_err(database_error)?,
+            tenant_enabled: if row
+                .try_get::<String>("", "scope_kind")
+                .map_err(database_error)?
+                == "tenant"
+            {
+                Some(
+                    backend
+                        .bool_from_row(row, "tenant_enabled")
+                        .map_err(database_error)?,
+                )
+            } else {
+                None
+            },
             version: row.try_get("", "version").map_err(database_error)?,
-            descriptor: parse_descriptor(
-                &descriptor_json,
-                &format!("installation with manifest digest {manifest_digest}"),
-            )?,
+            descriptor,
             manifest_digest,
             payload_digest: row.try_get("", "payload_digest").map_err(database_error)?,
             data_owner_id: uuid_column(row, backend, "data_owner_id")?,
@@ -347,6 +367,39 @@ impl InstallationRow {
     }
 }
 
+fn active_index(chain: &[InstallationRow]) -> Result<Option<usize>, ModuleOperatorError> {
+    let mut active = chain
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.admission_status == "active");
+    let first = active.next();
+    if active.next().is_some() || first.is_some_and(|(_, row)| row.uninstalled) {
+        return Err(database_error(
+            "operator scope contains ambiguous or uninstalled active admission",
+        ));
+    }
+    Ok(first.map(|(index, _)| index))
+}
+
+fn exact_predecessor<'a>(
+    chain: &'a [InstallationRow],
+    current: &InstallationRow,
+) -> Result<Option<&'a InstallationRow>, ModuleOperatorError> {
+    let Some(id) = current.previous_installation_id else {
+        return Ok(None);
+    };
+    if id.is_nil() || id == current.installation_id {
+        return Err(database_error("invalid operator predecessor identity"));
+    }
+    chain
+        .iter()
+        .find(|row| row.installation_id == id)
+        .map(Some)
+        .ok_or_else(|| {
+            database_error("operator direct predecessor is outside the exact installation scope")
+        })
+}
+
 /// Read-only operator projection service over canonical module state.
 #[derive(Clone)]
 pub struct ModuleOperatorService {
@@ -356,6 +409,22 @@ pub struct ModuleOperatorService {
 impl ModuleOperatorService {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
+    }
+
+    async fn read_snapshot(
+        &self,
+        scope: &ModuleInstallationScope,
+    ) -> Result<DatabaseTransaction, ModuleOperatorError> {
+        if matches!(scope, ModuleInstallationScope::Tenant { tenant_id } if tenant_id.is_nil()) {
+            return Err(database_error("operator scope requires a non-nil tenant"));
+        }
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(database_error)?;
+        crate::backend::set_installation_scope(&tx, scope)
+            .await
+            .map_err(database_error)?;
+        Ok(tx)
     }
 
     /// Validates version coordinate immutability against admitted releases:
@@ -371,13 +440,16 @@ impl ModuleOperatorService {
         version: &str,
         candidate_release_digest: &str,
     ) -> Result<(), ModuleOperatorError> {
+        if !rustok_api::is_valid_module_slug(slug)
+            || semver::Version::parse(version).is_err()
+            || !valid_digest(candidate_release_digest)
+        {
+            return Err(database_error("operator release coordinate is invalid"));
+        }
         let backend =
             SupportedBackend::new(self.db.get_database_backend()).map_err(database_error)?;
         let (scope_kind, scope_tenant_key) = scope_key(scope);
-        let tx = self.db.begin().await.map_err(database_error)?;
-        crate::backend::set_installation_scope(&tx, scope)
-            .await
-            .map_err(database_error)?;
+        let tx = self.read_snapshot(scope).await?;
         let row = tx
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -421,6 +493,7 @@ impl ModuleOperatorService {
             });
         }
 
+        tx.commit().await.map_err(database_error)?;
         Ok(())
     }
 
@@ -434,61 +507,111 @@ impl ModuleOperatorService {
         mode: UpdateMode,
         reason: &str,
     ) -> Result<TransitionPreviewProjection, ModuleOperatorError> {
-        let chain = self.load_installation_chain(slug, scope).await?;
-        let current_index = chain
-            .iter()
-            .position(|row| row.admission_status == "active");
+        if operation_id.is_nil()
+            || !rustok_api::is_valid_module_slug(slug)
+            || reason.trim().is_empty()
+        {
+            return Err(database_error(
+                "operator preview requires operation, module and reason",
+            ));
+        }
+        let tx = self.read_snapshot(scope).await?;
+        let chain = self.load_installation_chain(&tx, slug, scope).await?;
+        let current_index = active_index(&chain)?;
         let current_row = current_index.map(|index| &chain[index]);
-        let predecessor_row = current_index.and_then(|index| chain.get(index + 1));
+        let predecessor_row = match current_row {
+            Some(row) => {
+                if self.work_generation(&tx, row.installation_id).await?.1 {
+                    return Err(database_error("operator active installation is retired"));
+                }
+                exact_predecessor(&chain, row)?
+            }
+            None => None,
+        };
 
         let current_identity = match current_row {
-            Some(row) => Some(self.dynamic_coordinate(slug, row, scope).await?),
+            Some(row) => Some(self.dynamic_coordinate(&tx, slug, row, scope).await?),
             None => None,
         };
         let predecessor_identity = match predecessor_row {
-            Some(row) => Some(self.dynamic_coordinate(slug, row, scope).await?),
+            Some(row) => Some(self.dynamic_coordinate(&tx, slug, row, scope).await?),
             None => None,
         };
 
-        // Schema-migration derivation. Static candidates are always treated
-        // as schema migrations: native distribution migrations cannot be
-        // introspected from admitted descriptors, so manual approval is the
-        // policy. Dynamic candidates compare admitted-descriptor data-schema
-        // fingerprints; when the active installation owns a data schema and
-        // the candidate was never admitted, compatibility is unverifiable
-        // and automatic mode fails closed.
+        // A scoped admitted descriptor is required to prove automatic
+        // compatibility, even when the current installation has no data
+        // schema. A missing candidate could introduce a schema.
         let mut has_schema_migration = false;
         let mut schema_unverifiable_digest: Option<&str> = None;
+        let mut candidate_blocked = false;
         match &candidate_coordinate {
             Some(ModuleReleaseCoordinate::Static { .. }) => {
                 has_schema_migration = true;
             }
-            Some(ModuleReleaseCoordinate::Dynamic { release_digest, .. }) => {
-                if let Some(current) = current_row {
-                    let current_fingerprint = data_schema_fingerprint(&current.descriptor);
-                    match self.candidate_descriptor(release_digest, scope).await? {
-                        Some(candidate) => {
-                            has_schema_migration =
-                                data_schema_fingerprint(&candidate) != current_fingerprint;
-                        }
-                        None => {
-                            if current_fingerprint != (None, None) {
-                                schema_unverifiable_digest = Some(release_digest.as_str());
-                            }
-                        }
-                    }
+            Some(ModuleReleaseCoordinate::Dynamic {
+                module_slug,
+                version,
+                release_digest,
+                payload_digest,
+                publisher_identity,
+            }) => {
+                if module_slug != slug
+                    || semver::Version::parse(version).is_err()
+                    || !valid_digest(release_digest)
+                    || !valid_digest(payload_digest)
+                {
+                    return Err(database_error("operator candidate coordinate is invalid"));
                 }
+                match self
+                    .candidate_descriptor(&tx, release_digest, scope)
+                    .await?
+                {
+                    Some(candidate) => {
+                        if candidate.slug != *module_slug
+                            || candidate.version != *version
+                            || candidate.artifact_digest != *payload_digest
+                            || self
+                                .publisher_for_release(&tx, release_digest, scope)
+                                .await?
+                                != *publisher_identity
+                        {
+                            return Err(database_error(
+                                "operator candidate coordinate disagrees with admitted release",
+                            ));
+                        }
+                        let current_fingerprint = current_row
+                            .map_or((None, None), |row| data_schema_fingerprint(&row.descriptor));
+                        has_schema_migration =
+                            data_schema_fingerprint(&candidate) != current_fingerprint;
+                    }
+                    None => schema_unverifiable_digest = Some(release_digest.as_str()),
+                }
+                candidate_blocked = SeaOrmModuleArtifactSecurityResolver::resolve_on(
+                    &tx,
+                    &ArtifactReleaseRef {
+                        slug: module_slug.clone(),
+                        version: version.clone(),
+                        digest: payload_digest.clone(),
+                    },
+                )
+                .await
+                .map_err(database_error)?
+                .execution_revision()
+                .is_none();
             }
             None => {}
         }
 
-        let dependent_modules = self.dependent_modules(slug, scope).await?;
+        let dependent_modules = self.dependent_modules(&tx, slug, scope).await?;
         let affected_nodes = self
-            .affected_nodes(current_row.map(|row| row.installation_id))
+            .affected_nodes(&tx, current_row.map(|row| row.installation_id))
             .await?;
         let blast_radius = ModuleBlastRadius {
             affected_scope: scope.clone(),
-            affected_tenants_count: self.affected_tenants_count(slug, scope).await?,
+            affected_tenants_count: match scope {
+                ModuleInstallationScope::Tenant { .. } => Some(1),
+                ModuleInstallationScope::Platform => None,
+            },
             affected_nodes,
             dependent_modules,
             has_schema_migration,
@@ -497,6 +620,10 @@ impl ModuleOperatorService {
         };
 
         let mut denial_reasons = Vec::new();
+        if candidate_blocked {
+            denial_reasons
+                .push("Candidate release is blocked by current security authority".to_string());
+        }
         // Exact transition rule: automatic mode is denied per exact transition
         // for data-schema migrations, cross-module impact, or when schema
         // compatibility cannot be verified from an admitted descriptor.
@@ -507,6 +634,9 @@ impl ModuleOperatorService {
                 "Automatic mode denied: transition requires manual approval due to data-schema migration or cross-module impact"
                     .to_string(),
             );
+        }
+        if mode == UpdateMode::Automatic && matches!(scope, ModuleInstallationScope::Platform) {
+            denial_reasons.push("Automatic mode denied: this projection cannot establish shared platform tenant impact".into());
         }
         if mode == UpdateMode::Automatic
             && let Some(release_digest) = schema_unverifiable_digest
@@ -536,12 +666,24 @@ impl ModuleOperatorService {
             &blast_radius.affected_nodes,
         );
 
-        let preview_seed = format!(
-            "{operation_id}:{slug}:{mode:?}:{}:{}",
-            coordinate_digest(&current_identity),
-            coordinate_digest(&candidate_coordinate),
-        );
-        let preview_digest = sha256_digest(preview_seed.as_bytes());
+        // Fingerprint the facts actually displayed, not just a pair of
+        // manifest digests. This remains a preview, never command authority.
+        let preview_digest = crate::promotion::digest_json(&(
+            operation_id,
+            slug,
+            scope,
+            &current_identity,
+            &candidate_coordinate,
+            &predecessor_identity,
+            mode,
+            reason,
+            &blast_radius,
+            &point_of_no_return,
+            &eligibility,
+            &fence_state,
+        ))
+        .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
 
         Ok(TransitionPreviewProjection {
             operation_id,
@@ -566,17 +708,19 @@ impl ModuleOperatorService {
         slug: &str,
         scope: &ModuleInstallationScope,
     ) -> Result<ModuleStatusProjection, ModuleOperatorError> {
-        self.project_status_with_holds(slug, scope)
-            .await
-            .map(|(status, _)| status)
+        let tx = self.read_snapshot(scope).await?;
+        let (status, _) = self.project_status_with_holds(&tx, slug, scope).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(status)
     }
 
     async fn project_status_with_holds(
         &self,
+        tx: &DatabaseTransaction,
         slug: &str,
         scope: &ModuleInstallationScope,
     ) -> Result<(ModuleStatusProjection, Vec<RetentionHoldRecord>), ModuleOperatorError> {
-        let chain = self.load_installation_chain(slug, scope).await?;
+        let chain = self.load_installation_chain(tx, slug, scope).await?;
         let Some(latest) = chain.first() else {
             let status = ModuleStatusProjection {
                 module_slug: slug.to_string(),
@@ -586,6 +730,9 @@ impl ModuleOperatorService {
                 display_label: CanonicalPresentationState::Ready
                     .display_label()
                     .to_string(),
+                security_status: None,
+                registry_status: None,
+                tenant_enabled: None,
                 containment_outcome: None,
                 current_identity: None,
                 candidate_identity: None,
@@ -599,24 +746,31 @@ impl ModuleOperatorService {
             return Ok((status, Vec::new()));
         };
 
-        // The serving release is the newest `active` installation; the
+        // The serving admission must be the unique `active` installation; the
         // newest installation overall may instead be a staged candidate,
         // an inactive preparation, or a rolled-back candidate. Projecting
         // only the newest row mislabels a healthy serving predecessor
         // whenever a newer candidate exists, and any admission status
-        // outside the real vocabulary (admitted, installed, inactive,
-        // active, rolled_back) must surface as recovery-required rather
+        // outside the durable admission vocabulary must surface as recovery-required rather
         // than a silent in-flight state.
-        let serving_index = chain
-            .iter()
-            .position(|row| row.admission_status == "active");
+        let serving_index = active_index(&chain)?;
         let basis = serving_index.map_or(latest, |index| &chain[index]);
-        let (work_generation, retired) = self.work_generation(basis.installation_id).await?;
+        let (work_generation, generation_retired) =
+            self.work_generation(tx, basis.installation_id).await?;
+        let retired = generation_retired || basis.uninstalled;
+        if serving_index.is_some() && retired {
+            return Err(database_error("operator active installation is retired"));
+        }
+        let newest_retired = if basis.installation_id == latest.installation_id {
+            retired
+        } else {
+            latest.uninstalled || self.work_generation(tx, latest.installation_id).await?.1
+        };
 
         let (
             presentation_state,
             containment_outcome,
-            diagnostics,
+            mut diagnostics,
             recovery_action,
             current_index,
             candidate_index,
@@ -627,6 +781,15 @@ impl ModuleOperatorService {
                 vec!["Installation is retired".to_string()],
                 Some("Reinstall or purge data".to_string()),
                 None,
+                None,
+            )
+        } else if newest_retired && serving_index.is_some() {
+            (
+                CanonicalPresentationState::Accepted,
+                None,
+                vec!["Newer installation was retired; active admission remains".to_string()],
+                None,
+                serving_index,
                 None,
             )
         } else {
@@ -657,7 +820,7 @@ impl ModuleOperatorService {
                         Some(0),
                     ),
                 },
-                "admitted" | "installed" => (
+                "resolved" | "verifying" | "admitted" | "installed" => (
                     CanonicalPresentationState::Running,
                     None,
                     Vec::new(),
@@ -685,6 +848,14 @@ impl ModuleOperatorService {
                         None,
                     ),
                 },
+                "failed" => (
+                    CanonicalPresentationState::Rejected,
+                    None,
+                    vec!["Candidate admission failed".to_string()],
+                    None,
+                    serving_index,
+                    None,
+                ),
                 other => (
                     CanonicalPresentationState::RecoveryRequired,
                     Some(ContainmentOutcome::Fenced),
@@ -696,41 +867,65 @@ impl ModuleOperatorService {
             }
         };
 
-        // A retired newest installation (uninstalled candidate) is not a
-        // pending candidate even while an older release keeps serving.
-        let candidate_index = match candidate_index {
-            Some(0) if serving_index.is_some() => {
-                let (_, latest_retired) = self.work_generation(latest.installation_id).await?;
-                if latest_retired { None } else { Some(0) }
-            }
-            other => other,
-        };
-
         let current_identity = match current_index {
-            Some(index) => Some(self.dynamic_coordinate(slug, &chain[index], scope).await?),
+            Some(index) => Some(
+                self.dynamic_coordinate(tx, slug, &chain[index], scope)
+                    .await?,
+            ),
             None => None,
         };
         let candidate_identity = match candidate_index {
-            Some(index) => Some(self.dynamic_coordinate(slug, &chain[index], scope).await?),
+            Some(index) => Some(
+                self.dynamic_coordinate(tx, slug, &chain[index], scope)
+                    .await?,
+            ),
             None => None,
         };
-        let predecessor_index = match current_index {
-            Some(index) => (index + 1 < chain.len()).then_some(index + 1),
-            None => (chain.len() > 1).then_some(1),
-        };
-        let predecessor_identity = match predecessor_index {
-            Some(index) => Some(self.dynamic_coordinate(slug, &chain[index], scope).await?),
+        let predecessor_identity = match current_index {
+            Some(index) => match exact_predecessor(&chain, &chain[index])? {
+                Some(row) => Some(self.dynamic_coordinate(tx, slug, row, scope).await?),
+                None => None,
+            },
             None => None,
         };
-        let active_retention_holds = self.active_holds_for(basis).await?;
+        let security =
+            SeaOrmModuleArtifactSecurityResolver::resolve_on(tx, &basis.descriptor.release_ref())
+                .await
+                .map_err(database_error)?;
+        let security_label = match (security.status, security.registry_status) {
+            (ModuleArtifactSecurityStatus::Quarantined, _) => Some("Quarantined"),
+            (ModuleArtifactSecurityStatus::Revoked, _) => Some("Revoked"),
+            (_, ModuleArtifactRegistryReleaseStatus::Unavailable) => Some("Registry unavailable"),
+            _ => None,
+        };
+        if let Some(label) = security_label {
+            diagnostics.push(format!("Release security blocks execution: {label}"));
+        }
+        let disabled = basis.tenant_enabled == Some(false);
+        if disabled {
+            diagnostics.push("Installation is disabled for the tenant".to_string());
+        }
+        let active_retention_holds = self.active_holds_for(tx, basis).await?;
         let active_retention_holds_count = active_retention_holds.len();
 
         let status = ModuleStatusProjection {
             module_slug: slug.to_string(),
             scope: scope.clone(),
-            installation_id: Some(latest.installation_id),
+            installation_id: Some(basis.installation_id),
             presentation_state,
-            display_label: presentation_state.display_label().to_string(),
+            display_label: if retired {
+                presentation_state.display_label()
+            } else {
+                security_label.unwrap_or(if disabled {
+                    "Disabled for tenant"
+                } else {
+                    presentation_state.display_label()
+                })
+            }
+            .to_string(),
+            security_status: Some(security.status),
+            registry_status: Some(security.registry_status),
+            tenant_enabled: basis.tenant_enabled,
             containment_outcome,
             current_identity,
             candidate_identity,
@@ -751,8 +946,11 @@ impl ModuleOperatorService {
         slug: &str,
         scope: &ModuleInstallationScope,
     ) -> Result<ModuleSupportBundle, ModuleOperatorError> {
-        let (status, active_retention_holds) = self.project_status_with_holds(slug, scope).await?;
-        let operation_id = self.latest_operation_id(slug, scope).await?;
+        let tx = self.read_snapshot(scope).await?;
+        let (status, active_retention_holds) =
+            self.project_status_with_holds(&tx, slug, scope).await?;
+        let operation_id = self.latest_operation_id(&tx, slug, scope).await?;
+        tx.commit().await.map_err(database_error)?;
 
         Ok(ModuleSupportBundle {
             bundle_id: Uuid::new_v4(),
@@ -761,6 +959,9 @@ impl ModuleOperatorService {
             operation_id,
             generated_at: Utc::now(),
             presentation_state: status.presentation_state,
+            security_status: status.security_status,
+            registry_status: status.registry_status,
+            tenant_enabled: status.tenant_enabled,
             containment_outcome: status.containment_outcome,
             diagnostics: status.diagnostics,
             recovery_action: status.recovery_action,
@@ -773,28 +974,31 @@ impl ModuleOperatorService {
     /// Loads the installation chain for a slug in one scope, newest first.
     async fn load_installation_chain(
         &self,
+        tx: &DatabaseTransaction,
         slug: &str,
         scope: &ModuleInstallationScope,
     ) -> Result<Vec<InstallationRow>, ModuleOperatorError> {
-        let backend =
-            SupportedBackend::new(self.db.get_database_backend()).map_err(database_error)?;
+        if !rustok_api::is_valid_module_slug(slug) {
+            return Err(database_error("operator module slug is invalid"));
+        }
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(database_error)?;
         let (scope_kind, tenant_id) = scope_parts(scope);
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
+        let rows = tx.query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT i.installation_id, i.version, i.manifest_digest, i.payload_digest, \
+                    "SELECT i.installation_id, i.previous_installation_id, i.scope_kind, i.slug, i.version, i.manifest_digest, i.payload_digest, \
                             i.data_owner_id, i.settings_instance_id, \
-                            CAST(i.descriptor AS TEXT) AS descriptor_json, \
-                            a.status AS admission_status \
+                            CAST(i.descriptor AS TEXT) AS descriptor, a.payload_digest AS admission_payload_digest, \
+                            a.status AS admission_status, COALESCE(l.enabled, {true_value}) AS tenant_enabled, EXISTS (SELECT 1 FROM module_artifact_uninstall_operations u WHERE u.installation_id = i.installation_id) AS uninstalled \
                      FROM module_artifact_installations i \
-                     JOIN module_artifact_admissions a ON a.installation_id = i.installation_id \
+                     LEFT JOIN module_artifact_admissions a ON a.installation_id = i.installation_id \
+                     LEFT JOIN module_artifact_tenant_lifecycle l ON l.installation_id = i.installation_id AND l.tenant_id = i.tenant_id \
                      WHERE i.slug = {} AND i.scope_kind = {} AND {} \
                      ORDER BY i.installed_at DESC, i.installation_id DESC",
                     backend.placeholder(1),
                     backend.placeholder(2),
                     tenant_clause(backend, "i.tenant_id", 3),
+                    true_value = if backend == SupportedBackend::Postgres { "TRUE" } else { "1" },
                 ),
                 vec![
                     slug.to_string().into(),
@@ -814,16 +1018,12 @@ impl ModuleOperatorService {
     /// the release arrived through external prebuilt ingress.
     async fn publisher_for_release(
         &self,
+        tx: &DatabaseTransaction,
         release_digest: &str,
         scope: &ModuleInstallationScope,
     ) -> Result<Option<String>, ModuleOperatorError> {
-        let backend =
-            SupportedBackend::new(self.db.get_database_backend()).map_err(database_error)?;
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(database_error)?;
         let (scope_kind, scope_tenant_key) = scope_key(scope);
-        let tx = self.db.begin().await.map_err(database_error)?;
-        crate::backend::set_installation_scope(&tx, scope)
-            .await
-            .map_err(database_error)?;
         let row = tx
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -853,13 +1053,14 @@ impl ModuleOperatorService {
 
     async fn dynamic_coordinate(
         &self,
+        tx: &DatabaseTransaction,
         slug: &str,
         row: &InstallationRow,
         scope: &ModuleInstallationScope,
     ) -> Result<ModuleReleaseCoordinate, ModuleOperatorError> {
         Ok(ModuleReleaseCoordinate::Dynamic {
             publisher_identity: self
-                .publisher_for_release(&row.manifest_digest, scope)
+                .publisher_for_release(tx, &row.manifest_digest, scope)
                 .await?,
             module_slug: slug.to_string(),
             version: row.version.clone(),
@@ -871,21 +1072,17 @@ impl ModuleOperatorService {
     /// Loads the admitted descriptor of a candidate release by digest.
     async fn candidate_descriptor(
         &self,
+        tx: &DatabaseTransaction,
         release_digest: &str,
         scope: &ModuleInstallationScope,
     ) -> Result<Option<ModuleArtifactDescriptor>, ModuleOperatorError> {
-        let backend =
-            SupportedBackend::new(self.db.get_database_backend()).map_err(database_error)?;
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(database_error)?;
         let (scope_kind, scope_tenant_key) = scope_key(scope);
-        let tx = self.db.begin().await.map_err(database_error)?;
-        crate::backend::set_installation_scope(&tx, scope)
-            .await
-            .map_err(database_error)?;
         let row = tx
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT CAST(descriptor_json AS TEXT) AS descriptor_json \
+                    "SELECT slug, version, payload_digest, payload_digest AS admission_payload_digest, CAST(descriptor_json AS TEXT) AS descriptor \
                      FROM module_admitted_oci_releases WHERE release_digest = {} AND scope_kind = {} AND scope_tenant_key = {}",
                     backend.placeholder(1),
                     backend.placeholder(2),
@@ -897,10 +1094,14 @@ impl ModuleOperatorService {
             .map_err(database_error)?;
 
         match row {
-            Some(row) => {
-                let raw: String = row.try_get("", "descriptor_json").map_err(database_error)?;
-                parse_descriptor(&raw, &format!("admitted release {release_digest}")).map(Some)
-            }
+            Some(row) => crate::installation_selection::descriptor_with_identity(&row)
+                .map_err(database_error)?
+                .map(Some)
+                .ok_or_else(|| {
+                    database_error(
+                        "operator candidate admitted descriptor identity is inconsistent",
+                    )
+                }),
             None => Ok(None),
         }
     }
@@ -909,22 +1110,20 @@ impl ModuleOperatorService {
     /// declares a dependency on `slug`.
     async fn dependent_modules(
         &self,
+        tx: &DatabaseTransaction,
         slug: &str,
         scope: &ModuleInstallationScope,
     ) -> Result<Vec<String>, ModuleOperatorError> {
-        let backend =
-            SupportedBackend::new(self.db.get_database_backend()).map_err(database_error)?;
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(database_error)?;
         let (scope_kind, tenant_id) = scope_parts(scope);
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_sql_and_values(
+        let rows = tx.query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT slug, CAST(descriptor AS TEXT) AS descriptor_json \
-                     FROM module_artifact_installations \
-                     WHERE scope_kind = {} AND {} AND slug <> {}",
+                    "SELECT i.slug, i.version, i.payload_digest, a.payload_digest AS admission_payload_digest, CAST(i.descriptor AS TEXT) AS descriptor \
+                     FROM module_artifact_installations i LEFT JOIN module_artifact_admissions a ON a.installation_id=i.installation_id \
+                     WHERE i.scope_kind = {} AND {} AND i.slug <> {}",
                     backend.placeholder(1),
-                    tenant_clause(backend, "tenant_id", 2),
+                    tenant_clause(backend, "i.tenant_id", 2),
                     backend.placeholder(3),
                 ),
                 vec![
@@ -939,8 +1138,11 @@ impl ModuleOperatorService {
         let mut dependents = Vec::new();
         for row in &rows {
             let dependent_slug: String = row.try_get("", "slug").map_err(database_error)?;
-            let raw: String = row.try_get("", "descriptor_json").map_err(database_error)?;
-            let descriptor = parse_descriptor(&raw, &format!("installation of {dependent_slug}"))?;
+            let descriptor = crate::installation_selection::descriptor_with_identity(row)
+                .map_err(database_error)?
+                .ok_or_else(|| {
+                    database_error("operator dependent installation identity is inconsistent")
+                })?;
             if descriptor
                 .dependencies
                 .iter()
@@ -957,15 +1159,14 @@ impl ModuleOperatorService {
     /// Distinct nodes holding a reconciliation assignment for an installation.
     async fn affected_nodes(
         &self,
+        tx: &DatabaseTransaction,
         installation_id: Option<Uuid>,
     ) -> Result<Vec<String>, ModuleOperatorError> {
         let Some(installation_id) = installation_id else {
             return Ok(Vec::new());
         };
-        let backend =
-            SupportedBackend::new(self.db.get_database_backend()).map_err(database_error)?;
-        let rows = self
-            .db
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(database_error)?;
+        let rows = tx
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -987,53 +1188,16 @@ impl ModuleOperatorService {
         Ok(nodes)
     }
 
-    async fn affected_tenants_count(
-        &self,
-        slug: &str,
-        scope: &ModuleInstallationScope,
-    ) -> Result<u64, ModuleOperatorError> {
-        match scope {
-            // A tenant-scoped transition targets exactly one tenant.
-            ModuleInstallationScope::Tenant { .. } => Ok(1),
-            ModuleInstallationScope::Platform => {
-                let backend = SupportedBackend::new(self.db.get_database_backend())
-                    .map_err(database_error)?;
-                let row = self
-                    .db
-                    .query_one_raw(Statement::from_sql_and_values(
-                        backend.db_backend(),
-                        format!(
-                            "SELECT COUNT(DISTINCT tenant_id) AS affected \
-                             FROM module_artifact_installations \
-                             WHERE slug = {} AND scope_kind = 'tenant'",
-                            backend.placeholder(1),
-                        ),
-                        vec![slug.to_string().into()],
-                    ))
-                    .await
-                    .map_err(database_error)?
-                    .ok_or_else(|| {
-                        ModuleOperatorError::Database(
-                            "tenant count query returned no row".to_string(),
-                        )
-                    })?;
-                let count: i64 = row.try_get("", "affected").map_err(database_error)?;
-                u64::try_from(count).map_err(database_error)
-            }
-        }
-    }
-
     /// Work generation and retirement flag of an installation. A missing
     /// generation row means the installation predates generation tracking at
     /// admission time; canonically it is generation 1 and not retired.
     async fn work_generation(
         &self,
+        tx: &DatabaseTransaction,
         installation_id: Uuid,
     ) -> Result<(u64, bool), ModuleOperatorError> {
-        let backend =
-            SupportedBackend::new(self.db.get_database_backend()).map_err(database_error)?;
-        let row = self
-            .db
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(database_error)?;
+        let row = tx
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -1049,34 +1213,26 @@ impl ModuleOperatorService {
         let Some(row) = row else {
             return Ok((1, false));
         };
-        let generation: i64 = match backend {
-            SupportedBackend::Postgres => {
-                row.try_get("", "work_generation").map_err(database_error)?
-            }
-            SupportedBackend::Sqlite => {
-                let value: i32 = row.try_get("", "work_generation").map_err(database_error)?;
-                i64::from(value)
-            }
-        };
-        let retired = match backend {
-            SupportedBackend::Postgres => {
-                row.try_get::<bool>("", "retired").map_err(database_error)?
-            }
-            SupportedBackend::Sqlite => {
-                row.try_get::<i32>("", "retired").map_err(database_error)? != 0
-            }
-        };
-        Ok((u64::try_from(generation).map_err(database_error)?, retired))
+        let generation: i64 = row.try_get("", "work_generation").map_err(database_error)?;
+        let generation = u64::try_from(generation)
+            .ok()
+            .filter(|generation| *generation > 0)
+            .ok_or_else(|| database_error("operator work generation is invalid"))?;
+        let retired = backend
+            .bool_from_row(&row, "retired")
+            .map_err(database_error)?;
+        Ok((generation, retired))
     }
 
     /// Active retention holds targeting the installation's manifest or
     /// payload digests, from the canonical durable hold store.
     async fn active_holds_for(
         &self,
+        tx: &DatabaseTransaction,
         row: &InstallationRow,
     ) -> Result<Vec<RetentionHoldRecord>, ModuleOperatorError> {
         RetentionHoldStore::list_active_holds_for_targets(
-            &self.db,
+            tx,
             &[
                 RetentionTarget::OciManifest {
                     digest: row.manifest_digest.clone(),
@@ -1094,14 +1250,13 @@ impl ModuleOperatorService {
     /// durable checkpoint ledger.
     async fn latest_operation_id(
         &self,
+        tx: &DatabaseTransaction,
         slug: &str,
         scope: &ModuleInstallationScope,
     ) -> Result<Option<Uuid>, ModuleOperatorError> {
-        let backend =
-            SupportedBackend::new(self.db.get_database_backend()).map_err(database_error)?;
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(database_error)?;
         let (_, tenant_id) = scope_parts(scope);
-        let row = self
-            .db
+        let row = tx
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(

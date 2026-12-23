@@ -89,7 +89,7 @@ async fn published_flex_read_ports_preserve_schema_scope_and_policy_provenance()
     .unwrap();
 
     let mut registry = FieldDefRegistry::new();
-    registry.register(store);
+    registry.register(store).unwrap();
     let provider = FlexAttachedFieldReadService::new(db, registry);
     let context = |tenant: Uuid| {
         PortContext::new(

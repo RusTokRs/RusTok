@@ -368,10 +368,12 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
 
 fn graphql_schema(db: DatabaseConnection) -> FlexPolicySchema {
     let mut field_registry = FieldDefRegistry::new();
-    field_registry.register(Arc::new(GenericAttachedFieldDefinitionService::new(
-        TAXONOMY_CATEGORY_ENTITY_TYPE,
-        Arc::new(OutboxTransport::new(db.clone())),
-    )));
+    field_registry
+        .register(Arc::new(GenericAttachedFieldDefinitionService::new(
+            TAXONOMY_CATEGORY_ENTITY_TYPE,
+            Arc::new(OutboxTransport::new(db.clone())),
+        )))
+        .unwrap();
     let runtime = FlexGraphqlRuntime::new(
         Arc::new(FlexStandaloneSeaOrmService::new(
             db.clone(),

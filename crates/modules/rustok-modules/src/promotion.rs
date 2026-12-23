@@ -17,10 +17,13 @@ use uuid::Uuid;
 use rustok_events::DomainEvent;
 
 use crate::backend::SupportedBackend;
+use crate::build::{read_build_request, read_build_result};
+use crate::governance::{
+    SeaOrmModuleGovernanceService, staging_alloy::parent_release_from_stage_row,
+};
 use crate::installation::valid_digest;
 use crate::{
-    ControlPlaneInfrastructure, ModuleBuildOutcome, ModuleBuildRequest, ModuleBuildResult,
-    ModuleCommandContext,
+    ControlPlaneInfrastructure, ModuleBuildOutcome, ModuleCommandContext,
     data::{configure_tenant_scope, uuid_from_row},
 };
 
@@ -519,9 +522,12 @@ pub(crate) async fn load_platform_build_evidence<C: ConnectionTrait>(
     let publish_request_id = publish_request_id
         .filter(|value| !value.trim().is_empty())
         .ok_or(ModuleStaticPromotionError::ReleaseNotEligible)?;
-    let checksum = checksum
-        .filter(|value| valid_sha256_hex(value))
-        .ok_or(ModuleStaticPromotionError::ReleaseNotEligible)?;
+    if checksum
+        .as_deref()
+        .is_none_or(|value| !valid_sha256_hex(value))
+    {
+        return Err(ModuleStaticPromotionError::ReleaseNotEligible);
+    }
     let entry_type = entry_type
         .as_deref()
         .and_then(normalize_native_entry_type)
@@ -534,22 +540,41 @@ pub(crate) async fn load_platform_build_evidence<C: ConnectionTrait>(
     {
         return Err(ModuleStaticPromotionError::ReleaseNotEligible);
     }
-    let component_digest = format!("sha256:{checksum}");
+    // The release checksum covers the uploaded publication input. For a
+    // platform build it is not the digest of the compiled component. Use the
+    // same validated published/admitted artifact contract as the marketplace.
+    let contract = SeaOrmModuleGovernanceService::published_artifact_contracts_for(
+        connection, Some((&module_slug, &module_version)),
+    ).await.map_err(|error| match error {
+        crate::governance::ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract => ModuleStaticPromotionError::BuildEvidenceMissing,
+        other => store_error(other),
+    })?.into_iter().find(|contract| contract.release_id == release_id)
+        .ok_or(ModuleStaticPromotionError::BuildEvidenceMissing)?;
+    if contract.artifact.origin != crate::ModuleMarketplaceArtifactOrigin::PlatformBuilt
+        || contract.descriptor.payload_kind != crate::ArtifactPayloadKind::WasmComponent
+    {
+        return Err(ModuleStaticPromotionError::ReleaseNotEligible);
+    }
+    let component_digest = contract.artifact.payload_digest.clone();
     let stage = connection
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT tenant_id, build_request_id, source_digest, component_digest,
-                        artifact_manifest_digest
+                "SELECT tenant_id, build_request_id, source_reference, source_digest, component_digest,
+                        artifact_manifest_digest, signature_manifest_digest,
+                        parent_release_slug, parent_release_version, parent_release_digest
                  FROM registry_publish_build_staging
-                 WHERE request_id = {} AND component_digest = {}
+                 WHERE request_id = {} AND component_digest = {} AND artifact_manifest_digest = {}
+                   AND staged_at >= (SELECT submitted_at FROM registry_publish_requests WHERE id = registry_publish_build_staging.request_id)
                  ORDER BY staged_at DESC, id DESC LIMIT 1{lock}",
                 backend.placeholder(1),
                 backend.placeholder(2),
+                backend.placeholder(3),
             ),
             vec![
                 publish_request_id.clone().into(),
                 component_digest.clone().into(),
+                contract.artifact.oci_manifest_digest.clone().into(),
             ],
         ))
         .await
@@ -564,6 +589,21 @@ pub(crate) async fn load_platform_build_evidence<C: ConnectionTrait>(
     let artifact_manifest_digest: String = stage
         .try_get("", "artifact_manifest_digest")
         .map_err(store_error)?;
+    let staged_source_reference: String =
+        stage.try_get("", "source_reference").map_err(store_error)?;
+    let staged_signature_manifest_digest: String = stage
+        .try_get("", "signature_manifest_digest")
+        .map_err(store_error)?;
+    let staged_parent = parent_release_from_stage_row(&stage)
+        .map_err(|_| ModuleStaticPromotionError::BuildEvidenceMissing)?;
+    if tenant_id.is_nil()
+        || build_request_id.is_nil()
+        || staged_source_reference != contract.artifact.source_reference
+        || staged_source_digest != contract.artifact.source_digest
+        || staged_parent != contract.lineage.parent_release
+    {
+        return Err(ModuleStaticPromotionError::BuildEvidenceMismatch);
+    }
     configure_tenant_scope(connection, tenant_id)
         .await
         .map_err(store_error)?;
@@ -571,26 +611,19 @@ pub(crate) async fn load_platform_build_evidence<C: ConnectionTrait>(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT request, result, status FROM module_build_requests
-                 WHERE request_id = {}{lock}",
-                backend.placeholder(1),
+                "SELECT request, request_hash, project_id, idempotency_key, attempt, result, result_hash, status FROM module_build_requests
+                 WHERE request_id = {} AND tenant_id = {}{lock}",
+                backend.placeholder(1), backend.placeholder(2),
             ),
-            vec![backend.uuid_value(build_request_id)],
+            vec![backend.uuid_value(build_request_id), backend.uuid_value(tenant_id)],
         ))
         .await
         .map_err(store_error)?
         .ok_or(ModuleStaticPromotionError::BuildEvidenceMissing)?;
     let build_status: String = build.try_get("", "status").map_err(store_error)?;
-    let request_json: serde_json::Value = build.try_get("", "request").map_err(store_error)?;
-    let result_json: Option<serde_json::Value> =
-        build.try_get("", "result").map_err(store_error)?;
-    let request: ModuleBuildRequest = serde_json::from_value(request_json).map_err(store_error)?;
-    let result: ModuleBuildResult = serde_json::from_value(
-        result_json.ok_or(ModuleStaticPromotionError::BuildEvidenceMissing)?,
-    )
-    .map_err(store_error)?;
-    result
-        .validate_against(&request)
+    let request = read_build_request(&build, tenant_id, build_request_id)
+        .map_err(|_| ModuleStaticPromotionError::BuildEvidenceMissing)?;
+    let result = read_build_result(&build, &request)
         .map_err(|_| ModuleStaticPromotionError::BuildEvidenceMissing)?;
     let publication = result
         .publication
@@ -603,10 +636,14 @@ pub(crate) async fn load_platform_build_evidence<C: ConnectionTrait>(
         || request.expected_module_slug != module_slug
         || request.expected_version != module_version
         || !valid_cas_source_reference(&request.source.reference, &request.source.digest)
+        || request.source.reference != staged_source_reference
         || request.source.digest != staged_source_digest
+        || request.parent_release != staged_parent
         || result.component_digest.as_deref() != Some(staged_component_digest.as_str())
         || staged_component_digest != component_digest
         || publication.artifact.digest != artifact_manifest_digest
+        || publication.signature_manifest.digest != staged_signature_manifest_digest
+        || publication.artifact.repository != contract.artifact.repository
     {
         return Err(ModuleStaticPromotionError::BuildEvidenceMissing);
     }
@@ -944,6 +981,7 @@ fn validate_approval_command(
 ) -> Result<(), ModuleStaticPromotionError> {
     if command.promotion_id.is_nil()
         || command.expected_revision == 0
+        || command.expected_revision >= i64::MAX as u64
         || !valid_platform_command_context(&command.context)
         || command.evidence.policy_revision.trim().is_empty()
         || command.evidence.policy_revision.trim() != command.evidence.policy_revision

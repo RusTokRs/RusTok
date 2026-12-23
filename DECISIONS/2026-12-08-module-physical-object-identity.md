@@ -459,7 +459,12 @@ allocation authority.
 
 Historical keys with no surviving database evidence cannot be reconstructed
 and still require offline reconciliation. There is no automatic legacy recovery
-based on a missing candidate or expired lease alone.
+based on a missing candidate or expired lease alone. Every data-object GC claim,
+including the first delete of a historical key, requires exact published
+allocation evidence for that tenant, data owner and namespace. Surviving queue
+rows were included in migration 000230; missing or mismatched evidence is
+retained for offline recovery, not inferred from a filename. The grace and
+reclaim clock are observed again under the owner locks before a claim.
 
 ## Migration and cutover
 

@@ -12,7 +12,7 @@ use uuid::Uuid;
 use rustok_api::ArtifactPermissionLocalization;
 use rustok_core::MigrationSource;
 use rustok_modules::{
-    ArtifactModuleKind, ArtifactPayloadKind, ArtifactPermissionDescriptor, ArtifactSchemaDocument,
+    ArtifactModuleKind, ArtifactPayloadKind, ArtifactPermissionDescriptor,
     CanonicalPresentationState, MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
     ModuleArtifactDescriptor, ModuleInstallationScope, ModuleOperatorError, ModuleOperatorService,
     ModuleReleaseCoordinate, ModulesModule, UpdateMode,
@@ -64,10 +64,7 @@ fn sample_descriptor(slug: &str, version: &str, payload_digest: &str) -> ModuleA
                 description: "Manage module resources".to_string(),
             }],
         }],
-        schema_documents: vec![ArtifactSchemaDocument {
-            digest: sha256_digest(b"{}"),
-            document: serde_json::json!({}),
-        }],
+        schema_documents: Vec::new(),
         settings_schema_digest: None,
         data_schema_digest: None,
         localization_catalogs: Vec::new(),
@@ -429,6 +426,26 @@ async fn test_transition_preview_projection_and_blast_radius() {
         payload_digest: sha256_digest(script),
     };
 
+    let unadmitted = operator
+        .generate_preview(
+            operation_id,
+            "billing_engine",
+            &scope,
+            Some(candidate.clone()),
+            UpdateMode::Automatic,
+            "Upgrade billing engine to 2.1.0",
+        )
+        .await
+        .unwrap();
+    assert!(!unadmitted.eligibility.eligible);
+    assert!(
+        unadmitted
+            .eligibility
+            .denial_reasons
+            .iter()
+            .any(|reason| reason.contains("no admitted descriptor"))
+    );
+    insert_inactive_installation(&db, &release_digest, &scope).await;
     let preview = operator
         .generate_preview(
             operation_id,
@@ -444,7 +461,37 @@ async fn test_transition_preview_projection_and_blast_radius() {
     assert_eq!(preview.operation_id, operation_id);
     assert_eq!(preview.module_slug, "billing_engine");
     assert_eq!(preview.mode, UpdateMode::Automatic);
-    assert_eq!(preview.blast_radius.affected_tenants_count, 1);
+    assert_eq!(preview.blast_radius.affected_tenants_count, Some(1));
+    assert_ne!(preview.preview_digest, unadmitted.preview_digest);
+    let changed_reason = operator
+        .generate_preview(
+            operation_id,
+            "billing_engine",
+            &scope,
+            preview.candidate_identity.clone(),
+            UpdateMode::Automatic,
+            "Another reviewed reason",
+        )
+        .await
+        .unwrap();
+    assert_ne!(preview.preview_digest, changed_reason.preview_digest);
+    let mut wrong_candidate = preview.candidate_identity.clone().unwrap();
+    if let ModuleReleaseCoordinate::Dynamic { payload_digest, .. } = &mut wrong_candidate {
+        *payload_digest = sha256_digest(b"wrong payload");
+    }
+    assert!(
+        operator
+            .generate_preview(
+                operation_id,
+                "billing_engine",
+                &scope,
+                Some(wrong_candidate),
+                UpdateMode::Automatic,
+                "Invalid identity"
+            )
+            .await
+            .is_err()
+    );
     assert!(preview.candidate_identity.is_some());
     assert!(preview.eligibility.eligible);
     assert!(preview.preview_digest.starts_with("sha256:"));
@@ -486,6 +533,7 @@ async fn test_preview_denies_automatic_mode_for_schema_migrations() {
         .expect("preview generation succeeds");
 
     assert!(!preview_auto.eligibility.eligible);
+    assert_eq!(preview_auto.blast_radius.affected_tenants_count, None);
     assert!(preview_auto.blast_radius.has_schema_migration);
     assert!(preview_auto.point_of_no_return.is_some());
     assert!(
@@ -681,7 +729,8 @@ async fn operator_retention_uses_the_serving_installation_and_exact_targets() {
         .get_status(slug, &scope)
         .await
         .expect("read scoped status");
-    assert_eq!(status.installation_id, Some(candidate_installation));
+    assert_eq!(status.installation_id, Some(serving_installation));
+    assert_ne!(status.installation_id, Some(candidate_installation));
     assert!(matches!(status.current_identity,
         Some(ModuleReleaseCoordinate::Dynamic { release_digest, .. }) if release_digest == serving));
     assert_eq!(status.active_retention_holds_count, 2);
@@ -715,4 +764,215 @@ async fn operator_retention_uses_the_serving_installation_and_exact_targets() {
         operator.generate_support_bundle(slug, &scope).await,
         Err(ModuleOperatorError::Database(message)) if message.contains("stored target key")
     ));
+}
+
+#[tokio::test]
+async fn operator_projection_requires_unique_active_identity_and_exact_predecessor() {
+    use rustok_modules::ModuleArtifactSecurityStatus;
+    use sea_orm::{DbBackend, Statement};
+    let db = setup_test_db().await;
+    let operator = ModuleOperatorService::new(db.clone());
+    let tenant = Uuid::new_v4();
+    let scope = ModuleInstallationScope::Tenant { tenant_id: tenant };
+    let slug = "exact_predecessor";
+    let old = admit_test_release(&db, slug, "1.0.0", b"old", "publisher").await;
+    let middle = admit_test_release(&db, slug, "2.0.0", b"middle", "publisher").await;
+    let candidate = admit_test_release(&db, slug, "3.0.0", b"candidate", "publisher").await;
+    let old_id = insert_inactive_installation(&db, &old, &scope).await;
+    let middle_id = insert_inactive_installation(&db, &middle, &scope).await;
+    let active_id = insert_inactive_installation(&db, &candidate, &scope).await;
+    for (id, date) in [
+        (old_id, "2026-01-01T00:00:00Z"),
+        (middle_id, "2026-02-01T00:00:00Z"),
+        (active_id, "2026-03-01T00:00:00Z"),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_installations SET installed_at=?1 WHERE installation_id=?2",
+            [date.into(), id.to_string().into()],
+        ))
+        .await
+        .unwrap();
+    }
+    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "UPDATE module_artifact_installations SET previous_installation_id=?1 WHERE installation_id=?2",
+        [old_id.to_string().into(),active_id.to_string().into()])).await.unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE module_artifact_admissions SET status='active' WHERE installation_id=?1",
+        [active_id.to_string().into()],
+    ))
+    .await
+    .unwrap();
+    let status = operator.get_status(slug, &scope).await.unwrap();
+    assert_eq!(status.installation_id, Some(active_id));
+    assert!(
+        matches!(status.predecessor_identity, Some(ModuleReleaseCoordinate::Dynamic { ref release_digest, .. }) if release_digest == &old)
+    );
+    assert_eq!(
+        status.security_status,
+        Some(ModuleArtifactSecurityStatus::Clear)
+    );
+    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO module_artifact_tenant_lifecycle (installation_id,tenant_id,enabled,revision,expected_revision,actor_id,trace_id,correlation_id,reason,updated_at)
+         VALUES (?1,?2,0,1,1,?3,'fixture',?4,'fixture','2026-03-01T00:00:00Z')",
+        [active_id.to_string().into(),tenant.to_string().into(),Uuid::new_v4().to_string().into(),Uuid::new_v4().to_string().into()])).await.unwrap();
+    let disabled = operator.get_status(slug, &scope).await.unwrap();
+    assert_eq!(disabled.tenant_enabled, Some(false));
+    assert_eq!(disabled.display_label, "Disabled for tenant");
+
+    let payload_digest = sha256_digest(b"candidate");
+    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO module_artifact_security_states (module_slug,module_version,payload_digest,revision,status,policy_revision,reason_code,reason_detail,changed_by)
+         VALUES (?1,'3.0.0',?2,1,'quarantined','fixture','fixture','private detail',?3)",
+        [slug.into(),payload_digest.clone().into(),Uuid::new_v4().to_string().into()])).await.unwrap();
+    let quarantined = operator.get_status(slug, &scope).await.unwrap();
+    assert_eq!(
+        quarantined.presentation_state,
+        CanonicalPresentationState::Accepted
+    );
+    assert_eq!(
+        quarantined.security_status,
+        Some(ModuleArtifactSecurityStatus::Quarantined)
+    );
+    assert_eq!(quarantined.display_label, "Quarantined");
+    assert!(
+        !quarantined
+            .diagnostics
+            .iter()
+            .any(|diag| diag.contains("private detail"))
+    );
+    let preview = operator
+        .generate_preview(
+            Uuid::new_v4(),
+            slug,
+            &scope,
+            Some(ModuleReleaseCoordinate::Dynamic {
+                publisher_identity: Some("publisher".into()),
+                module_slug: slug.into(),
+                version: "3.0.0".into(),
+                release_digest: candidate,
+                payload_digest,
+            }),
+            UpdateMode::Maintenance,
+            "quarantine fixture",
+        )
+        .await
+        .unwrap();
+    assert!(!preview.eligibility.eligible);
+
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE module_artifact_admissions SET status='active' WHERE installation_id=?1",
+        [middle_id.to_string().into()],
+    ))
+    .await
+    .unwrap();
+    assert!(operator.get_status(slug, &scope).await.is_err());
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE module_artifact_admissions SET status='inactive' WHERE installation_id=?1",
+        [middle_id.to_string().into()],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE module_artifact_admissions SET payload_digest=?1 WHERE installation_id=?2",
+        [sha256_digest(b"wrong").into(), active_id.to_string().into()],
+    ))
+    .await
+    .unwrap();
+    assert!(operator.get_status(slug, &scope).await.is_err());
+}
+
+#[tokio::test]
+#[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL role/schema privileges"]
+async fn postgres_operator_uses_explicit_tenant_rls_snapshot() {
+    let mut options =
+        sea_orm::ConnectOptions::new(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap());
+    options.max_connections(1).min_connections(1);
+    let db = Database::connect(options).await.unwrap();
+    assert_eq!(db.get_database_backend(), sea_orm::DbBackend::Postgres);
+    let suffix = Uuid::new_v4().simple();
+    let schema = format!("operator_scope_{suffix}");
+    let role = format!("operator_reader_{suffix}");
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    let manifest = sha256_digest(b"manifest");
+    let digest = sha256_digest(b"test");
+    let desc = serde_json::to_value(sample_descriptor("operator_scope", "1.0.0", &digest)).unwrap();
+    db.execute_unprepared(&format!(
+        "CREATE SCHEMA {schema}; SET search_path TO {schema};
+         CREATE TABLE module_artifact_installations(installation_id UUID PRIMARY KEY, previous_installation_id UUID, scope_kind TEXT, tenant_id UUID, slug TEXT, version TEXT, manifest_digest TEXT, payload_digest TEXT, data_owner_id UUID, settings_instance_id UUID, descriptor JSONB, installed_at TIMESTAMPTZ);
+         CREATE TABLE module_artifact_admissions(installation_id UUID PRIMARY KEY, payload_digest TEXT, status TEXT);
+         CREATE TABLE module_artifact_tenant_lifecycle(installation_id UUID, tenant_id UUID, enabled BOOLEAN);
+         CREATE TABLE module_artifact_uninstall_operations(installation_id UUID);
+         CREATE TABLE module_artifact_work_generations(installation_id UUID, work_generation BIGINT, retired BOOLEAN);
+         CREATE TABLE module_external_prebuilt_ingress(release_digest TEXT, scope_kind TEXT, scope_tenant_key TEXT, publisher_identity TEXT);
+         CREATE TABLE module_artifact_security_states(module_slug TEXT, module_version TEXT, payload_digest TEXT, revision BIGINT, status TEXT, policy_revision TEXT, reason_code TEXT, reason_detail TEXT);
+         CREATE TABLE registry_module_releases(slug TEXT, version TEXT, checksum_sha256 TEXT, status TEXT);
+         CREATE TABLE module_retention_holds(hold_id UUID PRIMARY KEY, target_type TEXT, target_identity TEXT, target JSONB, kind JSONB, created_at TIMESTAMPTZ);
+         ALTER TABLE module_artifact_installations ENABLE ROW LEVEL SECURITY;
+         CREATE POLICY installation_scope ON module_artifact_installations USING (tenant_id::text = current_setting('rustok.tenant_id',true));
+         ALTER TABLE module_artifact_admissions ENABLE ROW LEVEL SECURITY;
+         CREATE POLICY admission_scope ON module_artifact_admissions USING (EXISTS(SELECT 1 FROM module_artifact_installations i WHERE i.installation_id = module_artifact_admissions.installation_id));
+         CREATE ROLE {role} NOLOGIN; GRANT {role} TO CURRENT_USER; GRANT USAGE ON SCHEMA {schema} TO {role};
+         GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role};"
+    )).await.unwrap();
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(sea_orm::DbBackend::Postgres,
+        "INSERT INTO module_artifact_installations VALUES ($1,NULL,'tenant',$2,'operator_scope','1.0.0',$3,$4,$5,$6,$7,now())",
+        vec![id.into(),tenant.into(),manifest.into(),digest.clone().into(),Uuid::new_v4().into(),Uuid::new_v4().into(),sea_orm::Value::Json(Some(Box::new(desc)))],
+    )).await.unwrap();
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        "INSERT INTO module_artifact_admissions VALUES ($1,$2,'active')",
+        vec![id.into(), digest.into()],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        "INSERT INTO module_artifact_work_generations VALUES ($1,3,false)",
+        vec![id.into()],
+    ))
+    .await
+    .unwrap();
+    db.execute_unprepared(&format!(
+        "SET ROLE {role}; SELECT set_config('rustok.tenant_id','{foreign}',false)"
+    ))
+    .await
+    .unwrap();
+    let operator = ModuleOperatorService::new(db.clone());
+    let status = operator
+        .get_status(
+            "operator_scope",
+            &ModuleInstallationScope::Tenant { tenant_id: tenant },
+        )
+        .await
+        .unwrap();
+    assert_eq!(status.installation_id, Some(id));
+    assert_eq!(status.work_generation, 3);
+    assert_eq!(
+        status.presentation_state,
+        CanonicalPresentationState::Accepted
+    );
+    let ambient = db
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            "SELECT current_setting('rustok.tenant_id',true) AS tenant",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        ambient.try_get::<String>("", "tenant").unwrap(),
+        foreign.to_string()
+    );
+    db.execute_unprepared(&format!(
+        "RESET ROLE; DROP SCHEMA {schema} CASCADE; DROP ROLE {role}"
+    ))
+    .await
+    .unwrap();
 }

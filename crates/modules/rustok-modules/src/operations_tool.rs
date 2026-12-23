@@ -12,7 +12,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use thiserror::Error;
@@ -135,6 +135,12 @@ pub enum OperationsToolError {
     Expired,
     #[error("Operations-tool release `{0}` not found")]
     NotFound(Uuid),
+    #[error("Operations-tool release identity is invalid")]
+    InvalidReleaseIdentity,
+    #[error("Operations-tool release identity conflicts with an existing signed release")]
+    ReleaseIdentityConflict,
+    #[error("Signed release timestamps require exact microsecond storage precision")]
+    ReleaseTimestampPrecision,
     #[error(
         "Protocol mismatch: owner requires {owner_protocol}, but tool supplies {tool_protocol}"
     )]
@@ -222,6 +228,14 @@ impl OperationsToolRelease {
         if self.payload.contract != OPERATIONS_TOOL_RELEASE_CONTRACT {
             return Err(OperationsToolError::SignatureRejected);
         }
+        if self.payload.release_id.is_nil()
+            || self.payload.version.is_empty()
+            || self.payload.version.trim() != self.payload.version
+            || self.payload.version.len() > 128
+            || self.payload.version.chars().any(char::is_control)
+        {
+            return Err(OperationsToolError::InvalidReleaseIdentity);
+        }
         if !valid_digest(&self.payload.package_digest)
             || !valid_digest(&self.payload.controller_digest)
             || !valid_digest(&self.payload.reconciler_digest)
@@ -299,6 +313,8 @@ pub struct OperationsToolMaintenanceOperation {
 pub struct OperationsToolAssignment {
     pub assignment_id: Uuid,
     pub operation_id: Uuid,
+    /// Zero for forward maintenance and one for predecessor recovery.
+    pub recovery_attempt: u32,
     pub host_id: String,
     pub component: OperationsToolComponent,
     pub desired_digest: String,
@@ -327,12 +343,14 @@ pub struct AuthorizeOperationsToolPredecessorRecoveryCommand {
 }
 
 /// Narrow executor evidence for one host/component assignment. A supervisor
-/// must echo the owner-issued desired digest so a late report from a prior
-/// maintenance or recovery generation cannot mutate the current assignment.
+/// must echo both the owner-issued recovery attempt and desired digest. An
+/// unchanged binary may appear in both generations, so the digest alone
+/// cannot distinguish an old observation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OperationsToolSupervisorReport {
     pub operation_id: Uuid,
+    pub expected_recovery_attempt: u32,
     pub host_id: String,
     pub component: OperationsToolComponent,
     pub expected_desired_digest: String,
@@ -364,7 +382,18 @@ impl OperationsToolService {
     ) -> Result<VerifiedOperationsToolRelease, OperationsToolError> {
         let verified = release.verify(&self.public_key_base64, now)?;
         let payload = verified.payload();
-        let backend = SupportedBackend::new(self.db.get_database_backend())
+        for timestamp in [payload.issued_at, payload.expires_at] {
+            if !timestamp.timestamp_subsec_nanos().is_multiple_of(1_000) {
+                return Err(OperationsToolError::ReleaseTimestampPrecision);
+            }
+        }
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(|error| OperationsToolError::Storage(error.to_string()))?;
+        crate::backend::set_platform_scope(&transaction)
+            .await
+            .map_err(|error| OperationsToolError::Storage(error.to_string()))?;
+        let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|e| OperationsToolError::Storage(e.to_string()))?;
 
         let insert_sql = format!(
@@ -373,7 +402,7 @@ impl OperationsToolService {
                 reconciler_digest, agent_digest, signer_key_digest, signature, issued_at, \
                 expires_at, created_at\
              ) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})\
-             ON CONFLICT (release_id) DO NOTHING",
+             ON CONFLICT DO NOTHING",
             backend.placeholder(1),
             backend.placeholder(2),
             backend.placeholder(3),
@@ -388,6 +417,12 @@ impl OperationsToolService {
             backend.placeholder(12),
         );
 
+        // These two timestamps are part of the signed bytes. SQLite must
+        // preserve their exact fractional precision, not round to milliseconds.
+        let signed_timestamp = |value: DateTime<Utc>| match backend {
+            SupportedBackend::Postgres => backend.datetime_value(value),
+            SupportedBackend::Sqlite => value.to_rfc3339().into(),
+        };
         let values = vec![
             backend.uuid_value(payload.release_id),
             payload.version.clone().into(),
@@ -398,12 +433,12 @@ impl OperationsToolService {
             payload.agent_digest.clone().into(),
             payload.signer_key_digest.clone().into(),
             release.signature.clone().into(),
-            payload.issued_at.to_rfc3339().into(),
-            payload.expires_at.to_rfc3339().into(),
-            now.to_rfc3339().into(),
+            signed_timestamp(payload.issued_at),
+            signed_timestamp(payload.expires_at),
+            backend.datetime_value(crate::backend::align_to_storage_precision(now)),
         ];
 
-        self.db
+        transaction
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 insert_sql,
@@ -411,7 +446,19 @@ impl OperationsToolService {
             ))
             .await
             .map_err(|e| OperationsToolError::Storage(e.to_string()))?;
-
+        // Conflict on the release ID or version is success only when
+        // the exact immutable signed release is actually stored.
+        let stored = self
+            .load_release_in(&transaction, payload.release_id)
+            .await?
+            .ok_or(OperationsToolError::ReleaseIdentityConflict)?;
+        if &stored != verified.release() {
+            return Err(OperationsToolError::ReleaseIdentityConflict);
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|e| OperationsToolError::Storage(e.to_string()))?;
         Ok(verified)
     }
 
@@ -433,6 +480,28 @@ impl OperationsToolService {
         current_protocol: u32,
         now: DateTime<Utc>,
     ) -> Result<VerifiedOperationsToolRelease, OperationsToolError> {
+        let release = self
+            .load_release_in(connection, target_release_id)
+            .await?
+            .ok_or(OperationsToolError::NotFound(target_release_id))?;
+        if !self
+            .protocol_matrix
+            .is_compatible(current_protocol, release.payload.protocol_revision)
+        {
+            return Err(OperationsToolError::ProtocolIncompatible {
+                owner_protocol: current_protocol,
+                tool_protocol: release.payload.protocol_revision,
+            });
+        }
+
+        release.verify(&self.public_key_base64, now)
+    }
+
+    async fn load_release_in<C: ConnectionTrait>(
+        &self,
+        connection: &C,
+        target_release_id: Uuid,
+    ) -> Result<Option<OperationsToolRelease>, OperationsToolError> {
         let backend = SupportedBackend::new(connection.get_database_backend())
             .map_err(|e| OperationsToolError::Storage(e.to_string()))?;
         let query_sql = format!(
@@ -449,21 +518,9 @@ impl OperationsToolService {
                 vec![backend.uuid_value(target_release_id)],
             ))
             .await
-            .map_err(|e| OperationsToolError::Storage(e.to_string()))?
-            .ok_or(OperationsToolError::NotFound(target_release_id))?;
-
-        let release = self.parse_release_row(row, backend)?;
-        if !self
-            .protocol_matrix
-            .is_compatible(current_protocol, release.payload.protocol_revision)
-        {
-            return Err(OperationsToolError::ProtocolIncompatible {
-                owner_protocol: current_protocol,
-                tool_protocol: release.payload.protocol_revision,
-            });
-        }
-
-        release.verify(&self.public_key_base64, now)
+            .map_err(|e| OperationsToolError::Storage(e.to_string()))?;
+        row.map(|row| self.parse_release_row(row, backend))
+            .transpose()
     }
 
     /// Starts an `operations_tool_maintenance` operation in the canonical ledger,
@@ -476,9 +533,7 @@ impl OperationsToolService {
         validate_start_maintenance_command(&command)?;
         let request_digest = crate::idempotency::semantic_request_digest(&command)
             .map_err(|error| OperationsToolError::Serialization(error.to_string()))?;
-        let transaction = self
-            .db
-            .begin()
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(|error| OperationsToolError::Storage(error.to_string()))?;
         crate::backend::set_platform_scope(&transaction)
@@ -558,8 +613,8 @@ impl OperationsToolService {
                     backend.uuid_value(command.context.idempotency_key),
                     command.context.trace_id.clone().into(),
                     backend.uuid_value(command.context.correlation_id),
-                    now.to_rfc3339().into(),
-                    now.to_rfc3339().into(),
+                    backend.datetime_value(crate::backend::align_to_storage_precision(now)),
+                    backend.datetime_value(crate::backend::align_to_storage_precision(now)),
                 ],
             ))
             .await
@@ -632,7 +687,7 @@ impl OperationsToolService {
                             component.as_str().into(),
                             digest.clone().into(),
                             "staged".into(),
-                            now.to_rfc3339().into(),
+                            backend.datetime_value(crate::backend::align_to_storage_precision(now)),
                         ],
                     ))
                     .await
@@ -648,8 +703,8 @@ impl OperationsToolService {
             recovery_attempts: 0,
             context: command.context,
             recovery_context: None,
-            created_at: now,
-            updated_at: now,
+            created_at: crate::backend::align_to_storage_precision(now),
+            updated_at: crate::backend::align_to_storage_precision(now),
         };
         transaction
             .commit()
@@ -667,9 +722,7 @@ impl OperationsToolService {
         now: DateTime<Utc>,
     ) -> Result<OperationsToolAssignment, OperationsToolError> {
         validate_supervisor_report(&report)?;
-        let transaction = self
-            .db
-            .begin()
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(|error| OperationsToolError::Storage(error.to_string()))?;
         crate::backend::set_platform_scope(&transaction)
@@ -693,7 +746,10 @@ impl OperationsToolService {
                 component: report.component,
             })?;
 
-        if assignment.desired_digest != report.expected_desired_digest {
+        if operation.recovery_attempts != report.expected_recovery_attempt
+            || assignment.recovery_attempt != report.expected_recovery_attempt
+            || assignment.desired_digest != report.expected_desired_digest
+        {
             return Err(OperationsToolError::SupervisorReportStale);
         }
 
@@ -734,8 +790,8 @@ impl OperationsToolService {
                 vec![
                     report.observed_digest.clone().into(),
                     report_status.into(),
-                    now.to_rfc3339().into(),
-                    now.to_rfc3339().into(),
+                    backend.datetime_value(crate::backend::align_to_storage_precision(now)),
+                    backend.datetime_value(crate::backend::align_to_storage_precision(now)),
                     backend.uuid_value(assignment.assignment_id),
                     report.expected_desired_digest.clone().into(),
                 ],
@@ -763,7 +819,7 @@ impl OperationsToolService {
                             backend.placeholder(2),
                         ),
                         vec![
-                            now.to_rfc3339().into(),
+                            backend.datetime_value(crate::backend::align_to_storage_precision(now)),
                             backend.uuid_value(report.operation_id),
                         ],
                     ))
@@ -804,9 +860,7 @@ impl OperationsToolService {
         validate_recovery_command(&command)?;
         let request_digest = crate::idempotency::semantic_request_digest(&command)
             .map_err(|error| OperationsToolError::Serialization(error.to_string()))?;
-        let transaction = self
-            .db
-            .begin()
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(|error| OperationsToolError::Storage(error.to_string()))?;
         crate::backend::set_platform_scope(&transaction)
@@ -884,7 +938,7 @@ impl OperationsToolService {
                     backend.uuid_value(command.context.idempotency_key),
                     command.context.trace_id.clone().into(),
                     backend.uuid_value(command.context.correlation_id),
-                    now.to_rfc3339().into(),
+                    backend.datetime_value(crate::backend::align_to_storage_precision(now)),
                     backend.uuid_value(command.operation_id),
                 ],
             ))
@@ -944,7 +998,7 @@ impl OperationsToolService {
                     update_assignment_sql.clone(),
                     vec![
                         digest.clone().into(),
-                        now.to_rfc3339().into(),
+                        backend.datetime_value(crate::backend::align_to_storage_precision(now)),
                         backend.uuid_value(command.operation_id),
                         comp.as_str().into(),
                     ],
@@ -982,7 +1036,7 @@ impl OperationsToolService {
              WHERE operation_id = {} AND status IN ('in_progress', 'rolling_back') \
                AND NOT EXISTS (\
                     SELECT 1 FROM module_operations_tool_assignments \
-                    WHERE operation_id = {} AND status != 'converged'\
+                    WHERE operation_id = {} AND (status != 'converged' OR observed_digest IS NULL OR observed_digest <> desired_digest)\
                )",
             backend.placeholder(1),
             backend.placeholder(2),
@@ -993,7 +1047,7 @@ impl OperationsToolService {
                 backend.db_backend(),
                 update_sql,
                 vec![
-                    now.to_rfc3339().into(),
+                    backend.datetime_value(crate::backend::align_to_storage_precision(now)),
                     backend.uuid_value(operation_id),
                     backend.uuid_value(operation_id),
                 ],
@@ -1192,10 +1246,11 @@ impl OperationsToolService {
         let backend = SupportedBackend::new(connection.get_database_backend())
             .map_err(|e| OperationsToolError::Storage(e.to_string()))?;
         let query_sql = format!(
-            "SELECT assignment_id, operation_id, host_id, component, desired_digest, \
-                    observed_digest, status, reported_at, updated_at \
-             FROM module_operations_tool_assignments \
-             WHERE operation_id = {} AND host_id = {} AND component = {}",
+            "SELECT a.assignment_id, a.operation_id, a.host_id, a.component, a.desired_digest, \
+                    a.observed_digest, a.status, a.reported_at, a.updated_at, op.recovery_attempts \
+             FROM module_operations_tool_assignments a \
+             JOIN module_operations_tool_maintenance_operations op ON op.operation_id = a.operation_id \
+             WHERE a.operation_id = {} AND a.host_id = {} AND a.component = {}",
             backend.placeholder(1),
             backend.placeholder(2),
             backend.placeholder(3),
@@ -1225,6 +1280,15 @@ impl OperationsToolService {
     ) -> Result<OperationsToolAssignment, OperationsToolError> {
         let assignment_id = self.get_uuid_from_row(&row, "assignment_id", backend)?;
         let operation_id = self.get_uuid_from_row(&row, "operation_id", backend)?;
+        let recovery_attempt = u32::try_from(
+            row.try_get::<i32>("", "recovery_attempts")
+                .map_err(|error| OperationsToolError::Storage(error.to_string()))?,
+        )
+        .ok()
+        .filter(|value| *value <= 1)
+        .ok_or_else(|| {
+            OperationsToolError::Storage("invalid assignment recovery attempt".into())
+        })?;
         let host_id: String = row
             .try_get("", "host_id")
             .map_err(|error| OperationsToolError::Storage(error.to_string()))?;
@@ -1254,6 +1318,8 @@ impl OperationsToolService {
                 .as_deref()
                 .is_some_and(|digest| !valid_digest(digest))
             || !valid_assignment_status(&status)
+            || (status == "converged"
+                && observed_digest.as_deref() != Some(desired_digest.as_str()))
             || !valid_assignment_observation(
                 &status,
                 observed_digest.as_deref(),
@@ -1268,6 +1334,7 @@ impl OperationsToolService {
         Ok(OperationsToolAssignment {
             assignment_id,
             operation_id,
+            recovery_attempt,
             host_id,
             component,
             desired_digest,
@@ -1528,6 +1595,7 @@ fn validate_supervisor_report(
     report: &OperationsToolSupervisorReport,
 ) -> Result<(), OperationsToolError> {
     if report.operation_id.is_nil()
+        || report.expected_recovery_attempt > 1
         || !valid_host_id(&report.host_id)
         || !valid_digest(&report.expected_desired_digest)
         || !valid_digest(&report.observed_digest)

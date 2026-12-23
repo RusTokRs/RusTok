@@ -1,3 +1,3 @@
 pub mod tenant_service;
 
-pub use tenant_service::TenantService;
+pub use tenant_service::{TenantService, TenantStatusProjection};

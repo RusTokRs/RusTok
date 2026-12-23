@@ -13,7 +13,7 @@ use rustok_modules::{
     OperationsToolSupervisorObservationStatus, OperationsToolSupervisorReport,
     StartOperationsToolMaintenanceCommand,
 };
-use sea_orm::Database;
+use sea_orm::{ConnectionTrait, Database};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -68,7 +68,7 @@ fn create_signed_release(
     protocol_revision: u32,
     package_name: &str,
 ) -> OperationsToolRelease {
-    let now = Utc::now();
+    let now = chrono::DateTime::from_timestamp_micros(Utc::now().timestamp_micros()).unwrap();
     let payload = OperationsToolReleasePayload {
         contract: OPERATIONS_TOOL_RELEASE_CONTRACT.to_string(),
         release_id,
@@ -118,6 +118,67 @@ async fn test_signed_release_publication_and_signature_verification() {
 
     assert_eq!(verified.payload().release_id, release_id);
     assert_eq!(verified.payload().version, "1.0.0");
+
+    assert_eq!(
+        service
+            .publish_release(release.clone(), now)
+            .await
+            .unwrap()
+            .release(),
+        &release,
+    );
+    let conflicting = create_signed_release(
+        &signing_key,
+        &pubkey_digest,
+        release_id,
+        "1.0.0",
+        CURRENT_OPERATIONS_TOOL_PROTOCOL,
+        "different-signed-content",
+    );
+    assert_eq!(
+        service.publish_release(conflicting, now).await.unwrap_err(),
+        OperationsToolError::ReleaseIdentityConflict
+    );
+    let duplicate_version = create_signed_release(
+        &signing_key,
+        &pubkey_digest,
+        Uuid::new_v4(),
+        "1.0.0",
+        CURRENT_OPERATIONS_TOOL_PROTOCOL,
+        "different-id",
+    );
+    assert_eq!(
+        service
+            .publish_release(duplicate_version, now)
+            .await
+            .unwrap_err(),
+        OperationsToolError::ReleaseIdentityConflict
+    );
+    assert_eq!(
+        service
+            .verify_preflight(release_id, CURRENT_OPERATIONS_TOOL_PROTOCOL, now)
+            .await
+            .unwrap()
+            .release(),
+        &release
+    );
+    let mut nonrepresentable = release.clone();
+    nonrepresentable.payload.issued_at += Duration::nanoseconds(1);
+    nonrepresentable.signature = STANDARD.encode(
+        signing_key
+            .sign(
+                &rustok_api::manifest_hash::canonical_json_bytes(&nonrepresentable.payload)
+                    .unwrap(),
+            )
+            .to_bytes(),
+    );
+    assert_eq!(
+        service
+            .publish_release(nonrepresentable, now)
+            .await
+            .unwrap_err(),
+        OperationsToolError::ReleaseTimestampPrecision
+    );
 
     // 1. Verify tamper detection: corrupted signature is rejected
     let mut tampered = release.clone();
@@ -349,6 +410,7 @@ async fn test_supervisor_reports_and_automatic_convergence() {
 
     let unknown_report_field = serde_json::json!({
         "operation_id": op_id,
+        "expected_recovery_attempt": 0,
         "host_id": "host-1",
         "component": "controller",
         "expected_desired_digest": verified_target.payload().controller_digest,
@@ -361,6 +423,7 @@ async fn test_supervisor_reports_and_automatic_convergence() {
     );
 
     let divergent_convergence = OperationsToolSupervisorReport {
+        expected_recovery_attempt: 0,
         operation_id: op_id,
         host_id: "host-1".to_string(),
         component: OperationsToolComponent::Controller,
@@ -406,6 +469,7 @@ async fn test_supervisor_reports_and_automatic_convergence() {
             service
                 .report_supervisor_observation(
                     OperationsToolSupervisorReport {
+                        expected_recovery_attempt: 0,
                         operation_id: op_id,
                         host_id: host.clone(),
                         component: *comp,
@@ -428,6 +492,7 @@ async fn test_supervisor_reports_and_automatic_convergence() {
     service
         .report_supervisor_observation(
             OperationsToolSupervisorReport {
+                expected_recovery_attempt: 0,
                 operation_id: op_id,
                 host_id: "host-2".to_string(),
                 component: OperationsToolComponent::Agent,
@@ -445,6 +510,7 @@ async fn test_supervisor_reports_and_automatic_convergence() {
     assert_eq!(op_converged.status, "converged");
 
     let terminal_mutation = OperationsToolSupervisorReport {
+        expected_recovery_attempt: 0,
         operation_id: op_id,
         host_id: "host-2".to_string(),
         component: OperationsToolComponent::Agent,
@@ -482,13 +548,21 @@ async fn test_predecessor_recovery_authorization_and_single_attempt_exhaustion()
 
     // 2. Publish target release
     let target_id = Uuid::new_v4();
-    let target_release = create_signed_release(
+    let mut target_release = create_signed_release(
         &signing_key,
         &pubkey_digest,
         target_id,
         "1.1.0",
         CURRENT_OPERATIONS_TOOL_PROTOCOL,
         "target-v1.1",
+    );
+    target_release.payload.agent_digest = verified_pred.payload().agent_digest.clone();
+    target_release.signature = STANDARD.encode(
+        signing_key
+            .sign(
+                &rustok_api::manifest_hash::canonical_json_bytes(&target_release.payload).unwrap(),
+            )
+            .to_bytes(),
     );
     let verified_target = service.publish_release(target_release, now).await.unwrap();
 
@@ -521,6 +595,7 @@ async fn test_predecessor_recovery_authorization_and_single_attempt_exhaustion()
     );
 
     let failed_target_report = OperationsToolSupervisorReport {
+        expected_recovery_attempt: 0,
         operation_id: op_id,
         host_id: "node-1".to_string(),
         component: OperationsToolComponent::Controller,
@@ -619,6 +694,34 @@ async fn test_predecessor_recovery_authorization_and_single_attempt_exhaustion()
         OperationsToolError::SupervisorReportStale
     );
 
+    // A byte-identical component still belongs to a different recovery
+    // attempt. An old report must not converge the new assignment.
+    let identical = verified_target.payload().agent_digest.clone();
+    assert_eq!(
+        service
+            .report_supervisor_observation(
+                OperationsToolSupervisorReport {
+                    operation_id: op_id,
+                    expected_recovery_attempt: 0,
+                    host_id: "node-1".into(),
+                    component: OperationsToolComponent::Agent,
+                    expected_desired_digest: identical.clone(),
+                    observed_digest: identical,
+                    status: OperationsToolSupervisorObservationStatus::Converged,
+                },
+                now
+            )
+            .await
+            .unwrap_err(),
+        OperationsToolError::SupervisorReportStale
+    );
+    let agent = service
+        .get_assignment(op_id, "node-1", OperationsToolComponent::Agent)
+        .await
+        .unwrap();
+    assert_eq!(agent.recovery_attempt, 1);
+    assert_eq!(agent.status, "staged");
+
     // 5. Attempting second recovery must fail with RecoveryExhausted (max 1 attempt)
     let second_err = service
         .authorize_predecessor_recovery(
@@ -649,6 +752,7 @@ async fn test_predecessor_recovery_authorization_and_single_attempt_exhaustion()
         service
             .report_supervisor_observation(
                 OperationsToolSupervisorReport {
+                    expected_recovery_attempt: 1,
                     operation_id: op_id,
                     host_id: "node-1".to_string(),
                     component,
@@ -683,6 +787,7 @@ async fn test_predecessor_recovery_authorization_and_single_attempt_exhaustion()
     service
         .report_supervisor_observation(
             OperationsToolSupervisorReport {
+                expected_recovery_attempt: 0,
                 operation_id: no_pred_op_id,
                 host_id: "node-1".to_string(),
                 component: OperationsToolComponent::Controller,
@@ -713,4 +818,118 @@ async fn test_predecessor_recovery_authorization_and_single_attempt_exhaustion()
         err_no_pred,
         OperationsToolError::NoPredecessor(no_pred_op_id)
     );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
+async fn postgres_operations_tool_signed_release_and_supervisor_timestamps_roundtrip() {
+    let mut options =
+        sea_orm::ConnectOptions::new(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap());
+    options.max_connections(1).min_connections(1);
+    let db = Database::connect(options).await.unwrap();
+    assert_eq!(db.get_database_backend(), sea_orm::DbBackend::Postgres);
+    let schema = format!("ops_tool_roundtrip_{}", Uuid::new_v4().simple());
+    db.execute_unprepared(&format!(
+        "CREATE SCHEMA {schema}; SET search_path TO {schema}"
+    ))
+    .await
+    .unwrap();
+    let migration = ModulesModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name().ends_with("module_operations_tool"))
+        .expect("operations-tool owner migration");
+    migration.up(&SchemaManager::new(&db)).await.unwrap();
+
+    let (signing_key, pubkey_b64, pubkey_digest) = create_keypair(42);
+    let service = OperationsToolService::new(db.clone(), pubkey_b64);
+    let now = Utc::now();
+    let release_id = Uuid::new_v4();
+    let release = create_signed_release(
+        &signing_key,
+        &pubkey_digest,
+        release_id,
+        "pg-1",
+        CURRENT_OPERATIONS_TOOL_PROTOCOL,
+        "postgres fixture",
+    );
+    assert_eq!(
+        service
+            .publish_release(release.clone(), now)
+            .await
+            .unwrap()
+            .release(),
+        &release
+    );
+    assert_eq!(
+        service
+            .verify_preflight(release_id, CURRENT_OPERATIONS_TOOL_PROTOCOL, now)
+            .await
+            .unwrap()
+            .release(),
+        &release
+    );
+    let command = StartOperationsToolMaintenanceCommand {
+        operation_id: Uuid::new_v4(),
+        target_release_id: release_id,
+        predecessor_release_id: None,
+        host_ids: vec!["fixture-host".into()],
+        context: platform_context("postgres", Uuid::new_v4()),
+    };
+    let started = service
+        .start_maintenance(command.clone(), now)
+        .await
+        .unwrap();
+    assert_eq!(
+        started,
+        service.start_maintenance(command, now).await.unwrap()
+    );
+    for (component, digest) in [
+        (
+            OperationsToolComponent::Controller,
+            &release.payload.controller_digest,
+        ),
+        (
+            OperationsToolComponent::Reconciler,
+            &release.payload.reconciler_digest,
+        ),
+        (
+            OperationsToolComponent::Agent,
+            &release.payload.agent_digest,
+        ),
+    ] {
+        let assignment = service
+            .report_supervisor_observation(
+                OperationsToolSupervisorReport {
+                    operation_id: started.operation_id,
+                    expected_recovery_attempt: 0,
+                    host_id: "fixture-host".into(),
+                    component,
+                    expected_desired_digest: digest.clone(),
+                    observed_digest: digest.clone(),
+                    status: OperationsToolSupervisorObservationStatus::Converged,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            assignment,
+            service
+                .get_assignment(started.operation_id, "fixture-host", component)
+                .await
+                .unwrap()
+        );
+    }
+    assert_eq!(
+        service
+            .get_operation(started.operation_id)
+            .await
+            .unwrap()
+            .status,
+        "converged"
+    );
+    db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
 }

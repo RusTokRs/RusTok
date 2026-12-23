@@ -1,0 +1,55 @@
+name: Notifications durable decoder claims
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/libs/rustok-outbox-storage/src/consumers.rs"
+      - "crates/modules/rustok-events-module/src/outbox_intake.rs"
+      - "apps/server/src/services/notification_outbox_intake_worker.rs"
+      - "crates/modules/rustok-notifications/contracts/notifications-outbox-intake.json"
+      - "scripts/verify/verify-notifications-outbox-intake.mjs"
+      - ".github/workflows/notifications-decoder-claims.yml"
+  pull_request:
+    paths:
+      - "crates/libs/rustok-outbox-storage/src/consumers.rs"
+      - "crates/modules/rustok-events-module/src/outbox_intake.rs"
+      - "apps/server/src/services/notification_outbox_intake_worker.rs"
+      - "crates/modules/rustok-notifications/contracts/notifications-outbox-intake.json"
+      - "scripts/verify/verify-notifications-outbox-intake.mjs"
+      - ".github/workflows/notifications-decoder-claims.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  durable-claims:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          cache-on-failure: true
+      - name: Verify host uses the owner claim admission
+        run: node scripts/verify/verify-notifications-outbox-intake.mjs
+      - name: Test atomic Outbox claim continuity and Events port
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-outbox-storage --lib consumers::tests::complete_decoder_registration_preserves_historical_obligations -- --exact | tee "$RUNNER_TEMP/outbox-claims.log"
+          grep -F 'test consumers::tests::complete_decoder_registration_preserves_historical_obligations ... ok' "$RUNNER_TEMP/outbox-claims.log"
+          cargo test --locked -p rustok-events-module --no-default-features --features outbox-publisher --lib outbox_intake::tests::complete_intake_claims_reject_an_omitted_existing_subscription -- --exact | tee "$RUNNER_TEMP/events-claims.log"
+          grep -F 'test outbox_intake::tests::complete_intake_claims_reject_an_omitted_existing_subscription ... ok' "$RUNNER_TEMP/events-claims.log"

@@ -6,6 +6,9 @@ on:
       - "apps/server/src/services/flex_attached_translation_owner.rs"
       - "apps/server/src/services/flex_attached_translation_progress_owner.rs"
       - "apps/server/src/services/flex_attached_values.rs"
+      - "apps/server/src/services/field_definition_registry_bootstrap.rs"
+      - "crates/modules/flex/src/registry.rs"
+      - "crates/modules/flex/src/orchestration.rs"
       - "apps/server/tests/module_surface_boundary_guard.rs"
       - "crates/modules/rustok-forum/src/services/topic_facade.rs"
       - "crates/modules/rustok-forum/src/services/topic.rs"
@@ -34,6 +37,9 @@ on:
       - "apps/server/src/services/flex_attached_translation_owner.rs"
       - "apps/server/src/services/flex_attached_translation_progress_owner.rs"
       - "apps/server/src/services/flex_attached_values.rs"
+      - "apps/server/src/services/field_definition_registry_bootstrap.rs"
+      - "crates/modules/flex/src/registry.rs"
+      - "crates/modules/flex/src/orchestration.rs"
       - "apps/server/tests/module_surface_boundary_guard.rs"
       - "crates/modules/rustok-forum/src/services/topic_facade.rs"
       - "crates/modules/rustok-forum/src/services/topic.rs"
@@ -114,6 +120,14 @@ jobs:
         run: |
           CARGO_MANIFEST_DIR="$PWD/apps/server" rustc --edition 2024 --test apps/server/tests/module_surface_boundary_guard.rs -o "$RUNNER_TEMP/flex-attached-boundary"
           "$RUNNER_TEMP/flex-attached-boundary" --exact flex_attached_payload_logic_is_owned_by_flex_crate
+      - name: Test selected Flex donor registration
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-taxonomy,mod-flex --lib 'services::field_definition_registry_bootstrap::tests' | tee "$RUNNER_TEMP/flex-donor-selection.log"
+          grep -F 'test services::field_definition_registry_bootstrap::tests::governed_registry_exposes_only_selected_donors_or_none_without_authority ... ok' "$RUNNER_TEMP/flex-donor-selection.log"
+          grep -F 'test services::field_definition_registry_bootstrap::tests::governed_registry_denies_every_definition_write_without_authority ... ok' "$RUNNER_TEMP/flex-donor-selection.log"
+          cargo test --locked -p flex --lib 'orchestration::tests::duplicate_or_invalid_definition_donor_cannot_override_selected_owner' -- --exact | tee "$RUNNER_TEMP/flex-donor-duplicate.log"
+          grep -F 'test orchestration::tests::duplicate_or_invalid_definition_donor_cannot_override_selected_owner ... ok' "$RUNNER_TEMP/flex-donor-duplicate.log"
       - name: Test attached mutation response atomicity
         shell: bash
         run: |

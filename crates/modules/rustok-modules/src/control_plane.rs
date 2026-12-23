@@ -442,8 +442,11 @@ impl ModuleControlPlane {
     }
 
     /// Returns the bounded drain service for predecessor-incompatible or decommissioned queues.
-    pub fn queue_drain(&self) -> ArtifactQueueDrainService {
-        ArtifactQueueDrainService::new(self.db.clone())
+    pub fn queue_drain<A: crate::ArtifactQueueDrainAuthorizer>(
+        &self,
+        authorizer: A,
+    ) -> ArtifactQueueDrainService<A> {
+        ArtifactQueueDrainService::new(self.db.clone(), authorizer)
     }
 
     /// Returns the broker-owned object migration service for persistence revision changes.

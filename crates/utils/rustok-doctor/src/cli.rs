@@ -678,6 +678,34 @@ fn output_identity(path: &Path) -> Result<PathBuf, String> {
         .join(name))
 }
 
+// Normal repositories have a .git directory; linked worktrees and
+// separate-git-dir repositories have a pointer file instead. Resolve both
+// admin directories so a report cannot corrupt an index, ref or shared
+// config through a path outside the working tree.
+fn git_output_directories(root: &Path) -> Result<Vec<PathBuf>, String> {
+    match fs::symlink_metadata(root.join(".git")) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if env::var_os("GIT_DIR").is_none() {
+                return Ok(Vec::new());
+            }
+        }
+        Err(error) => return Err(format!("cannot inspect Git metadata: {error}")),
+    }
+    [
+        &["rev-parse", "--absolute-git-dir"][..],
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"][..],
+    ]
+    .into_iter()
+    .map(|args| {
+        let bytes = discovery::git(root, args)?;
+        let path = discovery::path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes))?;
+        fs::canonicalize(root.join(path))
+            .map_err(|error| format!("cannot resolve Git metadata: {error}"))
+    })
+    .collect()
+}
+
 fn validate_outputs(
     root: &Path,
     targets: &[discovery::Target],
@@ -696,6 +724,7 @@ fn validate_outputs(
     if let Some(path) = &options.cargo_diagnostics {
         sources.insert(output_identity(&root.join(path))?);
     }
+    let git_directories = git_output_directories(root)?;
     let mut outputs = BTreeSet::new();
     for path in [&options.csv, &options.markdown, &options.patch]
         .into_iter()
@@ -736,6 +765,27 @@ fn validate_outputs(
             Err(error) => return Err(format!("{}: {error}", path.display())),
         }
         let identity = output_identity(&destination)?;
+        if [&destination, &identity].iter().any(|path| {
+            path.components()
+                .any(|component| component.as_os_str().eq_ignore_ascii_case(".git"))
+        }) || git_directories
+            .iter()
+            .any(|directory| identity.starts_with(directory))
+        {
+            return Err(format!(
+                "output path conflicts with Git metadata: {}",
+                path.display()
+            ));
+        }
+        if [&destination, &identity].iter().any(|path| {
+            path.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("Cargo.lock"))
+        }) {
+            return Err(format!(
+                "output path conflicts with a Cargo lockfile: {}",
+                path.display()
+            ));
+        }
         // Manifests are scan inputs (including crate discovery), not report
         // destinations. Reject direct names and aliases before any writes.
         if [&destination, &identity].iter().any(|path| {

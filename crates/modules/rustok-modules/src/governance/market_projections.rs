@@ -11,28 +11,29 @@ impl SeaOrmModuleGovernanceService {
     pub async fn published_artifact_contracts(
         &self,
     ) -> Result<Vec<ModulePublishedArtifactContract>, ModuleGovernanceError> {
-        self.published_artifact_contracts_for(None).await
+        Self::published_artifact_contracts_for(&self.db, None).await
     }
 
     /// Exact workspace reads must not materialize every unrelated release or
     /// trust an artifact row whose embedded descriptor names another release.
-    async fn published_artifact_contracts_for(
-        &self,
-        release: Option<&crate::ArtifactReleaseRef>,
+    pub(crate) async fn published_artifact_contracts_for<C: ConnectionTrait>(
+        connection: &C,
+        release: Option<(&str, &str)>,
     ) -> Result<Vec<ModulePublishedArtifactContract>, ModuleGovernanceError> {
-        let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
+        let backend =
+            SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
         let (predicate, values) = match release {
-            Some(release) => (
+            Some((slug, version)) => (
                 format!(
                     " AND release.slug = {} AND release.version = {}",
                     backend.placeholder(1),
                     backend.placeholder(2)
                 ),
-                vec![release.slug.clone().into(), release.version.clone().into()],
+                vec![slug.to_owned().into(), version.to_owned().into()],
             ),
             None => (String::new(), Vec::new()),
         };
-        let rows = self.db.query_all_raw(Statement::from_sql_and_values(
+        let rows = connection.query_all_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
                 "SELECT release.id AS release_id, release.request_id AS release_request_id, \
@@ -171,15 +172,17 @@ impl SeaOrmModuleGovernanceService {
         release
             .validate()
             .map_err(|_| ModuleGovernanceError::ReleaseNotFound)?;
-        let contract = self
-            .published_artifact_contracts_for(Some(release))
-            .await?
-            .into_iter()
-            .find(|contract| {
-                contract.descriptor.release_ref() == *release
-                    && contract.artifact.payload_digest == release.digest
-            })
-            .ok_or(ModuleGovernanceError::ReleaseNotFound)?;
+        let contract = Self::published_artifact_contracts_for(
+            &self.db,
+            Some((&release.slug, &release.version)),
+        )
+        .await?
+        .into_iter()
+        .find(|contract| {
+            contract.descriptor.release_ref() == *release
+                && contract.artifact.payload_digest == release.digest
+        })
+        .ok_or(ModuleGovernanceError::ReleaseNotFound)?;
         if contract.descriptor.payload_kind != crate::ArtifactPayloadKind::Rhai
             || contract.artifact.runtime_kind != crate::ModuleMarketplaceRuntimeKind::Rhai
             || contract.artifact.source_digest != release.digest

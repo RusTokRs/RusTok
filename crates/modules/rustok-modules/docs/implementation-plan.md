@@ -649,10 +649,10 @@ The object-migration runtime checks pass 3/3 after this extraction, including
 close/reopen, current policy rejection, byte corruption, and pending holds.
 
 On 2026-09-03, Bounded Item-Specific Queue Drain and Claim Security Revalidation were delivered per Section 4 of the Rollback Plan:
-- `crates/modules/rustok-modules/src/event_delivery.rs` added pre-claim security revalidation: verifies that the target module release is not quarantined or revoked in `module_artifact_security_states` and that the installation is active without uninstallation evidence. Quarantined or revoked items are immediately dead-lettered with `revoked_or_quarantined` error code without claiming or executing work.
+- `crates/modules/rustok-modules/src/event_delivery.rs` added pre-claim security revalidation: uses the same exact tenant-scoped descriptor, active admission, tenant lifecycle, retired work generation, uninstall and release security gate as enqueue and schedule claims. Quarantined or revoked items are immediately dead-lettered with `revoked_or_quarantined` error code without claiming or executing work.
 - `crates/modules/rustok-modules/src/schedule_delivery.rs` updated `load_admitted_descriptor` to exclude releases marked as `quarantined` or `revoked` in `module_artifact_security_states`, automatically cancelling schedule deliveries with `schedule_unavailable`.
 - `crates/modules/rustok-modules/src/queue_drain.rs` implemented `ArtifactQueueDrainService`, providing bounded item-specific draining (`drain_incompatible_work`) for pending event and schedule deliveries when predecessor incompatibility is declared, setting `cancelled`/`dead_letter` status with code `predecessor_incompatible_drain` with zero synthetic traffic and zero work generation.
-- `crates/modules/rustok-modules/src/control_plane.rs` exposed `queue_drain()` on `ModuleControlPlane`.
+- `ModuleControlPlane::queue_drain(authorizer)` requires a transaction-bound host authorization port. Migration 000340 persists the exact bounded result and actor-bound replay identity atomically with the event/schedule cancellation. An unmounted service does not establish production authorization or worker quiescence.
 - Verified by:
   - `cargo test --locked -p rustok-modules --test queue_drain_and_security_revalidation_tests` (2 passed, 0 warnings).
   - `cargo check -p rustok-server --test module_graphql_native_parity` (passed, 0 errors).
@@ -2242,7 +2242,7 @@ deployment adapters are available.
 `resolve_granted_artifact_capability` is the shared gate for every dynamic
 owner route. It resolves the exact immutable installation, applies active
 admission, tenant lifecycle, uninstall state, durable policy revision, and the
-named explicit grant before a broker is constructed. The concrete
+named explicit grant and current release security before a broker is constructed. The transaction-bound grant check likewise requires current release eligibility; a host execution lease separately proves continuity. The concrete
 `SeaOrmArtifactDataCapabilityBrokerResolver`,
 `SeaOrmArtifactDataObjectCapabilityBrokerResolver`,
 `SeaOrmArtifactSecretCapabilityBrokerResolver`, and the facade-constructed

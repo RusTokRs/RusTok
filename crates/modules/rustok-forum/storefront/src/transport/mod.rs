@@ -1,6 +1,8 @@
 mod auth_scope;
 mod composer_graphql;
 mod composer_native_server;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod cover_upload;
 mod graphql_adapter;
 mod native_server_adapter;
 mod native_server_adapter_pages;

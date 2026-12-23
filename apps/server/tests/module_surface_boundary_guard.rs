@@ -43,6 +43,24 @@ fn optional_module_transport_shims_do_not_live_in_server() {
 }
 
 #[test]
+fn payment_recovery_enumerates_tenants_through_owner_contract() {
+    let worker = source("apps/server/src/services/payment_provider_event_worker.rs");
+    let production = worker.split("#[cfg(test)]").next().unwrap();
+    assert!(production.contains(".list_tenant_statuses_after("));
+    for forbidden in [
+        "rustok_tenant::entities",
+        "FROM tenants",
+        "tenant::Entity",
+        "typeof(id)",
+    ] {
+        assert!(
+            !production.contains(forbidden),
+            "payment recovery must not read Tenant persistence directly: {forbidden}"
+        );
+    }
+}
+
+#[test]
 fn module_route_codegen_prefers_owner_crates_over_server_wrappers() {
     let build_rs = std::fs::read_to_string(repo_root().join("apps/server/build.rs"))
         .expect("server build.rs should be readable");

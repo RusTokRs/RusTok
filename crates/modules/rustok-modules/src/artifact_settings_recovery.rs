@@ -208,6 +208,19 @@ pub struct ArtifactSettingsRecoveryCollectionRequest {
     pub reason: String,
     pub policy_snapshot_id: String,
     pub limit: u32,
+    /// Continue the previous bounded scan. None starts a new round.
+    pub after: Option<ArtifactSettingsRecoveryCollectionCursor>,
+}
+
+/// Scheduling position only; the next command must independently authorize
+/// each candidate and recheck retention on the locked owner row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactSettingsRecoveryCollectionCursor {
+    tenant_id: Uuid,
+    policy_snapshot_id: String,
+    collecting: bool,
+    recovery_point_id: Uuid,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +228,8 @@ pub struct ArtifactSettingsRecoveryCollectionResult {
     pub collected: u64,
     pub retained: u64,
     pub resumed: u64,
+    /// None marks the end of a round. Start again to revisit retained rows.
+    pub next: Option<ArtifactSettingsRecoveryCollectionCursor>,
 }
 
 /// Binds an intentionally unbound restored settings instance to the exact
@@ -1502,13 +1517,27 @@ where
             return Err(ArtifactSettingsRecoveryError::CollectionPrecondition);
         }
 
-        let candidates = self.load_collection_candidates(request.tenant_id).await?;
+        let candidates = self.load_collection_candidates(&request).await?;
+        let candidate_count = candidates.len();
         let now = self.infrastructure.now();
         let mut result = ArtifactSettingsRecoveryCollectionResult::default();
-        for candidate in candidates {
+        let mut examined = 0;
+        let mut last_cursor = None;
+        for (index, candidate) in candidates
+            .into_iter()
+            .take(MAX_COLLECTION_SCAN as usize)
+            .enumerate()
+        {
             if result.collected >= u64::from(request.limit) {
                 break;
             }
+            examined = index + 1;
+            last_cursor = Some(ArtifactSettingsRecoveryCollectionCursor {
+                tenant_id: request.tenant_id,
+                policy_snapshot_id: request.policy_snapshot_id.clone(),
+                collecting: candidate.status == "collecting",
+                recovery_point_id: candidate.candidate.recovery_point_id,
+            });
             if candidate.status == "collecting" {
                 // The authorization decision was durably recorded when this
                 // candidate entered `collecting`. Resuming the terminal
@@ -1540,6 +1569,9 @@ where
                 .collected
                 .checked_add(1)
                 .ok_or(ArtifactSettingsRecoveryError::CollectionPrecondition)?;
+        }
+        if examined < candidate_count {
+            result.next = last_cursor;
         }
         Ok(result)
     }
@@ -1719,26 +1751,40 @@ where
 
     async fn load_collection_candidates(
         &self,
-        tenant_id: Uuid,
+        request: &ArtifactSettingsRecoveryCollectionRequest,
     ) -> Result<Vec<SettingsRecoveryCollectionCandidate>, ArtifactSettingsRecoveryError> {
         let transaction = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&transaction, tenant_id)
+        configure_tenant_scope(&transaction, request.tenant_id)
             .await
             .map_err(|error| ArtifactSettingsRecoveryError::Storage(error.to_string()))?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+        // Interrupted collections precede new work. Within a rank the UUID
+        // is immutable. Recheck every candidate; a changed rank may be
+        // revisited on the next round rather than authorize a stale effect.
+        let rank = "CASE WHEN state = 'collecting' THEN 0 ELSE 1 END";
+        let mut values = vec![backend.uuid_value(request.tenant_id)];
+        let after = if let Some(cursor) = &request.after {
+            values.push(i32::from(!cursor.collecting).into());
+            values.push(backend.uuid_value(cursor.recovery_point_id));
+            format!(
+                "AND ({rank}, recovery_point_id) > ({}, {})",
+                backend.placeholder(2),
+                backend.placeholder(3)
+            )
+        } else {
+            String::new()
+        };
+        values.push((i64::from(MAX_COLLECTION_SCAN) + 1).into());
+        let limit = backend.placeholder(values.len());
         let rows = transaction
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT recovery_point_id, tenant_id, data_owner_id, settings_instance_id, retention_revision, retain_until, legal_hold, audit_hold, incident_hold, state FROM module_artifact_settings_recovery_points WHERE tenant_id = {} AND state IN ('ready', 'collecting') ORDER BY CASE WHEN state = 'collecting' THEN 0 ELSE 1 END, created_at ASC, recovery_point_id ASC LIMIT {}",
+                    "SELECT recovery_point_id, tenant_id, data_owner_id, settings_instance_id, retention_revision, retain_until, legal_hold, audit_hold, incident_hold, state FROM module_artifact_settings_recovery_points WHERE tenant_id = {} AND state IN ('ready', 'collecting') {after} ORDER BY {rank}, recovery_point_id ASC LIMIT {limit}",
                     backend.placeholder(1),
-                    backend.placeholder(2),
                 ),
-                vec![
-                    backend.uuid_value(tenant_id),
-                    i64::from(MAX_COLLECTION_SCAN).into(),
-                ],
+                values,
             ))
             .await
             .map_err(storage_error)?;
@@ -3252,6 +3298,11 @@ fn validate_collection_request(
         || !valid_policy_snapshot_id(&request.policy_snapshot_id)
         || request.limit == 0
         || request.limit > MAX_COLLECTION_BATCH
+        || request.after.as_ref().is_some_and(|cursor| {
+            cursor.tenant_id != request.tenant_id
+                || cursor.policy_snapshot_id != request.policy_snapshot_id
+                || cursor.recovery_point_id.is_nil()
+        })
     {
         return Err(ArtifactSettingsRecoveryError::InvalidRequest);
     }
@@ -3591,7 +3642,63 @@ mod tests {
                 reason: "reject foreign collection context".to_string(),
                 policy_snapshot_id: "test-policy".to_string(),
                 limit: 1,
+                after: None,
             }),
+            Err(ArtifactSettingsRecoveryError::InvalidRequest)
+        );
+    }
+
+    #[tokio::test]
+    async fn settings_recovery_collection_scan_advances_past_an_entire_held_page() {
+        let database = Database::connect("sqlite::memory:").await.unwrap();
+        let tenant_id = Uuid::new_v4();
+        let owner_id = Uuid::new_v4();
+        let instance_id = Uuid::new_v4();
+        database
+            .execute_unprepared(
+                "CREATE TABLE module_artifact_settings_recovery_points (
+                recovery_point_id TEXT PRIMARY KEY, tenant_id TEXT, data_owner_id TEXT,
+                settings_instance_id TEXT, retention_revision INTEGER, retain_until TEXT,
+                legal_hold INTEGER, audit_hold INTEGER, incident_hold INTEGER, state TEXT)",
+            )
+            .await
+            .unwrap();
+        database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            "WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i < 1001)
+             INSERT INTO module_artifact_settings_recovery_points
+             SELECT printf('00000000-0000-0000-0000-%012x',i),?1,?2,?3,1,'2020-01-01T00:00:00Z',1,0,0,'ready' FROM seq",
+            vec![tenant_id.to_string().into(),owner_id.to_string().into(),instance_id.to_string().into()],
+        )).await.unwrap();
+        let service = SeaOrmArtifactSettingsRecoveryService::new(
+            database,
+            AllowRecoveryAuthorizer,
+            ContextBoundCipher,
+        );
+        let mut request = ArtifactSettingsRecoveryCollectionRequest {
+            tenant_id,
+            context: command_context(tenant_id, Uuid::new_v4()),
+            reason: "scan held points".into(),
+            policy_snapshot_id: "retention-policy-2026-08".into(),
+            limit: 1,
+            after: None,
+        };
+        let first = service
+            .collect(request.clone(), &AllowRecoveryCollectionPolicy)
+            .await
+            .unwrap();
+        assert_eq!(first.retained, u64::from(MAX_COLLECTION_SCAN));
+        assert_eq!(first.collected, 0);
+        request.after = first.next;
+        assert!(request.after.is_some());
+        let second = service
+            .collect(request.clone(), &AllowRecoveryCollectionPolicy)
+            .await
+            .unwrap();
+        assert_eq!(second.retained, 1);
+        assert!(second.next.is_none());
+        request.policy_snapshot_id = "another-policy".into();
+        assert_eq!(
+            validate_collection_request(&request),
             Err(ArtifactSettingsRecoveryError::InvalidRequest)
         );
     }
@@ -4056,6 +4163,7 @@ mod tests {
                     reason: "collect expired encrypted recovery point".to_string(),
                     policy_snapshot_id: "retention-policy-2026-08".to_string(),
                     limit: 1,
+                    after: None,
                 },
                 &AllowRecoveryCollectionPolicy,
             )
