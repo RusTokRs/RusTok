@@ -1112,9 +1112,7 @@ fn validate_governed_command(
         .context
         .validate()
         .map_err(|error| invalid(&error.to_string()))?;
-    if command.observation_duration.is_zero()
-        || command.observation_duration > Duration::from_secs(7 * 24 * 60 * 60)
-    {
+    if !crate::transition_coordinator::valid_observation_duration(command.observation_duration) {
         return Err(invalid(
             "observation duration must be positive and no longer than seven days",
         ));

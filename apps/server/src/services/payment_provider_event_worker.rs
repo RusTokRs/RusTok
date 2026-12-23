@@ -3,7 +3,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rustok_tenant::entities::tenant;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Statement, Value,
+};
 use tokio::task::JoinHandle;
 use tokio::time::{MissedTickBehavior, interval};
 
@@ -14,6 +17,9 @@ static PAYMENT_PROVIDER_EVENT_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1)
 const PAYMENT_PROVIDER_EVENT_SWEEP_INTERVAL: Duration = Duration::from_secs(10);
 const PAYMENT_PROVIDER_EVENT_SWEEP_BATCH: u64 = 50;
 const PAYMENT_PROVIDER_EVENT_TENANT_PAGE: u64 = 100;
+// Match the Tenant owner's SQLite UUID witness and active-tenant cursor
+// normalization. Recovery must include disabled tenants as well.
+const SQLITE_TENANT_UUID_KEY: &str = "CASE typeof(id) WHEN 'blob' THEN lower(hex(id)) WHEN 'text' THEN lower(replace(id, '-', '')) END";
 
 pub struct PaymentProviderEventWorkerHandle {
     instance_id: u64,
@@ -197,8 +203,16 @@ async fn sweep_tenants(
     }
 }
 
+struct RecoveryTenant {
+    id: uuid::Uuid,
+    is_active: bool,
+}
+
 fn recovery_tenant_query(after: Option<uuid::Uuid>) -> sea_orm::Select<tenant::Entity> {
-    let mut query = tenant::Entity::find().order_by_asc(tenant::Column::Id);
+    let mut query = tenant::Entity::find()
+        .select_only()
+        .columns([tenant::Column::Id, tenant::Column::IsActive])
+        .order_by_asc(tenant::Column::Id);
     if let Some(id) = after {
         query = query.filter(tenant::Column::Id.gt(id));
     }
@@ -208,8 +222,50 @@ fn recovery_tenant_query(after: Option<uuid::Uuid>) -> sea_orm::Select<tenant::E
 async fn next_recovery_tenant_batch(
     db: &DatabaseConnection,
     after: Option<uuid::Uuid>,
-) -> Result<Vec<tenant::Model>, sea_orm::DbErr> {
-    recovery_tenant_query(after).all(db).await
+) -> Result<Vec<RecoveryTenant>, DbErr> {
+    if db.get_database_backend() == DbBackend::Sqlite {
+        // Compare canonical UUID strings, never TEXT against a bound UUID
+        // BLOB. Otherwise legacy text IDs can be skipped, and decoding an
+        // entire page as tenant::Model can fail before any recovery starts.
+        let (suffix, values): (String, Vec<Value>) = match after {
+            Some(cursor) => (
+                format!("WHERE ({SQLITE_TENANT_UUID_KEY}) > ?1 ORDER BY cursor_key LIMIT ?2"),
+                vec![
+                    cursor.simple().to_string().into(),
+                    PAYMENT_PROVIDER_EVENT_TENANT_PAGE.into(),
+                ],
+            ),
+            None => (
+                "ORDER BY cursor_key LIMIT ?1".into(),
+                vec![PAYMENT_PROVIDER_EVENT_TENANT_PAGE.into()],
+            ),
+        };
+        let rows = db.query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            format!("SELECT ({SQLITE_TENANT_UUID_KEY}) AS cursor_key, is_active FROM tenants {suffix}"),
+            values,
+        )).await?;
+        return rows
+            .into_iter()
+            .map(|row| {
+                let key: String = row.try_get("", "cursor_key")?;
+                let id = uuid::Uuid::try_parse(&key)
+                    .map_err(|_| DbErr::Type("invalid payment recovery tenant UUID".into()))?;
+                Ok(RecoveryTenant {
+                    id,
+                    is_active: row.try_get("", "is_active")?,
+                })
+            })
+            .collect();
+    }
+
+    Ok(recovery_tenant_query(after)
+        .into_tuple::<(uuid::Uuid, bool)>()
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|(id, is_active)| RecoveryTenant { id, is_active })
+        .collect())
 }
 
 #[cfg(test)]
@@ -262,6 +318,43 @@ mod tests {
             remaining.iter().map(|item| item.id).collect::<Vec<_>>(),
             vec![uuid::Uuid::from_u128(2), uuid::Uuid::from_u128(3)]
         );
+    }
+
+    #[tokio::test]
+    async fn recovery_scan_includes_inactive_legacy_text_tenants_in_uuid_order() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL, is_active BOOLEAN NOT NULL);
+             INSERT INTO tenants VALUES
+                ('00000000-0000-0000-0000-000000000001', 0),
+                (x'00000000000000000000000000000002', 1),
+                ('00000000-0000-0000-0000-000000000003', 0)",
+        )
+        .await
+        .unwrap();
+        let first = next_recovery_tenant_batch(&db, None).await.unwrap();
+        assert_eq!(
+            first
+                .iter()
+                .map(|item| (item.id, item.is_active))
+                .collect::<Vec<_>>(),
+            vec![
+                (uuid::Uuid::from_u128(1), false),
+                (uuid::Uuid::from_u128(2), true),
+                (uuid::Uuid::from_u128(3), false)
+            ]
+        );
+        for (cursor, expected) in [(1, vec![2, 3]), (2, vec![3]), (3, vec![])] {
+            let next = next_recovery_tenant_batch(&db, Some(uuid::Uuid::from_u128(cursor)))
+                .await
+                .unwrap();
+            assert_eq!(
+                next.iter()
+                    .map(|item| item.id.as_u128())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
     }
 
     #[test]

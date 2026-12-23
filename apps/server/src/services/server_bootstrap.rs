@@ -17,7 +17,7 @@ use crate::services::product_index_refresh_worker;
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
 use crate::services::rbac_invalidation_generation::start_rbac_invalidation_generation_watchdog;
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
-use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
+use crate::services::stop_handle::{HttpShutdown, StopHandle, await_worker_startup_or_stop};
 
 // The outer bootstrap mutex serializes phases, but does not itself make
 // replay safe. A failed or cancelled phase may have published services or
@@ -126,9 +126,11 @@ impl Drop for BootstrapAttempt {
 
             // A claimed bootstrap is terminal on failure, even when invoked
             // directly rather than through the executable's lifecycle guard.
-            // Close worker admission synchronously before releasing the
-            // bootstrap mutex. The shared runtime drain joins published
-            // handles in their normal order, after this guard unwinds.
+            // Close transport and worker admission synchronously before
+            // releasing the bootstrap mutex. Existing HTTP upgrades must not
+            // admit new connections while the asynchronous drain is pending.
+            // The shared drain joins published handles after this guard unwinds.
+            HttpShutdown::ensure(&self.ctx).request_stop();
             StopHandle::ensure(&self.ctx).request_stop();
             match tokio::runtime::Handle::try_current() {
                 Ok(runtime) => {
@@ -654,6 +656,12 @@ mod tests {
         assert!(futures_util::poll!(&mut startup).is_pending());
         drop(startup);
         assert!(super::StopHandle::ensure(&ctx).is_stopping());
+        let http = super::HttpShutdown::ensure(&ctx);
+        assert!(http.is_stopping());
+        assert!(
+            http.admit_websocket().is_none(),
+            "shutdown must close transport admission before spawning the drain"
+        );
         assert!(
             bootstrap_readiness_failure(&ctx)
                 .unwrap()
@@ -679,6 +687,7 @@ mod tests {
             .unwrap()
             .complete();
         assert!(!super::StopHandle::ensure(&fresh).is_stopping());
+        assert!(!super::HttpShutdown::ensure(&fresh).is_stopping());
     }
 
     #[tokio::test]

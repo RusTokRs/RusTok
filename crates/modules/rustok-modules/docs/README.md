@@ -617,6 +617,12 @@ and migration execution remain unverified.
 
 ### Irreversible checkpoint under watchdog preemption
 
+The coordinator uses one positive, at-most-seven-day observation duration
+bound with service admission and installation activation. It derives the
+deadline with checked arithmetic and refuses a revision advance outside the
+positive database range before mutating the checkpoint. This is not evidence
+that the underlying rollout has converged. Regression source is unrun.
+
 A transition past the point of no return remains visible and forward-only.
 The watchdog preserves its checkpoint revision, reason, and fences rather
 than moving it to ordinary intervention, which can permit explicit
@@ -1008,9 +1014,13 @@ The server's `get_latest` cache hit does not check an independently obtained
 current owner revision. It exposes only policy; consumers requiring both policy
 and defaults use an uncached resolution that supplies the same manifest defaults
 to policy construction. Owner reads are not a single database transaction.
-Observed invalidations fence local in-flight cache fills, but delayed or missed
-events, concurrent database changes, and post-check changes remain freshness
-gaps; TTL is not a transactional authorization guarantee. Operator policy transports receive
+Observed invalidations fence local in-flight cache fills. The generation
+read guard remains held through hit validation and entry publication; all
+invalidation operations acquire that same generation exclusively before
+accessing entries, so stale fills cannot follow an observed invalidation.
+Delayed or missed events, concurrent database changes, and post-check changes
+remain freshness gaps; TTL is not a transactional authorization guarantee.
+The focused regression is authored; execution is pending. Operator policy transports receive
 `rustok_api::ModuleEffectivePolicyView`: its
 policy revision, per-module effective result, a redacted selection source
 derived from that same decision, and stable denial taxonomy. Tenant Admin
@@ -1302,7 +1312,10 @@ remain `platform_native`, while every promoted module becomes
 release revision, native artifact digest, and `static_native` executor facts.
 The same catalog can be supplied to the owner lifecycle and effective-policy
 services; lifecycle dispatch still resolves the implementation only from the
-compiled registry. Admission does not deploy code or mutate the running
+compiled registry. Wire decoding uses the same validated insertion path as
+native catalog construction, rejecting duplicate map keys, key/slug mismatch,
+invalid source identity and cycles before the catalog can reach policy.
+Decoding does not establish source provenance. Regression sources are unrun. Admission does not deploy code or mutate the running
 composition. `ModuleControlPlane::static_distribution_rollout` freezes the
 then-serving direct predecessor and exact `(node, role)` assignments, persists
 desired/observed rollout, and advances the serving head only after every

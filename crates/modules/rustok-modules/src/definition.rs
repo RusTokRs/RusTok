@@ -9,7 +9,8 @@ use rustok_api::{
 };
 use rustok_core::{ModuleKind, ModuleRegistry};
 use semver::Version;
-use serde::{Deserialize, Serialize};
+use serde::de::{Error as _, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::artifact::{canonical_schema_digest, parse_module_version_requirement};
@@ -190,6 +191,7 @@ impl ModuleDefinition {
 /// Resolved definition set for one platform composition revision.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct ModuleDefinitionCatalog {
+    #[serde(deserialize_with = "deserialize_validated_definitions")]
     definitions: BTreeMap<String, ModuleDefinition>,
     /// Cached canonical JSON bytes of the serialized catalog (the
     /// `{"definitions":{…}}` envelope). The catalog is shared behind an
@@ -200,6 +202,45 @@ pub struct ModuleDefinitionCatalog {
     /// serialized, and is invalidated by every mutation path.
     #[serde(skip)]
     canonical_json_cache: Mutex<Option<Arc<Vec<u8>>>>,
+}
+
+// A serialized catalog must not bypass insert's source, schema, identity,
+// duplicate and cycle checks. Visit entries individually so duplicate map keys
+// are not silently collapsed by BTreeMap deserialization.
+fn deserialize_validated_definitions<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, ModuleDefinition>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct DefinitionsVisitor;
+
+    impl<'de> Visitor<'de> for DefinitionsVisitor {
+        type Value = BTreeMap<String, ModuleDefinition>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a map of validated module definitions keyed by slug")
+        }
+
+        fn visit_map<A>(self, mut entries: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            let mut catalog = ModuleDefinitionCatalog::default();
+            while let Some((slug, definition)) = entries.next_entry::<String, ModuleDefinition>()? {
+                if slug != definition.slug {
+                    return Err(A::Error::custom(format!(
+                        "module definition key '{slug}' does not match slug '{}'",
+                        definition.slug
+                    )));
+                }
+                catalog.insert(definition).map_err(A::Error::custom)?;
+            }
+            Ok(catalog.definitions)
+        }
+    }
+
+    deserializer.deserialize_map(DefinitionsVisitor)
 }
 
 impl Clone for ModuleDefinitionCatalog {
@@ -759,6 +800,75 @@ mod tests {
             definition.source,
             ModuleDefinitionSource::PlatformNative { .. }
         ));
+    }
+
+    #[test]
+    fn catalog_wire_decoding_preserves_valid_definitions_and_rejects_aliases() {
+        let mut catalog = ModuleDefinitionCatalog::default();
+        let definition = ModuleDefinition::from_static_registry_module(&ModulesModule);
+        catalog.insert(definition.clone()).unwrap();
+        let encoded = serde_json::to_value(&catalog).unwrap();
+        let decoded: ModuleDefinitionCatalog = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(decoded, catalog);
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), encoded);
+
+        assert!(
+            serde_json::from_value::<ModuleDefinitionCatalog>(json!({
+                "definitions": { "not_modules": definition }
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn catalog_wire_decoding_rejects_duplicate_keys_and_untrusted_core_artifacts() {
+        let mut definition = ModuleDefinition::from_static_registry_module(&ModulesModule);
+        let encoded = serde_json::to_string(&definition).unwrap();
+        let duplicate = format!(
+            r#"{{"definitions":{{"modules":{encoded},"modules":{encoded}}}}}"#
+        );
+        assert!(serde_json::from_str::<ModuleDefinitionCatalog>(&duplicate).is_err());
+
+        definition.source = ModuleDefinitionSource::Artifact {
+            release: ArtifactReleaseRef {
+                slug: definition.slug.clone(),
+                version: definition.version.clone(),
+                digest: format!("sha256:{}", "a".repeat(64)),
+            },
+        };
+        assert!(
+            serde_json::from_value::<ModuleDefinitionCatalog>(json!({
+                "definitions": { "modules": definition }
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn catalog_wire_decoding_rejects_cycles_and_invalid_versions() {
+        let mut first = ModuleDefinition::from_static_registry_module(&ModulesModule);
+        first.slug = "cycle_a".into();
+        first.dependencies = vec![ModuleDependencyConstraint {
+            slug: "cycle_b".into(),
+            version_requirement: "*".into(),
+        }];
+        let mut second = first.clone();
+        second.slug = "cycle_b".into();
+        second.dependencies[0].slug = "cycle_a".into();
+        assert!(
+            serde_json::from_value::<ModuleDefinitionCatalog>(json!({
+                "definitions": { "cycle_a": first.clone(), "cycle_b": second }
+            }))
+            .is_err()
+        );
+
+        first.version = "not-semver".into();
+        assert!(
+            serde_json::from_value::<ModuleDefinitionCatalog>(json!({
+                "definitions": { "cycle_a": first }
+            }))
+            .is_err()
+        );
     }
 
     #[test]

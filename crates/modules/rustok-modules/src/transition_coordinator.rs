@@ -19,6 +19,12 @@ use crate::{
     UpdateMode,
 };
 
+// One observation-window bound for service admission, activation and the
+// coordinator itself. It also leaves room for the additional retention grace.
+pub(crate) fn valid_observation_duration(duration: Duration) -> bool {
+    !duration.is_zero() && duration <= Duration::from_secs(7 * 24 * 60 * 60)
+}
+
 /// Lifecycle states of a durable module transition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", content = "details")]
@@ -132,6 +138,10 @@ pub struct ModuleTransitionCheckpoint {
 pub enum TransitionCoordinatorError {
     #[error("Transition observation window elapsed")]
     ObservationWindowElapsed,
+    #[error("Observation duration must be positive and no longer than seven days")]
+    InvalidObservationDuration,
+    #[error("Checkpoint revision {0} cannot advance within the durable revision range")]
+    CheckpointRevisionExhausted(u64),
     #[error("Invalid state transition from `{from}` to `{to}`")]
     InvalidStateTransition { from: String, to: String },
     #[error("Security epoch conflict: {0}")]
@@ -299,7 +309,7 @@ impl ModuleTransitionCoordinator {
             });
         }
 
-        self.checkpoint.revision += 1;
+        self.advance_revision()?;
         self.checkpoint.state = ModuleTransitionState::PreStaging;
         self.checkpoint.updated_at = Utc::now();
         Ok(())
@@ -331,10 +341,18 @@ impl ModuleTransitionCoordinator {
             });
         }
 
-        let timeout_at = Utc::now() + observation_duration;
-        self.checkpoint.revision += 1;
+        if !valid_observation_duration(observation_duration) {
+            return Err(TransitionCoordinatorError::InvalidObservationDuration);
+        }
+        let now = Utc::now();
+        let duration = chrono::Duration::from_std(observation_duration)
+            .map_err(|_| TransitionCoordinatorError::InvalidObservationDuration)?;
+        let timeout_at = now
+            .checked_add_signed(duration)
+            .ok_or(TransitionCoordinatorError::InvalidObservationDuration)?;
+        self.advance_revision()?;
         self.checkpoint.state = ModuleTransitionState::Observing { timeout_at };
-        self.checkpoint.updated_at = Utc::now();
+        self.checkpoint.updated_at = now;
         Ok(())
     }
 
@@ -368,7 +386,7 @@ impl ModuleTransitionCoordinator {
                 "Automatic recovery already attempted ({}); operator intervention is required to prevent oscillation: {}",
                 self.checkpoint.recovery_attempt_count, reason
             );
-            self.checkpoint.revision += 1;
+            self.advance_revision()?;
             self.checkpoint.state = ModuleTransitionState::InterventionRequired {
                 failure_reason: msg.clone(),
             };
@@ -376,7 +394,7 @@ impl ModuleTransitionCoordinator {
             return Err(TransitionCoordinatorError::RecoveryLimitExhausted(msg));
         }
 
-        self.checkpoint.revision += 1;
+        self.advance_revision()?;
         self.checkpoint.recovery_attempt_count += 1;
         self.checkpoint.state = ModuleTransitionState::RecoveredToPredecessor {
             failure_reason: reason,
@@ -412,7 +430,7 @@ impl ModuleTransitionCoordinator {
             affected_nodes,
         );
 
-        self.checkpoint.revision += 1;
+        self.advance_revision()?;
         self.checkpoint.fences = fences;
         self.checkpoint.state = ModuleTransitionState::PointOfNoReturn {
             reason,
@@ -431,7 +449,7 @@ impl ModuleTransitionCoordinator {
 
         match self.checkpoint.state {
             ModuleTransitionState::PointOfNoReturn { .. } => {
-                self.checkpoint.revision += 1;
+                self.advance_revision()?;
                 self.checkpoint.state = ModuleTransitionState::Converged {
                     finalized_at: Utc::now(),
                 };
@@ -467,7 +485,7 @@ impl ModuleTransitionCoordinator {
         match self.checkpoint.state {
             ModuleTransitionState::Observing { .. }
             | ModuleTransitionState::PointOfNoReturn { .. } => {
-                self.checkpoint.revision += 1;
+                self.advance_revision()?;
                 self.checkpoint.state = ModuleTransitionState::Converged { finalized_at: now };
                 self.checkpoint.updated_at = now;
                 Ok(())
@@ -490,9 +508,21 @@ impl ModuleTransitionCoordinator {
     ) -> Result<(), TransitionCoordinatorError> {
         self.ensure_active()?;
         self.ensure_before_point_of_no_return()?;
-        self.checkpoint.revision += 1;
+        self.advance_revision()?;
         self.checkpoint.state = ModuleTransitionState::InterventionRequired { failure_reason };
         self.checkpoint.updated_at = Utc::now();
+        Ok(())
+    }
+
+    fn advance_revision(&mut self) -> Result<(), TransitionCoordinatorError> {
+        // The durable checkpoint store represents revisions as positive i64.
+        // Refuse both invalid input and exhaustion before changing the state.
+        let current = self.checkpoint.revision;
+        let next = current
+            .checked_add(1)
+            .filter(|next| current != 0 && i64::try_from(*next).is_ok())
+            .ok_or(TransitionCoordinatorError::CheckpointRevisionExhausted(current))?;
+        self.checkpoint.revision = next;
         Ok(())
     }
 
@@ -550,6 +580,58 @@ mod tests {
                 vec!["Destructive table drop".to_string()]
             },
         }
+    }
+
+    #[test]
+    fn invalid_observation_windows_and_exhausted_revisions_leave_checkpoint_unchanged() {
+        let registry = SecurityEpochRegistry::new();
+        let operation_id = Uuid::new_v4();
+        let mut coordinator = ModuleTransitionCoordinator::start_transition(
+            StartTransitionInput {
+                operation_id,
+                module_slug: "orders".into(),
+                tenant_id: None,
+                predecessor_digest: None,
+                candidate_digest: "sha256:candidate".into(),
+                affected_nodes: vec![],
+                preflight_receipt: dummy_preflight_receipt(operation_id, true),
+                requested_mode: UpdateMode::Automatic,
+            },
+            &registry,
+        )
+        .unwrap();
+
+        for revision in [0, i64::MAX as u64, u64::MAX] {
+            let mut checkpoint = coordinator.checkpoint().clone();
+            checkpoint.revision = revision;
+            let mut exhausted = ModuleTransitionCoordinator::new(checkpoint.clone());
+            assert_eq!(
+                exhausted.advance_to_prestaging(&registry),
+                Err(TransitionCoordinatorError::CheckpointRevisionExhausted(revision))
+            );
+            assert_eq!(exhausted.checkpoint(), &checkpoint);
+        }
+
+        coordinator.advance_to_prestaging(&registry).unwrap();
+        let checkpoint = coordinator.checkpoint().clone();
+        for duration in [
+            Duration::ZERO,
+            Duration::from_secs(7 * 24 * 60 * 60 + 1),
+            Duration::MAX,
+        ] {
+            assert_eq!(
+                coordinator.advance_to_activating(&registry, duration),
+                Err(TransitionCoordinatorError::InvalidObservationDuration)
+            );
+            assert_eq!(coordinator.checkpoint(), &checkpoint);
+        }
+        coordinator
+            .advance_to_activating(&registry, Duration::from_secs(7 * 24 * 60 * 60))
+            .unwrap();
+        assert!(matches!(
+            coordinator.state(),
+            ModuleTransitionState::Observing { .. }
+        ));
     }
 
     #[test]

@@ -170,6 +170,8 @@ pub struct ForumMemberCard {
     pub profile: ForumMemberProfileSummary,
     #[serde(rename = "forumStats")]
     pub forum_stats: ForumMemberStats,
+    #[serde(default, rename = "avatarUrl")]
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -207,6 +209,10 @@ pub struct ForumCategoryListItem {
     pub icon: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional_css_hex_color")]
     pub color: Option<String>,
+    #[serde(default, rename = "imageUrl")]
+    pub image_url: Option<String>,
+    #[serde(default, rename = "coverUrl")]
+    pub cover_url: Option<String>,
     #[serde(default, rename = "parentId")]
     pub parent_id: Option<String>,
     #[serde(rename = "topicCount")]

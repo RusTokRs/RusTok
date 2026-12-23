@@ -18,7 +18,7 @@ Omit `tenant.enabled` in new configurations. Older configurations may supply it 
 
 Request-derived profiles use the typed `tenant.resolution` value:
 
-- `header`: resolve from `tenant.header_name`, with the compatibility `X-Tenant-Slug` assertion supported.
+- `header`: resolve from `tenant.header_name`, with the compatibility `X-Tenant-Slug` assertion supported. If configured as the primary header, `X-Tenant-Slug` remains a slug selector even when its value resembles a UUID. A nil UUID in a primary UUID/slug header is invalid; default tenant selection and development fallback also require a non-nil `default_id`.
 - `host`: resolve from the validated effective host. Existing `domain` configuration is accepted as an alias and normalizes to `host` (including its metric label).
 - `subdomain`: select the most specific (longest matching) explicitly configured `tenant.base_domains` entry, independent of list order, then extract exactly one tenant label. An exact configured base is never a tenant, even when nested under another configured base. Reject nested labels without falling back to a less-specific base.
 

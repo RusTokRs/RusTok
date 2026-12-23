@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use reqwest::{Client, RequestBuilder, Response, header::ACCEPT_LANGUAGE};
 use rustok_cache::LocalCache;
 use rustok_core::ModuleRegistry;
-use rustok_modules::normalize_module_registry_id;
+use rustok_modules::{normalize_module_marketplace_slug, normalize_module_registry_id};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -92,11 +92,14 @@ pub struct HardenedRegistryMarketplaceProvider {
 
 impl HardenedRegistryMarketplaceProvider {
     pub fn from_env() -> Result<Vec<Self>, Error> {
-        let Some(encoded_configs) = std::env::var("RUSTOK_MARKETPLACE_REGISTRIES")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-        else {
-            return Ok(Vec::new());
+        let encoded_configs = match std::env::var("RUSTOK_MARKETPLACE_REGISTRIES") {
+            Ok(value) if !value.trim().is_empty() => value,
+            Ok(_) | Err(std::env::VarError::NotPresent) => return Ok(Vec::new()),
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(Error::Message(
+                    "RUSTOK_MARKETPLACE_REGISTRIES must be valid Unicode".to_string(),
+                ));
+            }
         };
         let configs = parse_marketplace_registry_configs(&encoded_configs).map_err(|error| {
             Error::Message(format!("invalid RUSTOK_MARKETPLACE_REGISTRIES: {error}"))
@@ -118,10 +121,10 @@ impl HardenedRegistryMarketplaceProvider {
             "RUSTOK_MARKETPLACE_REGISTRY_RESPONSE_MAX_BYTES",
             DEFAULT_REGISTRY_RESPONSE_MAX_BYTES,
         );
-        let max_concurrent_fetches = positive_env_usize(
+        let max_concurrent_fetches = validate_registry_fetch_capacity(positive_env_usize(
             "RUSTOK_MARKETPLACE_REGISTRY_MAX_CONCURRENT_FETCHES",
             DEFAULT_REGISTRY_MAX_CONCURRENT_FETCHES,
-        );
+        ))?;
         let client = Client::builder()
             .timeout(Duration::from_millis(timeout_ms))
             .redirect(reqwest::redirect::Policy::none())
@@ -443,27 +446,20 @@ async fn fetch_catalog(
         if page_index == 0 {
             expected_total = page.total_count;
         }
-        let Some(total) = expected_total else {
-            // Legacy registries without X-Total-Count return a single payload.
-            let modules = page
-                .payload
-                .modules
-                .into_iter()
-                .map(|module| registry_module_into_catalog(module, registry_id))
-                .collect::<anyhow::Result<Vec<_>>>()?;
-            return Ok(Arc::new(CachedRegistryCatalog::new(modules, encoded_bytes)));
-        };
-
-        anyhow::ensure!(
-            page.total_count == Some(total),
-            "marketplace registry catalog total changed while paging"
-        );
-        let page_len = page.payload.modules.len();
-        anyhow::ensure!(
-            page_len <= total.saturating_sub(modules.len())
-                && (page_len > 0 || modules.len() == total),
-            "marketplace registry catalog page does not match the advertised total"
-        );
+        if let Some(total) = expected_total {
+            anyhow::ensure!(
+                page.total_count == Some(total),
+                "marketplace registry catalog total changed while paging"
+            );
+            let page_len = page.payload.modules.len();
+            anyhow::ensure!(
+                page_len <= total.saturating_sub(modules.len())
+                    && (page_len > 0 || modules.len() == total),
+                "marketplace registry catalog page does not match the advertised total"
+            );
+        }
+        // Legacy registries without X-Total-Count return a single payload,
+        // but are subject to the same identity checks as every paged result.
         for module in page.payload.modules {
             anyhow::ensure!(
                 slugs.insert(module.slug.clone()),
@@ -471,7 +467,7 @@ async fn fetch_catalog(
             );
             modules.push(registry_module_into_catalog(module, registry_id)?);
         }
-        if modules.len() == total {
+        if expected_total.is_none_or(|total| modules.len() == total) {
             return Ok(Arc::new(CachedRegistryCatalog::new(modules, encoded_bytes)));
         }
         anyhow::ensure!(
@@ -514,7 +510,7 @@ async fn fetch_catalog_page(
     if let Some(offset) = offset {
         request = request.query(&[("limit", REGISTRY_CATALOG_PAGE_SIZE), ("offset", offset)]);
     }
-    let response = request.send().await?.error_for_status()?;
+    let response = require_registry_ok(request.send().await?)?;
     let mut totals = response
         .headers()
         .get_all(REGISTRY_CATALOG_TOTAL_COUNT_HEADER)
@@ -555,7 +551,7 @@ async fn fetch_module_from_path(
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let response = response.error_for_status()?;
+    let response = require_registry_ok(response)?;
     let bytes = read_bounded_response(response, max_response_bytes).await?;
     let module = serde_json::from_slice::<RegistryCatalogModule>(&bytes)?;
     anyhow::ensure!(
@@ -563,6 +559,17 @@ async fn fetch_module_from_path(
         "marketplace registry detail did not match the requested module slug"
     );
     Ok(Some(registry_module_into_catalog(module, registry_id)?))
+}
+
+fn require_registry_ok(response: Response) -> anyhow::Result<Response> {
+    // reqwest's error_for_status accepts 3xx responses. The catalog contract
+    // has no redirect, partial representation or conditional response here.
+    anyhow::ensure!(
+        response.status() == reqwest::StatusCode::OK,
+        "unexpected marketplace registry HTTP status: {}",
+        response.status()
+    );
+    Ok(response)
 }
 
 fn with_registry_locale(
@@ -676,6 +683,17 @@ fn positive_env_usize(name: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
+fn validate_registry_fetch_capacity(capacity: usize) -> Result<usize, Error> {
+    // Tokio panics rather than returning an error above MAX_PERMITS.
+    if capacity == 0 || capacity > Semaphore::MAX_PERMITS {
+        return Err(Error::Message(
+            "RUSTOK_MARKETPLACE_REGISTRY_MAX_CONCURRENT_FETCHES exceeds the supported range"
+                .to_string(),
+        ));
+    }
+    Ok(capacity)
+}
+
 fn validate_registry_schema_version(schema_version: u32) -> anyhow::Result<()> {
     if schema_version == REGISTRY_CATALOG_SCHEMA_VERSION {
         Ok(())
@@ -737,6 +755,22 @@ fn validate_registry_module(
     module: &RegistryCatalogModule,
     registry_id: &str,
 ) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        normalize_module_marketplace_slug(&module.slug).as_deref() == Some(module.slug.as_str()),
+        "marketplace registry returned a noncanonical module slug"
+    );
+    let mut versions = HashSet::new();
+    for version in &module.versions {
+        anyhow::ensure!(
+            !version.version.is_empty() && version.version.trim() == version.version,
+            "marketplace registry returned an invalid release version identity"
+        );
+        anyhow::ensure!(
+            versions.insert(version.version.as_str()),
+            "marketplace registry returned duplicate release version identities"
+        );
+    }
+
     if module.ownership == "third_party" && !module.versions.iter().any(|version| !version.yanked) {
         anyhow::bail!("third-party registry module requires at least one active artifact release");
     }
@@ -996,6 +1030,29 @@ mod tests {
     }
 
     #[test]
+    fn registry_capacity_rejects_values_that_would_panic_tokio() {
+        assert!(validate_registry_fetch_capacity(0).is_err());
+        assert_eq!(validate_registry_fetch_capacity(16).unwrap(), 16);
+        assert!(validate_registry_fetch_capacity(Semaphore::MAX_PERMITS + 1).is_err());
+    }
+
+    #[test]
+    fn remote_module_rejects_noncanonical_slug_and_ambiguous_release_identity() {
+        let mut module = catalog_paging_payload(&["Alpha"]).modules.remove(0);
+        assert!(registry_module_into_catalog(module.clone(), "registry").is_err());
+        module.slug = "alpha".to_owned();
+        let mut conflicting = module.versions[0].clone();
+        conflicting.yanked = true;
+        module.versions.push(conflicting);
+        assert!(
+            registry_module_into_catalog(module, "registry")
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate release version identities")
+        );
+    }
+
+    #[test]
     fn provider_health_distinguishes_disabled_ready_and_degraded() {
         let disabled = HardenedRegistryMarketplaceProvider::new(
             None,
@@ -1035,6 +1092,57 @@ mod tests {
         );
         assert_eq!(provider.provider_health().consecutive_failures, 0);
         assert!(provider.provider_health().last_success_unix_ms.is_some());
+    }
+
+    #[tokio::test]
+    async fn registry_non_ok_responses_cannot_become_successful_catalogs() {
+        use axum::http::StatusCode;
+
+        let app = Router::new()
+            .route(
+                registry_catalog_path(),
+                get(|| async { (StatusCode::FOUND, Json(catalog_paging_payload(&["alpha"]))) }),
+            )
+            .route(
+                registry_catalog_module_path(),
+                get(|| async {
+                    (
+                        StatusCode::PARTIAL_CONTENT,
+                        Json(catalog_paging_payload(&["alpha"]).modules.remove(0)),
+                    )
+                }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let provider = HardenedRegistryMarketplaceProvider::new(
+            Some(base.clone()),
+            client,
+            Duration::from_secs(60),
+            1024 * 1024,
+            64 * 1024,
+            1,
+        );
+
+        let query = MarketplaceCatalogQuery::default();
+        assert!(provider.load_catalog(&base, &query).await.is_err());
+        assert!(
+            provider
+                .fetch_module(&base, "alpha", &query.registry_locale)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            provider.provider_health().status,
+            MarketplaceProviderHealthStatus::Degraded
+        );
+        assert_eq!(provider.provider_health().consecutive_failures, 2);
+        server.abort();
     }
 
     #[tokio::test]
@@ -1395,6 +1503,53 @@ mod tests {
         assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
         assert_eq!(
             provider.health_snapshot().status,
+            MarketplaceProviderHealthStatus::Ready
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn legacy_catalog_duplicate_slugs_degrade_health_without_caching() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler_calls = calls.clone();
+        let app = Router::new().route(
+            registry_catalog_path(),
+            get(move || {
+                let calls = handler_calls.clone();
+                async move {
+                    let slugs = if calls.fetch_add(1, AtomicOrdering::SeqCst) == 0 {
+                        ["alpha", "alpha"]
+                    } else {
+                        ["alpha", "beta"]
+                    };
+                    // Legacy catalog without a pagination count header.
+                    Json(catalog_paging_payload(&slugs))
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let provider = HardenedRegistryMarketplaceProvider::new(
+            Some(base.clone()),
+            test_client(),
+            Duration::from_secs(60),
+            1024 * 1024,
+            64 * 1024,
+            1,
+        );
+        let filter = MarketplaceCatalogQuery::default();
+        let error = provider.load_catalog(&base, &filter).await.err().unwrap();
+        assert!(error.to_string().contains("repeated a module"));
+        assert_eq!(
+            provider.provider_health().status,
+            MarketplaceProviderHealthStatus::Degraded
+        );
+        let recovered = provider.load_catalog(&base, &filter).await.unwrap();
+        assert_eq!(recovered.modules.len(), 2);
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
+        assert_eq!(
+            provider.provider_health().status,
             MarketplaceProviderHealthStatus::Ready
         );
         server.abort();

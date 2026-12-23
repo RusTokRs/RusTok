@@ -369,12 +369,27 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 - Lifecycle, policy, security, promotion, and retention mutations use typed
   authorization, revision/CAS, and idempotency contracts where required; durable
   state and outbox evidence are committed atomically.
-- `ModuleDefinitionCatalog` construction rejects locally invalid definitions,
-  self-dependencies, and dependency cycles among known definitions; absent
-  dependencies remain effective-policy denials rather than catalog errors.
+- `ModuleDefinitionCatalog` construction and wire decoding share the same
+  validated insertion path. Duplicate keys, mismatched key/slug identity,
+  locally invalid definitions, self-dependencies and dependency cycles among
+  known definitions are rejected; absent dependencies remain effective-policy
+  denials rather than catalog errors. Decoding is structural validation, not
+  proof of the source's authority.
+- Governed transition observation windows are positive and at most seven days
+  at the service, activation and coordinator boundaries. Checkpoint revision
+  advances reject invalid or exhausted positive database revisions without
+  mutating the checkpoint.
 - Dependency resolution is bounded and skips malformed provider-owned release
   candidates with stable diagnostics; malformed requests and provider failures
-  remain typed errors.
+  remain typed errors. Distinct constraint admission is bounded before queueing.
+  PubGrub receives exact admitted-version sets matched with the same SemVer
+  requirement parser as catalog eligibility; build metadata remains release
+  identity, not requirement precedence. Prerelease candidates and constraints
+  remain unsupported by this resolver.
+- Stamped effective-policy cache hits and fills hold the process-local
+  generation read fence through entry access, so an observed invalidation
+  cannot be followed by a pre-invalidation fill. This fence does not make the
+  TTL cache distributed or transactionally authoritative.
 - Runtime execution uses admitted, verified content and an isolated sandbox; it
   does not fetch mutable registry references at execution time.
 - Secret values and private authorization material do not cross artifact

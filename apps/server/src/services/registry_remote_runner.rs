@@ -15,6 +15,9 @@ pub async fn claim_remote_validation_stage_atomic(
     supported_stages: &[String],
     lease_ttl_ms: u64,
 ) -> Result<Option<RegistryRemoteValidationClaim>, ModuleGovernanceError> {
+    if !crate::common::settings::valid_remote_executor_lease_ttl_ms(lease_ttl_ms) {
+        return Err(ModuleGovernanceError::InvalidRemoteValidationLeaseCommand);
+    }
     ModuleControlPlane::new(db.clone())
         .publication()
         .claim_remote_validation_stage(ModuleRemoteValidationClaimCommand {
@@ -47,5 +50,29 @@ fn adapt_claim(claim: ModuleRemoteValidationClaim) -> RegistryRemoteValidationCl
         suggested_blocked_reason_code: Some(claim.suggested_blocked_reason_code),
         artifact_checksum_sha256: claim.artifact_checksum_sha256,
         crate_name: claim.crate_name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn invalid_host_lease_ttl_is_refused_before_owner_io() {
+        for ttl in [0, u64::MAX] {
+            let error = claim_remote_validation_stage_atomic(
+                &DatabaseConnection::default(),
+                "runner",
+                &["compile_smoke".to_owned()],
+                ttl,
+            )
+            .await
+            .err()
+            .expect("out-of-range TTL must fail");
+            assert!(matches!(
+                error,
+                ModuleGovernanceError::InvalidRemoteValidationLeaseCommand
+            ));
+        }
     }
 }

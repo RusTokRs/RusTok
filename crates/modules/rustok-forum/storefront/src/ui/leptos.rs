@@ -9,6 +9,7 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::RichTextHtml;
 use rustok_ui_leptos::{Button, ButtonVariant, Size, TableOfContents, TocItem};
 
+use super::category_media::{ForumCategoryCover, ForumCategoryImage};
 use super::category_overview::CategoryOverview;
 use super::composer::{ComposerSignal, ForumComposer};
 use super::member_card::{ForumAuthorBadge, member_card_context};
@@ -982,7 +983,13 @@ fn ForumCategoryContext(
             </nav>
             {header.map(|category| view! {
                 <div lang=category.effective_locale dir="auto">
-                    <h1 class="text-3xl font-semibold text-foreground">{category.name}</h1>
+                    <ForumCategoryCover url=category.cover_url.clone() />
+                    <h1 class="flex items-center gap-3 text-3xl font-semibold text-foreground">
+                        <ForumCategoryImage url=category.image_url.clone()
+                            fallback=category.icon.clone().unwrap_or_else(|| category.name.chars().take(2).collect::<String>().to_uppercase())
+                            class="h-12 w-12 rounded-xl bg-primary/10 text-primary".to_string() />
+                        {category.name}
+                    </h1>
                     <p class="mt-2 text-sm text-muted-foreground">{category.description}</p>
                 </div>
             })}
@@ -995,7 +1002,12 @@ fn ForumCategoryContext(
                             let href = search.with_value(|query| forum_storefront_feed_href(&href, tag_id, query.as_deref(), feed_tab));
                             Some(view! {
                                 <a href=href lang=category.effective_locale dir="auto" class="rounded-2xl border border-border bg-background p-4 hover:border-primary/50">
-                                    <span class="text-sm font-semibold">{category.name}</span>
+                                    <span class="flex items-center gap-2 text-sm font-semibold">
+                                        <ForumCategoryImage url=category.image_url.clone()
+                                            fallback=category.icon.clone().unwrap_or_else(|| category.name.chars().take(2).collect::<String>().to_uppercase())
+                                            class="h-8 w-8 rounded-lg bg-primary/10 text-xs text-primary".to_string() />
+                                        {category.name}
+                                    </span>
                                     <p class="mt-1 text-xs text-muted-foreground">{category.description}</p>
                                 </a>
                             })
@@ -1109,6 +1121,9 @@ fn ForumCategoryRail(
                                             class="flex items-center gap-1.5 text-sm font-semibold text-foreground"
                                         >
                                             {is_subcategory.then(|| view! { <span class="text-xs text-muted-foreground">"↳"</span> })}
+                                            <ForumCategoryImage url=item.image_url.clone()
+                                                fallback=item.icon.clone().unwrap_or_else(|| item.name.chars().take(1).collect::<String>().to_uppercase())
+                                                class="h-6 w-6 rounded-md bg-primary/10 text-xs text-primary".to_string() />
                                             <span>{card.name}</span>
                                         </h4>
                                         <p

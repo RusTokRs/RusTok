@@ -24,7 +24,6 @@ use crate::error::{Error, Result, http_error};
 use crate::extractors::{auth::CurrentUser, tenant::CurrentTenant};
 use crate::middleware::channel::invalidate_tenant_channel_cache;
 use crate::models::oauth_apps;
-use crate::services::channel_cache_invalidation::publish_channel_resolution_invalidation;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 async fn bootstrap(
@@ -982,7 +981,6 @@ async fn invalidate_channel_resolution_cache(ctx: &ServerRuntimeContext, tenant_
     // durable generation lets other replicas invalidate without waiting for the
     // five-second reconciliation fallback.
     invalidate_tenant_channel_cache(ctx, tenant_id).await;
-    publish_channel_resolution_invalidation(ctx, tenant_id).await;
 }
 
 pub fn router() -> crate::routes::ServerRouter {
@@ -1061,6 +1059,46 @@ mod tests {
     use axum::{http::StatusCode, response::IntoResponse};
     use rustok_channel::ChannelError;
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn rest_channel_mutation_publishes_one_durable_invalidation() {
+        use crate::services::{
+            cache_runtime::ensure_cache_service,
+            channel_cache_invalidation::CHANNEL_RESOLUTION_INVALIDATION_CHANNEL,
+            server_runtime_context::ServerRuntimeContext,
+        };
+        use sea_orm::{ConnectionTrait, Database};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE channel_resolution_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL)",
+        ).await.unwrap();
+        db.execute_unprepared(
+            "INSERT INTO channel_resolution_invalidation_state VALUES ('resolution', 1)",
+        )
+        .await
+        .unwrap();
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.cache.mode = rustok_cache::CacheDeploymentMode::Memory;
+        let ctx = ServerRuntimeContext::new(db, settings);
+        let cache = ensure_cache_service(&ctx);
+        let mut subscriber = cache
+            .invalidations()
+            .subscribe_local_channel(CHANNEL_RESOLUTION_INVALIDATION_CHANNEL);
+
+        super::invalidate_channel_resolution_cache(&ctx, Uuid::new_v4()).await;
+
+        let first = tokio::time::timeout(std::time::Duration::from_secs(1), subscriber.recv())
+            .await
+            .expect("REST mutation must publish an invalidation")
+            .expect("subscription must remain live");
+        assert_eq!(first.channel, CHANNEL_RESOLUTION_INVALIDATION_CHANNEL);
+        let mut second = Box::pin(subscriber.recv());
+        assert!(
+            futures_util::poll!(&mut second).is_pending(),
+            "REST mutation must not publish twice"
+        );
+    }
 
     #[test]
     fn channel_management_uses_effective_token_permissions_not_persisted_role() {

@@ -80,7 +80,7 @@ jobs:
           node scripts/verify/verify-forum-reply-anchor-consumer.mjs
           node scripts/verify/verify-forum-category-route-storefront-mount.mjs
       - name: Test forum tag selection forwarding
-        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,api/forum-unread,components/topic-feed-selection}.test.mjs
+        run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/{api/forum-selection,api/forum-unread,components/member-avatar,components/category-media,components/topic-feed-selection}.test.mjs
 
       - name: Test forum topic composer drafts and tags
         run: node --experimental-strip-types --test apps/next-frontend/packages/rustok-forum/src/context/draft-storage.test.mjs
@@ -152,6 +152,7 @@ jobs:
         run: |
           cargo +1.100.1 test --locked -p rustok-forum --test topic_owner_audience_read_sqlite tag_filter 2>&1 | tee "$RUNNER_TEMP/forum-tags.log"
           cargo +1.100.1 test --locked -p rustok-forum --test storefront_topic_list_graphql_contract 2>&1 | tee -a "$RUNNER_TEMP/forum-tags.log"
+          cargo +1.100.1 test --locked -p rustok-forum --lib member_avatar_requires_exact_owner_and_public_image 2>&1 | tee -a "$RUNNER_TEMP/forum-tags.log"
       - name: Test forum category and tag navigation
         id: category-navigation
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -160,6 +161,7 @@ jobs:
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_search_navigation 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum-storefront --lib forum_topic_feed_return 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
           cargo +1.100.1 test --locked -p rustok-forum --test category_route_storefront_mount_contract 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
+          cargo +1.100.1 test --locked -p rustok-forum --lib forum_category_image_requires_matching_public_media 2>&1 | tee -a "$RUNNER_TEMP/forum-category-navigation.log"
       - name: Test forum solution owner and read projections
         id: solution-owner
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}

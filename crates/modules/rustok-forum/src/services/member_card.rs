@@ -2,9 +2,11 @@ mod member_card {
     use std::{
         collections::{HashMap, HashSet},
         sync::Arc,
+        time::{Duration, Instant},
     };
 
-    use rustok_api::HostRuntimeContext;
+    use rustok_api::{HostRuntimeContext, PortActor, PortContext};
+    use rustok_media_ports::{MediaPublicImageAsset, MediaPublicImageProvider};
     use rustok_profiles_ports::{
         ProfileSummary, ProfileSummaryAudience, ProfileSummaryReadError, ProfileSummaryReader,
     };
@@ -77,11 +79,15 @@ mod member_card {
         pub user_id: Uuid,
         pub profile: ProfileSummary,
         pub forum_stats: ForumMemberStats,
+        #[serde(default)]
+        pub avatar_url: Option<String>,
     }
 
     pub struct ForumMemberCardService {
         db: DatabaseConnection,
         profile_reader: Option<Arc<dyn ProfileSummaryReader>>,
+        images: Option<MediaPublicImageProvider>,
+        channel: Option<String>,
     }
 
     impl ForumMemberCardService {
@@ -89,7 +95,12 @@ mod member_card {
             db: DatabaseConnection,
             profile_reader: Option<Arc<dyn ProfileSummaryReader>>,
         ) -> Self {
-            Self { db, profile_reader }
+            Self {
+                db,
+                profile_reader,
+                images: None,
+                channel: None,
+            }
         }
 
         pub fn from_host(runtime: &HostRuntimeContext) -> Self {
@@ -97,6 +108,17 @@ mod member_card {
                 runtime.db_clone(),
                 runtime.shared_get::<Arc<dyn ProfileSummaryReader>>(),
             )
+            .with_avatar_provider(runtime.shared_get::<MediaPublicImageProvider>())
+        }
+
+        pub fn with_avatar_provider(mut self, images: Option<MediaPublicImageProvider>) -> Self {
+            self.images = images;
+            self
+        }
+
+        pub fn with_avatar_channel(mut self, channel: Option<&str>) -> Self {
+            self.channel = channel.map(str::to_owned);
+            self
         }
 
         pub fn normalize_user_ids(user_ids: &[Uuid]) -> ForumResult<Vec<Uuid>> {
@@ -160,8 +182,55 @@ mod member_card {
                 .await
                 .map_err(profile_presentation_error)?;
 
-            self.compose_admitted_profiles(tenant_id, &requested_user_ids, profiles)
-                .await
+            let mut cards = self
+                .compose_admitted_profiles(tenant_id, &requested_user_ids, profiles)
+                .await?;
+            // The Profiles owner has admitted these identities. Resolve only
+            // their assigned avatar through the selected public Media provider.
+            // Images are supplemental and share a bounded request budget.
+            if let Some(images) = self.images.as_ref() {
+                let provider = images.port();
+                let deadline = Instant::now() + Duration::from_secs(2);
+                let locale = requested_locale.or(tenant_default_locale).unwrap_or("und");
+                for card in &mut cards {
+                    let media_id = card.profile.avatar_media_id.filter(|id| !id.is_nil());
+                    let Some(media_id) = media_id else {
+                        continue;
+                    };
+                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                        break;
+                    };
+                    if remaining.as_millis() == 0 {
+                        break;
+                    }
+                    let mut context = PortContext::new(
+                        tenant_id.to_string(),
+                        PortActor::service("forum-member-card-presentation"),
+                        locale,
+                        format!("forum-avatar-{}", Uuid::new_v4()),
+                    )
+                    .with_deadline(remaining);
+                    if let Some(channel) = self.channel.as_ref() {
+                        context = context.with_channel(channel.clone());
+                    }
+                    match provider
+                        .get_public_image_asset(context, media_id, None)
+                        .await
+                    {
+                        Ok(image) => {
+                            card.avatar_url =
+                                admitted_avatar_url(tenant_id, card.user_id, media_id, &image);
+                        }
+                        Err(error) => {
+                            tracing::debug!(
+                                error_code = %error.code,
+                                "Forum member avatar unavailable"
+                            );
+                        }
+                    }
+                }
+            }
+            Ok(cards)
         }
 
         async fn compose_admitted_profiles(
@@ -223,10 +292,41 @@ mod member_card {
                     user_id,
                     profile,
                     forum_stats: stats.remove(&user_id).unwrap_or_default(),
+                    avatar_url: None,
                 });
             }
             Ok(cards)
         }
+    }
+
+    fn admitted_avatar_url(
+        tenant_id: Uuid,
+        user_id: Uuid,
+        media_id: Uuid,
+        image: &MediaPublicImageAsset,
+    ) -> Option<String> {
+        let asset = &image.asset;
+        if asset.id != media_id
+            || asset.tenant_id != tenant_id
+            || asset.uploaded_by != Some(user_id)
+            || !is_image_mime(&asset.mime_type)
+        {
+            return None;
+        }
+        let descriptor = image.descriptor.as_ref()?;
+        if !descriptor.mime_type.as_deref().is_some_and(is_image_mime) {
+            return None;
+        }
+        descriptor.normalized_public_url().map(str::to_owned)
+    }
+
+    fn is_image_mime(mime: &str) -> bool {
+        mime.split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("image/")
     }
 
     fn profile_presentation_error(error: ProfileSummaryReadError) -> ForumError {
@@ -248,6 +348,52 @@ mod member_card {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn member_avatar_requires_exact_owner_and_public_image() {
+            use rustok_media_ports::{MediaImageDescriptor, MediaItem};
+
+            let tenant = Uuid::new_v4();
+            let user = Uuid::new_v4();
+            let media = Uuid::new_v4();
+            let mut image = MediaPublicImageAsset {
+                asset: MediaItem {
+                    id: media,
+                    tenant_id: tenant,
+                    uploaded_by: Some(user),
+                    owner_module: "profiles".into(),
+                    filename: "portrait.png".into(),
+                    original_name: "portrait.png".into(),
+                    mime_type: "image/png".into(),
+                    size: 1,
+                    storage_path: "private/portrait.png".into(),
+                    storage_driver: "local".into(),
+                    public_url: String::new(),
+                    width: None,
+                    height: None,
+                    metadata: serde_json::json!({}),
+                    created_at: chrono::Utc::now(),
+                },
+                descriptor: MediaImageDescriptor::from_parts(
+                    "/api/media/public/portrait.png",
+                    None,
+                    None,
+                    None,
+                    Some("image/png".into()),
+                ),
+            };
+            assert_eq!(
+                admitted_avatar_url(tenant, user, media, &image).as_deref(),
+                Some("/api/media/public/portrait.png")
+            );
+            assert!(admitted_avatar_url(Uuid::new_v4(), user, media, &image).is_none());
+            assert!(admitted_avatar_url(tenant, Uuid::new_v4(), media, &image).is_none());
+            assert!(admitted_avatar_url(tenant, user, Uuid::new_v4(), &image).is_none());
+            image.descriptor.as_mut().unwrap().url = "private/portrait.png".into();
+            assert!(admitted_avatar_url(tenant, user, media, &image).is_none());
+            image.descriptor = None;
+            assert!(admitted_avatar_url(tenant, user, media, &image).is_none());
+        }
 
         #[tokio::test]
         async fn missing_host_reader_returns_no_cards_without_querying_statistics() {

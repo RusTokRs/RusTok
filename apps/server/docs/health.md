@@ -83,6 +83,10 @@ their selected surface.
   `outbox` or `outbox_iggy`, and the journal checkpoint, publication evidence
   and module completion tables when the active profile is `iggy`.
   `search_documents` is required when `rustok.features.search_indexing = true`;
+- `registry_catalog_schema` — verifies the schema used by the authoritative
+  catalog projection. Critical in registry-only mode, non-critical on other
+  HTTP hosts (their independent surfaces can remain available), absent on
+  worker-only hosts. Checks table accessibility, not validity of every release.
 - `cache_backend` — basic check of tenant cache path. Its public readiness reason includes the pending-generation count but never echoes raw Redis/recovery error text;
 - `marketplace_providers` — non-critical snapshot of configured catalog
   providers. Local-only operation composes no synthetic remote provider; every

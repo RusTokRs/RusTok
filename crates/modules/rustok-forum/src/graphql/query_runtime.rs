@@ -514,10 +514,31 @@ impl ForumContentQuery {
             page.total,
         );
 
+        let provider = forum_runtime(ctx).public_image_provider();
+        let channel = ctx
+            .data_opt::<RequestContext>()
+            .and_then(|request| request.channel_slug.as_deref());
+        let mut images = crate::category_images::resolve_category_images(
+            provider,
+            tenant_id,
+            &locale,
+            channel,
+            page.items
+                .iter()
+                .map(|item| (item.id, item.image_media_id, item.cover_media_id))
+                .collect(),
+        )
+        .await;
         let items = page
             .items
             .into_iter()
-            .map(map_category_list_item)
+            .map(|item| {
+                let presentation = images.remove(&item.id).unwrap_or_default();
+                let mut item = map_category_list_item(item);
+                item.image_url = presentation.image_url;
+                item.cover_url = presentation.cover_url;
+                item
+            })
             .collect::<Vec<_>>();
         metrics::record_read_path_budget(
             "graphql",
@@ -598,7 +619,18 @@ impl ForumContentQuery {
             tree.total_nodes as usize,
         );
 
-        Ok(tree.into())
+        let channel = ctx
+            .data_opt::<RequestContext>()
+            .and_then(|request| request.channel_slug.as_deref());
+        let images = crate::category_images::resolve_tree_images(
+            forum_runtime(ctx).public_image_provider(),
+            tenant_id,
+            &locale,
+            channel,
+            &tree.roots,
+        )
+        .await;
+        Ok(GqlForumCategoryTree::from(tree).with_images(images))
     }
 
     async fn forum_storefront_replies(
@@ -727,6 +759,8 @@ fn map_category_list_item(category: CategoryListItem) -> GqlForumCategory {
         description: category.description,
         icon: category.icon,
         color: category.color,
+        image_url: None,
+        cover_url: None,
         parent_id: category.parent_id,
         position: 0,
         topic_count: category.topic_count,
@@ -748,6 +782,8 @@ fn map_category_response(category: CategoryResponse) -> GqlForumCategory {
         description: category.description,
         icon: category.icon,
         color: category.color,
+        image_url: None,
+        cover_url: None,
         parent_id: category.parent_id,
         position: category.position,
         topic_count: category.topic_count,

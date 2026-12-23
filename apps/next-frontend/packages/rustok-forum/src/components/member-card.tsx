@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useMemo } from 'react';
+import React, { createContext, useContext, useMemo, useState } from 'react';
 import type { ForumMemberCard } from '../api/forum';
 
 export const MemberCardContext = createContext<Map<string, ForumMemberCard>>(new Map());
@@ -27,6 +27,19 @@ export function MemberCardProvider({
   );
 }
 
+function ForumAuthorAvatar({ url, initials, label }: { url?: string | null; initials: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div role="img" aria-label={label} className="relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-xs font-bold text-primary">
+      <span aria-hidden="true">{initials}</span>
+      {url && !failed && (
+        <img src={url} alt="" loading="lazy" decoding="async"
+          className="absolute inset-0 h-full w-full object-cover" onError={() => setFailed(true)} />
+      )}
+    </div>
+  );
+}
+
 export function AuthorBadge({ authorId }: { authorId: string | null }) {
   const cardMap = useContext(MemberCardContext);
   if (!authorId) return null;
@@ -44,13 +57,7 @@ export function AuthorBadge({ authorId }: { authorId: string | null }) {
 
   return (
     <div className="forum-member-card inline-flex max-w-full items-center gap-2 rounded-xl border border-border bg-background/70 px-2.5 py-1.5 shadow-xs">
-      <div
-        role="img"
-        aria-label={displayName}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-bold text-primary"
-      >
-        <span aria-hidden="true">{initials}</span>
-      </div>
+      <ForumAuthorAvatar key={card.avatarUrl ?? ''} url={card.avatarUrl} label={displayName} initials={initials} />
       <div className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
           <span className="truncate text-xs font-semibold text-foreground">

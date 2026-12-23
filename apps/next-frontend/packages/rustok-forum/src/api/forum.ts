@@ -10,6 +10,8 @@ export interface ForumCategoryListItem {
   description: string | null;
   icon: string | null;
   color: string | null;
+  imageUrl?: string | null;
+  coverUrl?: string | null;
   parentId?: string | null;
   topicCount: number;
   replyCount: number;
@@ -99,6 +101,7 @@ export interface ForumMemberCard {
   userId: string;
   profile: ForumAuthorProfile;
   forumStats: ForumUserStats;
+  avatarUrl?: string | null;
 }
 
 export interface ForumQuoteReference {
@@ -153,7 +156,7 @@ const STOREFRONT_CATEGORIES_QUERY = `
     forumStorefrontCategories(tenantId: $tenantId, locale: $locale, pagination: $pagination) {
       pageInfo { totalCount }
       items {
-        id effectiveLocale name slug description icon color parentId topicCount replyCount
+        id effectiveLocale name slug description icon color imageUrl coverUrl parentId topicCount replyCount
       }
     }
   }
@@ -216,7 +219,7 @@ const STOREFRONT_QUOTE_CONTENT_QUERY = `
 const STOREFRONT_MEMBER_CARDS_QUERY = `
   query StorefrontForumMemberCards($userIds: [UUID!]!, $locale: String) {
     forumMemberCards(userIds: $userIds, locale: $locale) {
-      userId
+      userId avatarUrl
       profile {
         userId handle displayName tags avatarMediaId preferredLocale
       }

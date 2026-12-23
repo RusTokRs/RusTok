@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{
         HeaderMap, HeaderName, HeaderValue, Response, StatusCode,
-        header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY},
+        header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_MATCH, IF_NONE_MATCH, VARY},
     },
     response::IntoResponse,
     routing::{get, post, put},
@@ -97,6 +97,7 @@ struct RegistryCatalogListParams {
     tag = "marketplace",
     params(
         RegistryCatalogListParams,
+        ("If-Match" = Option<String>, Header, description = "Strong precondition; only * matches the weak catalog validator"),
         ("If-None-Match" = Option<String>, Header, description = "Conditional request ETag")
     ),
     responses(
@@ -120,7 +121,9 @@ struct RegistryCatalogListParams {
                 ("vary" = String, description = "Presentation and tenant-selector dimensions varied by shared caches"),
                 ("x-total-count" = i64, description = "Total number of modules in the filtered collection before limit/offset")
             )
-        )
+        ),
+        (status = 412, description = "If-Match precondition failed"),
+        (status = 500, description = "Authoritative catalog projection unavailable")
     )
 )]
 async fn catalog(
@@ -159,6 +162,7 @@ async fn catalog(
     tag = "marketplace",
     params(
         ("slug" = String, Path, description = "Module slug"),
+        ("If-Match" = Option<String>, Header, description = "Strong precondition; only * matches the weak catalog validator"),
         ("If-None-Match" = Option<String>, Header, description = "Conditional request ETag")
     ),
     responses(
@@ -182,7 +186,9 @@ async fn catalog(
         (
             status = 404,
             description = "Module is not present in the reference registry catalog"
-        )
+        ),
+        (status = 412, description = "If-Match precondition failed"),
+        (status = 500, description = "Authoritative catalog projection unavailable")
     )
 )]
 async fn catalog_module(
@@ -2718,22 +2724,15 @@ async fn first_party_catalog_modules(
             Error::InternalServerError
         })?
     } else {
-        match PlatformCompositionService::active_manifest(ctx.db()).await {
-            Ok(manifest) => manifest,
-            Err(_error) => {
-                tracing::warn!(
+        PlatformCompositionService::active_manifest(ctx.db())
+            .await
+            .map_err(|_error| {
+                tracing::error!(
                     error_code = "registry_catalog_platform_composition_load_failed",
-                    "Failed to load platform composition for registry catalog from db, falling back to modules.toml"
+                    "Failed to load authoritative platform composition for registry catalog"
                 );
-                ManifestManager::load().map_err(|_fallback_error| {
-                    tracing::error!(
-                        error_code = "registry_catalog_fallback_manifest_load_failed",
-                        "Failed to load fallback modules.toml manifest for registry catalog"
-                    );
-                    Error::InternalServerError
-                })?
-            }
-        }
+                Error::InternalServerError
+            })?
     };
     let modules = tokio::task::spawn_blocking(move || ManifestManager::catalog_modules(&manifest))
         .await
@@ -2760,23 +2759,22 @@ async fn first_party_catalog_modules(
     // Both values come from the same middleware snapshot. Repeating the
     // negotiated locale as the fallback skips the site's default translation.
     let fallback = site_locales.and_then(SiteLocaleAdmission::default_tenant_locale);
-    match RegistryGovernanceService::new(ctx.db_clone())
+    // The static manifest cannot establish current release status or artifact
+    // eligibility. A failed owner read must not become a cacheable catalog.
+    RegistryGovernanceService::new(ctx.db_clone())
         .apply_catalog_projection(
-            first_party_modules.clone(),
+            first_party_modules,
             Some(preferred_locale),
             fallback.as_ref().map(|locale| locale.as_str()),
         )
         .await
-    {
-        Ok(projected) => Ok(projected),
-        Err(_error) => {
-            tracing::warn!(
+        .map_err(|_error| {
+            tracing::error!(
                 error_code = "registry_release_catalog_projection_failed",
-                "Failed to project registry releases into catalog; falling back to manifest metadata"
+                "Failed to project authoritative registry releases into catalog"
             );
-            Ok(first_party_modules)
-        }
-    }
+            Error::InternalServerError
+        })
 }
 
 fn sort_catalog_modules(mut modules: Vec<CatalogManifestModule>) -> Vec<CatalogManifestModule> {
@@ -2827,6 +2825,19 @@ where
         tracing::error!("Failed to build registry ETag header");
         Error::InternalServerError
     })?;
+
+    // If-Match takes precedence over If-None-Match. The representation exists,
+    // but its weak validator cannot satisfy a strong comparison.
+    if entity_tag_field(headers, IF_MATCH)
+        .and_then(|field| entity_tag_condition_matches(&field, None))
+        == Some(false)
+    {
+        return Ok((
+            StatusCode::PRECONDITION_FAILED,
+            [(CACHE_CONTROL, "no-store")],
+        )
+            .into_response());
+    }
 
     let mut response = if request_matches_etag(headers, &opaque_tag) {
         StatusCode::NOT_MODIFIED.into_response()
@@ -3279,15 +3290,14 @@ fn require_remote_executor_access(
     if !executor.enabled {
         return Err(Error::NotFound);
     }
-    let expected_token = executor.shared_token.as_deref().ok_or_else(|| {
-        Error::Unauthorized("Remote executor is enabled but shared_token is missing".to_string())
+    executor
+        .validate_timing()
+        .map_err(|_| Error::InternalServerError)?;
+    let expected_trimmed = executor.configured_runner_token().ok_or_else(|| {
+        Error::Unauthorized(
+            "Remote executor is enabled but shared_token is missing or empty".to_string(),
+        )
     })?;
-    let expected_trimmed = expected_token.trim().trim_matches('"').trim();
-    if expected_trimmed.is_empty() {
-        return Err(Error::Unauthorized(
-            "Remote executor shared_token is empty".to_string(),
-        ));
-    }
 
     // The registry middleware validates the secret and strips it before
     // dispatch. Its private extension is the only proof accepted in that path.
@@ -3848,6 +3858,77 @@ mod marketplace_registry_tests {
         assert!(!request_matches_etag(&headers, etag));
         headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
         assert!(request_matches_etag(&headers, etag));
+    }
+
+    #[tokio::test]
+    async fn catalog_cache_owner_failure_does_not_publish_cacheable_manifest_fallback() {
+        use crate::common::settings::{RuntimeHostMode, RustokSettings};
+        use crate::services::marketplace_catalog_adapter::localized_release_fixture;
+        use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
+        use axum::{body::Body, http::Request};
+        use rustok_api::ResolvedRequestLocale;
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+        use tower::ServiceExt;
+
+        // An active release without its canonical artifact must never be
+        // represented by fallback manifest metadata.
+        let db = localized_release_fixture("blog").await;
+        db.execute_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "DELETE FROM registry_module_release_artifacts".to_owned(),
+        ))
+        .await
+        .unwrap();
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::RegistryOnly;
+        let runtime = ServerRuntimeContext::new(db, settings);
+        let config = crate::auth::test_auth_config("registry-failure-test-secret-key".to_owned());
+        let router =
+            super::read_only_router().with_state::<()>(ServerAuthRuntime::new(runtime, config));
+
+        for path in ["/catalog", "/catalog/blog"] {
+            let mut request = Request::builder().uri(path).body(Body::empty()).unwrap();
+            request.extensions_mut().insert(ResolvedRequestLocale {
+                requested_locale: Some("en".to_owned()),
+                effective_locale: "en".to_owned(),
+            });
+            let response = router.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert!(!response.headers().contains_key(axum::http::header::ETAG));
+        }
+    }
+
+    #[tokio::test]
+    async fn catalog_cache_if_match_takes_precedence_over_weak_cache_revalidation() {
+        use axum::http::header::{CACHE_CONTROL, ETAG, IF_MATCH};
+
+        let payload = serde_json::json!({"modules": []});
+        let mut request = HeaderMap::new();
+        let initial = build_registry_response(&request, &payload, Some(0)).unwrap();
+        let weak = initial.headers()[ETAG].clone();
+        let strong = HeaderValue::from_bytes(&weak.as_bytes()[2..]).unwrap();
+        request.insert(IF_NONE_MATCH, weak.clone());
+
+        for validator in [weak, strong, HeaderValue::from_static("\"other\"")] {
+            request.insert(IF_MATCH, validator);
+            let response = build_registry_response(&request, &payload, Some(0)).unwrap();
+            assert_eq!(response.status(), StatusCode::PRECONDITION_FAILED);
+            assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+            assert!(
+                to_bytes(response.into_body(), 1024)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        request.insert(IF_MATCH, HeaderValue::from_static("*"));
+        let response = build_registry_response(&request, &payload, Some(0)).unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+
+        request.remove(IF_NONE_MATCH);
+        let response = build_registry_response(&request, &payload, Some(0)).unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[tokio::test]

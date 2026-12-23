@@ -345,6 +345,21 @@ async fn collect_readiness(
             move || async move { check_required_database_schema(&ctx, ctx.settings()).await },
         ));
     }
+    if !settings.runtime.is_worker_only() {
+        let ctx = ctx.clone();
+        let registry_only = settings.runtime.is_registry_only();
+        pending.push(PendingReadinessCheck::guarded(
+            &circuits,
+            "registry_catalog_schema",
+            "dependency",
+            if registry_only {
+                DependencyCriticality::Critical
+            } else {
+                DependencyCriticality::NonCritical
+            },
+            move || async move { check_registry_catalog_schema(ctx.db(), registry_only).await },
+        ));
+    }
     {
         let ctx = ctx.clone();
         pending.push(PendingReadinessCheck::guarded(
@@ -938,6 +953,34 @@ fn required_database_schema_tables(
     }
 
     required_tables
+}
+
+// The HTTP catalog refuses a static fallback when its governance owner is
+// unavailable. A registry-only host must not advertise readiness without
+// that schema. Other HTTP hosts can continue serving independent surfaces.
+const REGISTRY_CATALOG_SCHEMA_TABLES: &[&str] = &[
+    "registry_module_releases",
+    "registry_module_release_artifacts",
+    "registry_publish_platform_admissions",
+    "registry_module_release_translations",
+];
+
+async fn check_registry_catalog_schema(
+    db: &DatabaseConnection,
+    registry_only: bool,
+) -> std::result::Result<(), String> {
+    let backend = db.get_database_backend();
+    let composition = (!registry_only).then_some("platform_state");
+    for table in composition
+        .into_iter()
+        .chain(REGISTRY_CATALOG_SCHEMA_TABLES.iter().copied())
+    {
+        let stmt = Statement::from_string(backend, format!("SELECT 1 FROM {table} LIMIT 1"));
+        if db.execute_raw(stmt).await.is_err() {
+            return Err(format!("required catalog table `{table}` is unavailable"));
+        }
+    }
+    Ok(())
 }
 
 fn cache_recovery_readiness_reason(pending_generations: usize) -> String {
@@ -2933,6 +2976,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn registry_schema_readiness_requires_active_composition_on_other_http_hosts() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        for table in REGISTRY_CATALOG_SCHEMA_TABLES {
+            db.execute_unprepared(&format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY)"))
+                .await
+                .unwrap();
+        }
+        assert!(check_registry_catalog_schema(&db, true).await.is_ok());
+        assert_eq!(
+            check_registry_catalog_schema(&db, false).await.unwrap_err(),
+            "required catalog table `platform_state` is unavailable"
+        );
+        db.execute_unprepared("CREATE TABLE platform_state (id INTEGER PRIMARY KEY)")
+            .await
+            .unwrap();
+        assert!(check_registry_catalog_schema(&db, false).await.is_ok());
+    }
+
+    #[tokio::test]
     async fn registry_schema_readiness_static_inventory_needs_no_marketplace_schema() {
         crate::services::static_module_registry::assert_static_registry_does_not_depend_on_marketplace()
             .await;
@@ -2945,7 +3007,10 @@ mod tests {
         use rustok_outbox::OutboxTransport;
 
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        for table in ["tenants", "users", "sys_events"] {
+        for table in ["tenants", "users", "sys_events"]
+            .into_iter()
+            .chain(REGISTRY_CATALOG_SCHEMA_TABLES.iter().copied())
+        {
             db.execute_unprepared(&format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY)"))
                 .await
                 .unwrap();
@@ -2973,6 +3038,40 @@ mod tests {
                 .iter()
                 .all(|check| check.name != "search_index_lag")
         );
+
+        let catalog = readiness
+            .checks
+            .iter()
+            .find(|check| check.name == "registry_catalog_schema")
+            .unwrap();
+        assert_eq!(catalog.status, ReadinessStatus::Ok);
+        assert_eq!(catalog.criticality, DependencyCriticality::Critical);
+
+        // Failure of the registry's only application surface must be visible
+        // even while its database and event-writer checks are healthy.
+        db.execute_unprepared("DROP TABLE registry_module_release_artifacts")
+            .await
+            .unwrap();
+        let readiness = collect_readiness(registry_ctx.clone(), ModuleRegistry::new()).await;
+        let catalog = readiness
+            .checks
+            .iter()
+            .find(|check| check.name == "registry_catalog_schema")
+            .unwrap();
+        assert_eq!(catalog.status, ReadinessStatus::Unhealthy);
+        assert_eq!(
+            readiness_http_status(readiness.status),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            catalog.reason.as_deref(),
+            Some("required catalog table `registry_module_release_artifacts` is unavailable")
+        );
+        db.execute_unprepared(
+            "CREATE TABLE registry_module_release_artifacts (id INTEGER PRIMARY KEY)",
+        )
+        .await
+        .unwrap();
 
         settings.runtime.host_mode = RuntimeHostMode::Api;
         let api_ctx = ServerRuntimeContext::new(db.clone(), settings);

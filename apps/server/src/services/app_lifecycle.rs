@@ -1093,6 +1093,11 @@ async fn drain_iggy_module_delivery(
 /// Start runtime workers from framework-neutral server runtime state.
 pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeContext) -> Result<()> {
     let settings = runtime_ctx.settings().clone();
+    settings
+        .registry
+        .remote_executor
+        .validate_timing()
+        .map_err(Error::Message)?;
     #[cfg(feature = "mod-seo")]
     let seo_bulk_worker_enabled = settings.runtime.background_workers.seo_bulk_enabled;
     #[cfg(feature = "mod-seo")]

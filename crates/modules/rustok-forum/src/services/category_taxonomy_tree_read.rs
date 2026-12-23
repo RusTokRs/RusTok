@@ -29,6 +29,8 @@ struct BoundTaxonomyCategory {
     position: i32,
     icon: Option<String>,
     color: Option<String>,
+    image_media_id: Option<Uuid>,
+    cover_media_id: Option<Uuid>,
 }
 
 /// CAT-5 tree adapter: Taxonomy owns canonical copy, hierarchy and presentation;
@@ -143,6 +145,8 @@ impl CategoryTaxonomyTreeReadService {
                 description: projected.description.clone(),
                 icon: projected.icon.clone(),
                 color: projected.color.clone(),
+                image_media_id: projected.image_media_id,
+                cover_media_id: projected.cover_media_id,
                 moderated: category.moderated,
                 allows_topics: topic_policy_flags
                     .get(&category.id)
@@ -282,6 +286,8 @@ fn bind_owner_projection(
         position: category.position,
         icon: category.icon_key.clone(),
         color: category.color.clone(),
+        image_media_id: category.image_media_id,
+        cover_media_id: category.cover_media_id,
     }
 }
 

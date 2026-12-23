@@ -1466,7 +1466,13 @@ rollback without relying on workspace source composition.
   `pubgrub` behind a deterministic provider adapter; do not implement a naive
   recursive/backtracking resolver. The current adapter builds an immutable
   admitted-candidate snapshot before solving and writes selected versions and
-  digests to the owner lock-graph contract.
+  digests to the owner lock-graph contract. Distinct constraints are admitted
+  before queueing. The solver's version sets are projected onto the immutable
+  snapshot using the canonical SemVer requirement matcher, preserving exact
+  release identity while ignoring build metadata for requirement precedence.
+  Provider self-dependencies are diagnosed before solver insertion. Regressions
+  cover exact and strict bounds, transitive matching, maximum version numbers
+  and the bounded queue; execution is pending.
 - [x] Include platform/runtime ABI, module kind, yanked/revoked status, scope,
   trust policy, and active-release constraints in the provider. The immutable
   snapshot requires the exact deployment platform version and admitted

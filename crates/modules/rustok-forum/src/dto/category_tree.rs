@@ -41,6 +41,10 @@ pub struct CategoryTreeNode {
     pub description: Option<String>,
     pub icon: Option<String>,
     pub color: Option<String>,
+    #[serde(skip)]
+    pub image_media_id: Option<Uuid>,
+    #[serde(skip)]
+    pub cover_media_id: Option<Uuid>,
     pub moderated: bool,
     /// Whether new topics may be created directly in this category.
     pub allows_topics: bool,

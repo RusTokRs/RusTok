@@ -1677,13 +1677,25 @@ unavailable.
 Redis uses millisecond TTLs, and memory/Redis reset headers round up to whole
 seconds so clients are not instructed to retry before the window actually ends.
 
+A cancelled or failed direct bootstrap closes HTTP/WebSocket and worker
+admission synchronously before scheduling the existing runtime drain. The
+terminal signal is isolated to that runtime; a fresh context remains usable.
+
 The host validates and builds the database pool options before connecting. An
 omitted or zero `max_connections` uses 10 for PostgreSQL and 1 for SQLite, based
 on the resolved database URI. Explicit values may not exceed 1,024, and
 `min_connections` may not exceed the same effective maximum applied to the
 pool. Database `connect_timeout` is capped at 300,000 ms and `idle_timeout` at
 86,400,000 ms. Zero disables the idle timeout, not the separate connection
-lifetime limit. Out-of-range values fail startup.
+lifetime limit. Out-of-range values fail startup. The production database
+endpoint and credential gates also validate effective PostgreSQL URL query
+overrides (`user`, `password`, `hostaddr`) and relevant libpq environment
+fallbacks, not just the URL authority, and reject percent-encoded socket
+paths and ambiguous repeated security selectors. An enabled remote Registry
+executor requires positive lease and requeue intervals bounded to 24 hours;
+invalid settings fail host initialization and direct transport admission rather
+than overflowing a lease deadline or silently polling at 1 ms. Guardrail
+token presence uses the same normalization as runner authentication.
 
 OAuth browser-consent forms preserve absent optional `scope` and `state` values
 across GET-to-POST submission. The HMAC also binds the effective scope set
@@ -2570,7 +2582,11 @@ parameters, credentials and private manifest data are omitted.
   Repeated `Authorization` fields are rejected. When an `Authorization` header is present but
   malformed, consent does not fall back to a cookie from a different principal. OAuth browser
   cookies are read across all Cookie fields and duplicate `rustok_oauth_browser_session` names
-  fail closed instead of using an order-dependent token.
+  fail closed instead of using an order-dependent token. OAuth browser
+  authorization and consent revalidate an explicit bearer against its original
+  HTTP admission instead of resolving a second credential/grant snapshot.
+  Only the dedicated ambient OAuth browser-cookie path can establish fresh
+  authority after anonymous middleware admission.
 - Marketplace registry/governance REST handlers extract `ServerRuntimeContext`; catalog projection,
   artifact storage and remote executor policy are read through DB/settings/shared handles neutral runtime.
 - Per-registry marketplace freshness is projected through
@@ -2755,7 +2771,13 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   record is excluded by a filter or the local provider is configured after
   remote providers. The configured remote registry ID does not determine
   provider type or exclude it from freshness reporting. Remote list filters
-  still run at the external provider.
+  still run at the external provider. Paged and legacy unpaged remote responses
+  reject duplicate module slugs, noncanonical slug identities and duplicate
+  release version identities before caching or recording provider health as
+  ready. Both remote list and detail require HTTP 200, and only a detail
+  HTTP 404 is an authoritative miss; redirects or partial content are not
+  catalog representations. A configured fetch capacity above Tokio's semaphore
+  range is a startup configuration error, not a panic.
   Local module search uses the name and description in the caller's release
   projection, including locale fallback, not the pre-projection manifest text.
   The reference HTTP catalog uses the same Unicode case-folding with canonical

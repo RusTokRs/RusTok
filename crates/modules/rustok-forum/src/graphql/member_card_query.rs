@@ -1,6 +1,6 @@
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::{
-    AuthContext, Permission, TenantContext,
+    AuthContext, Permission, RequestContext, TenantContext,
     graphql::{GraphQLError, require_module_enabled, resolve_graphql_locale},
     has_any_effective_permission,
 };
@@ -28,6 +28,7 @@ pub struct GqlForumMemberCard {
     pub user_id: Uuid,
     pub profile: GqlProfileSummary,
     pub forum_stats: GqlForumMemberStats,
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Default)]
@@ -48,6 +49,10 @@ impl ForumMemberCardQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let requested_locale = resolve_graphql_locale(ctx, locale.as_deref());
         let service = super::forum_graphql_runtime(ctx).member_card_service(db.clone());
+        let service = service.with_avatar_channel(
+            ctx.data_opt::<RequestContext>()
+                .and_then(|request| request.channel_slug.as_deref()),
+        );
         let requested_user_ids = ForumMemberCardService::normalize_user_ids(&user_ids)?;
         if requested_user_ids.is_empty() {
             return Ok(Vec::new());
@@ -91,6 +96,7 @@ fn map_member_card(card: ForumMemberCard) -> GqlForumMemberCard {
         user_id: card.user_id,
         profile: card.profile.into(),
         forum_stats: map_member_stats(card.forum_stats),
+        avatar_url: card.avatar_url,
     }
 }
 

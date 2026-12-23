@@ -20,6 +20,52 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-CACHE-STAMP-ENTRY-ATOMICITY — Keep the invalidation fence through entry access
+
+- **Category / dimensions:** cache coherence, synchronization and TOCTOU.
+- **Failure:** a stamped effective-policy fill checked a generation under a
+  read lock and released it before acquiring the entries lock. An invalidation
+  could finish in that gap, allowing a stale read to repopulate the cache.
+- **Correction:** retain the generation read guard through entry validation
+  and publication, in the same generation-before-entries order used by the
+  invalidator. A copied generation or a boolean is not a held fence.
+  E.g. `let Some(_generation) = self.lock_current_generation(stamp)? else {
+  return Ok(false); };` before acquiring the entry lock. Do not hold this
+  process-local guard across owner I/O or treat it as distributed authority.
+- **Detection:** `rg -n 'insert_if_current|is_current_hit|lock_current_generation' crates/modules/rustok-modules/src/policy_cache.rs`.
+- **Evidence:** [effective policy cache](../../crates/modules/rustok-modules/src/policy_cache.rs);
+  regression source authored, not executed.
+
+### P-SEMVER-SNAPSHOT-EXACT-SETS — Match requirements with one canonical predicate
+
+- **Category / dimensions:** dependency solving, calculation and boundary parity.
+- **Failure:** eligibility used SemVer requirement matching, while PubGrub used
+  manually reconstructed bounds over fully ordered versions. Build metadata
+  could exclude an exact match or admit a version outside a strict requirement
+  when another constraint loaded it; synthetic successor arithmetic could
+  reject valid maximum-version bounds.
+- **Correction:** project each requirement onto the finite admitted snapshot
+  using `requirement.matches(version)`, then solve and persist the exact
+  selected identities. Intersection of repeated constraints must use the
+  same projected sets.
+- **Detection:** `rg -n 'VersionReq|constraints_for|comparator_range|requirement.matches' crates/modules/rustok-modules/src/resolution.rs`.
+- **Evidence:** [dependency solver](../../crates/modules/rustok-modules/src/resolution.rs);
+  regression sources authored, not executed.
+
+### P-CATALOG-WIRE-ADMISSION — Deserialize through the same invariant gate
+
+- **Category / dimensions:** domain identity, input admission and branch parity.
+- **Failure:** the derived catalog decoder populated its private definition map
+  directly, bypassing checks for source identity, self-dependencies and cycles.
+  A mismatched map key or duplicate key could also evade canonical insertion.
+- **Correction:** visit original map entries, require the key to match the
+  value's slug, then call the same validated `catalog.insert(definition)?`
+  for every entry. Reject duplicate keys before a map can collapse them.
+  Structural validity is not evidence of catalog provenance.
+- **Detection:** `rg -n 'deserialize_validated_definitions|ensure_dependency_graph_acyclic' crates/modules/rustok-modules/src/definition.rs`.
+- **Evidence:** [module definition catalog](../../crates/modules/rustok-modules/src/definition.rs);
+  regression sources authored, not executed.
+
 ### P-UI-RETIRED-JOURNAL-ACKNOWLEDGEMENT — Fence cleanup before storage mutation
 
 - **Category / dimensions:** UI command recovery, asynchronous ordering and ABA.

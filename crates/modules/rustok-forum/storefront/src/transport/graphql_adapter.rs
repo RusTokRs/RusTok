@@ -30,12 +30,12 @@ impl Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-const STOREFRONT_FORUM_CATEGORY_TREE_QUERY: &str = "query StorefrontForumCategoryTree($tenantId: UUID, $locale: String) { forumStorefrontCategoryTree(tenantId: $tenantId, locale: $locale) { totalNodes roots { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount children { id parentId effectiveLocale name slug description icon color topicCount replyCount } } } } } } } } } } } } } } } } } } }";
+const STOREFRONT_FORUM_CATEGORY_TREE_QUERY: &str = "query StorefrontForumCategoryTree($tenantId: UUID, $locale: String) { forumStorefrontCategoryTree(tenantId: $tenantId, locale: $locale) { totalNodes roots { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount } } } } } } } } } } } } } } } } } } }";
 const STOREFRONT_FORUM_AUDIENCE_TOPICS_QUERY: &str = "query StorefrontForumAudienceTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $perPage: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID) { forumStorefrontAudienceTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) { nextCursor items { id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore tagTerms { id name } } } }";
 const STOREFRONT_FORUM_UNREAD_TOPICS_QUERY: &str = "query StorefrontForumUnreadTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $limit: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID, $unreadOnly: Boolean!) { forumStorefrontUnreadTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: $unreadOnly, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) { nextCursor items { id effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread solutionReplyId tagTerms { id name } } } }";
 const STOREFRONT_FORUM_TOPIC_QUERY: &str = "query StorefrontForumTopic($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug body { document html } bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt } }";
 const STOREFRONT_FORUM_REPLIES_QUERY: &str = "query StorefrontForumReplies($tenantId: UUID, $topicId: UUID!, $locale: String, $after: String, $perPage: Int) { forumStorefrontReplies(tenantId: $tenantId, topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId content { document html } contentPlainText status parentReplyId isSolution createdAt updatedAt } } }";
-const STOREFRONT_FORUM_MEMBER_CARDS_QUERY: &str = "query StorefrontForumMemberCards($userIds: [UUID!]!, $locale: String) { forumMemberCards(userIds: $userIds, locale: $locale) { userId profile { userId handle displayName tags avatarMediaId preferredLocale } forumStats { topicCount replyCount solutionCount } } }";
+const STOREFRONT_FORUM_MEMBER_CARDS_QUERY: &str = "query StorefrontForumMemberCards($userIds: [UUID!]!, $locale: String) { forumMemberCards(userIds: $userIds, locale: $locale) { userId avatarUrl profile { userId handle displayName tags avatarMediaId preferredLocale } forumStats { topicCount replyCount solutionCount } } }";
 const MARK_FORUM_SOLUTION: &str = "mutation StorefrontAcceptForumAnswer($topicId: UUID!, $replyId: UUID!) { applied: markForumTopicSolution(topicId: $topicId, replyId: $replyId) }";
 const CLEAR_FORUM_SOLUTION: &str = "mutation StorefrontRemoveForumAnswer($topicId: UUID!, $replyId: UUID!) { applied: clearForumTopicSolution(topicId: $topicId, expectedReplyId: $replyId) }";
 const MARK_STOREFRONT_FORUM_TOPIC_READ_MUTATION: &str = "mutation MarkStorefrontForumTopicRead($tenantId: UUID, $topicId: UUID!, $locale: String) { markForumStorefrontTopicRead(tenantId: $tenantId, topicId: $topicId, locale: $locale) { topicId } }";
@@ -66,6 +66,10 @@ struct StorefrontForumCategoryTreeNode {
     description: Option<String>,
     icon: Option<String>,
     color: Option<String>,
+    #[serde(default)]
+    image_url: Option<String>,
+    #[serde(default)]
+    cover_url: Option<String>,
     topic_count: i32,
     reply_count: i32,
     #[serde(default)]
@@ -341,6 +345,8 @@ fn flatten_category_tree_nodes(
             slug: node.slug,
             description: node.description,
             icon: node.icon,
+            image_url: node.image_url,
+            cover_url: node.cover_url,
             color: node
                 .color
                 .and_then(|value| rustok_ui_core::normalize_css_hex_color(value.as_str())),
@@ -1212,6 +1218,8 @@ mod category_connection_tests {
                 description: None,
                 icon: None,
                 color: None,
+                image_url: None,
+                cover_url: None,
                 topic_count: 0,
                 reply_count: 0,
                 children: Vec::new(),

@@ -286,11 +286,11 @@ fn resolve_header(
     settings: &RustokSettings,
 ) -> Result<TenantResolution, TenantResolutionError> {
     let primary = header_value(req, &settings.tenant.header_name)?;
-    let compatibility_slug = if settings
+    let primary_is_slug = settings
         .tenant
         .header_name
-        .eq_ignore_ascii_case("X-Tenant-Slug")
-    {
+        .eq_ignore_ascii_case("X-Tenant-Slug");
+    let compatibility_slug = if primary_is_slug {
         None
     } else {
         header_value(req, "X-Tenant-Slug")?
@@ -298,8 +298,15 @@ fn resolve_header(
 
     if let Some(identifier) = primary {
         let asserted_slug = compatibility_slug.map(validate_slug).transpose()?;
+        // The explicitly named slug header is always a slug selector, even
+        // when configured as primary and the slug happens to look like a UUID.
+        let identifier = if primary_is_slug {
+            ResolvedTenantIdentifier::Slug(validate_slug(identifier)?)
+        } else {
+            classify_identifier(identifier)?
+        };
         return Ok(TenantResolution {
-            identifier: classify_identifier(identifier)?,
+            identifier,
             source: TenantResolutionSource::Header,
             asserted_slug,
         });
@@ -511,6 +518,12 @@ fn validate_slug(value: &str) -> Result<String, TenantResolutionError> {
 
 fn classify_identifier(value: &str) -> Result<ResolvedTenantIdentifier, TenantResolutionError> {
     if let Ok(uuid) = TenantIdentifierValidator::validate_uuid(value) {
+        if uuid.is_nil() {
+            return Err(TenantResolutionError::InvalidIdentifier {
+                value: bounded_identifier_for_error(value),
+                reason: "nil tenant UUID is not a valid selector".to_owned(),
+            });
+        }
         return Ok(ResolvedTenantIdentifier::Uuid(uuid));
     }
 
@@ -828,6 +841,43 @@ mod tests {
             resolution.identifier,
             ResolvedTenantIdentifier::Slug("tenant".to_string())
         );
+    }
+
+    #[test]
+    fn configured_slug_header_preserves_uuid_shaped_slug_identity() {
+        let mut settings = RustokSettings::default();
+        settings.tenant.header_name = "x-tenant-slug".to_owned();
+        let slug = "550e8400-e29b-41d4-a716-446655440000";
+        let request = Request::builder()
+            .uri("/api/users")
+            .header("X-Tenant-Slug", slug)
+            .body(Body::empty())
+            .unwrap();
+        let resolution = resolve_request(&request, &settings).unwrap();
+        assert_eq!(
+            resolution.identifier,
+            ResolvedTenantIdentifier::Slug(slug.to_owned())
+        );
+        assert_eq!(resolution.source, TenantResolutionSource::Header);
+    }
+
+    #[test]
+    fn nil_uuid_header_is_rejected_before_lookup_or_fallback() {
+        let mut settings = RustokSettings::default();
+        settings.tenant.profile = TenantRuntimeProfile::Development;
+        settings.tenant.fallback_mode = TenantFallbackMode::DefaultTenant;
+        let request = Request::builder()
+            .uri("/api/users")
+            .header("X-Tenant-ID", Uuid::nil().to_string())
+            .header("X-Tenant-Slug", "demo")
+            .body(Body::empty())
+            .unwrap();
+        let error = resolve_request(&request, &settings).unwrap_err();
+        assert!(matches!(
+            error,
+            TenantResolutionError::InvalidIdentifier { .. }
+        ));
+        assert_eq!(error.status_code(), StatusCode::BAD_REQUEST);
     }
 
     #[test]

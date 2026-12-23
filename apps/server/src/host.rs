@@ -912,11 +912,34 @@ fn validate_auth_deployment(config: &crate::auth::AuthConfig, production: bool) 
     Ok(())
 }
 
+#[derive(Default)]
+struct DatabaseSecurityEnvironment {
+    username: Option<String>,
+    password: Option<String>,
+    hostaddr: Option<String>,
+}
+
 fn validate_database_deployment(database_uri: &str, production: bool) -> Result<()> {
     if !production {
         return Ok(());
     }
 
+    // SQLx initializes its connection options from libpq-compatible environment
+    // values before applying the connection URL. Validate the same sources.
+    validate_production_database_uri(
+        database_uri,
+        &DatabaseSecurityEnvironment {
+            username: read_optional_env("PGUSER")?,
+            password: read_optional_env("PGPASSWORD")?,
+            hostaddr: read_optional_env("PGHOSTADDR")?,
+        },
+    )
+}
+
+fn validate_production_database_uri(
+    database_uri: &str,
+    environment: &DatabaseSecurityEnvironment,
+) -> Result<()> {
     let database_uri = database_uri.trim();
     if database_uri.is_empty() {
         return Err(Error::BadRequest(
@@ -947,27 +970,50 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
     let username = decode_percent_encoded_component(parsed.username()).ok_or_else(|| {
         Error::BadRequest("Production database URI contains invalid percent-encoding".to_string())
     })?;
-    let password = match parsed.password() {
-        Some(password) => decode_percent_encoded_component(password).ok_or_else(|| {
-            Error::BadRequest(
-                "Production database URI contains invalid percent-encoding".to_string(),
-            )
-        })?,
-        None => String::new(),
-    };
+    let password = parsed
+        .password()
+        .map(|password| {
+            decode_percent_encoded_component(password).ok_or_else(|| {
+                Error::BadRequest(
+                    "Production database URI contains invalid percent-encoding".to_string(),
+                )
+            })
+        })
+        .transpose()?;
 
-    let username = username.to_ascii_lowercase();
-    let password = password.to_ascii_lowercase();
-    let uses_development_credentials = match username.as_str() {
-        "rustok" => password.starts_with("rustok"),
-        "postgres" => password.starts_with("postgres"),
-        "admin" => password.starts_with("admin"),
-        "root" => password.starts_with("root"),
-        "user" => password.starts_with("password"),
-        _ => false,
-    };
-    let uses_placeholder_credentials = known_placeholder_fragment(&username).is_some()
-        || known_placeholder_fragment(&password).is_some();
+    // SQLx also accepts query parameters that override authority credentials
+    // or the TCP address independently of the hostname used for TLS/SNI.
+    // Reject ambiguous repeated security selectors instead of relying on their
+    // order and validate both the explicit and the effective credentials.
+    let mut query_user = None;
+    let mut query_password = None;
+    let mut query_hostaddr = None;
+    for (key, value) in parsed.query_pairs() {
+        let slot = match key.as_ref() {
+            "user" => &mut query_user,
+            "password" => &mut query_password,
+            "hostaddr" => &mut query_hostaddr,
+            _ => continue,
+        };
+        if slot.replace(value.into_owned()).is_some() {
+            return Err(Error::BadRequest(format!(
+                "Production database URI contains repeated {key} parameters"
+            )));
+        }
+    }
+    let effective_username = query_user
+        .as_deref()
+        .or_else(|| (!username.is_empty()).then_some(username.as_str()))
+        .or(environment.username.as_deref())
+        .unwrap_or_default();
+    let effective_password = query_password
+        .as_deref()
+        .or(password.as_deref())
+        .or(environment.password.as_deref())
+        .unwrap_or_default();
+    let uses_forbidden_credentials =
+        forbidden_database_credentials(&username, password.as_deref().unwrap_or_default())
+            || forbidden_database_credentials(effective_username, effective_password);
 
     // PostgreSQL also accepts `host` in the query string. Inspect both URL authority
     // and query-parameter hosts so a hostless URI cannot silently fall back to a
@@ -981,7 +1027,19 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
                     .to_string(),
             )
         })?;
-    let mut configured_hosts = vec![authority_host.to_owned()];
+    let authority_host = decode_percent_encoded_component(authority_host).ok_or_else(|| {
+        Error::BadRequest("Production database URI contains invalid host encoding".to_string())
+    })?;
+    let mut configured_hosts = vec![authority_host];
+    if let Some(hostaddr) = query_hostaddr
+        .as_deref()
+        .or(environment.hostaddr.as_deref())
+    {
+        let address = hostaddr.parse::<std::net::IpAddr>().map_err(|_| {
+            Error::BadRequest("Production database hostaddr must be a valid IP address".to_string())
+        })?;
+        configured_hosts.push(address.to_string());
+    }
     configured_hosts.extend(
         parsed.query_pairs().filter_map(|(key, value)| {
             key.eq_ignore_ascii_case("host").then(|| value.into_owned())
@@ -1036,11 +1094,7 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
         Error::BadRequest("Production database URI contains invalid percent-encoding".to_string())
     })?;
 
-    if uses_development_credentials
-        || uses_placeholder_credentials
-        || host_is_local
-        || host_is_placeholder
-    {
+    if uses_forbidden_credentials || host_is_local || host_is_placeholder {
         return Err(Error::BadRequest(
             "Production database configuration must not use development credentials or local placeholders"
                 .to_string(),
@@ -1048,6 +1102,22 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
     }
 
     Ok(())
+}
+
+fn forbidden_database_credentials(username: &str, password: &str) -> bool {
+    let username = username.to_ascii_lowercase();
+    let password = password.to_ascii_lowercase();
+    let uses_development_credentials = match username.as_str() {
+        "rustok" => password.starts_with("rustok"),
+        "postgres" => password.starts_with("postgres"),
+        "admin" => password.starts_with("admin"),
+        "root" => password.starts_with("root"),
+        "user" => password.starts_with("password"),
+        _ => false,
+    };
+    uses_development_credentials
+        || known_placeholder_fragment(&username).is_some()
+        || known_placeholder_fragment(&password).is_some()
 }
 
 fn decode_percent_encoded_component(value: &str) -> Option<String> {
@@ -2319,6 +2389,62 @@ mod tests {
         )
         .expect_err("a query-only host must not replace the URI authority");
         assert!(error.to_string().contains("explicit host"));
+    }
+
+    #[test]
+    fn production_checks_effective_postgres_query_credentials_and_address() {
+        use super::{DatabaseSecurityEnvironment, validate_production_database_uri};
+
+        let environment = DatabaseSecurityEnvironment::default();
+        for uri in [
+            "postgres://app:secret@prod-db.internal/rustok?user=postgres&password=postgres",
+            "postgres://postgres:secret@prod-db.internal/rustok?password=postgr%65s",
+            "postgres://app:secret@prod-db.internal/rustok?password=change%5Fme",
+            "postgres://app:secret@prod-db.internal/rustok?hostaddr=127.0.0.1",
+            "postgres://app:secret@prod-db.internal/rustok?hostaddr=%3A%3Affff%3A127.0.0.1",
+            "postgres://app:secret@prod-db.internal/rustok?hostaddr=0.0.0.0",
+            "postgres://app:secret@prod-db.internal/rustok?hostaddr=not-an-ip",
+            "postgres://app:secret@prod-db.internal/rustok?user=app&user=other",
+            "postgres://app:secret@%2Fvar%2Frun%2Fpostgresql/rustok",
+        ] {
+            assert!(validate_production_database_uri(uri, &environment).is_err());
+        }
+        validate_production_database_uri(
+            "postgres://app:secret@prod-db.internal/rustok?user=other&password=strong-secret&hostaddr=10.20.30.40",
+            &environment,
+        )
+        .expect("safe explicit remote overrides remain supported");
+    }
+
+    #[test]
+    fn production_checks_postgres_environment_overrides_when_url_is_silent() {
+        use super::{DatabaseSecurityEnvironment, validate_production_database_uri};
+
+        let environment = DatabaseSecurityEnvironment {
+            username: Some("postgres".into()),
+            password: Some("postgres".into()),
+            hostaddr: None,
+        };
+        assert!(
+            validate_production_database_uri("postgres://prod-db.internal/rustok", &environment)
+                .is_err()
+        );
+        let environment = DatabaseSecurityEnvironment {
+            hostaddr: Some("::1".into()),
+            ..Default::default()
+        };
+        assert!(
+            validate_production_database_uri(
+                "postgres://app:secret@prod-db.internal/rustok",
+                &environment
+            )
+            .is_err()
+        );
+        validate_production_database_uri(
+            "postgres://app:secret@prod-db.internal/rustok?hostaddr=10.20.30.40",
+            &environment,
+        )
+        .expect("a safe URL hostaddr overrides the environment, as in SQLx");
     }
 
     #[test]

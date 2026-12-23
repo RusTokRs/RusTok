@@ -299,7 +299,7 @@ fn strip_runner_token_header(request: &mut Request<Body>) {
 
 pub(super) fn runner_token_is_valid(ctx: &ServerRuntimeContext, request: &Request<Body>) -> bool {
     let settings = &ctx.settings().registry.remote_executor;
-    if !settings.enabled {
+    if !settings.enabled || settings.validate_timing().is_err() {
         return false;
     }
     let Some(expected) = settings.shared_token.as_deref() else {
@@ -309,10 +309,10 @@ pub(super) fn runner_token_is_valid(ctx: &ServerRuntimeContext, request: &Reques
 }
 
 fn validate_runner_token(headers: &axum::http::HeaderMap, expected: &str) -> bool {
-    let expected_trimmed = expected.trim().trim_matches('"').trim();
-    if expected_trimmed.is_empty() {
+    let Some(expected_trimmed) = crate::common::settings::normalize_registry_runner_token(expected)
+    else {
         return false;
-    }
+    };
     let mut values = headers.get_all("x-rustok-runner-token").iter();
     let Some(first) = values.next() else {
         return false;

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import Link from '@/shared/locale/shopper-navigation';
+import { ForumCategoryImage } from './category-media';
 import { forumCategoryLink } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
 import type { ForumCategoryListItem } from '../api/forum';
@@ -119,6 +120,7 @@ export function CategoryRail({
                   <div>
                     <h4 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
                       {isSubcategory && <span className="text-xs text-muted-foreground">↳</span>}
+                      <ForumCategoryImage url={category.imageUrl} fallback={category.icon || category.name.slice(0, 1).toUpperCase()} className="h-6 w-6 rounded-md bg-primary/10 text-xs text-primary" />
                       <span>{category.name}</span>
                     </h4>
                     <p className="mt-1 text-xs text-muted-foreground" dir="ltr">

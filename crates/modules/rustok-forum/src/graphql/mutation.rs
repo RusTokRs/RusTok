@@ -1310,6 +1310,8 @@ fn map_category(category: CategoryResponse) -> GqlForumCategory {
         description: category.description,
         icon: category.icon,
         color: category.color,
+        image_url: None,
+        cover_url: None,
         parent_id: category.parent_id,
         position: category.position,
         topic_count: category.topic_count,
