@@ -40,6 +40,22 @@ pub enum StorefrontSection {
 }
 
 impl StorefrontSection {
+    pub(crate) fn validate_layout(
+        self,
+        body_html: &str,
+    ) -> Result<(), rustok_page_builder::forum_workspace_analysis::ForumLayoutIssue> {
+        use rustok_page_builder::forum_workspace_analysis::{
+            ForumLayoutSurface, validate_forum_layout,
+        };
+
+        let surface = match self {
+            Self::Forum | Self::ForumCategory => ForumLayoutSurface::Listing,
+            Self::ForumTopic => ForumLayoutSurface::Topic,
+            Self::Shop | Self::Blog => return Ok(()),
+        };
+        validate_forum_layout(body_html, surface)
+    }
+
     const fn homepage_slot(self) -> ChannelHomepageSlot {
         match self {
             Self::Shop => ChannelHomepageSlot::Shop,
@@ -250,16 +266,36 @@ impl PageService {
         else {
             return Ok(None);
         };
-        self.storefront_assigned_landing(
-            tenant_id,
-            page_id,
-            &locale,
-            default_locale,
-            channel.map(|selected| selected.slug.as_str()),
-            allow_locale_fallback,
-            cache,
-        )
-        .await
+        let landing = self
+            .storefront_assigned_landing(
+                tenant_id,
+                page_id,
+                &locale,
+                default_locale,
+                channel.map(|selected| selected.slug.as_str()),
+                allow_locale_fallback,
+                cache,
+            )
+            .await?;
+
+        // Channel owns the assignment, but its page can be republished, rolled
+        // back or rebound independently. Validate the actual immutable snapshot,
+        // including a permitted locale fallback, on every forum layout read.
+        // An incompatible layout must not suppress the route-owned live forum.
+        Ok(landing.filter(|entry| {
+            let Err(issue) = section.validate_layout(&entry.body_html) else {
+                return true;
+            };
+            tracing::debug!(
+                %tenant_id,
+                %page_id,
+                section = ?section,
+                locale = %entry.locale,
+                %issue,
+                "Ignoring incompatible published forum layout"
+            );
+            false
+        }))
     }
 
     async fn storefront_assigned_landing(

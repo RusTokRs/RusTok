@@ -84,8 +84,12 @@ Six narrow JSON reviews (named stateful SHA-256 update, a named digest
 result formatted at return, a direct file-local digest helper, defaulted
 serialization used as an ordinary fingerprint, checked byte count,
 and casted byte count compared with a field limit)
-share selected-function binding, CFG and fixpoint analysis. The query
-indexes local occurrences once per root and charges bounded source/operand
+share selected-function binding, CFG and fixpoint analysis. Selection
+matches exact file-level function and method bodies without descending
+into unrelated bodies or inline modules. The selected root retains its
+ordinary local limits, lexical and enclosing cfg/test context. This
+prevents unrelated discovery depth from hiding independent findings.
+The query indexes local occurrences once per root and charges bounded source/operand
 walks only for selected sinks. This remains a bounded single-use check:
 unknown effects, conditional or unsupported shapes and exhausted work
 can withhold the corresponding advisory. The six families admit at most

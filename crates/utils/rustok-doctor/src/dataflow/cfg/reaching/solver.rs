@@ -2772,7 +2772,8 @@ pub(crate) fn visit_named_call_origins<P: Copy>(
 /// the corresponding access must match. Mutable/indirect places are excluded.
 /// The query verifies one modeled root occurrence and checks hidden effects
 /// on the route to the selected sink; it is not global liveness or a proof
-/// about opaque effects after the sink or other execution roots.
+/// about opaque effects after the sink or other execution roots. When
+/// selected, roots must be exact file-level function or method bodies.
 pub(crate) fn visit_single_use_call_origins<'ast>(
     file: &'ast syn::File,
     selected_roots: Option<&[&syn::Block]>,
@@ -2786,7 +2787,7 @@ pub(crate) fn visit_single_use_call_origins<'ast>(
     }
     let flow = match selected_roots {
         Some([]) => return false,
-        Some(roots) => FileFlow::selected_functions(file, roots),
+        Some(roots) => FileFlow::selected_top_level_functions(file, roots),
         None => FileFlow::analyze(file),
     };
     let solved = FileSolutions::<()>::solve(&flow);
@@ -4736,7 +4737,7 @@ mod tests {
                 Some(function.block.as_ref())
             })
             .collect();
-        let flow = FileFlow::selected_functions(&file, &blocks);
+        let flow = FileFlow::selected_top_level_functions(&file, &blocks);
         let solved = FileSolutions::<()>::solve(&flow);
         assert!(!solved.incomplete);
         let graph_nodes: usize = flow

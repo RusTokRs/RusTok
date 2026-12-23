@@ -107,8 +107,13 @@ The isolated authoring canvas labels empty Forum slots in the editor language;
 these visual placeholders are not included in the published artifact.
 New Forum assignments validate the exact released HTML for the selected route type.
 Duplicate, non-empty, unsupported or incompatible Forum markers are rejected before
-the Channel assignment is changed. Existing layouts without live markers are
-still valid decoration; already assigned layouts retain the safe storefront fallback. Shop, Blog, Forum and category decoration appear only if the required modules are
+the Channel assignment is changed. Layouts without live markers remain valid
+decoration. Because a page can be published, rolled back or rebound after assignment,
+Pages revalidates the selected immutable artifact (including an authorized locale
+fallback) on each public Forum section read. An incompatible artifact is omitted;
+the built-in Forum view remains available and the Channel assignment is unchanged.
+Republishing a compatible layout restores it automatically. Shop, Blog, Forum and
+category decoration appear only if the required modules are
 enabled in the selected channel. These assignments do not change Product,
 navigation, checkout or existing URLs. Channel owns the stored configuration and
 the revision used for updates; Pages owns the published artifact and rechecks its

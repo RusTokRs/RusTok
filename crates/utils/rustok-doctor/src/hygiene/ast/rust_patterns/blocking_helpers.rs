@@ -606,6 +606,12 @@ mod flow_preview {
         assert!(lines[origin - 1].contains("fs::read(&src).unwrap_or_default()"));
         assert!(lines[sink - 1].contains("fs::write(&bootstrap, content)"));
         assert!(!incomplete, "{path}: unexpected incomplete flow");
+        let unrelated = format!(
+            "fn unrelated() {{ let _ = {}0{}; }}\n{source}",
+            "{ ".repeat(50),
+            " }".repeat(50),
+        );
+        assert_eq!(observe(&unrelated), (vec![(origin + 1, sink + 1)], false));
         let corrected = source.replace("fs::read(&src).unwrap_or_default()", "fs::read(&src)?");
         assert!(observe(&corrected).0.is_empty());
         let reused = source.replace(

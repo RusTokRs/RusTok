@@ -407,9 +407,9 @@ impl<'ast> FileFlow<'ast> {
         )
     }
 
-    fn selected_functions(file: &'ast syn::File, blocks: &[&syn::Block]) -> Self {
+    fn selected_top_level_functions(file: &'ast syn::File, blocks: &[&syn::Block]) -> Self {
         Self::from_discovered(
-            FileAnalysis::selected_functions(file, BindingLimits::default(), blocks),
+            FileAnalysis::selected_top_level_functions(file, BindingLimits::default(), blocks),
             MAX_QUERY_WORK,
         )
     }

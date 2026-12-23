@@ -3234,6 +3234,27 @@ fn json_flow_candidate_limit_preserves_admitted_roots_and_direct_reviews() {
 }
 
 #[test]
+fn selected_json_flow_ignores_unrelated_nested_execution_roots() {
+    // The ordinary discovery traversal has a depth ceiling. An unrelated
+    // deeply nested expression preceding a selected file-root function
+    // should not prevent the independent single-use proof.
+    let mut source = String::from("fn unrelated() { let _ = ");
+    source.push_str(&"{ ".repeat(50));
+    source.push('0');
+    source.push_str(&" }".repeat(50));
+    source.push_str("; }\n");
+    source.push_str(
+        "fn count(value: &Value) -> Result<u64, Error> {\n    let bytes = serde_json::to_vec(value)?; // review\n    u64::try_from(bytes.len()).map_err(size_error)\n}\n",
+    );
+    let found: Vec<_> = rustok_doctor::scan_source(Path::new("src/unrelated_depth.rs"), &source)
+        .into_iter()
+        .filter(|finding| finding.rule_name == "JSON Buffer Retained Only for a Checked Byte Count")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(found, [3]);
+}
+
+#[test]
 fn json_string_size_review_preserves_retained_bytes() {
     let source = r#"
 fn direct(value: &Value) -> Result<usize, Error> {

@@ -820,14 +820,15 @@ fn workspace(
 }
 
 fn validate_forum_assignment(section: &str, body_html: &str) -> Result<()> {
-    use rustok_page_builder::forum_workspace_analysis::{ForumLayoutSurface, validate_forum_layout};
+    use crate::services::StorefrontSection;
 
-    let surface = match section {
-        "forum" | "forum_category" => ForumLayoutSurface::Listing,
-        "forum_topic" => ForumLayoutSurface::Topic,
+    let section = match section {
+        "forum" => StorefrontSection::Forum,
+        "forum_category" => StorefrontSection::ForumCategory,
+        "forum_topic" => StorefrontSection::ForumTopic,
         _ => return Ok(()),
     };
-    validate_forum_layout(body_html, surface).map_err(|issue| {
+    section.validate_layout(body_html).map_err(|issue| {
         async_graphql::Error::new(format!("Forum layout is invalid: {issue}"))
             .extend_with(|_, extensions| {
                 extensions.set("code", "PAGES_FORUM_LAYOUT_INVALID");

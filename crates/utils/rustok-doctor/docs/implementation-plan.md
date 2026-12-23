@@ -720,6 +720,47 @@ parse failures, exit 0, worker 1/4 JSON equal. No Product scan, owner code
 edit, new executable ID, or manual full CI run. This closes the observed
 batch-admission regression; further coverage work requires a new witness.
 
+### D03: isolate selected top-level roots from unrelated discovery — 2026-12-23
+
+The shared single-use query already limited binding, CFG and fixpoint
+analysis to exact selected roots, but its initial discovery still traversed
+every execution root. An unrelated function with 50 nested blocks preceding
+a supported checked-count function exhausted discovery nesting and hid the
+later advisory. Inserting the same independent function before the real
+Pages build script likewise removed the existing read-to-write consequence
+while keeping the original I/O review. Both reproduce on `7ac1b8f`; the
+ordinary standalone scans have zero AST parse failures.
+
+All six JSON consumers and the build-script consumer select exact file-root
+functions or direct methods of file-level implementations. Selected-root
+discovery now uses an identity set and visits only top-level item/member
+headers, preserving file/item/member cfg and test context. It registers the
+requested root without recursively discovering its body or inline modules.
+The selected body still receives ordinary bounded binding, CFG, fixpoint
+and opaque-effect checks. Full-file discovery is unchanged, including
+its depth and resource failure status. Unsupported nested, detached,
+and test-only identities are not admitted; no new rule or proof shape.
+The 64-root/128-accounted-call and 500,000 work ceilings are unchanged.
+
+Standalone CLI replay: checked-count advisory 0→1 at line 3; augmented
+Pages build script retains one original file-read observation and recovers
+its exact write consequence (read line 23, write line 24). Both after
+reports byte-identical at workers 1/4, no parse failures. The real
+unmodified Pages owner file and corrected/reuse/shadow controls remain
+covered by the existing focused shared-flow fixture. This is analyzer
+reliability evidence, not a new owner defect.
+
+Current real corpus on exact previous head `7ac1b8f` (main parent
+`363bd463`): 1,172 Rust files in Modules, Page Builder, Pages, Blog,
+Sandbox, Installer and Docs; all seven reports byte-identical (274
+findings), zero AST parse failures. Nine focused hygiene tests and ten
+common binding/flow tests passed, including the selected-root local-depth
+failure and independent later root, conditional/test identity, full-file
+aggregate budget and real owner build-script controls. Strict source
+delta on five Rust files: three baseline matches omitted, zero new
+findings or parse failures, exit 0, identical worker 1/4 JSON.
+No new IDs, owner edits, Product scan or manually dispatched full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
