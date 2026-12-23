@@ -384,6 +384,60 @@ baseline finding, found zero new findings and zero AST failures, exit 0 and
 identical JSON at worker settings 1/4. No new IDs, Product work, owner edits
 or manual full CI.
 
+### JSON buffers materialized solely for SHA-256 — 2026-12-23
+
+Continued PR #4925 at `9399240e3d43f9539ac1b7db2cdb46284460f87f`. Main
+refreshed to `2e3b001f36594b09493f35ac32eddaacad75ab66`; affected owner sources,
+Doctor inputs and all 61 resolved Doctor lock package records unchanged.
+The existing
+`P-RUST-INTERMEDIATE-COLLECT` advisory now recognizes a qualified propagated
+`serde_json::to_vec` directly consumed by SHA-256, or an adjacent immutable
+local moved to SHA-256 at a visible root function/impl-method return. The
+SHA name must be explicitly qualified or directly imported from `sha2` in
+the root file. Local item shadows, shadowing generics, test/conditional roots,
+unknown aliases, nested roots, borrowed buffers, `expect`/fallback encoders
+and separately used bytes are not promoted. The supported return wrappers
+are bounded to eight steps; conventional literal/two-argument `format!`
+uses a 64-token ceiling. A top-level item/tail check, gated on `Sha256` and
+`to_vec` source tokens, does not add another full AST traversal. The existing
+serialization source matcher is shared with the byte-count rule.
+
+Exact selected-rule before/after on 30 non-Product Rust files: 2 → 26,
+24 additional observations in 22 files, zero removed and zero AST failures.
+Page Builder static resource limits:317, publish runtime:120, sanitization:163;
+server moderation recovery:407; Outbox idempotency:1272 and consumer
+positions:375; Migration verification:190; Marketplace balance:72,
+payout:63, commission:63, allocation:62 receipts; Payment refund:263;
+Order receipts:54; Tenant service:1323; Alloy generation:191, deletion:56,
+evolution:84/147/203, review:80, retention:63; Media image:141; Pages
+rollback:489; Moderation:591. Eight other files have no new observations.
+Modules upload and Media public image keep bytes for additional operations;
+Workflow continuation, Events schema, transition receipts, Modules policy,
+AI policy and API manifest hash have nested, expect/fallback, borrowed,
+canonical assembly or helper-owned forms outside this review. These are
+unassessed shapes, not evidence of their efficiency; don't repeat the same
+scan without new supported evidence.
+
+Typed local replay on pinned Rust 1.100.1, serde_json 1.0.157, sha2 0.11.3,
+using the same representative Unicode JSON value as the count probe: both
+whole-buffer and streaming `serde_json::to_writer` into a digest-updating
+writer produced identical SHA-256 on 14,000,035 encoded bytes and additional
+small values; both returned the same serialization error for non-string
+tuple map keys, without returning a digest. Buffer capacity 16,777,216
+bytes versus 104-byte digest writer state (no output Vec). Three alternating
+debug processes measured peak RSS KiB 32,804/32,676/32,924 versus
+20,720/20,696/20,700; median difference about 11.8 MiB. Timings are noisy and
+not a production throughput claim. Typed Clippy all/pedantic/nursery emitted
+no warnings. Preserve the exact byte/digest and error contract, especially
+receipt hashes, rather than blindly changing canonicalization or ordering.
+Three targeted hygiene tests passed (the new five-case digest regression
+previously returned zero, existing direct/named byte-count controls unchanged).
+Strict Doctor Clippy, fmt and staged remediation/dependency checks passed.
+Strict comparison against `9399240` scanned four Rust files, omitted one
+baseline finding, found zero new findings and zero AST failures, exit 0 with
+identical JSON at worker settings 1/4. No new rule ID, owner edits, Product
+scans or manual full CI dispatch.
+
 ### Plan status and release boundary
 
 | Phase | Current status |

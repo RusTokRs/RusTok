@@ -24,6 +24,8 @@ const DEFAULT_LEVELS = ['h2', 'h3'] as const;
 export interface TableOfContentsProps {
   /** Explicit sections for surfaces whose navigation targets are not HTML headings. */
   items?: readonly TocItem[];
+  /** Optional owner-controlled active section (for example, the forum timeline). */
+  activeItemId?: string;
   /**
    * CSS selector for the content container containing headings.
    * Defaults to targeting rich text containers and standard content ids
@@ -84,6 +86,7 @@ function generateSlug(text: string, index: number): string {
  */
 export function TableOfContents({
   items,
+  activeItemId,
   contentSelector = '[data-richtext], #article-body, #product-description, #forum-post, main article',
   locale = 'en',
   minHeadings = 2,
@@ -94,7 +97,8 @@ export function TableOfContents({
 }: TableOfContentsProps): React.JSX.Element | null {
   const [scannedHeadings, setScannedHeadings] = useState<TocItem[]>([]);
   const headings = items ?? scannedHeadings;
-  const [activeId, setActiveId] = useState<string>('');
+  const [observedId, setObservedId] = useState<string>('');
+  const activeId = activeItemId ?? observedId;
 
   useEffect(() => {
     if (items) return;
@@ -141,14 +145,14 @@ export function TableOfContents({
   }, [contentSelector, levels, items]);
 
   useEffect(() => {
-    if (headings.length < minHeadings || typeof IntersectionObserver === 'undefined') return;
+    if (activeItemId !== undefined || headings.length < minHeadings || typeof IntersectionObserver === 'undefined') return;
 
     // IntersectionObserver to dynamically highlight current heading
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
-            setActiveId(entry.target.id);
+            setObservedId(entry.target.id);
           }
         });
       },
@@ -166,7 +170,7 @@ export function TableOfContents({
     return () => {
       observer.disconnect();
     };
-  }, [headings, minHeadings]);
+  }, [headings, minHeadings, activeItemId]);
 
   if (headings.length < minHeadings) {
     return null;
@@ -182,7 +186,7 @@ export function TableOfContents({
       const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       target.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'start' });
       if (target.hasAttribute('tabindex')) target.focus({ preventScroll: true });
-      setActiveId(id);
+      if (activeItemId === undefined) setObservedId(id);
       const hash = `#${encodeURIComponent(id)}`;
       if (window.location.hash !== hash) window.history.pushState(null, '', hash);
     }

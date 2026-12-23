@@ -653,3 +653,19 @@ admission. No hot-switch capability is claimed by this plan.
 
 ### Host counter boundary — 2026-12-23
 Both memory and distributed fixed-window admission counters now live behind CacheService and FixedWindowCounter. The server preserves identity, quota and HTTP policy, but no longer holds a backend-specific counter implementation, Moka dependency or production Redis SDK dependency. Redis client access is owner-private. Cache values and coordination are distinct: no quota fallback or eviction is introduced. The independent owner-admission CI job covers memory-only builds, real Redis sharing across services and existing HTTP fail-closed policy.
+
+### Tenant-local fences and settings document ownership — 2026-12-23
+
+The bounded local tenant version fence is now a Cache-owned primitive
+shared by the host's channel and locale L1 caches. Its overflow and
+full-registry invalidation behavior remains fail-closed; test injection is
+available only with the explicit test-support feature. It is not the
+durable shared namespace generation.
+
+Deployment policy, admin document validation, secret redaction and
+credential-free immutable target mirroring are implemented inside Cache.
+The host persists only the owner-prepared document and retains its
+transaction/CAS and authorization. Mirroring rejects a changed ACL username,
+target URL or query options; neither a missing target nor a different
+target may inherit a stored secret. Operator settings Debug does not
+expose raw credentials, including malformed URLs.

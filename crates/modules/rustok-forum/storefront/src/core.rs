@@ -385,6 +385,34 @@ pub(crate) fn thread_post_number(value: &str) -> Option<NonZeroUsize> {
     NonZeroUsize::new(number as usize)
 }
 
+/// One-based post whose top has crossed the reading line. A missing DOM
+/// measurement must not replace an otherwise valid current reading position.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn thread_post_at_offset(
+    loaded_posts: usize,
+    line: f64,
+    mut top_at: impl FnMut(usize) -> Option<f64>,
+) -> Option<usize> {
+    if loaded_posts == 0 || !line.is_finite() {
+        return None;
+    }
+    let mut low = 0;
+    let mut high = loaded_posts;
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let top = top_at(middle.checked_add(1)?)?;
+        if !top.is_finite() {
+            return None;
+        }
+        if top <= line {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    Some(low.max(1))
+}
+
 pub(crate) fn thread_reply_index(post: NonZeroUsize) -> Option<usize> {
     post.get().checked_sub(2)
 }
@@ -869,6 +897,27 @@ mod tests {
         assert_eq!(forum_storefront_quote_revision(None), None);
         assert!(forum_storefront_composer_has_text(" a "));
         assert!(!forum_storefront_composer_has_text("   \n "));
+    }
+
+    #[test]
+    fn reply_cursor_walk_reading_position_tracks_viewport_not_loaded_count() {
+        let tops = [-200.0, 50.0, 400.0, 900.0];
+        for (line, current) in [(-300.0, 1), (0.0, 1), (50.0, 2), (399.0, 2), (900.0, 4)] {
+            assert_eq!(
+                thread_post_at_offset(tops.len(), line, |post| tops.get(post - 1).copied()),
+                Some(current)
+            );
+        }
+        assert_eq!(thread_post_at_offset(0, 200.0, |_| None), None);
+        assert_eq!(thread_post_at_offset(4, 200.0, |_| None), None);
+        assert_eq!(thread_post_at_offset(4, 200.0, |_| Some(f64::NAN)), None);
+        let mut measurements = 0;
+        let position = thread_post_at_offset(10_000, 6_234.0, |post| {
+            measurements += 1;
+            Some(post as f64)
+        });
+        assert_eq!(position, Some(6_234));
+        assert!(measurements <= 15);
     }
 
     #[test]

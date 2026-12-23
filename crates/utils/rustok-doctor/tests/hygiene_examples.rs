@@ -2364,6 +2364,82 @@ struct TestOnlyPacked {
 }
 
 #[test]
+fn json_digest_reviews_only_buffers_consumed_by_sha256() {
+    let source = r#"
+use sha2::{Digest, Sha256};
+fn direct(value: &Value) -> Result<String, Error> {
+    Ok(hex::encode(Sha256::digest(serde_json::to_vec(value)?))) // report here
+}
+fn named(value: &Value) -> Result<String, Error> {
+    let encoded = serde_json::to_vec(value).map_err(convert)?; // report here
+    Ok(hex::encode(Sha256::digest(encoded)))
+}
+struct Owner;
+impl Owner {
+    fn chained(&self) -> Result<String, Error> {
+        let bytes = serde_json::to_vec(self).map_err(convert)?; // report here
+        Ok(Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+    fn formatted(&self) -> Result<String, Error> {
+        let bytes = serde_json::to_vec(self)?; // report here
+        Ok(format!("sha256:{}", hex::encode(Sha256::digest(bytes))))
+    }
+}
+fn explicit(value: &Value) -> Result<String, Error> {
+    Ok(hex::encode(sha2::Sha256::digest(serde_json::to_vec(value)?))) // report here
+}
+fn reused(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    store(&bytes)?;
+    Ok(hex::encode(Sha256::digest(bytes)))
+}
+fn borrowed(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    Ok(hex::encode(Sha256::digest(&bytes)))
+}
+fn custom(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    Ok(hex::encode(custom::Sha256::digest(bytes)))
+}
+fn shadowed(value: &Value) -> Result<String, Error> {
+    use custom::Sha256;
+    let bytes = serde_json::to_vec(value)?;
+    Ok(hex::encode(Sha256::digest(bytes)))
+}
+fn generic<Sha256>(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    Ok(hex::encode(Sha256::digest(bytes)))
+}
+#[cfg(test)]
+mod tests {
+    fn fixture(value: &Value) -> Result<String, Error> {
+        let bytes = serde_json::to_vec(value)?;
+        Ok(hex::encode(Sha256::digest(bytes)))
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/json_digest.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains("// report here"))
+        .map(|(index, _)| index + 1)
+        .collect();
+    assert_eq!(actual, expected);
+    let unimported = "fn digest(value: &Value) -> Result<String, Error> { Ok(hex::encode(Sha256::digest(serde_json::to_vec(value)?))) }";
+    assert!(
+        !rustok_doctor::scan_source(Path::new("src/no_import.rs"), unimported)
+            .iter()
+            .any(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+    );
+}
+
+#[test]
 fn named_json_buffer_size_guard_requires_bounded_length_only_uses() {
     let source = r#"
 fn first(value: &Value, max: usize) -> Result<(), Error> {

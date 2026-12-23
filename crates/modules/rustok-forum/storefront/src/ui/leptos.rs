@@ -13,7 +13,7 @@ use super::category_media::{ForumCategoryCover, ForumCategoryImage, ForumTopicCo
 use super::category_overview::CategoryOverview;
 use super::composer::{ComposerSignal, ForumComposer};
 use super::member_card::{ForumAuthorBadge, member_card_context};
-use super::timeline::TimelineScroller;
+use super::timeline::{TimelineScroller, thread_reading_position};
 use super::topic_cover::TopicCoverEditor;
 use super::topic_feed::{ForumFeedControls, ForumTopicFeed};
 use crate::core::{
@@ -1392,15 +1392,29 @@ fn ForumThreadPanel(
         "forum.thread.jumpIncomplete",
         "More replies remain. Use Jump to end again to keep going.",
     );
+    let posts_root = NodeRef::<leptos::html::Aside>::new();
+    let current_post = thread_reading_position(posts_root, replies);
+    let active_outline_id = Memo::new(move |_| {
+        let index = current_post
+            .get()
+            .checked_sub(2)
+            .and_then(|index| usize::try_from(index).ok());
+        replies.with(|page| {
+            index
+                .and_then(|index| page.items.get(index))
+                .map(|reply| thread_reply_anchor(&reply.id))
+                .unwrap_or_else(|| "forum-thread-top".to_owned())
+        })
+    });
 
     view! {
         <div class=if full_topic { "grid gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]" } else { "relative flex gap-3 xl:sticky xl:top-6 xl:self-start" }>
-            <aside class=if full_topic {
+            <aside node_ref=posts_root class=if full_topic {
                 "min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-6 lg:col-start-1 lg:row-start-1"
             } else {
                 "min-w-0 flex-1 space-y-4 rounded-[1.75rem] border border-border bg-card p-6 overflow-hidden"
             }>
-                <div class="scroll-mt-24 space-y-3" id="forum-thread-top" node_ref=thread_start tabindex="-1">
+                <div class="scroll-mt-24 space-y-3" id="forum-thread-top" node_ref=thread_start data-thread-post-number="1" tabindex="-1">
                 <div class="flex flex-wrap items-center gap-2">
                     <span class=forum_storefront_status_badge_class(status_class)>
                         {crate::i18n::status_label(
@@ -1550,7 +1564,7 @@ fn ForumThreadPanel(
                     </div>
                 }
             })}
-            <div class="rounded-[1.35rem] border border-border bg-background p-4">
+            <div data-forum-thread-replies="" class="rounded-[1.35rem] border border-border bg-background p-4">
                 <div class="flex items-center justify-between gap-3">
                     <h2 id=FORUM_THREAD_REPLIES_ANCHOR tabindex="-1" class="scroll-mt-24 text-sm font-semibold text-foreground">{replies_title}</h2>
                     <span class="text-xs text-muted-foreground">{replies_total_label}</span>
@@ -1601,7 +1615,7 @@ fn ForumThreadPanel(
                             }
                         }).collect_view();
                         view! {
-                            <div class="mt-4 space-y-3">{cards}</div>
+                            <div data-forum-reply-list="" class="mt-4 space-y-3">{cards}</div>
                         }
                         .into_any()
                     };
@@ -1721,8 +1735,8 @@ fn ForumThreadPanel(
                 } else {
                     "self-start space-y-3 lg:sticky lg:top-20"
                 }>
-                    {full_topic.then(|| view! { <TableOfContents items title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
-                    <TimelineScroller loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump
+                    {full_topic.then(|| view! { <TableOfContents items active_item_id=Signal::from(active_outline_id) title=outline_label.clone() sticky=false class="[&_ul]:max-h-40 lg:[&_ul]:max-h-[45vh]".to_string() /> })}
+                    <TimelineScroller current_post loaded_posts=loaded total_posts=total has_more paging_busy numbered_jump
                         on_jump_to_end=Callback::new(move |_| on_load_more.run(ForumReplyNavigation::End))
                         on_jump_to_post=Callback::new(move |post| on_load_more.run(ForumReplyNavigation::Post(post))) />
                 </div>
@@ -1837,7 +1851,7 @@ fn ReplyCard(
     );
 
     view! {
-        <article id=thread_reply_anchor(&reply_id) node_ref=node tabindex="-1"
+        <article id=thread_reply_anchor(&reply_id) node_ref=node data-thread-post-number=post_number.to_string() tabindex="-1"
             class="scroll-mt-24 rounded-[1.15rem] border border-border bg-card p-4 target:ring-2 target:ring-primary/40 focus:ring-2 focus:ring-primary/40">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <span class=forum_storefront_status_badge_class(status_class)>

@@ -21,6 +21,9 @@ use rustok_ui::{
 #[component]
 pub fn TableOfContents(
     #[prop(default = Vec::new())] items: Vec<TocItem>,
+    /// Optional owner-controlled current section, e.g. the forum timeline.
+    #[prop(optional)]
+    active_item_id: Option<Signal<String>>,
     #[prop(default = String::new())] html: String,
     #[prop(optional)] locale: Option<String>,
     #[prop(optional)] title: Option<String>,
@@ -88,13 +91,18 @@ pub fn TableOfContents(
                     .into_iter()
                     .map(|item| {
                         let link_href = format!("#{}", item.id);
-                        let item_class = toc_item_classes(item.level, false);
+                        let level = item.level;
+                        let item_id = item.id;
+                        let is_active = Memo::new(move |_| {
+                            active_item_id.is_some_and(|active| active.with(|id| id == &item_id))
+                        });
 
                         view! {
                             <li>
                                 <a
                                     href=link_href
-                                    class=item_class
+                                    class=move || toc_item_classes(level, is_active.get())
+                                    aria-current=move || is_active.get().then_some("location")
                                 >
                                     {item.text}
                                 </a>

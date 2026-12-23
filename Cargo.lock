@@ -13508,6 +13508,7 @@ dependencies = [
  "redis",
  "rustok-cache-ports",
  "rustok-core",
+ "rustok-runtime",
  "rustok-telemetry",
  "sea-orm-migration",
  "serde",

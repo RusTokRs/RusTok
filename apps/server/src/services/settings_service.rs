@@ -1,3 +1,4 @@
+use rustok_cache::preserve_cache_secret_fields;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
     TransactionTrait, sea_query::Expr,
@@ -150,7 +151,7 @@ impl SettingsValidator for EmailSettingsValidator {
     }
 }
 
-/// Built-in validator for the `cache` category.
+/// Built-in validator adapter for the Cache owner.
 pub struct CacheSettingsValidator;
 
 impl SettingsValidator for CacheSettingsValidator {
@@ -159,35 +160,7 @@ impl SettingsValidator for CacheSettingsValidator {
     }
 
     fn validate(&self, settings: &Value) -> Result<(), Vec<String>> {
-        let mut errors = Vec::new();
-
-        if let Some(port) = settings.get("redis_port") {
-            if let Some(n) = port.as_i64() {
-                if !(1..=65535).contains(&n) {
-                    errors.push("redis_port must be between 1 and 65535".to_string());
-                }
-            } else {
-                errors.push("redis_port must be an integer".to_string());
-            }
-        }
-
-        if let Some(db) = settings.get("redis_db") {
-            if let Some(n) = db.as_i64() {
-                if !(0..=255).contains(&n) {
-                    errors.push("redis_db must be between 0 and 255".to_string());
-                }
-            } else {
-                errors.push("redis_db must be an integer".to_string());
-            }
-        }
-
-        if !errors.is_empty() {
-            return Err(errors);
-        }
-
-        let parsed: rustok_cache::CacheSettings = serde_json::from_value(settings.clone())
-            .map_err(|e| vec![format!("Invalid cache settings schema: {e}")])?;
-        parsed.validate()
+        rustok_cache::validate_cache_settings_document(settings)
     }
 }
 
@@ -1049,22 +1022,7 @@ fn prepare_features_settings_for_write(
 fn redact_secrets(cat: &str, mut settings: Value) -> Value {
     match cat {
         category::EMAIL => settings = project_email_settings(&settings),
-        category::CACHE => {
-            if let Some(object) = settings.as_object_mut() {
-                if object.contains_key("redis_password") {
-                    object.insert("redis_password".to_string(), Value::String(String::new()));
-                }
-                if object.contains_key("redisPassword") {
-                    object.insert("redisPassword".to_string(), Value::String(String::new()));
-                }
-                if let Some(redis_url) = object.get("redis_url").and_then(Value::as_str) {
-                    // A parse failure is not evidence that a URL has no
-                    // password. Always apply the owner's fail-closed redaction.
-                    let redacted = rustok_cache::redis_url_without_password(redis_url);
-                    object.insert("redis_url".to_string(), Value::String(redacted));
-                }
-            }
-        }
+        category::CACHE => settings = rustok_cache::redact_cache_document(settings),
         category::OAUTH => {
             if let Some(object) = settings.as_object_mut() {
                 for key in ["client_secret", "clientSecret", "secret"] {
@@ -1239,163 +1197,21 @@ fn is_unique_violation(error: &sea_orm::DbErr) -> bool {
     )
 }
 
-fn preserve_cache_secret_fields(existing: Value, mut incoming: Value) -> Value {
-    let (Some(existing_object), Some(incoming_object)) =
-        (existing.as_object(), incoming.as_object_mut())
-    else {
-        return incoming;
-    };
-
-    // Secrets belong to a *target*, not to a document. `rustok_cache::same_redis_target` is the
-    // canonical identity (the password is excluded, scheme/host/port/database/username are not), so
-    // a save that redirects the cache to another target can never inherit the stored password and a
-    // redaction mask is never persisted as if it were the credential.
-    let existing_url = existing_object
-        .get("redis_url")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let incoming_url = incoming_object
-        .get("redis_url")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let same_target = !existing_url.is_empty()
-        && !incoming_url.is_empty()
-        && rustok_cache::same_redis_target(incoming_url, existing_url);
-
-    if !same_target {
-        let masked = Value::String(rustok_cache::REDACTED_SECRET.to_string());
-        for key in ["redis_password", "redisPassword"] {
-            if incoming_object.get(key) == Some(&masked) {
-                incoming_object.insert(key.to_string(), Value::String(String::new()));
-            }
-        }
-        return incoming;
-    }
-
-    // Reads redact the password inside `redis_url` (see `redact_secrets`). Without this step a
-    // save that only touches another field would persist the redacted URL and destroy the secret.
-    let restored_url = existing_object
-        .get("redis_url")
-        .and_then(Value::as_str)
-        .and_then(|existing_url| {
-            incoming_object
-                .get("redis_url")
-                .and_then(Value::as_str)
-                .and_then(|incoming_url| {
-                    rustok_cache::preserve_url_password(incoming_url, existing_url)
-                })
-        });
-    if let Some(restored_url) = restored_url {
-        incoming_object.insert("redis_url".to_string(), Value::String(restored_url));
-    }
-
-    let existing_password = existing_object
-        .get("redis_password")
-        .or_else(|| existing_object.get("redisPassword"))
-        .filter(|value| !value.as_str().unwrap_or_default().is_empty())
-        .filter(|value| value.as_str() != Some(rustok_cache::REDACTED_SECRET))
-        .cloned();
-
-    if let Some(existing_password) = existing_password {
-        for key in ["redis_password", "redisPassword"] {
-            let is_unset = incoming_object
-                .get(key)
-                .and_then(Value::as_str)
-                .is_some_and(|value| value.is_empty() || value == rustok_cache::REDACTED_SECRET);
-            if is_unset {
-                incoming_object.insert(key.to_string(), existing_password.clone());
-            }
-        }
-    } else {
-        // Nothing to restore: clear a mask so it is not stored as a credential.
-        for key in ["redis_password", "redisPassword"] {
-            if incoming_object
-                .get(key)
-                .and_then(Value::as_str)
-                .is_some_and(|value| value == rustok_cache::REDACTED_SECRET)
-            {
-                incoming_object.insert(key.to_string(), Value::String(String::new()));
-            }
-        }
-    }
-
-    incoming
-}
-
 /// Deployment-resolved cache settings: the only truthful description of the runtime target.
 fn deployment_cache_settings(ctx: &ServerRuntimeContext) -> rustok_cache::CacheSettings {
     let cache = crate::services::cache_runtime::ensure_cache_service(ctx);
     cache.settings_projection()
 }
 
-/// Redis target of a settings document, with the password stripped.
-///
-/// Passwords are secrets, not identity: a document that keeps pointing at the same target may
-/// carry a rotated password, but anything that changes scheme/host/port/database/mode is a
-/// different target and must be rejected for the deployment-owned cache category.
-fn cache_target_signature(settings: &rustok_cache::CacheSettings) -> (String, Option<String>) {
-    let target = settings
-        .resolved_url()
-        .map(|url| rustok_cache::redis_url_without_credentials(&url));
-    (settings.mode.clone(), target)
-}
-
-/// Restore the deployment password and refuse to redirect a running process.
-///
-/// The runtime resolves its Redis client once, at startup, from deployment configuration. A
-/// `cache` settings write therefore may only mirror that target; anything else would be a silent
-/// no-op, which is exactly the bug this helper removes.
+/// Audit mirror validation and credential handling belong to Cache. The
+/// host only persists its returned credential-free document.
 fn prepare_cache_settings_for_write(
     ctx: &ServerRuntimeContext,
-    mut incoming: Value,
+    incoming: Value,
 ) -> Result<Value, SettingsError> {
-    let deployment = deployment_cache_settings(ctx);
-    let deployment_value = serde_json::to_value(&deployment).ok();
-
-    if let Some(incoming_object) = incoming.as_object_mut() {
-        let deployment_url = deployment_value
-            .as_ref()
-            .and_then(|value| value.get("redis_url"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let restored = incoming_object
-            .get("redis_url")
-            .and_then(Value::as_str)
-            .and_then(|incoming_url| {
-                rustok_cache::preserve_url_password(incoming_url, &deployment_url)
-            });
-        if let Some(restored) = restored {
-            incoming_object.insert("redis_url".to_string(), Value::String(restored));
-        }
-    }
-
-    let parsed: rustok_cache::CacheSettings =
-        serde_json::from_value(incoming.clone()).map_err(|error| {
-            SettingsError::ValidationFailed(vec![format!("Invalid cache settings schema: {error}")])
-        })?;
-
-    if cache_target_signature(&parsed) != cache_target_signature(&deployment) {
-        return Err(SettingsError::ValidationFailed(vec![
-            "cache Redis target is deployment configuration (rustok.cache.redis_url / \
-             RUSTOK_REDIS_URL / REDIS_URL): change it there and restart, the settings API cannot \
-             redirect a running cache runtime"
-                .to_string(),
-        ]));
-    }
-
-    // The stored row is an audit mirror that the runtime never reads, so it must not become a
-    // second copy of the deployment secret. The response is redacted by `redact_secrets` anyway;
-    // this keeps the *stored* document free of credentials.
-    // Mirror canonical runtime fields, not redundant host/port values supplied
-    // by the client alongside an explicit URL.
-    let mut storable = deployment;
-    storable.redis_password.clear();
-    let storable_url = rustok_cache::redis_url_without_credentials(storable.redis_url.trim());
-    storable.redis_url = storable_url;
-    serde_json::to_value(&storable).map_err(|error| {
-        SettingsError::ValidationFailed(vec![format!("Invalid cache settings schema: {error}")])
-    })
+    crate::services::cache_runtime::ensure_cache_service(ctx)
+        .prepare_settings_audit_mirror(incoming)
+        .map_err(SettingsError::ValidationFailed)
 }
 
 // Construct the active projection without serializing deployment credentials.
@@ -1723,13 +1539,13 @@ mod tests {
     }
 
     #[test]
-    fn empty_redis_password_preserves_existing_secret() {
+    fn empty_redis_password_cannot_restore_secret_without_target_identity() {
         let value = preserve_cache_secret_fields(
             json!({ "redis_password": "super-secret" }),
             json!({ "redis_password": "", "mode": "redis" }),
         );
 
-        assert_eq!(value["redis_password"], "super-secret");
+        assert_eq!(value["redis_password"], "");
     }
 
     #[test]

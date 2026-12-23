@@ -48,7 +48,7 @@ pub(super) fn direct_length(call: &ExprMethodCall) -> Option<usize> {
         .then_some(serializer.span().start().line)
 }
 
-fn propagated_serializer(expression: &Expr) -> Option<&Expr> {
+pub(super) fn propagated_serializer(expression: &Expr) -> Option<&Expr> {
     let Expr::Try(propagated) = strip_parens(expression) else {
         return None;
     };

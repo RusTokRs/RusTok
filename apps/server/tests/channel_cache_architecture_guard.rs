@@ -18,7 +18,7 @@ fn source(relative: &str) -> String {
 fn channel_cache_generations_are_bounded_and_fail_safe() {
     let channel = source("apps/server/src/middleware/channel.rs");
 
-    let versions = source("apps/server/src/services/cache_runtime.rs");
+    let versions = source("crates/modules/rustok-cache/src/tenant_local_versions.rs");
     for required in [
         "CHANNEL_CACHE_MAX_TENANT_VERSIONS",
         "versions: TenantCacheVersions",

@@ -9,6 +9,7 @@ mod admission_counter;
 mod backend_generation;
 mod backend_generation_recovery;
 mod backend_lifecycle;
+mod backend_status_monitor;
 mod backend_target;
 mod bounded_invalidation;
 mod cas_observability;
@@ -42,10 +43,12 @@ mod refresh;
 mod service;
 pub mod settings;
 mod settings_admin;
+mod settings_document;
 mod shared_backend;
 #[cfg(all(test, feature = "redis-cache"))]
 mod startup_recovery_tests;
 mod tenant_generation_observability;
+mod tenant_local_versions;
 mod typed;
 mod weighted;
 
@@ -60,14 +63,18 @@ pub use backend_lifecycle::ValueBackendQuiescence;
 pub use backend_target::{CandidateRedisValidation, PreparedCacheTarget};
 pub use module::CacheModule;
 pub use settings::{
-    CacheDeploymentMode, CacheSettings, DEFAULT_CACHE_MODE, DEFAULT_REDIS_DB, DEFAULT_REDIS_HOST,
-    DEFAULT_REDIS_MODE, DEFAULT_REDIS_PORT, REDACTED_SECRET, REDIS_URL_ENV_NAMES, RedisUrlError,
-    preserve_url_password, redis_url_has_password, redis_url_without_credentials,
-    redis_url_without_password, resolve_redis_url, same_redis_target,
+    CacheDeploymentMode, CacheDeploymentSettings, CacheSettings, DEFAULT_CACHE_MODE,
+    DEFAULT_REDIS_DB, DEFAULT_REDIS_HOST, DEFAULT_REDIS_MODE, DEFAULT_REDIS_PORT, REDACTED_SECRET,
+    REDIS_URL_ENV_NAMES, RedisUrlError, preserve_url_password, redis_url_has_password,
+    redis_url_without_credentials, redis_url_without_password, resolve_redis_url,
+    same_redis_target,
 };
 pub use settings_admin::{
     CacheSettingsAdminError, CacheSettingsAdminPort, CacheSettingsSnapshot,
     SharedCacheSettingsAdmin,
+};
+pub use settings_document::{
+    preserve_cache_secret_fields, redact_cache_document, validate_cache_settings_document,
 };
 
 pub use backend_generation::{
@@ -76,6 +83,7 @@ pub use backend_generation::{
     bind_cache_backend_generation_aliases, cache_backend_generation_registry_size,
     cache_backend_generation_snapshot, observe_cache_backend_generation,
 };
+pub use backend_status_monitor::CacheBackendStatusMonitor;
 pub use bounded_invalidation::{
     BoundedCacheInvalidationGapTracker, BoundedInvalidationTrackerError,
     DEFAULT_MAX_TRACKED_INVALIDATION_CHANNELS,
@@ -152,6 +160,7 @@ pub use tenant_generation_observability::{
     TenantGenerationListenerMetrics, format_tenant_generation_listener_prometheus_metrics,
     record_tenant_generation_listener_metrics,
 };
+pub use tenant_local_versions::{TenantCacheInvalidation, TenantCacheVersions};
 pub use typed::{TypedCacheLoadOptions, TypedCacheLoadResult};
 
 /// The host's cache service and deployment namespace, shared by module adapters.
