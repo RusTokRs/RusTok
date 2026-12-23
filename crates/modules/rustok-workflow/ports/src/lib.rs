@@ -18,12 +18,15 @@ pub struct StepContext {
     pub data: Value,
     pub effect_key: Option<String>,
     pub tenant_id: Option<Uuid>,
+    /// Authenticated origin, if the trigger has a human actor. Never payload data.
+    pub actor_id: Option<Uuid>,
 }
 
 impl Default for StepContext {
     fn default() -> Self {
         Self {
             tenant_id: None,
+            actor_id: None,
             effect_key: None,
             data: Value::Object(serde_json::Map::new()),
         }
@@ -86,6 +89,21 @@ impl StepOutput {
 pub trait WorkflowStep: Send + Sync {
     /// Name of this step type for logging
     fn step_type(&self) -> &'static str;
+
+    /// Pure configuration admission: no network, database or side effects.
+    /// Providers must reject invalid static inputs here, using the same parser
+    /// as execution. Existing providers without static configuration can keep
+    /// the default.
+    fn validate_config(&self, _config: &Value) -> WorkflowResult<()> {
+        Ok(())
+    }
+
+    /// Check current provider authority before the first effect of a plan.
+    /// Workflow calls validate_config separately; this check must not dispatch.
+    /// A binding must recheck authority at dispatch.
+    async fn validate_admission(&self, _config: &Value, _tenant: Uuid) -> WorkflowResult<()> {
+        Ok(())
+    }
 
     /// Execute the step, returning updated context or an error.
     async fn execute(&self, config: &Value, context: StepContext) -> WorkflowResult<StepOutput>;

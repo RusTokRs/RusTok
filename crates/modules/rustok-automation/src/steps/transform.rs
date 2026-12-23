@@ -11,27 +11,16 @@ impl WorkflowStep for TransformStep {
         "transform"
     }
 
+    fn validate_config(&self, config: &Value) -> WorkflowResult<()> {
+        parse_config(config).map(|_| ())
+    }
+
     async fn execute(
         &self,
         config: &Value,
         mut context: StepContext,
     ) -> WorkflowResult<StepOutput> {
-        let from = config["from"]
-            .as_str()
-            .filter(|p| p.starts_with('/') && p.len() <= 512)
-            .ok_or_else(|| {
-                WorkflowError::InvalidStepConfig("transform requires a JSON pointer in from".into())
-            })?;
-        let to = config["to"]
-            .as_str()
-            .filter(|k| {
-                !k.is_empty()
-                    && k.len() <= 64
-                    && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            })
-            .ok_or_else(|| {
-                WorkflowError::InvalidStepConfig("transform requires a target field".into())
-            })?;
+        let (from, to) = parse_config(config)?;
         if context.get(to).is_some() || !context.data.is_object() {
             return Err(WorkflowError::InvalidStepConfig(
                 "transform requires a new context field".into(),
@@ -43,6 +32,37 @@ impl WorkflowStep for TransformStep {
         context.set(to, value);
         Ok(StepOutput::continue_with(context, json!({"field":to})))
     }
+}
+
+fn parse_config(config: &Value) -> WorkflowResult<(&str, &str)> {
+    let from = config["from"]
+        .as_str()
+        .filter(|p| p.starts_with('/') && p.len() <= 512)
+        .ok_or_else(|| {
+            WorkflowError::InvalidStepConfig("transform requires a JSON pointer in from".into())
+        })?;
+    let to = config["to"]
+        .as_str()
+        .filter(|k| {
+            !k.is_empty()
+                && k.len() <= 64
+                && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+        .ok_or_else(|| {
+            WorkflowError::InvalidStepConfig("transform requires a target field".into())
+        })?;
+    // JSON Pointer escapes are part of the public syntax; reject unknown
+    // escapes before runtime instead of treating them as missing input.
+    if from
+        .split('~')
+        .skip(1)
+        .any(|part| !part.starts_with('0') && !part.starts_with('1'))
+    {
+        return Err(WorkflowError::InvalidStepConfig(
+            "transform: invalid JSON pointer escape".into(),
+        ));
+    }
+    Ok((from, to))
 }
 
 #[cfg(test)]

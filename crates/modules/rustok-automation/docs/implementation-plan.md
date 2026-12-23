@@ -74,3 +74,20 @@ the confirmed execution ID and a link to that journal.
 
 Node tests cover trigger and step input preparation. Leptos core and Workflow
 owner regression tests require the maintainers' Rust test run.
+
+## Execution admission
+
+The Workflow public step contract separates pure configuration validation
+from current provider authorization and effect dispatch. Automation uses the
+same parser for static authoring checks and execution for Condition, HTTP and
+Transform. Workflow checks the whole plan before the first receipt/effect,
+including preclaimed cron runs. HTTP hostname resolution is intentionally
+performed at dispatch (and pinned); configuration validation never contacts a
+remote destination. Existing durable work still checks current authority
+during dispatch. Invalid or ambiguous positions cannot be admitted.
+
+Script and notification adapters remain optional, unbound providers. Their
+contracts require authenticated tenant/actor scope and a stable execution
+effect key; the generator may be registered by its owning module using
+`ScenarioGenerator`, with no server-specific schema injection. Do not mark
+these actions available until a real owner implements and registers them.

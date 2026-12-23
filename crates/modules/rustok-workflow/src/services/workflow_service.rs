@@ -56,6 +56,15 @@ impl WorkflowService {
         self
     }
 
+    fn validate_authored_step(
+        &self,
+        trigger: &serde_json::Value,
+        step: &crate::entities::WorkflowStep,
+    ) -> WorkflowResult<()> {
+        validate_scenario_step(trigger, step)?;
+        self.engine().validate_scenario_provider(step)
+    }
+
     // ── Workflows ──────────────────────────────────────────────────────────────
 
     #[instrument(skip(self, input), fields(tenant_id = %tenant_id, workflow_id))]
@@ -194,13 +203,19 @@ impl WorkflowService {
         if input.trigger_config.is_some()
             || input.status.as_ref().unwrap_or(&existing.status) == &WorkflowStatus::Active
         {
+            let mut positions = std::collections::HashSet::new();
             for step in WorkflowStepEntity::find()
                 .filter(workflow_step::Column::WorkflowId.eq(id))
                 .all(&transaction)
                 .await?
             {
+                if !positions.insert(step.position) {
+                    return Err(WorkflowError::InvalidStepConfig(
+                        "Step positions must be unique".into(),
+                    ));
+                }
                 super::engine::validate_step_timeout_ms(step.timeout_ms)?;
-                validate_scenario_step(trigger, &step)?;
+                self.validate_authored_step(trigger, &step)?;
             }
         }
         let next_webhook_slug = input
@@ -317,7 +332,7 @@ impl WorkflowService {
 
         ensure_free_step_position(&transaction, workflow_id, input.position, None).await?;
         let step_id = Uuid::new_v4();
-        validate_scenario_step(
+        self.validate_authored_step(
             &parent.trigger_config,
             &crate::entities::WorkflowStep {
                 id: step_id,
@@ -382,7 +397,7 @@ impl WorkflowService {
         if let Some(ref on_error) = input.on_error {
             candidate.on_error = on_error.clone();
         }
-        validate_scenario_step(&parent.trigger_config, &candidate)?;
+        self.validate_authored_step(&parent.trigger_config, &candidate)?;
         let step_type = input.step_type.as_ref().unwrap_or(&existing.step_type);
         if *step_type == crate::entities::StepType::EmitEvent {
             crate::steps::emit_event::signal_name(
@@ -925,6 +940,7 @@ impl WorkflowService {
             .await?;
 
         if let Some(steps) = snapshot.get("steps").and_then(|v| v.as_array()) {
+            let mut positions = std::collections::HashSet::new();
             for step in steps {
                 let step_id = step
                     .get("id")
@@ -932,7 +948,16 @@ impl WorkflowService {
                     .and_then(|s| s.parse::<Uuid>().ok())
                     .unwrap_or_else(Uuid::new_v4);
 
-                let position = step.get("position").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                let position = step
+                    .get("position")
+                    .and_then(|v| v.as_i64())
+                    .and_then(|v| i32::try_from(v).ok())
+                    .filter(|v| positions.insert(*v))
+                    .ok_or_else(|| {
+                        WorkflowError::InvalidStepConfig(
+                            "Invalid or duplicated position in snapshot".into(),
+                        )
+                    })?;
                 let step_type: crate::entities::StepType = step
                     .get("step_type")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -953,7 +978,7 @@ impl WorkflowService {
                     crate::steps::emit_event::signal_name(&config)?;
                 }
 
-                validate_scenario_step(
+                self.validate_authored_step(
                     &trigger,
                     &crate::entities::WorkflowStep {
                         id: step_id,

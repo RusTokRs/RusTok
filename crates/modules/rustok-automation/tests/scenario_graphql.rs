@@ -40,6 +40,7 @@ fn request(tenant: Uuid, doc: &str) -> Request {
                 Permission::WORKFLOWS_READ,
                 Permission::WORKFLOWS_CREATE,
                 Permission::WORKFLOWS_EXECUTE,
+                Permission::WORKFLOWS_UPDATE,
                 Permission::WORKFLOW_EXECUTIONS_READ,
             ],
         })
@@ -89,6 +90,41 @@ async fn template_uses_one_journal_and_withdrawal_is_tenant_local() {
     assert_eq!(
         plan["workflow"]["steps"],
         json!([{"stepType":"CONDITION"},{"stepType":"EMIT_EVENT"}])
+    );
+    let generator = schema
+        .execute(request(
+            tenant,
+            r#"mutation { generateWorkflowFromDescription(description:"Review orders") }"#,
+        ))
+        .await;
+    assert!(
+        generator
+            .errors
+            .iter()
+            .any(|error| error.message.contains("generator unavailable"))
+    );
+    // Provider config reaches the installed owner before a definition write.
+    for (kind, config) in [
+        ("CONDITION", r#"{field:"payload.approved",operator:"eq"}"#),
+        ("HTTP", r#"{url:"https://127.0.0.1/"}"#),
+        ("TRANSFORM", r#"{from:"/payload/~2",to:"result"}"#),
+        ("ALLOY_SCRIPT", r#"{script_name:"not-installed"}"#),
+    ] {
+        let edit = format!(
+            r#"mutation {{ addWorkflowStep(workflowId:"{id}",input:{{position:30,stepType:{kind},config:{config},onError:STOP}}) }}"#
+        );
+        assert!(
+            !schema
+                .execute(request(tenant, &edit))
+                .await
+                .errors
+                .is_empty(),
+            "{kind}"
+        );
+    }
+    assert_eq!(
+        run(format!(r#"{{workflow(id:"{id}"){{steps{{stepType}}}}}}"#)).await,
+        plan
     );
     let trigger = format!(
         r#"mutation {{ run:triggerWorkflow(id:"{id}",force:true,payload:{{approved:false}}) }}"#

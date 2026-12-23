@@ -215,7 +215,11 @@ impl WorkflowEngine {
             ));
         }
         let mut ids = HashSet::new();
+        let mut positions = HashSet::new();
         for step in &steps {
+            if !positions.insert(step.position) {
+                return Err(invalid("step positions must be unique"));
+            }
             if step.workflow_id != workflow_id || step.id.is_nil() || !ids.insert(step.id) {
                 return Err(invalid(
                     "step identity is invalid, duplicated or belongs to another workflow",
@@ -230,15 +234,9 @@ impl WorkflowEngine {
             if step.step_type == StepType::EmitEvent {
                 crate::steps::emit_event::signal_name(&step.config)?;
             }
-            // Fail before the first effect if a later provider was omitted
-            // from this distribution. Dispatch still checks current authority.
-            if !matches!(
-                step.step_type,
-                StepType::Activity | StepType::Delay | StepType::WaitForSignal
-            ) && !self.steps.contains_key(&step.step_type.to_string())
-            {
-                return Err(WorkflowError::UnknownStepType(step.step_type.to_string()));
-            }
+            // Check every provider before recording or dispatching any effect.
+            // Current authorization is also checked independently at dispatch.
+            self.validate_provider_admission(step, tenant_id).await?;
         }
         let id = Uuid::new_v4();
         let now = Utc::now().fixed_offset();
@@ -720,6 +718,7 @@ impl WorkflowEngine {
     async fn dispatch(&self, run: &Run, step: &WorkflowStep) -> WorkflowResult<StepOutput> {
         let mut context = StepContext::new(run.context.clone());
         context.tenant_id = Some(run.tenant);
+        context.actor_id = run.plan.origin.actor_id;
         context.effect_key = Some(effect_key(run.tenant, run.id, step.id));
         if step.step_type == StepType::Activity {
             let actor_id = run

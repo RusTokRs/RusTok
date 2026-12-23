@@ -1019,6 +1019,15 @@ mod tests {
             "action"
         }
 
+        fn validate_config(&self, config: &serde_json::Value) -> WorkflowResult<()> {
+            if config["invalid"] == true {
+                return Err(WorkflowError::InvalidStepConfig(
+                    "invalid cron action".into(),
+                ));
+            }
+            Ok(())
+        }
+
         async fn execute(
             &self,
             _: &serde_json::Value,
@@ -1053,6 +1062,68 @@ mod tests {
                 ))
             }
         }
+    }
+
+    #[tokio::test]
+    async fn invalid_later_cron_step_fails_claim_without_first_effect() {
+        use crate::entities::{OnError, StepType, WorkflowStep};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let (db, wf, pending) = cron_fixture().await;
+        crate::scenario::enable_test_author(&db, wf.tenant_id).await;
+        let item = &pending[0];
+        let token = claim_firing(&db, item, Utc::now()).await.unwrap().unwrap();
+        let context = serde_json::json!({});
+        let id = reserve_execution_for_claim(&db, item, token, &context)
+            .await
+            .unwrap()
+            .unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut engine =
+            WorkflowEngine::new(db.clone()).with_extensions(&crate::scenario::test_extensions());
+        engine.register_step(RevokeAuthorAction {
+            db: db.clone(),
+            calls: calls.clone(),
+            fail: false,
+            fence: None,
+        });
+        let first = WorkflowStep {
+            id: Uuid::new_v4(),
+            workflow_id: wf.id,
+            position: 1,
+            step_type: StepType::Action,
+            config: serde_json::json!({}),
+            on_error: OnError::Stop,
+            timeout_ms: None,
+        };
+        let second = WorkflowStep {
+            id: Uuid::new_v4(),
+            position: 2,
+            step_type: StepType::Action,
+            config: serde_json::json!({"invalid":true}),
+            ..first.clone()
+        };
+        // A statically invalid later operation must prevent the
+        // already-claimed cron from performing the earlier action.
+        engine
+            .execute_preclaimed_cron(id, item.id, token, vec![first, second], context)
+            .await
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let execution = WorkflowExecutionEntity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(execution.status, ExecutionStatus::Failed);
+        assert!(
+            execution
+                .error
+                .unwrap()
+                .contains("invalid, unavailable or non-inline")
+        );
     }
 
     #[tokio::test]

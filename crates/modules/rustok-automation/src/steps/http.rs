@@ -50,59 +50,15 @@ impl WorkflowStep for HttpStep {
         "http"
     }
 
-    async fn execute(&self, config: &Value, context: StepContext) -> WorkflowResult<StepOutput> {
-        if !config.is_object() {
-            return Err(WorkflowError::InvalidStepConfig(
-                "http requires an object configuration".into(),
-            ));
-        }
-        let method = match config.get("method") {
-            None => "POST",
-            Some(value) => value.as_str().ok_or_else(|| {
-                WorkflowError::InvalidStepConfig("http: method must be a string".into())
-            })?,
-        }
-        .to_uppercase();
-        let method = match method.as_str() {
-            "GET" => reqwest::Method::GET,
-            "POST" => reqwest::Method::POST,
-            "PUT" => reqwest::Method::PUT,
-            "PATCH" => reqwest::Method::PATCH,
-            "DELETE" => reqwest::Method::DELETE,
-            value => {
-                return Err(WorkflowError::InvalidStepConfig(format!(
-                    "http: unsupported method '{value}'"
-                )));
-            }
-        };
+    fn validate_config(&self, config: &Value) -> WorkflowResult<()> {
+        parse_config(config).map(|_| ())
+    }
 
-        let raw_url = config
-            .get("url")
-            .and_then(Value::as_str)
-            .ok_or_else(|| WorkflowError::InvalidStepConfig("http: missing 'url'".into()))?;
-        let timeout_secs = match config.get("timeout_secs") {
-            None => DEFAULT_TIMEOUT_SECS,
-            Some(value) => value
-                .as_u64()
-                .filter(|seconds| (1..=MAX_TIMEOUT_SECS).contains(seconds))
-                .ok_or_else(|| {
-                    WorkflowError::InvalidStepConfig("http: timeout_secs must be 1 to 60".into())
-                })?,
-        };
-        if config
-            .get("headers")
-            .is_some_and(|value| !value.is_object())
-        {
-            return Err(WorkflowError::InvalidStepConfig(
-                "http: headers must be an object".into(),
-            ));
-        }
-        if method == reqwest::Method::GET && config.get("body").is_some() {
-            return Err(WorkflowError::InvalidStepConfig(
-                "http: GET cannot contain a body".into(),
-            ));
-        }
-        let target = validate_target(raw_url).await?;
+    async fn execute(&self, config: &Value, context: StepContext) -> WorkflowResult<StepOutput> {
+        let parsed = parse_config(config)?;
+        let target = resolve_target(parsed.url, parsed.host, parsed.port).await?;
+        let method = parsed.method;
+        let timeout_secs = parsed.timeout_secs;
 
         let builder = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(timeout_secs))
@@ -124,55 +80,18 @@ impl WorkflowStep for HttpStep {
         info!(method = %method, destination_host = %target.host, "Executing policy-constrained HTTP step");
 
         let mut request = client.request(method.clone(), target.url);
-        if let Some(headers) = config.get("headers").and_then(Value::as_object) {
-            if headers.len() > MAX_HEADERS {
-                return Err(WorkflowError::InvalidStepConfig(format!(
-                    "http: at most {MAX_HEADERS} headers are allowed"
-                )));
-            }
-            for (key, value) in headers {
-                let Some(value) = value.as_str() else {
-                    return Err(WorkflowError::InvalidStepConfig(format!(
-                        "http: header '{key}' must be a string"
-                    )));
-                };
-                if value.len() > MAX_HEADER_VALUE_LEN {
-                    return Err(WorkflowError::InvalidStepConfig(format!(
-                        "http: header '{key}' exceeds the size limit"
-                    )));
-                }
-                let name = HeaderName::from_bytes(key.as_bytes()).map_err(|_| {
-                    WorkflowError::InvalidStepConfig(format!("http: invalid header name '{key}'"))
-                })?;
-                if is_forbidden_header(&name) {
-                    return Err(WorkflowError::InvalidStepConfig(format!(
-                        "http: header '{name}' is controlled by the HTTP client"
-                    )));
-                }
-                let value = HeaderValue::from_str(value).map_err(|_| {
-                    WorkflowError::InvalidStepConfig(format!(
-                        "http: invalid value for header '{name}'"
-                    ))
-                })?;
-                request = request.header(name, value);
-            }
+        let has_content_type = parsed
+            .headers
+            .iter()
+            .any(|(name, _)| name == &reqwest::header::CONTENT_TYPE);
+        for (name, value) in parsed.headers {
+            request = request.header(name, value);
         }
-
-        if let Some(body) = config
-            .get("body")
-            .filter(|_| method != reqwest::Method::GET)
-        {
-            let serialized = serde_json::to_vec(body).map_err(|error| {
-                WorkflowError::InvalidStepConfig(format!(
-                    "http: failed to serialize request body: {error}"
-                ))
-            })?;
-            if serialized.len() > MAX_REQUEST_BODY_BYTES {
-                return Err(WorkflowError::InvalidStepConfig(
-                    "http: request body exceeds the 1 MiB size limit".to_string(),
-                ));
+        if let Some(body) = parsed.body {
+            if !has_content_type {
+                request = request.header(reqwest::header::CONTENT_TYPE, "application/json");
             }
-            request = request.json(body);
+            request = request.body(body);
         }
 
         let mut response = request
@@ -235,7 +154,146 @@ impl WorkflowStep for HttpStep {
     }
 }
 
+struct ParsedHttp {
+    method: reqwest::Method,
+    url: reqwest::Url,
+    host: String,
+    port: u16,
+    timeout_secs: u64,
+    headers: Vec<(HeaderName, HeaderValue)>,
+    body: Option<Vec<u8>>,
+}
+
+fn parse_config(config: &Value) -> WorkflowResult<ParsedHttp> {
+    if !config.is_object() {
+        return Err(WorkflowError::InvalidStepConfig(
+            "http requires an object configuration".into(),
+        ));
+    }
+    let method = match config.get("method") {
+        None => "POST",
+        Some(value) => value.as_str().ok_or_else(|| {
+            WorkflowError::InvalidStepConfig("http: method must be a string".into())
+        })?,
+    }
+    .to_uppercase();
+    let method = match method.as_str() {
+        "GET" => reqwest::Method::GET,
+        "POST" => reqwest::Method::POST,
+        "PUT" => reqwest::Method::PUT,
+        "PATCH" => reqwest::Method::PATCH,
+        "DELETE" => reqwest::Method::DELETE,
+        _ => {
+            return Err(WorkflowError::InvalidStepConfig(
+                "http: unsupported method".into(),
+            ));
+        }
+    };
+
+    let raw_url = config
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| WorkflowError::InvalidStepConfig("http: missing 'url'".into()))?;
+    let timeout_secs = match config.get("timeout_secs") {
+        None => DEFAULT_TIMEOUT_SECS,
+        Some(value) => value
+            .as_u64()
+            .filter(|seconds| (1..=MAX_TIMEOUT_SECS).contains(seconds))
+            .ok_or_else(|| {
+                WorkflowError::InvalidStepConfig("http: timeout_secs must be 1 to 60".into())
+            })?,
+    };
+    if config
+        .get("headers")
+        .is_some_and(|value| !value.is_object())
+    {
+        return Err(WorkflowError::InvalidStepConfig(
+            "http: headers must be an object".into(),
+        ));
+    }
+    if method == reqwest::Method::GET && config.get("body").is_some() {
+        return Err(WorkflowError::InvalidStepConfig(
+            "http: GET cannot contain a body".into(),
+        ));
+    }
+
+    let (url, host, port) = parse_target(raw_url)?;
+    let mut validated_headers = Vec::new();
+    let mut header_names = std::collections::HashSet::new();
+    let mut serialized_body = None;
+    if let Some(headers) = config.get("headers").and_then(Value::as_object) {
+        if headers.len() > MAX_HEADERS {
+            return Err(WorkflowError::InvalidStepConfig(format!(
+                "http: at most {MAX_HEADERS} headers are allowed"
+            )));
+        }
+        for (key, value) in headers {
+            let Some(value) = value.as_str() else {
+                return Err(WorkflowError::InvalidStepConfig(format!(
+                    "http: header '{key}' must be a string"
+                )));
+            };
+            if value.len() > MAX_HEADER_VALUE_LEN {
+                return Err(WorkflowError::InvalidStepConfig(format!(
+                    "http: header '{key}' exceeds the size limit"
+                )));
+            }
+            let name = HeaderName::from_bytes(key.as_bytes()).map_err(|_| {
+                WorkflowError::InvalidStepConfig("http: invalid header name".into())
+            })?;
+            if !header_names.insert(name.clone()) {
+                return Err(WorkflowError::InvalidStepConfig(
+                    "http: duplicate header name".into(),
+                ));
+            }
+            if is_forbidden_header(&name) {
+                return Err(WorkflowError::InvalidStepConfig(format!(
+                    "http: header '{name}' is controlled by the HTTP client"
+                )));
+            }
+            let value = HeaderValue::from_str(value).map_err(|_| {
+                WorkflowError::InvalidStepConfig(format!("http: invalid value for header '{name}'"))
+            })?;
+            validated_headers.push((name, value));
+        }
+    }
+
+    if let Some(body) = config
+        .get("body")
+        .filter(|_| method != reqwest::Method::GET)
+    {
+        let serialized = serde_json::to_vec(body).map_err(|error| {
+            WorkflowError::InvalidStepConfig(format!(
+                "http: failed to serialize request body: {error}"
+            ))
+        })?;
+        if serialized.len() > MAX_REQUEST_BODY_BYTES {
+            return Err(WorkflowError::InvalidStepConfig(
+                "http: request body exceeds the 1 MiB size limit".to_string(),
+            ));
+        }
+        // Serialize at validation; execution will reuse the same bytes.
+        serialized_body = Some(serialized);
+    }
+
+    Ok(ParsedHttp {
+        method,
+        url,
+        host,
+        port,
+        timeout_secs,
+        headers: validated_headers,
+        body: serialized_body,
+    })
+}
+
+#[cfg(test)]
 async fn validate_target(raw_url: &str) -> WorkflowResult<ValidatedTarget> {
+    let (url, host, port) = parse_target(raw_url)?;
+    resolve_target(url, host, port).await
+}
+
+fn parse_target(raw_url: &str) -> WorkflowResult<(reqwest::Url, String, u16)> {
     if raw_url.len() > MAX_URL_LEN {
         return Err(WorkflowError::InvalidStepConfig(
             "http: URL exceeds the size limit".to_string(),
@@ -279,13 +337,35 @@ async fn validate_target(raw_url: &str) -> WorkflowResult<ValidatedTarget> {
     let port = url.port_or_known_default().ok_or_else(|| {
         WorkflowError::InvalidStepConfig("http: destination port is required".to_string())
     })?;
+    if port == 0 {
+        return Err(WorkflowError::InvalidStepConfig(
+            "http: destination port must be nonzero".into(),
+        ));
+    }
+    if literal_ip(&host).is_some_and(|ip| !is_public_ip(ip)) {
+        return Err(WorkflowError::InvalidStepConfig(
+            "http: destination resolves to a private, local, reserved, or multicast address".into(),
+        ));
+    }
+    Ok((url, host, port))
+}
+
+async fn resolve_target(
+    url: reqwest::Url,
+    host: String,
+    port: u16,
+) -> WorkflowResult<ValidatedTarget> {
     let addresses = if let Some(ip) = literal_ip(&host) {
         vec![SocketAddr::new(ip, port)]
     } else {
-        tokio::net::lookup_host((host.as_str(), port))
-            .await
-            .map_err(|_| WorkflowError::StepFailed("http: DNS resolution failed".into()))?
-            .collect::<Vec<_>>()
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            tokio::net::lookup_host((host.as_str(), port)),
+        )
+        .await
+        .map_err(|_| WorkflowError::StepFailed("http: DNS resolution timed out".into()))?
+        .map_err(|_| WorkflowError::StepFailed("http: DNS resolution failed".into()))?
+        .collect::<Vec<_>>()
     };
     if addresses.is_empty() || addresses.iter().any(|address| !is_public_ip(address.ip())) {
         return Err(WorkflowError::InvalidStepConfig(
@@ -427,6 +507,21 @@ mod tests {
         let host = canonicalize_request_host(&mut url).unwrap();
         assert_eq!(host, "example.com");
         assert_eq!(url.host_str(), Some("example.com"));
+    }
+
+    #[test]
+    fn static_admission_validates_without_dns_or_http_dispatch() {
+        use super::{HttpStep, WorkflowStep};
+        for config in [
+            serde_json::json!({"url":"https://example.invalid/","method":"GET","body":{}}),
+            serde_json::json!({"url":"https://127.0.0.1/"}),
+            serde_json::json!({"url":"https://example.invalid/","headers":{"host":"override"}}),
+            serde_json::json!({"url":"https://example.invalid/","headers":{"Authorization":"first","authorization":"second"}}),
+            serde_json::json!({"url":"https://example.invalid/","timeout_secs":0}),
+        ] {
+            assert!(HttpStep.validate_config(&config).is_err());
+        }
+        assert!(HttpStep.validate_config(&serde_json::json!({"url":"https://example.invalid/","method":"POST","body":{"ok":true}})).is_ok());
     }
 
     #[tokio::test]

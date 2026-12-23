@@ -58,19 +58,29 @@ impl AutomationMutation {
                 "Description must contain 1 to 4096 bytes",
             ));
         }
-        let runner = ctx
-            .data_opt::<Arc<dyn crate::steps::alloy_script::ScriptRunner>>()
+        let extensions = ctx.data::<Arc<ModuleRuntimeExtensions>>()?;
+        let generator = extensions
+            .get::<crate::steps::alloy_script::ScenarioGenerator>()
             .ok_or_else(|| async_graphql::Error::new("Scenario generator unavailable"))?;
-        let generated = runner
-            .run_script(
-                "system/generate_workflow",
-                serde_json::json!({"description":description}),
+        require_modules_enabled(ctx, &[generator.owner()]).await?;
+        let generated = generator
+            .generate(
+                crate::steps::alloy_script::ScriptInvocation {
+                    tenant_id: tenant.id,
+                    actor_id: auth.human_user_id(),
+                    effect_key: None,
+                },
+                description.clone(),
             )
             .await
             .map_err(|_| async_graphql::Error::new("Scenario generation failed"))?;
         let invalid = || async_graphql::Error::new("Unsupported generated scenario");
         let mut steps = Vec::new();
-        for step in generated["steps"].as_array().ok_or_else(invalid)? {
+        let generated_steps = generated["steps"]
+            .as_array()
+            .filter(|steps| (1..=128).contains(&steps.len()))
+            .ok_or_else(invalid)?;
+        for step in generated_steps {
             let kind = match step["step_type"].as_str() {
                 Some("condition") => "condition",
                 Some("transform") => "transform",
@@ -83,7 +93,6 @@ impl AutomationMutation {
                 config: step.get("config").cloned().ok_or_else(invalid)?,
             });
         }
-        let extensions = ctx.data::<Arc<ModuleRuntimeExtensions>>()?;
         let factory = extensions
             .get::<ScenarioFactory>()
             .ok_or_else(|| async_graphql::Error::new("Workflow provider unavailable"))?;
