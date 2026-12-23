@@ -1345,7 +1345,10 @@ where
             transaction.commit().await.map_err(store_error)?;
             return replay_request(&operation);
         }
-        lock_installation_slugs(
+        // Fence both previous desired and new topology locators in one
+        // lexical order before locking the singleton. A removed target can
+        // be the very installation that proves the previous set stale.
+        let state = lock_desired_state_with_installations(
             &transaction,
             topology
                 .assignments
@@ -1353,7 +1356,6 @@ where
                 .map(|target| target.installation_id),
         )
         .await?;
-        let state = load_state(&transaction, true).await?;
         if state.revision != command.expected_reconciliation_state_revision {
             return Err(ModuleArtifactNodeReconciliationError::RevisionConflict {
                 expected: command.expected_reconciliation_state_revision,
@@ -1366,15 +1368,23 @@ where
             }
             None => None,
         };
-        if prior_desired.as_ref().is_some_and(|reconciliation| {
+        let stale_desired = if let Some(prior) = prior_desired.as_ref().filter(|row| {
             matches!(
-                reconciliation.status,
+                row.status,
                 ModuleArtifactNodeReconciliationStatus::Preparing
                     | ModuleArtifactNodeReconciliationStatus::Activating
             )
         }) {
-            return Err(ModuleArtifactNodeReconciliationError::ReconciliationInProgress);
-        }
+            if state.observed_id == Some(prior.reconciliation_id) {
+                return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
+            }
+            if !inflight_installation_identity_is_stale(&transaction, prior).await? {
+                return Err(ModuleArtifactNodeReconciliationError::ReconciliationInProgress);
+            }
+            Some(prior)
+        } else {
+            None
+        };
         let resolved_assignments =
             resolve_assignment_identities(&transaction, &topology, true).await?;
         let readiness_revision = deployment_readiness_revision(
@@ -1389,24 +1399,76 @@ where
             None => None,
         };
         if predecessor.as_ref().is_some_and(|reconciliation| {
-            reconciliation.status == ModuleArtifactNodeReconciliationStatus::Converged
-                && reconciliation.topology_digest == topology.topology_digest
-                && reconciliation.policy_revision == readiness_revision
-                && reconciliation_matches_identities(reconciliation, &resolved_assignments)
+            reconciliation.status != ModuleArtifactNodeReconciliationStatus::Converged
         }) {
+            return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
+        }
+        if state.converged_id().is_some()
+            && predecessor.as_ref().is_some_and(|reconciliation| {
+                reconciliation.status == ModuleArtifactNodeReconciliationStatus::Converged
+                    && reconciliation.topology_digest == topology.topology_digest
+                    && reconciliation.policy_revision == readiness_revision
+                    && reconciliation_matches_identities(reconciliation, &resolved_assignments)
+            })
+        {
             return Err(ModuleArtifactNodeReconciliationError::NoReconciliationChange);
         }
-        let reconciliation_revision =
-            prior_desired.as_ref().map_or(Ok(1_u64), |reconciliation| {
-                reconciliation
-                    .reconciliation_revision
-                    .checked_add(1)
-                    .ok_or(ModuleArtifactNodeReconciliationError::RevisionOverflow)
-            })?;
-        let reconciliation_state_revision = state
-            .revision
-            .checked_add(1)
-            .ok_or(ModuleArtifactNodeReconciliationError::RevisionOverflow)?;
+        let reconciliation_revision = next_reconciliation_revision(&transaction).await?;
+        // Reserve a separate revision for the old failure, but keep both
+        // mutations and both events in this single transaction.
+        let mut expected_state_revision = state.revision;
+        let settled = if let Some(prior) = stale_desired {
+            let failure = ModuleReconciliationFailure {
+                code: "stale_installation_identity".into(),
+                detail: "An admitted installation identity no longer matches this desired reconciliation".into(),
+            };
+            let terminal_revision = next_state_revision(expected_state_revision)?;
+            update_reconciliation_status(
+                &transaction,
+                prior.reconciliation_id,
+                prior.status,
+                ModuleArtifactNodeReconciliationStatus::Failed,
+                Some(&failure),
+            )
+            .await?;
+            advance_state(
+                &transaction,
+                expected_state_revision,
+                terminal_revision,
+                state.desired_id,
+                state.observed_id,
+            )
+            .await?;
+            self.infrastructure
+                .write_event(
+                    &transaction,
+                    self.infrastructure.event_envelope_for_command(
+                        &command.context,
+                        DomainEvent::ModuleArtifactNodeReconciliationStatusChanged {
+                            reconciliation_id: prior.reconciliation_id,
+                            reconciliation_revision: prior.reconciliation_revision,
+                            reconciliation_state_revision: terminal_revision,
+                            status: ModuleArtifactNodeReconciliationStatus::Failed
+                                .as_str()
+                                .into(),
+                            observed_reconciliation_id: state.observed_id,
+                            failure_code: Some(failure.code.clone()),
+                        },
+                    ),
+                )
+                .await
+                .map_err(store_error)?;
+            expected_state_revision = terminal_revision;
+            let mut terminal = prior.clone();
+            terminal.status = ModuleArtifactNodeReconciliationStatus::Failed;
+            terminal.failure = Some(failure);
+            // Keep the old exact claim and observation history. A terminal
+            // owner failure does not prove physical worker quiescence.
+            Some(terminal)
+        } else {
+            None
+        };
+        let reconciliation_state_revision = next_state_revision(expected_state_revision)?;
         let reconciliation_id = self.infrastructure.new_id();
         insert_reconciliation(
             &transaction,
@@ -1429,7 +1491,7 @@ where
         .await?;
         advance_state(
             &transaction,
-            state.revision,
+            expected_state_revision,
             reconciliation_state_revision,
             Some(reconciliation_id),
             state.observed_id,
@@ -1503,6 +1565,20 @@ where
             return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
         }
         validate_reconciliation_installation_identities(&transaction, &persisted).await?;
+        if let Some(terminal) = settled
+            && (load_reconciliation(&transaction, terminal.reconciliation_id, true).await?
+                != terminal
+                || !inflight_installation_identity_is_stale(&transaction, &terminal).await?)
+        {
+            return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
+        }
+
+        if let Some(observed) = predecessor
+            && load_reconciliation(&transaction, observed.reconciliation_id, true).await?
+                != observed
+        {
+            return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
+        }
         let completed = load_operation(
             &transaction,
             command.context.idempotency_key,
@@ -2441,7 +2517,7 @@ async fn lock_installation_slugs(
     ids: impl IntoIterator<Item = Uuid>,
 ) -> Result<(), ModuleArtifactNodeReconciliationError> {
     let ids: BTreeSet<_> = ids.into_iter().collect();
-    if ids.len() > MAX_TARGET_ASSIGNMENTS || ids.iter().any(Uuid::is_nil) {
+    if ids.len() > 2 * MAX_TARGET_ASSIGNMENTS || ids.iter().any(Uuid::is_nil) {
         return Err(ModuleArtifactNodeReconciliationError::InvalidTopology);
     }
     let mut locators = BTreeMap::new();
@@ -2518,6 +2594,17 @@ async fn desired_installation_ids(
 async fn lock_desired_state_after_slugs(
     tx: &DatabaseTransaction,
 ) -> Result<ModuleDesiredObservedState, ModuleArtifactNodeReconciliationError> {
+    lock_desired_state_with_installations(tx, std::iter::empty()).await
+}
+
+async fn lock_desired_state_with_installations(
+    tx: &DatabaseTransaction,
+    additional_ids: impl IntoIterator<Item = Uuid>,
+) -> Result<ModuleDesiredObservedState, ModuleArtifactNodeReconciliationError> {
+    let additional_ids: BTreeSet<_> = additional_ids.into_iter().collect();
+    if additional_ids.len() > MAX_TARGET_ASSIGNMENTS {
+        return Err(ModuleArtifactNodeReconciliationError::InvalidTopology);
+    }
     // SQLite has no row locks. Reserve its writer before the locator read,
     // including the no-desired-head path; this is a no-op on the revision.
     if tx.get_database_backend() == sea_orm::DbBackend::Sqlite {
@@ -2530,7 +2617,7 @@ async fn lock_desired_state_after_slugs(
     }
     let observed = load_state(tx, false).await?;
     let ids = desired_installation_ids(tx, observed.desired_id).await?;
-    lock_installation_slugs(tx, ids.iter().copied()).await?;
+    lock_installation_slugs(tx, ids.union(&additional_ids).copied()).await?;
     let locked = load_state(tx, true).await?;
     if locked != observed || desired_installation_ids(tx, locked.desired_id).await? != ids {
         return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
@@ -2615,7 +2702,9 @@ async fn load_current_installation_identity(
         || !valid_digest(&dependency_graph_digest)
         || !valid_text(&executor_abi, MAX_EXECUTOR_ABI_BYTES)
     {
-        return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
+        return Err(ModuleArtifactNodeReconciliationError::Store(
+            "artifact installation identity is malformed".into(),
+        ));
     }
     Ok(InstallationIdentity {
         installation_scope: ModuleArtifactNodeInstallationScope::parse(&scope)?,
@@ -2629,6 +2718,87 @@ async fn load_current_installation_identity(
         capability_grant_revision: revision_from_row(&row, "capability_grant_revision", false)?,
         executor_abi,
     })
+}
+
+/// A stale assignment may be replaced only on positive identity mismatch
+/// or proven absence under complete visibility. The slug/state fences are
+/// already held. A store or decoding error is not a cancellation decision.
+async fn inflight_installation_identity_is_stale(
+    tx: &DatabaseTransaction,
+    reconciliation: &ModuleArtifactNodeReconciliation,
+) -> Result<bool, ModuleArtifactNodeReconciliationError> {
+    let mut stale = false;
+    for assignment in &reconciliation.assignments {
+        match load_current_installation_identity(tx, assignment.installation_id, true).await {
+            Ok(identity) => stale |= !identity.matches_assignment(assignment),
+            Err(ModuleArtifactNodeReconciliationError::StaleReconciliation) => {
+                ensure_missing_installation_visibility(tx).await?;
+                stale = true;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(stale)
+}
+
+async fn ensure_missing_installation_visibility(
+    tx: &DatabaseTransaction,
+) -> Result<(), ModuleArtifactNodeReconciliationError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    if backend == SupportedBackend::Postgres {
+        // The relation references retain AccessShare locks through commit;
+        // a policy-filtered absence cannot establish lost owner authority.
+        let row = tx.query_one_raw(Statement::from_string(backend.db_backend(),
+            "SELECT NOT (row_security_active('module_artifact_installations'::regclass)
+                        OR row_security_active('module_artifact_admissions'::regclass)
+                        OR row_security_active('module_artifact_uninstall_operations'::regclass)) AS complete
+             FROM (SELECT count(*) FROM module_artifact_installations WHERE FALSE) i
+             CROSS JOIN (SELECT count(*) FROM module_artifact_admissions WHERE FALSE) a
+             CROSS JOIN (SELECT count(*) FROM module_artifact_uninstall_operations WHERE FALSE) u".to_string()))
+            .await.map_err(store_error)?.ok_or_else(|| store_error("artifact installation visibility query returned no row"))?;
+        if !backend
+            .bool_from_row(&row, "complete")
+            .map_err(store_error)?
+        {
+            return Err(store_error(
+                "reconciliation replacement requires complete visibility to prove a missing installation identity",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn next_state_revision(revision: u64) -> Result<u64, ModuleArtifactNodeReconciliationError> {
+    revision
+        .checked_add(1)
+        .filter(|value| *value <= i64::MAX as u64)
+        .ok_or(ModuleArtifactNodeReconciliationError::RevisionOverflow)
+}
+
+/// The singleton writer fence serializes allocation. Nullable heads are not
+/// the sequence authority; retain and advance durable history instead.
+async fn next_reconciliation_revision(
+    tx: &DatabaseTransaction,
+) -> Result<u64, ModuleArtifactNodeReconciliationError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    let visibility = match backend {
+        SupportedBackend::Postgres => {
+            "NOT row_security_active('module_artifact_node_reconciliations'::regclass)"
+        }
+        SupportedBackend::Sqlite => "TRUE",
+    };
+    let row = tx.query_one_raw(Statement::from_string(backend.db_backend(),
+        format!("SELECT COALESCE(MAX(reconciliation_revision), 0) AS latest, {visibility} AS complete FROM module_artifact_node_reconciliations")))
+        .await.map_err(store_error)?.ok_or_else(|| store_error("reconciliation revision query returned no row"))?;
+    if !backend
+        .bool_from_row(&row, "complete")
+        .map_err(store_error)?
+    {
+        return Err(store_error(
+            "reconciliation sequence requires complete owner history",
+        ));
+    }
+    next_state_revision(revision_from_row(&row, "latest", true)?)
 }
 
 async fn insert_reconciliation(
@@ -4503,12 +4673,15 @@ mod tests {
         ).await.unwrap();
         let id = Uuid::new_v4();
         let desired = Uuid::new_v4();
+        let replacement = Uuid::new_v4();
         setup.execute_unprepared(&format!(
             "INSERT INTO module_artifact_installations VALUES ('{id}', 'forum', 'platform', '{}', '{}', 'rhai', 1, '{}', 1, 'rustok:module/runtime@1');
              INSERT INTO module_artifact_admissions VALUES ('{id}', 'active', 1, 'application/vnd.rustok.rhai.source.v1');
+             INSERT INTO module_artifact_installations VALUES ('{replacement}', 'z_new', 'platform', '{}', '{}', 'rhai', 1, '{}', 1, 'rustok:module/runtime@1');
+             INSERT INTO module_artifact_admissions VALUES ('{replacement}', 'active', 1, 'application/vnd.rustok.rhai.source.v1');
              INSERT INTO module_artifact_node_reconciliation_state VALUES ('current', 1, '{desired}', NULL);
              INSERT INTO module_artifact_node_reconciliation_assignments VALUES ('{desired}', '{id}')",
-            digest('1'), digest('2'), digest('3'),
+            digest('1'), digest('2'), digest('3'), digest('1'), digest('2'), digest('3'),
         )).await.unwrap();
         setup.commit().await.unwrap();
 
@@ -4529,7 +4702,7 @@ mod tests {
                 .await
                 .unwrap();
             ready_tx.send(()).unwrap();
-            let result = lock_desired_state_after_slugs(&tx).await;
+            let result = lock_desired_state_with_installations(&tx, [replacement]).await;
             tx.rollback().await.unwrap();
             result
         });
@@ -4548,6 +4721,45 @@ mod tests {
         .expect("slug waiter must not hold the state row")
         .unwrap();
         effect.commit().await.unwrap();
+        worker.await.unwrap().unwrap();
+
+        let new_slug_holder = crate::backend::begin_fenced_transaction(&db).await.unwrap();
+        new_slug_holder
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        lock_installation_slugs(&new_slug_holder, [replacement])
+            .await
+            .unwrap();
+        let worker_db = db.clone();
+        let worker_schema = schema.clone();
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let mut worker = tokio::spawn(async move {
+            let tx = crate::backend::begin_fenced_transaction(&worker_db)
+                .await
+                .unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {worker_schema}"))
+                .await
+                .unwrap();
+            ready_tx.send(()).unwrap();
+            let result = lock_desired_state_with_installations(&tx, [replacement]).await;
+            tx.rollback().await.unwrap();
+            result
+        });
+        ready_rx.await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut worker)
+                .await
+                .is_err()
+        );
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            load_state_with_lock(&new_slug_holder, StateLock::Shared),
+        )
+        .await
+        .expect("new slug waiter must not hold state")
+        .unwrap();
+        new_slug_holder.commit().await.unwrap();
         worker.await.unwrap().unwrap();
 
         let writer = crate::backend::begin_fenced_transaction(&db).await.unwrap();
@@ -4575,6 +4787,40 @@ mod tests {
         child.commit().await.unwrap();
         writer.commit().await.unwrap();
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL database and role/schema privileges"]
+    async fn postgres_stale_replacement_refuses_rls_filtered_absence() {
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        let schema = format!("reconciliation_visibility_{}", Uuid::new_v4().simple());
+        let role = format!("reconciliation_reader_{}", Uuid::new_v4().simple());
+        let setup = db.begin().await.unwrap();
+        setup.execute_unprepared(&format!("CREATE SCHEMA {schema}; CREATE ROLE {role} NOLOGIN; SET LOCAL search_path TO {schema};
+            CREATE TABLE module_artifact_installations (id UUID);
+            CREATE TABLE module_artifact_admissions (id UUID);
+            CREATE TABLE module_artifact_uninstall_operations (id UUID);
+            ALTER TABLE module_artifact_admissions ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY hidden_admissions ON module_artifact_admissions USING (FALSE);
+            GRANT USAGE ON SCHEMA {schema} TO {role};
+            GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role};")).await.unwrap();
+        setup.commit().await.unwrap();
+        let tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        ensure_missing_installation_visibility(&tx).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL ROLE {role}"))
+            .await
+            .unwrap();
+        assert!(matches!(ensure_missing_installation_visibility(&tx).await,
+            Err(ModuleArtifactNodeReconciliationError::Store(message)) if message.contains("complete visibility")));
+        tx.rollback().await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE; DROP ROLE {role}"))
             .await
             .unwrap();
     }
@@ -4711,6 +4957,319 @@ mod tests {
                 .unwrap()
                 .phase,
             ModuleReconciliationPhase::Prepared
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_desired_replacement_preserves_observed_and_claim_history() {
+        let db = database().await;
+        let serving_installation = Uuid::new_v4();
+        let stale_installation = Uuid::new_v4();
+        let node = Uuid::new_v4();
+        insert_installation(&db, serving_installation).await;
+        insert_installation(&db, stale_installation).await;
+        db.execute_unprepared(&format!("UPDATE module_artifact_installations SET slug = 'stale_module' WHERE installation_id = '{stale_installation}'")).await.unwrap();
+        let events = CapturingEventWriter::default();
+        let topology_service = |id, reference: &str| {
+            let assignments = vec![ModuleArtifactNodeAssignmentTarget {
+                node_id: node,
+                installation_id: id,
+            }];
+            let digest = module_artifact_node_topology_digest(reference, &assignments).unwrap();
+            let service = SeaOrmModuleArtifactNodeReconciliationService::with_infrastructure(
+                db.clone(),
+                AllowAuthorizer,
+                FixedTopology(ModuleArtifactNodeTopologySnapshot {
+                    topology_reference: reference.into(),
+                    topology_digest: digest.clone(),
+                    assignments,
+                }),
+                ControlPlaneInfrastructure::default()
+                    .with_transactional_event_writer(Arc::new(events.clone())),
+            );
+            (service, digest)
+        };
+        let (serving_owner, serving_digest) =
+            topology_service(serving_installation, "topology:serving");
+        let (stale_owner, stale_digest) = topology_service(stale_installation, "topology:stale");
+        let actor = Uuid::new_v4();
+        let request = |revision, topology_digest: &str| ModuleArtifactNodeReconciliationRequest {
+            expected_reconciliation_state_revision: revision,
+            policy_revision: digest('a'),
+            topology_digest: topology_digest.into(),
+            context: ModuleCommandContext {
+                actor_id: actor,
+                tenant_id: None,
+                trace_id: "test:stale-desired".into(),
+                correlation_id: Uuid::new_v4(),
+                idempotency_key: Uuid::new_v4(),
+            },
+        };
+        let claim = ModuleArtifactNodeAssignmentClaimCommand {
+            node_id: node,
+            agent_id: "node-agent-a".into(),
+        };
+        let health = || {
+            Some(ModuleReconciliationEvidence {
+                reference: "evidence:serving".into(),
+                digest: digest('e'),
+            })
+        };
+        let initial = serving_owner
+            .request(request(0, &serving_digest))
+            .await
+            .unwrap();
+        let work = serving_owner
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        serving_owner
+            .report(report_from_work(
+                &work,
+                ModuleReconciliationPhase::Prepared,
+                None,
+                None,
+                Uuid::new_v4(),
+            ))
+            .await
+            .unwrap();
+        let work = serving_owner
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        serving_owner
+            .report(report_from_work(
+                &work,
+                ModuleReconciliationPhase::Healthy,
+                health(),
+                None,
+                Uuid::new_v4(),
+            ))
+            .await
+            .unwrap();
+        let serving_state = serving_owner.state().await.unwrap();
+        let serving_row = serving_owner.get(initial.reconciliation_id).await.unwrap();
+        assert_eq!(
+            serving_state.converged_id(),
+            Some(initial.reconciliation_id)
+        );
+        assert!(matches!(
+            serving_owner
+                .request(request(serving_state.revision, &serving_digest))
+                .await,
+            Err(ModuleArtifactNodeReconciliationError::NoReconciliationChange)
+        ));
+
+        let obsolete = stale_owner
+            .request(request(serving_state.revision, &stale_digest))
+            .await
+            .unwrap();
+        let work = stale_owner
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        stale_owner
+            .report(report_from_work(
+                &work,
+                ModuleReconciliationPhase::Prepared,
+                None,
+                None,
+                Uuid::new_v4(),
+            ))
+            .await
+            .unwrap();
+        let old_claim = stale_owner
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let before = stale_owner.state().await.unwrap();
+        let prior = stale_owner.get(obsolete.reconciliation_id).await.unwrap();
+        assert_eq!(
+            prior.status,
+            ModuleArtifactNodeReconciliationStatus::Activating
+        );
+        assert_eq!(
+            prior.assignments[0].active_claim_id,
+            Some(old_claim.claim_id)
+        );
+        let retry = request(before.revision, &serving_digest);
+        assert!(matches!(
+            serving_owner.request(retry.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::ReconciliationInProgress)
+        ));
+
+        // A malformed visible owner identity is not evidence of staleness.
+        db.execute_unprepared(&format!("UPDATE module_artifact_admissions SET media_type = ' ' WHERE installation_id = '{stale_installation}'")).await.unwrap();
+        assert!(matches!(
+            serving_owner.request(retry.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::Store(_))
+        ));
+        assert_eq!(
+            stale_owner.get(obsolete.reconciliation_id).await.unwrap(),
+            prior
+        );
+        db.execute_unprepared(&format!("UPDATE module_artifact_admissions SET media_type = 'application/vnd.rustok.rhai.source.v1', status = 'revoked' WHERE installation_id = '{stale_installation}'")).await.unwrap();
+        // New desired must itself be admissible; do not fail the old set in isolation.
+        assert!(matches!(
+            stale_owner
+                .request(request(before.revision, &stale_digest))
+                .await,
+            Err(ModuleArtifactNodeReconciliationError::StaleReconciliation)
+        ));
+        assert_eq!(stale_owner.state().await.unwrap(), before);
+        assert_eq!(
+            stale_owner.get(obsolete.reconciliation_id).await.unwrap(),
+            prior
+        );
+
+        db.execute_unprepared("CREATE TRIGGER fixture_rewrite_stale_failure AFTER UPDATE OF status ON module_artifact_node_reconciliations WHEN NEW.status = 'failed' BEGIN UPDATE module_artifact_node_reconciliations SET failure_detail = 'altered settlement' WHERE reconciliation_id = NEW.reconciliation_id; END").await.unwrap();
+        assert!(matches!(
+            serving_owner.request(retry.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::StaleReconciliation)
+        ));
+        assert_eq!(stale_owner.state().await.unwrap(), before);
+        assert_eq!(
+            stale_owner.get(obsolete.reconciliation_id).await.unwrap(),
+            prior
+        );
+        db.execute_unprepared("DROP TRIGGER fixture_rewrite_stale_failure")
+            .await
+            .unwrap();
+        // The in-memory fixture writer records even rolled-back attempts.
+        let event_count = events.0.lock().unwrap().len();
+        let fresh = serving_owner.request(retry.clone()).await.unwrap();
+        assert_eq!(fresh.reconciliation_state_revision, before.revision + 2);
+        assert_eq!(
+            fresh.reconciliation_revision,
+            obsolete.reconciliation_revision + 1
+        );
+        let settled = serving_owner.get(obsolete.reconciliation_id).await.unwrap();
+        assert_eq!(
+            settled.status,
+            ModuleArtifactNodeReconciliationStatus::Failed
+        );
+        assert_eq!(settled.failure.unwrap().code, "stale_installation_identity");
+        assert_eq!(
+            settled.assignments, prior.assignments,
+            "DB terminal settlement is not physical claim drain"
+        );
+        assert_eq!(
+            serving_owner.get(initial.reconciliation_id).await.unwrap(),
+            serving_row
+        );
+        assert_eq!(
+            serving_owner
+                .get(fresh.reconciliation_id)
+                .await
+                .unwrap()
+                .predecessor_reconciliation_id,
+            Some(initial.reconciliation_id)
+        );
+        assert_eq!(
+            serving_owner.state().await.unwrap().observed_id,
+            Some(initial.reconciliation_id)
+        );
+        {
+            let recorded = events.0.lock().unwrap();
+            let new = &recorded[event_count..];
+            assert_eq!(new.len(), 2);
+            assert!(
+                matches!(&new[0].event, DomainEvent::ModuleArtifactNodeReconciliationStatusChanged {
+                reconciliation_id, reconciliation_state_revision, status, observed_reconciliation_id, failure_code, ..
+            } if *reconciliation_id == obsolete.reconciliation_id && *reconciliation_state_revision == before.revision + 1
+                && status == "failed" && *observed_reconciliation_id == Some(initial.reconciliation_id)
+                && failure_code.as_deref() == Some("stale_installation_identity"))
+            );
+            assert!(
+                matches!(&new[1].event, DomainEvent::ModuleArtifactNodeReconciliationRequested {
+                reconciliation_id, reconciliation_state_revision, .. } if *reconciliation_id == fresh.reconciliation_id
+                && *reconciliation_state_revision == fresh.reconciliation_state_revision)
+            );
+            assert_eq!(new[0].actor_id, Some(actor));
+        }
+        assert!(!serving_owner.request(retry).await.unwrap().created);
+        assert_eq!(events.0.lock().unwrap().len(), event_count + 2);
+        assert!(matches!(
+            stale_owner
+                .heartbeat_assignment(ModuleArtifactNodeAssignmentHeartbeatCommand {
+                    claim_id: old_claim.claim_id,
+                    agent_id: claim.agent_id.clone()
+                })
+                .await,
+            Err(ModuleArtifactNodeReconciliationError::ClaimConflict)
+        ));
+        assert!(matches!(
+            stale_owner
+                .report(report_from_work(
+                    &old_claim,
+                    ModuleReconciliationPhase::Healthy,
+                    health(),
+                    None,
+                    Uuid::new_v4()
+                ))
+                .await,
+            Err(ModuleArtifactNodeReconciliationError::StaleReconciliation)
+        ));
+        let work = serving_owner
+            .claim_assignment(claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            work.reconciliation.reconciliation_id,
+            fresh.reconciliation_id
+        );
+        assert_eq!(work.assignment.phase, ModuleReconciliationPhase::Pending);
+        serving_owner
+            .report(report_from_work(
+                &work,
+                ModuleReconciliationPhase::Prepared,
+                None,
+                None,
+                Uuid::new_v4(),
+            ))
+            .await
+            .unwrap();
+        let work = serving_owner
+            .claim_assignment(claim)
+            .await
+            .unwrap()
+            .unwrap();
+        serving_owner
+            .report(report_from_work(
+                &work,
+                ModuleReconciliationPhase::Healthy,
+                health(),
+                None,
+                Uuid::new_v4(),
+            ))
+            .await
+            .unwrap();
+        let final_state = serving_owner.state().await.unwrap();
+        assert_eq!(final_state.converged_id(), Some(fresh.reconciliation_id));
+        assert_eq!(
+            serving_owner
+                .get(initial.reconciliation_id)
+                .await
+                .unwrap()
+                .status,
+            ModuleArtifactNodeReconciliationStatus::Superseded
+        );
+
+        // Simulate owner head clearance without erasing history: sequence
+        // must never restart from a nullable desired head.
+        db.execute_unprepared("UPDATE module_artifact_node_reconciliation_state SET desired_reconciliation_id = NULL, observed_reconciliation_id = NULL WHERE state_id = 'current'").await.unwrap();
+        let next = serving_owner
+            .request(request(final_state.revision, &serving_digest))
+            .await
+            .unwrap();
+        assert_eq!(
+            next.reconciliation_revision,
+            fresh.reconciliation_revision + 1
         );
     }
 

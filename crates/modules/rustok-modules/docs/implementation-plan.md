@@ -1550,9 +1550,15 @@ claim and heartbeat deadlines and validates the persisted assignment and
 payload locator, original lease deadline, complete report receipt and
 aggregate observations/heads after storage/outbox work. The authorizer
 receives the transaction and is rechecked before settlement; topology resolution
-stays outside owner locks. Stock active/healthy monitoring, safe replacement
-of stale in-flight desired reconciliation and physical node convergence are
-not established by these owner corrections. `SeaOrmArtifactNodeReadiness` now gates the
+stays outside owner locks. Authorized replacement of a provably stale
+in-flight desired reconciliation now fences the old/new union of installation
+slugs before the singleton state, persists the old failure and fresh desired
+set with separate state revisions/events in one transaction, and preserves
+the observed predecessor and historical claims. Filtered absence or corrupt
+identity does not justify replacement. Sequences advance from retained history;
+a failed/diverged desired head may explicitly reselect the same observed
+topology for reconvergence. Terminal owner settlement is not worker drain;
+stock active/healthy monitoring and physical node convergence remain open. `SeaOrmArtifactNodeReadiness` now gates the
 server's non-lifecycle artifact executor against the observed head, comparing
 the selected installation, current admission, current canonical policy
 revision, and both desired/observed identities exactly, including payload kind

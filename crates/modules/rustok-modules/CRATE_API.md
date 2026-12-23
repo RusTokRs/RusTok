@@ -283,7 +283,13 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 - `ModuleControlPlane::artifact_node_reconciliation()` owns dynamic node
   desired sets, observations and convergence; its authorizer receives the
   owner transaction before locks and at settlement. Topology resolution is
-  outside that transaction. The narrow authenticated
+  outside that transaction. A fresh authorized request can settle a
+  provably stale in-flight desired set as Failed, append its status event
+  and create the next Preparing set in the same transaction under the
+  old/new installation slug fences. Its receipt advances both state
+  revisions; no historical claim or observed predecessor is discarded.
+  Filtered absence and malformed installation evidence deny replacement.
+  The narrow authenticated
   `artifact_node_agent()` port prioritizes pending/prepared work over
   healthy/active observation claims on the same node; every claim, heartbeat
   and report is bound to the exact assignment, original deadline, durable
