@@ -14,6 +14,9 @@ on:
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
       - "apps/server/src/services/index_source_continuation_runtime.rs"
+      - "crates/utils/rustok-secrets/src/lib.rs"
+      - "crates/utils/rustok-secrets/src/contract_tests.rs"
+      - "crates/utils/rustok-secrets/Cargo.toml"
       - "apps/server/src/services/product_catalog_deployment.rs"
       - "apps/server/src/services/profile_media_public_image_deployment.rs"
       - "apps/server/src/services/effective_module_policy.rs"
@@ -41,6 +44,9 @@ on:
       - "apps/server/src/controllers/admin_events.rs"
       - "apps/server/src/services/read_snapshot.rs"
       - "apps/server/src/services/index_source_continuation_runtime.rs"
+      - "crates/utils/rustok-secrets/src/lib.rs"
+      - "crates/utils/rustok-secrets/src/contract_tests.rs"
+      - "crates/utils/rustok-secrets/Cargo.toml"
       - "apps/server/src/services/product_catalog_deployment.rs"
       - "apps/server/src/services/profile_media_public_image_deployment.rs"
       - "apps/server/src/services/effective_module_policy.rs"
@@ -124,3 +130,9 @@ jobs:
           grep -F 'test services::index_replay_runtime_composition::source_continuation_runtime::tests::keyring_config_rejects_duplicate_json_ids_and_unknown_fields ... ok' "$RUNNER_TEMP/index-continuation-test.log"
           grep -F 'test services::index_replay_runtime_composition::source_continuation_runtime::tests::different_key_references_must_not_resolve_to_the_same_material ... ok' "$RUNNER_TEMP/index-continuation-test.log"
           grep -F 'test services::index_replay_runtime_composition::source_continuation_runtime::tests::continuation_key_material_is_not_cached_across_resolutions ... ok' "$RUNNER_TEMP/index-continuation-test.log"
+      - name: Test mounted-secret filesystem admission
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-secrets --lib 'contract_tests::mounted_file_resolver_' | tee "$RUNNER_TEMP/mounted-secret-test.log"
+          grep -F 'test contract_tests::mounted_file_resolver_rejects_fifo_and_symlink_replacement_without_deadlock ... ok' "$RUNNER_TEMP/mounted-secret-test.log"
+          grep -F 'test contract_tests::mounted_file_resolver_rejects_oversized_and_non_utf8_files ... ok' "$RUNNER_TEMP/mounted-secret-test.log"

@@ -17493,6 +17493,7 @@ dependencies = [
  "azure_security_keyvault_secrets",
  "base64 0.23.1",
  "google-cloud-secretmanager-v1",
+ "libc",
  "reqwest 0.13.5",
  "secrecy",
  "serde",

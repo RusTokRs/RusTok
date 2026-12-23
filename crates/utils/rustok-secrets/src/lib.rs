@@ -6,7 +6,15 @@
 //! identities belong to the process-owned [`SecretResolverRegistry`], so a
 //! tenant cannot redirect secret resolution to an arbitrary endpoint.
 
-use std::{collections::HashMap, fmt, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    fmt,
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use uuid::Uuid;
 
 use async_trait::async_trait;
@@ -258,43 +266,133 @@ impl MountedFileResolver {
     }
 }
 
+// A mounted secret is a small credential, never an unbounded file stream.
+// Four MiB leaves ample room for certificates and structured credential sets.
+const MAX_MOUNTED_SECRET_BYTES: u64 = 4 * 1024 * 1024;
+
+fn mounted_file_error(message: impl Into<String>) -> SecretError {
+    SecretError::Resolver {
+        resolver: "mounted_file".to_string(),
+        message: message.into(),
+    }
+}
+
 #[async_trait]
 impl SecretResolver for MountedFileResolver {
     async fn resolve(&self, key: &str) -> Result<SecretString, SecretError> {
-        let path = self.root.join(key);
-        let root = self
-            .root
-            .canonicalize()
-            .map_err(|error| SecretError::Resolver {
-                resolver: "mounted_file".to_string(),
-                message: error.to_string(),
-            })?;
-        let path = path.canonicalize().map_err(|_| SecretError::NotFound {
+        let root = self.root.clone();
+        let key = key.to_owned();
+        tokio::task::spawn_blocking(move || read_mounted_secret(&root, &key))
+            .await
+            .map_err(|_| mounted_file_error("mounted secret read task failed"))?
+    }
+}
+
+fn read_mounted_secret(root: &Path, key: &str) -> Result<SecretString, SecretError> {
+    let path = root.join(key);
+    let root = root
+        .canonicalize()
+        .map_err(|_| mounted_file_error("configured mount root is unavailable"))?;
+    let path = path.canonicalize().map_err(|_| SecretError::NotFound {
+        resolver: "mounted_file".to_string(),
+        key: key.to_string(),
+    })?;
+    let relative = path
+        .strip_prefix(&root)
+        .map_err(|_| mounted_file_error("secret path escapes the configured mount root"))?;
+
+    // Avoid opening devices and named pipes even in a misconfigured mount.
+    let metadata = path
+        .metadata()
+        .map_err(|_| mounted_file_error("secret metadata is unavailable"))?;
+    if !metadata.is_file() || metadata.len() > MAX_MOUNTED_SECRET_BYTES {
+        return Err(mounted_file_error(
+            "mounted secret must be a regular file within the size limit",
+        ));
+    }
+
+    let file = open_mounted_secret(&root, relative)
+        .map_err(|_| mounted_file_error("mounted secret could not be opened safely"))?;
+    // Recheck the opened descriptor, not the earlier path observation.
+    let metadata = file
+        .metadata()
+        .map_err(|_| mounted_file_error("secret metadata is unavailable"))?;
+    if !metadata.is_file() || metadata.len() > MAX_MOUNTED_SECRET_BYTES {
+        return Err(mounted_file_error(
+            "mounted secret must be a regular file within the size limit",
+        ));
+    }
+
+    let mut value = String::new();
+    file.take(MAX_MOUNTED_SECRET_BYTES + 1)
+        .read_to_string(&mut value)
+        .map_err(|_| mounted_file_error("mounted secret could not be read as UTF-8"))?;
+    if value.len() as u64 > MAX_MOUNTED_SECRET_BYTES {
+        return Err(mounted_file_error("mounted secret exceeds the size limit"));
+    }
+    let length = value.trim_end_matches(['\r', '\n']).len();
+    value.truncate(length);
+    if value.is_empty() {
+        return Err(SecretError::NotFound {
             resolver: "mounted_file".to_string(),
             key: key.to_string(),
-        })?;
-        if !path.starts_with(&root) {
-            return Err(SecretError::Resolver {
-                resolver: "mounted_file".to_string(),
-                message: "secret path escapes the configured mount root".to_string(),
-            });
-        }
-        let value =
-            tokio::fs::read_to_string(path)
-                .await
-                .map_err(|error| SecretError::Resolver {
-                    resolver: "mounted_file".to_string(),
-                    message: error.to_string(),
-                })?;
-        let value = value.trim_end_matches(['\r', '\n']);
-        if value.is_empty() {
-            return Err(SecretError::NotFound {
-                resolver: "mounted_file".to_string(),
-                key: key.to_string(),
-            });
-        }
-        Ok(SecretString::from(value.to_string()))
+        });
     }
+    Ok(SecretString::from(value))
+}
+
+/// Canonicalization permits projected-volume symlinks inside the mount. Open
+/// the resolved relative path one component at a time without following any
+/// newly introduced symlinks. Holding each directory descriptor also prevents
+/// a renamed parent from redirecting the following open. The configured mount
+/// root and its ancestors are deployment-owned.
+#[cfg(unix)]
+fn open_mounted_secret(root: &Path, relative: &Path) -> std::io::Result<File> {
+    use std::ffi::CString;
+    use std::fs::OpenOptions;
+    use std::os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    };
+
+    let mut directory = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(root)?;
+    let mut components = relative.components().peekable();
+    while let Some(component) = components.next() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid secret path component",
+            ));
+        };
+        let name = CString::new(name.as_bytes()).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid secret path component",
+            )
+        })?;
+        let mut flags =
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
+        if components.peek().is_some() {
+            flags |= libc::O_DIRECTORY;
+        }
+        // SAFETY: name is NUL-terminated and lives through openat; directory
+        // owns a live fd. No O_CREAT flag is used, so no mode argument is needed.
+        let fd = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: successful openat returns a new owned descriptor, used once.
+        directory = unsafe { File::from_raw_fd(fd) };
+    }
+    Ok(directory)
+}
+
+#[cfg(not(unix))]
+fn open_mounted_secret(root: &Path, relative: &Path) -> std::io::Result<File> {
+    File::open(root.join(relative))
 }
 
 #[cfg(test)]
