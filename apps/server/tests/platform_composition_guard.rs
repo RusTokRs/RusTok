@@ -177,9 +177,37 @@ fn application_bootstrap_finalizes_one_provider_generation() {
         assert!(selected < snapshot);
     }
 
-    let schema = extract_function_block(&graphql, "pub fn init_graphql_schema(")
+    let entry = extract_function_block(&graphql, "pub fn init_graphql_schema(")
+        .expect("GraphQL schema entrypoint");
+    assert!(entry.contains("compose_schema_once(ctx, || compose_graphql_schema(ctx))"));
+    let once = extract_function_block(&graphql, "fn compose_schema_once(")
+        .expect("shared schema composition fence");
+    let lock = once
+        .find("GraphqlSchemaCompositionLock::default")
+        .expect("schema composition lock");
+    let construct = once.find("let schema = compose()?").expect("build once");
+    let publish = once
+        .find("ctx.shared_insert(SharedGraphqlSchema(schema.clone()))")
+        .expect("publish only built schema");
+    let reads = once
+        .match_indices("ctx.shared_get::<SharedGraphqlSchema>()")
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    assert_eq!(reads.len(), 2);
+    assert!(reads[0] < lock && lock < reads[1] && reads[1] < construct && construct < publish);
+    let schema = extract_function_block(&graphql, "fn compose_graphql_schema(")
         .expect("GraphQL schema composition");
-    assert!(schema.contains("shared_get::<Arc<ModuleRuntimeExtensions>>()"));
-    assert!(!schema.contains("attach_profile_media_public_image_provider("));
-    assert!(!schema.contains("shared_insert(runtime_extensions"));
+    let extension_read = schema
+        .find("shared_get::<Arc<ModuleRuntimeExtensions>>()")
+        .expect("read boot-owned extension generation");
+    let build_schema = schema
+        .find("build_schema(GraphqlSchemaDependencies {")
+        .expect("consume boot-owned dependencies");
+    assert!(extension_read < build_schema);
+    assert!(schema[build_schema..].contains("runtime_extensions,"));
+    for body in [&entry, &once, &schema] {
+        assert!(!body.contains("attach_profile_media_public_image_provider("));
+        assert!(!body.contains("shared_insert(runtime_extensions"));
+        assert!(!body.contains("build_shared_runtime_extensions"));
+    }
 }
