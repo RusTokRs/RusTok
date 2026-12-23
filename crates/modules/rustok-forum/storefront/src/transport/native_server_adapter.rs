@@ -512,6 +512,7 @@ async fn storefront_forum_native(
             Vec::new()
         } else {
             ForumMemberCardService::from_host(&runtime_ctx)
+                .with_avatar_channel(channel_slug)
                 .read_for_audience(
                     tenant.id,
                     storefront_member_card_audience(auth.as_ref()),
@@ -900,6 +901,7 @@ fn storefront_author_ids(
 fn map_member_card(value: rustok_forum::services::user_stats::ForumMemberCard) -> ForumMemberCard {
     ForumMemberCard {
         user_id: value.user_id.to_string(),
+        avatar_url: value.avatar_url,
         profile: ForumMemberProfileSummary {
             user_id: value.profile.user_id.to_string(),
             handle: value.profile.handle,

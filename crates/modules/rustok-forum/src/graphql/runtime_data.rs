@@ -6,7 +6,7 @@ use rustok_api::{
     graphql::GraphqlRuntimeInputs,
 };
 use rustok_core::events::TransactionalEventBus;
-use rustok_media_ports::MediaAssetReadPort;
+use rustok_media_ports::{MediaAssetReadPort, MediaPublicImageProvider};
 use rustok_notifications::{
     NotificationInboxReconciliationInspectPort, NotificationInboxReconciliationInspectPortFactory,
 };
@@ -42,6 +42,7 @@ pub struct ForumGraphqlRuntimeData {
     taxonomy_port: Option<Arc<dyn ForumTaxonomyPort>>,
     mention_reader: Option<crate::SharedForumMentionReader>,
     profile_summary_reader: Option<Arc<dyn ProfileSummaryReader>>,
+    public_images: Option<MediaPublicImageProvider>,
 }
 
 /// Error returned when initializing Forum GraphQL runtime data fails.
@@ -92,6 +93,7 @@ pub fn attach_schema_data(
         taxonomy_port,
         mention_reader: inputs.shared_get::<crate::SharedForumMentionReader>(),
         profile_summary_reader: inputs.shared_get::<Arc<dyn ProfileSummaryReader>>(),
+        public_images: inputs.shared_get::<MediaPublicImageProvider>(),
     })
 }
 
@@ -127,6 +129,7 @@ impl ForumGraphqlRuntimeData {
             db,
             self.profile_summary_reader.clone(),
         )
+        .with_avatar_provider(self.public_images.clone())
     }
 
     pub(crate) fn taxonomy_port(&self) -> Arc<dyn ForumTaxonomyPort> {

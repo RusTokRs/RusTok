@@ -170,6 +170,8 @@ pub struct ForumMemberCard {
     pub profile: ForumMemberProfileSummary,
     #[serde(rename = "forumStats")]
     pub forum_stats: ForumMemberStats,
+    #[serde(default, rename = "avatarUrl")]
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -99,6 +99,7 @@ export interface ForumMemberCard {
   userId: string;
   profile: ForumAuthorProfile;
   forumStats: ForumUserStats;
+  avatarUrl?: string | null;
 }
 
 export interface ForumQuoteReference {
@@ -216,7 +217,7 @@ const STOREFRONT_QUOTE_CONTENT_QUERY = `
 const STOREFRONT_MEMBER_CARDS_QUERY = `
   query StorefrontForumMemberCards($userIds: [UUID!]!, $locale: String) {
     forumMemberCards(userIds: $userIds, locale: $locale) {
-      userId
+      userId avatarUrl
       profile {
         userId handle displayName tags avatarMediaId preferredLocale
       }

@@ -43,15 +43,22 @@ fn ForumMemberCardBadge(card: ForumMemberCard) -> AnyView {
     let handle = card.profile.handle.clone();
     let profile_locale = profile_text_locale(card.profile.preferred_locale.as_deref());
     let avatar_alt = display_name.clone();
+    let avatar_failed = RwSignal::new(false);
+    let avatar_url = card.avatar_url.clone();
 
     view! {
         <div class="forum-member-card inline-flex max-w-full items-center gap-2 rounded-xl border border-border bg-background/70 px-2.5 py-2">
             <div
                 role="img"
                 aria-label=avatar_alt
-                class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-bold text-primary"
+                class="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-xs font-bold text-primary"
             >
                 <span aria-hidden="true" lang=profile_locale.clone() dir="auto">{initials}</span>
+                {move || avatar_url.clone().filter(|_| !avatar_failed.get()).map(|url| view! {
+                    <img src=url alt="" loading="lazy" decoding="async"
+                        class="absolute inset-0 h-full w-full object-cover"
+                        on:error=move |_| avatar_failed.set(true) />
+                })}
             </div>
             <div class="min-w-0">
                 <div class="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
