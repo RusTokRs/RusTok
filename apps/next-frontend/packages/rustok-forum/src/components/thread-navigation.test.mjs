@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import {
   findThreadPostIndex,
   loadThreadReplyPages,
@@ -267,4 +268,23 @@ test('the timeline accepts positive decimal post numbers, not exponent notation 
   assert.equal(parseThreadPostNumber('1'), 1);
   assert.equal(parseThreadPostNumber(' 032 '), 32);
   assert.equal(parseThreadPostNumber('4294967295'), 4294967295);
+  for (const localized of ['٣٢', '۳۲', '３２', ' ٣2 ', '۰３۲']) {
+    assert.equal(parseThreadPostNumber(localized), 32, localized);
+  }
+  assert.equal(parseThreadPostNumber('٤٢٩٤٩٦٧٢٩٥'), 4294967295);
+  for (const invalid of ['٠', '٤٢٩٤٩٦٧٢٩٦', '١٫٥', '١٬٢٣٤', '١\u200f٢', '②', '2e٣']) {
+    assert.equal(parseThreadPostNumber(invalid), undefined, invalid);
+  }
+});
+
+test('both timeline forms use the checked post number instead of an ASCII-only input pattern', () => {
+  const next = readFileSync(new URL('./timeline-scroller.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/timeline.rs', import.meta.url), 'utf8');
+  assert.match(next, /const target = parseThreadPostNumber\(input\)/);
+  assert.match(next, /disabled=\{disabled \|\| target === undefined\}/);
+  assert.match(leptos, /let target = Memo::new\(move \|_\| thread_post_number\(&input.get\(\)\)\)/);
+  assert.match(leptos, /let Some\(post\) = target.get_untracked\(\)/);
+  assert.match(leptos, /type="submit" disabled=move \|\| paging_busy.get\(\) \|\| target.get\(\).is_none\(\)/);
+  assert.doesNotMatch(next, /pattern="\[0-9\]\+"/);
+  assert.doesNotMatch(leptos, /pattern="\[0-9\]\+"/);
 });

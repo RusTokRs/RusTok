@@ -46,7 +46,8 @@ pub fn TimelineScroller(
         "forum.timeline.postUnavailable",
         "That post number is not in this thread.",
     );
-    let input = NodeRef::<leptos::html::Input>::new();
+    let input = RwSignal::new(String::new());
+    let target = Memo::new(move |_| thread_post_number(&input.get()));
     let loaded_hint = count_message(
         locale.as_deref(),
         "forum.timeline.loaded",
@@ -130,17 +131,18 @@ pub fn TimelineScroller(
                 on:submit=move |ev| {
                     ev.prevent_default();
                     if !paging_busy.get_untracked()
-                        && let Some(field) = input.get_untracked()
-                        && let Some(post) = thread_post_number(&field.value())
+                        && let Some(post) = target.get_untracked()
                     {
                         on_jump_to_post.run(post);
                     }
                 }>
-                <input node_ref=input type="text" inputmode="numeric" pattern="[0-9]+" required
+                <input type="text" inputmode="numeric" required
                     aria-label=post_label.clone() placeholder=post_label
+                    aria-invalid=move || (!input.get().is_empty() && target.get().is_none()).to_string()
+                    on:input=move |event| input.set(event_target_value(&event))
                     disabled=move || paging_busy.get()
                     class="w-full min-w-0 rounded-lg border border-border bg-background px-2 py-1 text-xs disabled:opacity-60" />
-                <button type="submit" disabled=move || paging_busy.get()
+                <button type="submit" disabled=move || paging_busy.get() || target.get().is_none()
                     class="rounded-lg border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-60">
                     {go_label}
                 </button>

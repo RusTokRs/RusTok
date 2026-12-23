@@ -369,14 +369,20 @@ impl ForumReplyCursorWalk {
 }
 
 pub(crate) fn thread_post_number(value: &str) -> Option<NonZeroUsize> {
-    let value = value.trim();
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    value
-        .parse::<u32>()
-        .ok()
-        .and_then(|number| NonZeroUsize::new(number as usize))
+    // Accept the same decimal digit sets as the Next.js timeline, without
+    // accepting signs, grouping separators or arbitrary Unicode numerals.
+    let number = value.trim().chars().try_fold(0_u32, |number, ch| {
+        let code = u32::from(ch);
+        let digit = match ch {
+            '0'..='9' => code - 0x30,
+            '٠'..='٩' => code - 0x660,
+            '۰'..='۹' => code - 0x6f0,
+            '０'..='９' => code - 0xff10,
+            _ => return None,
+        };
+        number.checked_mul(10)?.checked_add(digit)
+    })?;
+    NonZeroUsize::new(number as usize)
 }
 
 pub(crate) fn thread_reply_index(post: NonZeroUsize) -> Option<usize> {
@@ -877,6 +883,13 @@ mod tests {
             "2 3",
             "4294967296",
             "999999999999999999999999",
+            "٠",
+            "٤٢٩٤٩٦٧٢٩٦",
+            "١٫٥",
+            "١٬٢٣٤",
+            "١\u{200f}٢",
+            "②",
+            "2e٣",
         ] {
             assert_eq!(thread_post_number(invalid), None);
         }
@@ -886,6 +899,13 @@ mod tests {
         assert_eq!(thread_reply_index(second), Some(0));
         let target = thread_post_number(" 32 ").unwrap();
         assert_eq!(thread_reply_index(target), Some(30));
+        for localized in ["٣٢", "۳۲", "３２", " ٣2 ", "۰３۲"] {
+            assert_eq!(thread_post_number(localized), Some(target));
+        }
+        assert_eq!(
+            thread_post_number("٤٢٩٤٩٦٧٢٩٥").map(NonZeroUsize::get),
+            Some(u32::MAX as usize)
+        );
 
         let mut walk = ForumReplyCursorWalk::new(ForumReplyNavigation::Post(target));
         for index in 0..MAX_THREAD_NAVIGATION_PAGES {
