@@ -71,7 +71,8 @@ The counts cover only mapped packages outside each reviewed selection.
 | Core | 26 | 12 |
 | Digital Case | 25 | 10 |
 
-For stock, `admin` and `admin-hydrate` both omitted `ui-automation`.
+Stock `admin` and `admin-hydrate` now include `ui-automation`. The
+Automation package manifest declares both module-owned admin packages.
 The [server](../../apps/server/Cargo.toml) forwards it to embedded Admin
 with `mod-automation`. Check both inclusion and exclusion on clean builds.
 Inspect emitted assets, mounted routes, navigation and requests separately.

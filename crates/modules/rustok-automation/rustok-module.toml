@@ -27,6 +27,7 @@ axum_webhook_router = "webhook::axum_webhook_router"
 
 [provides.admin_ui]
 leptos_crate = "rustok-automation-admin"
+next_package = "@rustok/automation-admin"
 route_segment = "automation"
 nav_label = "Automation"
 

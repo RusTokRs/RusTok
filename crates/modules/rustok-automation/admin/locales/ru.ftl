@@ -22,3 +22,5 @@ automation-payload = Данные запуска (JSON)
 automation-run = Запустить
 automation-versions = Версии
 automation-restore = Восстановить
+automation-secret_hint = 32–128 байт; оставьте пустым, только чтобы сохранить текущий вебхук.
+automation-revoke_hint = При сохранении прежний вебхук будет отключён.

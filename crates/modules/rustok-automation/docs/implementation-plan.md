@@ -44,10 +44,9 @@ tracks the shared manifest check and outstanding deployment evidence.
 
 ## Build selection
 
-- [ ] The [Automation preset](../../../../docs/modules/module-presets-plan.md#native-selector-recheck)
-  currently selects Workflow, Flex and Media. The built-in catalog omits
-  `automation`. Reconcile the label and promised authoring operations with
-  the reviewed roots and discovery. Preserve Workflow-only installations.
+- [x] The [Automation preset](../../../../docs/modules/module-presets-plan.md#native-selector-recheck)
+  selects Automation, Workflow, Flex and Media. Both admin packages are
+  declared in the module manifest. Workflow remains independently selectable.
 - [ ] Compare stock and Marketplace intent with the [Manifest tests](../../../libs/rustok-manifest/docs/implementation-plan.md#profile-verification).
   Verify both clients can select and run a template when admitted. Check
   the [Admin feature plans](../../../../docs/modules/admin-parity.md#build-selection)

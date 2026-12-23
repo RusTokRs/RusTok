@@ -15,6 +15,7 @@ import { Button } from '@/shared/ui/shadcn/button';
 import { Textarea } from '@/shared/ui/shadcn/textarea';
 import { WorkflowStepEditor } from '../components/workflow-step-editor';
 import { VersionHistory } from '../components/version-history';
+import { scenarioTriggerInput } from '../core/scenario-trigger';
 import {
   createWorkflow,
   getWorkflow,
@@ -26,7 +27,7 @@ import {
 } from '../api/workflows';
 
 const schema = z.object({
-  name: z.string().min(1, 'Name is required'),
+  name: z.string().trim().min(1, 'Name is required'),
   description: z.string().optional(),
   triggerType: z.enum(['manual', 'event', 'cron', 'webhook']),
   triggerEventType: z.string().optional(),
@@ -126,39 +127,14 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
 
   const triggerType = watch('triggerType');
 
-  function buildTriggerConfig(values: FormValues): Record<string, unknown> {
-    switch (values.triggerType) {
-      case 'event':
-        return { type: 'event', event_type: values.triggerEventType?.trim() };
-      case 'cron':
-        return {
-          type: 'cron',
-          expression: values.triggerCron?.trim()
-        };
-      case 'webhook':
-        return {
-          type: 'webhook'
-        };
-      default:
-        return { type: 'manual' };
-    }
-  }
-
   async function onSubmit(values: FormValues) {
+    const prepared = scenarioTriggerInput(values, workflow);
+    if (!prepared.ok) {
+      toast.error(t(prepared.error));
+      return;
+    }
     try {
-      const triggerConfig = {
-        ...(workflow?.triggerConfig.type === values.triggerType
-          ? workflow.triggerConfig
-          : {}),
-        ...buildTriggerConfig(values)
-      };
-      const webhook =
-        values.triggerType === 'webhook'
-          ? {
-              webhookSlug: values.webhookSlug?.trim(),
-              webhookSecret: values.webhookSecret || undefined
-            }
-          : {};
+      const { triggerConfig, ...webhook } = prepared.input;
       if (isEdit && workflow) {
         await updateWorkflow(
           workflow.id,
@@ -246,11 +222,15 @@ function WorkflowForm({ workflow, opts, reload }: WorkflowFormProps) {
               <Input
                 type='password'
                 autoComplete='new-password'
-                required={!workflow?.webhookSlug}
+                required={!workflow?.webhookSlug || watch('webhookSlug')?.trim() !== workflow.webhookSlug}
                 {...register('webhookSecret')}
               />
             </label>
+            <p className='text-muted-foreground text-sm'>{t('secretHint')}</p>
           </>
+        )}
+        {triggerType !== 'webhook' && workflow?.webhookSlug && (
+          <p className='text-muted-foreground text-sm'>{t('revokeHint')}</p>
         )}
         {triggerType === 'event' && (
           <div>
