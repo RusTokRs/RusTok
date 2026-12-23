@@ -354,13 +354,17 @@ export function acceptsProfileAvatarFile(file: File): boolean {
 }
 
 export async function uploadProfileAvatarImage(
-  baseUrl: string, token: string, tenant: string, file: File
+  baseUrl: string, token: string, tenant: string, file: File,
+  trustedHostHeaders: Record<string, string> = {}
 ): Promise<ProfileAvatarChoice> {
+  const headers = new Headers(trustedHostHeaders);
+  headers.set('Authorization', 'Bearer ' + token);
+  headers.set('X-Tenant-Slug', tenant);
   const data = new FormData();
   data.append('file', file, file.name);
   const response = await fetch(new URL(PROFILE_IMAGE_UPLOAD_PATH, baseUrl), {
     method: 'POST',
-    headers: { Authorization: 'Bearer ' + token, 'X-Tenant-Slug': tenant },
+    headers,
     body: data,
     redirect: 'error',
     cache: 'no-store',

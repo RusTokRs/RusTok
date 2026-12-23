@@ -612,6 +612,69 @@ one existing finding omitted, 0 new/0 parse, exit 0, worker 1/4
 JSON equal; Security corpus also byte-identical between worker counts.
 No Product scan, owner-code edits, new IDs or manual full CI.
 
+### Failure propagation: directory entries and compiler-owned discarded options — 2026-12-23
+
+Historical runtime layout change `551b39098` corrected an inventory
+that silently filtered per-entry errors from `std::fs::read_dir`.
+A successful directory open does not imply every iterator item succeeds.
+Existing P-RUST-IO-ERROR-DISCARDED now reviews that exact qualified
+iterator with propagated opening error (optional map_err) and
+immediate filter_map(Result::ok). No generic iterator inference,
+unqualified aliases, closure variants, flatten, or new ID.
+Historical parent layout.rs 2→3 (line 481 only), repaired 1→1;
+typed pinned read_dir control and a Result-entry replay preserve the
+observed distinction between missing an item and returning its error.
+Clippy all/pedantic/nursery and opt-in unused_results did not flag this
+inventory shape.
+
+Four actual Docs source-review locations
+`rustok-docs/src/domain/document.rs:26,142,145,146` discard
+the results of setting a peer ID and deleting text/metadata with .ok().
+Pinned Loro 1.19.1 APIs return Result:
+[peer ID](https://docs.rs/loro/1.19.1/loro/struct.LoroDoc.html#method.set_peer_id),
+[text deletion](https://docs.rs/loro/1.19.1/loro/struct.LoroText.html#method.delete),
+[map deletion](https://docs.rs/loro/1.19.1/loro/struct.LoroMap.html#method.delete).
+Historical telemetry `ea5f3a523` fixed the same discarded .ok() on
+metrics encoding. These are reviewable loss-of-error paths, not
+assertions that all concrete operations fail in production.
+
+The exploratory source matcher did detect four current sites and one
+historical telemetry site. However, actual pinned rustc
+`-W unused-results` already identifies the ignored Option
+(default and Clippy all/pedantic/nursery did not). Following compiler
+ownership, do not ship this duplicate native matcher. The supplemental
+Cargo-diagnostic adapter under existing P-ANTI-SWALLOW imports
+`unused_results` only with the unused Option diagnostic and exact
+bounded highlighted call.ok() statement. Other result types, used
+Options, non-statement spans, wildcard bindings, and existing specialized
+transaction/event/qualified filesystem source shapes are not imported.
+Source matching is validated by the existing stale-span guard.
+Actual Cargo JSON replay on typed operation control: zero native,
+one imported Rustc observation at the exact line, exit 0. Local Docs
+package was not compiled; source-signature review and typed control are
+distinct from package diagnostics. To exercise the import on Docs,
+capture selected production Cargo checking with `-W unused-results`
+and use the existing `--cargo-diagnostics` input. No new rule ID.
+
+Current scoped scans: Docs 23 files/6 findings, Runtime 10/1,
+Telemetry 11/5, Core 56/8 and Page Builder admin 71/17 are unchanged
+by the final ordinary scanner. Historical telemetry has no native
+addition, since compiler owns this fact. Current read_dir discovery
+found no non-test native witness beyond the historical fix; do not
+repeat without new evidence. Current .ok().flatten() uses include
+explicit fail-closed authority and best-effort timeout controls
+(host context, cart, Blog, Auth). No blanket rule; Pages historical
+draft-load failure depends on the caller's error/absence behavior,
+and general contract-dependent inference remains deferred.
+
+Seven focused tests passed (six hygiene and one compiler span/selection
+test), strict Doctor Clippy/fmt and architecture/remediation passed.
+Actual compiler import also matched at workers 1 and 4; modifying the
+captured source line rejected the stale diagnostic with exit 2.
+Strict three-Rust-file source delta one baseline match, zero new
+findings/AST failures, exit 0, worker 1/4 JSON equal. No Product scan,
+owner edits or manually dispatched full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

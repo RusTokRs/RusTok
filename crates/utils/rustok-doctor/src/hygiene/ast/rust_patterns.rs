@@ -1825,6 +1825,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         {
             self.report_blocking_task_cancellation(item.span().start().line);
         }
+        if let Some(line) = discarded_directory_entries(item) {
+            self.add(
+                line,
+                RUST_IO_ERROR_DISCARDED,
+                "Directory Iteration Errors Filtered Out",
+                Severity::Medium,
+                "A qualified std::fs::read_dir iterator passes entries through filter_map(Result::ok). A successful directory open does not guarantee every entry can be read; per-entry errors are silently removed from the resulting inventory.",
+                "Review whether the caller requires a complete inventory. Propagate per-entry errors or explicitly record expected best-effort skips; preserve ordering and downstream selection semantics.",
+            );
+        }
         if method == "ok"
             && item.args.is_empty()
             && item.turbofish.is_none()
@@ -3259,6 +3269,59 @@ fn blocking_filesystem_path(path: &Path) -> bool {
             "std::fs::canonicalize",
         ],
     )
+}
+
+// Historical runtime layout inventory: even after read_dir itself
+// succeeds, each iterator item is Result<DirEntry>. Only an explicit
+// standard constructor with immediate propagation and Result::ok is
+// attributed; generic iterator adapters and aliases are not inferred.
+fn discarded_directory_entries(call: &ExprMethodCall) -> Option<usize> {
+    if call.method != "filter_map"
+        || !call.attrs.is_empty()
+        || call.turbofish.is_some()
+        || call.args.len() != 1
+    {
+        return None;
+    }
+    let Expr::Path(mapper) = strip_parens(call.args.first()?) else {
+        return None;
+    };
+    if !mapper.attrs.is_empty()
+        || mapper.qself.is_some()
+        || !path_matches(
+            &mapper.path,
+            &[
+                "Result::ok",
+                "std::result::Result::ok",
+                "core::result::Result::ok",
+            ],
+        )
+        || !mapper
+            .path
+            .segments
+            .iter()
+            .all(|segment| segment.arguments.is_empty())
+    {
+        return None;
+    }
+    let Expr::Try(open) = strip_parens(&call.receiver) else {
+        return None;
+    };
+    if !open.attrs.is_empty() {
+        return None;
+    }
+    let read = match strip_parens(&open.expr) {
+        Expr::MethodCall(mapped)
+            if mapped.method == "map_err"
+                && mapped.attrs.is_empty()
+                && mapped.turbofish.is_none()
+                && mapped.args.len() == 1 =>
+        {
+            strip_parens(&mapped.receiver)
+        }
+        expression => expression,
+    };
+    single_argument_call(read, &["std::fs::read_dir"]).then(|| read.span().start().line)
 }
 
 fn qualified_fallible_io(expression: &Expr) -> bool {

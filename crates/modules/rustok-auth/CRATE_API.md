@@ -232,3 +232,15 @@ The owner supplies the shared dummy password hash and timing mask. New opaque
 credentials are canonical nonzero 256-bit hex values; direct refresh/logout
 admit bounded legacy opaque values (at most 1024 bytes) before digest lookup.
 A malformed token cannot confirm an explicitly expected logout lineage.
+
+### OAuth credential proofs
+
+The Auth owner exposes `is_valid_s256_challenge`, `verify_pkce_s256`,
+`generate_oauth_authorization_code` and bounded presented-code/revocation
+hash helpers. S256 challenges must be canonical unpadded base64url SHA-256
+digests; verifiers must be 43–128 unreserved ASCII bytes. Authorization codes
+keep their existing base64url wire format and exact-value lookup semantics.
+OAuth refresh uses the bounded opaque refresh helper; revocation accepts both
+opaque and JWT credentials up to the Auth JWT cap without decoding. The host
+rechecks registered callback safety against current app type and manifest
+policy at authorize, code issuance, and both exchange admission and commit.

@@ -193,7 +193,11 @@ fn collect_layer_items(
                 items.push(EditorLayerItem {
                     id: id.clone(),
                     component_type: component.component_type().to_string(),
-                    label: layer_label(component.component_type(), &id),
+                    label: layer_label(
+                        component.component_type(),
+                        &id,
+                        component.extensions.get("name").and_then(Value::as_str),
+                    ),
                     depth,
                     child_count: children.len(),
                     opaque: false,
@@ -226,8 +230,12 @@ fn collect_layer_items(
     }
 }
 
-fn layer_label(component_type: &str, id: &str) -> String {
-    format!("{} · {}", component_type, id)
+fn layer_label(component_type: &str, id: &str, name: Option<&str>) -> String {
+    let title = name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(component_type);
+    format!("{title} · {id}")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -362,6 +370,30 @@ mod tests {
         assert_eq!(items[1].depth, 1);
         assert_eq!(items[1].child_count, 1);
         assert_eq!(items[2].depth, 2);
+    }
+
+    #[test]
+    fn layer_names_use_authored_labels_and_keep_addressable_identity() {
+        let document = GrapesJsCodec::decode_value(json!({
+            "pages": [{
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": [
+                        { "id": "categories", "type": "container", "name": "Каталог категорий" },
+                        { "id": "empty", "type": "container", "name": " " },
+                        { "id": "plain", "type": "container" }
+                    ]
+                }
+            }]
+        }))
+        .unwrap();
+        let layers = editor_layer_items_for_page(&document, 0);
+        assert_eq!(layers[1].label, "Каталог категорий · categories");
+        assert_eq!(layers[1].component_type, "container");
+        assert_eq!(layers[1].id, "categories");
+        assert_eq!(layers[2].label, "container · empty");
+        assert_eq!(layers[3].label, "container · plain");
     }
 
     #[test]

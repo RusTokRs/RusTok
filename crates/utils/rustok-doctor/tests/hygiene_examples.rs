@@ -59,6 +59,78 @@ fn detects_direct_json_decode_defaults_without_flagging_handled_errors() {
 }
 
 #[test]
+fn discarded_ok_statements_are_owned_by_compiler_diagnostics() {
+    let source = r#"
+fn run() {
+    doc.set_peer_id(peer).ok(); // report
+    (text.delete(0, len).ok()); // report
+    meta.delete(key)
+        .ok(); // report at operation
+    let option = operation().ok();
+    if operation().ok().is_some() {}
+    return operation().ok();
+}
+fn keep() -> Option<()> { operation().ok() }
+async fn other() {
+    encode(&mut buffer).ok(); // report
+    refresh().await.ok(); // report
+    let _ = operation().ok();
+    transaction.commit().await.ok();
+    outbox.publish(event).await.ok();
+    std::fs::read(path).ok();
+    let value = operation().ok().flatten();
+}
+#[cfg(test)]
+fn fixture() { operation().ok(); }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/operation.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.rule_name == "Call Error Converted to Option and Discarded")
+        .map(|finding| finding.line)
+        .collect();
+    assert!(actual.is_empty());
+    for (rule, line) in [
+        ("P-TXN-ROLLBACK-SWALLOW", 16),
+        ("P-SILENT-EVENT-DISCARD", 17),
+        ("P-RUST-IO-ERROR-DISCARDED", 18),
+    ] {
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.pattern_id == rule && finding.line == line)
+        );
+    }
+}
+
+#[test]
+fn directory_filter_map_ok_reviews_entry_errors_not_open_failures() {
+    let source = r#"
+fn inventory(path: &Path) -> Result<(), Error> {
+    let mut entries = std::fs::read_dir(path).map_err(convert)?
+        .filter_map(Result::ok)
+        .filter(|entry| admitted(entry));
+    let first = entries.next();
+    let direct = std::fs::read_dir(path)?.filter_map(std::result::Result::ok);
+    let checked = std::fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
+    let custom = custom::read_dir(path)?.filter_map(Result::ok);
+    let generic = values.into_iter().filter_map(Result::ok);
+    let closure = std::fs::read_dir(path)?.filter_map(|entry| entry.ok());
+    Ok(())
+}
+#[cfg(test)]
+fn fixture() { let entries = std::fs::read_dir(path)?.filter_map(Result::ok); }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/inventory.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.rule_name == "Directory Iteration Errors Filtered Out")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [3, 7]);
+}
+
+#[test]
 fn identifies_transaction_error_to_option_without_duplicate_let_findings() {
     let source = "async fn run() {\n transaction.rollback().await.ok();\n tx\n  .commit()\n  .await\n  .ok();\n let _ = txn.rollback().await.ok();\n let _ =\n  transaction.rollback().await.ok();\n transaction.rollback().await?;\n // transaction.rollback().await.ok();\n}\n";
     let findings = rustok_doctor::scan_source(Path::new("src/runtime.rs"), source);

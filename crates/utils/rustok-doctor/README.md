@@ -104,6 +104,11 @@ without activating unrelated production rules or adding a duplicate.
 The ordinary error review identifies a configured reqwest builder's
 immediate build().unwrap_or_default() fallback when timeout or redirect
 controls may be discarded; it does not infer a production failure.
+Direct qualified directory enumeration followed by `filter_map(Result::ok)`
+is reviewed for silently discarded per-entry errors. Discarded call.ok()
+statements are instead imported from opt-in rustc `unused_results` when
+a supplied Cargo diagnostic confirms an unused Option at the exact
+highlighted statement; the ordinary scanner does not duplicate this lint.
 
 Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
 

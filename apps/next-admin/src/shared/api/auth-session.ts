@@ -20,6 +20,7 @@ export const RUSTOK_DIRECT_SESSION_UNAVAILABLE = 'direct-session-unavailable';
 export const ADMIN_CREDENTIAL_RATE_LIMITED = 'rate_limited';
 export const ADMIN_CREDENTIAL_UNCONFIRMED = 'session_unconfirmed';
 export const RUSTOK_ACCESS_REFRESH_SKEW_MS = 60_000;
+const MAX_AUTH_JWT_BYTES = 16 * 1024;
 
 const adminSessionEvents = new EventTarget();
 
@@ -126,6 +127,7 @@ export function encodeRustokRefreshCredential(
 export function parseRustokRefreshCredential(
   value: string
 ): RustokRefreshCredential | null {
+  if (value.length !== 129) return null;
   const parts = value.split('.');
   if (parts.length !== 2 || !isSecret(parts[0]) || !isSecret(parts[1]))
     return null;
@@ -160,7 +162,10 @@ export function parseRustokHostCookies(
     refresh.length > 1 ||
     (refresh.length === 1 && credential === null) ||
     (access.length === 1 &&
-      (!credential || !access[0] || /[\s,]/.test(access[0])));
+      (!credential ||
+        !access[0] ||
+        access[0].length > MAX_AUTH_JWT_BYTES ||
+        /[^\x21-\x7e]|,/.test(access[0])));
   return {
     accessToken: !invalid && access.length === 1 ? access[0] : null,
     refreshCredential: !invalid ? credential : null,
@@ -274,6 +279,7 @@ export function matchesExpectedRustokSession(
 function readRustokAccessClaims(
   accessToken: string
 ): Record<string, unknown> | null {
+  if (accessToken.length > MAX_AUTH_JWT_BYTES) return null;
   try {
     const parts = accessToken.split('.');
     if (

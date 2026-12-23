@@ -299,3 +299,12 @@ page_builder-workspace-previewFailed = Preview failed
 
 page_builder-draftRecovery-message = The editor does not match its draft session. Editing is stopped. Restore the draft before continuing; it may expire.
 page_builder-draftRecovery-link = Restore draft or reload this address
+
+page_builder-forumPreview-workspace = Live Forum workspace
+page_builder-forumPreview-categories = Forum category directory
+page_builder-forumPreview-topics = Forum topic feed
+page_builder-forumPreview-opening = Forum opening post
+page_builder-forumPreview-replies = Forum replies
+page_builder-forumPreview-outline = Forum topic contents and timeline
+page_builder-forumPreview-tags = Forum topic tags
+page_builder-forumPreview-liveHint = Live forum data appears after publication

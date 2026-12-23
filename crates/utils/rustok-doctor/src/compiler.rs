@@ -31,6 +31,8 @@ enum CargoMessage {
 struct Diagnostic {
     code: Option<Code>,
     level: String,
+    #[serde(default)]
+    message: String,
     spans: Vec<Span>,
     #[serde(default)]
     children: Vec<DiagnosticChild>,
@@ -59,6 +61,10 @@ struct Span {
 #[derive(Deserialize)]
 struct SpanLine {
     text: String,
+    #[serde(default)]
+    highlight_start: Option<usize>,
+    #[serde(default)]
+    highlight_end: Option<usize>,
 }
 
 struct Observation {
@@ -101,6 +107,104 @@ fn string_map_err_mismatch(message: &Diagnostic) -> bool {
                     })
             })
         })
+}
+
+// Opt-in rustc unused_results establishes an ignored Option, not a
+// particular API's Result origin. Import only exact highlighted call.ok();
+// statements; other unused results and specialized source-rule shapes
+// are deliberately not converted to this failure-review advisory.
+fn unused_option(message: &Diagnostic) -> bool {
+    message
+        .message
+        .strip_prefix("unused result of type `")
+        .is_some_and(|ty| {
+            ty.ends_with('`')
+                && ["Option<", "std::option::Option<", "core::option::Option<"]
+                    .iter()
+                    .any(|prefix| ty.starts_with(prefix))
+        })
+}
+
+fn highlighted_statement(span: &Span) -> Option<String> {
+    if span.text.is_empty() || span.text.len() > 32 {
+        return None;
+    }
+    let mut snippet = String::new();
+    let mut remaining = 8192_usize;
+    for line in &span.text {
+        remaining = remaining.checked_sub(line.text.len() + 1)?;
+        let start = line.highlight_start?.checked_sub(1)?;
+        let end = line.highlight_end?.checked_sub(1)?;
+        if start > end || end > line.text.chars().count() {
+            return None;
+        }
+        snippet.extend(line.text.chars().skip(start).take(end - start));
+        snippet.push('\n');
+    }
+    Some(snippet)
+}
+
+fn stripped(expression: &syn::Expr) -> Option<&syn::Expr> {
+    let mut expression = expression;
+    for _ in 0..16 {
+        match expression {
+            syn::Expr::Paren(value) if value.attrs.is_empty() => expression = &value.expr,
+            syn::Expr::Group(value) if value.attrs.is_empty() => expression = &value.expr,
+            _ => return Some(expression),
+        }
+    }
+    None
+}
+
+fn unused_option_call_span(span: &Span) -> bool {
+    let Some(source) = highlighted_statement(span) else {
+        return false;
+    };
+    let Ok(block) = syn::parse_str::<syn::Block>(&format!("{{{source}}}")) else {
+        return false;
+    };
+    let [syn::Stmt::Expr(expression, Some(_))] = block.stmts.as_slice() else {
+        return false;
+    };
+    let Some(syn::Expr::MethodCall(ok)) = stripped(expression) else {
+        return false;
+    };
+    if ok.method != "ok" || !ok.attrs.is_empty() || !ok.args.is_empty() || ok.turbofish.is_some() {
+        return false;
+    }
+    let Some(receiver) = stripped(&ok.receiver) else {
+        return false;
+    };
+    let receiver = if let syn::Expr::Await(awaited) = receiver {
+        if !awaited.attrs.is_empty() {
+            return false;
+        }
+        let Some(base) = stripped(&awaited.base) else {
+            return false;
+        };
+        base
+    } else {
+        receiver
+    };
+    match receiver {
+        syn::Expr::Call(call) if call.attrs.is_empty() => {
+            // Qualified filesystem Result::ok already has source review.
+            !matches!(stripped(&call.func), Some(syn::Expr::Path(path))
+            if path.qself.is_none() && {
+                let mut segments = path.path.segments.iter();
+                segments.next().is_some_and(|part| part.ident == "std")
+                    && segments.next().is_some_and(|part| part.ident == "fs")
+            })
+        }
+        syn::Expr::MethodCall(call) => {
+            call.attrs.is_empty()
+                && !matches!(
+                    call.method.to_string().as_str(),
+                    "commit" | "rollback" | "publish" | "enqueue"
+                )
+        }
+        _ => false,
+    }
 }
 
 fn lint(code: &str, message: &Diagnostic) -> Option<Lint> {
@@ -152,6 +256,14 @@ fn lint(code: &str, message: &Diagnostic) -> Option<Lint> {
             confidence: Confidence::Heuristic,
             message: "Clippy flagged a RefCell borrow that may remain active across suspension and conflict with reentrant access.",
             fix: "End the borrow in an inner lexical scope before suspension. Check its actual lifetime when an explicit drop is present.",
+        },
+        "unused_results" if unused_option(message) => Lint {
+            rule: ANTI_SWALLOW,
+            name: "Call Error Converted to Option and Discarded",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            message: "Rust identified an unused Option at a direct call.ok() statement. If this is Result::ok, both the success value and error details are unobserved. Review the source error contract.",
+            fix: "Propagate required errors or explicitly record intentional best-effort outcomes. Do not discard a failure only to silence a must-use diagnostic.",
         },
         "clippy::map_err_ignore" => Lint {
             rule: RUST_ERROR_CAUSE_DISCARDED,
@@ -245,6 +357,9 @@ impl CargoDiagnostics {
                         continue;
                     };
                     for span in message.spans.into_iter().filter(|span| span.is_primary) {
+                        if code == "unused_results" && !unused_option_call_span(&span) {
+                            continue;
+                        }
                         let span_path = root.join(&span.file_name);
                         let target = selected.get(&span_path).copied().or_else(|| {
                             *aliases.entry(span_path.clone()).or_insert_with(|| {
@@ -330,5 +445,79 @@ impl CargoDiagnostics {
                 });
         }
         Ok(findings.into_values().collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(lines: &[&str], ranges: &[(usize, usize)]) -> Span {
+        Span {
+            file_name: "src/main.rs".to_owned(),
+            line_start: 1,
+            line_end: lines.len(),
+            column_start: 1,
+            is_primary: true,
+            text: lines
+                .iter()
+                .zip(ranges)
+                .map(|(text, (start, end))| SpanLine {
+                    text: (*text).to_owned(),
+                    highlight_start: Some(*start),
+                    highlight_end: Some(*end),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn unused_results_import_requires_option_and_exact_discarded_ok_span() {
+        let message = |ty: &str| Diagnostic {
+            code: Some(Code {
+                code: "unused_results".to_owned(),
+            }),
+            level: "warning".to_owned(),
+            message: format!("unused result of type `{ty}`"),
+            spans: Vec::new(),
+            children: Vec::new(),
+        };
+        assert!(lint("unused_results", &message("Option<()>")).is_some());
+        assert!(lint("unused_results", &message("Vec<u8>")).is_none());
+        let line = "    change(value, fail).ok();";
+        assert!(unused_option_call_span(&span(
+            &[line],
+            &[(5, line.chars().count() + 1)]
+        )));
+        let prefix = "let _label = \"é\"; ";
+        let full = format!("{prefix}operation().ok(); unrelated();");
+        let start = prefix.chars().count() + 1;
+        let end = start + "operation().ok();".chars().count();
+        assert!(unused_option_call_span(&span(&[&full], &[(start, end)])));
+        let lines = ["  operation()", "    .await", "    .ok();"];
+        let ranges = [(3, 14), (1, 11), (1, 11)];
+        assert!(unused_option_call_span(&span(&lines, &ranges)));
+        for source in [
+            "operation();",
+            "let retained = operation().ok();",
+            "operation().ok().flatten();",
+            "transaction.commit().await.ok();",
+            "outbox.publish(event).await.ok();",
+            "std::fs::read(path).ok();",
+            "operation().ok(); other();",
+            "operation().ok()",
+        ] {
+            assert!(
+                !unused_option_call_span(&span(&[source], &[(1, source.chars().count() + 1)])),
+                "{source}"
+            );
+        }
+        assert!(!unused_option_call_span(&span(
+            &[line],
+            &[(0, line.len() + 1)]
+        )));
+        let mut old = span(&[line], &[(5, line.len() + 1)]);
+        old.text[0].highlight_end = None;
+        assert!(!unused_option_call_span(&old));
     }
 }

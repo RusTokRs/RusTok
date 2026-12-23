@@ -413,7 +413,10 @@ fn build_forum_category_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
     // the workspace, while its cursor-backed feed can be moved independently.
     wrap_page_document(
         title,
-        vec![forum_slot_node(Slot::Workspace), forum_slot_node(Slot::Topics)],
+        vec![
+            forum_slot_node(Slot::Workspace),
+            forum_slot_node(Slot::Topics),
+        ],
     )
 }
 
@@ -923,7 +926,13 @@ mod tests {
             ("forum_category", &[Slot::Workspace, Slot::Topics][..]),
             (
                 "forum_topic",
-                &[Slot::Workspace, Slot::Outline, Slot::Opening, Slot::Tags, Slot::Replies][..],
+                &[
+                    Slot::Workspace,
+                    Slot::Outline,
+                    Slot::Opening,
+                    Slot::Tags,
+                    Slot::Replies,
+                ][..],
             ),
         ] {
             let project = instantiate_starter_preset(key, "Forum").unwrap();
@@ -937,7 +946,10 @@ mod tests {
                 assert!(current > previous, "{html}");
                 previous = current;
             }
-            for slot in Slot::ALL.into_iter().filter(|slot| !expected.contains(slot)) {
+            for slot in Slot::ALL
+                .into_iter()
+                .filter(|slot| !expected.contains(slot))
+            {
                 let marker = format!(r#"{FORUM_WORKSPACE_ATTRIBUTE}="{}""#, slot.marker());
                 assert!(!html.contains(&marker), "{html}");
             }
