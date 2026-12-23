@@ -2365,6 +2365,18 @@ let category = self.taxonomy()?
      at the insertion. This narrow observation does not establish that a
      concrete serializer can fail or that an empty entry is inadmissible;
      explicit error handling and unrelated fallback expressions stay out.
+     At a fingerprint boundary, the historical Fly baseline/snapshot shape
+     `let bytes = serde_json::to_vec(...).unwrap_or_default();`
+     followed by `ProjectHash::from_bytes(&bytes).hex()` returns an ordinary
+     fingerprint even when encoding fails. The bounded selected-root
+     single-use origin query checks the exact immutable local and shared
+     borrow into the explicitly imported Fly `ProjectHash` return expression;
+     separate consumers, mutable borrows, unknown wrappers, conditional/test
+     roots, shadows and incomplete origin evidence are excluded. Distinct
+     failed inputs would share the empty-byte fingerprint if serialization
+     can fail; review the concrete type and preserve a propagated or explicitly
+     rejected failure state. Do not presume already-parsed JSON values can
+     fail encoding or extend this source shape to arbitrary digest names.
   4. For batch or adapter outcomes, inspect both typed errors and successful
      return values containing failure counts or error details. In the installer
      seed workflow, a loader failure with an unknown item count was previously

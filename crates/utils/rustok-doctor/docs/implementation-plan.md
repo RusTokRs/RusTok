@@ -263,6 +263,53 @@ wall ms before→after: 148.6→125.4, 144.0→133.7, 184.7→161.1,
 measurable added latency, not a claimed scanner speedup or release
 performance gate. No Product scan, no owner edits, no manual full CI.
 
+### D03: second selected-root consumer — failure-to-fingerprint review — 2026-12-23
+
+The shared single-use query now also accepts an explicitly selected shared
+reference to a direct local, requiring the matching SharedBorrow access;
+mutable/indirect places, additional occurrences, ambiguous origins and
+unaccounted effects remain excluded. The existing stateful digest consumer
+still selects the moved bytes. Both consumers share one selected-root
+discovery/binding/CFG/fixpoint pass even for a mixed file, with the same
+64 body/128 exact-call limits rather than one budget per shape.
+
+Extend existing P-ANTI-SWALLOW (no new rule IDs) for the historical Fly
+baseline/snapshot return shape: qualified `serde_json::to_vec(...)`
+defaulted to empty bytes, immutable local, exact imported
+`ProjectHash::from_bytes(&bytes).hex()` tail. The rule requires the local
+declaration identity and single shared borrow; it does not infer that a
+specific Serialize implementation can fail. This is an advisory, not a
+rewrite, and intentional explicit rejection or propagated errors stay out.
+
+Actual historical corpus: `61654c5ed3deca722896cb96f71efd8f362c091e`
+(before `aa857dc06c128effc62516ee900f350cfcca2bea`) at
+`crates/ui/fly/src/runtime_scenario_release.rs:45` and
+`runtime_scenario_snapshot.rs:328` changed 0→1 each; both corrected
+full files 0→0. Current Page Builder release/snapshot 0→0 and AI
+policy's concrete serde_json::Value digest 0→0; the latter typed
+already-parsed value is not evidence of a reachable encoding failure.
+Do not rescan these clean sites without new evidence. The historical
+third baseline predicate, involving a separate short-circuit guard and
+field comparison, and the older GrapesJsCodec multi-fallback path remain
+unassessed: no general hash-name matcher or unknown-call exclusions were
+introduced. Installer/Sandbox/Pages existing warnings unchanged in replay.
+A pinned Rust 1.100.1 / serde_json 1.0.157 reduced typed replay used
+the same ProjectHash calculation and two distinct maps with non-string
+keys; both serializers failed and the old shape returned the same
+nonempty fingerprint. The explicit rejection produced empty sentinels,
+and the successful string-key map kept its exact fingerprint. Clippy
+all/pedantic/nursery emitted four unrelated literal/control/assert style
+warnings, none on the error-to-fingerprint path. This is a reproducible
+mechanism, not proof that these historical domain types encountered a
+serialization failure in production.
+
+Seven focused tests passed (three hygiene, four shared-flow/root),
+including a mixed file yielding both the new warning and previous
+stateful digest advisory. Strict Doctor Clippy and fmt passed. Ten
+before/after/current file replays used exact prior PR head `6b7ab31`
+and candidate binaries: no existing JSON finding changed, no AST
+failure. No Product or owner edits, no full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

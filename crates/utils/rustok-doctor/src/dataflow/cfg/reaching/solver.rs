@@ -2768,6 +2768,8 @@ pub(crate) fn visit_named_call_origins<P: Copy>(
 /// independently accounted for. The ordinary reaching links are unchanged.
 /// An allowed call is not a general effect summary or a type/purity proof.
 /// Do not allow a call that can hide or alias the selected local's value.
+/// The selected operand may be a direct value or an explicit shared reference;
+/// the corresponding access must match. Mutable/indirect places are excluded.
 /// The query verifies one modeled root occurrence and checks hidden effects
 /// on the route to the selected sink; it is not global liveness or a proof
 /// about opaque effects after the sink or other execution roots.
@@ -2831,8 +2833,17 @@ pub(crate) fn visit_single_use_call_origins<'ast>(
                 let Some(expr) = select(call) else {
                     continue;
                 };
-                let Some(syn::Expr::Path(path)) = transparent(expr, 128) else {
-                    continue;
+                let (path, expected_access) = match transparent(expr, 128) {
+                    Some(syn::Expr::Path(path)) => (path, Access::Value),
+                    Some(syn::Expr::Reference(reference))
+                        if reference.attrs.is_empty() && reference.mutability.is_none() =>
+                    {
+                        let Some(syn::Expr::Path(path)) = transparent(&reference.expr, 128) else {
+                            continue;
+                        };
+                        (path, Access::SharedBorrow)
+                    }
+                    _ => continue,
                 };
                 let Some(&usage) = paths.get(&std::ptr::from_ref(path)) else {
                     partial = true;
@@ -2843,7 +2854,7 @@ pub(crate) fn visit_single_use_call_origins<'ast>(
                     partial = true;
                     continue;
                 };
-                if occurrence.access != Access::Value || root.optional || occurrence.optional {
+                if occurrence.access != expected_access || root.optional || occurrence.optional {
                     continue;
                 }
                 let Some(use_node) = analysis.use_nodes[usage] else {

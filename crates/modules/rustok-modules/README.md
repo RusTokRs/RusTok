@@ -482,8 +482,11 @@ read-only identity locks compatible with PostgreSQL FK KEY SHARE, and rechecks
 all target identities before convergence. Forward assignment work precedes
 monitoring claims on the same node; lease issuance, heartbeat and report
 settlement verify exact persisted state, authority and original deadlines.
-Stock healthy/active supervision and replacing stale in-flight desired sets
-remain implementation gaps. The initial lock-order remediation is source-only;
+Authorized replacement of a provably stale in-flight desired set now
+fences old/new slugs, atomically settles the old failure and records fresh
+desired work, preserves the observed predecessor and old claim history, and
+allocates monotonically from retained reconciliation history. Stock
+healthy/active supervision and physical worker drain remain implementation gaps. The initial lock-order remediation is source-only;
 registry platform trigger entry is fenced by migration 000098. Migration 000099
 also rejects contended late release/request and publication/yank/unyank receipt
 FK parent acquisition (PostgreSQL 55P03). Retry from a new transaction; broader

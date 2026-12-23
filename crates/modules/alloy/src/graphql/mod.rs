@@ -10,6 +10,18 @@ pub use mutation::AlloyMutation;
 pub use query::{AlloyQuery, EXECUTION_HISTORY_GRAPHQL_FIELDS};
 pub use types::*;
 
+pub(crate) fn cron_review_error(error: crate::scheduler::AlloyCronReviewError) -> FieldError {
+    use crate::scheduler::AlloyCronReviewError;
+    use async_graphql::ErrorExtensions;
+    let code = match &error {
+        AlloyCronReviewError::Forbidden => "FORBIDDEN",
+        AlloyCronReviewError::Invalid => "INVALID_ALLOY_CRON_REVIEW",
+        AlloyCronReviewError::Conflict => "ALLOY_CRON_REVIEW_CONFLICT",
+        AlloyCronReviewError::Storage(_) => "INTERNAL_SERVER_ERROR",
+    };
+    async_graphql::Error::new(error.to_string()).extend_with(|_, e| e.set("code", code))
+}
+
 pub(crate) async fn require_admin(ctx: &Context<'_>) -> Result<AuthContext> {
     let auth = ctx
         .data::<AuthContext>()

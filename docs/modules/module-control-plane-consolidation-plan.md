@@ -3961,8 +3961,13 @@ workers, transports, and UI.
   Forward assignment phases precede observation claims on the same node.
   Claim/renew/report settlement reads exact durable facts and rechecks the
   original lease after storage/outbox work, with transaction-bound host
-  authorization. Stale in-flight desired-set replacement and stock node
-  monitoring remain open, independently of physical process/traffic proof.
+  authorization. A fresh authorized request can replace a provably stale
+  in-flight set under the old/new lexical slug union. Old failure and new
+  desired request have distinct revisions and transactional events while
+  preserving observed predecessor and historical claim evidence. Filtered
+  absence or malformed identity cannot authorize replacement. Sequence
+  allocation uses history; stock node monitoring and physical process/traffic
+  proof remain separate open boundaries.
   The server's non-lifecycle artifact executor now consumes the read-only
   `SeaOrmArtifactNodeReadiness` gate before CAS/sandbox execution. It requires
   a configured stable node UUID and compares the selected installation, live

@@ -3,8 +3,8 @@ use chrono::{DateTime, Duration as ChronoDuration, FixedOffset, Utc};
 use cron::Schedule;
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use sha2::{Digest, Sha256};
 use tracing::instrument;
@@ -178,12 +178,34 @@ pub(super) async fn verify_cron_schema(db: &DatabaseConnection) -> WorkflowResul
 
 /// Enumerate bounded pending work. Selecting is not a claim: every caller
 /// must perform a status CAS before invoking the engine.
+#[cfg(test)]
 pub(super) async fn pending_firings(
     db: &DatabaseConnection,
     max: u64,
 ) -> WorkflowResult<Vec<firing::Model>> {
-    Ok(firing::Entity::find()
-        .filter(firing::Column::Status.eq(firing::PENDING))
+    pending_firings_after(db, max, None).await
+}
+
+/// Keyset traversal moves past a temporarily unavailable tenant without
+/// treating its unstarted firing as executed or starving later firings.
+pub(super) async fn pending_firings_after(
+    db: &DatabaseConnection,
+    max: u64,
+    after: Option<(DateTime<FixedOffset>, Uuid)>,
+) -> WorkflowResult<Vec<firing::Model>> {
+    let mut query = firing::Entity::find().filter(firing::Column::Status.eq(firing::PENDING));
+    if let Some((scheduled_at, id)) = after {
+        query = query.filter(
+            Condition::any()
+                .add(firing::Column::ScheduledAt.gt(scheduled_at))
+                .add(
+                    Condition::all()
+                        .add(firing::Column::ScheduledAt.eq(scheduled_at))
+                        .add(firing::Column::Id.gt(id)),
+                ),
+        );
+    }
+    Ok(query
         .order_by_asc(firing::Column::ScheduledAt)
         .order_by_asc(firing::Column::Id)
         .limit(max.min(MAX_PENDING_FIRINGS_PER_TICK))
@@ -203,11 +225,45 @@ pub(super) async fn claim_firing(
         .col_expr(firing::Column::AttemptToken, Expr::value(token))
         .col_expr(firing::Column::ClaimedAt, Expr::value(at(now)))
         .filter(firing::Column::Id.eq(item.id))
+        .filter(firing::Column::TenantId.eq(item.tenant_id))
         .filter(firing::Column::Status.eq(firing::PENDING))
         .exec(db)
         .await?
         .rows_affected;
     Ok((affected == 1).then_some(token))
+}
+
+/// A live worker that has not reserved a journal or called an executor
+/// may release its own exact claim if policy lookup is temporarily unavailable.
+/// A crashed or already reserved attempt never takes this path.
+async fn release_unstarted_claim(
+    db: &DatabaseConnection,
+    item: &firing::Model,
+    token: Uuid,
+) -> WorkflowResult<bool> {
+    let affected = firing::Entity::update_many()
+        .col_expr(firing::Column::Status, Expr::value(firing::PENDING))
+        .col_expr(
+            firing::Column::AttemptToken,
+            Expr::value(Option::<Uuid>::None),
+        )
+        .col_expr(
+            firing::Column::ClaimedAt,
+            Expr::value(Option::<DateTime<FixedOffset>>::None),
+        )
+        .col_expr(
+            firing::Column::Reason,
+            Expr::value("tenant_policy_unavailable"),
+        )
+        .filter(firing::Column::Id.eq(item.id))
+        .filter(firing::Column::TenantId.eq(item.tenant_id))
+        .filter(firing::Column::Status.eq(firing::RUNNING))
+        .filter(firing::Column::AttemptToken.eq(token))
+        .filter(firing::Column::ExecutionId.is_null())
+        .exec(db)
+        .await?
+        .rows_affected;
+    Ok(affected == 1)
 }
 
 /// Atomic terminal transition must match the current attempt. A late
@@ -382,7 +438,15 @@ pub(super) async fn execute_claim(
     let current = workflow::Entity::find_by_id(item.workflow_id)
         .one(db)
         .await?;
-    let eligible = engine.author_enabled(item.tenant_id).await?
+    let author_enabled = match engine.author_enabled(item.tenant_id).await {
+        Ok(enabled) => enabled,
+        Err(error) => {
+            tracing::warn!(tenant_id = %item.tenant_id, %error, "Deferring unstarted cron claim");
+            release_unstarted_claim(db, &item, token).await?;
+            return Ok(());
+        }
+    };
+    let eligible = author_enabled
         && current.as_ref().is_some_and(|wf| {
             wf.tenant_id == item.tenant_id
                 && wf.status == WorkflowStatus::Active
@@ -402,7 +466,11 @@ pub(super) async fn execute_claim(
             token,
             firing::SKIPPED,
             None,
-            Some("workflow_definition_changed"),
+            Some(if author_enabled {
+                "workflow_definition_changed"
+            } else {
+                "scenario_author_unavailable"
+            }),
         )
         .await?;
         return Ok(());
@@ -868,6 +936,240 @@ mod tests {
     use super::*;
     use sea_orm::{Database, EntityTrait};
     use sea_orm_migration::SchemaManager;
+
+    async fn cron_fixture() -> (DatabaseConnection, Workflow, Vec<firing::Model>) {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        for migration in crate::migrations::migrations() {
+            migration.up(&SchemaManager::new(&db)).await.unwrap();
+        }
+        let now = Utc::now();
+        let wf = workflow::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(Uuid::new_v4()),
+            name: Set("Cron authority".into()),
+            description: Set(None),
+            status: Set(WorkflowStatus::Active),
+            trigger_config: Set(serde_json::json!({"type":"cron","expression":"0 * * * * *"})),
+            created_by: Set(None),
+            created_at: Set(at(now - ChronoDuration::minutes(5))),
+            updated_at: Set(at(now - ChronoDuration::minutes(5))),
+            failure_count: Set(0),
+            auto_disabled_at: Set(None),
+            webhook_slug: Set(None),
+            webhook_secret: Set(None),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let expression = "0 * * * * *";
+        enqueue_due_slots(&db, &wf, expression, &expression.parse().unwrap(), now)
+            .await
+            .unwrap();
+        let pending = pending_firings(&db, 32).await.unwrap();
+        assert!(pending.len() >= 2);
+        (db, wf, pending)
+    }
+
+    struct RevokeAuthorAction {
+        db: DatabaseConnection,
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        fail: bool,
+        fence: Option<Uuid>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::steps::WorkflowStep for RevokeAuthorAction {
+        fn step_type(&self) -> &'static str {
+            "action"
+        }
+
+        async fn execute(
+            &self,
+            _: &serde_json::Value,
+            ctx: crate::steps::StepContext,
+        ) -> WorkflowResult<crate::steps::StepOutput> {
+            use sea_orm::ConnectionTrait;
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(firing_id) = self.fence {
+                firing::Entity::update_many()
+                    .col_expr(
+                        firing::Column::Status,
+                        Expr::value(firing::RECONCILIATION_REQUIRED),
+                    )
+                    .filter(firing::Column::Id.eq(firing_id))
+                    .exec(&self.db)
+                    .await?;
+            } else {
+                self.db
+                    .execute_unprepared(
+                        "UPDATE tenant_modules SET enabled=0 WHERE module_slug='test-author'",
+                    )
+                    .await?;
+            }
+            if self.fail {
+                Err(WorkflowError::StepFailed(
+                    "known failure before retry".into(),
+                ))
+            } else {
+                Ok(crate::steps::StepOutput::continue_with(
+                    ctx,
+                    serde_json::Value::Null,
+                ))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cron_author_revocation_blocks_next_step_and_retry() {
+        use crate::entities::{OnError, StepType, WorkflowStep};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        for fail in [false, true] {
+            let (db, wf, pending) = cron_fixture().await;
+            crate::scenario::enable_test_author(&db, wf.tenant_id).await;
+            let item = &pending[0];
+            let token = claim_firing(&db, item, Utc::now()).await.unwrap().unwrap();
+            let context = serde_json::json!({});
+            let id = reserve_execution_for_claim(&db, item, token, &context)
+                .await
+                .unwrap()
+                .unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let mut engine = WorkflowEngine::new(db.clone())
+                .with_extensions(&crate::scenario::test_extensions());
+            engine.register_step(RevokeAuthorAction {
+                db: db.clone(),
+                calls: calls.clone(),
+                fail,
+                fence: None,
+            });
+            let first = WorkflowStep {
+                id: Uuid::new_v4(),
+                workflow_id: wf.id,
+                position: 1,
+                step_type: StepType::Action,
+                config: serde_json::json!({"max_retries":1,"retry_base_ms":0}),
+                on_error: OnError::Retry,
+                timeout_ms: None,
+            };
+            let second = WorkflowStep {
+                id: Uuid::new_v4(),
+                position: 2,
+                on_error: OnError::Stop,
+                ..first.clone()
+            };
+            engine
+                .execute_preclaimed_cron(id, item.id, token, vec![first, second], context)
+                .await
+                .unwrap();
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            let execution = WorkflowExecutionEntity::find_by_id(id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(execution.status, ExecutionStatus::Failed);
+            assert!(execution.error.unwrap().contains("authority unavailable"));
+        }
+    }
+
+    #[tokio::test]
+    async fn fenced_cron_retry_cannot_invoke_an_executor_again() {
+        use crate::entities::{OnError, StepType, WorkflowStep};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let (db, wf, pending) = cron_fixture().await;
+        crate::scenario::enable_test_author(&db, wf.tenant_id).await;
+        let item = &pending[0];
+        let token = claim_firing(&db, item, Utc::now()).await.unwrap().unwrap();
+        let context = serde_json::json!({});
+        let id = reserve_execution_for_claim(&db, item, token, &context)
+            .await
+            .unwrap()
+            .unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut engine =
+            WorkflowEngine::new(db.clone()).with_extensions(&crate::scenario::test_extensions());
+        engine.register_step(RevokeAuthorAction {
+            db: db.clone(),
+            calls: calls.clone(),
+            fail: true,
+            fence: Some(item.id),
+        });
+        let first = WorkflowStep {
+            id: Uuid::new_v4(),
+            workflow_id: wf.id,
+            position: 1,
+            step_type: StepType::Action,
+            config: serde_json::json!({"max_retries":1,"retry_base_ms":0}),
+            on_error: OnError::Retry,
+            timeout_ms: None,
+        };
+        assert!(matches!(
+            engine.execute_preclaimed_cron(id, item.id, token, vec![first], context).await,
+            Err(WorkflowError::CronReconciliationConflict(firing)) if firing == item.id
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn unavailable_policy_releases_only_unstarted_claim_and_keyset_moves_forward() {
+        let (db, _, pending) = cron_fixture().await;
+        let first = &pending[0];
+        let token = claim_firing(&db, first, Utc::now()).await.unwrap().unwrap();
+        // No tenant_modules table: the detached policy read fails, but this
+        // live worker has not reserved an execution or called an owner.
+        let engine =
+            WorkflowEngine::new(db.clone()).with_extensions(&crate::scenario::test_extensions());
+        let service = WorkflowService::new(db.clone());
+        execute_claim(&db, &engine, &service, first.clone(), token)
+            .await
+            .unwrap();
+        let released = firing::Entity::find_by_id(first.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(released.status, firing::PENDING);
+        assert!(released.execution_id.is_none() && released.attempt_token.is_none());
+        assert!(
+            WorkflowExecutionEntity::find()
+                .all(&db)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let after = pending_firings_after(&db, 1, Some((first.scheduled_at, first.id)))
+            .await
+            .unwrap();
+        assert_eq!(after[0].id, pending[1].id);
+        let token = claim_firing(&db, &released, Utc::now())
+            .await
+            .unwrap()
+            .unwrap();
+        let id = reserve_execution_for_claim(&db, &released, token, &serde_json::json!({}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !release_unstarted_claim(&db, &released, token)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            firing::Entity::find_by_id(first.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .execution_id,
+            Some(id)
+        );
+    }
 
     #[test]
     fn skewed_future_workflow_timestamp_never_seeds_a_future_cursor() {

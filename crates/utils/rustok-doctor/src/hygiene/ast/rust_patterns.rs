@@ -76,7 +76,7 @@ pub(super) fn scan_observed(
             "Move blocking work to an appropriate blocking executor or an explicit asynchronous cleanup path; review caller and cancellation semantics before changing behavior.",
         );
     }
-    let (direct_digests, stateful_digests) = json_digest::scan(file, lines);
+    let (direct_digests, stateful_digests, defaulted_fingerprints) = json_digest::scan(file, lines);
     for line in direct_digests {
         visitor.add(
             line,
@@ -95,6 +95,16 @@ pub(super) fn scan_observed(
             Severity::Medium,
             "A qualified serde_json::to_vec result has one modeled local use in a stateful SHA-256 update followed by digest finalization. The encoded bytes are materialized even though only the digest is retained.",
             "Consider streaming the same serialization into the fresh hasher, preserving any domain prefix and finalizing only after successful serialization. Verify exact bytes, error behavior and the canonical digest contract.",
+        );
+    }
+    for line in defaulted_fingerprints {
+        visitor.add(
+            line,
+            ANTI_SWALLOW,
+            "Serialization Failure Replaced by Ordinary Fingerprint",
+            Severity::Medium,
+            "A qualified serde_json::to_vec error is replaced with empty bytes, then the only modeled use borrows those bytes into an imported ProjectHash fingerprint returned as hex. If encoding fails, unrelated failed inputs receive the same ordinary fingerprint.",
+            "Review whether the concrete serialization can fail. Preserve the error or return an explicitly rejected fingerprint state; verify callers do not accept failed encodings as valid identities.",
         );
     }
     for line in stream_limits::imported_file_preflights(file, lines) {

@@ -2690,6 +2690,124 @@ fn digest(value: &Value) -> Result<String, Error> {
 }
 
 #[test]
+fn json_fingerprint_reviews_defaulted_serialization_only_at_return() {
+    let source = r#"
+use crate::{ProjectHash, Other};
+impl Baseline {
+    fn computed_hash(&self) -> String {
+        let bytes = serde_json::to_vec(&self.snapshot).unwrap_or_default();
+        ProjectHash::from_bytes(&bytes).hex()
+    }
+}
+"#;
+    let scan = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/runtime_scenario_release.rs"), source)
+            .into_iter()
+            .filter(|finding| {
+                finding.pattern_id == "P-ANTI-SWALLOW"
+                    && finding.rule_name == "Serialization Failure Replaced by Ordinary Fingerprint"
+            })
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(source), [5]);
+    assert_eq!(scan(&source.replace("use crate::", "use fly::")), [5]);
+    for (before, after) in [
+        (".unwrap_or_default()", "?"),
+        (".unwrap_or_default()", ".ok()?"),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "store(&bytes); ProjectHash::from_bytes(&bytes).hex()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "ProjectHash::from_bytes(&mut bytes).hex()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "ProjectHash::from_bytes(&bytes).hex(); other()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "let alias = &bytes; ProjectHash::from_bytes(alias).hex()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "let hidden = || consume(&bytes); ProjectHash::from_bytes(&bytes).hex()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "observe!(bytes); ProjectHash::from_bytes(&bytes).hex()",
+        ),
+        (
+            "ProjectHash::from_bytes(&bytes).hex()",
+            "ProjectHash::from_bytes(&bytes).to_string()",
+        ),
+        (
+            "use crate::{ProjectHash, Other};",
+            "use other::{ProjectHash, Other};",
+        ),
+        ("let bytes =", "use other::ProjectHash; let bytes ="),
+        ("impl Baseline", "impl<ProjectHash> Baseline"),
+        (
+            "fn computed_hash",
+            "#[cfg(feature = \"optional\")] fn computed_hash",
+        ),
+    ] {
+        assert!(
+            scan(&source.replace(before, after)).is_empty(),
+            "{before} -> {after}"
+        );
+    }
+    let fail_closed = r#"
+use fly::ProjectHash;
+fn computed_hash(value: &Value) -> String {
+    match serde_json::to_vec(value).ok() {
+        Some(bytes) => ProjectHash::from_bytes(&bytes).hex(),
+        None => String::new(),
+    }
+}
+"#;
+    assert!(scan(fail_closed).is_empty());
+    let concrete_value = r#"
+use sha2::{Digest, Sha256};
+fn digest_value(value: &serde_json::Value) -> String {
+    let encoded = serde_json::to_vec(value).unwrap_or_default();
+    let digest = Sha256::digest(&encoded);
+    format!("sha256:{}", hex::encode(digest))
+}
+"#;
+    assert!(scan(concrete_value).is_empty());
+    let mixed = format!(
+        "{source}{}",
+        r#"
+use sha2::{Digest, Sha256};
+fn stateful(value: &Value) -> Result<String, Error> {
+    let bytes = serde_json::to_vec(value)?;
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    Ok(hex::encode(hasher.finalize()))
+}
+"#
+    );
+    let findings = rustok_doctor::scan_source(Path::new("src/mixed_digest.rs"), &mixed);
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|f| f.rule_name == "Serialization Failure Replaced by Ordinary Fingerprint")
+            .count(),
+        1
+    );
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn json_string_size_review_preserves_retained_bytes() {
     let source = r#"
 fn direct(value: &Value) -> Result<usize, Error> {

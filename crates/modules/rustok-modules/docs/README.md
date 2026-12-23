@@ -1484,11 +1484,24 @@ the original deadline after the outbox writes, exact assignment and aggregate
 phase/heads, current admitted identity and physical locator, and durable
 idempotency receipt. The authorizer receives the owner transaction, checks
 before owner locks and rechecks before settlement (topology resolution stays
-outside). The stock agent's healthy/active monitoring loop and replacing an
-in-flight stale desired set remain separate implementation gaps.
-A changed installation
-lifecycle identity makes an old desired set stale rather than allowing a node
-cache or sandbox worker to continue it. `SeaOrmArtifactNodeReadiness` is the
+outside). The stock agent's healthy/active monitoring loop remains a separate
+implementation gap. An authorized fresh topology request may replace an
+in-flight desired set only when a current admitted installation identity
+provably differs or is absent under complete owner visibility. The owner
+fences the union of previous and new installation slugs in lexical order
+before locking and rechecking the state head. It atomically records the
+obsolete set as Failed with a status event and a distinct state revision,
+then creates the new Preparing set and request event with the next revision.
+A malformed record or filtered absence is not staleness evidence. The
+previous observed predecessor and historical assignment/claim facts are
+retained; old execution authority cannot renew or report against the new
+head, and terminal failure is not physical worker drain. Reconciliation
+sequence allocation uses durable history rather than nullable heads. A new
+request may reselect an otherwise identical observed predecessor when the
+current desired head diverges; only a truly converged identical request is
+a no-change decision.
+A changed installation lifecycle identity makes an old desired set stale
+rather than allowing a node cache or sandbox worker to continue it. `SeaOrmArtifactNodeReadiness` is the
 read-only runtime gate for a configured server node: it permits only an active
 assignment from the converged observed head whose desired, observed, and live
 installation/admission identities (including payload kind and media type) plus

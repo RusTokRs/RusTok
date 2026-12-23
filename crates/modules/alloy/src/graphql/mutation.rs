@@ -70,6 +70,19 @@ pub struct AlloyMutation;
 
 #[Object]
 impl AlloyMutation {
+    async fn close_alloy_cron_claim(
+        &self,
+        ctx: &Context<'_>,
+        command: crate::scheduler::CloseAlloyCronClaim,
+    ) -> Result<crate::scheduler::AlloyCronReview> {
+        let auth = require_admin(ctx).await?;
+        let db = ctx.data::<sea_orm::DatabaseConnection>()?.clone();
+        crate::scheduler::AlloyCronControl::new(db)
+            .close(&auth, command)
+            .await
+            .map_err(super::cron_review_error)
+    }
+
     async fn create_script(
         &self,
         ctx: &Context<'_>,

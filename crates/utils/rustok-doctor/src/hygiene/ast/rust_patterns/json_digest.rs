@@ -1,4 +1,4 @@
-//! Narrow JSON-to-SHA256 materialization at a top-level function/method return.
+//! Narrow JSON digest materialization and failure-to-fingerprint review.
 //! The owner still decides whether a streaming digest preserves its byte contract.
 use super::{
     conditional_attributes, conditional_expression, is_test_item, json_size::propagated_serializer,
@@ -12,28 +12,35 @@ use syn::{
     Block, Expr, GenericParam, Generics, Ident, Item, Lit, PathArguments, Stmt, Token, UseTree,
 };
 
-fn sha256_import(tree: &UseTree) -> bool {
+fn root_import(tree: &UseTree, module: &str, symbol: &str) -> bool {
     let UseTree::Path(path) = tree else {
         return false;
     };
-    if path.ident != "sha2" {
+    if path.ident != module {
         return false;
     }
     match &*path.tree {
-        UseTree::Name(name) => name.ident == "Sha256",
+        UseTree::Name(name) => name.ident == symbol,
         UseTree::Group(group) => group
             .items
             .iter()
-            .any(|item| matches!(item, UseTree::Name(name) if name.ident == "Sha256")),
+            .any(|item| matches!(item, UseTree::Name(name) if name.ident == symbol)),
         _ => false,
     }
 }
 
-fn generic_shadow(generics: &Generics) -> bool {
-    generics.params.iter().any(|param| match param {
-        GenericParam::Type(param) => param.ident == "Sha256" || param.ident == "sha2",
-        GenericParam::Const(param) => param.ident == "Sha256" || param.ident == "sha2",
-        GenericParam::Lifetime(_) => false,
+fn sha256_import(tree: &UseTree) -> bool {
+    root_import(tree, "sha2", "Sha256")
+}
+
+fn generic_shadow(generics: &Generics, names: &[&str]) -> bool {
+    generics.params.iter().any(|param| {
+        let name = match param {
+            GenericParam::Type(param) => &param.ident,
+            GenericParam::Const(param) => &param.ident,
+            GenericParam::Lifetime(_) => return false,
+        };
+        names.iter().any(|expected| name == expected)
     })
 }
 
@@ -183,12 +190,19 @@ fn root_body(block: &Block, imported: bool) -> Option<usize> {
 // The shared flow query verifies the initializer identity and single use;
 // this adapter accounts for the otherwise opaque constructor/prefix effects
 // and excludes any independent post-sink or deferred consumer.
-struct StatefulCandidate<'a> {
+enum DigestUse<'a> {
+    Stateful {
+        constructor: &'a Expr,
+        prefix: Option<&'a Expr>,
+    },
+    DefaultedFingerprint,
+}
+
+struct DigestCandidate<'a> {
     root: &'a Block,
     sink: &'a Expr,
-    constructor: &'a Expr,
-    prefix: Option<&'a Expr>,
     origin: &'a Expr,
+    kind: DigestUse<'a>,
 }
 
 fn call_argument<'a>(expr: &'a Expr, names: &[&str]) -> Option<&'a Expr> {
@@ -314,7 +328,7 @@ fn stateful_candidate<'a>(
     sig: &syn::Signature,
     block: &'a Block,
     outer: Option<&Generics>,
-) -> Option<StatefulCandidate<'a>> {
+) -> Option<DigestCandidate<'a>> {
     // At most one constant domain-prefix update between construction and
     // the selected byte update; no opaque statements after that update.
     let Stmt::Expr(tail, semicolon) = block.stmts.last()? else {
@@ -385,112 +399,211 @@ fn stateful_candidate<'a>(
         } else {
             None
         };
-        return Some(StatefulCandidate {
+        return Some(DigestCandidate {
             root: block,
             sink,
-            constructor: &constructor.expr,
-            prefix,
             origin: strip_parens(&init.expr),
+            kind: DigestUse::Stateful {
+                constructor: &constructor.expr,
+                prefix,
+            },
         });
     }
     None
 }
 
-fn stateful_findings(file: &syn::File, candidates: &[StatefulCandidate<'_>]) -> Vec<usize> {
-    if candidates.is_empty() || candidates.len() > 64 {
-        return Vec::new();
+// Historical Fly baseline/snapshot code replaced serialization failure with
+// empty bytes and returned an ordinary fingerprint. Unlike a best-effort
+// Option conversion, the failure has become indistinguishable from success.
+fn defaulted_json_bytes(expr: &Expr) -> Option<&Expr> {
+    let Expr::MethodCall(fallback) = strip_parens(expr) else {
+        return None;
+    };
+    if conditional_expression(expr)
+        || !fallback.attrs.is_empty()
+        || fallback.method != "unwrap_or_default"
+        || fallback.turbofish.is_some()
+        || !fallback.args.is_empty()
+        || call_argument(&fallback.receiver, &["serde_json::to_vec"]).is_none()
+    {
+        return None;
     }
+    Some(strip_parens(&fallback.receiver))
+}
+
+fn fingerprint_candidate(block: &Block) -> Option<DigestCandidate<'_>> {
+    let [.., Stmt::Local(bytes), Stmt::Expr(tail, None)] = block.stmts.as_slice() else {
+        return None;
+    };
+    if !bytes.attrs.is_empty()
+        || conditional_expression(tail)
+        || block.stmts.iter().any(|stmt| matches!(stmt, Stmt::Item(_)))
+    {
+        return None;
+    }
+    let binding = plain_binding(&bytes.pat)?;
+    let init = bytes.init.as_ref()?;
+    if init.diverge.is_some() || defaulted_json_bytes(&init.expr).is_none() {
+        return None;
+    }
+    let Expr::MethodCall(hex) = strip_parens(tail) else {
+        return None;
+    };
+    if !hex.attrs.is_empty()
+        || hex.method != "hex"
+        || hex.turbofish.is_some()
+        || !hex.args.is_empty()
+    {
+        return None;
+    }
+    let sink = strip_parens(&hex.receiver);
+    let arg = call_argument(sink, &["ProjectHash::from_bytes"])?;
+    let Expr::Reference(reference) = strip_parens(arg) else {
+        return None;
+    };
+    if !reference.attrs.is_empty()
+        || reference.mutability.is_some()
+        || local_path_name(&reference.expr) != Some(binding)
+    {
+        return None;
+    }
+    Some(DigestCandidate {
+        root: block,
+        sink,
+        origin: strip_parens(&init.expr),
+        kind: DigestUse::DefaultedFingerprint,
+    })
+}
+
+// Both rule-owned shapes share one selected-root discovery and bounded
+// analysis pass, even when a file contains both families.
+fn flow_findings(file: &syn::File, candidates: &[DigestCandidate<'_>]) -> (Vec<usize>, Vec<usize>) {
+    if candidates.is_empty() || candidates.len() > 64 {
+        return (Vec::new(), Vec::new());
+    }
+    let roots: Vec<_> = candidates.iter().map(|candidate| candidate.root).collect();
+    let by_sink: std::collections::BTreeMap<_, _> = candidates
+        .iter()
+        .map(|candidate| (std::ptr::from_ref(candidate.sink), candidate))
+        .collect();
     let accounted: Vec<_> = candidates
         .iter()
-        .flat_map(|candidate| std::iter::once(candidate.constructor).chain(candidate.prefix))
+        .flat_map(|candidate| match candidate.kind {
+            DigestUse::Stateful {
+                constructor,
+                prefix,
+            } => [Some(constructor), prefix],
+            DigestUse::DefaultedFingerprint => [None, None],
+        })
+        .flatten()
         .collect();
-    let mut output = Vec::new();
-    let roots: Vec<_> = candidates.iter().map(|candidate| candidate.root).collect();
+    let mut stateful = Vec::new();
+    let mut fingerprints = Vec::new();
     crate::dataflow::visit_single_use_call_origins(
         file,
         Some(&roots),
         |expr| {
-            if !candidates
-                .iter()
-                .any(|candidate| std::ptr::eq(candidate.sink, expr))
-            {
-                return None;
+            let candidate = by_sink.get(&std::ptr::from_ref(expr))?;
+            match candidate.kind {
+                DigestUse::Stateful { .. } => {
+                    let Expr::MethodCall(call) = expr else {
+                        return None;
+                    };
+                    call.args.first()
+                }
+                DigestUse::DefaultedFingerprint => {
+                    call_argument(expr, &["ProjectHash::from_bytes"])
+                }
             }
-            let Expr::MethodCall(call) = expr else {
-                return None;
-            };
-            call.args.first()
         },
-        |expr| propagated_serializer(expr).is_some(),
+        |expr| propagated_serializer(expr).is_some() || defaulted_json_bytes(expr).is_some(),
         &accounted,
         |sink, origin| {
-            if candidates.iter().any(|candidate| {
-                std::ptr::eq(candidate.sink, sink) && std::ptr::eq(candidate.origin, origin)
-            }) && let Some(serializer) = propagated_serializer(origin)
-            {
-                output.push(serializer.span().start().line);
+            let Some(candidate) = by_sink.get(&std::ptr::from_ref(sink)) else {
+                return;
+            };
+            if !std::ptr::eq(candidate.origin, origin) {
+                return;
+            }
+            match candidate.kind {
+                DigestUse::Stateful { .. } => {
+                    if let Some(serializer) = propagated_serializer(origin) {
+                        stateful.push(serializer.span().start().line);
+                    }
+                }
+                DigestUse::DefaultedFingerprint => {
+                    if let Some(serializer) = defaulted_json_bytes(origin) {
+                        fingerprints.push(serializer.span().start().line);
+                    }
+                }
             }
         },
     );
-    output
+    (stateful, fingerprints)
 }
 
-pub(super) fn scan(
-    file: &syn::File,
+pub(super) fn scan<'ast>(
+    file: &'ast syn::File,
     lines: &[crate::source::SourceLine<'_>],
-) -> (Vec<usize>, Vec<usize>) {
-    if is_test_item(&file.attrs)
-        || file
+) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+    if is_test_item(&file.attrs) || !lines.iter().any(|line| line.syntax.contains("to_vec")) {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    let sha_enabled = lines.iter().any(|line| line.syntax.contains("Sha256"))
+        && !file
             .items
             .iter()
-            .any(|item| matches!(item, Item::Mod(module) if module.ident == "sha2"))
-        || !lines.iter().any(|line| line.syntax.contains("Sha256"))
-        || !lines.iter().any(|line| line.syntax.contains("to_vec"))
-    {
-        return (Vec::new(), Vec::new());
+            .any(|item| matches!(item, Item::Mod(module) if module.ident == "sha2"));
+    let fingerprint_enabled = lines.iter().any(|line| line.syntax.contains("ProjectHash"))
+        && lines.iter().any(|line| line.syntax.contains("unwrap_or_default"))
+        && !file.items.iter().any(|item| matches!(item, Item::Mod(module) if module.ident == "fly"))
+        && file.items.iter().any(|item| matches!(item, Item::Use(item) if item.attrs.is_empty()
+            && (root_import(&item.tree, "crate", "ProjectHash") || root_import(&item.tree, "fly", "ProjectHash"))));
+    if !sha_enabled && !fingerprint_enabled {
+        return (Vec::new(), Vec::new(), Vec::new());
     }
     let imported = file.items.iter().any(|item| matches!(item, Item::Use(item) if item.attrs.is_empty() && sha256_import(&item.tree)));
     let mut output = Vec::new();
     let mut candidates = Vec::new();
-    let supported = |attrs: &[syn::Attribute], generics: &Generics| {
-        !is_test_item(attrs) && !conditional_attributes(attrs) && !generic_shadow(generics)
+    let mut visit_root = |sig: &syn::Signature, block: &'ast Block, outer: Option<&Generics>| {
+        let unshadowed = |names: &[&str]| {
+            !generic_shadow(&sig.generics, names)
+                && outer.is_none_or(|generics| !generic_shadow(generics, names))
+        };
+        if sha_enabled && unshadowed(&["Sha256", "sha2"]) {
+            output.extend(root_body(block, imported));
+            if imported && let Some(candidate) = stateful_candidate(file, sig, block, outer) {
+                candidates.push(candidate);
+            }
+        }
+        if fingerprint_enabled
+            && unshadowed(&["ProjectHash", "fly"])
+            && let Some(candidate) = fingerprint_candidate(block)
+        {
+            candidates.push(candidate);
+        }
     };
+    let supported =
+        |attrs: &[syn::Attribute]| !is_test_item(attrs) && !conditional_attributes(attrs);
     for item in &file.items {
         match item {
-            Item::Fn(function) if supported(&function.attrs, &function.sig.generics) => {
-                output.extend(root_body(&function.block, imported));
-                if imported
-                    && let Some(candidate) =
-                        stateful_candidate(file, &function.sig, &function.block, None)
-                {
-                    candidates.push(candidate);
-                }
+            Item::Fn(function) if supported(&function.attrs) => {
+                visit_root(&function.sig, &function.block, None);
             }
-            Item::Impl(implementation)
-                if supported(&implementation.attrs, &implementation.generics) =>
-            {
+            Item::Impl(implementation) if supported(&implementation.attrs) => {
                 for member in &implementation.items {
                     if let syn::ImplItem::Fn(method) = member
-                        && supported(&method.attrs, &method.sig.generics)
+                        && supported(&method.attrs)
                     {
-                        output.extend(root_body(&method.block, imported));
-                        if imported
-                            && let Some(candidate) = stateful_candidate(
-                                file,
-                                &method.sig,
-                                &method.block,
-                                Some(&implementation.generics),
-                            )
-                        {
-                            candidates.push(candidate);
-                        }
+                        visit_root(&method.sig, &method.block, Some(&implementation.generics));
                     }
                 }
             }
             _ => {}
         }
     }
-    (output, stateful_findings(file, &candidates))
+    let (stateful, fingerprints) = flow_findings(file, &candidates);
+    (output, stateful, fingerprints)
 }
 
 #[cfg(test)]

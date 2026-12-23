@@ -1052,6 +1052,10 @@ pub(crate) fn validate_scenario_step(
             "Cron requires inline steps with delays up to 60 seconds".into(),
         ));
     }
+    if step.step_type == StepType::EmitEvent {
+        crate::steps::emit_event::signal_name(&step.config)?;
+    }
+    super::continuation::retry_policy(step)?;
     super::continuation::validate_wait(step)
 }
 

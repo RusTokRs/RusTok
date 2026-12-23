@@ -29,4 +29,21 @@ forbid(embedded, "tokio::time::interval");
 requireText(embedded, ".run_until_stopped(receiver");
 requireText(migration, "alloy_cron_cursors");
 requireText(migration, "completed_at IS NULL");
-console.log("Alloy shared cron registration, durable fence and lifecycle contracts passed");
+const review = source("crates/modules/alloy/src/scheduler/review.rs");
+const reviewMigration = source("crates/modules/alloy/src/migrations/m20261223_000013_create_alloy_cron_reviews.rs");
+const http = source("crates/modules/alloy/src/controllers/mod.rs");
+const graphqlQuery = source("crates/modules/alloy/src/graphql/query.rs");
+const graphqlMutation = source("crates/modules/alloy/src/graphql/mutation.rs");
+for (const marker of [
+  "Permission::SCRIPTS_MANAGE", "auth.human_user_id()", "command.prior_worker_fenced",
+  "cursor::Column::TenantId.eq(tenant)", "cursor::Column::ExecutionId.eq(command.execution_id)",
+  "cursor::Column::CompletedAt.is_null()", "decision::ActiveModel", "has_terminal_log(&tx",
+  "tx.commit().await?", "operator_review_is_tenant_bound_fenced_and_idempotent_without_replay",
+  "graphql_cron_review_requires_only_owner_storage_not_a_live_sandbox"
+]) requireText(review, marker);
+forbid(review, "ScriptExecutor");
+requireText(reviewMigration, "Alloy cron review evidence must be preserved");
+requireText(http, "/api/alloy/cron/claims/close");
+requireText(graphqlQuery, "async fn alloy_cron_claims");
+requireText(graphqlMutation, "async fn close_alloy_cron_claim");
+console.log("Alloy shared cron registration, durable fence, lifecycle and operator review contracts passed");
