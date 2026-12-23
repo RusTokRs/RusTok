@@ -22,6 +22,9 @@ Publishes:
 - `ProductVariantReplayPort`: Versioned live variants and deletion identities for Index.
 - `ProductLocaleReplayPort`: Versioned localized Product cards and deletion identities for Index.
 - `ProductCatalogCommandPort`: Mutating lifecycle and catalog commands.
+- [`ProductCatalogSchemaReadPort` and `ProductCatalogSchemaWritePort`](src/schema.rs): canonical directory, lifecycle, category copy/SEO/move, bindings, effective form and attribute-value DTOs. Product Admin SSR and Commerce GraphQL select these capabilities from the owner runtime. Definitions and receipt-key derivation are independent of SeaORM; owner validation, transactions and receipt finalization remain in Product. Missing optional operations return unavailable. Publication here does not imply a gRPC method.
+- [`ProductMediaReferencePort` and `ProductMediaMaintenancePort`](src/media.rs): durable Media retention references and operator audit/backfill/release DTOs; the host adapts selected Media ports and Product retains authorization, deadlines and lifecycle workers.
+- [`ProductShippingProfilePort`](src/shipping_profile.rs): selected active tenant shipping-profile admission within first execution of a Product receipt.
 - `ProductAttachedValuesReadPort`: Locale-aware Product attached fields in the
   embedded and authenticated gRPC profiles.
 - `ProductAttachedValuesWritePort`: Update and delete Product attached fields

@@ -29,6 +29,7 @@ const fixtureFiles = [
   'crates/modules/rustok-product/src/services/catalog_schema_service/values/variant.rs',
   'crates/modules/rustok-product/src/services/catalog_schema_service/effective_forms.rs',
   'crates/modules/rustok-product/src/services/catalog_schema_service/virtual_categories.rs',
+  'crates/modules/rustok-product/ports/src/schema.rs',
   'crates/modules/rustok-product/src/services/catalog_schema.rs',
   'crates/modules/rustok-product/src/services/catalog.rs',
   'crates/modules/rustok-product/src/services/catalog/commands.rs',

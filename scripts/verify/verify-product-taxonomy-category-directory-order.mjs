@@ -4,6 +4,7 @@ import fs from 'node:fs';
 
 const categoriesPath =
   'crates/modules/rustok-product/src/services/catalog_schema_service/categories.rs';
+const declarationPath = "crates/modules/rustok-product/ports/src/schema.rs";
 const readPortPath = 'crates/modules/rustok-product/src/catalog_schema_read_port.rs';
 const contractPath = 'crates/modules/rustok-product/docs/category-taxonomy-binding.md';
 const localeContractPath = 'crates/modules/rustok-product/docs/category-locale-contract.md';
@@ -14,7 +15,7 @@ const need = (source, marker, label = marker) => {
 };
 const compact = (source) => source.replace(/\s+/g, ' ').trim();
 
-for (const path of [categoriesPath, readPortPath, contractPath, localeContractPath]) {
+for (const path of [categoriesPath, declarationPath, readPortPath, contractPath, localeContractPath]) {
   if (!fs.existsSync(path)) failures.push(`${path}: file is required`);
 }
 
@@ -25,7 +26,7 @@ if (failures.length === 0) {
   const localeContract = compact(fs.readFileSync(localeContractPath, 'utf8'));
 
   need(
-    readPort,
+    compact(fs.readFileSync(declarationPath, "utf8")),
     'Optional Product-owned read boundary for catalog schema directory',
     'schema-directory read-port boundary',
   );

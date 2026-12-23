@@ -380,13 +380,13 @@ Never regenerate over an existing owner to bring its code up to date.
 
 ### Public contract migration by module
 
-**Inventory on 2026-12-23, including Bundles, Relations and Marketplace Listing → Product cutovers.**
+**Inventory on 2026-12-23, including Bundles, Relations and Marketplace Listing → Product cutovers and portable Product schema/Media/Shipping Profile contracts.**
 The full inventory counts 70 native owners (including separately maintained
-Automation and Workflow), 28 nested ports packages, 59 import pairs targeting
+Automation and Workflow), 28 nested ports packages, 60 import pairs targeting
 ports and 61 targeting owner roots. The reviewed slice excludes those two
-owners: 68 owners, 27 ports packages, 58 public and 60 runtime import pairs.
+owners: 68 owners, 27 ports packages, 59 public and 60 runtime import pairs.
 Merged main added SEO → Cache and Security → Cache; this cutover removes
-Pricing → Product from normal/build imports; Product → Brand adds one pure public contract import. Bundles, Relations and Marketplace Listing replace three Product runtime import pairs with public contract pairs. These are declarations. Review features and actual calls before classifying
+Pricing → Product from normal/build imports; Product → Brand adds one pure public contract import. Bundles, Relations and Marketplace Listing replace three Product runtime import pairs with public contract pairs. Commerce adds a normal Product ports import for schema, Media and Shipping Profile; its other Product runtime calls remain. These are declarations. Review features and actual calls before classifying
 a root import as implementation coupling. The original baseline at
 `d122cbaf6b` had 69 owners, 21 nested ports, 44 ports imports and 76 root
 imports. Inventory membership does not select a deployment.
@@ -410,10 +410,10 @@ It does not change delivery order, module selection or FBA readiness.
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 6 | 0 | 1 | 5 |
-| Stock Optional | 47 | 22 | 44 | 55 | 43 |
+| Stock Optional | 47 | 22 | 44 | 56 | 43 |
 | Additional profile owners | 9 | 0 | 17 | 2 | 12 |
 | Outside reviewed profiles | 1 | 0 | 2 | 1 | 1 |
-| **Total** | **70** | **28** | **63** | **59** | **61** |
+| **Total** | **70** | **28** | **63** | **60** | **61** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -511,7 +511,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`calls`](../../crates/modules/rustok-calls/docs/implementation-plan.md) | [`CallsSearchProjectionSource`](../../crates/modules/rustok-calls/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether call metadata may enter public Search. Verify the approved scope or exclusion. |
 | [`cart`](../../crates/modules/rustok-cart/docs/implementation-plan.md) [ports](../../crates/modules/rustok-cart/ports/Cargo.toml) | [`CartCheckoutIdentityReadPort`](../../crates/modules/rustok-cart/ports/src/lib.rs) | fulfillment, region, tax | **P** fulfillment, region, tax | Pass | Native tests | [Cart owner plan](../../crates/modules/rustok-cart/docs/implementation-plan.md#implementation-plan-for-rustok-cart): Fulfillment, Region and Tax selected public contracts; no other owner in the normal/build graph. 108, 132 and 133 scoped test results; external transport remains separate. |
 | [`comments`](../../crates/modules/rustok-comments/docs/implementation-plan.md) [ports](../../crates/modules/rustok-comments/ports/Cargo.toml) | [`CommentsThreadPort`](../../crates/modules/rustok-comments/ports/src/thread.rs) | — | — | Pass | Native tests | Portable Comments contract and Content/Comment consumer cutover verified in the 700-test scope. Review remaining behavior and external deployment separately. |
-| [`commerce`](../../crates/modules/rustok-commerce/docs/implementation-plan.md) | [Checkout orchestration](../../crates/modules/rustok-commerce/docs/README.md) | cart, fulfillment, inventory, order, payment, pricing, product, region, tenant | **P** cart, channel, customer, fulfillment, inventory, media, tax / **R** brand, cart, channel, flex, fulfillment, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, order, payment, pricing, product, product_bundles, product_relations, region, tax, tenant | No package | Partial | Explicit embedded compatibility composition selects owners; Cart paths use selected Fulfillment/Region/Tax bindings. Native server/SSR and targeted Commerce test compilation verified; direct Commerce root imports remain. [Product CodeGraph inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#cross-owner-public-contract-inventory--2026-12-23-codegraph-audit): Product schema/media/shipping collaboration declarations and selected-provider composition remain open; collection membership SQL is a non-serving comparison. |
+| [`commerce`](../../crates/modules/rustok-commerce/docs/implementation-plan.md) | [Checkout orchestration](../../crates/modules/rustok-commerce/docs/README.md) | cart, fulfillment, inventory, order, payment, pricing, product, region, tenant | **P** cart, channel, customer, fulfillment, inventory, media, product, tax / **R** brand, cart, channel, flex, fulfillment, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, order, payment, pricing, product, product_bundles, product_relations, region, tax, tenant | No package | Partial | Explicit embedded compatibility composition selects owners; Cart paths use selected Fulfillment/Region/Tax bindings. Native server/SSR and targeted Commerce test compilation verified; direct Commerce root imports remain. [Product CodeGraph inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#cross-owner-public-contract-inventory--2026-12-23-codegraph-audit): Product schema read/write DTOs, Media reference/maintenance and Shipping Profile contracts are published in Product ports. Native Product Admin schema reads and writes select the same owner capabilities as mounted Commerce GraphQL; category image, Taxonomy transaction and remaining Product runtime calls are open. Collection membership SQL is a non-serving comparison. |
 | [`content`](../../crates/modules/rustok-content/docs/implementation-plan.md) | [`ContentOrchestrationBridge`](../../crates/modules/rustok-content/src/services/content_orchestration_service.rs) | — | **P** search | No package | Partial | Portable richtext and Content owner-route contract cutover verified in the 700-test scope; no nested owner ports package yet. Trace further consumers and discovery. |
 | [`customer`](../../crates/modules/rustok-customer/docs/implementation-plan.md) [ports](../../crates/modules/rustok-customer/ports/Cargo.toml) | [`CustomerReadPort`](../../crates/modules/rustok-customer/ports/src/lib.rs) | — | **P** profiles | Pass | Review | Verify profile scope and prevent cross-tenant customer disclosure. |
 | [`deal`](../../crates/modules/rustok-deal/docs/implementation-plan.md) | [`DealSearchProjectionSource`](../../crates/modules/rustok-deal/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether deal records may enter public Search. Verify the approved scope or exclusion. |

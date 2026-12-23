@@ -17,176 +17,81 @@ use sea_orm::TransactionTrait;
 use sha2::{Digest, Sha256};
 use tracing::instrument;
 
-pub const MAX_ATTRIBUTE_LIFECYCLE_ROWS: usize = 1000;
-pub const MAX_ATTRIBUTE_REFERENCE_EXAMPLES: usize = 8;
+pub use rustok_product_ports::schema::{
+    AttributeDefinition, AttributeDefinitionAction, AttributeDefinitionCopy,
+    AttributeDefinitionPatch, AttributeDefinitionRefusal, AttributeDefinitionResult,
+    AttributeLifecycleRequest, AttributeLifecycleWorkspace, AttributeOptionDefinition,
+    AttributeOptionDefinitionPatch, AttributeReference, AttributeReferenceImpact,
+    AttributeReferenceKind, MAX_ATTRIBUTE_LIFECYCLE_ROWS, MAX_ATTRIBUTE_REFERENCE_EXAMPLES,
+    UpdateAttributeDefinitionInput,
+};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AttributeDefinitionCopy {
-    pub label: String,
-    pub help_text: Option<String>,
-    pub facet_label: Option<String>,
-    pub seo_label: Option<String>,
+#[derive(FromQueryResult)]
+struct AttributeDefinitionRow {
+    id: Uuid,
+    code: String,
+    value_type: String,
+    scope: String,
+    is_localized: bool,
+    is_filterable: bool,
+    is_searchable: bool,
+    is_sortable: bool,
+    is_comparable: bool,
+    show_on_storefront: bool,
+    show_in_admin_grid: bool,
+    search_weight: i32,
+    position: i32,
+    is_archived: bool,
 }
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AttributeDefinitionPatch {
-    pub translation: Option<AttributeDefinitionCopy>,
-    pub is_filterable: Option<bool>,
-    pub is_searchable: Option<bool>,
-    pub is_sortable: Option<bool>,
-    pub is_comparable: Option<bool>,
-    pub show_on_storefront: Option<bool>,
-    pub show_in_admin_grid: Option<bool>,
-    pub search_weight: Option<i32>,
-    pub position: Option<i32>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AttributeOptionDefinitionPatch {
-    pub label: Option<String>,
-    pub position: Option<i32>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AttributeDefinitionAction {
-    Update,
-    Archive,
-    Restore,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UpdateAttributeDefinitionInput {
-    pub attribute_id: Uuid,
-    pub option_id: Option<Uuid>,
-    pub locale: String,
-    pub expected_state: String,
-    pub action: AttributeDefinitionAction,
-    pub attribute_patch: Option<AttributeDefinitionPatch>,
-    pub option_patch: Option<AttributeOptionDefinitionPatch>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AttributeLifecycleRequest {
-    pub attribute_id: Option<Uuid>,
-    pub option_id: Option<Uuid>,
-    pub include_archived: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, FromQueryResult)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AttributeDefinition {
-    pub id: Uuid,
-    pub code: String,
-    pub value_type: String,
-    pub scope: String,
-    pub is_localized: bool,
-    pub is_filterable: bool,
-    pub is_searchable: bool,
-    pub is_sortable: bool,
-    pub is_comparable: bool,
-    pub show_on_storefront: bool,
-    pub show_in_admin_grid: bool,
-    pub search_weight: i32,
-    pub position: i32,
-    pub is_archived: bool,
-    #[sea_orm(skip)]
-    pub translation: Option<AttributeDefinitionCopy>,
-    #[sea_orm(skip)]
-    pub state_token: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, FromQueryResult)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AttributeOptionDefinition {
-    pub id: Uuid,
-    pub attribute_id: Uuid,
-    pub code: String,
-    pub position: i32,
-    pub is_archived: bool,
-    pub attribute_archived: bool,
-    /// Exact locale only. `None` is not an empty or fallback translation.
-    pub label: Option<String>,
-    #[sea_orm(skip)]
-    pub state_token: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AttributeReferenceKind {
-    ProductValue,
-    VariantValue,
-    SchemaBinding,
-    CategoryBinding,
-    CloneSnapshot,
-    VariantAxis,
-    AllowedOption,
-    AttributeGroup,
-    ChannelSetting,
-    OptionRule,
-    VirtualCategory,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AttributeReference {
-    pub kind: AttributeReferenceKind,
-    pub resource_id: Uuid,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AttributeReferenceImpact {
-    pub references: Vec<AttributeReference>,
-    pub has_more: bool,
-    /// False is a refusal to prove unused, never an empty successful inspection.
-    pub inspection_complete: bool,
-}
-
-impl AttributeReferenceImpact {
-    pub fn can_archive(&self) -> bool {
-        self.inspection_complete && self.references.is_empty() && !self.has_more
+impl From<AttributeDefinitionRow> for AttributeDefinition {
+    fn from(row: AttributeDefinitionRow) -> Self {
+        Self {
+            id: row.id,
+            code: row.code,
+            value_type: row.value_type,
+            scope: row.scope,
+            is_localized: row.is_localized,
+            is_filterable: row.is_filterable,
+            is_searchable: row.is_searchable,
+            is_sortable: row.is_sortable,
+            is_comparable: row.is_comparable,
+            show_on_storefront: row.show_on_storefront,
+            show_in_admin_grid: row.show_in_admin_grid,
+            search_weight: row.search_weight,
+            position: row.position,
+            is_archived: row.is_archived,
+            translation: Default::default(),
+            state_token: Default::default(),
+        }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AttributeLifecycleWorkspace {
-    pub attributes: Vec<AttributeDefinition>,
-    /// Only selected-attribute requests load this collection, including archived children.
-    pub options: Option<Vec<AttributeOptionDefinition>>,
-    pub impact: Option<AttributeReferenceImpact>,
+#[derive(FromQueryResult)]
+struct AttributeOptionDefinitionRow {
+    id: Uuid,
+    attribute_id: Uuid,
+    code: String,
+    position: i32,
+    is_archived: bool,
+    attribute_archived: bool,
+    label: Option<String>,
+}
+impl From<AttributeOptionDefinitionRow> for AttributeOptionDefinition {
+    fn from(row: AttributeOptionDefinitionRow) -> Self {
+        Self {
+            id: row.id,
+            attribute_id: row.attribute_id,
+            code: row.code,
+            position: row.position,
+            is_archived: row.is_archived,
+            attribute_archived: row.attribute_archived,
+            label: row.label,
+            state_token: Default::default(),
+        }
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AttributeDefinitionRefusal {
-    Stale,
-    InUse,
-    InspectionLimit,
-    NotFound,
-    ParentArchived,
-}
-
-/// Both positive and negative decisions are durable owner receipt results. Technical/commit
-/// failures remain errors and do not masquerade as an authoritative negative decision.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AttributeDefinitionResult {
-    pub attribute_id: Uuid,
-    pub option_id: Option<Uuid>,
-    pub applied: bool,
-    pub state_token: Option<String>,
-    pub refusal: Option<AttributeDefinitionRefusal>,
-    pub impact: Option<AttributeReferenceImpact>,
-}
-
-impl UpdateAttributeDefinitionInput {
+impl ValidateSchemaInput for UpdateAttributeDefinitionInput {
     fn validate(&self) -> CommerceResult<()> {
         validate_uuid("attribute_id", self.attribute_id)?;
         if let Some(id) = self.option_id {
@@ -370,11 +275,11 @@ async fn load_definitions<C: ConnectionTrait>(
     } else {
         ""
     };
-    let mut rows = AttributeDefinition::find_by_statement(Statement::from_sql_and_values(
+    let mut rows: Vec<AttributeDefinition> = AttributeDefinitionRow::find_by_statement(Statement::from_sql_and_values(
         db.get_database_backend(),
         format!("SELECT id, code, value_type, scope, is_localized, is_filterable, is_searchable, is_sortable, is_comparable, show_on_storefront, show_in_admin_grid, search_weight, position, (archived_at IS NOT NULL) AS is_archived FROM product_attributes WHERE tenant_id = $1{filter}{archive_filter} ORDER BY position, code, id LIMIT {}{row_lock}", MAX_ATTRIBUTE_LIFECYCLE_ROWS + 1),
         values,
-    )).all(db).await?;
+    )).all(db).await?.into_iter().map(Into::into).collect();
     ensure_schema_list_within_limit(rows.len(), "attribute definition")?;
     // One bounded translation query, not one request/query per directory row.
     if !rows.is_empty() {
@@ -432,10 +337,10 @@ async fn load_options<C: ConnectionTrait>(
         definition_text_bytes(db.get_database_backend(), "t.label")?
     );
     check_copy_budget(db, format!("SELECT {bytes} AS copy_bytes FROM product_attribute_options o INNER JOIN product_attributes a ON a.tenant_id = o.tenant_id AND a.id = o.attribute_id LEFT JOIN product_attribute_option_translations t ON t.option_id = o.id AND t.locale = $3 WHERE o.tenant_id = $1 AND o.attribute_id = $2{filter} ORDER BY o.position, o.code, o.id LIMIT {}", MAX_ATTRIBUTE_LIFECYCLE_ROWS + 1), values.clone()).await?;
-    let mut rows = AttributeOptionDefinition::find_by_statement(Statement::from_sql_and_values(
+    let mut rows: Vec<AttributeOptionDefinition> = AttributeOptionDefinitionRow::find_by_statement(Statement::from_sql_and_values(
         db.get_database_backend(),
         format!("SELECT o.id, o.attribute_id, o.code, o.position, (o.archived_at IS NOT NULL) AS is_archived, (a.archived_at IS NOT NULL) AS attribute_archived, t.label FROM product_attribute_options o INNER JOIN product_attributes a ON a.tenant_id = o.tenant_id AND a.id = o.attribute_id LEFT JOIN product_attribute_option_translations t ON t.option_id = o.id AND t.locale = $3 WHERE o.tenant_id = $1 AND o.attribute_id = $2{filter} ORDER BY o.position, o.code, o.id LIMIT {}", MAX_ATTRIBUTE_LIFECYCLE_ROWS + 1), values,
-    )).all(db).await?;
+    )).all(db).await?.into_iter().map(Into::into).collect();
     ensure_schema_list_within_limit(rows.len(), "attribute option definition")?;
     for row in &mut rows {
         row.state_token = fingerprint(tenant_id, locale, row)?;

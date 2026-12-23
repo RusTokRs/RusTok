@@ -2,16 +2,9 @@
 //! No Commerce tables/services are imported. This read runs only on first execution
 //! after receipt admission, never in a transport decorator in front of replay.
 use crate::{CatalogService, CommerceError, CommerceResult};
-use async_trait::async_trait;
-use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
+use rustok_api::{PortCallPolicy, PortErrorKind};
+pub use rustok_product_ports::ProductShippingProfilePort;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
-
-#[async_trait]
-pub trait ProductShippingProfilePort: Send + Sync {
-    /// All normalized explicit slugs must be active in context.tenant_id.
-    /// Authoritative unknown/inactive is NotFound; outages/configuration are retryable.
-    async fn validate(&self, context: PortContext, slugs: Vec<String>) -> Result<(), PortError>;
-}
 
 impl CatalogService {
     pub fn with_shipping_profile_port(mut self, port: Arc<dyn ProductShippingProfilePort>) -> Self {

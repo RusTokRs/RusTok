@@ -250,10 +250,15 @@ fn apply_local_category_bindings(bindings: &mut Vec<AttributeBinding>) {
     });
 }
 `,
-  "crates/modules/rustok-product/src/catalog_schema_read_port.rs": `pub struct ProductEffectiveFormAttributeProjection {
+  "crates/modules/rustok-product/ports/src/schema.rs": `pub struct CreateProductAttributeInput {
+    pub is_localized: bool,
+    pub validation: Value,
+}
+pub struct ProductEffectiveFormAttributeProjection {
     pub validation: serde_json::Value,
 }
-fn project() {
+`,
+  "crates/modules/rustok-product/src/catalog_schema_read_port.rs": `fn project() {
     validation: binding.validation,
 }
 `,

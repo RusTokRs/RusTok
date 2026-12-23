@@ -324,11 +324,11 @@ pub enum GqlCatalogCategoryDeleteDependency {
     Cover,
 }
 
-impl From<rustok_product::services::CatalogCategoryDeleteDependency>
+impl From<rustok_product_ports::CatalogCategoryDeleteDependency>
     for GqlCatalogCategoryDeleteDependency
 {
-    fn from(value: rustok_product::services::CatalogCategoryDeleteDependency) -> Self {
-        use rustok_product::services::CatalogCategoryDeleteDependency as Owner;
+    fn from(value: rustok_product_ports::CatalogCategoryDeleteDependency) -> Self {
+        use rustok_product_ports::CatalogCategoryDeleteDependency as Owner;
         match value {
             Owner::ChildCategory => Self::ChildCategory,
             Owner::PrimaryProduct => Self::PrimaryProduct,
@@ -355,10 +355,10 @@ pub struct GqlCatalogCategoryDeletePreflight {
     pub dependencies: Vec<GqlCatalogCategoryDeleteDependency>,
 }
 
-impl From<rustok_product::services::CatalogCategoryDeletePreflight>
+impl From<rustok_product_ports::CatalogCategoryDeletePreflight>
     for GqlCatalogCategoryDeletePreflight
 {
-    fn from(value: rustok_product::services::CatalogCategoryDeletePreflight) -> Self {
+    fn from(value: rustok_product_ports::CatalogCategoryDeletePreflight) -> Self {
         Self {
             category_id: value.category_id,
             dependencies: value.dependencies.into_iter().map(Into::into).collect(),
@@ -382,8 +382,8 @@ pub struct GqlCatalogCategorySeoSnapshot {
     pub copy: Option<GqlCatalogCategorySeoCopy>,
 }
 
-impl From<rustok_product::services::CatalogCategorySeoSnapshot> for GqlCatalogCategorySeoSnapshot {
-    fn from(value: rustok_product::services::CatalogCategorySeoSnapshot) -> Self {
+impl From<rustok_product_ports::CatalogCategorySeoSnapshot> for GqlCatalogCategorySeoSnapshot {
+    fn from(value: rustok_product_ports::CatalogCategorySeoSnapshot) -> Self {
         Self {
             category_id: value.category_id,
             locale: value.locale,
@@ -413,10 +413,10 @@ pub struct GqlCatalogCategoryCopySnapshot {
     pub copy: Option<GqlCatalogCategoryCopy>,
 }
 
-impl From<rustok_product::ports::ProductTaxonomyCategoryCopySnapshot>
+impl From<rustok_product_ports::ProductTaxonomyCategoryCopySnapshot>
     for GqlCatalogCategoryCopySnapshot
 {
-    fn from(value: rustok_product::ports::ProductTaxonomyCategoryCopySnapshot) -> Self {
+    fn from(value: rustok_product_ports::ProductTaxonomyCategoryCopySnapshot) -> Self {
         Self {
             category_id: value.category_id,
             locale: value.locale,
@@ -437,10 +437,8 @@ pub struct GqlCatalogCategoryPlacement {
     pub position: i32,
 }
 
-impl From<rustok_product::services::CatalogCategoryPlacementRecord>
-    for GqlCatalogCategoryPlacement
-{
-    fn from(value: rustok_product::services::CatalogCategoryPlacementRecord) -> Self {
+impl From<rustok_product_ports::CatalogCategoryPlacementRecord> for GqlCatalogCategoryPlacement {
+    fn from(value: rustok_product_ports::CatalogCategoryPlacementRecord) -> Self {
         Self {
             category_id: value.category_id,
             parent_id: value.parent_id,
@@ -461,10 +459,8 @@ pub struct GqlCatalogCategoryMoveSnapshot {
     pub destination_sibling_ids: Vec<Uuid>,
 }
 
-impl From<rustok_product::services::CatalogCategoryMoveSnapshot>
-    for GqlCatalogCategoryMoveSnapshot
-{
-    fn from(value: rustok_product::services::CatalogCategoryMoveSnapshot) -> Self {
+impl From<rustok_product_ports::CatalogCategoryMoveSnapshot> for GqlCatalogCategoryMoveSnapshot {
+    fn from(value: rustok_product_ports::CatalogCategoryMoveSnapshot) -> Self {
         Self {
             category_id: value.category_id,
             parent_id: value.parent_id,
@@ -2478,8 +2474,8 @@ impl From<dto::VariantAxisValueResponse> for GqlVariantAxisValue {
     }
 }
 
-impl From<rustok_product::services::ProductAttributeListRecord> for GqlProductAttributeSummary {
-    fn from(value: rustok_product::services::ProductAttributeListRecord) -> Self {
+impl From<rustok_product_ports::ProductAttributeListRecord> for GqlProductAttributeSummary {
+    fn from(value: rustok_product_ports::ProductAttributeListRecord) -> Self {
         Self {
             id: value.id,
             code: value.code,
@@ -2495,9 +2491,9 @@ impl From<rustok_product::services::ProductAttributeListRecord> for GqlProductAt
     }
 }
 
-impl From<rustok_product::services::ProductAttributeValueRecord> for GqlProductAttributeValue {
-    fn from(record: rustok_product::services::ProductAttributeValueRecord) -> Self {
-        use rustok_product::services::ProductAttributeValue;
+impl From<rustok_product_ports::ProductAttributeValueRecord> for GqlProductAttributeValue {
+    fn from(record: rustok_product_ports::ProductAttributeValueRecord) -> Self {
+        use rustok_product_ports::ProductAttributeValue;
 
         let mut output = Self {
             attribute_id: record.attribute_id,
@@ -2556,8 +2552,8 @@ impl From<rustok_product::services::ProductAttributeValueRecord> for GqlProductA
     }
 }
 
-impl From<rustok_product::services::CatalogCategoryListRecord> for GqlCatalogCategorySummary {
-    fn from(value: rustok_product::services::CatalogCategoryListRecord) -> Self {
+impl From<rustok_product_ports::CatalogCategoryListRecord> for GqlCatalogCategorySummary {
+    fn from(value: rustok_product_ports::CatalogCategoryListRecord) -> Self {
         Self {
             id: value.id,
             parent_id: value.parent_id,
@@ -2570,10 +2566,10 @@ impl From<rustok_product::services::CatalogCategoryListRecord> for GqlCatalogCat
     }
 }
 
-impl From<rustok_product::services::ProductAttributeSchemaListRecord>
+impl From<rustok_product_ports::ProductAttributeSchemaListRecord>
     for GqlProductAttributeSchemaSummary
 {
-    fn from(value: rustok_product::services::ProductAttributeSchemaListRecord) -> Self {
+    fn from(value: rustok_product_ports::ProductAttributeSchemaListRecord) -> Self {
         Self {
             id: value.id,
             code: value.code,
@@ -3943,10 +3939,10 @@ pub struct UpdateAttributeDefinitionInputObject {
 }
 
 impl From<UpdateAttributeDefinitionInputObject>
-    for rustok_product::services::UpdateAttributeDefinitionInput
+    for rustok_product_ports::UpdateAttributeDefinitionInput
 {
     fn from(value: UpdateAttributeDefinitionInputObject) -> Self {
-        use rustok_product::services::*;
+        use rustok_product_ports::*;
         Self {
             attribute_id: value.attribute_id,
             option_id: value.option_id,

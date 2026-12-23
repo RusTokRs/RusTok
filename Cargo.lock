@@ -16919,6 +16919,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "chrono",
+ "hex",
  "prost",
  "protoc-bin-vendored",
  "rust_decimal",

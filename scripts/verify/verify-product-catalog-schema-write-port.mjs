@@ -8,6 +8,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), "utf8");
 
+const declaration = read("crates/modules/rustok-product/ports/src/schema.rs");
 const port = read("crates/modules/rustok-product/src/catalog_schema_write_port.rs");
 const runtime = read("crates/modules/rustok-product/src/runtime.rs");
 const lib = read("crates/modules/rustok-product/src/lib.rs");
@@ -35,6 +36,10 @@ for (const required of [
   "async fn bind_category_attribute(",
   "async fn save_product_attribute_values(",
   "async fn clear_detached_product_attribute_values(",
+ ]) {
+  requireText(declaration, required, "portable Product schema write contract");
+}
+for (const required of [
   "impl ProductCatalogSchemaWritePort for ProductCatalogSchemaService",
   "require_policy(PortCallPolicy::write())",
   "Uuid::parse_str(context.tenant_id.as_str())",
@@ -58,7 +63,7 @@ for (const required of [
   "ProductCatalogSchemaWritePort",
   "schema_write_port: Option<Arc<dyn ProductCatalogSchemaWritePort>>",
   "schema_write_port: None",
-  ".with_schema_write_port(Arc::new(schema_service))",
+  "runtime.schema_write_port = Some(Arc::new(schema_service.clone()));",
   "pub fn with_schema_write_port(",
   "pub fn schema_write_port(&self) -> Option<Arc<dyn ProductCatalogSchemaWritePort>>",
 ]) {

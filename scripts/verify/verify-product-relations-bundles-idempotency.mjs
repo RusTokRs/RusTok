@@ -69,6 +69,7 @@ const productSqliteIdentityMigrationPath =
   "crates/modules/rustok-product/src/migrations/m20261017_000036_add_sqlite_tenant_identity_keys.rs";
 const productWriteTransactionPath =
   "crates/modules/rustok-product/src/services/write_transaction.rs";
+const productSchemaContractPath = "crates/modules/rustok-product/ports/src/schema.rs";
 const productSchemaWritePortPath =
   "crates/modules/rustok-product/src/catalog_schema_write_port.rs";
 const productSchemaAttributesPath =
@@ -116,6 +117,7 @@ for (const relative of [
   bundlesCreateMigrationPath,
   productSqliteIdentityMigrationPath,
   productWriteTransactionPath,
+  productSchemaContractPath,
   productSchemaWritePortPath,
   productSchemaAttributesPath,
   productTranslationTargetPath,
@@ -185,6 +187,7 @@ const productSqliteIdentityMigrationUp = slice(
 );
 const productWriteTransaction = read(productWriteTransactionPath);
 const productSchemaWritePort = read(productSchemaWritePortPath);
+const productSchemaContract = read(productSchemaContractPath);
 const productSchemaAttributes = read(productSchemaAttributesPath);
 const productTranslationTarget = read(productTranslationTargetPath);
 const productVariantTranslationTarget = read(productVariantTranslationTargetPath);
@@ -322,10 +325,10 @@ for (const marker of [
   "digest.update(operation.as_bytes());",
   "digest.update(caller_key.trim().as_bytes());",
 ]) {
-  need(productSchemaWritePort, marker, "deployed Product receipt key compatibility");
+  need(productSchemaContract, marker, "deployed Product receipt key compatibility");
 }
 forbid(
-  productSchemaWritePort,
+  productSchemaContract,
   "idempotency::scoped_caller_idempotency_key(",
   "deployed Product receipt key compatibility",
 );

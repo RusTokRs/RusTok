@@ -7,9 +7,9 @@ use rustok_media::{
     MediaAssetPorts, MediaAssetReadPort, MediaAssetReferenceInput, MediaAssetReferenceListRequest,
     MediaAssetReferenceLookupRequest, MediaAssetWritePort,
 };
-use rustok_product::{
-    ProductCatalogCommandProfile, ProductCatalogCommandRuntime, ProductMediaReference,
-    ProductMediaReferencePage, ProductMediaReferencePort,
+use rustok_product::{ProductCatalogCommandProfile, ProductCatalogCommandRuntime};
+use rustok_product_ports::{
+    ProductMediaReference, ProductMediaReferencePage, ProductMediaReferencePort,
 };
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -265,7 +265,7 @@ pub fn resolve_product_media_reference_port(
 mod tests {
     use super::*;
     use crate::common::settings::RustokSettings;
-    use rustok_product::ProductMediaReferencePolicy;
+    use rustok_product_ports::ProductMediaReferencePolicy;
     use rustok_storage::{LocalStorageConfig, StorageRuntime};
     fn storage() -> StorageRuntime {
         StorageRuntime::local(&LocalStorageConfig {

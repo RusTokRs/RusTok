@@ -32,6 +32,7 @@ const verifierInputs = [
   "crates/modules/rustok-product-bundles/src/migrations/m20260916_000001_create_bundles.rs",
   "crates/modules/rustok-product/src/migrations/m20261017_000036_add_sqlite_tenant_identity_keys.rs",
   "crates/modules/rustok-product/src/services/write_transaction.rs",
+  "crates/modules/rustok-product/ports/src/schema.rs",
   "crates/modules/rustok-product/src/catalog_schema_write_port.rs",
   "crates/modules/rustok-product/src/services/catalog_schema_service/attributes.rs",
   "crates/modules/rustok-product/src/translation_target.rs",
@@ -506,7 +507,7 @@ test("caller-key scoping must length-frame untrusted caller bytes", () => {
 });
 
 test("deployed Product receipt keys cannot silently switch to the framed key formula", () => {
-  const relative = "crates/modules/rustok-product/src/catalog_schema_write_port.rs";
+  const relative = "crates/modules/rustok-product/ports/src/schema.rs";
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,

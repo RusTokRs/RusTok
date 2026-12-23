@@ -4,12 +4,11 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
     EntityTrait, FromQueryResult, QueryFilter, QuerySelect, Statement,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-use crate::dto::VariantAxisPolicy;
 use crate::error::{CommerceError, CommerceResult};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::generate_id;
@@ -110,38 +109,77 @@ impl ProductCatalogSchemaService {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AttributeTranslationInput {
-    pub locale: String,
+pub use rustok_product_ports::dto::{ProductAttributeValuePatch, ProductAttributeValuePatchValue};
+pub use rustok_product_ports::schema::{
+    AttributeGroupTranslationInput, AttributeOptionTranslationInput, AttributeTranslationInput,
+    BindCategoryAttributeInput, BindSchemaAttributeInput, CatalogCategoryDeleteDependency,
+    CatalogCategoryDeletePreflight, CatalogCategoryListRecord, CatalogCategoryMoveSnapshot,
+    CatalogCategoryPlacementRecord, CatalogCategoryRecord, CatalogCategorySeoCopy,
+    CatalogCategorySeoSnapshot, CategoryTranslationInput, CreateCatalogCategoryInput,
+    CreateCategoryAttributeGroupInput, CreateProductAttributeInput,
+    CreateProductAttributeOptionInput, CreateProductAttributeSchemaGroupInput,
+    CreateProductAttributeSchemaInput, DeleteCatalogCategoryInput, MoveCatalogCategoryInput,
+    ProductAttributeGroupRecord, ProductAttributeListRecord, ProductAttributeOptionListRecord,
+    ProductAttributeOptionRecord, ProductAttributeRecord, ProductAttributeSchemaListRecord,
+    ProductAttributeSchemaRecord, ProductAttributeValue, ProductAttributeValueRecord,
+    SchemaTranslationInput, SetCategorySchemaModeInput, UpdateCatalogCategoryCopyInput,
+    UpdateCatalogCategorySeoInput,
+};
+
+/// A structural category available to the storefront directory and Search.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorefrontCategoryOption {
+    pub(crate) image_media_id: Option<Uuid>,
+    pub value: String,
     pub label: String,
-    pub help_text: Option<String>,
-    pub facet_label: Option<String>,
-    pub seo_label: Option<String>,
+    pub name: String,
+    pub parent_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CreateProductAttributeInput {
-    pub code: String,
-    pub value_type: AttributeValueType,
-    pub scope: String,
-    pub is_localized: bool,
-    pub is_filterable: bool,
-    pub is_searchable: bool,
-    pub is_sortable: bool,
-    pub is_comparable: bool,
-    pub show_on_storefront: bool,
-    pub show_in_admin_grid: bool,
-    pub search_weight: i32,
-    pub filter_display: Option<String>,
-    pub facet_mode: Option<String>,
-    pub position: i32,
-    pub validation: Value,
-    pub default_value: Option<Value>,
-    pub metadata: Value,
-    pub translations: Vec<AttributeTranslationInput>,
+/// Preserve owner ordering and only publish parent links to selectable categories.
+pub fn storefront_category_options(
+    categories: impl IntoIterator<Item = CatalogCategoryListRecord>,
+) -> Vec<StorefrontCategoryOption> {
+    let mut ids = HashSet::new();
+    let entries: Vec<_> = categories
+        .into_iter()
+        .filter_map(|category| {
+            let id = category.id;
+            let parent_id = category.parent_id;
+            let name = category.name.clone();
+            let image_media_id = category.image_media_id;
+            let (value, label) = category.into_search_filter_option()?;
+            ids.insert(id);
+            let name = if name.trim().is_empty() {
+                label.clone()
+            } else {
+                name
+            };
+            Some((id, parent_id, value, label, name, image_media_id))
+        })
+        .collect();
+
+    entries
+        .into_iter()
+        .map(
+            |(id, parent_id, value, label, name, image_media_id)| StorefrontCategoryOption {
+                image_media_id,
+                value,
+                label,
+                name,
+                parent_id: parent_id
+                    .filter(|parent| *parent != id && ids.contains(parent))
+                    .map(|parent| parent.to_string()),
+            },
+        )
+        .collect()
 }
 
-impl CreateProductAttributeInput {
+trait ValidateSchemaInput {
+    fn validate(&self) -> CommerceResult<()>;
+}
+
+impl ValidateSchemaInput for CreateProductAttributeInput {
     fn validate(&self) -> CommerceResult<()> {
         validate_code("attribute code", &self.code)?;
         validate_bounded_json_object("validation", &self.validation)?;
@@ -198,59 +236,7 @@ impl CreateProductAttributeInput {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ProductAttributeRecord {
-    pub id: Uuid,
-    pub code: String,
-    pub value_type: AttributeValueType,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ProductAttributeListRecord {
-    pub id: Uuid,
-    pub code: String,
-    pub value_type: AttributeValueType,
-    pub scope: String,
-    pub is_localized: bool,
-    pub is_filterable: bool,
-    pub is_searchable: bool,
-    pub is_sortable: bool,
-    pub show_on_storefront: bool,
-    pub label: String,
-}
-
-impl ProductAttributeListRecord {
-    /// Convert an attribute that can filter Product-level Search results into a value and label.
-    pub fn into_search_filter_option(self) -> Option<(String, String)> {
-        if !self.is_filterable || !matches!(self.scope.as_str(), "product" | "both") {
-            return None;
-        }
-        let label = if self.label.trim().is_empty() {
-            &self.code
-        } else {
-            &self.label
-        };
-        let label = format!("{label} ({})", self.code);
-        Some((self.code, label))
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AttributeOptionTranslationInput {
-    pub locale: String,
-    pub label: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CreateProductAttributeOptionInput {
-    pub attribute_id: Uuid,
-    pub code: String,
-    pub position: i32,
-    pub metadata: Value,
-    pub translations: Vec<AttributeOptionTranslationInput>,
-}
-
-impl CreateProductAttributeOptionInput {
+impl ValidateSchemaInput for CreateProductAttributeOptionInput {
     fn validate(&self) -> CommerceResult<()> {
         validate_uuid("attribute_id", self.attribute_id)?;
         validate_code("attribute option code", &self.code)?;
@@ -269,63 +255,7 @@ impl CreateProductAttributeOptionInput {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ProductAttributeOptionRecord {
-    pub id: Uuid,
-    pub attribute_id: Uuid,
-    pub code: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ProductAttributeOptionListRecord {
-    pub id: Uuid,
-    pub attribute_id: Uuid,
-    pub code: String,
-    pub label: String,
-    pub position: i32,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CategoryTranslationInput {
-    pub locale: String,
-    pub name: String,
-    pub description: Option<String>,
-    pub meta_title: Option<String>,
-    pub meta_description: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CreateCatalogCategoryInput {
-    pub parent_id: Option<Uuid>,
-    pub code: String,
-    pub slug: String,
-    pub kind: CatalogCategoryKind,
-    pub position: i32,
-    pub rule_config: Value,
-    pub metadata: Value,
-    pub translations: Vec<CategoryTranslationInput>,
-}
-
-impl CreateCatalogCategoryInput {
-    /// Decode rule text from admin transports without narrowing JSON numbers in the client.
-    pub fn decode_rule_json(rule_json: Option<&str>) -> CommerceResult<Value> {
-        let Some(rule_json) = rule_json else {
-            return Ok(serde_json::json!({}));
-        };
-        if rule_json.len() > MAX_PRODUCT_JSON_BYTES {
-            return Err(CommerceError::Validation(
-                "category rule JSON must not exceed 64 KiB".into(),
-            ));
-        }
-        serde_json::from_str(rule_json).map_err(|error| {
-            CommerceError::Validation(format!(
-                "invalid category rule JSON at line {}, column {}",
-                error.line(),
-                error.column()
-            ))
-        })
-    }
-
+impl ValidateSchemaInput for CreateCatalogCategoryInput {
     fn validate(&self) -> CommerceResult<()> {
         validate_code("category code", &self.code)?;
         validate_slug("category slug", &self.slug)?;
@@ -357,107 +287,7 @@ impl CreateCatalogCategoryInput {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CatalogCategoryRecord {
-    pub id: Uuid,
-    pub code: String,
-    pub slug: String,
-    pub path: String,
-    pub kind: CatalogCategoryKind,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CatalogCategoryListRecord {
-    /// Internal Taxonomy-owned reference, never a browser URL.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_media_id: Option<Uuid>,
-    pub id: Uuid,
-    pub parent_id: Option<Uuid>,
-    pub code: String,
-    pub slug: String,
-    pub path: String,
-    pub kind: CatalogCategoryKind,
-    pub name: String,
-}
-
-impl CatalogCategoryListRecord {
-    /// Convert a structural category into the exact category ID and label accepted by Search.
-    pub fn into_search_filter_option(self) -> Option<(String, String)> {
-        if self.kind != CatalogCategoryKind::Structural {
-            return None;
-        }
-        let label = [self.path, self.name, self.code]
-            .into_iter()
-            .find(|value| !value.trim().is_empty())
-            .unwrap_or_default();
-        Some((self.id.to_string(), label))
-    }
-}
-
-/// A structural category available to the storefront directory and Search.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StorefrontCategoryOption {
-    pub(crate) image_media_id: Option<Uuid>,
-    pub value: String,
-    pub label: String,
-    pub name: String,
-    pub parent_id: Option<String>,
-}
-
-/// Preserve owner ordering and only publish parent links to selectable categories.
-pub fn storefront_category_options(
-    categories: impl IntoIterator<Item = CatalogCategoryListRecord>,
-) -> Vec<StorefrontCategoryOption> {
-    let mut ids = HashSet::new();
-    let entries: Vec<_> = categories
-        .into_iter()
-        .filter_map(|category| {
-            let id = category.id;
-            let parent_id = category.parent_id;
-            let name = category.name.clone();
-            let image_media_id = category.image_media_id;
-            let (value, label) = category.into_search_filter_option()?;
-            ids.insert(id);
-            let name = if name.trim().is_empty() {
-                label.clone()
-            } else {
-                name
-            };
-            Some((id, parent_id, value, label, name, image_media_id))
-        })
-        .collect();
-
-    entries
-        .into_iter()
-        .map(
-            |(id, parent_id, value, label, name, image_media_id)| StorefrontCategoryOption {
-                image_media_id,
-                value,
-                label,
-                name,
-                parent_id: parent_id
-                    .filter(|parent| *parent != id && ids.contains(parent))
-                    .map(|parent| parent.to_string()),
-            },
-        )
-        .collect()
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SchemaTranslationInput {
-    pub locale: String,
-    pub name: String,
-    pub description: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CreateProductAttributeSchemaInput {
-    pub code: String,
-    pub metadata: Value,
-    pub translations: Vec<SchemaTranslationInput>,
-}
-
-impl CreateProductAttributeSchemaInput {
+impl ValidateSchemaInput for CreateProductAttributeSchemaInput {
     fn validate(&self) -> CommerceResult<()> {
         validate_code("schema code", &self.code)?;
         validate_bounded_json_object("metadata", &self.metadata)?;
@@ -480,35 +310,7 @@ impl CreateProductAttributeSchemaInput {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ProductAttributeSchemaRecord {
-    pub id: Uuid,
-    pub code: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ProductAttributeSchemaListRecord {
-    pub id: Uuid,
-    pub code: String,
-    pub name: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AttributeGroupTranslationInput {
-    pub locale: String,
-    pub label: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CreateProductAttributeSchemaGroupInput {
-    pub schema_id: Uuid,
-    pub code: String,
-    pub position: i32,
-    pub metadata: Value,
-    pub translations: Vec<AttributeGroupTranslationInput>,
-}
-
-impl CreateProductAttributeSchemaGroupInput {
+impl ValidateSchemaInput for CreateProductAttributeSchemaGroupInput {
     fn validate(&self) -> CommerceResult<()> {
         validate_uuid("schema_id", self.schema_id)?;
         validate_code("group code", &self.code)?;
@@ -517,16 +319,7 @@ impl CreateProductAttributeSchemaGroupInput {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CreateCategoryAttributeGroupInput {
-    pub category_id: Uuid,
-    pub code: String,
-    pub position: i32,
-    pub metadata: Value,
-    pub translations: Vec<AttributeGroupTranslationInput>,
-}
-
-impl CreateCategoryAttributeGroupInput {
+impl ValidateSchemaInput for CreateCategoryAttributeGroupInput {
     fn validate(&self) -> CommerceResult<()> {
         validate_uuid("category_id", self.category_id)?;
         validate_code("group code", &self.code)?;
@@ -535,129 +328,7 @@ impl CreateCategoryAttributeGroupInput {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ProductAttributeGroupRecord {
-    pub id: Uuid,
-    pub owner_id: Uuid,
-    pub code: String,
-}
-
-/// Known owner-local dependencies observed in a single delete preflight snapshot.
-/// An empty list is not permission to delete: host capability and route cleanup
-/// still require a transaction-bound owner command.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CatalogCategoryDeleteDependency {
-    ChildCategory,
-    PrimaryProduct,
-    ProductAssignment,
-    VirtualProductAssignment,
-    VirtualSubtreeRule,
-    ClonedSchemaSource,
-    InheritedAttributeGroup,
-    ExternalAttributeGroupBinding,
-    LocalSchemaAssignment,
-    LocalAttributeGroup,
-    LocalAttributeBinding,
-    LocalSeo,
-    Image,
-    Cover,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CatalogCategoryDeletePreflight {
-    pub category_id: Uuid,
-    pub dependencies: Vec<CatalogCategoryDeleteDependency>,
-}
-
-/// Conservative hard delete of a leaf with no known Product-owned dependencies.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct DeleteCatalogCategoryInput {
-    pub category_id: Uuid,
-    pub expected_owner_revision: i64,
-    pub expected_parent_id: Option<Uuid>,
-    pub expected_position: i32,
-}
-
-/// Product-owned localized SEO, separate from Taxonomy copy and SEO-module overrides.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CatalogCategorySeoCopy {
-    pub meta_title: Option<String>,
-    pub meta_description: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CatalogCategorySeoSnapshot {
-    pub category_id: Uuid,
-    pub locale: String,
-    /// Opaque monotonic aggregate revision, including when no locale copy exists.
-    pub resource_revision: String,
-    pub copy: Option<CatalogCategorySeoCopy>,
-}
-
-/// Replace both fields for one exact locale. Null or blank clears each field.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct UpdateCatalogCategorySeoInput {
-    pub category_id: Uuid,
-    pub locale: String,
-    pub expected_resource_revision: String,
-    pub meta_title: Option<String>,
-    pub meta_description: Option<String>,
-}
-
-/// Replace canonical copy for one exact locale. None description clears it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct UpdateCatalogCategoryCopyInput {
-    pub category_id: Uuid,
-    pub locale: String,
-    pub expected_owner_revision: i64,
-    pub name: String,
-    pub slug: String,
-    pub description: Option<String>,
-}
-
-/// Compare the observed placement, canonical owner revision and exact ordered destination
-/// sibling snapshot before changing the hierarchy. Positions are zero-based sibling indices.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct MoveCatalogCategoryInput {
-    pub category_id: Uuid,
-    pub expected_parent_id: Option<Uuid>,
-    pub expected_position: i32,
-    pub expected_owner_revision: i64,
-    pub expected_destination_parent_id: Option<Uuid>,
-    /// Ordered destination siblings, excluding the category being moved.
-    pub expected_destination_sibling_ids: Vec<Uuid>,
-    pub parent_id: Option<Uuid>,
-    pub position: i32,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CatalogCategoryPlacementRecord {
-    pub category_id: Uuid,
-    pub parent_id: Option<Uuid>,
-    pub position: i32,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CatalogCategoryMoveSnapshot {
-    pub category_id: Uuid,
-    pub parent_id: Option<Uuid>,
-    pub position: i32,
-    pub owner_revision: i64,
-    pub destination_parent_id: Option<Uuid>,
-    /// Current destination sibling identities in canonical order, excluding this category.
-    pub destination_sibling_ids: Vec<Uuid>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SetCategorySchemaModeInput {
-    pub category_id: Uuid,
-    pub mode: CategorySchemaMode,
-    pub schema_id: Option<Uuid>,
-    pub clone_from_category_id: Option<Uuid>,
-}
-
-impl SetCategorySchemaModeInput {
+impl ValidateSchemaInput for SetCategorySchemaModeInput {
     fn validate(&self) -> CommerceResult<()> {
         match self.mode {
             CategorySchemaMode::UseSchema if self.schema_id.is_none() => {
@@ -671,25 +342,7 @@ impl SetCategorySchemaModeInput {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct BindSchemaAttributeInput {
-    pub schema_id: Uuid,
-    pub attribute_id: Uuid,
-    pub group_code: Option<String>,
-    pub is_required: bool,
-    pub is_disabled: bool,
-    pub position: i32,
-    pub visibility_overrides: Value,
-    pub validation_overrides: Value,
-    pub metadata: Value,
-    /// Omission preserves an existing binding; a new binding defaults to forbidden.
-    #[serde(default)]
-    pub variant_axis_policy: Option<VariantAxisPolicy>,
-    #[serde(default)]
-    pub default_variant_axis: Option<bool>,
-}
-
-impl BindSchemaAttributeInput {
+impl ValidateSchemaInput for BindSchemaAttributeInput {
     fn validate(&self) -> CommerceResult<()> {
         if let (Some(policy), Some(default_axis)) =
             (self.variant_axis_policy, self.default_variant_axis)
@@ -711,49 +364,7 @@ impl BindSchemaAttributeInput {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct BindCategoryAttributeInput {
-    pub category_id: Uuid,
-    pub attribute_id: Uuid,
-    pub group_code: Option<String>,
-    pub binding_kind: CategoryAttributeBindingKind,
-    pub is_required: Option<bool>,
-    pub is_disabled: bool,
-    pub position: Option<i32>,
-    pub visibility_overrides: Value,
-    pub validation_overrides: Value,
-    pub metadata: Value,
-    /// Omission preserves an existing binding; a new binding defaults to forbidden.
-    #[serde(default)]
-    pub variant_axis_policy: Option<VariantAxisPolicy>,
-    #[serde(default)]
-    pub default_variant_axis: Option<bool>,
-}
-
-pub use rustok_product_ports::dto::{ProductAttributeValuePatch, ProductAttributeValuePatchValue};
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-pub enum ProductAttributeValue {
-    Text(String),
-    Integer(i64),
-    Decimal(Decimal),
-    Boolean(bool),
-    Date(NaiveDate),
-    Datetime(DateTime<Utc>),
-    Select(Uuid),
-    Multiselect(Vec<Uuid>),
-    Json(Value),
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ProductAttributeValueRecord {
-    pub attribute_id: Uuid,
-    pub value: Option<ProductAttributeValue>,
-    pub detached: bool,
-}
-
-impl BindCategoryAttributeInput {
+impl ValidateSchemaInput for BindCategoryAttributeInput {
     fn validate(&self) -> CommerceResult<()> {
         if let (Some(policy), Some(default_axis)) =
             (self.variant_axis_policy, self.default_variant_axis)
@@ -1101,7 +712,7 @@ fn validate_override_object(field: &str, value: &Value) -> CommerceResult<()> {
     }
 }
 
-const MAX_PRODUCT_JSON_BYTES: usize = 64 * 1024;
+use rustok_product_ports::schema::MAX_PRODUCT_JSON_BYTES;
 const MAX_PRODUCT_JSON_DEPTH: usize = 32;
 
 fn validate_bounded_json_object(field: &str, value: &Value) -> CommerceResult<()> {

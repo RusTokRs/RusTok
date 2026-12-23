@@ -798,17 +798,17 @@ pub fn attach_commerce_provider_registries(
                     && runtime.shipping_profile_port().is_none()
                 {
                     let port = host
-                        .shared_get::<Arc<dyn rustok_product::ProductShippingProfilePort>>()
+                        .shared_get::<Arc<dyn rustok_product_ports::ProductShippingProfilePort>>()
                         .or_else(|| {
                             server
-                                .shared_get::<Arc<dyn rustok_product::ProductShippingProfilePort>>()
+                                .shared_get::<Arc<dyn rustok_product_ports::ProductShippingProfilePort>>()
                         });
                     #[cfg(feature = "mod-commerce")]
                     let port = port.or_else(|| {
                         Some(Arc::new(rustok_commerce::ShippingProfileService::new(
                             server.db_clone(),
                         ))
-                            as Arc<dyn rustok_product::ProductShippingProfilePort>)
+                            as Arc<dyn rustok_product_ports::ProductShippingProfilePort>)
                     });
                     match port.map(|port| runtime.clone().with_shipping_profile_port(port)) {
                         Some(Ok(configured)) => configured,
