@@ -426,3 +426,27 @@ test('category rail isolates authored language and uses the overview count and f
     assert.match(catalog, /^forum-categories-openMatrix = .+$/m);
   }
 });
+
+test('feed controls wrap by available column width and expose the active filter', () => {
+  const next = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/topic_feed.rs', import.meta.url), 'utf8');
+  const controls = native.slice(native.indexOf('pub fn ForumFeedControls('));
+  for (const source of [next, controls]) {
+    assert.ok(source.includes('grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))]'));
+    assert.match(source, /role="group"/);
+    assert.match(source, /aria-pressed=/);
+    assert.doesNotMatch(source, /min-w-48/);
+  }
+  for (const tab of ['latest', 'top', 'unread', 'solved']) {
+    assert.ok(next.includes("aria-pressed={activeTab === '" + tab + "'}"));
+  }
+  assert.match(next, /const canResetLocalFilters = activeTab !== 'latest' \|\| hasSearch/);
+  assert.match(next, /\{\(searchHref \|\| canResetLocalFilters\) && \(/);
+  assert.match(next, /absolute end-2.5/);
+  assert.match(next, /absolute start-3/);
+  assert.match(next, /ps-9 pe-8/);
+  assert.match(controls, /aria-label=search_label.clone\(\)/);
+  assert.match(controls, /selection.update\(\|value\| value.search = Some\(search_draft.get_untracked\(\)\)\)/);
+  assert.match(controls, /w-full min-w-0 flex-1 rounded-xl/);
+  assert.match(controls, /<ForumFilterReset/);
+});

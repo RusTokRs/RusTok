@@ -93,7 +93,7 @@ pub fn ForumTopicFeed(
     let feed_locale = locale.clone();
 
     view! {
-        <section class="space-y-4 rounded-[1.75rem] border border-border bg-card p-6 shadow-sm">
+        <section class="min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 shadow-sm 2xl:p-6">
             // Header
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -102,7 +102,7 @@ pub fn ForumTopicFeed(
                     </p>
                     <h3 class="mt-2 text-2xl font-semibold text-card-foreground">{feed_title}</h3>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
                     <span class="rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground">
                         {count_message(
                             locale.as_deref(),
@@ -440,6 +440,7 @@ pub fn ForumFeedControls(
     reset_filters_href: Memo<Option<String>>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let feed_label = t(locale.as_deref(), "forum.feed.label", "Topic feed");
     let search_label = t(locale.as_deref(), "forum.feed.search", "Search discussions");
     let clear_label = t(locale.as_deref(), "forum.feed.clear", "Clear filters");
     // Mode/ranking changes must not erase text that has not been submitted.
@@ -456,16 +457,17 @@ pub fn ForumFeedControls(
         (ForumTopicFeedMode::Solved, "forum.feed.solved", "Solved"),
     ];
     view! {
-        <div class="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-3">
+        <div class="flex min-w-0 flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-3">
+            <div role="group" aria-label=feed_label class="grid min-w-0 flex-1 basis-80 grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-1 rounded-xl bg-muted/30 p-1">
             {modes.into_iter().map(|(mode, key, fallback)| {
                 let label = t(locale.as_deref(), key, fallback);
                 view! {
                     <button
                         type="button"
                         class=move || if selection.get().mode() == mode {
-                            "rounded-xl bg-primary px-3 py-2 text-sm text-primary-foreground"
+                            "min-w-0 rounded-xl bg-primary px-2 py-2 text-sm text-primary-foreground [overflow-wrap:anywhere]"
                         } else {
-                            "rounded-xl px-3 py-2 text-sm text-muted-foreground disabled:opacity-50"
+                            "min-w-0 rounded-xl px-2 py-2 text-sm text-muted-foreground [overflow-wrap:anywhere] disabled:opacity-50"
                         }
                         aria-pressed=move || (selection.get().mode() == mode).to_string()
                         disabled=move || mode == ForumTopicFeedMode::Unread && !read_state_available.get()
@@ -473,8 +475,10 @@ pub fn ForumFeedControls(
                     >{label}</button>
                 }
             }).collect_view()}
+            </div>
+            <div class="flex min-w-0 flex-1 basis-72 flex-wrap items-center gap-2">
             <form
-                class="flex min-w-48 flex-1 items-center gap-2"
+                class="flex min-w-0 grow basis-48 items-center gap-2"
                 on:submit=move |ev| {
                     ev.prevent_default();
                     selection.update(|value| value.search = Some(search_draft.get_untracked()));
@@ -486,19 +490,20 @@ pub fn ForumFeedControls(
                 placeholder=search_label.clone()
                 prop:value=move || search_draft.get()
                 on:input=move |ev| set_search_draft.set(event_target_value(&ev))
-                class="min-w-48 flex-1 rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                class="w-full min-w-0 flex-1 rounded-xl border border-border bg-background px-3 py-2 text-sm"
             />
-            <button type="submit" class="rounded-xl border border-border px-3 py-2 text-sm">{search_label}</button>
+            <button type="submit" class="min-w-0 max-w-[50%] rounded-xl border border-border px-3 py-2 text-sm [overflow-wrap:anywhere]">{search_label}</button>
             </form>
             <ForumFilterReset
                 href=reset_filters_href
                 label=clear_label
-                class="rounded-xl border border-border px-3 py-2 text-sm"
+                class="max-w-full rounded-xl border border-border px-3 py-2 text-sm [overflow-wrap:anywhere]"
                 on_reset=Callback::new(move |_| {
                     set_search_draft.set(String::new());
                     reset_local_filters(selection);
                 })
             />
+            </div>
         </div>
     }
 }
