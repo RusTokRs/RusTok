@@ -150,6 +150,41 @@ fn propagated_errors_are_not_reported_as_discarded() {
 }
 
 #[test]
+fn reports_serialization_error_as_empty_collection_entry() {
+    // Historical Fly schema mirrors (032dc7e9) and the current diff shape.
+    let source = r#"fn build(contract: Contract, page: Page, component: Component) {
+    object.insert("x-fly-fields".to_string(),
+        serde_json::to_value(&contract.fields).unwrap_or(Value::Array(Vec::new())));
+    object.insert("x-fly-computed".to_string(),
+        serde_json::to_value(&contract.computed).unwrap_or(Value::Array(Vec::new())));
+    pages.entry(key).or_default()
+        .push((index, serde_json::to_value(page).unwrap_or(Value::Null)));
+    components.entry(key).or_default()
+        .push(serde_json::to_value(component).unwrap_or(serde_json::Value::Null));
+    object.insert(key, serde_json::to_value(item).unwrap_or_default());
+    object.insert(key, serde_json::to_value(kind).unwrap_or(Value::String("page".to_string())));
+    object.insert(key, serde_json::to_value(item)?);
+    object.insert(key, serde_json::to_value(item).unwrap_or_else(|error| { warn(error); Value::Null }));
+    let presentation = serde_json::to_string(value).unwrap_or_default();
+    object.insert(key, local::to_value(item).unwrap_or(Value::Null));
+    object.insert(key, option.unwrap_or(Value::Null));
+    object.insert(key, serde_json::to_value(item).unwrap_or(Value::Array(values)));
+}"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/report.rs"), source);
+    let mut lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-ANTI-SWALLOW")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [3, 5, 7, 9, 10]);
+}
+
+#[test]
 fn discard_review_distinguishes_propagated_tails_from_discarded_results() {
     let source = r#"fn read(input: &str) -> Result<u8, std::num::ParseIntError> {
     input.parse()

@@ -2201,7 +2201,12 @@ let category = self.taxonomy()?
      a trailing `?` through parentheses and unlabeled block tails, or across
      an explicit `if/else` or `match` when every branch propagates. A `?`
      earlier in a block does not handle a separate result returned at the end. Verify the remaining value type and failure contract at the
-     owner boundary.
+     owner boundary. For structured output, a direct `serde_json::to_value`
+     replaced by null or an empty array and immediately inserted/pushed into a
+     collection is also a review candidate: the encoding error is unavailable
+     at the insertion. This narrow observation does not establish that a
+     concrete serializer can fail or that an empty entry is inadmissible;
+     explicit error handling and unrelated fallback expressions stay out.
   4. For batch or adapter outcomes, inspect both typed errors and successful
      return values containing failure counts or error details. In the installer
      seed workflow, a loader failure with an unknown item count was previously
@@ -2886,7 +2891,7 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-RELEASE-SECURITY-MODE-DRIFT` | Deployment security | Release binaries retain production security gates regardless of environment label | High: `cfg!(debug_assertions)` outside `common/settings.rs` |
 | `P-TENANT-AUTHORITY-TO-HOST-WRITE` | Authorization scope | Tenant grants cannot authorize host-global filesystem mutations | Manual: inspect host-wide side effects |
 | `P-ID-ENTROPY` | Calculation | Effective entropy, uniqueness scope, and collision handling | Heuristic: named widths, UUID compaction, short-ID schema |
-| `P-ANTI-SWALLOW` | Failure paths | Required failures propagate or are handled and observable | Heuristic: discarded call or `black_box` |
+| `P-ANTI-SWALLOW` | Failure paths | Required failures propagate or are handled and observable | Heuristic: discarded call, `black_box`, or a direct empty JSON entry replacing an encoding error |
 | `P-ZERO-INCLUDE` | Module structure | Handwritten Rust is wired with explicit modules | High: direct literal Rust inclusion outside recognized exemptions |
 | `P-CONFIG-BOUND` | Preconditions | All writers reject invalid combinations and limits | Manual |
 | `P-DEAD-TWIN` | Ownership | Active callers and exports show whether an implementation is redundant | Heuristic: broad inner lint suppression |

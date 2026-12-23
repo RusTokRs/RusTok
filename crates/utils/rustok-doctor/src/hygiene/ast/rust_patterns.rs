@@ -1282,6 +1282,34 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         self.check_logic_method(item);
         let method = item.method.to_string();
+        if ((method == "push" && item.args.len() == 1)
+            || (method == "insert" && item.args.len() == 2))
+            && let Some(entry) = item.args.last()
+        {
+            // Only a direct entry (including a flat key/value tuple). Do not
+            // infer ownership or inspect arbitrary nested calls and closures.
+            let mut report = |entry: &Expr| {
+                if let Some(line) = empty_serialized_entry(entry) {
+                    self.add(
+                        line,
+                        ANTI_SWALLOW,
+                        "Serialization Failure Replaced by Empty Collection Entry",
+                        Severity::High,
+                        "A qualified serde_json::to_value result is replaced by null or an empty array and immediately inserted into a collection. An encoding failure is indistinguishable from a real empty entry at this boundary.",
+                        "Review the error contract. Propagate the serialization failure or record an explicit diagnostic before intentionally keeping an empty entry; do not infer that serialization can fail for this concrete type.",
+                    );
+                }
+            };
+            if let Expr::Tuple(tuple) = strip_parens(entry) {
+                if tuple.elems.len() <= 4 {
+                    for element in &tuple.elems {
+                        report(element);
+                    }
+                }
+            } else {
+                report(entry);
+            }
+        }
         if self.transaction.active && item.attrs.is_empty() && item.turbofish.is_none() {
             if (method == "begin" && item.args.is_empty())
                 || (method == "begin_with_config" && item.args.len() == 2)
@@ -2719,6 +2747,50 @@ fn collect_duplicate_bounds(
             duplicates.push((constraint.span().start().line, parameter.to_owned(), name));
         }
     }
+}
+
+// This is an error-semantics observation, not the compiler-owned eager
+// fallback allocation lint. Restrict it to the empty JSON entry witnesses.
+fn empty_serialized_entry(expression: &Expr) -> Option<usize> {
+    let Expr::MethodCall(fallback) = strip_parens(expression) else {
+        return None;
+    };
+    if conditional_expression(expression)
+        || fallback.turbofish.is_some()
+        || !single_argument_call(&fallback.receiver, &["serde_json::to_value"])
+    {
+        return None;
+    }
+    let empty = if fallback.method == "unwrap_or_default" && fallback.args.is_empty() {
+        true
+    } else if fallback.method == "unwrap_or" && fallback.args.len() == 1 {
+        match strip_parens(&fallback.args[0]) {
+            Expr::Path(path) => {
+                path.qself.is_none()
+                    && path_matches(&path.path, &["Value::Null", "serde_json::Value::Null"])
+            }
+            Expr::Call(array) if array.args.len() == 1 => {
+                let Expr::Path(path) = strip_parens(&array.func) else {
+                    return None;
+                };
+                if path.qself.is_some()
+                    || !path_matches(&path.path, &["Value::Array", "serde_json::Value::Array"])
+                {
+                    return None;
+                }
+                let Expr::Call(vec) = strip_parens(&array.args[0]) else {
+                    return None;
+                };
+                vec.args.is_empty()
+                    && matches!(strip_parens(&vec.func), Expr::Path(path) if path.qself.is_none()
+                        && path_matches(&path.path, &["Vec::new", "std::vec::Vec::new", "alloc::vec::Vec::new"]))
+            }
+            _ => false,
+        }
+    } else {
+        false
+    };
+    empty.then_some(fallback.method.span().start().line)
 }
 
 fn single_argument_call(expression: &Expr, candidates: &[&str]) -> bool {

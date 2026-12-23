@@ -277,6 +277,38 @@ checks), scoped strict Clippy, formatting and remediation diff/dependency
 checks passed on the recorded input. No Product scan or application edits,
 no new blocking rule or Code Security expansion.
 
+### Maintenance: distinguish an encoding failure from an empty JSON entry
+
+Input branch: `e48863190ecf3800618e2dac21618a5e5f0c0c7e` (the prepared stream
+maintenance commit). In real [Fly change `032dc7e9`](https://github.com/RusTokRs/RusTok/commit/032dc7e975ee2356fd03c28ad331b900441e0e62),
+two schema-mirror entries formerly fell back to empty arrays when
+`serde_json::to_value` failed. The corrected export retains explicit diagnostics.
+The exact old file went from zero to two `P-ANTI-SWALLOW` observations (84/88);
+the corrected file stays clean for the rule. A pinned typed replay using an
+intentionally error-returning `Serialize` implementation verifies that the
+fallback inserts null/empty array and the propagated result retains the error.
+Default and expanded all/pedantic/nursery plus `or_fun_call` Clippy reported
+only an unrelated vector-initialization idiom, not this discarded failure.
+The replay does not establish that the historical concrete serializer failed
+at runtime.
+
+Extend the existing advisory only for qualified `serde_json::to_value` directly
+inserted/pushed with `.unwrap_or_default()`, `Value::Null`, or
+`Value::Array(Vec::new())` (including a flat tuple entry of at most four
+members). Do not infer handling inside other calls, arbitrary `unwrap_or`
+values or diagnostic closures; do not revive the compiler-owned eager fallback
+allocation lint or the deferred decode/business-contract checks. On main
+`275354f2673a42dcccf5ed2a2e4cdf94cf193a59`, two source review locations remain in
+`crates/ui/fly/src/snapshot/diff.rs:56,71`: encoded page/component entries can
+be replaced by null. Their derived serializers use ordinary JSON-compatible
+field shapes; runtime reachability of an encoding failure was not established.
+The existing `model.rs` String fallback control stays quiet, as does typed
+`Value` presentation through `to_string`. No app edits or automatic fixes;
+report for owner review, not as a confirmed runtime failure. Leave the separate
+Modules row-decoding and other owner-contract fallbacks out of the rule.
+The new focused regression, six existing discard controls, scoped strict
+Clippy, formatting and remediation diff/dependency guard passed.
+
 ## Resume here
 
 - Active scope: **code quality only**. Apply the
