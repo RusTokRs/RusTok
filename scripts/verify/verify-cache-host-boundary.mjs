@@ -62,3 +62,27 @@ assert(admin.includes(".prepare_settings_audit_mirror(incoming)"));
 assert(!admin.includes("fn cache_target_signature("));
 assert(admin.includes("rustok_cache::redact_cache_document(settings)"));
 console.log("Cache owns local version fencing, deployment validation and credential-free settings mirror");
+
+const monitorHost = read(root + "/services/cache_redis_status_monitor.rs");
+const monitorOwner = read("crates/modules/rustok-cache/src/backend_status_monitor.rs");
+assert(monitorHost.includes("cache.prepare_backend_status_monitor()"));
+assert(monitorHost.includes("prepared.start(stop.subscribe())"));
+assert(!monitorHost.includes(".redis_status()"));
+assert(!monitorHost.includes(".redis_configuration_present()"));
+assert(monitorOwner.includes("supervise_cache_redis_status_worker"));
+assert(monitorOwner.includes("stop_rx.changed()"));
+const invalidations = read("crates/modules/rustok-cache/src/service.rs");
+assert(invalidations.includes("local_channels: Arc<LocalInvalidationChannels>"));
+assert(invalidations.includes("channels.remove(&self.channel)"));
+assert(invalidations.includes("sender.send(message.clone())"));
+for (const file of [
+  "/middleware/mod.rs",
+  "/services/channel_cache_invalidation.rs",
+  "/services/rbac_cache_invalidation.rs",
+  "/services/tenant_cache_generation.rs",
+]) {
+  const host = read(root + file);
+  assert(!host.includes("outcome.redis_published"), file + ": host interprets transport-specific receipt");
+  assert(!host.includes("outcome.local_subscribers"), file + ": host interprets transport receiver count");
+}
+console.log("Cache owns backend monitoring and channel-scoped invalidation receipts");

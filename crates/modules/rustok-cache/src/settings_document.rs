@@ -199,10 +199,12 @@ mod tests {
 
     #[test]
     fn cache_document_debug_does_not_expose_credentials_or_unparsed_targets() {
-        let mut settings = CacheSettings::default();
-        settings.redis_password = "secret-password".into();
-        settings.redis_url = "malformed-secret-url".into();
-        settings.redis_host = "malformed-secret-host".into();
+        let settings = CacheSettings {
+            redis_password: "secret-password".into(),
+            redis_url: "malformed-secret-url".into(),
+            redis_host: "malformed-secret-host".into(),
+            ..Default::default()
+        };
         let debug = format!("{settings:?}");
         assert!(!debug.contains("secret"));
         assert!(debug.contains("redis_password_configured: true"));

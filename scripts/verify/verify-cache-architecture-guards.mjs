@@ -407,14 +407,18 @@ console.log('Verifying tenant_cache_architecture_guard invariants...');
   assert(!tenant.includes('serde_json::to_vec(&context)'), 'must not use serde_json::to_vec');
 }
 
-// Tenant Guard 6: tenant_loader_and_direct_redis_metrics_are_bounded
+// Tenant Guard 6: tenant loader and Cache-owned generation operations are bounded
 {
   const tenant = source('apps/server/src/middleware/tenant.rs');
   assert(tenant.includes('TENANT_CACHE_LOADER_TIMEOUT'), 'must have loader timeout');
   assert(tenant.includes('CacheTtlPolicy::deterministic_jitter'), 'must use deterministic jitter');
-  assert(tenant.includes('tenant_cache_redis_timeout('), 'must have redis timeout wrapper');
-  assert(tenant.includes('redis::cmd("INCR")'), 'must bound INCR');
-  assert(tenant.includes('redis::cmd("GET")'), 'must bound GET');
+  const generation = source('crates/modules/rustok-cache/src/generation.rs');
+  const tenantGeneration = source('apps/server/src/services/tenant_cache_generation.rs');
+  assert(!tenant.includes('redis::cmd('), 'tenant middleware must use the Cache owner');
+  assert(tenantGeneration.includes('.bump_cache_backend_generation(TENANT_CACHE_BACKEND_PREFIX)'), 'must bump through the Cache owner');
+  assert(tenantGeneration.includes('.read_verified_shared(TENANT_CACHE_BACKEND_PREFIX)'), 'must read through the Cache owner');
+  assert(/generation_timeout\(\s*self.operation_timeout,\s*"generation INCR",\s*redis::cmd\("INCR"\)/.test(generation), 'owner must bound INCR');
+  assert(/generation_timeout\(\s*self.operation_timeout,\s*"generation GET",\s*redis::cmd\("GET"\)/.test(generation), 'owner must bound GET');
 }
 
 // Tenant Guard 7: tenant_invalidation_payload_uses_versioned_cache_invalidation

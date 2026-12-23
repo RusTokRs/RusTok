@@ -131,16 +131,7 @@ pub mod tenant {
             .await
             .map_err(|error| crate::error::Error::Cache(error.to_string()))?;
 
-        if cache.redis_configuration_present() && !outcome.redis_published {
-            tracing::warn!(
-                cause,
-                "Tenant generation advanced but Redis publication was unavailable"
-            );
-            return Err(crate::error::Error::Cache(
-                "Redis tenant-generation publication was unavailable".to_string(),
-            ));
-        }
-        if !cache.redis_configuration_present() {
+        if outcome.is_local_only() {
             let listener = tenant_invalidation_listener_snapshot(ctx).await;
             if listener.status != TenantInvalidationListenerStatus::Healthy || !listener.local_ready
             {

@@ -14,6 +14,32 @@ use rustok_ui::{
     toc_nav_classes,
 };
 
+/// Smallest local vertical scroll delta that reveals the entry. A taller
+/// entry aligns its start instead of oscillating between its two edges.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn toc_scroll_delta(
+    viewport_top: f64,
+    viewport_bottom: f64,
+    item_top: f64,
+    item_bottom: f64,
+) -> f64 {
+    if ![viewport_top, viewport_bottom, item_top, item_bottom]
+        .iter()
+        .all(|value| value.is_finite())
+        || viewport_top >= viewport_bottom
+        || item_top >= item_bottom
+    {
+        return 0.0;
+    }
+    if item_top < viewport_top {
+        return item_top - viewport_top;
+    }
+    if item_bottom > viewport_bottom {
+        return (item_bottom - viewport_bottom).min(item_top - viewport_top);
+    }
+    0.0
+}
+
 /// Universal Table of Contents component for Leptos applications.
 ///
 /// Renders a sticky navigation block for long-form content across blog posts,
@@ -55,6 +81,50 @@ pub fn TableOfContents(
     let header_class = toc_header_classes();
     let list_class = toc_list_classes();
     let aria_title = effective_title.clone();
+    let list_ref = NodeRef::<leptos::html::Ul>::new();
+
+    // Owner-controlled outlines follow the active entry inside their own
+    // scrollport. No focus changes or document scrolling are involved.
+    #[cfg(target_arch = "wasm32")]
+    if let Some(active) = active_item_id {
+        use leptos::leptos_dom::helpers::request_animation_frame;
+
+        Effect::new(move |_| {
+            let selected = active.get();
+            if selected.is_empty() || list_ref.get().is_none() {
+                return;
+            }
+            request_animation_frame(move || {
+                if active.try_get_untracked().as_deref() != Some(selected.as_str()) {
+                    return;
+                }
+                let Some(list) = list_ref.try_get_untracked().flatten() else {
+                    return;
+                };
+                if list.scroll_height() <= list.client_height() {
+                    return;
+                }
+                let Some(item) = list
+                    .query_selector(r#":scope > li > a[aria-current="location"]"#)
+                    .ok()
+                    .flatten()
+                else {
+                    return;
+                };
+                let top = list.get_bounding_client_rect().top() + f64::from(list.client_top());
+                let rect = item.get_bounding_client_rect();
+                let delta = toc_scroll_delta(
+                    top,
+                    top + f64::from(list.client_height()),
+                    rect.top(),
+                    rect.bottom(),
+                );
+                if delta != 0.0 {
+                    list.set_scroll_top((f64::from(list.scroll_top()) + delta).round() as i32);
+                }
+            });
+        });
+    }
 
     view! {
         <nav
@@ -83,6 +153,7 @@ pub fn TableOfContents(
                 <span>{effective_title}</span>
             </div>
             <ul
+                node_ref=list_ref
                 role="list"
                 data-slot="toc-list"
                 class=list_class
@@ -114,4 +185,24 @@ pub fn TableOfContents(
         </nav>
     }
     .into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::toc_scroll_delta;
+
+    #[test]
+    fn toc_active_scroll_reveals_only_entries_outside_the_viewport() {
+        for (top, bottom, item_top, item_bottom, delta) in [
+            (100.0, 300.0, 140.0, 160.0, 0.0),
+            (100.0, 300.0, 80.0, 110.0, -20.0),
+            (100.0, 300.0, 280.0, 330.0, 30.0),
+            (100.0, 300.0, 180.0, 550.0, 80.0),
+            (100.0, 300.0, 100.0, 450.0, 0.0),
+            (100.0, 100.0, 110.0, 130.0, 0.0),
+        ] {
+            assert_eq!(toc_scroll_delta(top, bottom, item_top, item_bottom), delta);
+        }
+        assert_eq!(toc_scroll_delta(0.0, 200.0, f64::NAN, 20.0), 0.0);
+    }
 }

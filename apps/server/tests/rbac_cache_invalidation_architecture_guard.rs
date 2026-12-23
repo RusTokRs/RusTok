@@ -120,7 +120,7 @@ fn rbac_invalidation_uses_one_transactionally_reserved_generation_sequence() {
         "MissedTickBehavior::Skip",
         "periodic_reconciliation",
         "fanout_deferred",
-        "redis_publish_deferred",
+        "outcome.local_delivery_missing()",
         "local_publish_deferred",
         "durable generation reconciliation",
         "CacheInvalidationPayloadError::OffsetRegressed",

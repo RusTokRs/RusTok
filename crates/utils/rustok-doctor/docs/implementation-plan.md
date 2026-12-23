@@ -438,6 +438,48 @@ baseline finding, found zero new findings and zero AST failures, exit 0 with
 identical JSON at worker settings 1/4. No new rule ID, owner edits, Product
 scans or manual full CI dispatch.
 
+### Imported filesystem size preflights before unbounded reads — 2026-12-23
+
+Continued PR #4925 at `552a6ceb1e8cdd2ba743361e20dd29596c44f60b`;
+main refreshed to `ee5fa220b34374b85930a277e31045c9c98b9901` with unchanged
+witness files, Doctor source/toolchain and dependency inputs. Extend existing
+`P-RUST-FULL-STREAM-BUFFER` to file-root functions/methods with an explicit
+standard fs import (including grouped self), using the existing bounded
+metadata predicate/path comparison. A returned or propagated whole-file
+read, or adjacent fresh imported File / empty Vec / `read_to_end` method
+is now reviewed. Accept simple `u64` bound casts, and the witnessed metadata
+`Result` match with unchanged success identity and returning every error arm.
+Root local item shadows and unresolved names are excluded; local constants
+can supply a size limit. No general stored reader, nested-scope alias, opaque
+preflight predicate or `take` inference. The blocking-helper alias mode keeps
+its previous contract, with focused metadata regression coverage.
+
+Exact selected-rule before/after on 15 actual non-Product files: 0 → 9
+observations in six files, zero AST failures. Static Distribution Worker
+job:533, workspace:549, executor:600; Module Build Worker policy:505 and
+artifact:391/531/693/839; Worker Transport TLS read:485. Nine actual controls
+with a `take` read budget stay clean (Static Distribution publisher/native
+server, installer receipt/update launch, host update boot, mounted secrets,
+journal rebind preflight, artifact CAS and migration runner stdout). These
+are source-level budget reviews, not confirmed production races. Do not
+re-run the same corpus without new source evidence.
+
+Deterministic typed Rust 1.100.1 replay on an isolated regular file: a 1 MiB
+preflight passed and equal bounded/unbounded reads initially agreed. Appending
+3 MiB after the accepted preflight and before consumption let the old whole
+reader load 4,194,304 bytes. `take(limit + 1)` instead read 1,048,577 bytes
+and detected overflow. Clippy all/pedantic/nursery emitted no warning on this
+reduced probe. This measures bytes consumed, not RSS or production latency;
+review actual immutability and owner error/verification semantics before
+changing code. Five focused hygiene fixtures passed: the imported-shape
+regression (old zero of four initial positives, final five including local
+constant), two qualified metadata controls and both blocking-helper alias
+controls. Strict Doctor Clippy, fmt and staged remediation/dependency checks
+passed. Strict comparison against `552a6ce` scanned four Rust files, omitted
+one baseline finding, found zero new findings and zero AST failures, exit 0
+with identical JSON at worker settings 1/4. No Product scans/edits, new IDs,
+owner fixes or manual full CI.
+
 ### Plan status and release boundary
 
 | Phase | Current status |

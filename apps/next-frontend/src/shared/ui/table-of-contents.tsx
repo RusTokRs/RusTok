@@ -10,8 +10,9 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlignLeft } from 'lucide-react';
+import { tocScrollDelta } from './table-of-contents-scroll';
 
 export interface TocItem {
   id: string;
@@ -99,6 +100,7 @@ export function TableOfContents({
   const headings = items ?? scannedHeadings;
   const [observedId, setObservedId] = useState<string>('');
   const activeId = activeItemId ?? observedId;
+  const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     if (items) return;
@@ -172,6 +174,19 @@ export function TableOfContents({
     };
   }, [headings, minHeadings, activeItemId]);
 
+  useEffect(() => {
+    // Only the controlled reader rail follows the current position. Moving
+    // the list itself must never scroll the page or steal keyboard focus.
+    if (activeItemId === undefined || headings.length < minHeadings) return;
+    const list = listRef.current;
+    const item = list?.querySelector<HTMLAnchorElement>(':scope > li > a[aria-current="location"]');
+    if (!list || !item || list.scrollHeight <= list.clientHeight) return;
+    const top = list.getBoundingClientRect().top + list.clientTop;
+    const rect = item.getBoundingClientRect();
+    const delta = tocScrollDelta(top, top + list.clientHeight, rect.top, rect.bottom);
+    if (delta !== 0) list.scrollTop += delta;
+  }, [activeItemId, headings.length, minHeadings]);
+
   if (headings.length < minHeadings) {
     return null;
   }
@@ -204,6 +219,7 @@ export function TableOfContents({
         <span>{effectiveTitle}</span>
       </div>
       <ul
+        ref={listRef}
         role="list"
         className="space-y-1.5 text-sm max-h-[calc(100vh-12rem)] overflow-y-auto pr-1"
       >

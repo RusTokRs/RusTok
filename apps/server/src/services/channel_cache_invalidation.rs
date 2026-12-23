@@ -467,17 +467,7 @@ pub async fn publish_channel_resolution_invalidation(ctx: &ServerRuntimeContext,
 
     match cache.invalidations().publish_durable(&record).await {
         Ok(outcome) => {
-            if cache.redis_configuration_present() && !outcome.redis_published {
-                tracing::warn!(
-                    %tenant_id,
-                    generation,
-                    "Channel cache invalidation Redis fan-out failed; durable reconciliation will recover"
-                );
-                rustok_telemetry::metrics::record_event_error(
-                    CHANNEL_RESOLUTION_INVALIDATION_CHANNEL,
-                    "redis_publish_deferred",
-                );
-            } else if !cache.redis_configuration_present() && outcome.local_subscribers == 0 {
+            if outcome.local_delivery_missing() {
                 tracing::warn!(
                     %tenant_id,
                     generation,

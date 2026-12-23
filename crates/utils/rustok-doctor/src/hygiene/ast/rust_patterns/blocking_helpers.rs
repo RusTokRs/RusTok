@@ -18,7 +18,7 @@ pub(super) struct Observation {
     pub context: Context,
 }
 
-fn fs_aliases(file: &File) -> BTreeSet<String> {
+pub(super) fn fs_aliases(file: &File, grouped_self: bool) -> BTreeSet<String> {
     let mut aliases = BTreeSet::new();
     for item in &file.items {
         let Item::Use(item) = item else { continue };
@@ -37,6 +37,21 @@ fn fs_aliases(file: &File) -> BTreeSet<String> {
             }
             UseTree::Rename(rename) if rename.ident == "fs" => {
                 aliases.insert(rename.rename.to_string());
+            }
+            UseTree::Path(path) if grouped_self && path.ident == "fs" => {
+                if let UseTree::Group(group) = path.tree.as_ref() {
+                    for item in &group.items {
+                        match item {
+                            UseTree::Name(name) if name.ident == "self" => {
+                                aliases.insert("fs".to_owned());
+                            }
+                            UseTree::Rename(rename) if rename.ident == "self" => {
+                                aliases.insert(rename.rename.to_string());
+                            }
+                            _ => {}
+                        }
+                    }
+                }
             }
             _ => {}
         };
@@ -247,7 +262,7 @@ pub(super) fn scan(file: &File, lines: &[crate::source::SourceLine<'_>]) -> Vec<
     if !lines.iter().any(|line| line.syntax.contains("fs")) {
         return Vec::new();
     }
-    let aliases = fs_aliases(file);
+    let aliases = fs_aliases(file, false);
     let helpers: BTreeMap<_, _> = file
         .items
         .iter()

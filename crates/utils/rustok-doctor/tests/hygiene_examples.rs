@@ -478,6 +478,108 @@ fn reports_metadata_preflight_without_stream_accumulation_bound() {
 }
 
 #[test]
+fn reports_imported_filesystem_preflight_without_enforced_read_budget() {
+    let source = r#"
+use std::{fs::{self, OpenOptions}, io::Read};
+fn tail(path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > limit { return Err(Error::Invalid); }
+    fs::read(path).map_err(error) // report here
+}
+fn stored(path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if !metadata.is_file() || metadata.len() > limit { return Err(Error::Invalid); }
+    let mut file = fs::File::open(path).map_err(error)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(error)?; // report here
+    Ok(bytes)
+}
+fn cast(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if !metadata.is_file() { return Err(Error::Invalid); }
+    if metadata.len() > MAX_BYTES as u64 { return Err(Error::Limit); }
+    let bytes = fs::read(path).map_err(error)?; // report here
+    Ok(bytes)
+}
+fn matched(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if missing(&error) => return Err(Error::Invalid),
+        Err(error) => { return Err(convert(error)); }
+    };
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    let bytes = fs::read(path).map_err(error)?; // report here
+    Ok(bytes)
+}
+fn local_limit(path: &Path) -> Result<Vec<u8>, Error> {
+    const LIMIT: u64 = 1024;
+    let metadata = fs::metadata(path).map_err(error)?;
+    if !metadata.is_file() { return Err(Error::Invalid); }
+    if metadata.len() == 0 { return Err(Error::Invalid); }
+    if metadata.len() > LIMIT { return Err(Error::Limit); }
+    fs::read(path).map_err(error) // report here
+}
+fn bounded(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    let file = fs::File::open(path).map_err(error)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(error)?;
+    Ok(bytes)
+}
+fn shadowed(path: &Path) -> Result<Vec<u8>, Error> {
+    use custom::fs;
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    fs::read(path).map_err(error)
+}
+fn different(path: &Path, other: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    fs::read(other).map_err(error)
+}
+fn no_limit(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if !metadata.is_file() { return Err(Error::Invalid); }
+    fs::read(path).map_err(error)
+}
+fn nonreturning_match(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = match fs::symlink_metadata(path) { Ok(m) => m, Err(_) => replacement() };
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    fs::read(path).map_err(error)
+}
+#[cfg(test)]
+fn fixture(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if metadata.len() > MAX_BYTES { return Err(Error::Limit); }
+    fs::read(path).map_err(error)
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/fs_preflight.rs"), source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains("// report here"))
+        .map(|(index, _)| index + 1)
+        .collect();
+    assert_eq!(actual, expected);
+    let unknown_import = source.replace(
+        "use std::{fs::{self, OpenOptions}, io::Read};",
+        "use custom::{fs::{self, OpenOptions}, io::Read};",
+    );
+    assert!(
+        !rustok_doctor::scan_source(Path::new("src/custom_fs.rs"), &unknown_import)
+            .iter()
+            .any(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+    );
+}
+
+#[test]
 fn reports_metadata_preflight_before_whole_file_read() {
     // Real module-build-worker isolation attestation, receipt and scenario.
     let source = r#"async fn receipt(path: PathBuf) -> Result<(), Error> {

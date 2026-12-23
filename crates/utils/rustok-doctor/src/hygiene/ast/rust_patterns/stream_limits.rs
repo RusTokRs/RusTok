@@ -1,6 +1,10 @@
 //! Narrow manual buffering evidence: a metadata or HTTP length preflight is
 //! not a limit on bytes accumulated later. Other reader/loop shapes stay open.
-use super::{conditional_statement, path_matches, plain_binding, strip_parens};
+use super::{
+    blocking_helpers, conditional_attributes, conditional_statement, is_test_item, path_matches,
+    plain_binding, strip_parens,
+};
+use std::collections::BTreeSet;
 use syn::spanned::Spanned;
 use syn::{BinOp, Block, Expr, ExprCall, ExprMethodCall, Ident, Pat, RangeLimits, Stmt, UnOp};
 
@@ -345,7 +349,7 @@ pub(super) fn metadata_only_buffering(block: &Block, index: usize) -> Option<usi
 
 // A qualified filesystem call with immediate error propagation, optionally
 // mapped to the owner's error. Only Tokio calls consume an await.
-fn propagated_call(expression: &Expr) -> Option<(&ExprCall, bool)> {
+fn propagated_value(expression: &Expr) -> Option<(&Expr, bool)> {
     let Expr::Try(value) = strip_parens(expression) else {
         return None;
     };
@@ -356,10 +360,14 @@ fn propagated_call(expression: &Expr) -> Option<(&ExprCall, bool)> {
     {
         value = strip_parens(&map.receiver);
     }
-    let (value, awaited) = match value {
+    Some(match value {
         Expr::Await(value) => (strip_parens(&value.base), true),
         value => (value, false),
-    };
+    })
+}
+
+fn propagated_call(expression: &Expr) -> Option<(&ExprCall, bool)> {
+    let (value, awaited) = propagated_value(expression)?;
     let Expr::Call(call) = value else { return None };
     Some((call, awaited))
 }
@@ -367,6 +375,108 @@ fn propagated_call(expression: &Expr) -> Option<(&ExprCall, bool)> {
 fn qualified_call(call: &ExprCall, paths: &[&str]) -> bool {
     matches!(strip_parens(&call.func), Expr::Path(path)
         if path.qself.is_none() && path_matches(&path.path, paths))
+}
+
+// Explicit root imports of std::fs, not a name-only guess. Qualified paths
+// keep their existing recognition; aliases may only stand for standard fs.
+fn imported_fs_call(call: &ExprCall, aliases: &BTreeSet<String>, suffix: &[&str]) -> bool {
+    let Expr::Path(path) = strip_parens(&call.func) else {
+        return false;
+    };
+    if path.qself.is_some()
+        || path.path.leading_colon.is_some()
+        || path.path.segments.len() != suffix.len() + 1
+        || path
+            .path
+            .segments
+            .iter()
+            .any(|part| !part.arguments.is_empty())
+    {
+        return false;
+    }
+    let mut parts = path.path.segments.iter();
+    let Some(root) = parts.next() else {
+        return false;
+    };
+    aliases.contains(&root.ident.to_string())
+        && parts
+            .zip(suffix)
+            .all(|(part, expected)| part.ident == *expected)
+}
+
+fn filesystem_call(call: &ExprCall, paths: &[&str], aliases: Option<&BTreeSet<String>>) -> bool {
+    qualified_call(call, paths)
+        || aliases.is_some_and(|aliases| {
+            paths.iter().any(|path| {
+                let Some(suffix) = path.strip_prefix("std::fs::") else {
+                    return false;
+                };
+                let mut suffix = suffix.split("::");
+                let Some(first) = suffix.next() else {
+                    return false;
+                };
+                match suffix.next() {
+                    Some(second) if suffix.next().is_none() => {
+                        imported_fs_call(call, aliases, &[first, second])
+                    }
+                    None => imported_fs_call(call, aliases, &[first]),
+                    _ => false,
+                }
+            })
+        })
+}
+
+fn returning_expression(expression: &Expr) -> bool {
+    match strip_parens(expression) {
+        Expr::Return(_) => true,
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => matches!(
+            block.block.stmts.as_slice(),
+            [Stmt::Expr(Expr::Return(_), _)]
+        ),
+        _ => false,
+    }
+}
+
+// The witnessed explicit Result match propagates every error and binds the
+// unchanged metadata on success; arbitrary alternative values stay unknown.
+fn matched_metadata_call(expression: &Expr) -> Option<(&ExprCall, bool)> {
+    let Expr::Match(matched) = strip_parens(expression) else {
+        return None;
+    };
+    if !matched.attrs.is_empty() || !(2..=4).contains(&matched.arms.len()) {
+        return None;
+    }
+    let Expr::Call(call) = strip_parens(&matched.expr) else {
+        return None;
+    };
+    let mut success = false;
+    for arm in &matched.arms {
+        if !arm.attrs.is_empty() {
+            return None;
+        }
+        let (pattern, guarded) = match &arm.pat {
+            Pat::Guard(guard) => (guard.pat.as_ref(), true),
+            pattern => (pattern, false),
+        };
+        let Pat::TupleStruct(pattern) = pattern else {
+            return None;
+        };
+        if pattern.qself.is_some() || pattern.elems.len() != 1 {
+            return None;
+        }
+        if path_matches(&pattern.path, &["Ok", "Result::Ok"]) {
+            let binding = plain_binding(pattern.elems.first()?)?;
+            if success || guarded || ident(&arm.body) != Some(binding) {
+                return None;
+            }
+            success = true;
+        } else if !path_matches(&pattern.path, &["Err", "Result::Err"])
+            || !returning_expression(&arm.body)
+        {
+            return None;
+        }
+    }
+    success.then_some((call, false))
 }
 
 fn path_argument(expression: &Expr) -> Option<&Ident> {
@@ -396,7 +506,12 @@ fn preflight_condition(expression: &Expr, metadata: &Ident, budget: &mut usize) 
             Some(left || right)
         }
         Expr::Binary(test) if len_of(&test.left, metadata) => {
-            let limit = strip_parens(&test.right);
+            let limit = match strip_parens(&test.right) {
+                Expr::Cast(cast) if matches!(&*cast.ty, syn::Type::Path(path) if path.qself.is_none() && path.path.is_ident("u64")) => {
+                    strip_parens(&cast.expr)
+                }
+                value => value,
+            };
             if matches!(test.op, BinOp::Gt(_) | BinOp::Ge(_))
                 && matches!(
                     limit,
@@ -433,7 +548,12 @@ fn preflight_condition(expression: &Expr, metadata: &Ident, budget: &mut usize) 
     }
 }
 
-fn checked_file_preflight(statements: &[Stmt], path: &Ident, awaited: bool) -> bool {
+fn checked_file_preflight(
+    statements: &[Stmt],
+    path: &Ident,
+    awaited: bool,
+    aliases: Option<&BTreeSet<String>>,
+) -> bool {
     // At most one metadata statement and three adjacent returning guards.
     for start in statements.len().saturating_sub(4)..statements.len() {
         let [metadata, guards @ ..] = &statements[start..] else {
@@ -445,20 +565,23 @@ fn checked_file_preflight(statements: &[Stmt], path: &Ident, awaited: bool) -> b
         let Some((metadata, init)) = local(metadata) else {
             continue;
         };
-        let Some((call, metadata_awaited)) = propagated_call(init) else {
+        let Some((call, metadata_awaited)) =
+            propagated_call(init).or_else(|| aliases.and_then(|_| matched_metadata_call(init)))
+        else {
             continue;
         };
         if metadata == path
             || call.args.len() != 1
             || metadata_awaited != awaited
             || path_argument(&call.args[0]) != Some(path)
-            || !qualified_call(
+            || !filesystem_call(
                 call,
                 if awaited {
                     &["tokio::fs::metadata", "tokio::fs::symlink_metadata"]
                 } else {
                     &["std::fs::metadata", "std::fs::symlink_metadata"]
                 },
+                aliases,
             )
         {
             continue;
@@ -513,7 +636,7 @@ pub(super) fn metadata_only_full_read(block: &Block, index: usize) -> Option<usi
             return None;
         }
         let path = path_argument(&call.args[0])?;
-        return checked_file_preflight(&block.stmts[..index], path, awaited)
+        return checked_file_preflight(&block.stmts[..index], path, awaited, None)
             .then(|| call.span().start().line);
     }
     let (read, awaited) = propagated_call(expr(statement)?)?;
@@ -555,5 +678,159 @@ pub(super) fn metadata_only_full_read(block: &Block, index: usize) -> Option<usi
     if [reader, buffer].contains(&path) {
         return None;
     }
-    checked_file_preflight(&block.stmts[..before], path, false).then(|| read.span().start().line)
+    checked_file_preflight(&block.stmts[..before], path, false, None)
+        .then(|| read.span().start().line)
+}
+
+// Direct returned Result, not an arbitrary adapter or deferred read.
+fn returned_call(statement: &Stmt, last: bool) -> Option<&ExprCall> {
+    let Stmt::Expr(value, semicolon) = statement else {
+        return None;
+    };
+    let value = match strip_parens(value) {
+        Expr::Return(ret) => strip_parens(ret.expr.as_deref()?),
+        other if last && semicolon.is_none() => other,
+        _ => return None,
+    };
+    let value = match value {
+        Expr::MethodCall(mapped)
+            if mapped.method == "map_err"
+                && mapped.args.len() == 1
+                && mapped.attrs.is_empty()
+                && mapped.turbofish.is_none() =>
+        {
+            strip_parens(&mapped.receiver)
+        }
+        value => value,
+    };
+    let Expr::Call(call) = value else {
+        return None;
+    };
+    Some(call)
+}
+
+fn alias_whole_read(block: &Block, index: usize, aliases: &BTreeSet<String>) -> Option<usize> {
+    let statement = block.stmts.get(index)?;
+    if conditional_statement(statement) {
+        return None;
+    }
+    let whole = if let Some((_, init)) = local(statement) {
+        let (call, awaited) = propagated_call(init)?;
+        (!awaited).then_some(call)
+    } else {
+        returned_call(statement, index + 1 == block.stmts.len())
+    };
+    if let Some(call) = whole
+        && call.args.len() == 1
+        && (imported_fs_call(call, aliases, &["read"])
+            || imported_fs_call(call, aliases, &["read_to_string"]))
+    {
+        let path = path_argument(call.args.first()?)?;
+        return checked_file_preflight(&block.stmts[..index], path, false, Some(aliases))
+            .then(|| call.span().start().line);
+    }
+    // Adjacent named standard File and empty Vec. A take/buffer adapter or
+    // intervening statement deliberately makes this shape unknown.
+    let (value, awaited) = propagated_value(expr(statement)?)?;
+    let read = method(value)?;
+    if awaited
+        || read.method != "read_to_end"
+        || read.args.len() != 1
+        || !read.attrs.is_empty()
+        || read.turbofish.is_some()
+    {
+        return None;
+    }
+    let reader = ident(&read.receiver)?;
+    let buffer = mutable_argument(read.args.first()?)?;
+    let before = index.checked_sub(2)?;
+    let [open, allocation] = &block.stmts[before..index] else {
+        return None;
+    };
+    if [open, allocation].into_iter().any(conditional_statement) {
+        return None;
+    }
+    let (opened, init) = local(open)?;
+    let (allocated, Expr::Call(new)) = local(allocation)? else {
+        return None;
+    };
+    let (open, awaited) = propagated_call(init)?;
+    if reader != opened
+        || buffer != allocated
+        || reader == buffer
+        || awaited
+        || open.args.len() != 1
+        || !imported_fs_call(open, aliases, &["File", "open"])
+        || !new.args.is_empty()
+        || !qualified_call(
+            new,
+            &["Vec::new", "std::vec::Vec::new", "alloc::vec::Vec::new"],
+        )
+    {
+        return None;
+    }
+    let path = path_argument(open.args.first()?)?;
+    if [reader, buffer].contains(&path) {
+        return None;
+    }
+    checked_file_preflight(&block.stmts[..before], path, false, Some(aliases))
+        .then(|| read.method.span().start().line)
+}
+
+fn imported_root(block: &Block, aliases: &BTreeSet<String>, output: &mut Vec<usize>) {
+    if block.stmts.iter().any(|stmt| match stmt {
+        Stmt::Item(syn::Item::Const(constant)) => {
+            constant.ident == "std" || aliases.contains(&constant.ident.to_string())
+        }
+        Stmt::Item(_) => true,
+        _ => false,
+    }) {
+        return;
+    }
+    for index in 0..block.stmts.len() {
+        output.extend(alias_whole_read(block, index, aliases));
+    }
+}
+
+fn alias_shadow(generics: &syn::Generics, aliases: &BTreeSet<String>) -> bool {
+    generics.params.iter().any(|param| match param {
+        syn::GenericParam::Type(value) => aliases.contains(&value.ident.to_string()),
+        syn::GenericParam::Const(value) => aliases.contains(&value.ident.to_string()),
+        syn::GenericParam::Lifetime(_) => false,
+    })
+}
+
+pub(super) fn imported_file_preflights(
+    file: &syn::File,
+    lines: &[crate::source::SourceLine<'_>],
+) -> Vec<usize> {
+    if is_test_item(&file.attrs) || !lines.iter().any(|line| line.syntax.contains("metadata")) {
+        return Vec::new();
+    }
+    let aliases = blocking_helpers::fs_aliases(file, true);
+    if aliases.is_empty() || file.items.iter().any(|item| matches!(item, syn::Item::Mod(module) if module.ident == "std" || aliases.contains(&module.ident.to_string()))) { return Vec::new(); }
+    let supported = |attrs: &[syn::Attribute], generics: &syn::Generics| {
+        !is_test_item(attrs) && !conditional_attributes(attrs) && !alias_shadow(generics, &aliases)
+    };
+    let mut output = Vec::new();
+    for item in &file.items {
+        match item {
+            syn::Item::Fn(function) if supported(&function.attrs, &function.sig.generics) => {
+                imported_root(&function.block, &aliases, &mut output)
+            }
+            syn::Item::Impl(implementation)
+                if supported(&implementation.attrs, &implementation.generics) =>
+            {
+                for member in &implementation.items {
+                    if let syn::ImplItem::Fn(method) = member
+                        && supported(&method.attrs, &method.sig.generics)
+                    {
+                        imported_root(&method.block, &aliases, &mut output);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    output
 }

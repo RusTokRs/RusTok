@@ -74,6 +74,9 @@ pub(super) fn scan_observed(
             "Consider serializing the same value and JSON representation into a writer that updates SHA-256 incrementally, then finalize only after successful serialization. Verify byte-identical digests, error behavior and any canonical serialization/ordering contract. Keep a buffer if its bytes are independently required.",
         );
     }
+    for line in stream_limits::imported_file_preflights(file, lines) {
+        visitor.report_metadata_full_read(line);
+    }
     (visitor.findings, visitor.observations)
 }
 
@@ -322,6 +325,17 @@ impl RustPatternVisitor<'_> {
                 "Enforce the byte budget while streaming chunks, or establish an independent enforceable response size limit. Preserve status, decoding and error semantics.",
             );
         }
+    }
+
+    fn report_metadata_full_read(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_FULL_STREAM_BUFFER,
+            "File Size Preflight Before Whole-File Read",
+            Severity::Medium,
+            "A metadata size check precedes a whole-file read on the same visible path. The read itself has no byte limit; metadata does not bound bytes read later.",
+            "Review an enforceable byte budget on the opened reader. Preserve errors, decoding and independently established immutable-input bounds.",
+        );
     }
 
     fn report_full_stream_buffer(&mut self, line: usize) {
@@ -906,14 +920,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 );
             }
             if let Some(line) = stream_limits::metadata_only_full_read(block, index) {
-                self.add(
-                    line,
-                    RUST_FULL_STREAM_BUFFER,
-                    "File Size Preflight Before Whole-File Read",
-                    Severity::Medium,
-                    "A metadata size check precedes a whole-file read on the same visible path. The read itself has no byte limit; metadata does not bound bytes read later.",
-                    "Review an enforceable byte budget on the opened reader. Preserve errors, decoding and independently established immutable-input bounds.",
-                );
+                self.report_metadata_full_read(line);
             }
             if let Some(line) = growing_vec_dedup(block, index) {
                 self.add(

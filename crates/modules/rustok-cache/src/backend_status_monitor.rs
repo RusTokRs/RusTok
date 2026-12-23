@@ -209,7 +209,7 @@ mod tests {
             .start(stop_rx)
             .expect("configured backend requires supervision");
         assert!(!task.is_finished());
-        stop.send_replace(true);
+        assert!(!stop.send_replace(true));
         tokio::time::timeout(Duration::from_secs(1), task)
             .await
             .expect("stop joins monitor")
@@ -297,6 +297,7 @@ mod tests {
         .await
         .expect("Redis status monitor supervisor should restart the worker");
         supervisor.abort();
+        assert!(supervisor.await.unwrap_err().is_cancelled());
     }
 
     #[tokio::test]
@@ -338,7 +339,7 @@ mod tests {
         ));
 
         started_rx.await.expect("monitor worker starts");
-        stop.send_replace(true);
+        assert!(!stop.send_replace(true));
         tokio::time::timeout(Duration::from_secs(1), supervisor)
             .await
             .expect("monitor supervisor exits on host stop")
@@ -369,5 +370,6 @@ mod tests {
         .await
         .expect("Redis status monitor supervisor should restart factory creation");
         supervisor.abort();
+        assert!(supervisor.await.unwrap_err().is_cancelled());
     }
 }

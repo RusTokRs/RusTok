@@ -166,14 +166,7 @@ impl TenantCacheGenerationTransport {
             .await
             .map_err(|error| Error::Cache(error.to_string()))?;
 
-        if self.cache.redis_configuration_present() {
-            if !outcome.redis_published {
-                return Err(Error::Cache(
-                    "tenant cache generation advanced but Redis invalidation publish failed"
-                        .to_string(),
-                ));
-            }
-        } else if outcome.local_subscribers == 0 {
+        if outcome.local_delivery_missing() {
             return Err(Error::Cache(
                 "tenant cache generation advanced without a local invalidation subscriber"
                     .to_string(),

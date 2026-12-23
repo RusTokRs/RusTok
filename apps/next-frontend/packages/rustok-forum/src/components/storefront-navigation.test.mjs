@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { tocScrollDelta } from '../../../../src/shared/ui/table-of-contents-scroll.ts';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
 import { forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
@@ -26,6 +27,28 @@ test('category context uses only visible ancestors and direct children', () => {
   assert.deepEqual(forumCategoryContext(tree, 'leaf').ancestors, [root, branch]);
   assert.deepEqual(forumCategoryContext(tree, 'unlisted').children, []);
   assert.deepEqual(forumCategoryContext([{ id: 'self', parentId: 'self' }], 'self').children, []);
+});
+
+test('active outline entries reveal themselves inside the list, never by scrolling the page', () => {
+  for (const [top, bottom, itemTop, itemBottom, delta] of [
+    [100, 300, 140, 160, 0],
+    [100, 300, 80, 110, -20],
+    [100, 300, 280, 330, 30],
+    [100, 300, 180, 550, 80],
+    [100, 300, 100, 450, 0],
+    [100, 100, 110, 130, 0],
+  ]) {
+    assert.equal(tocScrollDelta(top, bottom, itemTop, itemBottom), delta);
+  }
+  assert.equal(tocScrollDelta(0, 200, NaN, 20), 0);
+  const nextToc = readFileSync(new URL('../../../../src/shared/ui/table-of-contents.tsx', import.meta.url), 'utf8');
+  const leptosToc = readFileSync(new URL('../../../../../../crates/ui/rustok-ui/leptos/src/toc.rs', import.meta.url), 'utf8');
+  assert.match(nextToc, /if \(activeItemId === undefined \|\| headings.length < minHeadings\) return/);
+  assert.match(nextToc, /if \(delta !== 0\) list.scrollTop \+= delta/);
+  assert.match(leptosToc, /if let Some\(active\) = active_item_id/);
+  assert.match(leptosToc, /list_ref.try_get_untracked\(\).flatten\(\)/);
+  assert.match(leptosToc, /list.set_scroll_top\(/);
+  assert.doesNotMatch(leptosToc, /scroll_into_view\(/);
 });
 
 test('forum outline highlights the same visible post as the reading timeline', () => {
