@@ -27,7 +27,8 @@ pub enum ForumViewMode {
 }
 use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, FORUM_THREAD_REPLIES_ANCHOR,
-    ForumStorefrontCategoryRailLabels, category_context, category_href, forum_query_uuid,
+    ForumRelatedTopicRow, ForumStorefrontCategoryRailLabels, category_context, category_href,
+    forum_query_uuid, forum_related_topic_rows,
     forum_storefront_category_card_class, forum_storefront_category_card_view_model,
     forum_storefront_discussion_return_href, forum_storefront_feed_href,
     forum_storefront_feed_return_href, forum_storefront_feed_tab_href,
@@ -105,6 +106,7 @@ pub struct ForumBlockLayout {
     pub new_topic: bool,
     pub listing_header: bool,
     pub feed_filters: bool,
+    pub related_topics: bool,
 }
 
 #[component]
@@ -160,6 +162,7 @@ fn ScopedForumView(
         block_layout.tags = false;
         block_layout.composer = false;
         block_layout.actions = false;
+        block_layout.related_topics = false;
     }
     let locale = route_context.locale.clone();
     let mutation_locale = route_context.locale.clone();
@@ -190,15 +193,19 @@ fn ScopedForumView(
     // query value, so an in-page switch is kept as a local override that feeds the
     // same read transport instead of inventing a second selection source.
     let (category_override, set_category_override) = signal(Option::<String>::None);
-    let mut initial_selection = crate::model::ForumTopicSelection {
-        search: read_route_query_value(&route_context, "search")
-            .as_deref()
-            .and_then(forum_storefront_search_query)
-            .map(str::to_owned),
-        tag_id: read_route_query_value(&route_context, "tag")
-            .as_deref()
-            .and_then(forum_query_uuid),
-        ..Default::default()
+    let mut initial_selection = if full_topic {
+        crate::model::ForumTopicSelection::default()
+    } else {
+        crate::model::ForumTopicSelection {
+            search: read_route_query_value(&route_context, "search")
+                .as_deref()
+                .and_then(forum_storefront_search_query)
+                .map(str::to_owned),
+            tag_id: read_route_query_value(&route_context, "tag")
+                .as_deref()
+                .and_then(forum_query_uuid),
+            ..Default::default()
+        }
     };
     if !full_topic
         && let Some(mode) = read_route_query_value(&route_context, "tab")
@@ -550,6 +557,25 @@ fn ForumShowcase(
             return_tab.as_deref(),
         )
     });
+    let related_rows = if full_topic {
+        selected_topic.as_ref().map_or_else(Vec::new, |topic| {
+            forum_related_topic_rows(&topics.items, &topic.id, &topic.category_id)
+                .into_iter()
+                .map(|mut row| {
+                    row.href = forum_storefront_topic_feed_href(
+                        &row.href,
+                        return_category.as_deref(),
+                        return_tag.as_deref(),
+                        return_search.as_deref(),
+                        return_tab.as_deref(),
+                    );
+                    row
+                })
+                .collect()
+        })
+    } else {
+        Vec::new()
+    };
     let tag_id = topic_selection.tag_id;
     let feed_tab = topic_selection.mode().query_value();
     let solution_route = selected_topic.as_ref().and_then(|topic| {
@@ -1154,6 +1180,11 @@ fn ForumShowcase(
                     }.into_any()
                 }
             }}
+            {(full_topic && !related_rows.is_empty()).then(|| view! {
+                <div lang=overview_locale.get_value() data-rustok-forum-part-source=block_layout.related_topics.then_some("related-topics-v1")>
+                    <ForumRelatedTopics rows=related_rows locale=overview_locale.get_value() />
+                </div>
+            })}
         </div>
 
         {(!block_layout.composer && !block_layout.new_topic).then(|| view! {
@@ -1162,6 +1193,31 @@ fn ForumShowcase(
                 on_submitted=on_post_submitted
             />
         })}
+    }
+}
+
+#[component]
+fn ForumRelatedTopics(rows: Vec<ForumRelatedTopicRow>, locale: Option<String>) -> impl IntoView {
+    let heading = t(
+        locale.as_deref(),
+        "forum.thread.relatedTopics",
+        "Other topics in this category",
+    );
+    let replies = t(locale.as_deref(), "forum.thread.repliesTitle", "Replies");
+    view! {
+        <section aria-label=heading.clone() class="min-w-0 space-y-3 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6">
+            <h2 class="text-lg font-semibold text-card-foreground">{heading}</h2>
+            <ul class="divide-y divide-border">
+                {rows.into_iter().map(|row| view! {
+                    <li>
+                        <a href=row.href class="flex min-w-0 flex-wrap items-center justify-between gap-2 py-3 text-sm hover:text-primary">
+                            <bdi lang=row.locale dir="auto" class="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{row.title}</bdi>
+                            <span class="shrink-0 text-xs text-muted-foreground">{row.reply_count} " " {replies.clone()}</span>
+                        </a>
+                    </li>
+                }).collect_view()}
+            </ul>
+        </section>
     }
 }
 

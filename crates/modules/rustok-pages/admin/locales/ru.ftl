@@ -451,6 +451,7 @@ pages-builder-forum-actions = Действия темы форума
 pages-builder-forum-new-topic = Форма создания темы
 pages-builder-forum-listing-header = Заголовок форума / категории
 pages-builder-forum-feed-filters = Фильтры ленты форума
+pages-builder-forum-related-topics = Другие темы категории
 pages-builder-forum-placement-all = Любая страница форума
 pages-builder-forum-placement-listing = Главная / категория форума
 pages-builder-forum-placement-topic = Страница темы

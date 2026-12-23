@@ -16,6 +16,7 @@ export type ForumLayoutTargets = {
   newTopic?: HTMLDivElement;
   listingHeader?: HTMLDivElement;
   feedFilters?: HTMLDivElement;
+  relatedTopics?: HTMLDivElement;
 };
 
 export const ForumLayoutSlots = createContext<ForumLayoutTargets>({});

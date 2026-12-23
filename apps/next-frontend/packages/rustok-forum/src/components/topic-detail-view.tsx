@@ -13,7 +13,7 @@ import { TopicSolutionLink } from './topic-solution-link';
 import { ThreadParentLink } from './thread-parent-link';
 import { AcceptedAnswerBadge } from './accepted-answer-badge';
 import { TableOfContents } from '@/shared/ui/table-of-contents';
-import { forumBreadcrumbTrail, forumDiscussionReturnHref, forumReplyHref, forumTopicShareHref } from './category-route';
+import { forumBreadcrumbTrail, forumDiscussionReturnHref, forumRelatedTopics, forumReplyHref, forumTopicShareHref } from './category-route';
 import type { TopicFilterTab } from './topic-feed-selection';
 import { forumThreadActiveAnchor, forumThreadOutline, threadReplyAnchor, THREAD_REPLIES, THREAD_START } from './thread-outline';
 import {
@@ -32,6 +32,7 @@ import type {
   ForumMemberCard,
   ForumReplyDetail,
   ForumTopicDetail,
+  ForumTopicListItem,
 } from '../api/forum';
 import {
   changeForumTopicSolution,
@@ -39,6 +40,7 @@ import {
   fetchAllStorefrontCategories,
   fetchStorefrontReplies,
   fetchStorefrontTopic,
+  fetchStorefrontTopics,
   markForumTopicRead,
 } from '../api/forum';
 import { AuthorBadge, MemberCardProvider } from './member-card';
@@ -152,6 +154,28 @@ function TopicDetailContent({
   }, []);
   const contentKeyRef = useRef(contentKey);
   contentKeyRef.current = contentKey;
+
+  // Optional suggestions are scoped to the actual admitted topic and viewer.
+  // Loading or a failed category feed must not hide the otherwise readable thread.
+  const confirmedTopic = content?.key === contentKey ? content.topic : null;
+  const relatedKey = auth && confirmedTopic ? JSON.stringify([contentKey, confirmedTopic.categoryId]) : null;
+  const relatedKeyRef = useRef(relatedKey);
+  relatedKeyRef.current = relatedKey;
+  const [relatedPage, setRelatedPage] = useState<{ key: string; items: ForumTopicListItem[] } | null>(null);
+  useEffect(() => {
+    if (!relatedKey || !confirmedTopic) return;
+    let cancelled = false;
+    setRelatedPage(null);
+    void fetchStorefrontTopics({
+      tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+      token: token || undefined, locale, categoryId: confirmedTopic.categoryId,
+    }).then(({ items }) => {
+      if (!cancelled && relatedKeyRef.current === relatedKey) setRelatedPage({ key: relatedKey, items });
+    }).catch(() => {
+      // This optional read must never turn into a thread error or expose an old page.
+    });
+    return () => { cancelled = true; };
+  }, [confirmedTopic, relatedKey, tenantId, tenantSlug, token, locale]);
 
   async function changeSolution(replyId: string, clear: boolean) {
     if (!token || !topic?.canManageSolution || !hostAuth.isCurrent() ||
@@ -510,6 +534,26 @@ function TopicDetailContent({
     </div>
   );
 
+  const related = forumRelatedTopics(
+    relatedPage?.key === relatedKey ? relatedPage.items : [],
+    topic, { ...categoryFilters, category: feedCategory },
+  );
+  const relatedBlock = related.length > 0 ? (
+    <section aria-label={forum('relatedTopics')} className="min-w-0 space-y-3 rounded-[1.75rem] border border-border bg-card p-4 sm:p-6">
+      <h2 className="text-lg font-semibold text-card-foreground">{forum('relatedTopics')}</h2>
+      <ul className="divide-y divide-border">
+        {related.map(({ topic: other, href }) => (
+          <li key={other.id}>
+            <Link href={href} prefetch={false} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-3 text-sm hover:text-primary">
+              <bdi lang={other.effectiveLocale} dir="auto" className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{other.title}</bdi>
+              <span className="shrink-0 text-xs text-muted-foreground">{other.replyCount} {forum('replies')}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ) : null;
+
   const hasInlinePosts = !slots.opening || !slots.replies;
   const outlineBlock = (
     <div className={slots.outline ? "space-y-3" : "space-y-3 lg:sticky lg:top-20"}>
@@ -810,6 +854,7 @@ function TopicDetailContent({
 
         {/* Move the one route-owned composer, not its state or submission path. */}
         {slots.composer ? createPortal(<div lang={locale}>{replyComposer}</div>, slots.composer) : replyComposer}
+        {relatedBlock && (slots.relatedTopics ? createPortal(<div lang={locale}>{relatedBlock}</div>, slots.relatedTopics) : relatedBlock)}
         <QuoteTooltip key={JSON.stringify([topic.id, locale])} tenantId={tenantId ?? undefined} tenantSlug={tenantSlug ?? undefined}
           replyTopic={canReply ? { id: topic.id, title: topic.title } : null} />
       </div>

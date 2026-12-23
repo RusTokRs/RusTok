@@ -164,6 +164,7 @@ forum-categories-overviewEmptyHint = Try searching with a different term or clea
 forum-categories-overviewBrowse = Browse
 forum-categories-overviewTotalsHint = Category totals include topics and replies that may not be visible to you.
 forum-thread-contents = In this discussion
+forum-thread-relatedTopics = Other topics in this category
 forum-thread-inReplyToPost = In reply to post #{ $number }
 forum-thread-jumpIncomplete = More replies remain. Use Jump to end again to keep going.
 forum-thread-linkedReplyUnavailable = The linked reply is unavailable.

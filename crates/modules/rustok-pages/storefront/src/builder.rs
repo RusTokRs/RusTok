@@ -28,6 +28,7 @@ pub fn PublishedLandingBody(
     #[prop(default = false)] forum_new_topic_enabled: bool,
     #[prop(default = false)] forum_listing_header_enabled: bool,
     #[prop(default = false)] forum_feed_filters_enabled: bool,
+    #[prop(default = false)] forum_related_topics_enabled: bool,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| PUBLISHED_LANDING_CLASS.to_string());
     view! {
@@ -51,6 +52,7 @@ pub fn PublishedLandingBody(
             forum_new_topic_enabled
             forum_listing_header_enabled
             forum_feed_filters_enabled
+            forum_related_topics_enabled
         />
     }
 }
@@ -152,6 +154,7 @@ pub fn PublishedStorefrontSectionHome(
                                 plan.tags = false;
                                 plan.composer = false;
                                 plan.actions = false;
+                                plan.related_topics = false;
                             }
                             let forum_workspace = if is_forum && plan.any() {
                                 forum_slot.as_ref().map(|render| {
@@ -174,7 +177,8 @@ pub fn PublishedStorefrontSectionHome(
                                     forum_opening_enabled=plan.opening forum_replies_enabled=plan.replies forum_outline_enabled=plan.outline
                                     forum_tags_enabled=plan.tags forum_composer_enabled=plan.composer
                                     forum_breadcrumbs_enabled=plan.breadcrumbs forum_actions_enabled=plan.actions
-                                    forum_new_topic_enabled=plan.new_topic forum_listing_header_enabled=plan.listing_header forum_feed_filters_enabled=plan.feed_filters />
+                                    forum_new_topic_enabled=plan.new_topic forum_listing_header_enabled=plan.listing_header forum_feed_filters_enabled=plan.feed_filters
+                                    forum_related_topics_enabled=plan.related_topics />
                                 {archive}
                             }.into_any()
                         }

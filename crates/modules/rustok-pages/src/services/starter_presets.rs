@@ -453,7 +453,8 @@ fn build_forum_topic_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
                             forum_slot_node(Slot::Opening),
                             forum_slot_node(Slot::Tags),
                             forum_slot_node(Slot::Replies),
-                            forum_slot_node(Slot::Composer)
+                            forum_slot_node(Slot::Composer),
+                            forum_slot_node(Slot::RelatedTopics)
                         ]
                     }
                 ]
@@ -964,6 +965,7 @@ mod tests {
                     Slot::Tags,
                     Slot::Replies,
                     Slot::Composer,
+                    Slot::RelatedTopics,
                 ][..],
             ),
         ] {

@@ -136,6 +136,7 @@ fn forum_canvas_styles(canvas: &str, locale: Option<&str>) -> String {
             ForumWorkspaceSlot::NewTopic => "page_builder.forumPreview.newTopic",
             ForumWorkspaceSlot::ListingHeader => "page_builder.forumPreview.listingHeader",
             ForumWorkspaceSlot::FeedFilters => "page_builder.forumPreview.feedFilters",
+            ForumWorkspaceSlot::RelatedTopics => "page_builder.forumPreview.relatedTopics",
         };
         let title = crate::i18n::t(locale, message, slot.default_title());
         let (placement_message, fallback) = match slot.placement() {

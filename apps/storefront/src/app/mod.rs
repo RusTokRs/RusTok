@@ -328,6 +328,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                                 new_topic: plan.new_topic,
                                 listing_header: plan.listing_header,
                                 feed_filters: plan.feed_filters,
+                                related_topics: plan.related_topics,
                             });
                             page_render()
                         });

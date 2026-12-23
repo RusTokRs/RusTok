@@ -25,10 +25,11 @@ pub enum ForumWorkspaceSlot {
     NewTopic,
     ListingHeader,
     FeedFilters,
+    RelatedTopics,
 }
 
 impl ForumWorkspaceSlot {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Workspace,
         Self::Categories,
         Self::Topics,
@@ -42,6 +43,7 @@ impl ForumWorkspaceSlot {
         Self::NewTopic,
         Self::ListingHeader,
         Self::FeedFilters,
+        Self::RelatedTopics,
     ];
 
     pub const fn placement(self) -> ForumSlotPlacement {
@@ -57,7 +59,8 @@ impl ForumWorkspaceSlot {
             | Self::Outline
             | Self::Tags
             | Self::Composer
-            | Self::Actions => ForumSlotPlacement::Topic,
+            | Self::Actions
+            | Self::RelatedTopics => ForumSlotPlacement::Topic,
         }
     }
 
@@ -76,6 +79,7 @@ impl ForumWorkspaceSlot {
             Self::NewTopic => "new-topic-v1",
             Self::ListingHeader => "listing-header-v1",
             Self::FeedFilters => "feed-filters-v1",
+            Self::RelatedTopics => "related-topics-v1",
         }
     }
 
@@ -98,6 +102,7 @@ impl ForumWorkspaceSlot {
             Self::NewTopic => "Forum new topic composer",
             Self::ListingHeader => "Forum listing header",
             Self::FeedFilters => "Forum feed filters",
+            Self::RelatedTopics => "Other topics in this category",
         }
     }
 
@@ -165,6 +170,7 @@ mod tests {
             Slot::Tags,
             Slot::Composer,
             Slot::Actions,
+            Slot::RelatedTopics,
         ] {
             assert_eq!(slot.placement(), Placement::Topic);
         }

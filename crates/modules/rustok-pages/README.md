@@ -113,6 +113,9 @@ without moving the topic feed. The topic page cannot host this listing block.
 The feed filters block moves the existing search, tabs and reset controls away
 from the topic list while keeping one shared selection and cursor-backed read.
 Older layouts without a filter marker keep the controls with the topic feed.
+The topic-only other-topics block shows up to five audience-visible discussions
+from the current topic's own category, omits the current topic and retains the
+original discussion return filters. It is omitted when no candidates are available.
 The topic actions block places the existing share/reply controls (and available native
 read-state/report controls) without changing their permission checks or duplicating the handler. In the native
 storefront, the admitted workspace tracks moved parts by their resource/viewer owner:

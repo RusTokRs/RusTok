@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { revealScrollportItem, tocScrollDelta } from '../../../../src/shared/ui/table-of-contents-scroll.ts';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
-import { forumBreadcrumbTrail, forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumNewTopicTarget, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { forumBreadcrumbTrail, forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumNewTopicTarget, forumRelatedTopics, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadActiveAnchor, forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
 
@@ -39,6 +39,26 @@ test('new-topic placement requires a visible category and never selects the firs
   assert.deepEqual(forumNewTopicTarget(items, selected.toUpperCase()), { categoryId: selected });
   assert.equal(forumNewTopicTarget(items, 'missing'), null);
   assert.equal(forumNewTopicTarget([{ id: first }], selected), null);
+});
+
+test('other topics use the admitted category page, canonical routes and the original return context', () => {
+  const category = '550e8400-e29b-41d4-a716-446655440000';
+  const id = (n) => `550e8400-e29b-41d4-a716-${String(n).padStart(12, '0')}`;
+  const item = (n, categoryId = category) => ({
+    id: id(n), categoryId, effectiveLocale: 'ru', slug: `topic-${n}`, title: `Topic ${n}`,
+  });
+  const current = item(1);
+  const rows = forumRelatedTopics([
+    current, item(2, 'other'), { ...item(3), slug: '../wrong' }, item(4), item(4),
+    item(5), item(6), item(7), item(8), item(9),
+  ], current, { category, search: 'R&D', tab: 'solved' });
+  assert.deepEqual(rows.map(({ topic }) => topic.title), ['Topic 4', 'Topic 5', 'Topic 6', 'Topic 7', 'Topic 8']);
+  const url = new URL(rows[0].href, 'https://store.invalid');
+  assert.equal(url.pathname, '/ru/forum/t/550e8400e29b41d4/topic-4');
+  assert.equal(url.searchParams.get('feedCategory'), category);
+  assert.equal(url.searchParams.get('feedSearch'), 'R&D');
+  assert.equal(url.searchParams.get('feedTab'), 'solved');
+  assert.deepEqual(forumRelatedTopics([current, item(2, 'other')], current, {}), []);
 });
 
 test('active outline entries reveal themselves inside the list, never by scrolling the page', () => {

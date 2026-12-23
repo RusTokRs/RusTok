@@ -173,6 +173,7 @@ forum-categories-overviewEmptyHint = Попробуйте другой запр�
 forum-categories-overviewBrowse = Смотреть
 forum-categories-overviewTotalsHint = Общие числа тем и ответов в категориях могут включать недоступные вам обсуждения.
 forum-thread-contents = В этом обсуждении
+forum-thread-relatedTopics = Другие темы категории
 forum-thread-inReplyToPost = Ответ на сообщение №{ $number }
 forum-thread-jumpIncomplete = Есть ещё ответы. Нажмите «Перейти в конец» ещё раз, чтобы продолжить.
 forum-thread-linkedReplyUnavailable = Ответ по этой ссылке недоступен.

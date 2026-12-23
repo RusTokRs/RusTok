@@ -48,7 +48,7 @@ class Element {
 const slot = (marker, children = []) => new Element({ 'data-rustok-forum-workspace': marker }, children);
 const body = (...children) => new Element({ 'data-fly-page-body': 'true' }, children);
 
-test('only empty released targets are admitted, including all eleven markers', () => {
+test('only empty released targets are admitted, including all fourteen markers', () => {
   const workspace = slot('v1');
   const categories = slot('categories-v1');
   const topics = slot('topics-v1');
@@ -62,9 +62,10 @@ test('only empty released targets are admitted, including all eleven markers', (
   const newTopic = slot('new-topic-v1');
   const listingHeader = slot('listing-header-v1');
   const feedFilters = slot('feed-filters-v1');
-  const landing = body(workspace, categories, topics, opening, replies, outline, tags, composer, breadcrumbs, actions, newTopic, listingHeader, feedFilters);
+  const relatedTopics = slot('related-topics-v1');
+  const landing = body(workspace, categories, topics, opening, replies, outline, tags, composer, breadcrumbs, actions, newTopic, listingHeader, feedFilters, relatedTopics);
   assert.deepEqual(resolveForumWorkspaceTargets(landing), {
-    workspace, categories, topics, opening, replies, outline, tags, composer, breadcrumbs, actions, newTopic, listingHeader, feedFilters,
+    workspace, categories, topics, opening, replies, outline, tags, composer, breadcrumbs, actions, newTopic, listingHeader, feedFilters, relatedTopics,
   });
   const occupied = slot('actions-v1', [new Element()]);
   const nested = new Element({ 'data-fly-page-body': 'true' }, [slot('topics-v1')]);
@@ -78,16 +79,17 @@ test('a CSS-only revision retains exact occupied owner targets but excludes the 
   const newTopic = slot('new-topic-v1');
   const listingHeader = slot('listing-header-v1');
   const feedFilters = slot('feed-filters-v1');
-  const landing = body(workspace, composer, newTopic, listingHeader, feedFilters);
+  const relatedTopics = slot('related-topics-v1');
+  const landing = body(workspace, composer, newTopic, listingHeader, feedFilters, relatedTopics);
   const prior = resolveForumWorkspaceTargets(landing);
   const live = new Element({ 'data-rustok-forum-live-workspace': 'true' }, [slot('opening-v1')]);
   workspace.appendChild(live);
   composer.appendChild(new Element({}, [slot('actions-v1')]));
-  assert.deepEqual(resolveForumWorkspaceTargets(landing, prior), { workspace, composer, newTopic, listingHeader, feedFilters });
+  assert.deepEqual(resolveForumWorkspaceTargets(landing, prior), { workspace, composer, newTopic, listingHeader, feedFilters, relatedTopics });
   const listing = selectForumWorkspaceTargets(landing, prior, true, false);
   assert.deepEqual(listing, { workspace, newTopic, listingHeader, feedFilters });
   const thread = selectForumWorkspaceTargets(landing, prior, false, true);
-  assert.deepEqual(thread, { workspace, composer });
+  assert.deepEqual(thread, { workspace, composer, relatedTopics });
   assert.equal(thread.composer, composer);
 });
 

@@ -345,7 +345,7 @@ test('native builder moves only an admitted single forum part source', async () 
     if (kind === 'workspace') return slot.children.includes(source);
     return slot.children.includes(sourceRoot) && (kind !== 'topics' || slot.children.includes(controls));
   }
-  for (const kind of ['categories', 'topics', 'opening', 'replies', 'outline', 'tags', 'composer', 'breadcrumbs', 'actions', 'new-topic', 'listing-header', 'feed-filters']) {
+  for (const kind of ['categories', 'topics', 'opening', 'replies', 'outline', 'tags', 'composer', 'breadcrumbs', 'actions', 'new-topic', 'listing-header', 'feed-filters', 'related-topics']) {
     assert.equal(scenario(kind, true, false, false), true, kind);
     assert.equal(scenario(kind, false, false, false), false, kind);
     assert.equal(scenario(kind, true, true, false), false, kind);
@@ -458,8 +458,9 @@ test('native placement refreshes only the authoritative resources and retains st
     opening.appendChild(tags);
     const replies = part('replies');
     const outline = part('outline');
-    const result = el({ 'data-rustok-forum-result-root': 'true' }, [opening, replies, outline]);
-    return { tags, opening, replies, outline, result };
+    const related = part('related-topics');
+    const result = el({ 'data-rustok-forum-result-root': 'true' }, [opening, replies, outline, related]);
+    return { tags, opening, replies, outline, related, result };
   };
   const makeScope = () => {
     const thread = makeThread();
@@ -470,11 +471,12 @@ test('native placement refreshes only the authoritative resources and retains st
     return { thread, composer, breadcrumbs, actions, scope };
   };
   const initial = makeScope();
-  const topic = fixture(['opening', 'tags', 'replies', 'outline', 'composer', 'breadcrumbs', 'actions'], initial.scope);
+  const topic = fixture(['opening', 'tags', 'replies', 'outline', 'composer', 'breadcrumbs', 'actions', 'related-topics'], initial.scope);
   const state = mount(topic.script);
   assert.equal(topic.slots['v1'].children[0], topic.source);
   assert.equal(topic.slots['replies-v1'].children[0], initial.thread.replies);
   assert.equal(topic.slots['composer-v1'].children[0], initial.composer);
+  assert.equal(topic.slots['related-topics-v1'].children[0], initial.thread.related);
   const updated = makeThread();
   initial.thread.result.remove();
   initial.scope.appendChild(updated.result);
@@ -483,6 +485,8 @@ test('native placement refreshes only the authoritative resources and retains st
     assert.deepEqual(topic.slots[key + '-v1'].children, [updated[key]], key);
     assert.equal(initial.thread[key].parentElement, null, key);
   }
+  assert.deepEqual(topic.slots['related-topics-v1'].children, [updated.related]);
+  assert.equal(initial.thread.related.parentElement, null);
   assert.equal(topic.slots['composer-v1'].children[0], initial.composer);
   assert.equal(topic.slots['breadcrumbs-v1'].children[0], initial.breadcrumbs);
   assert.equal(topic.slots['actions-v1'].children[0], initial.actions);
@@ -609,4 +613,17 @@ test('placed feed filters share the existing selection and are not duplicated', 
   assert.match(native, /data-rustok-forum-feed-controls-source=\(block_layout.topics && !block_layout.feed_filters\)/);
   assert.match(native, /data-rustok-forum-part-source=block_layout.feed_filters.then_some\("feed-filters-v1"\)/);
   assert.match(native, /block_layout.feed_filters = false;/);
+});
+
+test('related discussions use the full-topic owner and do not leak an earlier viewer page', () => {
+  const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
+  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
+  assert.match(detail, /relatedKey = auth && confirmedTopic \? JSON.stringify\(\[contentKey, confirmedTopic.categoryId\]\)/);
+  assert.match(detail, /fetchStorefrontTopics\(\{[\s\S]*?categoryId: confirmedTopic.categoryId/);
+  assert.match(detail, /!cancelled && relatedKeyRef.current === relatedKey/);
+  assert.match(detail, /relatedPage\?\.key === relatedKey \? relatedPage.items : \[\]/);
+  assert.match(detail, /slots.relatedTopics \? createPortal\(<div lang=\{locale\}>\{relatedBlock\}<\/div>, slots.relatedTopics\) : relatedBlock/);
+  assert.match(native, /forum_related_topic_rows\(&topics.items, &topic.id, &topic.category_id\)/);
+  assert.match(native, /full_topic && !related_rows.is_empty\(\)/);
+  assert.match(native, /block_layout.related_topics = false;/);
 });

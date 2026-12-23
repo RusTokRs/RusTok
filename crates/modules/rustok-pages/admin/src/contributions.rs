@@ -248,6 +248,7 @@ pub(crate) fn install_pages_forum_workspace_block(
                 ForumWorkspaceSlot::NewTopic => "pages-builder-forum-new-topic",
                 ForumWorkspaceSlot::ListingHeader => "pages-builder-forum-listing-header",
                 ForumWorkspaceSlot::FeedFilters => "pages-builder-forum-feed-filters",
+                ForumWorkspaceSlot::RelatedTopics => "pages-builder-forum-related-topics",
             };
             let title = crate::i18n::t(locale, message, slot.default_title());
             let (placement_message, placement_fallback) = match slot.placement() {
