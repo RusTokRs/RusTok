@@ -150,6 +150,19 @@ pub fn record_state(
     }
 }
 
+/// Clear stale current evaluation flags when the observer stops or becomes
+/// unavailable without a new runtime generation. Do not increment snapshots.
+pub fn clear_evaluation_flags(
+    deployment: DlqDuplicateAlertDeployment,
+    scan_mode: DlqDuplicateAlertScanMode,
+) {
+    for flag in EVALUATION_FLAGS {
+        DLQ_DUPLICATE_ALERT_EVALUATION_FLAGS
+            .with_label_values(&[deployment.label(), scan_mode.label(), flag])
+            .set(0);
+    }
+}
+
 /// Record one identifier-free runtime snapshot and replace its bounded flag gauges.
 pub fn record_snapshot(
     deployment: DlqDuplicateAlertDeployment,
@@ -186,6 +199,50 @@ pub fn record_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clearing_current_flags_does_not_increment_snapshot_counter() {
+        let deployment = DlqDuplicateAlertDeployment::IggyBundled;
+        let scan = DlqDuplicateAlertScanMode::FairWindow;
+        let counter = DLQ_DUPLICATE_ALERT_SNAPSHOTS_TOTAL.with_label_values(&[
+            deployment.label(),
+            scan.label(),
+            "available",
+            "critical",
+        ]);
+        let before = counter.get();
+        record_snapshot(
+            deployment,
+            scan,
+            DlqDuplicateAlertSnapshotMetrics {
+                available: true,
+                level: DlqDuplicateAlertMetricLevel::Critical,
+                physical_duplicates: true,
+                identity_conflict: true,
+                duplicate_messages_threshold: true,
+                duplicate_groups_threshold: true,
+                max_copies_threshold: true,
+            },
+        );
+        for flag in EVALUATION_FLAGS {
+            assert_eq!(
+                DLQ_DUPLICATE_ALERT_EVALUATION_FLAGS
+                    .with_label_values(&[deployment.label(), scan.label(), flag,])
+                    .get(),
+                1
+            );
+        }
+        clear_evaluation_flags(deployment, scan);
+        for flag in EVALUATION_FLAGS {
+            assert_eq!(
+                DLQ_DUPLICATE_ALERT_EVALUATION_FLAGS
+                    .with_label_values(&[deployment.label(), scan.label(), flag,])
+                    .get(),
+                0
+            );
+        }
+        assert_eq!(counter.get(), before + 1);
+    }
 
     #[test]
     fn metric_labels_are_closed_and_identifier_free() {
