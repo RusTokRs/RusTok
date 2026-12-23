@@ -253,19 +253,33 @@ fn flex_attached_payload_logic_is_owned_by_flex_crate() {
         std::fs::read_to_string(repo.join("apps/server/src/services/flex_attached_values.rs"))
             .expect("server Flex attached adapter should read");
 
-    for owner_owned_symbol in [
+    let core_attached = std::fs::read_to_string(
+        repo.join("crates/libs/rustok-core/src/field_schema/attached_values.rs"),
+    )
+    .expect("Core attached-values contract should read");
+    for shared_symbol in [
         "pub fn prepare_attached_values_create",
+        "pub fn prepare_attached_values_update_from_values",
+        "pub fn resolve_attached_payload_from_values",
+        "fn prepare_write(",
+        "fn split_definitions(",
+        "fn split_by_locale(",
+        "fn merge_patch(",
+        "fn validate_schema(",
+        "pub struct PreparedAttachedValuesWrite",
+    ] {
+        assert!(
+            core_attached.contains(shared_symbol),
+            "missing shared attached Flex contract helper: {shared_symbol}"
+        );
+    }
+    for owner_owned_symbol in [
+        "pub use attached_values::{",
+        "prepare_attached_values_create",
         "pub async fn prepare_attached_values_update",
         "pub async fn resolve_attached_payload",
         "pub async fn persist_localized_values",
         "pub async fn delete_attached_localized_values",
-        "fn prepare_write(",
-        "fn split_definitions(",
-        "fn split_existing_metadata(",
-        "fn split_patch(",
-        "fn merge_patch(",
-        "fn validate_schema(",
-        "pub struct PreparedAttachedValuesWrite",
     ] {
         assert!(
             owner_attached.contains(owner_owned_symbol),
@@ -292,6 +306,7 @@ fn flex_attached_payload_logic_is_owned_by_flex_crate() {
         "fn prepare_write(",
         "fn split_definitions(",
         "fn split_existing_metadata(",
+        "fn split_by_locale(",
         "fn split_patch(",
         "fn merge_patch(",
         "fn validate_schema(",

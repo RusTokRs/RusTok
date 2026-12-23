@@ -10,8 +10,8 @@ use validator::ValidationError;
 ///
 /// The Search projector writes `source_module = node.kind` (see
 /// `rustok-search::projector_core`), so this list is exactly the set of `source_module`
-/// values the Content module can place into `search_documents`. The host declares every
-/// entry as public discovery material (`apps/server::search_public_source_modules`).
+/// values the Content module can place into `search_documents`. Content declares every
+/// entry through the public Search ports contract when selected.
 ///
 /// Keep this list closed: a kind that is absent is rejected on write, so it can never
 /// reach the index and silently disappear from the public corpus. Adding a kind here is

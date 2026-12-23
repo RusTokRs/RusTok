@@ -142,33 +142,6 @@ pub mod module_event_dispatcher {
         spawn_module_event_dispatcher,
     };
 
-    /// Search source modules whose indexed documents are public discovery material.
-    ///
-    /// This is the host-owned Search corpus declaration: `rustok-search` never guesses
-    /// which module is public. A module missing from this list (and from the gated
-    /// policies registered below) is denied in storefront Search and suggestions.
-    ///
-    /// Content is special: its projector writes `source_module = node.kind`, so the
-    /// Content contribution is the Content-owned `CONTENT_NODE_KINDS` list. A new node
-    /// kind therefore needs no host change, while an unknown kind stays denied.
-    ///
-    /// `content` covers the projector's fallback bucket for a node whose stored kind is
-    /// empty (`COALESCE(NULLIF(kind, ''), 'content')`). The write path rejects empty
-    /// kinds, so only damaged legacy rows land there; declaring it keeps the corpus a
-    /// superset of everything `projector_core` can emit, which is what fail-closed
-    /// Search requires.
-    pub fn search_public_source_modules() -> Vec<&'static str> {
-        // Blog is gated: live Channel bindings and publication may change
-        // before an asynchronous Search projection catches up.
-        #[cfg(feature = "mod-content")]
-        let mut modules = vec!["commerce", "content", "docs", "pages"];
-        #[cfg(not(feature = "mod-content"))]
-        let modules = vec!["commerce", "content", "docs", "pages"];
-        #[cfg(feature = "mod-content")]
-        modules.extend_from_slice(rustok_content::CONTENT_NODE_KINDS);
-        modules
-    }
-
     /// Adds host-owned adapters after module/distribution registration, materializes the
     /// canonical Index query and replay runtimes, and then activates selected
     /// non-authoritative shadows.
@@ -304,15 +277,15 @@ pub mod module_event_dispatcher {
             }
         }
 
-        // Search audience corpus declaration. Every source module that projects into
-        // Search must declare its audience class here; modules that are absent are never
-        // publicly discoverable. Declaring a module twice is a composition error.
+        // Selected owners declare their public corpus via the Search ports contract.
+        // An absent owner cannot expose leftover rows merely because its crate was compiled.
+        // Duplicate public/gated declarations are a composition error.
         let mut audience_registry = extensions
             .get::<rustok_search::SearchAudienceRegistry>()
             .cloned()
             .unwrap_or_default();
         audience_registry
-            .declare_public_modules(search_public_source_modules())
+            .register_public_source_declarations(&extensions)
             .map_err(|error| {
                 Error::BadRequest(format!(
                     "Search audience registry rejected a public source module declaration: {error}"
@@ -328,7 +301,8 @@ pub mod module_event_dispatcher {
             })?;
 
         #[cfg(feature = "mod-blog")]
-        audience_registry
+        if registry.contains("blog") {
+            audience_registry
             .register(
                 super::blog_search_result_eligibility::ServerBlogSearchResultEligibilityPort::new(
                     db.clone(),
@@ -341,9 +315,10 @@ pub mod module_event_dispatcher {
                     "Search audience registry rejected the Blog visibility owner policy: {error}"
                 ))
             })?;
+        }
 
         #[cfg(feature = "mod-forum")]
-        {
+        if registry.contains("forum") {
             let audience_facts = extensions
                 .get::<rustok_forum::SharedForumAudienceFactsPort>()
                 .cloned();
@@ -751,6 +726,60 @@ pub mod module_event_dispatcher {
         }
     }
 
+    #[cfg(test)]
+    mod search_corpus_tests {
+        use super::*;
+        #[cfg(feature = "mod-content")]
+        use rustok_search::SearchAudienceClass;
+        use rustok_search::SearchAudienceRegistry;
+
+        async fn compose(registry: &ModuleRegistry) -> Arc<ModuleRuntimeExtensions> {
+            let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+            let settings = RustokSettings::default();
+            let runtime = ServerRuntimeContext::new(db, settings.clone());
+            build_shared_runtime_extensions_with_host_providers(
+                registry,
+                &settings,
+                runtime,
+                crate::auth::test_auth_config(
+                    "test-secret-key-for-unit-tests-only-32bytes!".into(),
+                ),
+            )
+            .unwrap()
+        }
+
+        #[tokio::test]
+        async fn unselected_owners_do_not_declare_search_corpus() {
+            let registry = ModuleRegistry::new().register(rustok_search::SearchModule);
+            let extensions = compose(&registry).await;
+            let audience = extensions.get::<SearchAudienceRegistry>().unwrap();
+            assert!(audience.declared_source_modules().is_empty());
+        }
+
+        #[cfg(feature = "mod-content")]
+        #[tokio::test]
+        async fn selected_content_contributes_its_own_search_corpus() {
+            let registry = ModuleRegistry::new()
+                .register(rustok_search::SearchModule)
+                .register(rustok_content::ContentModule);
+            let extensions = compose(&registry).await;
+            let audience = extensions.get::<SearchAudienceRegistry>().unwrap();
+            assert_eq!(
+                audience.audience_class("content"),
+                Some(SearchAudienceClass::Public)
+            );
+            for source in rustok_content::CONTENT_NODE_KINDS {
+                assert_eq!(
+                    audience.audience_class(source),
+                    Some(SearchAudienceClass::Public)
+                );
+            }
+            for source in ["blog", "forum", "commerce", "docs", "pages", "unknown"] {
+                assert_eq!(audience.audience_class(source), None);
+            }
+        }
+    }
+
     #[cfg(all(test, feature = "mod-social_graph"))]
     mod tests {
         use rustok_core::{ModuleRegistry, ModuleRuntimeExtensions};
@@ -804,34 +833,23 @@ pub mod module_event_dispatcher {
             );
             #[cfg(feature = "mod-forum")]
             assert!(
-                extensions.contains::<rustok_search::SharedStorefrontSearchCategoryScopePort>()
+                !extensions.contains::<rustok_search::SharedStorefrontSearchCategoryScopePort>()
             );
             #[cfg(feature = "mod-forum")]
             assert!(
-                extensions
+                !extensions
                     .contains::<rustok_search::SharedForumProjectionOwnerRevisionSourcePort>()
             );
             let audience_registry = extensions
                 .get::<rustok_search::SearchAudienceRegistry>()
                 .expect("Search audience registry should be composed");
-            #[cfg(feature = "mod-blog")]
-            assert_eq!(
-                audience_registry.audience_class("blog"),
-                Some(rustok_search::SearchAudienceClass::Gated)
-            );
-            #[cfg(not(feature = "mod-blog"))]
-            assert_eq!(audience_registry.audience_class("blog"), None);
-            // Content Search documents are keyed by CMS node kind, not by a single
-            // `content` module name.
-            assert_eq!(
-                audience_registry.audience_class("post"),
-                Some(rustok_search::SearchAudienceClass::Public)
-            );
-            #[cfg(feature = "mod-forum")]
-            assert_eq!(
-                audience_registry.audience_class("forum"),
-                Some(rustok_search::SearchAudienceClass::Gated)
-            );
+            // This composition selected only Index and Social Graph (plus
+            // optional Reactions/Moderation), not any Search publication owner.
+            for source in [
+                "blog", "forum", "post", "content", "commerce", "docs", "pages",
+            ] {
+                assert_eq!(audience_registry.audience_class(source), None);
+            }
             #[cfg(all(feature = "mod-notifications", feature = "mod-profiles"))]
             assert!(
                 extensions.contains::<rustok_notifications::NotificationRecipientPolicyRuntime>()
@@ -846,12 +864,12 @@ pub mod module_event_dispatcher {
             #[cfg(feature = "mod-forum")]
             assert!(
                 host.shared_get::<rustok_search::SharedStorefrontSearchCategoryScopePort>()
-                    .is_some()
+                    .is_none()
             );
             #[cfg(feature = "mod-forum")]
             assert!(
                 host.shared_get::<rustok_search::SharedForumProjectionOwnerRevisionSourcePort>()
-                    .is_some()
+                    .is_none()
             );
             assert!(
                 host.shared_get::<rustok_search::SearchAudienceRegistry>()

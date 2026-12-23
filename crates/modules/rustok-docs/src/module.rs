@@ -61,6 +61,7 @@ impl RusToKModule for DocsModule {
         &self,
         extensions: &mut rustok_core::ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
+        rustok_search_ports::embedded::register_public_search_sources(extensions, [self.slug()])?;
         rustok_search_ports::embedded::register_search_projection_source(
             extensions,
             crate::search_projection::DocsSearchProjectionSourceFactory,

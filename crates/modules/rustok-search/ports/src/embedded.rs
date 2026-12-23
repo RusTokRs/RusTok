@@ -1,7 +1,7 @@
 //! Register an embedded Search source and retain the host's database transaction.
 //! Requires the `embedded` feature; portable data producers do not need it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -332,6 +332,38 @@ pub fn search_projection_source_registry_from_extensions(
     extensions
         .get::<Arc<SearchProjectionSourceRegistry>>()
         .cloned()
+}
+
+/// Explicit owner contribution for indexed documents that need no additional
+/// live audience policy. Projection registration alone never grants discovery.
+/// Only selected, trusted native module registrations should contribute here.
+#[derive(Clone, Default)]
+pub struct PublicSearchSourceDeclarations(BTreeSet<String>);
+
+impl PublicSearchSourceDeclarations {
+    pub fn source_modules(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+}
+
+/// Register a batch atomically, rejecting duplicates and invalid names.
+pub fn register_public_search_sources<'a>(
+    extensions: &mut ModuleRuntimeExtensions,
+    sources: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    let declarations =
+        extensions.get_or_insert_with::<PublicSearchSourceDeclarations, _>(Default::default);
+    let mut next = declarations.clone();
+    for source in sources {
+        let source = normalize_source_module(source)?;
+        if !next.0.insert(source.clone()) {
+            return Err(Error::Validation(format!(
+                "Public Search source `{source}` is already declared"
+            )));
+        }
+    }
+    *declarations = next;
+    Ok(())
 }
 
 fn normalize_source_module(value: &str) -> Result<String> {

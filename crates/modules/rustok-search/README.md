@@ -202,18 +202,22 @@ favor of the generic **Audience Security SPI** (`audience_security.rs`), governe
 Every source module that writes `search_documents` must be declared exactly once:
 
 - `SearchAudienceRegistry::declare_public_modules([...])` declares public discovery
-  modules (Blog, Content, Commerce, Docs, Pages in the shipped host).
+  modules. Selected native owners supply these declarations through
+  `rustok_search_ports::embedded::register_public_search_sources`.
 - `SearchAudienceRegistry::register(policy)` declares a gated module and registers its
   `SearchAudiencePolicyPort`.
 
 Declaring a module twice is a `conflict` error. A module with **no** declared class is
 never publicly discoverable: candidates from it are denied with an operator warning, and
-`public_discovery_allowed` answers `false`. `apps/server` owns the inventory in
-`search_public_source_modules()` — `blog`, `commerce`, `docs`, `pages`, the
-Content-owned `CONTENT_NODE_KINDS` (the Content projector keys its documents by node
-kind) and the `content` fallback bucket the projector uses for a damaged empty kind —
-and fails host composition when a declaration or the Forum policy registration is
-rejected.
+`public_discovery_allowed` answers `false`. The host consumes declarations from
+selected native owners: Product contributes its historical `commerce` source;
+Pages and Docs contribute their own sources; Content contributes its
+`CONTENT_NODE_KINDS` and the legacy `content` fallback bucket. Blog and Forum
+have gated policies, and other native modules can contribute gated publication
+sources through the public API. An unselected owner contributes no public
+declaration, even if its code is compiled or old indexed rows remain.
+Any duplicate declaration fails host composition. Projection registration alone
+never implies public admission.
 
 ### Execution model
 

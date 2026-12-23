@@ -178,6 +178,23 @@ impl SearchAudienceRegistry {
         Ok(())
     }
 
+    /// Bind the public corpus contributed by selected native module owners.
+    /// A bare host contributes nothing; unknown sources remain fail-closed.
+    pub fn register_public_source_declarations(
+        &mut self,
+        extensions: &rustok_core::ModuleRuntimeExtensions,
+    ) -> Result<(), PortError> {
+        let Some(declarations) =
+            extensions.get::<rustok_search_ports::embedded::PublicSearchSourceDeclarations>()
+        else {
+            return Ok(());
+        };
+        let mut next = self.clone();
+        next.declare_public_modules(declarations.source_modules())?;
+        *self = next;
+        Ok(())
+    }
+
     /// Declares a module whose Search documents are public discovery material.
     pub fn declare_public(&mut self, source_module: &str) -> Result<(), PortError> {
         let source_module = normalize_source_module(source_module)?;
@@ -982,6 +999,31 @@ fn normalize_source_module(value: &str) -> Result<String, PortError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_source_declarations_are_explicit_and_atomic() {
+        use rustok_search_ports::embedded::register_public_search_sources;
+        let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
+        let mut registry = SearchAudienceRegistry::new();
+        registry
+            .register_public_source_declarations(&extensions)
+            .unwrap();
+        assert!(registry.declared_source_modules().is_empty());
+
+        // A native extension can describe its source without a host match arm.
+        register_public_search_sources(&mut extensions, ["external_kb"]).unwrap();
+        assert!(register_public_search_sources(&mut extensions, ["extra", "EXTERNAL_KB"]).is_err());
+        registry
+            .register_public_source_declarations(&extensions)
+            .unwrap();
+        assert_eq!(registry.declared_source_modules(), vec!["external_kb"]);
+        assert!(
+            registry
+                .register_public_source_declarations(&extensions)
+                .is_err()
+        );
+        assert_eq!(registry.declared_source_modules(), vec!["external_kb"]);
+    }
 
     fn public_blog_registry() -> SearchAudienceRegistry {
         let mut registry = SearchAudienceRegistry::new();
