@@ -74,6 +74,16 @@ impl InstallerPersistenceService {
             .await
     }
 
+    /// A successful host job is permanent completion evidence even when the
+    /// installation session lives in a separate target database.
+    pub async fn has_succeeded_http_job(&self) -> Result<bool, sea_orm::DbErr> {
+        install_http_job::Entity::find()
+            .filter(install_http_job::Column::Status.eq(HTTP_INSTALL_JOB_SUCCEEDED_STATUS))
+            .one(&self.db)
+            .await
+            .map(|job| job.is_some())
+    }
+
     pub async fn has_running_http_job(&self) -> Result<bool, sea_orm::DbErr> {
         install_http_job::Entity::find()
             .filter(install_http_job::Column::Status.eq(HTTP_INSTALL_JOB_RUNNING_STATUS))

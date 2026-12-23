@@ -33,6 +33,7 @@ use crate::error::{Error, Result, http_error};
 use crate::installer_execution::ServerInstallExecutor;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
+const INSTALLER_COMPLETION_CONFLICT: &str = "installer setup already completed";
 const INSTALLER_JOB_FAILURE_MESSAGE: &str =
     "installer apply failed; inspect durable installer receipts for recovery details";
 const INSTALLER_HTTP_JOB_CREATE_MAX_ATTEMPTS: u32 = 3;
@@ -128,15 +129,18 @@ async fn status(State(ctx): State<ServerRuntimeContext>) -> Result<Json<InstallS
         Err(error) if installer_http_job_schema_missing(&error) => None,
         Err(error) => return Err(installer_storage_failure("status.latest_job", error)),
     };
+    let succeeded = has_successful_host_install(&persistence, true)
+        .await
+        .map_err(|error| installer_storage_failure("status.host_completion", error))?;
     let completed = match persistence.has_completed_session().await {
         Ok(completed) => completed,
         Err(error) if installer_schema_missing(&error) => {
             return match latest_job.as_ref() {
-                Some(job) => Ok(Json(install_status_from_job(job, false)?)),
+                Some(job) => Ok(Json(install_status_from_job(job, false, succeeded)?)),
                 None => Ok(Json(InstallStatusResponse {
                     status: "not_initialized".to_string(),
                     initialized: false,
-                    completed: false,
+                    completed: succeeded,
                     session_id: None,
                     tenant_id: None,
                     lock_owner: None,
@@ -162,6 +166,7 @@ async fn status(State(ctx): State<ServerRuntimeContext>) -> Result<Json<InstallS
         return Ok(Json(install_status_from_job(
             job,
             latest_session.is_some(),
+            completed || succeeded,
         )?));
     }
 
@@ -170,6 +175,7 @@ async fn status(State(ctx): State<ServerRuntimeContext>) -> Result<Json<InstallS
             status: session.status,
             initialized: true,
             completed: completed
+                || succeeded
                 || latest_job
                     .as_ref()
                     .is_some_and(|job| job.status == "succeeded"),
@@ -185,11 +191,15 @@ async fn status(State(ctx): State<ServerRuntimeContext>) -> Result<Json<InstallS
                 .transpose()?,
         })),
         None => match latest_job.as_ref() {
-            Some(job) => Ok(Json(install_status_from_job(job, true)?)),
+            Some(job) => Ok(Json(install_status_from_job(
+                job,
+                true,
+                completed || succeeded,
+            )?)),
             None => Ok(Json(InstallStatusResponse {
                 status: "not_started".to_string(),
                 initialized: true,
-                completed,
+                completed: completed || succeeded,
                 session_id: None,
                 tenant_id: None,
                 lock_owner: None,
@@ -205,11 +215,12 @@ async fn status(State(ctx): State<ServerRuntimeContext>) -> Result<Json<InstallS
 fn install_status_from_job(
     job: &InstallHttpJobModel,
     initialized: bool,
+    completed: bool,
 ) -> Result<InstallStatusResponse> {
     Ok(InstallStatusResponse {
         status: job.status.clone(),
         initialized,
-        completed: job.status == "succeeded",
+        completed: completed || job.status == "succeeded",
         session_id: job.session_id,
         tenant_id: job.tenant_id,
         lock_owner: None,
@@ -606,9 +617,19 @@ where
     let task = async move {
         let _guard = guard;
         let task_result = AssertUnwindSafe(async move {
-            let creation = create_http_job_with_retry(&persistence, job_id, submitted_at)
-                .await
-                .map(|_| ());
+            let creation = match create_http_job_with_retry(&persistence, job_id, submitted_at).await {
+                Ok(_) => {
+                    // The initial request check may have raced a previous installation
+                    // finishing on another replica. The running claim now excludes other
+                    // HTTP jobs; re-read permanent completion before executing anything.
+                    match has_completed_setup(&persistence, false).await {
+                        Ok(false) => Ok(()),
+                        Ok(true) => Err(sea_orm::DbErr::Custom(INSTALLER_COMPLETION_CONFLICT.to_owned())),
+                        Err(error) => Err(error),
+                    }
+                }
+                Err(error) => Err(error),
+            };
             let created = creation.is_ok();
             if let Err(_dropped) = ready_tx.send(creation) {
                 tracing::warn!("installer HTTP job receiver was dropped before readiness signal");
@@ -870,6 +891,10 @@ async fn apply(
         internal_error("installer job creation did not complete")
     })?;
     if let Err(error) = created {
+        if matches!(&error, sea_orm::DbErr::Custom(message) if message == INSTALLER_COMPLETION_CONFLICT)
+        {
+            return Err(installer_completed_error());
+        }
         if matches!(
             error.sql_err(),
             Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
@@ -936,16 +961,44 @@ async fn reconcile_stale_installer_jobs(persistence: &InstallerPersistenceServic
     }
 }
 
+fn installer_completed_error() -> Error {
+    http_error(HttpError::new(
+        StatusCode::CONFLICT,
+        "installer_completed",
+        "Installer setup is disabled after a completed installation",
+    ))
+}
+
+async fn has_successful_host_install(
+    persistence: &InstallerPersistenceService,
+    allow_missing_job_schema: bool,
+) -> std::result::Result<bool, sea_orm::DbErr> {
+    match persistence.has_succeeded_http_job().await {
+        Err(error) if allow_missing_job_schema && installer_http_job_schema_missing(&error) => {
+            Ok(false)
+        }
+        result => result,
+    }
+}
+
+async fn has_completed_setup(
+    persistence: &InstallerPersistenceService,
+    allow_missing_job_schema: bool,
+) -> std::result::Result<bool, sea_orm::DbErr> {
+    match persistence.has_completed_session().await {
+        Ok(true) => return Ok(true),
+        Ok(false) => {}
+        Err(error) if installer_schema_missing(&error) => {}
+        Err(error) => return Err(error),
+    }
+    has_successful_host_install(persistence, allow_missing_job_schema).await
+}
+
 async fn ensure_setup_not_completed(ctx: &ServerRuntimeContext) -> Result<()> {
     let persistence = InstallerPersistenceService::new(ctx.db_clone());
-    match persistence.has_completed_session().await {
-        Ok(true) => Err(http_error(HttpError::new(
-            StatusCode::CONFLICT,
-            "installer_completed",
-            "Installer setup is disabled after a completed installation",
-        ))),
+    match has_completed_setup(&persistence, true).await {
+        Ok(true) => Err(installer_completed_error()),
         Ok(false) => Ok(()),
-        Err(error) if installer_schema_missing(&error) => Ok(()),
         Err(error) => Err(installer_storage_failure("setup.completion", error)),
     }
 }
@@ -1369,6 +1422,79 @@ mod tests {
         .await
         .expect("install_http_jobs table");
         db
+    }
+
+    #[tokio::test]
+    async fn installer_remote_completion_fences_late_jobs_and_survives_later_failure() {
+        use crate::common::settings::RustokSettings;
+        use sea_orm::ConnectionTrait;
+
+        let db = installer_job_test_db().await;
+        let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        let persistence = InstallerPersistenceService::new(db.clone());
+        // This host has no install_sessions table; installation used a remote
+        // target database. The host ledger is the only completion evidence.
+        assert!(ensure_setup_not_completed(&ctx).await.is_ok());
+        let completed_id = Uuid::new_v4();
+        let now = Utc::now();
+        persistence
+            .create_http_job(completed_id, completed_id, now)
+            .await
+            .expect("prior job");
+        db.execute_unprepared(
+            "UPDATE install_http_jobs SET status = 'succeeded', finished_at = updated_at",
+        )
+        .await
+        .expect("remote installation completed");
+
+        let rejected = ensure_setup_not_completed(&ctx)
+            .await
+            .expect_err("completed setup is fenced");
+        use axum::response::IntoResponse;
+        assert_eq!(rejected.into_response().status(), StatusCode::CONFLICT);
+
+        // Model another replica which passed initial admission before success.
+        let late_id = Uuid::new_v4();
+        assert!(ctx.shared_insert_if_absent(ActiveInstallerJobHandle(late_id)));
+        let (ran_tx, mut ran_rx) = tokio::sync::mpsc::channel(1);
+        let ready = spawn_persisted_installer_job(
+            ctx.clone(),
+            persistence.clone(),
+            late_id,
+            now + chrono::Duration::seconds(1),
+            async move {
+                let _ = ran_tx.send(()).await;
+            },
+        )
+        .expect("runtime accepts claim task");
+        let error = ready
+            .await
+            .expect("claim reply")
+            .expect_err("late claim must be rejected");
+        assert!(
+            matches!(error, sea_orm::DbErr::Custom(message) if message == INSTALLER_COMPLETION_CONFLICT)
+        );
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while ctx.shared_contains::<ActiveInstallerJobHandle>() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("rejected claim releases its reservation");
+        assert!(ran_rx.try_recv().is_err(), "executor must never start");
+        let late = persistence.get_http_job(late_id).await.unwrap().unwrap();
+        assert_eq!(late.status, "failed");
+
+        let Json(projection) = status(State(ctx.clone()))
+            .await
+            .expect("status after late failure");
+        assert_eq!(projection.job_id, Some(late_id));
+        assert_eq!(projection.job_status, Some(InstallJobState::Failed));
+        assert!(
+            projection.completed,
+            "historical success remains authoritative"
+        );
+        assert!(ensure_setup_not_completed(&ctx).await.is_err());
     }
 
     #[tokio::test]
@@ -1904,7 +2030,7 @@ mod tests {
             None,
             Some("private executor details".to_string()),
         );
-        let response = install_status_from_job(&model, false)
+        let response = install_status_from_job(&model, false, false)
             .expect("host job is visible without a runtime-database session");
         assert_eq!(response.status, "recovery_required");
         assert_eq!(response.job_status, Some(InstallJobState::RecoveryRequired));

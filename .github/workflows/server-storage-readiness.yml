@@ -6,6 +6,8 @@ on:
     paths:
       - "apps/server/Cargo.toml"
       - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/controllers/installer.rs"
+      - "crates/utils/rustok-installer-persistence/src/persistence.rs"
       - "apps/server/src/common/http_entity_tags.rs"
       - "apps/server/src/controllers/marketplace_registry.rs"
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
@@ -24,6 +26,8 @@ on:
     paths:
       - "apps/server/Cargo.toml"
       - "apps/server/src/controllers/health.rs"
+      - "apps/server/src/controllers/installer.rs"
+      - "crates/utils/rustok-installer-persistence/src/persistence.rs"
       - "apps/server/src/common/http_entity_tags.rs"
       - "apps/server/src/controllers/marketplace_registry.rs"
       - "apps/server/src/services/marketplace_catalog_cache_base.rs"
@@ -91,3 +95,5 @@ jobs:
           "$RUNNER_TEMP/rustok-dashboard-guards" dashboard_
       - name: Test marketplace registry catalog paging
         run: cargo test --locked -p rustok-server --no-default-features --lib 'services::marketplace_catalog_cache::base::tests::catalog_paging_'
+      - name: Test installer completion admission
+        run: cargo test --locked -p rustok-server --no-default-features --lib 'controllers::installer::tests::installer_remote_completion_fences_late_jobs_and_survives_later_failure'
