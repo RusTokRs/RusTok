@@ -9,6 +9,15 @@ pub use mutation::WorkflowMutation;
 pub use query::WorkflowQuery;
 pub use types::*;
 
+/// Share the transport-neutral safe error projection. Never return raw
+/// database, serializer or owner-step text to GraphQL clients.
+fn workflow_graphql_error(error: crate::WorkflowError) -> async_graphql::Error {
+    use async_graphql::ErrorExtensions;
+    let public = crate::ports::workflow_error_to_port_error(error);
+    async_graphql::Error::new(public.message)
+        .extend_with(|_, extensions| extensions.set("code", public.code))
+}
+
 pub(crate) const MODULE_SLUG: &str = "workflow";
 
 pub(crate) fn require_workflow_permission<'a>(
@@ -17,7 +26,7 @@ pub(crate) fn require_workflow_permission<'a>(
     message: &str,
 ) -> Result<&'a AuthContext> {
     let auth = rustok_api::graphql::require_graphql_auth(ctx, permissions, message)?;
-    if auth.tenant_id != ctx.data::<rustok_api::TenantContext>()?.id {
+    if auth.tenant_id.is_nil() || auth.tenant_id != ctx.data::<rustok_api::TenantContext>()?.id {
         return Err(async_graphql::Error::new("The active tenant changed"));
     }
     Ok(auth)
@@ -40,4 +49,16 @@ async fn control_engine(
             )
             .with_extensions(extensions),
     ))
+}
+
+#[cfg(test)]
+mod error_tests {
+    #[test]
+    fn graphql_storage_errors_are_redacted_and_typed() {
+        let error = super::workflow_graphql_error(crate::WorkflowError::Database(
+            sea_orm::DbErr::Custom("private database detail".into()),
+        ));
+        assert!(!error.message.contains("private database detail"));
+        assert!(error.extensions.is_some());
+    }
 }

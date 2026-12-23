@@ -188,12 +188,17 @@ impl WorkflowService {
             .as_ref()
             .unwrap_or(&existing.trigger_config);
         validate_scenario_edit(&existing.name, input.name.as_deref(), trigger)?;
-        if trigger["type"] == "cron" {
+        // Validate changed triggers and runnable plans, but retain the
+        // ability to pause an already invalid legacy scenario.
+        if input.trigger_config.is_some()
+            || input.status.as_ref().unwrap_or(&existing.status) == &WorkflowStatus::Active
+        {
             for step in WorkflowStepEntity::find()
                 .filter(workflow_step::Column::WorkflowId.eq(id))
                 .all(&transaction)
                 .await?
             {
+                super::engine::validate_step_timeout_ms(step.timeout_ms)?;
                 validate_scenario_step(trigger, &step)?;
             }
         }
@@ -212,12 +217,7 @@ impl WorkflowService {
         // cron must fail at the owner write boundary instead of leaving an
         // apparently active workflow that the scheduler silently skips.
         if input.status.as_ref().unwrap_or(&existing.status) == &WorkflowStatus::Active {
-            validate_active_cron_trigger(
-                input
-                    .trigger_config
-                    .as_ref()
-                    .unwrap_or(&existing.trigger_config),
-            )?;
+            validate_active_scenario_trigger(trigger, next_webhook_slug.as_deref())?;
         }
 
         // Save version snapshot before applying the update while the workflow row is locked.
@@ -880,12 +880,12 @@ impl WorkflowService {
             .unwrap_or(&existing.trigger_config)
             .clone();
         validate_scenario_edit(&existing.name, snapshot["name"].as_str(), &trigger)?;
+        let (webhook_slug, _) = normalize_webhook_configuration(
+            existing.webhook_slug.clone(),
+            existing.webhook_secret.clone(),
+        )?;
         if existing.status == WorkflowStatus::Active {
-            validate_active_cron_trigger(
-                snapshot
-                    .get("trigger_config")
-                    .unwrap_or(&existing.trigger_config),
-            )?;
+            validate_active_scenario_trigger(&trigger, webhook_slug.as_deref())?;
         }
 
         // Save current state as a new version before restoring.
@@ -905,12 +905,9 @@ impl WorkflowService {
         if let Some(tc) = snapshot.get("trigger_config").cloned() {
             model.trigger_config = Set(tc);
         }
-        if let Some(slug) = snapshot.get("webhook_slug") {
-            model.webhook_slug = Set(slug
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .map(str::to_string));
-        }
+        // Versions are content snapshots, not a credential history. A
+        // restore cannot revive a revoked slug or pair it with another
+        // generation's secret. Change credentials via an explicit update.
         model.updated_at = Set(next_definition_at);
         model.update(&transaction).await?;
 
@@ -1165,6 +1162,31 @@ fn next_workflow_definition_timestamp(
     Ok(std::cmp::max(Utc::now().fixed_offset(), incremented))
 }
 
+/// Drafts can be incomplete, but an active scenario must have a trigger
+/// that can actually be selected by its owner. Preserve Alloy/manual
+/// compatibility, which uses the authenticated manual dispatch contract.
+fn validate_active_scenario_trigger(
+    config: &serde_json::Value,
+    webhook_slug: Option<&str>,
+) -> WorkflowResult<()> {
+    match config.get("type").and_then(|value| value.as_str()) {
+        Some("manual" | "alloy") => Ok(()),
+        Some("cron") => validate_active_cron_trigger(config),
+        Some("event")
+            if config
+                .get("event_type")
+                .and_then(|value| value.as_str())
+                .is_some_and(|event| !event.trim().is_empty()) =>
+        {
+            Ok(())
+        }
+        Some("webhook") if webhook_slug.is_some() => Ok(()),
+        _ => Err(WorkflowError::InvalidTriggerConfig(
+            "An active scenario requires a valid event, cron, manual or webhook trigger".into(),
+        )),
+    }
+}
+
 /// Only active schedules must be immediately runnable. Invalid drafts
 /// remain editable, but entering the active state requires a bounded cron
 /// expression accepted by the exact scheduler parser.
@@ -1316,6 +1338,100 @@ mod cron_revision_tests {
         assert!(validate_scenario_edit(old, Some("renamed"), &manual).is_ok());
         assert!(validate_scenario_edit(old, None, &native).is_err());
         assert!(validate_scenario_edit(old, Some("renamed"), &native).is_err());
+    }
+
+    #[tokio::test]
+    async fn restoring_a_snapshot_never_revives_old_webhook_credentials() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        for migration in crate::migrations::migrations() {
+            migration.up(&SchemaManager::new(&db)).await.unwrap();
+        }
+        let tenant = Uuid::new_v4();
+        let service = WorkflowService::new(db.clone());
+        let id = service
+            .create(
+                tenant,
+                None,
+                CreateWorkflowInput {
+                    name: "Original".into(),
+                    description: None,
+                    trigger_config: serde_json::json!({"type":"manual"}),
+                    webhook_slug: Some("old-hook".into()),
+                    webhook_secret: Some("a".repeat(32)),
+                },
+            )
+            .await
+            .unwrap();
+        service
+            .update(
+                tenant,
+                id,
+                None,
+                UpdateWorkflowInput {
+                    name: Some("Changed".into()),
+                    webhook_slug: Some("new-hook".into()),
+                    webhook_secret: Some("b".repeat(32)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let snapshot = service.get_version(tenant, id, 1).await.unwrap();
+        assert!(snapshot.snapshot.get("webhook_secret").is_none());
+        service.restore_version(tenant, id, 1, None).await.unwrap();
+        let row = WorkflowEntity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.name, "Original");
+        assert_eq!(row.webhook_slug.as_deref(), Some("new-hook"));
+        assert_eq!(row.webhook_secret.as_deref(), Some("b".repeat(32).as_str()));
+
+        service
+            .update(
+                tenant,
+                id,
+                None,
+                UpdateWorkflowInput {
+                    webhook_slug: Some(String::new()),
+                    webhook_secret: Some(String::new()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        service.restore_version(tenant, id, 1, None).await.unwrap();
+        let row = WorkflowEntity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(row.webhook_slug.is_none() && row.webhook_secret.is_none());
+    }
+
+    #[test]
+    fn active_trigger_requires_a_reachable_selector() {
+        for malformed in [
+            serde_json::json!({}),
+            serde_json::json!({"type":"event"}),
+            serde_json::json!({"type":"event","event_type":" "}),
+            serde_json::json!({"type":"webhook"}),
+            serde_json::json!({"type":"unknown"}),
+        ] {
+            assert!(validate_active_scenario_trigger(&malformed, None).is_err());
+        }
+        assert!(
+            validate_active_scenario_trigger(
+                &serde_json::json!({"type":"event","event_type":"order.*"}),
+                None
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_active_scenario_trigger(&serde_json::json!({"type":"webhook"}), Some("hook"))
+                .is_ok()
+        );
     }
 
     #[tokio::test]

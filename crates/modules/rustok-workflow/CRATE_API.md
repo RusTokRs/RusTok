@@ -155,3 +155,15 @@ releases only the live worker's exact unstarted claim; bounded keyset scans
 advance past it so unrelated tenants continue. Crashed or journal-reserved
 claims remain subject to the existing reconciliation contract. Retry bounds
 are shared between scenario validation, continuations and inline cron.
+
+REST and GraphQL bind authenticated tenant identity before owner access.
+Native Workflow admin listing uses the same effective module policy and
+the public read port; GraphQL/port errors expose safe codes and messages,
+not raw database or executor error strings. Activation validates trigger
+reachability and stored step configuration. Workflow versions restore
+scenario content, not webhook credential history: the current slug and
+secret remain paired, and any credential change requires explicit update.
+
+The cron down migration refuses pending, running or reconciliation-required
+firings and immutable review evidence. Stop writers and drain the queue
+before considering a rollback; retain the owner tables if reviews exist.

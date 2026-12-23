@@ -170,6 +170,38 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // A downgrade must not erase pending work, an ambiguous effect, or
+        // the immutable decision that fenced a formerly ambiguous attempt.
+        let unresolved = Query::select()
+            .column(Firings::Id)
+            .from(Firings::Table)
+            .and_where(Expr::col(Firings::Status).is_in([
+                "pending",
+                "running",
+                "reconciliation_required",
+            ]))
+            .limit(1)
+            .to_owned();
+        let decisions = Query::select()
+            .column(Reviews::Id)
+            .from(Reviews::Table)
+            .limit(1)
+            .to_owned();
+        if manager
+            .get_connection()
+            .query_one(&unresolved)
+            .await?
+            .is_some()
+            || manager
+                .get_connection()
+                .query_one(&decisions)
+                .await?
+                .is_some()
+        {
+            return Err(DbErr::Custom(
+                "Drain Workflow cron firings and retain operator reviews before rollback".into(),
+            ));
+        }
         manager
             .drop_table(Table::drop().table(Reviews::Table).to_owned())
             .await?;

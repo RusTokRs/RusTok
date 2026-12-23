@@ -80,7 +80,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(super::workflow_graphql_error)
     }
 
     async fn update_workflow(
@@ -113,7 +113,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -131,7 +131,7 @@ impl WorkflowMutation {
         service
             .delete(tenant.id, id)
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -157,7 +157,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -183,7 +183,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -217,7 +217,7 @@ impl WorkflowMutation {
                 force.unwrap_or(false),
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(super::workflow_graphql_error)
     }
 
     async fn add_workflow_step(
@@ -248,7 +248,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(super::workflow_graphql_error)
     }
 
     async fn update_workflow_step(
@@ -281,7 +281,7 @@ impl WorkflowMutation {
                 },
             )
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -304,7 +304,7 @@ impl WorkflowMutation {
         service
             .delete_step(tenant.id, workflow_id, step_id)
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
@@ -327,7 +327,7 @@ impl WorkflowMutation {
         service
             .restore_version(tenant.id, workflow_id, version, auth.human_user_id())
             .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+            .map_err(super::workflow_graphql_error)?;
 
         Ok(true)
     }
