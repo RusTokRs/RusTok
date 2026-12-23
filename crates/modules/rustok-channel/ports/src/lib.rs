@@ -27,7 +27,6 @@ mod public_options;
 mod reference_read;
 mod section_routes;
 mod shop_routes;
-mod stored_admission;
 mod write_reference;
 
 pub use active_identity::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
@@ -70,9 +69,6 @@ pub use section_routes::{
 pub use shop_routes::{
     CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopLocaleRoute, ChannelShopRoutes,
     ChannelShopRoutesReadPort,
-};
-pub use stored_admission::{
-    CHANNEL_STORED_ADMISSION_CLAIM, StoredChannelAdmission, StoredChannelAdmissionPort,
 };
 pub use write_reference::ChannelIdentity;
 #[cfg(feature = "embedded-write")]

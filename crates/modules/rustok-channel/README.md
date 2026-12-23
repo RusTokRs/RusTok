@@ -443,11 +443,11 @@ are preserved; the exact persisted settings are verified before publishing.
 A tenant with inactive Channel records still has channels and does not qualify
 for pre-channel settings. Pages owns publication and visibility checks.
 
-`StoredChannelAdmissionPort` reads an explicit persisted selector and a bounded
-set of requested module bindings in one owner query. Its response contains only
-the canonical slug and the admission result, not settings, targets or OAuth
-bindings. It never reselects a missing or retired channel and does not replace
-tenant module policy or hold a lock across later checkout operations.
+Saved checkout uses the same `ActiveChannelSelectionPort` as other exact
+identity reads. An explicitly persisted selector is never replaced with the
+page or default Channel. The result binds tenant, UUID and canonical slug;
+Commerce validates all three and separately consumes the effective module
+policy, without holding a lock across checkout owner transactions.
 
 ### Retiring Channel module availability
 

@@ -61,7 +61,7 @@ pub type CheckoutInventoryExecutionResult<T> = Result<T, CheckoutInventoryExecut
 
 #[derive(Clone)]
 pub struct CheckoutInventoryReservationExecutor {
-    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     reservation_journal: CheckoutInventoryReservationJournal,
     operation_journal: CheckoutOperationJournal,
     reservation_port: Arc<dyn InventoryReservationIdentityPort>,
@@ -77,7 +77,7 @@ impl CheckoutInventoryReservationExecutor {
     ) -> Self {
         Self {
             stored_channel_admission: Some(
-                rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+                rustok_channel::ports::in_process_active_selection_port(db.clone()),
             ),
             reservation_journal: CheckoutInventoryReservationJournal::new(db.clone()),
             operation_journal: CheckoutOperationJournal::new(db, event_bus),
@@ -89,7 +89,7 @@ impl CheckoutInventoryReservationExecutor {
 
     pub(crate) fn with_stored_channel_admission(
         mut self,
-        owner: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+        owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {
         self.stored_channel_admission = owner;
         self

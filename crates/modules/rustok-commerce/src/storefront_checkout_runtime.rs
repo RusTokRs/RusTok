@@ -2,7 +2,7 @@ use rustok_api::{
     AuthContext, OptionalAuthContext, PortActor, PortContext, RequestContext, TenantContext,
 };
 use rustok_cart::{CartStorefrontPort, CartStorefrontReadRequest};
-use rustok_channel_ports::StoredChannelAdmissionPort;
+use rustok_channel_ports::ActiveChannelSelectionPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_customer_ports::CustomerReadPort;
 use rustok_fulfillment_ports::ShippingOptionReadPort;
@@ -35,7 +35,7 @@ pub struct StorefrontCheckoutRuntime {
     order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
     payment_compensation_port: Option<Arc<dyn CheckoutPaymentCompensationPort>>,
     payment_collection_port: Option<Arc<dyn PaymentCollectionPort>>,
-    stored_channel_admission: Option<Arc<dyn StoredChannelAdmissionPort>>,
+    stored_channel_admission: Option<Arc<dyn ActiveChannelSelectionPort>>,
     event_bus: TransactionalEventBus,
     cart_shipping_runtime: rustok_cart::CartShippingRuntime,
     product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
@@ -99,7 +99,7 @@ impl StorefrontCheckoutRuntime {
             payment_compensation_port: None,
             payment_collection_port: None,
             stored_channel_admission: Some(
-                rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+                rustok_channel::ports::in_process_active_selection_port(db.clone()),
             ),
             db,
             event_bus,
@@ -311,19 +311,19 @@ impl StorefrontCheckoutRuntime {
         host: Option<&rustok_api::HostRuntimeContext>,
     ) -> Self {
         self.with_stored_channel_admission(
-            host.and_then(|host| host.shared_get::<Arc<dyn StoredChannelAdmissionPort>>()),
+            host.and_then(|host| host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>()),
         )
     }
 
     pub(crate) fn with_stored_channel_admission(
         mut self,
-        owner: Option<Arc<dyn StoredChannelAdmissionPort>>,
+        owner: Option<Arc<dyn ActiveChannelSelectionPort>>,
     ) -> Self {
         self.stored_channel_admission = owner;
         self
     }
 
-    pub(crate) fn stored_channel_admission(&self) -> Option<Arc<dyn StoredChannelAdmissionPort>> {
+    pub(crate) fn stored_channel_admission(&self) -> Option<Arc<dyn ActiveChannelSelectionPort>> {
         self.stored_channel_admission.clone()
     }
 
@@ -674,7 +674,7 @@ pub async fn select_storefront_shipping_option(
             "Shipping request context is unavailable",
         ));
     }
-    crate::admit_storefront_buyer_request(runtime.db(), Some(host), tenant.id, request)
+    crate::admit_storefront_buyer_request(Some(host), tenant.id, request)
         .await
         .map_err(port_runtime_error)?;
     let mut context = storefront_cart_storefront_port_context(

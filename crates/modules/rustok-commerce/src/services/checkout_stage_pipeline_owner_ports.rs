@@ -170,7 +170,7 @@ impl CheckoutStagePipeline {
 
     pub(crate) fn with_stored_channel_admission(
         mut self,
-        owner: Option<Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+        owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {
         self.order_stage = self.order_stage.with_stored_channel_admission(owner);
         self

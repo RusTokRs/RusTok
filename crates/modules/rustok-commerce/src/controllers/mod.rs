@@ -38,7 +38,7 @@ pub struct CommerceHttpRuntime {
     channel_public_module_read_port:
         Option<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>,
     stored_channel_admission:
-        Option<std::sync::Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>,
+        Option<std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     event_bus: TransactionalEventBus,
     payment_provider_registry: PaymentProviderRegistry,
     fulfillment_provider_registry: FulfillmentProviderRegistry,
@@ -200,7 +200,7 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
                 rustok_channel::in_process_public_module_read_port(db.clone()),
             ),
             stored_channel_admission: Some(
-                rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+                rustok_channel::ports::in_process_active_selection_port(db.clone()),
             ),
             db,
             event_bus,
@@ -585,7 +585,7 @@ impl CommerceHttpRuntime {
                 .shared_get::<Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>>()
                 .unwrap_or_else(|| runtime.shared_get::<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>()),
             pricing_channel_runtime: runtime.shared_get::<rustok_pricing::PricingChannelRuntime>(),
-            stored_channel_admission: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>>(),
+            stored_channel_admission: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>(),
             channel_public_module_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>(),
             event_bus,
             payment_provider_registry,

@@ -1236,7 +1236,7 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     struct SelectedChannel {
         deny: AtomicBool,
         fail_next_reservation: AtomicBool,
-        owner: Arc<dyn rustok_channel_ports::StoredChannelAdmissionPort>,
+        owner: Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>,
         calls: Mutex<
             Vec<(
                 rustok_api::PortContext,
@@ -1246,14 +1246,12 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     }
 
     #[async_trait::async_trait]
-    impl rustok_channel_ports::StoredChannelAdmissionPort for SelectedChannel {
-        async fn read_stored_channel_admission(
+    impl rustok_channel_ports::ActiveChannelSelectionPort for SelectedChannel {
+        async fn resolve_active_selection(
             &self,
             context: rustok_api::PortContext,
             selector: rustok_channel_ports::ChannelSelection,
-            required_modules: &[&str],
-        ) -> Result<rustok_channel_ports::StoredChannelAdmission, rustok_api::PortError> {
-            assert_eq!(required_modules, ["commerce", "cart"]);
+        ) -> Result<rustok_channel_ports::ActiveChannelSelection, rustok_api::PortError> {
             self.calls
                 .lock()
                 .unwrap()
@@ -1266,21 +1264,20 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
                     "temporary Channel owner outage at reservation",
                 ));
             }
-            let mut admission = self
-                .owner
-                .read_stored_channel_admission(context, selector, required_modules)
-                .await?;
             if self.deny.load(Ordering::Relaxed) {
-                admission.permits_modules = false;
+                return Err(rustok_api::PortError::forbidden(
+                    "test.checkout_channel_identity_denied",
+                    "Channel identity was refused",
+                ));
             }
-            Ok(admission)
+            self.owner.resolve_active_selection(context, selector).await
         }
     }
 
     let selected = Arc::new(SelectedChannel {
         deny: AtomicBool::new(true),
         fail_next_reservation: AtomicBool::new(false),
-        owner: rustok_channel::in_process_stored_channel_admission_port(db.clone()),
+        owner: rustok_channel::ports::in_process_active_selection_port(db.clone()),
         calls: Mutex::new(Vec::new()),
     });
     let mut runtime = test_app_context(db.clone());

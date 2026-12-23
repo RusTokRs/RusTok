@@ -179,14 +179,9 @@ async fn admitted_order_reads() -> Result<
     {
         return Err(unavailable());
     }
-    rustok_commerce::admit_storefront_buyer_request(
-        runtime.db(),
-        Some(&runtime),
-        tenant.id,
-        &request,
-    )
-    .await
-    .map_err(order_read_error)?;
+    rustok_commerce::admit_storefront_buyer_request(Some(&runtime), tenant.id, &request)
+        .await
+        .map_err(order_read_error)?;
     let customer_id = rustok_commerce::resolve_host_storefront_customer_id(
         &runtime,
         tenant.id,

@@ -10,7 +10,7 @@ use crate::{
     },
 };
 use rustok_api::{HostRuntimeContext, PortContext, PortError};
-use rustok_channel_ports::StoredChannelAdmissionPort;
+use rustok_channel_ports::ActiveChannelSelectionPort;
 use rustok_fulfillment::{FulfillmentError, FulfillmentResult, FulfillmentService};
 use rustok_fulfillment_ports::{
     ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
@@ -330,7 +330,7 @@ pub(crate) async fn read_native_cart_shipping_options(
     cart: &CartResponse,
     tenant_default_locale: &str,
 ) -> Result<(Option<String>, Vec<ShippingOptionResponse>), PortError> {
-    let owner = host.shared_get::<Arc<dyn StoredChannelAdmissionPort>>();
+    let owner = host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>();
     let channel =
         crate::storefront_channel::resolve_cart_channel_with_port(owner.as_deref(), &context, cart)
             .await?;

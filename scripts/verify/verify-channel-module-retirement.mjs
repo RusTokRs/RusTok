@@ -43,6 +43,16 @@ if (modulePolicy.includes("pub struct ModuleEffectivePolicyChannelInput") ||
 }
 requireText(modulePolicy, "channel: Option<()>");
 requireText(modulePolicy, "channel: None,");
+const commerce = read("crates/modules/rustok-commerce/src/storefront_channel.rs");
+const buyer = commerce.split("async fn admit_buyer_modules(")[1]?.split("/// Resolve saved Cart selectors")[0] ?? "";
+const stored = commerce.split("async fn resolve_saved_checkout_channel_with_port(")[1]?.split("#[cfg(test)]")[0] ?? "";
+requireText(buyer, "SharedModuleEffectivePolicyReader");
+requireText(buyer, "require_buyer_tenant_modules(host, tenant_id, modules)");
+requireText(stored, "owner.resolve_active_selection(");
+requireText(stored, "identity.tenant_id != tenant");
+if (buyer.includes("is_tenant_module_enabled(") || buyer.includes("is_public_module_available(") || stored.includes("permits_modules")) {
+  errors.push("Buyer or saved checkout still delegates module authority to Channel or raw override rows");
+}
 if (errors.length) {
   console.error("Channel retirement verification failed:", errors.join("\n"));
   process.exit(1);
