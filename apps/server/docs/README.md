@@ -2570,7 +2570,11 @@ parameters, credentials and private manifest data are omitted.
   Repeated `Authorization` fields are rejected. When an `Authorization` header is present but
   malformed, consent does not fall back to a cookie from a different principal. OAuth browser
   cookies are read across all Cookie fields and duplicate `rustok_oauth_browser_session` names
-  fail closed instead of using an order-dependent token.
+  fail closed instead of using an order-dependent token. OAuth browser
+  authorization and consent revalidate an explicit bearer against its original
+  HTTP admission instead of resolving a second credential/grant snapshot.
+  Only the dedicated ambient OAuth browser-cookie path can establish fresh
+  authority after anonymous middleware admission.
 - Marketplace registry/governance REST handlers extract `ServerRuntimeContext`; catalog projection,
   artifact storage and remote executor policy are read through DB/settings/shared handles neutral runtime.
 - Per-registry marketplace freshness is projected through

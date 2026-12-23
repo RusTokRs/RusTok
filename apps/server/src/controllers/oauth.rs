@@ -5,7 +5,7 @@
 use axum::{
     Json,
     body::Bytes,
-    extract::{ConnectInfo, Extension, FromRequest, RawQuery, Request, State},
+    extract::{ConnectInfo, Extension, FromRequest, FromRequestParts, Request, State},
     http::{
         HeaderMap, StatusCode,
         header::{
@@ -29,7 +29,9 @@ use uuid::Uuid;
 use crate::common::RustokSettings;
 use crate::context::TenantContext;
 use crate::controllers::oauth_metadata::authorization_response_issuer;
-use crate::extractors::auth::{CurrentUser, resolve_current_user_from_access_token};
+use crate::extractors::auth::{
+    CurrentUser, OptionalCurrentUser, resolve_current_user_from_access_token,
+};
 use crate::services::oauth_app::{
     AuthorizationSession, OAuthAppService, redirect_response_query_is_unambiguous,
 };
@@ -726,15 +728,16 @@ pub(crate) async fn authorize_browser_handler(
     State(ctx): State<ServerAuthRuntime>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     tenant_ctx: TenantContext,
-    headers: HeaderMap,
-    RawQuery(raw_query): RawQuery,
     csp_nonce: Option<Extension<CspNonce>>,
+    request: Request,
 ) -> axum::response::Response {
+    let (mut parts, _) = request.into_parts();
+    let headers = parts.headers.clone();
     let csp_nonce = csp_nonce
         .map(|Extension(nonce)| nonce.as_str().to_owned())
         .unwrap_or_default();
     tracing::debug!("oauth::authorize_browser_handler entry");
-    let req = match parse_browser_authorization_query(raw_query.as_deref()) {
+    let req = match parse_browser_authorization_query(parts.uri.query()) {
         Ok(req) => req,
         Err(error) => return oauth_error_response(error),
     };
@@ -756,26 +759,23 @@ pub(crate) async fn authorize_browser_handler(
         Err(error) => return oauth_error_response(error),
     };
 
-    let access_token = extract_browser_access_token(&headers);
-    let Some(access_token) = access_token else {
-        return render_authorization_required(&validated.app.name, &csp_nonce).into_response();
+    let current_user = match resolve_browser_current_user(&ctx, tenant_ctx.id, &mut parts).await {
+        Ok(Some(current_user)) => current_user,
+        Ok(None) => {
+            return render_authorization_required(&validated.app.name, &csp_nonce).into_response();
+        }
+        Err((status, message)) => {
+            return (
+                status,
+                Html(render_error_page(
+                    "Authorization required",
+                    &format!("Sign in again to continue: {message}"),
+                    &csp_nonce,
+                )),
+            )
+                .into_response();
+        }
     };
-
-    let current_user =
-        match resolve_current_user_from_access_token(&ctx, tenant_ctx.id, &access_token).await {
-            Ok(current_user) => current_user,
-            Err((status, message)) => {
-                return (
-                    status,
-                    Html(render_error_page(
-                        "Authorization required",
-                        &format!("Sign in again to continue: {message}"),
-                        &csp_nonce,
-                    )),
-                )
-                    .into_response();
-            }
-        };
 
     if current_user.principal_kind != AuthPrincipalKind::DirectUser {
         return (
@@ -902,10 +902,14 @@ pub(crate) async fn consent_handler(
         .map(|Extension(nonce)| nonce.as_str().to_owned())
         .unwrap_or_default();
     tracing::debug!("oauth::consent_handler entry");
-    let headers = request.headers().clone();
-    let req: ConsentRequest = match read_oauth_body(request, OAuthBodyFormat::Form)
-        .await
-        .and_then(deserialize_oauth_parameters)
+    let (mut parts, body) = request.into_parts();
+    let headers = parts.headers.clone();
+    let req: ConsentRequest = match read_oauth_body(
+        Request::from_parts(parts.clone(), body),
+        OAuthBodyFormat::Form,
+    )
+    .await
+    .and_then(deserialize_oauth_parameters)
     {
         Ok(req) => req,
         Err(error) => return oauth_error_response(error),
@@ -928,26 +932,23 @@ pub(crate) async fn consent_handler(
         Err(error) => return oauth_error_response(error),
     };
 
-    let access_token = extract_browser_access_token(&headers);
-    let Some(access_token) = access_token else {
-        return render_authorization_required(&validated.app.name, &csp_nonce).into_response();
+    let current_user = match resolve_browser_current_user(&ctx, tenant_ctx.id, &mut parts).await {
+        Ok(Some(current_user)) => current_user,
+        Ok(None) => {
+            return render_authorization_required(&validated.app.name, &csp_nonce).into_response();
+        }
+        Err((status, message)) => {
+            return (
+                status,
+                Html(render_error_page(
+                    "Authorization required",
+                    &format!("Sign in again to continue: {message}"),
+                    &csp_nonce,
+                )),
+            )
+                .into_response();
+        }
     };
-
-    let current_user =
-        match resolve_current_user_from_access_token(&ctx, tenant_ctx.id, &access_token).await {
-            Ok(current_user) => current_user,
-            Err((status, message)) => {
-                return (
-                    status,
-                    Html(render_error_page(
-                        "Authorization required",
-                        &format!("Sign in again to continue: {message}"),
-                        &csp_nonce,
-                    )),
-                )
-                    .into_response();
-            }
-        };
 
     if current_user.principal_kind != AuthPrincipalKind::DirectUser {
         return oauth_error_response(direct_user_required_error());
@@ -1325,6 +1326,39 @@ fn extract_browser_access_token(headers: &HeaderMap) -> Option<String> {
         return extract_bearer_token(headers);
     }
     parse_oauth_browser_cookie(headers)
+}
+
+/// Bearer requests already passed HTTP admission. Revalidate that exact
+/// scope using the canonical extractor; never resolve a replacement grant
+/// snapshot or fall back to a different ambient cookie. Only the dedicated
+/// OAuth browser-cookie transport may establish authority after anonymous
+/// middleware admission.
+async fn resolve_browser_current_user(
+    ctx: &ServerAuthRuntime,
+    tenant_id: Uuid,
+    parts: &mut axum::http::request::Parts,
+) -> Result<Option<CurrentUser>, (StatusCode, &'static str)> {
+    let explicit_bearer = parts.headers.contains_key(AUTHORIZATION);
+    if explicit_bearer && extract_bearer_token(&parts.headers).is_none() {
+        return Err((StatusCode::UNAUTHORIZED, "Missing or invalid token"));
+    }
+
+    // This also rejects removal of the bearer after middleware admission.
+    let OptionalCurrentUser(admitted) = OptionalCurrentUser::from_request_parts(parts, ctx).await?;
+    if explicit_bearer {
+        let user = admitted.ok_or((StatusCode::UNAUTHORIZED, "Missing or invalid token"))?;
+        if user.user.tenant_id != tenant_id {
+            return Err((StatusCode::FORBIDDEN, "Request tenant changed"));
+        }
+        return Ok(Some(user));
+    }
+
+    let Some(token) = extract_browser_access_token(&parts.headers) else {
+        return Ok(None);
+    };
+    resolve_current_user_from_access_token(ctx, tenant_id, &token)
+        .await
+        .map(Some)
 }
 
 fn parse_oauth_browser_cookie(headers: &HeaderMap) -> Option<String> {
@@ -2437,6 +2471,53 @@ mod tests {
             HeaderValue::from_static("rustok_oauth_browser_session="),
         );
         assert!(extract_browser_access_token(&headers).is_none());
+    }
+
+    #[tokio::test]
+    async fn oauth_browser_bearer_cannot_replace_anonymous_http_admission() {
+        use crate::extractors::auth::HttpUserAdmission;
+        use axum::http::Request;
+
+        let runtime = ServerAuthRuntime::without_auth(ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        ));
+        let tenant_id = Uuid::new_v4();
+        let (mut parts, _) = Request::builder()
+            .header(AUTHORIZATION, "Bearer injected")
+            .header(COOKIE, "rustok_oauth_browser_session=other")
+            .body(())
+            .unwrap()
+            .into_parts();
+        parts.extensions.insert(HttpUserAdmission::Anonymous);
+        let error = resolve_browser_current_user(&runtime, tenant_id, &mut parts)
+            .await
+            .err()
+            .expect("injected bearer must be refused before any owner access");
+        assert_eq!(error.0, StatusCode::UNAUTHORIZED);
+
+        // A malformed explicit bearer is not an invitation to use a cookie.
+        parts.headers.insert(
+            AUTHORIZATION,
+            axum::http::HeaderValue::from_static("Basic invalid"),
+        );
+        assert_eq!(
+            resolve_browser_current_user(&runtime, tenant_id, &mut parts)
+                .await
+                .err()
+                .unwrap()
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+
+        parts.headers.remove(AUTHORIZATION);
+        parts.headers.remove(COOKIE);
+        assert!(
+            resolve_browser_current_user(&runtime, tenant_id, &mut parts)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
