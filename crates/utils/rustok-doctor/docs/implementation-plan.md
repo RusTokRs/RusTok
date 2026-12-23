@@ -480,6 +480,55 @@ one baseline finding, found zero new findings and zero AST failures, exit 0
 with identical JSON at worker settings 1/4. No Product scans/edits, new IDs,
 owner fixes or manual full CI.
 
+### Working-tree manifest context coverage — 2026-12-23
+
+Continued PR #4925 from `77c116e77de4a76d8eff036b4db7a911fbf13d66`,
+refreshed main to `046d4e3cf129d2bd6ad80c25a6945b793ad7a1f3` with Doctor,
+lockfile, toolchain and witness inputs unchanged. The earlier staged fix did not cover ordinary `--changed` and `--diff REF`
+hygiene reports without `--only-new`: a manifest-only normal-to-dev dependency
+change left the strict gate green without reading any Rust sources. Reproduced
+the failure with the existing nested-manifest CLI fixture (old exit 0, zero
+files, versus expected exit 1).
+
+Share working-tree selection with the baseline path, without creating old
+source pairs or reading prior Rust bodies for an ordinary report. Scan only
+the affected tracked Rust sources and explicitly changed sources, including
+untracked sources/manifests for `--changed` as before. Unchanged nested
+manifest boundaries remain shields. Old malformed context cannot suppress
+current-only expansion; current invalid manifests fail closed, and
+`--only-new` retains its stricter baseline validation. Version-only changes
+select zero additional sources. Hotspots retains the changed-source selector.
+Source-only ordinary reports do not request the base tree; old manifest
+context reading is shared with staged selection.
+
+Actual-source replay: isolated copy of `crates/utils/rustok-storage`'s four
+Rust source files and manifest, moving its existing `object_store.workspace`
+entry to dev-dependencies (not a repository owner edit). Old ordinary
+`--changed` and `--diff HEAD` each returned exit 0, zero files and findings;
+new both return exit 1, four files and 50 existing-rule
+`P-DEV-DEP-PROD-LEAK` observations, no AST failures. The `--only-new`
+comparison already returned the same 50, remains unchanged, and the staged
+selector agrees. Ordinary and delta JSON are individually byte-identical at
+worker settings 1/4. These are a deliberately changed dependency placement
+in a real-source replay, not 50 defects in the current storage owner.
+
+Eight focused CLI tests passed (six manifest-only cases, the Git unmerged
+selector and rename baseline). Strict Doctor Clippy, fmt and staged
+remediation/architecture dependency guard passed.
+Strict scoped delta against `77c116e`:
+four changed Rust files, 15 matching baseline findings omitted, zero new
+findings, zero AST failures, exit 0; identical JSON settings 1/4.
+No new rule IDs, owner changes, Product scans or manual full CI.
+
+Separate reconnaissance: Modules data-object migration source/target reads
+and chunk upload assembly use ObjectStore GetResult whole-body consumption
+before size verification (three source locations in two owner files).
+Existing CAS, snapshot and upload streaming controls use running bounds.
+No production warning added: a typed, bounded receiver-provenance matcher
+and a pinned object-store replay are still needed; do not infer ObjectStore
+identity from field/method names or repeat the same discovery sweep absent
+new evidence.
+
 ### Plan status and release boundary
 
 | Phase | Current status |

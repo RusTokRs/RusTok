@@ -86,3 +86,19 @@ for (const file of [
   assert(!host.includes("outcome.local_subscribers"), file + ": host interprets transport receiver count");
 }
 console.log("Cache owns backend monitoring and channel-scoped invalidation receipts");
+
+for (const name of [
+  "tenant_cache_generation", "tenant_locale_generation", "tenant_generation_delivery_gate",
+  "channel_cache_invalidation", "rbac_cache_invalidation",
+]) {
+  const host = read(root + "/services/" + name + ".rs");
+  assert(!host.includes(".redis_configuration_present()"), name + ": host selects backend mode");
+  assert(!host.includes(".redis_client_initialized()"), name + ": host selects backend client");
+  assert(host.includes(".subscription_plan()"), name + ": must use Cache subscription contract");
+  if (name === "tenant_cache_generation" || name === "tenant_locale_generation") {
+    assert(host.includes(".read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)"));
+  }
+}
+assert(read(root + "/graphql/system.rs").includes("report.backend_name()"));
+assert(read(root + "/controllers/metrics.rs").includes("format_unavailable_cache_service_prometheus_metrics()"));
+console.log("Cache owns authority reads, subscription planning and backend diagnostics");

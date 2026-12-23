@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::{
-    SourceReader, Target, git, is_rust_file, nul_records, path_from_bytes, reject_unmerged,
+    SourceReader, Target, git, is_rust_file, manifest_context, nul_records, path_from_bytes,
+    reject_unmerged,
 };
-use crate::parse_dev_only_crates;
 
 pub(crate) fn staged(root: &Path, include_manifest_context: bool) -> Result<Vec<Target>, String> {
     reject_unmerged(root)?;
@@ -55,8 +55,12 @@ pub(crate) fn staged(root: &Path, include_manifest_context: bool) -> Result<Vec<
             let old_regular = regular(fields[0].trim_start_matches(':'));
             let new_regular = regular(fields[1]);
             let changed = if old_regular && new_regular {
-                let old = manifest_blob_context(&mut reader, &path, fields[2])?;
-                let new = manifest_blob_context(&mut reader, &path, fields[3])?;
+                let target = |blob: &str| Target {
+                    path: path.clone(),
+                    blob: Some(blob.to_owned()),
+                };
+                let old = manifest_context(&mut reader, &target(fields[2]))?;
+                let new = manifest_context(&mut reader, &target(fields[3]))?;
                 // Invalid TOML or UTF-8 cannot establish unchanged coverage.
                 // The current manifest is validated when selected sources are read.
                 old.is_none() || old != new
@@ -83,33 +87,6 @@ pub(crate) fn staged(root: &Path, include_manifest_context: bool) -> Result<Vec<
         expand_staged_manifest_targets(root, &affected, &mut targets)?;
     }
     Ok(targets.into_values().collect())
-}
-
-// Parse only enough context to determine whether an index manifest change
-// could alter the dev-only dependency detector. A malformed old manifest
-// cannot suppress expansion, but does not prevent reviewing its repair.
-fn manifest_blob_context(
-    reader: &mut SourceReader<'_>,
-    path: &Path,
-    blob: &str,
-) -> Result<Option<BTreeSet<String>>, String> {
-    reader.with_source(
-        &Target {
-            path: path.to_owned(),
-            blob: Some(blob.to_owned()),
-        },
-        |input| {
-            let mut bytes = Vec::new();
-            input.read_to_end(&mut bytes)?;
-            let Ok(text) = std::str::from_utf8(&bytes) else {
-                return Ok(None);
-            };
-            match parse_dev_only_crates(text) {
-                Ok(context) => Ok(Some(context)),
-                Err(_) => Ok(None),
-            }
-        },
-    )
 }
 
 fn expand_staged_manifest_targets(

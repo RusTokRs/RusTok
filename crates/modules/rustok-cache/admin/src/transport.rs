@@ -227,12 +227,7 @@ mod native_server_adapter {
                 })?;
 
             let report = cache.health().await;
-            let backend = if report.redis_configured {
-                "redis"
-            } else {
-                "in-memory"
-            }
-            .to_string();
+            let backend = report.backend_name().to_string();
 
             Ok(GraphqlCacheHealthResponse {
                 cache_health: CacheHealthPayload {

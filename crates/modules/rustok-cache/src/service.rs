@@ -1077,6 +1077,25 @@ type LocalInvalidationChannels =
     StdMutex<HashMap<String, broadcast::Sender<CacheInvalidationMessage>>>;
 const LOCAL_INVALIDATION_CAPACITY: usize = 256;
 
+/// Worker requirements of the selected invalidation transport. Having a
+/// client only admits a subscription attempt; it is not readiness evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheInvalidationSubscriptionPlan {
+    LocalOnly,
+    SharedUnavailable,
+    SharedAvailable,
+}
+
+impl CacheInvalidationSubscriptionPlan {
+    pub fn requires_shared_delivery(self) -> bool {
+        self != Self::LocalOnly
+    }
+
+    pub fn can_start_shared_worker(self) -> bool {
+        self == Self::SharedAvailable
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CacheInvalidationStats {
     /// Messages forwarded to the process-local broadcast bus, independent of subscriber count
@@ -1121,6 +1140,20 @@ impl CacheInvalidationService {
             local_channels: Arc::new(StdMutex::new(HashMap::new())),
             stats: Arc::new(CacheInvalidationMetrics::default()),
         }
+    }
+
+    /// Report required worker topology without exposing the transport SDK.
+    /// Configuration is immutable for this service. In particular, a failed
+    /// client construction must not become a local-only topology.
+    pub fn subscription_plan(&self) -> CacheInvalidationSubscriptionPlan {
+        if !self.target.redis_required() {
+            return CacheInvalidationSubscriptionPlan::LocalOnly;
+        }
+        #[cfg(feature = "redis-cache")]
+        if self.target.redis_client.is_some() {
+            return CacheInvalidationSubscriptionPlan::SharedAvailable;
+        }
+        CacheInvalidationSubscriptionPlan::SharedUnavailable
     }
 
     pub fn subscribe_local(&self) -> broadcast::Receiver<CacheInvalidationMessage> {
@@ -1726,6 +1759,16 @@ fn validate_cache_load_key(key: &str) -> rustok_core::Result<()> {
     Ok(())
 }
 
+/// Compatibility series emitted before the Cache runtime is registered.
+/// Keep backend-specific metric names inside the owner even without a service.
+pub fn format_unavailable_cache_service_prometheus_metrics() -> String {
+    "rustok_cache_redis_configured 0\n\
+rustok_cache_redis_healthy 0\n\
+rustok_cache_metrics_enabled 0\n\
+rustok_cache_in_flight_loads 0\n"
+        .to_string()
+}
+
 pub fn format_cache_service_prometheus_metrics(
     report: &CacheHealthReport,
     in_flight_loads: usize,
@@ -1769,6 +1812,16 @@ pub struct CacheHealthReport {
 }
 
 impl CacheHealthReport {
+    /// Stable operator-facing backend label. A configured but failed shared
+    /// backend must retain its identity rather than appear to be memory-only.
+    pub fn backend_name(&self) -> &'static str {
+        if self.redis_configured {
+            "redis"
+        } else {
+            "in-memory"
+        }
+    }
+
     /// Transport view: is the configured cache backend reachable at all?
     pub fn is_connected(&self) -> bool {
         !self.redis_configured || self.redis_healthy
@@ -1823,6 +1876,8 @@ mod tests {
             ..connectivity_only.clone()
         };
         assert!(recovered.is_healthy());
+        assert_eq!(recovered.backend_name(), "redis");
+        assert_eq!(connectivity_only.backend_name(), "redis");
 
         let memory_only = CacheHealthReport {
             redis_configured: false,
@@ -1836,6 +1891,16 @@ mod tests {
         };
         assert!(memory_only.is_connected());
         assert!(memory_only.is_healthy());
+        assert_eq!(memory_only.backend_name(), "in-memory");
+        let unavailable = format_unavailable_cache_service_prometheus_metrics();
+        for series in [
+            "rustok_cache_redis_configured 0",
+            "rustok_cache_redis_healthy 0",
+            "rustok_cache_metrics_enabled 0",
+            "rustok_cache_in_flight_loads 0",
+        ] {
+            assert!(unavailable.lines().any(|line| line == series));
+        }
     }
 
     struct FailingInvalidationBackend;
@@ -3059,6 +3124,34 @@ mod tests {
         assert_eq!(tenant_subscriber.channel(), "tenant.cache.invalidate");
         assert_eq!(tenant_message.key, "tenant-a");
         assert_eq!(rbac_message.key, "role:admin");
+    }
+
+    #[test]
+    fn invalidation_plan_distinguishes_local_required_and_constructed_transport() {
+        let memory = CacheService::from_mode(CacheDeploymentMode::Memory, Some("redis://ignored/"));
+        let memory_plan = memory.invalidations().subscription_plan();
+        assert_eq!(memory_plan, CacheInvalidationSubscriptionPlan::LocalOnly);
+        assert!(!memory_plan.requires_shared_delivery());
+        assert!(!memory_plan.can_start_shared_worker());
+
+        let invalid =
+            CacheService::from_mode(CacheDeploymentMode::Redis, Some("://invalid-target"));
+        let invalid_plan = invalid.invalidations().subscription_plan();
+        assert_eq!(
+            invalid_plan,
+            CacheInvalidationSubscriptionPlan::SharedUnavailable
+        );
+        assert!(invalid_plan.requires_shared_delivery());
+        assert!(!invalid_plan.can_start_shared_worker());
+
+        let configured =
+            CacheService::from_mode(CacheDeploymentMode::Redis, Some("redis://127.0.0.1:6379/0"));
+        let configured_plan = configured.invalidations().subscription_plan();
+        assert!(configured_plan.requires_shared_delivery());
+        assert_eq!(
+            configured_plan.can_start_shared_worker(),
+            cfg!(feature = "redis-cache")
+        );
     }
 
     #[tokio::test]

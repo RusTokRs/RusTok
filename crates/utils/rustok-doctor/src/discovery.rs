@@ -122,6 +122,20 @@ pub(crate) struct Baseline {
 }
 
 pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline, String> {
+    select_working(root, reference, true)
+}
+
+pub(crate) fn changed_hygiene(root: &Path, reference: Option<&str>) -> Result<Vec<Target>, String> {
+    Ok(select_working(root, reference, false)?.current)
+}
+
+// Both hygiene modes must select the same affected current sources. Only a
+// new-findings comparison needs old Rust blobs and their diagnostic context.
+fn select_working(
+    root: &Path,
+    reference: Option<&str>,
+    compare_findings: bool,
+) -> Result<Baseline, String> {
     reject_unmerged(root)?;
     let commit = commit_at(root, reference.unwrap_or("HEAD"))?;
     let changes = git(
@@ -130,7 +144,11 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
             "diff",
             "--name-status",
             "--no-color",
-            "--find-renames",
+            if compare_findings {
+                "--find-renames"
+            } else {
+                "--no-renames"
+            },
             "--diff-filter=ADMRTU",
             "-z",
             &commit,
@@ -163,7 +181,7 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
         if !is_working_file(root, &current)? {
             continue;
         }
-        if status != b"A" && is_rust_file(&path) {
+        if compare_findings && status != b"A" && is_rust_file(&path) {
             previous_paths.push((current.clone(), path));
         }
         selected.insert(current);
@@ -180,11 +198,13 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
                 manifests.insert(path);
                 continue;
             }
-            if is_rust_file(&path) && is_working_file(root, &path)? && selected.insert(path.clone())
-            {
+            if is_rust_file(&path) && is_working_file(root, &path)? {
+                let newly_selected = selected.insert(path.clone());
                 // A path removed from the index can be untracked again
                 // while still having a source in the comparison commit.
-                previous_paths.push((path.clone(), path));
+                if newly_selected && compare_findings {
+                    previous_paths.push((path.clone(), path));
+                }
             }
         }
     }
@@ -208,7 +228,7 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
         }
     }
 
-    let affected = changed_manifest_dirs(root, &tree, manifests)?;
+    let affected = changed_manifest_dirs(root, &tree, manifests, compare_findings)?;
     if !affected.is_empty() {
         // The scanner uses the nearest manifest in each snapshot. A nested
         // manifest present in both snapshots with an unchanged dependency
@@ -233,7 +253,9 @@ pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline,
                     .is_some_and(|dir| affected.contains(dir))
                 && is_working_file(root, path)?
             {
-                previous.insert(path.clone(), target.clone());
+                if compare_findings {
+                    previous.insert(path.clone(), target.clone());
+                }
                 selected.insert(path.clone());
             }
         }
@@ -257,29 +279,52 @@ fn changed_manifest_dirs(
     root: &Path,
     tree: &BTreeMap<PathBuf, Target>,
     manifests: BTreeSet<PathBuf>,
+    compare_findings: bool,
 ) -> Result<BTreeSet<PathBuf>, String> {
     let mut reader = SourceReader::new(root);
     let mut changed = BTreeSet::new();
     for path in manifests {
         let current = read_manifest(root, &path)?;
-        let previous = tree
-            .get(&path)
-            .map(|target| reader.read(target))
-            .transpose()?;
-        let dev_only = |manifest: Option<&str>| {
-            manifest
-                .map(parse_dev_only_crates)
-                .transpose()
-                .map_err(|error| format!("{}: {error}", path.display()))
+        let dev_only = |manifest: &str| {
+            parse_dev_only_crates(manifest).map_err(|error| format!("{}: {error}", path.display()))
         };
-        if dev_only(current.as_deref())? != dev_only(previous.as_deref())?
-            && let Some(parent) = path.parent()
-        {
+        let current = current.as_deref().map(dev_only).transpose()?;
+        // A malformed old manifest cannot establish unchanged coverage.
+        // A current-only scan can review its repair; a baseline comparison
+        // must still reject an invalid comparison snapshot.
+        let differs = match tree.get(&path) {
+            Some(target) if compare_findings => current != Some(dev_only(&reader.read(target)?)?),
+            Some(target) => match manifest_context(&mut reader, target)? {
+                Some(previous) => current != Some(previous),
+                None => true,
+            },
+            None => current.is_some(),
+        };
+        if differs && let Some(parent) = path.parent() {
             changed.insert(parent.to_path_buf());
         }
     }
     reader.finish()?;
     Ok(changed)
+}
+
+// Invalid previous manifest syntax or encoding cannot prove unchanged
+// dependency context. Propagate actual source/Git I/O failures separately.
+fn manifest_context(
+    reader: &mut SourceReader<'_>,
+    target: &Target,
+) -> Result<Option<BTreeSet<String>>, String> {
+    reader.with_source(target, |input| {
+        let mut bytes = Vec::new();
+        input.read_to_end(&mut bytes)?;
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            return Ok(None);
+        };
+        match parse_dev_only_crates(text) {
+            Ok(context) => Ok(Some(context)),
+            Err(_) => Ok(None),
+        }
+    })
 }
 
 pub(crate) fn read_manifest(root: &Path, path: &Path) -> Result<Option<String>, String> {

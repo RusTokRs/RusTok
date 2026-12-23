@@ -416,7 +416,9 @@ console.log('Verifying tenant_cache_architecture_guard invariants...');
   const tenantGeneration = source('apps/server/src/services/tenant_cache_generation.rs');
   assert(!tenant.includes('redis::cmd('), 'tenant middleware must use the Cache owner');
   assert(tenantGeneration.includes('.bump_cache_backend_generation(TENANT_CACHE_BACKEND_PREFIX)'), 'must bump through the Cache owner');
-  assert(tenantGeneration.includes('.read_verified_shared(TENANT_CACHE_BACKEND_PREFIX)'), 'must read through the Cache owner');
+  assert(tenantGeneration.includes('.read_authoritative_backend_generation(TENANT_CACHE_BACKEND_PREFIX)'), 'must read through the Cache owner');
+  const backend = source('crates/modules/rustok-cache/src/backend_generation.rs');
+  assert(backend.includes('.read_verified_shared(prefix)'), 'owner must reject local fallback for shared generation');
   assert(/generation_timeout\(\s*self.operation_timeout,\s*"generation INCR",\s*redis::cmd\("INCR"\)/.test(generation), 'owner must bound INCR');
   assert(/generation_timeout\(\s*self.operation_timeout,\s*"generation GET",\s*redis::cmd\("GET"\)/.test(generation), 'owner must bound GET');
 }

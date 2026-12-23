@@ -2604,8 +2604,13 @@ fn manifest_only_baseline_stops_at_unchanged_nested_crates() {
     git(root, &["add", "--", "owner/added/Cargo.toml"]);
     fs::remove_file(root.join("owner/removed/Cargo.toml")).unwrap();
 
-    for flags in [&["--diff", "HEAD"][..], &["--changed"]] {
-        let args = [flags, &["--only-new", "--strict", "--json"]].concat();
+    for flags in [
+        &["--diff", "HEAD", "--only-new"][..],
+        &["--changed", "--only-new"],
+        &["--diff", "HEAD"],
+        &["--changed"],
+    ] {
+        let args = [flags, &["--strict", "--json"]].concat();
         let output = doctor(root, &args);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -2640,6 +2645,73 @@ fn manifest_only_baseline_stops_at_unchanged_nested_crates() {
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0]["file"], "owner/shield/src/legacy.rs");
     assert_eq!(failures[0]["baseline"], true);
+    let current = doctor(root, &["--diff", "HEAD", "--strict", "--json"]);
+    assert_eq!(current.status.code(), Some(1), "{current:?}");
+    let report: Value = serde_json::from_slice(&current.stdout).unwrap();
+    assert_eq!(report["scanned_files"], affected.len() + 1);
+    assert_eq!(report["ast_parse_failures"], json!([]));
+}
+
+#[test]
+fn current_diff_manifest_only_review_handles_repair_and_version_only_changes() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let manifest = root.join("Cargo.toml");
+    let regular = "[dependencies]\nhelper = '1'\n";
+    fs::write(root.join("lib.rs"), "use helper::Thing;\n").unwrap();
+    fs::write(&manifest, [0xff]).unwrap();
+    let commit = |message| {
+        git(root, &["add", "--all"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Doctor Test",
+                "-c",
+                "user.email=doctor@example.invalid",
+                "commit",
+                "-qm",
+                message,
+            ],
+        );
+    };
+    commit("broken manifest");
+    let current_selectors = [&["--changed"][..], &["--diff", "HEAD"]];
+    let check = |code, files| {
+        for flags in current_selectors {
+            let output = doctor(root, &[flags, &["--strict", "--json"]].concat());
+            assert_eq!(output.status.code(), Some(code), "{output:?}");
+            if code == 2 {
+                assert!(output.stdout.is_empty());
+                assert!(String::from_utf8_lossy(&output.stderr).contains("Cargo.toml"));
+            } else {
+                let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(report["scanned_files"], files);
+                assert_eq!(report["total_findings"], 0);
+                assert!(report.get("baseline").is_none_or(Value::is_null));
+            }
+        }
+    };
+    fs::write(&manifest, regular).unwrap();
+    check(0, 1);
+    let comparison = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(comparison.status.code(), Some(2), "{comparison:?}");
+    commit("repaired manifest");
+
+    fs::write(&manifest, "[dependencies]\nhelper = '2'\n").unwrap();
+    check(0, 0);
+    fs::write(&manifest, [0xff]).unwrap();
+    check(2, 0);
+    for flags in current_selectors {
+        let output = doctor(root, &[&["hotspots"][..], flags, &["--json"]].concat());
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["selected_files"], 0);
+    }
 }
 
 #[test]

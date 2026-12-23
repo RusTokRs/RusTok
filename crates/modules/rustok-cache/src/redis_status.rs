@@ -140,8 +140,8 @@ impl CacheService {
             .await;
             let mut connection = match connection {
                 Ok(Ok(connection)) => connection,
-                Ok(Err(error)) => {
-                    return degraded_status(format!("Redis connection failed: {error}"));
+                Ok(Err(_)) => {
+                    return degraded_status("Redis connection failed".into());
                 }
                 Err(_) => {
                     return degraded_status(format!(
@@ -162,11 +162,10 @@ impl CacheService {
                     // without pretending the transport is down.
                     self.verify_recovered_state().await
                 }
-                Ok(Ok(response)) => degraded_status(format!(
-                    "Redis PING returned an unexpected response: {}",
-                    bounded_error(response)
-                )),
-                Ok(Err(error)) => degraded_status(format!("Redis PING failed: {error}")),
+                // Replies and SDK errors can contain backend-supplied text or
+                // credentials. A health report exposes only the failure category.
+                Ok(Ok(_)) => degraded_status("Redis PING returned an unexpected response".into()),
+                Ok(Err(_)) => degraded_status("Redis PING failed".into()),
                 Err(_) => degraded_status(format!(
                     "Redis PING timed out after {} ms",
                     REDIS_STATUS_TIMEOUT.as_millis()
@@ -196,17 +195,17 @@ impl CacheService {
     /// generation is safe exactly then. Both outcomes are reported separately from connectivity.
     #[cfg(feature = "redis-cache")]
     async fn verify_recovered_state(&self) -> RedisCacheStatus {
-        let mut recovery_errors: Vec<String> = Vec::new();
+        let mut recovery_errors = Vec::new();
         let mut reconciled = true;
 
-        if let Err(error) = self.reconcile_local_state().await {
+        if self.reconcile_local_state().await.is_err() {
             reconciled = false;
-            recovery_errors.push(format!("local fallback reconciliation failed: {error}"));
+            recovery_errors.push("local fallback reconciliation failed");
         }
 
         let report = self.recover_registered_backend_generations().await;
-        if let Some(error) = &report.error {
-            recovery_errors.push(error.clone());
+        if report.error.is_some() {
+            recovery_errors.push("shared generation recovery failed or remains pending");
         }
 
         let recovery_error = if recovery_errors.is_empty() {

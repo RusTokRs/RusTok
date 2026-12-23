@@ -106,8 +106,13 @@ cargo xtask doctor hygiene --changed --only-new --json
 Rust file. It finds Git-detected renames and uses the matching Cargo manifest
 from each version. The `--changed` selection compares against HEAD and includes
 untracked files. `--diff REF` compares directly with the specified commit and
-selects tracked changes. A change to the development-only dependency set
-also checks otherwise unchanged Rust files governed by the affected manifest.
+selects tracked changes. In both ordinary and `--only-new` hygiene reports,
+a change to the development-only dependency set also checks otherwise unchanged
+Rust files governed by the affected manifest. Ordinary reports read current
+source bodies only; they can review a repaired old malformed manifest, while
+a comparison of new findings needs a valid baseline. A malformed current
+manifest fails the scan. Version-only changes do not expand the selection.
+Hotspots keeps the changed-Rust-only selection.
 A nested crate with the same manifest dependency context in both snapshots
 is not pulled in by its parent's change. Changes to its own development-only
 dependency set or source files still trigger a scan in their own right.

@@ -64,7 +64,10 @@ case, while lexical findings remain available. Findings include both potential
 impact and confidence, along with their evidence source. Only high-confidence
 findings meet a failure threshold.
 The scanner selects full files in Git modes and reads staged content from Git
-index blobs.
+index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
+when their manifest's development-only dependency context changes; hotspots
+still selects changed Rust files only. Ordinary working-tree reports review
+current findings without requiring old Rust bodies to parse.
 
 Native Rust engineering checks are implemented in Doctor's own syn AST pass:
 borrowed clone/owned-conversion candidates (including immediate

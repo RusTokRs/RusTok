@@ -94,9 +94,13 @@ impl TenantGenerationDeliveryGate {
     }
 
     async fn ensure_listener_ready(&self, ctx: &ServerRuntimeContext) -> Result<()> {
-        let redis_configured = self.cache.redis_configuration_present();
+        let shared_required = self
+            .cache
+            .invalidations()
+            .subscription_plan()
+            .requires_shared_delivery();
         let snapshot = tenant_cache_generation_listener_snapshot(ctx).await;
-        if tenant_generation_listener_ready(redis_configured, &snapshot) {
+        if tenant_generation_listener_ready(shared_required, &snapshot) {
             return Ok(());
         }
 
