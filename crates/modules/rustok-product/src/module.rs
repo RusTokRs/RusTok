@@ -19,6 +19,21 @@ use sea_orm_migration::MigrationTrait;
 
 use crate::{migrations, seo_targets};
 
+pub const PRODUCT_INDEX_REFRESH_TOPIC: &str = "domain";
+pub const PRODUCT_INDEX_REFRESH_CONSUMER_GROUP: &str = "rustok-product-index-refresh";
+pub const PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED_ENV: &str =
+    "RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED";
+pub const PRODUCT_INDEX_REFRESH_CONSUMER: rustok_events::PersistentEventConsumerDeclaration =
+    rustok_events::PersistentEventConsumerDeclaration {
+        worker: "Product Index refresh consumer",
+        topic: PRODUCT_INDEX_REFRESH_TOPIC,
+        group: PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
+        enable: rustok_events::ConsumerEnableFlag::DefaultOff {
+            name: PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED_ENV,
+            extended_boolean: true,
+        },
+    };
+
 /// Typed marker proving that `ProductModule` participated in runtime extension registration.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProductRuntimeSelected;
@@ -72,6 +87,12 @@ impl RusToKModule for ProductModule {
 
     async fn health(&self) -> HealthStatus {
         HealthStatus::Healthy
+    }
+
+    fn persistent_event_consumers(
+        &self,
+    ) -> &'static [rustok_events::PersistentEventConsumerDeclaration] {
+        &[PRODUCT_INDEX_REFRESH_CONSUMER]
     }
 
     fn register_runtime_extensions(

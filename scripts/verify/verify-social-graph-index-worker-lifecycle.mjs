@@ -85,9 +85,11 @@ for (const marker of [
   requireText("event runtime", files.eventFactory, marker);
 }
 
+requireText("Social Graph owner subscription", readFileSync("crates/modules/rustok-social-graph/src/module.rs", "utf8"), "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED");
+requireText("Events enablement", readFileSync("crates/modules/rustok-events-module/src/subscription_inventory.rs", "utf8"), "Err(std::env::VarError::NotPresent) => Ok(false)");
 for (const marker of [
-  "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED",
-  "Err(env::VarError::NotPresent) => Ok(false)",
+  "SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED_ENV as ENABLE_ENV",
+  "persistent_consumer_enabled(SOCIAL_GRAPH_INDEX_CONSUMER)",
   ".contract_consumer_source()",
   "source == ContractConsumerSource::Journal",
   "SocialGraphIndexConsumer::open_standalone",

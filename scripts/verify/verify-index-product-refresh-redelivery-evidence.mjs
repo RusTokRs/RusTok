@@ -21,6 +21,7 @@ const runnerPath = '.github/workflows/index-product-refresh-redelivery-evidence.
 const harness = read(harnessPath);
 const contract = JSON.parse(read(contractPath));
 const guide = read(guidePath);
+const productOwner = read('crates/modules/rustok-product/src/module.rs');
 const host = read('apps/server/src/services/product_index_refresh_worker.rs');
 const bridge = read('crates/modules/rustok-distribution/src/product_index/refresh_event.rs');
 const genericWorker = read('crates/modules/rustok-index/src/application/source_refresh_event.rs');
@@ -44,6 +45,16 @@ if (contract.database_url_fallback !== null) {
 }
 if (contract.consumer_group !== 'rustok-product-index-refresh' || contract.topic !== 'domain') {
   fail('machine contract drifted from the production Product refresh Iggy route');
+}
+
+for (const marker of [
+  'RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED',
+  'PRODUCT_INDEX_REFRESH_TOPIC: &str = "domain"',
+  'PRODUCT_INDEX_REFRESH_CONSUMER_GROUP: &str = "rustok-product-index-refresh"',
+  'fn persistent_event_consumers(',
+  '&[PRODUCT_INDEX_REFRESH_CONSUMER]',
+]) {
+  requireMarker(productOwner, marker, 'Product owner persistent consumer declaration');
 }
 
 for (const marker of [
@@ -121,8 +132,9 @@ for (const marker of [
 }
 
 for (const marker of [
-  'PRODUCT_INDEX_REFRESH_TOPIC: &str = "domain"',
-  'PRODUCT_INDEX_REFRESH_CONSUMER_GROUP: &str = "rustok-product-index-refresh"',
+  'PRODUCT_INDEX_REFRESH_TOPIC',
+  'PRODUCT_INDEX_REFRESH_CONSUMER_GROUP',
+  'persistent_consumer_enabled(PRODUCT_INDEX_REFRESH_CONSUMER)',
   'persist_index_source_refresh(',
   'ProductIndexRefreshEvent::LocaleRefreshRequested',
   'ProductIndexRefreshEvent::VariantRefreshRequested',

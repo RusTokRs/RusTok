@@ -108,7 +108,7 @@ export function ThreadPanel({
       />
       <div ref={navigation.postsRef} className="min-w-0 space-y-4 rounded-[1.75rem] border border-border bg-card p-4 shadow-sm overflow-hidden">
         {/* Topic Header & Meta */}
-        <div className="space-y-3">
+        <div data-thread-post-number={1} tabIndex={-1} className="scroll-mt-24 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
               <TopicStatusLabel status={topic.status} />
@@ -175,7 +175,6 @@ export function ThreadPanel({
           <div
             data-forum-post
             data-forum-quote-body
-            data-thread-post-number={1}
             data-target-kind="TOPIC"
             data-target-id={topic.id}
             data-content-locale={topic.effectiveLocale}
@@ -204,7 +203,7 @@ export function ThreadPanel({
         </div>
 
         {/* Replies Section */}
-        <div className="space-y-3 pt-2">
+        <div data-forum-thread-replies="" className="space-y-3 pt-2">
           {focusReplyMissing && focusReplyId && (hasMoreReplies ? (
             <button type="button" disabled={isLoadingReplies}
               onClick={() => onContinueToReply?.(focusReplyId)}
@@ -228,7 +227,7 @@ export function ThreadPanel({
               {canReply ? forum('noRepliesYet') : forum('repliesClosed')}
             </p>
           ) : (
-            <div className="space-y-3">
+            <div data-forum-reply-list="" className="space-y-3">
               {replies.map((reply, index) => {
                 const permalink = forumReplyHref(topic, reply.id);
                 return <article

@@ -291,9 +291,8 @@ async fn prepare_event_runtime(
         &stop.subscribe(),
         |requirements| prepare_delivery_effects(ctx, &cache, requirements),
         |journal| {
-            crate::services::event_delivery_settings_service::required_iggy_consumer_groups(
-                journal,
-                Some(ctx),
+            crate::services::event_delivery_settings_service::required_event_consumer_groups(
+                ctx, journal, true,
             )
             .map_err(|error| RuntimePreparationError::Configuration(error.to_string()))
         },

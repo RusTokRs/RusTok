@@ -106,3 +106,19 @@ for (const worker of ["product_index_refresh_worker.rs", "forum_search_contract_
   assert(!source.includes(".requires_iggy()"), worker + " chooses a backend in the host");
 }
 console.log("Events owns schema, module/lag diagnostics and persistent consumer source admission");
+
+
+const inventory = read("crates/modules/rustok-events-module/src/subscription_inventory.rs");
+assert(control.includes("rustok_events_module::compose_required_consumer_groups("));
+for (const domain of ["mod-product", "mod-forum", "mod-social_graph", "PRODUCT_INDEX_REFRESH_CONSUMER_GROUP", "FORUM_SEARCH_CONTRACT_CONSUMER_GROUP", "SOCIAL_GRAPH_INDEX_CONSUMER_GROUP"]) {
+  assert(!control.includes(domain), "host enumerates domain consumer group: " + domain);
+}
+assert(inventory.includes(".persistent_event_consumers()"));
+assert(inventory.includes("selection.contains(owner)"));
+assert(admission.includes("module_registry_contributes_an_external_owner_without_host_registration"));
+const journal = read("crates/modules/rustok-iggy/src/postgres_journal.rs");
+const retirement = journal.split("pub async fn prepare_retirement(")[1].split("pub async fn verify_installation_admission(")[0];
+assert(retirement.indexOf("first_subscription_inventory(&self.db, route)") < retirement.indexOf("retirement_required_groups("));
+assert(retirement.indexOf("retirement_required_groups(") < retirement.indexOf("verify_topic_drain("));
+assert(retirement.indexOf("verify_topic_drain(") < retirement.indexOf("verify_first_subscription_inventory("));
+console.log("Events owns generic subscription inventory; retirement retains persisted historical groups");

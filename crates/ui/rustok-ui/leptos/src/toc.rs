@@ -50,6 +50,9 @@ pub fn TableOfContents(
     /// Optional owner-controlled current section, e.g. the forum timeline.
     #[prop(optional)]
     active_item_id: Option<Signal<String>>,
+    /// Optional owner-held mobile disclosure. Desktop stays expanded.
+    #[prop(optional)]
+    mobile_open: Option<RwSignal<bool>>,
     #[prop(default = String::new())] html: String,
     #[prop(optional)] locale: Option<String>,
     #[prop(optional)] title: Option<String>,
@@ -78,7 +81,12 @@ pub fn TableOfContents(
 
     let custom_cls = (!class.is_empty()).then_some(class.as_str());
     let nav_class = toc_nav_classes(sticky, custom_cls);
-    let header_class = toc_header_classes();
+    let header_class = if mobile_open.is_some() {
+        toc_header_classes().replacen("flex ", "hidden lg:flex ", 1)
+    } else {
+        toc_header_classes().to_owned()
+    };
+    let mobile_title = effective_title.clone();
     let list_class = toc_list_classes();
     let aria_title = effective_title.clone();
     let list_ref = NodeRef::<leptos::html::Ul>::new();
@@ -87,9 +95,19 @@ pub fn TableOfContents(
     // scrollport. No focus changes or document scrolling are involved.
     #[cfg(target_arch = "wasm32")]
     if let Some(active) = active_item_id {
-        use leptos::leptos_dom::helpers::request_animation_frame;
+        use leptos::ev;
+        use leptos::leptos_dom::helpers::{request_animation_frame, window_event_listener};
 
+        let (viewport_revision, set_viewport_revision) = signal(0_u32);
+        if mobile_open.is_some() {
+            let resize = window_event_listener(ev::resize, move |_| {
+                let _ = set_viewport_revision.try_update(|value| *value = value.wrapping_add(1));
+            });
+            on_cleanup(move || resize.remove());
+        }
         Effect::new(move |_| {
+            let _ = viewport_revision.get();
+            let _ = mobile_open.map(|open| open.get());
             let selected = active.get();
             if selected.is_empty() || list_ref.get().is_none() {
                 return;
@@ -101,7 +119,7 @@ pub fn TableOfContents(
                 let Some(list) = list_ref.try_get_untracked().flatten() else {
                     return;
                 };
-                if list.scroll_height() <= list.client_height() {
+                if list.client_height() == 0 || list.scroll_height() <= list.client_height() {
                     return;
                 }
                 let Some(item) = list
@@ -133,6 +151,14 @@ pub fn TableOfContents(
             aria-label=aria_title
             class=nav_class
         >
+            {mobile_open.map(|open| view! {
+                <button type="button" aria-expanded=move || open.get().to_string()
+                    on:click=move |_| open.update(|value| *value = !*value)
+                    class="flex w-full min-w-0 items-center justify-between gap-2 text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground lg:hidden">
+                    <span>{mobile_title}</span>
+                    <span aria-hidden="true" class="text-base leading-none">{move || if open.get() { "−" } else { "+" }}</span>
+                </button>
+            })}
             <div data-slot="toc-header" class=header_class>
                 <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -156,7 +182,13 @@ pub fn TableOfContents(
                 node_ref=list_ref
                 role="list"
                 data-slot="toc-list"
-                class=list_class
+                class=move || {
+                    if mobile_open.is_some_and(|open| !open.get()) {
+                        format!("{list_class} hidden lg:block")
+                    } else {
+                        list_class.to_owned()
+                    }
+                }
             >
                 {resolved_items
                     .into_iter()

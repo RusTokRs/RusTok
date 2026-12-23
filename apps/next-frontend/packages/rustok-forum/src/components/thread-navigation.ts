@@ -115,3 +115,14 @@ export function findThreadPostIndex(
   }
   return Math.max(0, low - 1);
 }
+
+/** These direct paths address only forum-owned post roots, not rich-text descendants. */
+export const FORUM_REPLY_POST_SELECTOR =
+  ':scope > [data-forum-thread-replies] > [data-forum-reply-list] > article[data-thread-post-number]';
+const FORUM_OPENING_POST_SELECTOR = ':scope > [data-thread-post-number="1"]';
+
+export function forumThreadPostSelector(post?: number): string {
+  if (post === undefined) return `${FORUM_OPENING_POST_SELECTOR}, ${FORUM_REPLY_POST_SELECTOR}`;
+  if (post === 1) return FORUM_OPENING_POST_SELECTOR;
+  return `${FORUM_REPLY_POST_SELECTOR}[data-thread-post-number="${post}"]`;
+}

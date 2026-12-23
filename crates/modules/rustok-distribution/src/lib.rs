@@ -51,6 +51,8 @@ mod static_write_admission;
 pub use static_write_admission::{
     attach_standalone_blog_admission, blog_scheduled_publish_admission,
 };
+#[cfg(all(feature = "mod-forum", feature = "mod-profiles"))]
+mod forum_profiles;
 #[cfg(feature = "mod-product")]
 pub mod product_index;
 #[cfg(feature = "mod-product")]
@@ -59,8 +61,6 @@ mod product_scope;
 pub mod product_search;
 #[cfg(feature = "mod-product")]
 mod product_taxonomy_port;
-#[cfg(all(feature = "mod-forum", feature = "mod-profiles"))]
-mod forum_profiles;
 #[cfg(all(feature = "mod-forum", feature = "mod-profiles"))]
 pub use forum_profiles::in_process_forum_profiles_mention_reader;
 #[cfg(feature = "mod-profiles")]

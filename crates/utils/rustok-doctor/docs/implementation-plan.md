@@ -696,6 +696,51 @@ strict Doctor Clippy and fmt passed. Strict delta against `3d4a23f`:
 or AST failures, exit 0, byte-identical JSON at worker settings 1/4.
 No new rule IDs, owner edits, Product scans or manual full CI.
 
+### Per-item captured-collection membership filters — 2026-12-23
+
+Continued PR #4925 at `2c4690ada35af202fe7b3834ba01bfd49f219536`;
+refreshed main from `57312271` to `c9d64dd8be42b874abe63d51a88f9a1263dec58b`.
+Doctor, workflow, dependency/toolchain and selected witness sources are unchanged.
+Extend the existing `P-RUST-REPEATED-LINEAR-LOOKUP` without a new ID.
+A direct iterator iter/into_iter/keys filter can repeat an any() key
+search over a captured collection for every outer item. Match only an
+expression-only leading positive/negated search or the first side of &&,
+a paired equality with simple field/deref keys, and a distinct captured
+local. Option filters, row-independent keys or row-owned collections, arbitrary
+predicates, same-collection searches, effects before the search and
+unprojected same-reference scalar comparisons remain unassessed.
+
+Actual selected 14-file non-Product replay: zero to three findings, no
+removals or AST failures. AI router:270 scans its growing-selected
+candidate snapshot in the remaining-provider filter; RBAC ports:76
+searches its Vec<String> of matched permissions for each requested
+permission; Modules settings:619 scans declared_object_keys (Vec<String>)
+for each JSON object key. Eleven other files show no additions: Pages
+native_layout/homepage_admin/core/route, PageBuilder scenario selector,
+Translation machine operations, Pricing storefront core, Index
+postgres_query_sql, Inventory ports, MCP access and API request.
+The set-backed Inventory and Pages controls remain clean; Option filters,
+row-owned collections and non-key predicates remain outside the shape.
+MCP direct contains and API Option filtering are not proven by this
+matcher; do not treat no addition as proof of optimality or repeat this
+screen without new evidence.
+
+A typed Rust 1.100.1 optimized replay used 5,000 input items and 5,000
+membership items, preserving duplicates, rejection, order and exact
+output. Median linear vs indexed BTreeSet (including construction):
+AI 5.884 vs 0.265 ms, RBAC 53.922 vs 0.573 ms, Modules 60.450 vs
+0.724 ms. The replay uses reduced numeric IDs and string keys, not a
+production benchmark or a guarantee for small inputs. Clippy
+all/pedantic/nursery emitted no warning on the three search shapes;
+only unrelated benchmark formatting/naming observations. The old
+fixture reported zero of four findings; three focused repeated-lookup
+tests now pass, including original mappings and for-loop regressions.
+Strict Doctor Clippy, fmt and staged remediation/architecture guard passed;
+strict delta over three changed Rust files: zero new findings or AST failures,
+one matching baseline finding omitted, exit 0, byte-identical JSON at worker
+settings 1/4.
+No owner edits, Product scans, new native rules or manual full CI.
+
 ### Plan status and release boundary
 
 | Phase | Current status |

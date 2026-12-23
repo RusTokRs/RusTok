@@ -1492,6 +1492,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Review whether searching by reference and cloning only the selected value preserves ownership, predicate behavior and drop timing. Keep an independent snapshot if required.",
             );
         }
+        if method == "filter"
+            && let Some(line) = linear_lookup::filter_membership(item)
+        {
+            self.add(
+                line,
+                RUST_REPEATED_LINEAR_LOOKUP,
+                "Repeated Linear Key Membership in an Iterator Filter",
+                Severity::Medium,
+                "An iterator filter searches the same captured collection with any() for each outer item, comparing their keys. Standard slice or Vec iterators can require a scan per item.",
+                "Measure the input sizes. Review a reusable membership index where equality and key freshness permit; preserve outer order, duplicates, predicate effects and rejection semantics.",
+            );
+        }
         if matches!(method.as_str(), "map" | "filter_map")
             && let Some(line) = linear_lookup::mapping(item)
         {

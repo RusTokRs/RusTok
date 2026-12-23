@@ -6,6 +6,9 @@ use crate::contract::{ContractEventPayload, EventContract, sealed};
 use crate::validation::{EventValidationError, ValidateEvent, validators};
 use crate::{EventSchema, FieldSchema};
 
+pub const FORUM_SEARCH_CONTRACT_CONSUMER_GROUP: &str = "rustok-search-forum-projection-v1";
+pub const FORUM_SEARCH_CONTRACT_TOPIC: &str = "domain";
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, JsonSchema)]
 #[serde(tag = "type", content = "data")]
 pub enum ForumSearchProjectionEvent {

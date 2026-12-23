@@ -25,7 +25,7 @@ export function focusForumReplyPost(replyId: string, root: HTMLElement | null): 
     return false;
   }
   const target = root?.querySelector<HTMLElement>(
-    `[data-forum-post][data-target-kind="REPLY"][data-target-id="${replyId}"]`
+    `:scope > [data-forum-thread-replies] > [data-forum-reply-list] > article[data-thread-post-number][data-forum-post][data-target-kind="REPLY"][data-target-id="${replyId}"]`
   );
   if (!target) {
     return false;

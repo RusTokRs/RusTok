@@ -3937,6 +3937,53 @@ fn fixture() {
 }
 
 #[test]
+fn repeated_linear_lookup_reviews_filter_membership_by_outer_key() {
+    let source = r#"
+fn inspect() {
+    let remaining = providers.iter().filter(|provider| {
+        !candidates.iter().any(|candidate| candidate.id == provider.id) // report here
+            && provider_allowed(provider)
+    });
+    let missing = request.permissions.iter().filter(|permission| {
+        !matched_permissions.iter().any(|matched| matched == *permission) // report here
+    });
+    let unknown = object.keys().filter(|candidate| !allowed_keys.iter().any(|allowed| allowed == *candidate)); // report here
+    let matches = rows.into_iter().filter(|row| reference.iter().any(|entry| row.id == entry.id)); // report here
+    let indexed = rows.iter().filter(|row| index.contains(&row.id));
+    let singleton = maybe_row.filter(|row| reference.iter().any(|entry| row.id == entry.id));
+    let own_collection = rows.iter().filter(|row| row.entries.iter().any(|entry| row.id == entry.id));
+    let same_collection = rows.iter().filter(|row| rows.iter().any(|entry| row.id == entry.id));
+    let fixed = rows.iter().filter(|row| reference.iter().any(|entry| entry.id == fixed));
+    let other_key = rows.iter().filter(|row| reference.iter().any(|entry| row.id == entry.other()));
+    let side_effect = rows.iter().filter(|row| { observe(); reference.iter().any(|entry| row.id == entry.id) });
+    let alternative = rows.iter().filter(|row| reference.iter().any(|entry| row.id == entry.id) || enabled(row));
+    let scalar_clippy = rows.iter().filter(|row| reference.iter().any(|entry| entry == row));
+    let captured_shadow = rows.iter().filter(|reference| reference.iter().any(|entry| entry.id == reference.id));
+}
+#[cfg(test)]
+fn fixture() {
+    let remaining = providers.iter().filter(|provider| candidates.iter().any(|candidate| candidate.id == provider.id));
+}
+"#;
+    syn::parse_file(source).expect("valid Rust syntax");
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report here").then_some(index + 1))
+        .collect();
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/filter_lookup.rs"), source)
+        .into_iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-REPEATED-LINEAR-LOOKUP")
+        .map(|finding| {
+            assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+            assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+            finding.line
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn repeated_linear_lookup_reports_inner_search_by_outer_key() {
     let source = r#"
 fn sample(rows: &[Row], keys: &[Item], owned: Vec<Item>, fixed: &str) {

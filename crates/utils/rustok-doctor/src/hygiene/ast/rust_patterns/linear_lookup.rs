@@ -185,6 +185,97 @@ pub(super) fn mapping(mapping: &ExprMethodCall) -> Option<usize> {
     search(&init.expr, outer, &[], Scope::Mapping)
 }
 
+// A leading existential membership test in an iterator filter. Unlike an
+// Option::filter, an iterator repeats the predicate for each outer element.
+// Reject arbitrary boolean trees, effects before the search and row-local
+// collections; the trailing conjunct need not be interpreted.
+pub(super) fn filter_membership(filter: &ExprMethodCall) -> Option<usize> {
+    if !filter.attrs.is_empty() || filter.turbofish.is_some() || filter.args.len() != 1 {
+        return None;
+    }
+    let Expr::MethodCall(iter) = strip_parens(&filter.receiver) else {
+        return None;
+    };
+    if !iter.attrs.is_empty()
+        || iter.turbofish.is_some()
+        || !iter.args.is_empty()
+        || !(iter.method == "iter" || iter.method == "into_iter" || iter.method == "keys")
+    {
+        return None;
+    }
+    let source = captured_root(&iter.receiver, Scope::For)?;
+    let (outer, body) = unary_closure(filter.args.first()?)?;
+    let body = match strip_parens(body) {
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+            let [Stmt::Expr(tail, None)] = block.block.stmts.as_slice() else {
+                return None;
+            };
+            tail
+        }
+        body => body,
+    };
+    let first = match strip_parens(body) {
+        Expr::Binary(binary) if binary.attrs.is_empty() && matches!(binary.op, BinOp::And(_)) => {
+            &*binary.left
+        }
+        body => body,
+    };
+    let first = match strip_parens(first) {
+        Expr::Unary(unary) if unary.attrs.is_empty() && matches!(unary.op, UnOp::Not(_)) => {
+            &*unary.expr
+        }
+        first => first,
+    };
+    let Expr::MethodCall(any) = strip_parens(first) else {
+        return None;
+    };
+    if any.method != "any"
+        || !any.attrs.is_empty()
+        || any.turbofish.is_some()
+        || any.args.len() != 1
+    {
+        return None;
+    }
+    let Expr::MethodCall(inner_iter) = strip_parens(&any.receiver) else {
+        return None;
+    };
+    if inner_iter.method != "iter"
+        || !inner_iter.attrs.is_empty()
+        || inner_iter.turbofish.is_some()
+        || !inner_iter.args.is_empty()
+    {
+        return None;
+    }
+    let captured = local_path_name(&inner_iter.receiver)?;
+    if captured == outer || captured == source {
+        return None;
+    }
+    let (inner, predicate) = unary_closure(any.args.first()?)?;
+    let Expr::Binary(equal) = strip_parens(predicate) else {
+        return None;
+    };
+    if !pair_equality(predicate, inner, outer, Scope::Mapping) {
+        return None;
+    }
+    // Simple same-reference equality is the manual_contains lint's domain.
+    // The witnessed distinct shapes project a field or dereference the
+    // filter's additional reference level.
+    let projected = |value: &Expr| {
+        matches!(
+            strip_parens(value),
+            Expr::Field(_)
+                | Expr::Unary(syn::ExprUnary {
+                    op: UnOp::Deref(_),
+                    ..
+                })
+        )
+    };
+    if !projected(&equal.left) && !projected(&equal.right) {
+        return None;
+    }
+    Some(any.method.span().start().line)
+}
+
 fn direct_iterable(expr: &Expr) -> bool {
     let expr = match strip_parens(expr) {
         Expr::Reference(reference)

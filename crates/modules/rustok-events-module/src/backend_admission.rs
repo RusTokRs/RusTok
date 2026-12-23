@@ -20,6 +20,10 @@ impl EventModuleSelection {
         }
     }
 
+    pub fn contains(&self, slug: &str) -> bool {
+        self.installed.contains(slug)
+    }
+
     pub fn supports_profile(&self, profile: EventDeliveryProfile) -> bool {
         self.require_profile(profile).is_ok()
     }
@@ -73,6 +77,70 @@ impl std::error::Error for BackendNotInstalled {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "profile-control")]
+    const THIRD_PARTY: rustok_events::PersistentEventConsumerDeclaration =
+        rustok_events::PersistentEventConsumerDeclaration {
+            worker: "External native owner",
+            topic: "domain",
+            group: "third-party.contract",
+            enable: rustok_events::ConsumerEnableFlag::Always,
+        };
+    #[cfg(feature = "profile-control")]
+    struct ExternalOwner;
+    #[cfg(feature = "profile-control")]
+    impl rustok_core::MigrationSource for ExternalOwner {
+        fn migrations(&self) -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> {
+            Vec::new()
+        }
+    }
+    #[cfg(feature = "profile-control")]
+    #[async_trait::async_trait]
+    impl rustok_core::RusToKModule for ExternalOwner {
+        fn slug(&self) -> &'static str {
+            "third-party"
+        }
+        fn name(&self) -> &'static str {
+            "External owner"
+        }
+        fn description(&self) -> &'static str {
+            "Fixture"
+        }
+        fn version(&self) -> &'static str {
+            "1"
+        }
+        fn persistent_event_consumers(
+            &self,
+        ) -> &'static [rustok_events::PersistentEventConsumerDeclaration] {
+            &[THIRD_PARTY]
+        }
+    }
+
+    #[cfg(feature = "profile-control")]
+    #[test]
+    fn module_registry_contributes_an_external_owner_without_host_registration() {
+        let registry = rustok_core::ModuleRegistry::new().register(ExternalOwner);
+        let empty = std::collections::BTreeMap::new();
+        let selected = EventModuleSelection::from_slugs(["third-party"]);
+        let groups =
+            crate::compose_required_consumer_groups(&registry, Some(&selected), &empty).unwrap();
+        assert_eq!(groups["domain"], vec![THIRD_PARTY.group]);
+        assert!(
+            crate::compose_required_consumer_groups(
+                &registry,
+                Some(&EventModuleSelection::default()),
+                &empty
+            )
+            .is_err()
+        );
+        let reserved = std::collections::BTreeMap::from([(
+            "domain".into(),
+            vec![rustok_iggy::postgres_journal::JOURNAL_MODULE_GROUP.into()],
+        )]);
+        assert!(
+            crate::compose_required_consumer_groups(&registry, Some(&selected), &reserved).is_err()
+        );
+    }
 
     #[test]
     fn only_selected_connector_admits_broker_profiles() {

@@ -156,7 +156,9 @@ pub(super) fn TopicCoverEditor(
         if !scope.can_write()
             || busy.get_untracked()
             || issue.get_untracked()
-            || !state.get_untracked().is_some_and(|editor| editor.can_choose)
+            || !state
+                .get_untracked()
+                .is_some_and(|editor| editor.can_choose)
         {
             return;
         }

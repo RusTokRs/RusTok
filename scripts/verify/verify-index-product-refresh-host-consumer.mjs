@@ -15,12 +15,23 @@ const requireMarker = (source, marker, label) => {
 };
 
 const bridge = read('crates/modules/rustok-distribution/src/product_index/refresh_event.rs');
+const productOwner = read('crates/modules/rustok-product/src/module.rs');
 const host = read('apps/server/src/services/product_index_refresh_worker.rs');
 const bootstrap = read('apps/server/src/services/server_bootstrap.rs');
 const eventsRuntime = read('crates/modules/rustok-events-module/src/event_runtime.rs');
 const deliveryBoundary = read('crates/modules/rustok-events-module/src/contract_consumer.rs');
 const genericWorker = read('crates/modules/rustok-index/src/application/source_refresh_event.rs');
 const workflow = read('.github/workflows/index-contract-ci.yml');
+
+for (const marker of [
+  'RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED',
+  'PRODUCT_INDEX_REFRESH_TOPIC: &str = "domain"',
+  'PRODUCT_INDEX_REFRESH_CONSUMER_GROUP: &str = "rustok-product-index-refresh"',
+  'fn persistent_event_consumers(',
+  '&[PRODUCT_INDEX_REFRESH_CONSUMER]',
+]) {
+  requireMarker(productOwner, marker, 'Product owner persistent consumer declaration');
+}
 
 for (const marker of [
   'register_index_mutation_event(',
@@ -31,9 +42,10 @@ for (const marker of [
 }
 
 for (const marker of [
-  'RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED',
-  'rustok-product-index-refresh',
-  'PRODUCT_INDEX_REFRESH_TOPIC: &str = "domain"',
+  'PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED_ENV as ENABLE_ENV',
+  'persistent_consumer_enabled(PRODUCT_INDEX_REFRESH_CONSUMER)',
+  'PRODUCT_INDEX_REFRESH_TOPIC',
+  'PRODUCT_INDEX_REFRESH_CONSUMER_GROUP',
   'ContractConsumer',
   'ContractDelivery::Event',
   'ContractDelivery::DecodeFailure',

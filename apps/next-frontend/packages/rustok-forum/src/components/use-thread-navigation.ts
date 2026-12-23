@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   findThreadPostIndex,
+  forumThreadPostSelector,
   type ThreadJump,
   type ThreadPostTarget,
 } from './thread-navigation';
@@ -48,7 +49,7 @@ export function useThreadNavigation({
     const root = postsRef.current;
     if (!root) return;
     const posts = root.querySelectorAll<HTMLElement>(
-      '[data-thread-post-number]',
+      forumThreadPostSelector(),
     );
     let frame: number | null = null;
     const measure = () => {
@@ -88,9 +89,10 @@ export function useThreadNavigation({
     if (!jump || jump.key !== scopeKey || appliedJumpRef.current === jump)
       return;
     const target = postsRef.current?.querySelector<HTMLElement>(
-      `[data-thread-post-number="${jump.post}"]`,
+      forumThreadPostSelector(jump.post),
     );
     if (target) {
+      target.focus({ preventScroll: true });
       target.scrollIntoView({
         behavior: 'smooth',
         block: jump.post === 1 ? 'start' : 'center',

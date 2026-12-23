@@ -32,7 +32,9 @@ use crate::services::stop_handle::{
 };
 use rustok_events_module::ContractConsumerSource;
 
-const ENABLE_ENV: &str = "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED";
+use rustok_social_graph::module::{
+    SOCIAL_GRAPH_INDEX_CONSUMER, SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED_ENV as ENABLE_ENV,
+};
 const IDLE_POLL_ENV: &str = "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_IDLE_POLL_MS";
 const METRICS_CONSUMER: &str = "social_graph_index";
 const STAGE_STARTUP: &str = "startup";
@@ -97,13 +99,8 @@ impl SocialGraphIndexWorkerHandle {
 }
 
 pub fn social_graph_index_consumer_enabled() -> Result<bool> {
-    match env::var(ENABLE_ENV) {
-        Ok(value) => parse_bool(ENABLE_ENV, &value).map_err(Error::Message),
-        Err(env::VarError::NotPresent) => Ok(false),
-        Err(error) => Err(Error::Message(format!(
-            "failed to read {ENABLE_ENV}: {error}"
-        ))),
-    }
+    rustok_events_module::persistent_consumer_enabled(SOCIAL_GRAPH_INDEX_CONSUMER)
+        .map_err(Error::from)
 }
 
 pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeContext) -> Result<()> {
@@ -1287,14 +1284,6 @@ fn process_outcome_label(outcome: &SocialGraphIndexProcessOutcome) -> &'static s
     }
 }
 
-fn parse_bool(name: &str, value: &str) -> std::result::Result<bool, String> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" => Ok(true),
-        "0" | "false" => Ok(false),
-        _ => Err(format!("{name} must be true/false or 1/0")),
-    }
-}
-
 fn optional_u64_env(name: &str, default: u64) -> Result<u64> {
     match env::var(name) {
         Ok(value) => value
@@ -1311,9 +1300,9 @@ mod tests {
 
     #[test]
     fn enable_flag_is_strict_and_default_off_compatible() {
-        assert_eq!(parse_bool(ENABLE_ENV, "true"), Ok(true));
-        assert_eq!(parse_bool(ENABLE_ENV, "0"), Ok(false));
-        assert!(parse_bool(ENABLE_ENV, "enabled").is_err());
+        assert_eq!(SOCIAL_GRAPH_INDEX_CONSUMER.enable.parse("true"), Ok(true));
+        assert_eq!(SOCIAL_GRAPH_INDEX_CONSUMER.enable.parse("0"), Ok(false));
+        assert!(SOCIAL_GRAPH_INDEX_CONSUMER.enable.parse("enabled").is_err());
     }
 
     #[test]

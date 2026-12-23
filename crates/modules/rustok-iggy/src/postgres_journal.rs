@@ -1554,6 +1554,9 @@ impl PostgresJournalTransport {
             .ok_or_else(|| {
                 Error::Validation("Close Iggy admission and drain its WAL first".into())
             })?;
+        let route = broker.admitted_route_fingerprint();
+        let saved = Self::first_subscription_inventory(&self.db, route).await?;
+        let required_groups = retirement_required_groups(required_groups, saved.as_deref());
         let topics: BTreeSet<_> = rustok_events::event_schemas()
             .map(|schema| crate::producer::event_topic(schema.event_type))
             .collect();
@@ -1581,7 +1584,6 @@ impl PostgresJournalTransport {
                     .await?,
             );
         }
-        let route = broker.admitted_route_fingerprint();
         Self::verify_first_subscription_inventory(&self.db, route, &boundaries).await?;
         Self::verify_owner_completions(
             &self.db,
@@ -3393,6 +3395,31 @@ fn validate_fresh_subscription_inventory(
     Ok(())
 }
 
+/// A removed or disabled owner does not erase previously admitted group
+/// identities. Only durable first-generation inventory may supply historical
+/// declarations; the later exact incarnation check still applies.
+fn retirement_required_groups(
+    configured: &BTreeMap<String, Vec<String>>,
+    saved: Option<&[IggyCutoverBoundary]>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut groups: BTreeMap<String, BTreeSet<String>> = configured
+        .iter()
+        .map(|(topic, groups)| (topic.clone(), groups.iter().cloned().collect()))
+        .collect();
+    for boundary in saved.into_iter().flatten() {
+        if boundary.group_name() != JOURNAL_MODULE_GROUP {
+            groups
+                .entry(boundary.topic().to_owned())
+                .or_default()
+                .insert(boundary.group_name().to_owned());
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(topic, groups)| (topic, groups.into_iter().collect()))
+        .collect()
+}
+
 fn require_matching_subscription_inventory(
     saved: &[IggyCutoverBoundary],
     current: &[IggyCutoverBoundary],
@@ -3626,6 +3653,30 @@ fn first_subscription_inventory_requires_all_unique_pristine_host_groups() -> Re
     let mut missing = inventory;
     missing.pop();
     assert!(validate_fresh_subscription_inventory(&route, &missing).is_err());
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn historical_retirement_keeps_removed_group_and_still_requires_exact_incarnation() -> Result<()> {
+    let route = "a".repeat(64);
+    let mut inventory = fresh_inventory_fixture(&route)?;
+    let mut extra = serde_json::to_value(&inventory[0])?;
+    extra["group"]["group"] = serde_json::json!("retired-owner");
+    extra["group"]["group_id"] = serde_json::json!(42);
+    let extra: IggyCutoverBoundary = serde_json::from_value(extra)?;
+    let topic = extra.topic().to_owned();
+    inventory.push(extra);
+    validate_fresh_subscription_inventory(&route, &inventory)?;
+    let configured: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let merged = retirement_required_groups(&configured, Some(&inventory));
+    assert_eq!(merged[&topic], vec!["retired-owner"]);
+    assert!(retirement_required_groups(&configured, None).is_empty());
+    assert!(
+        require_matching_subscription_inventory(&inventory, &inventory[..inventory.len() - 1])
+            .is_err()
+    );
+    assert!(require_matching_subscription_inventory(&inventory, &inventory).is_ok());
     Ok(())
 }
 
