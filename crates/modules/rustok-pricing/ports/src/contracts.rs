@@ -38,6 +38,14 @@ pub trait PricingReadPort: Send + Sync {
         request: ActivePriceListProjectionRequest,
     ) -> Result<Vec<ActivePriceListProjectionSnapshot>, PortError>;
 
+    /// Bounded administrative Product inspection page. Product owns visibility
+    /// and identity; Pricing projects its selected Product reader.
+    async fn list_admin_product_pricing(
+        &self,
+        context: PortContext,
+        request: AdminProductPricingListRequest,
+    ) -> Result<crate::AdminPricingProductList, PortError>;
+
     async fn read_admin_product_pricing_projection(
         &self,
         context: PortContext,

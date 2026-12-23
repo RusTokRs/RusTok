@@ -161,6 +161,16 @@ impl PricingReadPort for PricingProbe {
             "Unexpected price-list listing",
         ))
     }
+    async fn list_admin_product_pricing(
+        &self,
+        _: PortContext,
+        _: pricing::AdminProductPricingListRequest,
+    ) -> Result<pricing::AdminPricingProductList, PortError> {
+        Err(PortError::invariant_violation(
+            "test.unexpected_read",
+            "Unexpected admin listing",
+        ))
+    }
     async fn read_admin_product_pricing_projection(
         &self,
         _: PortContext,

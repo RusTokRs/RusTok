@@ -78,7 +78,7 @@ test("dropping a canonical read budget is rejected", () => {
   );
   assert.ok(
     verifyPricingProductIdentityContext(sources).some((failure) =>
-      failure.includes("eight canonical"),
+      failure.includes("nine canonical"),
     ),
   );
 });
@@ -283,4 +283,17 @@ test("Pricing Admin may not restore a local Pricing read factory", () => {
 test("Pricing Admin must reject different Product quote identities", () => {
   const sources = changed("nativeAdmin", "item.product_id != product_id", "item.product_id.is_nil()");
   assert.ok(verifyPricingProductIdentityContext(sources).some(f => f.includes("Pricing Admin quote identity")));
+});
+
+test("Pricing Admin must not validate list lifecycle by private storage lookup", () => {
+  const sources = {...baseline, nativeAdmin: baseline.nativeAdmin + "\nfn wrong_rule() { app_ctx.db(); }"};
+  assert.ok(verifyPricingProductIdentityContext(sources).some(f => f.includes("may not read Pricing storage")));
+});
+test("Pricing Admin must retain a bounded command wait", () => {
+  const sources = changed("nativeAdmin", "tokio::time::timeout(PRICING_ADMIN_WRITE_DEADLINE, future)", "unbounded(future)");
+  assert.ok(verifyPricingProductIdentityContext(sources).some(f => f.includes("bounded write wait")));
+});
+test("Pricing Admin must not re-inherit the page channel into a command", () => {
+  const sources = changed("nativeAdmin", "context.channel = channel_slug;", "context.channel = context.channel.or(channel_slug);");
+  assert.ok(verifyPricingProductIdentityContext(sources).some(f => f.includes("explicit command scope")));
 });

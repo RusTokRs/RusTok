@@ -46,12 +46,12 @@ pub use module::PricingModule;
 #[cfg(feature = "server")]
 pub use ports::{
     ActivePriceListProjectionRequest, ActivePriceListProjectionSnapshot,
-    AdminProductPricingProjectionRequest, ApplyVariantDiscountRequest,
-    MAX_PRICE_RESOLUTION_VARIANTS, PreviewVariantDiscountRequest, PriceListOwnerPort,
-    PriceListProjectionRequest, PriceListProjectionSnapshot, PricingComparisonSnapshot,
-    PricingReadPort, PricingWritePort, ProductPriceResolutionSnapshot, ResolveProductPriceRequest,
-    ResolveProductPricesRequest, ResolvedProductPriceSnapshot, ResolvedProductPricesSnapshot,
-    SetPriceListPercentageRuleRequest, SetPriceListScopeRequest,
+    AdminProductPricingListRequest, AdminProductPricingProjectionRequest,
+    ApplyVariantDiscountRequest, MAX_PRICE_RESOLUTION_VARIANTS, PreviewVariantDiscountRequest,
+    PriceListOwnerPort, PriceListProjectionRequest, PriceListProjectionSnapshot,
+    PricingComparisonSnapshot, PricingReadPort, PricingWritePort, ProductPriceResolutionSnapshot,
+    ResolveProductPriceRequest, ResolveProductPricesRequest, ResolvedProductPriceSnapshot,
+    ResolvedProductPricesSnapshot, SetPriceListPercentageRuleRequest, SetPriceListScopeRequest,
     StorefrontProductPricingListRequest, StorefrontProductPricingProjectionRequest,
     UpsertVariantPriceRequest,
 };

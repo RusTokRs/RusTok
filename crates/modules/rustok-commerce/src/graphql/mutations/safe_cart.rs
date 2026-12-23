@@ -539,6 +539,19 @@ mod pricing_read_owner_boundary {
             )
         }
 
+        async fn list_admin_product_pricing(
+            &self,
+            context: PortContext,
+            request: ::rustok_pricing_ports::AdminProductPricingListRequest,
+        ) -> Result<::rustok_pricing_ports::AdminPricingProductList, PortError> {
+            let error_context = context.clone();
+            let result = self
+                .inner
+                .list_admin_product_pricing(context, request)
+                .await;
+            retain_pricing_owner_context(&error_context, "list_admin_product_pricing", result)
+        }
+
         async fn read_admin_product_pricing_projection(
             &self,
             context: PortContext,

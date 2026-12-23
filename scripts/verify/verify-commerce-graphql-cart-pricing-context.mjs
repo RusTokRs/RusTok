@@ -140,6 +140,7 @@ const pricingOperations = [
   "list_storefront_product_pricing",
   "read_price_list_projection",
   "list_active_price_list_projections",
+  "list_admin_product_pricing",
   "read_admin_product_pricing_projection",
   "read_storefront_product_pricing_projection",
   "preview_variant_discount",

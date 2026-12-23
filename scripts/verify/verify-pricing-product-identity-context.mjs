@@ -269,7 +269,22 @@ export function verifyPricingProductIdentityContext(sources) {
   for (const name of ["nativeCart", "nativeDecrement", "nativeBuyer", "nativePricing", "nativeAdmin"]) {
     forbid(sources[name], "in_process_pricing_read_port(", name + ": no implicit Pricing owner");
   }
-  require(sources.nativeAdmin, "Option<rustok_pricing::PricingProductReadBindings>", "Pricing Admin selected Product proofs");
+  forbid(sources.nativeAdmin, "PricingService::new", "Pricing Admin may not construct a native owner");
+  forbid(sources.nativeAdmin, "app_ctx.db()", "Pricing Admin may not read Pricing storage");
+  forbid(sources.nativeAdmin, "app_ctx.db_clone()", "Pricing Admin may not reconstruct private storage");
+  forbid(sources.nativeAdmin, "in_process_pricing_write_port(", "Pricing Admin may not synthesize a writer");
+  const writeContext = functionBody(sources.nativeAdmin, "pricing_admin_write_context");
+  require(writeContext, "pricing_admin_read_context(tenant, auth, request, &locale)?", "Pricing Admin command trusted request context");
+  require(writeContext, ".with_idempotency_key(", "Pricing Admin command identity");
+  require(writeContext, "context.channel = channel_slug;", "Pricing Admin explicit command scope");
+  require(functionBody(sources.nativeAdmin, "pricing_admin_write_call"), "tokio::time::timeout(PRICING_ADMIN_WRITE_DEADLINE, future)", "Pricing Admin bounded write wait");
+  require(sources.nativeAdmin, ".list_admin_product_pricing(", "Pricing Admin selected catalog list");
+  const writer = functionBody(sources.nativeAdmin, "selected_pricing_write_port");
+  require(writer, "Option<std::sync::Arc<dyn rustok_pricing_ports::PricingWritePort>>", "Pricing Admin selected write port");
+  require(writer, ".flatten()", "Pricing Admin authoritative optional write port");
+  for (const operation of ["upsert_variant_price", "apply_variant_discount", "set_price_list_percentage_rule", "set_price_list_scope"]) {
+    require(sources.nativeAdmin, "." + operation + "(", "Pricing Admin selected command " + operation);
+  }
   const adminSelector = functionBody(sources.nativeAdmin, "selected_pricing_read_port");
   require(adminSelector, "Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>", "Pricing Admin selected read port");
   require(adminSelector, ".flatten()", "Pricing Admin authoritative optional read port");
@@ -417,9 +432,9 @@ export function verifyPricingProductIdentityContext(sources) {
   before(quote, "value.region.tenant_id != tenant_id", "resolve_price_snapshot", "correlated Region projection before price rows");
   const budgets =
     sources.read.match(/crate::ports::read_with_deadline\(/g) ?? [];
-  if (budgets.length !== 8)
+  if (budgets.length !== 9)
     failures.push(
-      "all eight canonical Pricing read operations must retain a caller wait budget",
+      "all nine canonical Pricing read operations must retain a caller wait budget",
     );
   require(functionBody(
     sources.service,

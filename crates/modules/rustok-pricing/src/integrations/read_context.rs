@@ -7,11 +7,11 @@ use sea_orm::DatabaseConnection;
 
 use crate::ports::{
     ActivePriceListProjectionRequest, ActivePriceListProjectionSnapshot,
-    AdminProductPricingProjectionRequest, PreviewVariantDiscountRequest,
-    PriceListProjectionRequest, PriceListProjectionSnapshot, PricingReadPort,
-    ResolveProductPriceRequest, ResolveProductPricesRequest, ResolvedProductPriceSnapshot,
-    ResolvedProductPricesSnapshot, StorefrontProductPricingListRequest,
-    StorefrontProductPricingProjectionRequest,
+    AdminProductPricingListRequest, AdminProductPricingProjectionRequest,
+    PreviewVariantDiscountRequest, PriceListProjectionRequest, PriceListProjectionSnapshot,
+    PricingReadPort, ResolveProductPriceRequest, ResolveProductPricesRequest,
+    ResolvedProductPriceSnapshot, ResolvedProductPricesSnapshot,
+    StorefrontProductPricingListRequest, StorefrontProductPricingProjectionRequest,
 };
 use crate::{
     AdminPricingProductDetail, PriceAdjustmentPreview, PricingService,
@@ -324,6 +324,34 @@ impl PricingReadPort for InProcessPricingReadPort {
                 &diagnostic_context,
                 LIST_ACTIVE_PRICE_LIST_PROJECTIONS_OPERATION,
                 &diagnostic_facts,
+                error,
+            )
+        })
+    }
+
+    async fn list_admin_product_pricing(
+        &self,
+        context: PortContext,
+        request: AdminProductPricingListRequest,
+    ) -> Result<crate::AdminPricingProductList, PortError> {
+        let diagnostic_context = context.clone();
+        let facts = PricingReadDiagnosticFacts {
+            fallback_locale_length: request
+                .fallback_locale
+                .as_ref()
+                .map(|value| value.chars().count()),
+            ..PricingReadDiagnosticFacts::default()
+        };
+        let result = crate::ports::read_with_deadline(
+            &diagnostic_context,
+            PricingReadPort::list_admin_product_pricing(&self.inner, context, request),
+        )
+        .await;
+        result.map_err(|error| {
+            map_pricing_read_local_port_error(
+                &diagnostic_context,
+                "list_admin_product_pricing",
+                &facts,
                 error,
             )
         })

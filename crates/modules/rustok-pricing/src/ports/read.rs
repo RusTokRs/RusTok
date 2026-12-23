@@ -220,6 +220,32 @@ impl PricingReadPort for crate::PricingService {
             .collect())
     }
 
+    async fn list_admin_product_pricing(
+        &self,
+        context: PortContext,
+        request: AdminProductPricingListRequest,
+    ) -> Result<crate::AdminPricingProductList, PortError> {
+        context.require_policy(PortCallPolicy::read())?;
+        let operation = "list_admin_product_pricing";
+        parse_port_tenant_id(&context, operation)?;
+        if request.page == 0 || !(1..=100).contains(&request.per_page) {
+            return Err(PortError::validation(
+                "pricing.catalog_page_invalid",
+                "pricing admin catalog page must contain between 1 and 100 Products",
+            ));
+        }
+        log_pricing_port_entry(&context, operation);
+        self.list_admin_product_pricing_with_locale_fallback(
+            context,
+            request.fallback_locale.as_deref(),
+            request.search.as_deref(),
+            request.status,
+            request.page,
+            request.per_page,
+        )
+        .await
+    }
+
     async fn read_admin_product_pricing_projection(
         &self,
         context: PortContext,

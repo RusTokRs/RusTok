@@ -10,7 +10,6 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set, TransactionTrait,
 };
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::integrations::{
@@ -21,47 +20,10 @@ use super::translation::{
     PriceListTranslationExactLocaleError, resource_revision as price_list_copy_revision,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PriceListOwnerTranslationInput {
-    pub locale: String,
-    pub name: String,
-    pub description: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CreatePriceListOwnerInput {
-    pub translations: Vec<PriceListOwnerTranslationInput>,
-    pub list_type: String,
-    pub status: String,
-    pub channel_id: Option<Uuid>,
-    pub channel_slug: Option<String>,
-    pub starts_at: Option<DateTime<Utc>>,
-    pub ends_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct UpdatePriceListOwnerInput {
-    pub translations: Option<Vec<PriceListOwnerTranslationInput>>,
-    pub list_type: Option<String>,
-    pub status: Option<String>,
-    pub starts_at: Option<Option<DateTime<Utc>>>,
-    pub ends_at: Option<Option<DateTime<Utc>>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PriceListOwnerSnapshot {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub list_type: String,
-    pub status: String,
-    pub channel_id: Option<Uuid>,
-    pub channel_slug: Option<String>,
-    pub rule_kind: Option<String>,
-    pub adjustment_percent: Option<rust_decimal::Decimal>,
-    pub starts_at: Option<DateTime<Utc>>,
-    pub ends_at: Option<DateTime<Utc>>,
-    pub translations: Vec<PriceListOwnerTranslationInput>,
-}
+pub use rustok_pricing_ports::{
+    CreatePriceListOwnerInput, PriceListOwnerSnapshot, PriceListOwnerTranslationInput,
+    UpdatePriceListOwnerInput,
+};
 
 /// Canonical Pricing-owned lifecycle boundary for Price List identity and localized copy.
 ///

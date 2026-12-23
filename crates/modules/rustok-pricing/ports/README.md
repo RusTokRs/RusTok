@@ -1,10 +1,14 @@
 # rustok-pricing-ports
 
 The transport-neutral Pricing owner contracts. Depend on this package for
-`PricingReadPort` (eight quote/projection/preview operations), `PricingWritePort`
+`PricingReadPort` (nine quote/projection/preview operations, including the bounded admin catalog list), `PricingWritePort`
 (four price upsert/scope/discount/rule operations), their serializable DTOs and
 the safe `map_pricing_port_error` presentation. The owner runtime re-exports
 the same types for existing consumers; no parallel DTO or trait identity.
+`PriceListOwnerPort` also publishes the existing create/update/delete identity
+and localized-copy lifecycle with its canonical input and snapshot types. The
+native owner retains its transaction and Translation journal; this is not a new
+host-mounted CRUD API or a replay receipt.
 Native implementation, money normalization, database/transaction participation,
 and request admission/policy remain in the Pricing runtime. Reads carry the
 original tenant, actor, locale, channel, correlation and a positive bounded

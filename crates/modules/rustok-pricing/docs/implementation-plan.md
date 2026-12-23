@@ -1,5 +1,49 @@
 # Implementation Plan for `rustok-pricing`
 
+## Pricing Admin full selected capability cutover (2026-12-24)
+
+- The remaining administrative catalog list is a ninth portable
+  `PricingReadPort` operation with a bounded page, status, locale and search.
+  The canonical owner still selects Product and validates the Product projection;
+  the native UI checks selected response page and exact item identities before
+  mapping. Existing mounted query/context adapters retain their diagnostics.
+- All four native Pricing Admin write operations now consume the authoritative
+  selected `PricingWritePort` (variant price upsert, discount, list rule and
+  scope). They preserve authenticated tenant/actor/request and explicit scope,
+  with a fresh identity per admitted invocation and a bounded wait. A missing
+  optional write binding cannot revive either a bare override or a native
+  owner. No UI-local database query, EventBus or Product owner bindings remain.
+  Price List rule admission uses the existing owner lock/window check and
+  response projection **inside the write transaction**, replacing the duplicated
+  native precheck SQL and out-of-transaction projection read.
+- Price List response identity and command scope/value are checked before
+  display/success. Public errors use the safe Pricing error policy, not private
+  owner text. A timed-out command may have committed: no automatic retry or
+  durable replay claim. Durable write receipts/CAS for the four Pricing
+  commands, and list invalidation/event completeness, remain explicit open
+  work under the uniform guarantee pass.
+- Existing `PriceListOwnerPort` create/update/delete and their DTOs now have
+  one portable declaration in Pricing ports with identity-preserving owner
+  re-exports; its existing native owner and localized Translation journal
+  stay in the runtime. No mounted production lifecycle CRUD consumer was
+  identified, so no speculative host registration or UI route is added.
+- Pricing Admin SSR normal/build tree has no Pricing or Product owner runtime;
+  pure Pricing ports normal/build excludes owner runtime, core and ORM. The
+  domain-owner inventory counts remain 61 public / 59 runtime in the reviewed
+  slice. One locked offline grouped run passed **174** Rust tests: 99 Pricing,
+  4 Price List lifecycle port integration, 56 Pricing Admin SSR, 2 portable
+  Pricing ports and 13 Product Relations (one existing disposable PostgreSQL
+  Relations case ignored). The selected writer probe exercised all four commands
+  with no local DB or Product runtime, including trusted actor/scope, distinct
+  command identities, missing optional binding with a bare override, foreign
+  tenant refusal and sanitized failures. Selected catalog list passed and
+  explicit absence was refused. Existing Admin write scenarios passed under
+  the same owner, with raw error-text expectations replaced by stable public
+  codes and existing no-mutation assertions preserved.
+- Seven affected source guards, 33 source mutation tests, docs governance and
+  architecture table/staged gate passed. Final server/native SSR compilation
+  pending. No PostgreSQL, remote service or browser execution claim.
+
 ## Portable Pricing read/write declarations and selected native readers (2026-12-23)
 
 - Eight read and four write operations, quote/projection/command DTOs, price

@@ -24,13 +24,23 @@
   The admitted embedded quote function borrows the host snapshot and receives
   `Option<PricingRegionCurrencyTransactionRead>` explicitly. Neither path may
   construct a fallback Region owner.
-- All eight admitted reads require a positive deadline of at most 30 seconds and bound waiting;
+- All nine admitted reads require a positive deadline of at most 30 seconds and bound waiting;
   this is not proof that dropping the future cancels SQL or network work. Metadata SDK
   list/detail/handle projections now take a full `PortContext`, not a fabricated actor/locale.
 - `rustok-pricing-ports::PricingReadPort` operations: `resolve_product_price`, `resolve_product_prices`,
   `list_storefront_product_pricing`, `read_price_list_projection`,
-  `list_active_price_list_projections`, `read_admin_product_pricing_projection`,
+  `list_active_price_list_projections`, `list_admin_product_pricing`, `read_admin_product_pricing_projection`,
   `read_storefront_product_pricing_projection`, `preview_variant_discount`.
+- `rustok-pricing-ports::PriceListOwnerPort` publishes existing create/update/delete
+  identity and localized-copy lifecycle contracts and DTOs. Native owner
+  implementation and the Translation journal remain in Pricing. No production
+  mounted CRUD consumer was identified; the native factory and its admitted
+  contract are retained for actual callers, not fabricated host wiring.
+- Native Pricing Admin selects the host's optional Pricing read/write ports for
+  all its read and write operations; no local Pricing or Product
+  runtime import in its SSR graph. The four writes carry the original admitted
+  tenant/actor/request context plus one command identity and bounded wait.
+  Neither a generated key nor a timeout is proof of durable receipt/replay.
 - `rustok-pricing-ports::StorefrontCardPriceReadPort` is the separately scoped
   storefront display-price read. It accepts 1–48 Product IDs from a delegated
   catalog caller, checks the active tenant Channel and all SKU identities, and

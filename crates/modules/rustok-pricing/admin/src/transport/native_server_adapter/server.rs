@@ -134,7 +134,6 @@ pub(crate) async fn pricing_admin_products_native(
         use rustok_api::HostRuntimeContext;
         use rustok_api::Permission;
         use rustok_api::{AuthContext, TenantContext};
-        use rustok_pricing::PricingService;
         use uuid::Uuid;
 
         let app_ctx = expect_context::<HostRuntimeContext>();
@@ -149,42 +148,16 @@ pub(crate) async fn pricing_admin_products_native(
             .await
             .map_err(|_| ServerFnError::new("Pricing request context is unavailable"))?;
 
-        ensure_permission(
-            &auth.permissions,
-            &[Permission::PRODUCTS_LIST],
-            "products:list required",
-        )?;
-
-        let requested_locale =
-            resolve_requested_locale(Some(locale), None, tenant.default_locale.as_str());
-        let service = PricingService::new_with_product_catalog_read_runtime(
-            app_ctx.db_clone(),
-            transactional_event_bus_from_runtime(&app_ctx)?,
-            product_read_bindings(&app_ctx)?,
+        list_admin_products_native_with_context(
+            &app_ctx,
+            &auth,
+            &tenant,
+            &request_context,
+            locale,
+            search,
+            status,
         )
-        .with_channel_runtime(app_ctx.shared_get::<rustok_pricing::PricingChannelRuntime>());
-        let status = status
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(|value| match value {
-                "ACTIVE" => rustok_product_ports::ProductStatus::Active,
-                "ARCHIVED" => rustok_product_ports::ProductStatus::Archived,
-                _ => rustok_product_ports::ProductStatus::Draft,
-            });
-        let data = service
-            .list_admin_product_pricing_with_locale_fallback(
-                pricing_admin_read_context(&tenant, &auth, &request_context, &requested_locale)?,
-                Some(tenant.default_locale.as_str()),
-                search.as_deref(),
-                status,
-                1,
-                24,
-            )
-            .await
-            .map_err(ServerFnError::new)?;
-
-        Ok(map_native_list(data))
+        .await
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -430,8 +403,18 @@ pub(crate) async fn pricing_admin_update_variant_price_native(
             .await
             .map_err(ServerFnError::new)?;
 
-        update_variant_price_native_with_context(&app_ctx, &auth, &tenant, variant_id, payload)
+        let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
             .await
+            .map_err(|_| ServerFnError::new("Pricing request context is unavailable"))?;
+        update_variant_price_native_with_context(
+            &app_ctx,
+            &auth,
+            &tenant,
+            &request_context,
+            variant_id,
+            payload,
+        )
+        .await
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -513,8 +496,18 @@ pub(crate) async fn pricing_admin_apply_variant_discount_native(
             .await
             .map_err(ServerFnError::new)?;
 
-        apply_variant_discount_native_with_context(&app_ctx, &auth, &tenant, variant_id, payload)
+        let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
             .await
+            .map_err(|_| ServerFnError::new("Pricing request context is unavailable"))?;
+        apply_variant_discount_native_with_context(
+            &app_ctx,
+            &auth,
+            &tenant,
+            &request_context,
+            variant_id,
+            payload,
+        )
+        .await
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -548,8 +541,18 @@ pub(crate) async fn pricing_admin_update_price_list_rule_native(
             .await
             .map_err(ServerFnError::new)?;
 
-        update_price_list_rule_native_with_context(&app_ctx, &auth, &tenant, price_list_id, payload)
+        let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
             .await
+            .map_err(|_| ServerFnError::new("Pricing request context is unavailable"))?;
+        update_price_list_rule_native_with_context(
+            &app_ctx,
+            &auth,
+            &tenant,
+            &request_context,
+            price_list_id,
+            payload,
+        )
+        .await
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -583,10 +586,14 @@ pub(crate) async fn pricing_admin_update_price_list_scope_native(
             .await
             .map_err(ServerFnError::new)?;
 
+        let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
+            .await
+            .map_err(|_| ServerFnError::new("Pricing request context is unavailable"))?;
         update_price_list_scope_native_with_context(
             &app_ctx,
             &auth,
             &tenant,
+            &request_context,
             price_list_id,
             payload,
         )

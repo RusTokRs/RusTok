@@ -98,6 +98,15 @@ pub struct ActivePriceListProjectionRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AdminProductPricingListRequest {
+    pub fallback_locale: Option<String>,
+    pub search: Option<String>,
+    pub status: Option<rustok_product_ports::ProductStatus>,
+    pub page: u64,
+    pub per_page: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AdminProductPricingProjectionRequest {
     pub product_id: Uuid,
     pub fallback_locale: Option<String>,
