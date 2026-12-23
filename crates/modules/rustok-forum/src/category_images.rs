@@ -57,7 +57,7 @@ pub(crate) async fn resolve_category_images(
     tenant_id: Uuid,
     locale: &str,
     channel: Option<&str>,
-    assignments: impl IntoIterator<Item = (Uuid, Option<Uuid>, Option<Uuid>)>,
+    assignments: Vec<(Uuid, Option<Uuid>, Option<Uuid>)>,
 ) -> HashMap<Uuid, ForumCategoryImages> {
     let Some(provider) = provider else {
         return HashMap::new();

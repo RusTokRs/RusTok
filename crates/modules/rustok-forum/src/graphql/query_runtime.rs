@@ -525,7 +525,8 @@ impl ForumContentQuery {
             channel,
             page.items
                 .iter()
-                .map(|item| (item.id, item.image_media_id, item.cover_media_id)),
+                .map(|item| (item.id, item.image_media_id, item.cover_media_id))
+                .collect(),
         )
         .await;
         let items = page

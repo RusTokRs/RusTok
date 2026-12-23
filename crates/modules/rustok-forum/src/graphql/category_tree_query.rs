@@ -23,8 +23,8 @@ use crate::{
     ForumCategoryReadTransport, MAX_FORUM_CATEGORY_TREE_NODES, category_read_audience_port_context,
 };
 
-use crate::category_images::ForumCategoryImages;
 use super::ForumGraphqlRuntimeData;
+use crate::category_images::ForumCategoryImages;
 
 const MODULE_SLUG: &str = "forum";
 const CATEGORY_TREE_LOCALE_OUTCOME_EXACT: &str = "exact";
@@ -257,10 +257,7 @@ impl From<CategoryTreeNode> for GqlForumCategoryTreeNode {
 }
 
 impl GqlForumCategoryTree {
-    pub(crate) fn with_images(
-        mut self,
-        mut images: HashMap<Uuid, ForumCategoryImages>,
-    ) -> Self {
+    pub(crate) fn with_images(mut self, mut images: HashMap<Uuid, ForumCategoryImages>) -> Self {
         fn apply(
             nodes: &mut [GqlForumCategoryTreeNode],
             images: &mut HashMap<Uuid, ForumCategoryImages>,
