@@ -87,3 +87,8 @@ jobs:
           --features mod-flex
           --test flex_schema_translation_target_postgres
           -- --ignored --nocapture
+      - name: Test coherent Flex schema-copy read snapshots
+        run: >-
+          cargo test --locked -p rustok-server --no-default-features
+          --features mod-flex --lib
+          'services::flex_schema_translation_owner::tests::schema_copy_snapshot_keeps_parent_and_translation_on_one_commit'
