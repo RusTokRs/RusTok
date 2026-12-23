@@ -60,7 +60,11 @@ for the rules in the [hygiene catalog](../../../docs/standards/logic-hygiene-pat
 AST findings are heuristic: the scanner does not resolve Rust types, expand
 macros, or follow interprocedural data flow. The CLI reports incomplete AST
 coverage when parsing fails; strict and threshold gates fail closed in that
-case, while lexical findings remain available. Findings include both potential
+case, while lexical findings remain available. Before recursive Rust parsing,
+the syntax view (with literals and comments masked) bounds physical delimiter
+nesting to 128. Deeper inputs report incomplete AST coverage instead of
+running the recursive parser. This is a conservative input limit, not a
+general recursion or Rust-validity guarantee. Findings include both potential
 impact and confidence, along with their evidence source. Only high-confidence
 findings meet a failure threshold.
 The scanner selects full files in Git modes and reads staged content from Git

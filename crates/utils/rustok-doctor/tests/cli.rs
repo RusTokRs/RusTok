@@ -4031,6 +4031,159 @@ fn incomplete_ast_scan_reports_lexical_findings_and_fails_gates() {
 }
 
 #[test]
+fn delimiter_depth_failure_retains_lexical_report_and_other_files() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = format!(
+        "include!(\"local.rs\");\nfn nested() {{ let _ = {}0{}; }}\n",
+        "{ ".repeat(1024),
+        " }".repeat(1024),
+    );
+    fs::write(root.join("deep.rs"), &source).unwrap();
+    let safe = format!(
+        "fn literal() {{ let _ = r#\"{}\"#; /* {} */ }}",
+        "{".repeat(1024),
+        "[".repeat(1024),
+    );
+    fs::write(root.join("literal.rs"), safe).unwrap();
+    for index in 0..20 {
+        fs::write(root.join(format!("clean_{index}.rs")), "fn clean() {}").unwrap();
+    }
+    let serial = doctor(root, &["--path", ".", "--json", "--threads", "1"]);
+    assert!(serial.status.success(), "{serial:?}");
+    let parallel = doctor(
+        root,
+        &["--path", ".", "--json", "--threads", "4", "--strict"],
+    );
+    assert_eq!(parallel.status.code(), Some(2), "{parallel:?}");
+    assert_eq!(serial.stdout, parallel.stdout);
+    let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
+    let failures = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0]["file"], "deep.rs");
+    assert_eq!(failures[0]["baseline"], false);
+    assert!(
+        failures[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("line 2: AST delimiter nesting")
+    );
+    assert_eq!(report["scanned_files"], 22);
+    assert!(
+        report["findings"].as_array().unwrap().iter().any(
+            |finding| finding["file"] == "deep.rs" && finding["pattern_id"] == "P-ZERO-INCLUDE"
+        )
+    );
+    assert_eq!(fs::read_to_string(root.join("deep.rs")).unwrap(), source);
+}
+
+#[test]
+fn delimiter_depth_failure_distinguishes_git_baseline_and_staged_source() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let deep = format!(
+        "fn nested() {{ let _ = {}0{}; }}",
+        "(".repeat(1024),
+        ")".repeat(1024)
+    );
+    fs::write(root.join("source.rs"), &deep).unwrap();
+    git(root, &["add", "source.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "deep",
+        ],
+    );
+    fs::write(root.join("source.rs"), "fn clean() {}").unwrap();
+    let output = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["ast_parse_failures"][0]["baseline"], true);
+    assert_eq!(report["total_findings"], 0);
+    git(root, &["add", "source.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "clean",
+        ],
+    );
+    fs::write(root.join("source.rs"), &deep).unwrap();
+    git(root, &["add", "source.rs"]);
+    fs::write(root.join("source.rs"), "fn clean() {}").unwrap();
+    let output = doctor(root, &["--staged", "--strict", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["ast_parse_failures"][0]["baseline"], false);
+    assert_eq!(report["ast_parse_failures"][0]["file"], "source.rs");
+}
+
+#[test]
+fn pagination_review_rejects_deep_source_and_dto_without_aborting() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let deep = format!(
+        "fn nested() {{ let _ = {}0{}; }}",
+        "{ ".repeat(1024),
+        " }".repeat(1024)
+    );
+    fs::write(root.join("deep.rs"), deep).unwrap();
+    fs::write(
+        root.join("owner.rs"),
+        "struct Owner; impl Owner { fn page(&self) {} }",
+    )
+    .unwrap();
+    for (source, dto, expected) in [
+        (
+            "deep.rs",
+            "owner.rs",
+            "source AST delimiter nesting exceeds safety limit",
+        ),
+        (
+            "owner.rs",
+            "deep.rs",
+            "DTO AST delimiter nesting exceeds safety limit",
+        ),
+    ] {
+        let output = doctor(
+            root,
+            &[
+                "pagination-review",
+                "--path",
+                source,
+                "--owner",
+                "Owner::page",
+                "--input",
+                "input:Owner",
+                "--dto",
+                dto,
+                "--json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
 fn incomplete_baseline_ast_cannot_pass_a_new_findings_gate() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

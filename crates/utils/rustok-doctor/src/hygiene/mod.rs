@@ -687,11 +687,9 @@ fn scan_crate_source_observed(
         .components()
         .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
         .collect();
-    let parsed = syn::parse_file(content);
-    let ast_error = parsed
-        .as_ref()
-        .err()
-        .map(|error| format!("line {}: {error}", error.span().start().line));
+    let views = source::lex(content);
+    let parsed = views.parse_rust();
+    let ast_error = parsed.as_ref().err().map(ToString::to_string);
     let parsed = parsed.ok();
     let file_test_attribute = parsed
         .as_ref()
@@ -727,7 +725,6 @@ fn scan_crate_source_observed(
         || parts
             .iter()
             .any(|part| matches!(part.as_str(), "cli" | "bin" | "xtask" | "rustok-doctor"));
-    let views = source::lex(content);
     let lines = views.lines();
     let mut scan = Scan {
         file,

@@ -46,6 +46,13 @@ selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
 
+Before recursive Rust parsing, a common input guard caps physical
+delimiter nesting at 128 outside masked comments and literals. Ordinary
+hygiene retains lexical observations and reports the file as incomplete;
+strict/threshold gates return exit 2. The selected pagination review applies
+the same guard to both source and DTO files and rejects an over-limit review
+with exit 2. This does not prove all forms of Rust parser recursion bounded.
+
 For parsed Rust, line-oriented checks use the bounds of test-only modules,
 functions, and methods. A `test` or `tests` module without conditional
 attributes retains its conventional test treatment. With `cfg` or `cfg_attr`,

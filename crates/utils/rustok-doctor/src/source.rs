@@ -28,7 +28,64 @@ pub(crate) struct SourceViews<'a> {
     comments: String,
 }
 
+// This is a conservative physical-delimiter bound, not a guarantee
+// against every kind of recursion in Syn or a Rust validity check.
+const MAX_AST_DELIMITER_DEPTH: usize = 128;
+
+pub(crate) enum RustParseError {
+    DelimiterDepth { line: usize },
+    Syntax(syn::Error),
+}
+
+impl std::fmt::Display for RustParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DelimiterDepth { line } => write!(
+                f,
+                "line {line}: AST delimiter nesting exceeds safety limit {MAX_AST_DELIMITER_DEPTH}"
+            ),
+            Self::Syntax(error) => write!(f, "line {}: {error}", error.span().start().line),
+        }
+    }
+}
+
 impl SourceViews<'_> {
+    /// Apply a bound before handing the original source to the recursive
+    /// parser. The existing syntax view masks comments, strings and chars.
+    /// The bounded delimiter stack is also independent of source size.
+    pub(crate) fn parse_rust(&self) -> Result<syn::File, RustParseError> {
+        let mut stack = [0_u8; MAX_AST_DELIMITER_DEPTH];
+        let mut depth = 0;
+        for (offset, byte) in self.syntax.bytes().enumerate() {
+            match byte {
+                b'(' | b'[' | b'{' => {
+                    let Some(slot) = stack.get_mut(depth) else {
+                        let line = self.syntax.as_bytes()[..offset]
+                            .iter()
+                            .filter(|&&byte| byte == b'\n')
+                            .count()
+                            + 1;
+                        return Err(RustParseError::DelimiterDepth { line });
+                    };
+                    *slot = byte;
+                    depth += 1;
+                }
+                b')' | b']' | b'}' if depth > 0 => {
+                    let opener = match byte {
+                        b')' => b'(',
+                        b']' => b'[',
+                        _ => b'{',
+                    };
+                    if stack[depth - 1] == opener {
+                        depth -= 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        syn::parse_file(self.original).map_err(RustParseError::Syntax)
+    }
+
     pub(crate) fn lines(&self) -> Vec<SourceLine<'_>> {
         let mut start = 0;
         self.original
@@ -262,7 +319,38 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::lex;
+    use super::{MAX_AST_DELIMITER_DEPTH, RustParseError, lex};
+
+    #[test]
+    fn ast_delimiter_limit_counts_only_unmasked_matching_delimiters() {
+        let nested = |count: usize| format!("{}0{}", "(".repeat(count), ")".repeat(count));
+        // The function body contributes one delimiter.
+        let at_limit = format!(
+            "fn f() {{ let _ = {}; }}",
+            nested(MAX_AST_DELIMITER_DEPTH - 1)
+        );
+        assert!(lex(&at_limit).parse_rust().is_ok());
+        let deep = format!(
+            "fn f() {{\r\n    let _ = {};\r\n}}",
+            nested(MAX_AST_DELIMITER_DEPTH)
+        );
+        assert!(matches!(
+            lex(&deep).parse_rust(),
+            Err(RustParseError::DelimiterDepth { line: 2 })
+        ));
+        let masked = format!(
+            "fn f() {{ let _ = r#\"{}\"#; let _ = '{{'; /* {} */ // {}\n }}",
+            "(".repeat(1024),
+            "[".repeat(1024),
+            "{".repeat(1024),
+        );
+        assert!(lex(&masked).parse_rust().is_ok());
+        let unmatched = "fn f( {";
+        assert!(matches!(
+            lex(unmatched).parse_rust(),
+            Err(RustParseError::Syntax(_))
+        ));
+    }
 
     #[test]
     fn views_preserve_byte_offsets_and_real_comments() {

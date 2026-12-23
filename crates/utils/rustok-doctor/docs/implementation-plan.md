@@ -761,6 +761,65 @@ delta on five Rust files: three baseline matches omitted, zero new
 findings or parse failures, exit 0, identical worker 1/4 JSON.
 No new IDs, owner edits, Product scan or manually dispatched full CI.
 
+### Integrated selected-root tranche and D09 input safety — 2026-12-23
+
+[PR #4926](https://github.com/RusTokRs/RusTok/pull/4926) was manually
+merged at the maintainer's direction as
+`60f717367e0fa7636331c123ef5353e3faf43cf3`, first parent
+`ee8ac4713cc2b902ba7166eedb7efb21fe541b3a`, final PR head
+`05bb0f7d737f9730999288fad110119aa3782c89`. The integrated Doctor
+source/test/contract, dependency, toolchain, xtask and workflow inputs
+match the final PR head. No unrelated owner changes were reverted.
+The latest completed known Doctor package result before this integration
+was [run 51421303970, job 158894909290](https://github.com/RusTokRs/RusTok/actions/runs/51421303970/job/158894909290)
+on actual merge checkout `872395ce` of `c232c92` into `419b80d8`:
+609 passed, zero failed, six ignored; strict actual-parent gate scanned
+11 Rust files with zero new findings. This is earlier-head evidence;
+not an exact package run on the integrated revision. The six JSON and
+one build-script selected-root consumers are shipped; wider D03 and
+contract-dependent stages are not declared complete.
+
+Input resilience defect on the integrated `60f7173` local Debug binary:
+a syntactically balanced source with 512 nested block expressions aborts
+the Doctor worker process with a stack overflow, losing the entire
+report. 1,024 nested parenthesis, block and array expressions also
+abort. Local 32/64/96/128/192/256-nesting fixtures of all three kinds
+completed; 512 parentheses/arrays also completed. This is a reproducible
+analyzer defect, not a claim about a current owner failure or a new
+quality rule.
+
+Use the already built lexical syntax mask before recursive parsing and
+a fixed stack of 128 physical delimiters, tracking matching closes.
+An excessive group reports the first offending line as incomplete AST
+coverage and leaves ordinary lexical findings intact. Literal strings,
+raw strings, character literals and comments do not consume this
+budget. This is a deliberately conservative syntactic admission bound,
+not general parser stack-safety, Rust validity or an angle-bracket/
+operator-chain recursion proof. The same owner-selected pagination
+entry point uses this guard for both source and DTO, returning an error
+instead of a partial owner verdict. No new dependency or executable
+rule ID.
+
+CLI replay of all four previously aborting fixtures now returns
+exit 2 under strict mode, with one preserved lexical include finding,
+one AST coverage error at line 2, and no abort. The exact 128 physical
+group boundary (127 nested groups plus the function body) still parses
+for parentheses, blocks and arrays; the lexical high-confidence
+include produces its normal exit 1. A 22-file serial/parallel comparison
+retains other files and identical JSON, including the raw-string and
+comment controls. Both staged-source and baseline-only depth failures
+return exit 2 with the correct baseline flag. The pagination command
+rejects both over-limit source and DTO. Sixteen focused CLI/lexical/
+pagination tests passed, one historical archive test ignored.
+Actual integrated corpus: 1,172 Rust files, 274 findings, seven
+byte-identical reports before/after, zero parse failures. Eight refreshed
+Pages/Page Builder Rust files from main `14bb8024` retain three findings,
+zero AST failures. Doctor/dependency/toolchain/workflow inputs are
+unchanged. Strict changed-file gate (four Rust files) returns 0, no
+baseline matches, new findings or parse failures, 1/4 JSON equal.
+Remediation and architecture checks passed. No Product scan, owner code
+edits or manual full CI.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

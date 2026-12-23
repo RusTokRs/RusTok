@@ -275,8 +275,18 @@ fn observe(
     declaration: &str,
     owner: Owner<'_>,
 ) -> Result<Option<Evidence>, &'static str> {
-    let syntax = syn::parse_file(source).map_err(|_| "source parse failed")?;
-    let dto = syn::parse_file(declaration).map_err(|_| "DTO parse failed")?;
+    use crate::source::{RustParseError, lex};
+
+    let syntax = lex(source).parse_rust().map_err(|error| match error {
+        RustParseError::DelimiterDepth { .. } => {
+            "source AST delimiter nesting exceeds safety limit"
+        }
+        RustParseError::Syntax(_) => "source parse failed",
+    })?;
+    let dto = lex(declaration).parse_rust().map_err(|error| match error {
+        RustParseError::DelimiterDepth { .. } => "DTO AST delimiter nesting exceeds safety limit",
+        RustParseError::Syntax(_) => "DTO parse failed",
+    })?;
     if !primitive_pagination_fields(&dto, owner.input_type) {
         return Err("unavailable primitive DTO fields");
     }
