@@ -2,7 +2,7 @@ use rustok_api::{
     AuthContext, OptionalAuthContext, PortActor, PortContext, PortError, PortErrorKind,
     RequestContext, TenantContext,
 };
-use rustok_cart::{UpdateCartContextInput, admit_in_process_storefront_checkout_cart};
+use rustok_cart::UpdateCartContextInput;
 use rustok_payment::providers::PaymentProviderRegistry;
 use std::{sync::Arc, time::Duration};
 use thiserror::Error;
@@ -207,21 +207,19 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         auth.as_ref(),
         &idempotency_key,
     );
-    let admitted = admit_in_process_storefront_checkout_cart(
-        runtime.db_clone(),
-        cart_port_context.clone(),
-        cart_id,
-    )
-    .await
-    .map_err(|error| {
-        map_owner_port_error(
-            &cart_port_context,
-            STOREFRONT_STAGED_CHECKOUT_CART_OWNER,
-            "read_storefront_cart",
-            error,
-            StorefrontStagedCheckoutRuntimeError::CartAccess,
-        )
-    })?;
+    let admitted = runtime
+        .cart_shipping_runtime()
+        .admit_storefront_checkout_cart(runtime.db_clone(), cart_port_context.clone(), cart_id)
+        .await
+        .map_err(|error| {
+            map_owner_port_error(
+                &cart_port_context,
+                STOREFRONT_STAGED_CHECKOUT_CART_OWNER,
+                "read_storefront_cart",
+                error,
+                StorefrontStagedCheckoutRuntimeError::CartAccess,
+            )
+        })?;
     let cart = admitted.cart();
 
     if checkout_input
@@ -292,6 +290,7 @@ pub async fn complete_storefront_checkout_input_with_product_runtime(
         inventory.availability_port(),
         product_catalog_read_runtime.read_port(),
     )
+    .with_shipping_option_read_port(runtime.cart_shipping_runtime().reader())
     .with_stored_channel_admission(runtime.stored_channel_admission());
     let pipeline = crate::CheckoutStagePipeline::new(
         runtime.db_clone(),

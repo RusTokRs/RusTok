@@ -109,3 +109,10 @@ async fn create_entity_table(
         .await
         .expect("failed to create cart test table");
 }
+
+/// Test fixture explicitly composes the real Fulfillment owner.
+pub fn shipping_runtime(db: &DatabaseConnection) -> rustok_cart::CartShippingRuntime {
+    rustok_cart::CartShippingRuntime::new(rustok_fulfillment::in_process_shipping_option_read_port(
+        db.clone(),
+    ))
+}

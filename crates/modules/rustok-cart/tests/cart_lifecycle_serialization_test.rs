@@ -21,7 +21,7 @@ async fn setup() -> (sea_orm::DatabaseConnection, CartService) {
         .await
         .expect("cart lifecycle serialization migration should install on SQLite");
 
-    (db.clone(), CartService::new(db))
+    (db.clone(), support::shipping_runtime(&db).cart_service(db))
 }
 
 fn cart_input() -> CreateCartInput {

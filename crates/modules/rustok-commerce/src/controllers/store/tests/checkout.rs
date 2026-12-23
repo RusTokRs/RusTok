@@ -513,7 +513,8 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         .await
         .unwrap();
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let still_active = rustok_cart::CartService::new(db.clone())
+    let still_active = crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
         .await
         .unwrap();
@@ -534,7 +535,8 @@ async fn store_checkout_transport_end_to_end_preserves_updated_cart_context() {
         .await
         .expect("missing Region should give an HTTP response");
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let locked_cart = rustok_cart::CartService::new(db.clone())
+    let locked_cart = crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
         .await
         .expect("the admitted Cart keeps its atomic checkout lock");
@@ -836,7 +838,8 @@ async fn store_checkout_transport_completes_guest_cart_with_existing_payment_and
     let without_pricing =
         commerce_transport_router(runtime_without_pricing, tenant).with_guest_cart_token(token);
     let cart_key = Uuid::parse_str(cart_id).expect("valid cart UUID");
-    let carts = rustok_cart::CartService::new(db.clone());
+    let carts =
+        crate::graphql_runtime::native_cart_shipping_runtime(db.clone()).cart_service(db.clone());
     let before = carts
         .get_cart(tenant_id, cart_key)
         .await
@@ -1149,7 +1152,8 @@ async fn store_checkout_transport_rejects_payment_collection_for_completed_cart(
         .expect("add line item request should succeed");
     assert_eq!(add_line_item_response.status(), StatusCode::OK);
 
-    let cart_service = CartService::new(db.clone());
+    let cart_service =
+        crate::graphql_runtime::native_cart_shipping_runtime(db.clone()).cart_service(db.clone());
     let cart_uuid = Uuid::parse_str(cart_id).expect("cart id should be valid uuid");
     let completed = cart_service
         .complete_cart(tenant_id, cart_uuid)
@@ -1347,7 +1351,8 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
     };
     let denied = app.clone().oneshot(patch()).await.expect("patch response");
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
-    let cart = CartService::new(db.clone())
+    let cart = crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .get_cart(tenant_id, Uuid::parse_str(cart_id).expect("cart UUID"))
         .await
         .expect("cart remains available");

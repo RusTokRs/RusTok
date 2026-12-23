@@ -114,7 +114,7 @@ for (const [value, label] of [
   ['fn cart_promotion_port_error_kind(', 'closed PortError kind mapper'],
   ['const READ_CART_PROMOTION_PREVIEW_OPERATION', 'preview owner operation'],
   ['const APPLY_CART_PROMOTION_OPERATION', 'apply owner operation'],
-  ['service: CartService::new(db)', 'owner service construction'],
+  ['guarded_cart_promotion_port_for(CartService::new(db))', 'owner service construction'],
   ['let request_facts = cart_promotion_request_facts(&request);', 'request facts before delegation'],
   [
     'validate_cart_promotion_request(&context, owner_operation, &request, &request_facts)',

@@ -24,7 +24,7 @@ async fn setup() -> CartService {
 async fn setup_with_db() -> (DatabaseConnection, CartService) {
     let db = setup_test_db().await;
     support::ensure_cart_schema(&db).await;
-    (db.clone(), CartService::new(db))
+    (db.clone(), support::shipping_runtime(&db).cart_service(db))
 }
 
 async fn insert_shipping_option(
@@ -588,6 +588,242 @@ async fn update_and_remove_line_items_recalculate_cart() {
         .unwrap();
     assert_eq!(cart.line_items.len(), 0);
     assert_eq!(cart.total_amount, Decimal::ZERO);
+}
+
+#[tokio::test]
+async fn shipping_reader_is_selected_explicitly_and_missing_provider_rolls_back() {
+    let (db, _) = setup_with_db().await;
+    let tenant_id = support::TEST_TENANT_ID;
+    let option = Uuid::new_v4();
+    insert_shipping_option(&db, tenant_id, option, "USD", Decimal::from(7)).await;
+    let bare = CartService::new(db.clone());
+    let cart = bare
+        .create_cart(
+            tenant_id,
+            CreateCartInput {
+                selected_shipping_option_id: Some(option),
+                ..create_cart_input()
+            },
+        )
+        .await
+        .unwrap();
+
+    // Native Fulfillment tables exist, but Cart must not silently read them.
+    let error = bare
+        .add_line_item(tenant_id, cart.id, line_item_input())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, CartError::ShippingBoundary { ref code, .. } if code == "cart.fulfillment_unavailable")
+    );
+    let unchanged = bare.get_cart(tenant_id, cart.id).await.unwrap();
+    assert!(unchanged.line_items.is_empty());
+    assert_eq!(unchanged.shipping_total, Decimal::ZERO);
+    assert_eq!(unchanged.total_amount, cart.total_amount);
+    assert_eq!(unchanged.updated_at, cart.updated_at);
+
+    let selected = support::shipping_runtime(&db).cart_service(db.clone());
+    let accepted = selected
+        .add_line_item(tenant_id, cart.id, line_item_input())
+        .await
+        .unwrap();
+    assert_eq!(accepted.shipping_total, Decimal::from(7));
+    assert_eq!(accepted.line_items.len(), 1);
+}
+
+#[tokio::test]
+async fn digital_cart_does_not_require_a_shipping_provider() {
+    let (db, _) = setup_with_db().await;
+    let bare = CartService::new(db);
+    let tenant_id = support::TEST_TENANT_ID;
+    let cart = bare
+        .create_cart(
+            tenant_id,
+            CreateCartInput {
+                selected_shipping_option_id: Some(Uuid::new_v4()),
+                ..create_cart_input()
+            },
+        )
+        .await
+        .unwrap();
+    let mut line = line_item_input();
+    line.fulfillment_requirement = CartLineFulfillmentRequirement::Digital;
+    let updated = bare.add_line_item(tenant_id, cart.id, line).await.unwrap();
+    assert_eq!(updated.shipping_total, Decimal::ZERO);
+    assert!(updated.delivery_groups.is_empty());
+    assert_eq!(updated.line_items.len(), 1);
+}
+
+struct ProjectionReader(rustok_fulfillment_ports::ShippingOptionResponse);
+
+#[async_trait::async_trait]
+impl rustok_fulfillment_ports::ShippingOptionReadPort for ProjectionReader {
+    async fn list_shipping_option_projections(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_fulfillment_ports::ListShippingOptionProjectionsRequest,
+    ) -> Result<Vec<rustok_fulfillment_ports::ShippingOptionResponse>, rustok_api::PortError> {
+        panic!("Cart totals must use the exact selected option")
+    }
+    async fn read_shipping_option_projection(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_fulfillment_ports::ReadShippingOptionProjectionRequest,
+    ) -> Result<rustok_fulfillment_ports::ShippingOptionResponse, rustok_api::PortError> {
+        Ok(self.0.clone())
+    }
+}
+
+struct StalledShippingReader;
+
+#[async_trait::async_trait]
+impl rustok_fulfillment_ports::ShippingOptionReadPort for StalledShippingReader {
+    async fn list_shipping_option_projections(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_fulfillment_ports::ListShippingOptionProjectionsRequest,
+    ) -> Result<Vec<rustok_fulfillment_ports::ShippingOptionResponse>, rustok_api::PortError> {
+        unreachable!("Cart totals read exact selected options")
+    }
+    async fn read_shipping_option_projection(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_fulfillment_ports::ReadShippingOptionProjectionRequest,
+    ) -> Result<rustok_fulfillment_ports::ShippingOptionResponse, rustok_api::PortError> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn stalled_shipping_reader_times_out_and_releases_cart_writer() {
+    let (db, owner) = setup_with_db().await;
+    let tenant_id = support::TEST_TENANT_ID;
+    let cart = owner
+        .create_cart(
+            tenant_id,
+            CreateCartInput {
+                selected_shipping_option_id: Some(Uuid::new_v4()),
+                ..create_cart_input()
+            },
+        )
+        .await
+        .unwrap();
+    let service = rustok_cart::CartShippingRuntime::new(std::sync::Arc::new(StalledShippingReader))
+        .cart_service(db);
+    let error = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        service.add_line_item(tenant_id, cart.id, line_item_input()),
+    )
+    .await
+    .expect("Cart must enforce its own deadline")
+    .unwrap_err();
+    assert!(
+        matches!(error, CartError::ShippingBoundary { kind: rustok_api::PortErrorKind::Timeout, retryable: true, ref code, .. } if code == "cart.shipping_option_timeout")
+    );
+    let unchanged = owner.get_cart(tenant_id, cart.id).await.unwrap();
+    assert!(unchanged.line_items.is_empty());
+    assert_eq!(unchanged.updated_at, cart.updated_at);
+    assert_eq!(unchanged.total_amount, cart.total_amount);
+}
+
+#[tokio::test]
+async fn cart_rejects_foreign_inactive_and_wrong_currency_shipping_projections_atomically() {
+    use rustok_fulfillment_ports::ShippingOptionResponse;
+    use std::sync::Arc;
+    let (db, owner) = setup_with_db().await;
+    let tenant_id = support::TEST_TENANT_ID;
+    let option = Uuid::new_v4();
+    let now = Utc::now();
+    let valid = ShippingOptionResponse {
+        id: option,
+        tenant_id,
+        name: "Selected".into(),
+        currency_code: "USD".into(),
+        amount: Decimal::from(7),
+        provider_id: "manual".into(),
+        active: true,
+        allowed_shipping_profile_slugs: None,
+        metadata: serde_json::json!({}),
+        created_at: now,
+        updated_at: now,
+        requested_locale: None,
+        effective_locale: None,
+        available_locales: vec![],
+        translation_revision: "revision".into(),
+        translations: vec![],
+    };
+    let cart = owner
+        .create_cart(
+            tenant_id,
+            CreateCartInput {
+                selected_shipping_option_id: Some(option),
+                ..create_cart_input()
+            },
+        )
+        .await
+        .unwrap();
+
+    let cases = [
+        (
+            ShippingOptionResponse {
+                tenant_id: Uuid::new_v4(),
+                ..valid.clone()
+            },
+            "cart.shipping_projection_mismatch",
+        ),
+        (
+            ShippingOptionResponse {
+                id: Uuid::new_v4(),
+                ..valid.clone()
+            },
+            "cart.shipping_projection_mismatch",
+        ),
+        (
+            ShippingOptionResponse {
+                amount: -Decimal::ONE,
+                ..valid.clone()
+            },
+            "cart.shipping_projection_mismatch",
+        ),
+        (
+            ShippingOptionResponse {
+                active: false,
+                ..valid.clone()
+            },
+            "cart.shipping_option_unavailable",
+        ),
+        (
+            ShippingOptionResponse {
+                currency_code: "EUR".into(),
+                ..valid.clone()
+            },
+            "cart.shipping_option_unavailable",
+        ),
+    ];
+    for (projection, expected) in cases {
+        let service = rustok_cart::CartShippingRuntime::new(Arc::new(ProjectionReader(projection)))
+            .cart_service(db.clone());
+        let error = service
+            .add_line_item(tenant_id, cart.id, line_item_input())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, CartError::ShippingBoundary { ref code, .. } if code == expected),
+            "{error:?}"
+        );
+        let unchanged = owner.get_cart(tenant_id, cart.id).await.unwrap();
+        assert!(unchanged.line_items.is_empty());
+        assert_eq!(unchanged.updated_at, cart.updated_at);
+        assert_eq!(unchanged.total_amount, cart.total_amount);
+    }
+    // The selected provider is authoritative even when no matching local row exists.
+    let service =
+        rustok_cart::CartShippingRuntime::new(Arc::new(ProjectionReader(valid))).cart_service(db);
+    let updated = service
+        .add_line_item(tenant_id, cart.id, line_item_input())
+        .await
+        .unwrap();
+    assert_eq!(updated.shipping_total, Decimal::from(7));
 }
 
 #[tokio::test]

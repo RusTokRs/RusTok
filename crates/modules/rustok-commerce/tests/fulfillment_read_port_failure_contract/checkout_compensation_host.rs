@@ -208,7 +208,8 @@ async fn build_fixture_on_db(
     };
     let (cart, guest_token, stock_line) = if !matches!(cart_fixture, CartFixture::Absent) {
         let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(customer_id, json!({}));
-        let carts = rustok_cart::services::CartService::new(db.clone());
+        let carts = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .cart_service(db.clone());
         let cart = carts
             .create_cart(
                 tenant,
@@ -657,7 +658,8 @@ async fn mounted_checkout_reconciliation_does_not_choose_between_payment_collect
     assert!(order.0.lock().unwrap().is_empty());
     fixture.assert_order_pending().await;
     assert_eq!(
-        rustok_cart::services::CartService::new(fixture.db.clone())
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(fixture.db.clone())
+            .cart_service(fixture.db.clone())
             .get_cart(tenant, request.cart_id)
             .await
             .unwrap()
@@ -1092,7 +1094,8 @@ async fn assert_sweep_reclaim_by_same_admin(fixture: CompensationFixture) {
     assert!(finished.lease_owner.is_none());
     assert_eq!(closed_admission_count(&fixture).await, 1);
     assert_eq!(
-        rustok_cart::services::CartService::new(db.clone())
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .cart_service(db.clone())
             .get_cart(finished.tenant_id, finished.cart_id)
             .await
             .unwrap()
@@ -1227,7 +1230,8 @@ async fn assert_operator_retry_after_exhaustion(fixture: CompensationFixture) {
     );
     assert_eq!(closed_admission_count(&fixture).await, 1);
     assert_eq!(
-        rustok_cart::services::CartService::new(db.clone())
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .cart_service(db.clone())
             .get_cart(tenant, finished.cart_id)
             .await
             .unwrap()
@@ -2277,7 +2281,8 @@ async fn assert_adopted_stock_requires_order_disposition(db: DatabaseConnection,
     assert_eq!(operation.status, "reconciliation_required");
     assert_eq!(closed_admission_count(&fixture).await, 0);
     assert_eq!(
-        rustok_cart::services::CartService::new(fixture.db.clone())
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(fixture.db.clone())
+            .cart_service(fixture.db.clone())
             .get_cart(operation.tenant_id, operation.cart_id)
             .await
             .unwrap()
@@ -2387,7 +2392,8 @@ async fn assert_order_cancellation_releases_adopted_stock(
         )
         .with_shared_value(order_port);
     let cart_status = || async {
-        rustok_cart::services::CartService::new(fixture.db.clone())
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(fixture.db.clone())
+            .cart_service(fixture.db.clone())
             .get_cart(tenant_id, fixture.operation.cart_id)
             .await
             .unwrap()
@@ -2701,7 +2707,8 @@ async fn assert_typed_cancellation_refuses_conflicting_adoption(db: DatabaseConn
     assert!(operation.inventory_cancelled_at.is_none());
     assert_eq!(closed_admission_count(&fixture).await, 0);
     assert_eq!(
-        rustok_cart::services::CartService::new(fixture.db.clone())
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(fixture.db.clone())
+            .cart_service(fixture.db.clone())
             .get_cart(operation.tenant_id, operation.cart_id)
             .await
             .unwrap()
@@ -2759,7 +2766,8 @@ async fn sqlite_mounted_compensation_reopens_cart_only_after_inventory_retiremen
     stock.assert_retired_without_allocation(&fixture).await;
     stock.assert_late_reserve_refused(&fixture).await;
     assert_eq!(
-        rustok_cart::services::CartService::new(fixture.db.clone())
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(fixture.db.clone())
+            .cart_service(fixture.db.clone())
             .get_cart(fixture.operation.tenant_id, fixture.operation.cart_id)
             .await
             .unwrap()
@@ -2772,7 +2780,8 @@ async fn stock_plan_input(
     fixture: &CompensationFixture,
 ) -> rustok_commerce::services::PlanCheckoutInventoryReservation {
     let operation = &fixture.operation;
-    let cart = rustok_cart::services::CartService::new(fixture.db.clone())
+    let cart = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(fixture.db.clone())
+        .cart_service(fixture.db.clone())
         .get_cart(operation.tenant_id, operation.cart_id)
         .await
         .unwrap();
@@ -2921,7 +2930,8 @@ async fn assert_late_planner_cannot_race_compensation(db: DatabaseConnection) {
             .is_empty()
     );
     assert_eq!(
-        rustok_cart::services::CartService::new(db)
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .cart_service(db)
             .get_cart(tenant, fixture.operation.cart_id)
             .await
             .unwrap()
@@ -2996,7 +3006,8 @@ async fn assert_early_guest_stock_compensation(db: DatabaseConnection, phase: st
         assert_eq!(fixture.operation().await.status, "compensation_required");
         assert_eq!(closed_admission_count(&fixture).await, 0);
         assert_eq!(
-            rustok_cart::services::CartService::new(fixture.db.clone())
+            rustok_commerce::graphql_runtime::native_cart_shipping_runtime(fixture.db.clone())
+                .cart_service(fixture.db.clone())
                 .get_cart(fixture.operation.tenant_id, fixture.operation.cart_id)
                 .await
                 .unwrap()
@@ -3044,7 +3055,8 @@ async fn assert_early_guest_stock_compensation(db: DatabaseConnection, phase: st
         stock.assert(&fixture, false).await;
     }
     assert_eq!(
-        rustok_cart::services::CartService::new(fixture.db.clone())
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(fixture.db.clone())
+            .cart_service(fixture.db.clone())
             .get_cart(fixture.operation.tenant_id, fixture.operation.cart_id)
             .await
             .unwrap()
@@ -3095,7 +3107,8 @@ async fn assert_guest_token_still_required(fixture: &CompensationFixture) {
         return;
     };
     let cart_id = fixture.operation.cart_id;
-    let port = rustok_cart::in_process_cart_checkout_port(fixture.db.clone());
+    let port = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(fixture.db.clone())
+        .checkout_port(fixture.db.clone());
     let context = PortContext::new(
         fixture.operation.tenant_id.to_string(),
         rustok_api::PortActor::service("rustok-commerce.checkout-compensation"),

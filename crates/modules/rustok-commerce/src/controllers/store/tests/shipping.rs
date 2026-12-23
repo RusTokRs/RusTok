@@ -188,7 +188,8 @@ async fn store_shipping_options_transport_filters_incompatible_shipping_profiles
         .await
         .expect("bulky shipping option should be created");
 
-    let cart_service = CartService::new(db.clone());
+    let cart_service =
+        crate::graphql_runtime::native_cart_shipping_runtime(db.clone()).cart_service(db.clone());
     let (metadata, guest_cart_token) = rustok_cart::prepare_guest_cart_metadata(
         None,
         json!({ "source": "store-shipping-profile-filter" }),
@@ -327,7 +328,8 @@ async fn store_update_cart_context_rejects_incompatible_shipping_profile_option(
         .await
         .expect("shipping option should be created");
 
-    let cart_service = CartService::new(db.clone());
+    let cart_service =
+        crate::graphql_runtime::native_cart_shipping_runtime(db.clone()).cart_service(db.clone());
     let (metadata, guest_cart_token) = rustok_cart::prepare_guest_cart_metadata(
         None,
         json!({ "source": "store-shipping-profile-update" }),
@@ -721,7 +723,8 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
         );
     }
     let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
-    let cart = CartService::new(db.clone())
+    let cart = crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .create_cart_with_channel(
             tenant_id,
             CreateCartInput {
@@ -853,7 +856,8 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
                 rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
             )),
         ),
-        rustok_cart::in_process_cart_storefront_port(db.clone()),
+        crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .storefront_port(db.clone()),
         rustok_inventory::in_process_inventory_reservation_port(db.clone(), event_bus),
     );
     let native_command = crate::storefront_cart_runtime::StorefrontCartAddCommand {
@@ -879,7 +883,8 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     .expect_err("selected Fulfillment failure must precede the native write");
     assert_eq!(failure.code, "test.options_unavailable");
     assert!(
-        CartService::new(db.clone())
+        crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .cart_service(db.clone())
             .get_cart(tenant_id, cart.id)
             .await
             .unwrap()
@@ -904,7 +909,8 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
             .body(Body::from(body.to_string()))
             .unwrap()
     };
-    let cart_owner = CartService::new(db.clone());
+    let cart_owner =
+        crate::graphql_runtime::native_cart_shipping_runtime(db.clone()).cart_service(db.clone());
     let failure = failing_app
         .clone()
         .oneshot(line_mutation("POST", None, 1))
@@ -1035,7 +1041,8 @@ async fn store_shipping_options_uses_saved_channel_id_instead_of_page_and_denies
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(error["code"], "commerce_store_shipping_unavailable");
-    let persisted = CartService::new(db.clone())
+    let persisted = crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .get_cart(tenant_id, cart.id)
         .await
         .unwrap();

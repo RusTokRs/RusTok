@@ -25,6 +25,7 @@ use crate::services::checkout_execution_admission_port;
 pub struct CommerceHttpRuntime {
     db: DatabaseConnection,
     cart_storefront_port: std::sync::Arc<dyn CartStorefrontPort>,
+    cart_shipping_runtime: rustok_cart::CartShippingRuntime,
     customer_read_port: Option<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>,
     pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing::PricingReadPort>>,
     pricing_channel_runtime: Option<rustok_pricing::PricingChannelRuntime>,
@@ -164,7 +165,8 @@ impl CommerceHttpRuntime {
             crate::MarketplaceFinancialRuntime::in_process(db.clone());
 
         Self {
-            cart_storefront_port: rustok_cart::in_process_cart_storefront_port(db.clone()),
+            cart_storefront_port: shipping_option_read_runtime.cart_shipping_runtime().storefront_port(db.clone()),
+            cart_shipping_runtime: shipping_option_read_runtime.cart_shipping_runtime(),
             customer_read_port: Some(rustok_customer::in_process_customer_read_port(db.clone())),
             region_read_port: Some(rustok_region::in_process_region_read_port(db.clone())),
             checkout_inventory: Some(rustok_inventory::InventoryCheckoutRuntime::in_process(
@@ -281,6 +283,10 @@ impl CommerceHttpRuntime {
 
     fn cart_storefront_port(&self) -> std::sync::Arc<dyn CartStorefrontPort> {
         self.cart_storefront_port.clone()
+    }
+
+    fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
+        self.cart_shipping_runtime.clone()
     }
 
     fn shipping_option_read_port(
@@ -559,6 +565,7 @@ impl CommerceHttpRuntime {
         Ok(Self {
             db: runtime.db_clone(),
             cart_storefront_port,
+            cart_shipping_runtime: crate::graphql_runtime::cart_shipping_runtime_from_host(runtime),
             customer_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>(),
             checkout_inventory: runtime.shared_get::<rustok_inventory::InventoryCheckoutRuntime>(),
             order_compensation_port: runtime

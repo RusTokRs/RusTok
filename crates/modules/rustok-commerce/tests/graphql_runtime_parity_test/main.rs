@@ -107,7 +107,7 @@ async fn setup() -> (DatabaseConnection, CatalogService, CartService) {
     (
         db.clone(),
         catalog_fixture(&db, event_bus),
-        CartService::new(db),
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone()).cart_service(db),
     )
 }
 
@@ -125,12 +125,16 @@ async fn setup_checkout() -> (
     (
         db.clone(),
         catalog_fixture(&db, event_bus.clone()),
-        CartService::new(db.clone()),
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .cart_service(db.clone()),
         CheckoutService::new(
             db.clone(),
             event_bus.clone(),
             std::sync::Arc::new(rustok_region::RegionService::new(db.clone())),
-            std::sync::Arc::new(rustok_cart::CartService::new(db.clone())),
+            std::sync::Arc::new(
+                rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+                    .cart_service(db.clone()),
+            ),
             std::sync::Arc::new(rustok_inventory::InventoryService::new(
                 db.clone(),
                 event_bus.clone(),
@@ -542,7 +546,9 @@ fn build_schema_with_region(
     region: Option<Arc<dyn rustok_region::RegionReadPort>>,
 ) -> CommerceSchema {
     let event_bus = mock_transactional_event_bus();
+    let cart_shipping = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone());
     let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(cart_shipping.clone())
         .with_shared_value(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         ))
@@ -554,7 +560,7 @@ fn build_schema_with_region(
                 rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
             )),
         ))
-        .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+        .with_shared_value(cart_shipping.storefront_port(db.clone()))
         .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()))
         .with_shared_value(rustok_inventory::InventoryCheckoutRuntime::in_process(
             db.clone(),

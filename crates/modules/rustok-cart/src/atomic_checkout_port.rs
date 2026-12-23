@@ -114,6 +114,10 @@ impl AtomicCartCheckoutPort {
 }
 
 impl AtomicCartCheckoutHandle {
+    pub(crate) fn service(&self) -> CartService {
+        (*self.service).clone()
+    }
+
     pub fn cart_id(&self) -> Uuid {
         self.prepare_request.cart_id
     }
@@ -214,23 +218,23 @@ pub fn bind_in_process_atomic_cart_checkout(
     db: DatabaseConnection,
     prepare_request: PrepareCartCheckoutSnapshotRequest,
 ) -> AtomicCartCheckoutBinding {
-    bind_atomic_cart_checkout(db, prepare_request, None)
+    bind_atomic_cart_checkout(CartService::new(db), prepare_request, None)
 }
 
 pub(crate) fn bind_in_process_atomic_cart_checkout_with_pricing(
-    db: DatabaseConnection,
+    service: CartService,
     prepare_request: PrepareCartCheckoutSnapshotRequest,
     pricing_resolver: Arc<dyn AtomicCartCheckoutPricingResolver>,
 ) -> AtomicCartCheckoutBinding {
-    bind_atomic_cart_checkout(db, prepare_request, Some(pricing_resolver))
+    bind_atomic_cart_checkout(service, prepare_request, Some(pricing_resolver))
 }
 
-fn bind_atomic_cart_checkout(
-    db: DatabaseConnection,
+pub(crate) fn bind_atomic_cart_checkout(
+    service: CartService,
     prepare_request: PrepareCartCheckoutSnapshotRequest,
     pricing_resolver: Option<Arc<dyn AtomicCartCheckoutPricingResolver>>,
 ) -> AtomicCartCheckoutBinding {
-    let service = Arc::new(CartService::new(db));
+    let service = Arc::new(service);
     let snapshot_port = in_process_cart_checkout_snapshot_port((*service).clone());
     let prepared_state = Arc::new(Mutex::new(None));
     let port = Arc::new(AtomicCartCheckoutPort {

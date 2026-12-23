@@ -10,7 +10,7 @@ mod support;
 async fn setup_with_db() -> (DatabaseConnection, CartService) {
     let db = setup_test_db().await;
     support::ensure_cart_schema(&db).await;
-    (db.clone(), CartService::new(db))
+    (db.clone(), support::shipping_runtime(&db).cart_service(db))
 }
 
 fn create_cart_input() -> CreateCartInput {
@@ -35,8 +35,8 @@ async fn concurrent_begin_checkout_has_exactly_one_winner() {
         .await
         .expect("cart should be created");
 
-    let first = CartService::new(db.clone());
-    let second = CartService::new(db.clone());
+    let first = support::shipping_runtime(&db).cart_service(db.clone());
+    let second = support::shipping_runtime(&db).cart_service(db.clone());
     let (first_result, second_result) = tokio::join!(
         first.begin_checkout(tenant_id, cart.id),
         second.begin_checkout(tenant_id, cart.id),
@@ -73,8 +73,8 @@ async fn concurrent_checkout_and_abandon_commit_only_one_transition() {
         .await
         .expect("cart should be created");
 
-    let checkout_service = CartService::new(db.clone());
-    let abandon_service = CartService::new(db);
+    let checkout_service = support::shipping_runtime(&db).cart_service(db.clone());
+    let abandon_service = support::shipping_runtime(&db).cart_service(db);
     let (checkout_result, abandon_result) = tokio::join!(
         checkout_service.begin_checkout(tenant_id, cart.id),
         abandon_service.abandon_cart(tenant_id, cart.id),

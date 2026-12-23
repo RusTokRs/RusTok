@@ -274,6 +274,36 @@ operation but must not make digital cart reads or checkout unavailable. The cano
 matrix is in
 [`docs/architecture/settings.md`](../../../../docs/architecture/settings.md).
 
+**2026-12-23 public-contract follow-up:** the normal Cart Cargo graph consumes
+`rustok-fulfillment-ports`, not the Fulfillment runtime. The host selects both
+shipping-option reader views together and publishes `CartShippingRuntime`; the
+storefront, marketplace, promotion, atomic checkout and journaled recovery paths
+reuse the same storefront reader. Standalone Cart without a selected reader
+fails closed only when an option is required. Foreign tenant/option projections,
+negative amounts, inactive options and mismatched currency cannot commit a Cart
+write. A stalled reader is bounded by one two-second budget across selected
+options. The owner remains responsible for the shipping catalogue; Cart does not
+query its tables or instantiate its runtime. Region and Tax remain separate
+native runtime dependencies and strict FBA is not yet claimed.
+
+Verification: all 106 Cart library and integration tests passed, including the
+stalled-provider deadline and transaction rollback. Both server host tests
+passed: an external reader is retained without local owner tables, and an absent
+Fulfillment owner cannot be revived by a stale preconfigured reader. The normal/build Cargo tree
+and FBA inventory confirm removal of the Fulfillment runtime edge (global direct
+runtime imports: 67 → 66). The local graph index was stale for modified Cart
+symbols; cross-module call sites, dependency edges and the changed source were
+reviewed directly rather than treating the incomplete graph as clean evidence.
+The server commerce feature and five SSR libraries (Commerce Admin, Cart, Order,
+Payment and Fulfillment storefront) compiled. Four modified Commerce integration
+test targets (`checkout_service_test`, `fulfillment_read_port_failure_contract`,
+`graphql_runtime_parity_test`, `payment_service_test`) compiled; their complete
+runtime suites were not executed. Cart and affected checkout source guards passed;
+the remediation gate passed, including Cart all-targets Clippy with warnings denied.
+The broader Commerce-domain smoke still reports unrelated Inventory invocation
+trace drift, and the admin checkout-operation error-context guard has the same
+19 baseline violations as the preceding commit.
+
 ## FFA/FBA boundary
 
 - FFA status: `phase_b_ready`

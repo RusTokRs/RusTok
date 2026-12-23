@@ -3,7 +3,6 @@ use std::sync::Arc;
 use chrono::Utc;
 use rust_decimal::Decimal;
 use rustok_core::{generate_id, money};
-use rustok_fulfillment::in_process_shipping_option_read_port;
 use rustok_fulfillment_ports::ShippingOptionReadPort;
 use rustok_tax::{TaxCalculationPort, in_process_tax_calculation_port};
 use sea_orm::{
@@ -37,9 +36,10 @@ pub struct CartMarketplaceSnapshotService {
 }
 
 impl CartMarketplaceSnapshotService {
+    /// Creates an unbound service, without an implicit Fulfillment owner.
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
-            shipping_option_read_port: in_process_shipping_option_read_port(db.clone()),
+            shipping_option_read_port: crate::CartShippingRuntime::default().reader(),
             db,
             tax_calculation_port: in_process_tax_calculation_port(),
         }

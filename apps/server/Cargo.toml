@@ -122,7 +122,7 @@ pages-inline-edit-assets = ["pages-inline-edit", "rustok-pages/inline-edit-asset
 # Domain module feature flags — compile the module into the binary;
 # resolvers additionally check is_enabled(tenant_id) at runtime.
 mod-tax       = ["dep:rustok-tax", "rustok-distribution/mod-tax"]
-mod-cart      = ["dep:rustok-cart", "mod-tax", "mod-region", "mod-fulfillment", "rustok-distribution/mod-cart"]
+mod-cart      = ["dep:rustok-cart", "dep:rustok-fulfillment-ports", "mod-tax", "mod-region", "mod-fulfillment", "rustok-distribution/mod-cart"]
 mod-customer  = ["dep:rustok-customer", "rustok-distribution/mod-customer", "rustok-migrations/customer-schema"]
 mod-product   = ["dep:rustok-product", "dep:rustok-product-ports", "mod-taxonomy", "rustok-distribution/mod-product", "checkout-schema"]
 mod-product_relations = ["dep:rustok-product-relations", "mod-product", "rustok-distribution/mod-product_relations", "product-relations-schema"]

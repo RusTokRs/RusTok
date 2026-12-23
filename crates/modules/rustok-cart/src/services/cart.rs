@@ -23,7 +23,6 @@ use uuid::Uuid;
 use validator::Validate;
 
 use rustok_core::{generate_id, money};
-use rustok_fulfillment::in_process_shipping_option_read_port;
 use rustok_fulfillment_ports::ShippingOptionReadPort;
 use rustok_tax::{TaxCalculationPort, in_process_tax_calculation_port};
 
@@ -41,9 +40,10 @@ pub struct CartService {
 }
 
 impl CartService {
+    /// Creates an unbound Cart; shipping operations require a selected reader.
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
-            shipping_option_read_port: in_process_shipping_option_read_port(db.clone()),
+            shipping_option_read_port: crate::CartShippingRuntime::default().reader(),
             db,
             tax_calculation_port: in_process_tax_calculation_port(),
         }
@@ -55,6 +55,10 @@ impl CartService {
     ) -> Self {
         self.shipping_option_read_port = shipping_option_read_port;
         self
+    }
+
+    pub(crate) fn shipping_reader(&self) -> Arc<dyn ShippingOptionReadPort> {
+        self.shipping_option_read_port.clone()
     }
 
     /// Overrides the owner-managed tax provider with an explicitly composed port.

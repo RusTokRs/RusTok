@@ -384,9 +384,10 @@ pub async fn complete_cart_checkout(
         create_fulfillment: input.create_fulfillment,
         metadata: input.metadata,
     };
-    let storefront_runtime = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::new(
+    let storefront_runtime = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::with_shipping_option_read_port(
         runtime.db_clone(),
         runtime.event_bus(),
+        runtime.cart_shipping_runtime().reader(),
     )
     .with_customer_read_port(runtime.customer_read_port.clone())
     .with_product_catalog_read_runtime(runtime.product_catalog_read_runtime())

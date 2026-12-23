@@ -266,7 +266,6 @@ async fn preview_cart_promotion_native_with_context(
     payload: CommerceCartPromotionDraft,
 ) -> Result<CommerceCartPromotionPreview, ServerFnError> {
     use rustok_api::Permission;
-    use rustok_cart::in_process_cart_promotion_port;
 
     ensure_permission(
         &auth.permissions,
@@ -277,7 +276,10 @@ async fn preview_cart_promotion_native_with_context(
     let cart_id = parse_cart_id(&cart_id)?;
     let line_item_id = parse_optional_line_item_id(&payload.line_item_id, &payload.scope)?;
     let request = cart_promotion_request(cart_id, &payload, line_item_id, serde_json::Value::Null)?;
-    let preview = in_process_cart_promotion_port(app_ctx.db_clone())
+    let preview = app_ctx
+        .shared_get::<rustok_cart::CartShippingRuntime>()
+        .unwrap_or_default()
+        .promotion_port(app_ctx.db_clone())
         .read_cart_promotion_preview(
             cart_promotion_port_context(tenant, auth, cart_id, "preview", false),
             request,
@@ -297,7 +299,6 @@ async fn apply_cart_promotion_native_with_context(
     payload: CommerceCartPromotionDraft,
 ) -> Result<CommerceAdminCartSnapshot, ServerFnError> {
     use rustok_api::Permission;
-    use rustok_cart::in_process_cart_promotion_port;
 
     ensure_permission(
         &auth.permissions,
@@ -309,7 +310,10 @@ async fn apply_cart_promotion_native_with_context(
     let line_item_id = parse_optional_line_item_id(&payload.line_item_id, &payload.scope)?;
     let metadata = parse_metadata_json(&payload.metadata_json)?;
     let request = cart_promotion_request(cart_id, &payload, line_item_id, metadata)?;
-    let cart = in_process_cart_promotion_port(app_ctx.db_clone())
+    let cart = app_ctx
+        .shared_get::<rustok_cart::CartShippingRuntime>()
+        .unwrap_or_default()
+        .promotion_port(app_ctx.db_clone())
         .apply_cart_promotion(
             cart_promotion_port_context(tenant, auth, cart_id, "apply", true),
             request,
@@ -711,7 +715,6 @@ mod tests {
     use super::*;
     use rustok_api::Permission;
     use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
-    use rustok_cart::CartService;
     use rustok_cart::dto::{AddCartLineItemInput, CreateCartInput};
     use rustok_fulfillment::FulfillmentService;
     use rustok_fulfillment::dto::CreateShippingOptionInput;
@@ -728,7 +731,11 @@ mod tests {
     }
 
     fn test_app_context(db: sea_orm::DatabaseConnection) -> HostRuntimeContext {
-        HostRuntimeContext::new(db).with_shared_value(mock_transactional_event_bus())
+        HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_cart::CartShippingRuntime::new(
+                rustok_fulfillment::in_process_shipping_option_read_port(db),
+            ))
+            .with_shared_value(mock_transactional_event_bus())
     }
 
     fn test_tenant() -> TenantContext {
@@ -913,7 +920,10 @@ mod tests {
         seed_tenant_context(db, tenant).await;
         create_shipping_profile_for_cart(db, tenant.id).await;
 
-        let cart_service = CartService::new(db.clone());
+        let cart_service = rustok_cart::CartShippingRuntime::new(
+            rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
+        )
+        .cart_service(db.clone());
         let shipping_option_id = create_shipping_option_for_cart(db, tenant.id).await;
         let cart = cart_service
             .create_cart(

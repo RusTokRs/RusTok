@@ -955,23 +955,59 @@ pub async fn load_shipping_options(
     }
 
     let mut options = Vec::with_capacity(ids.len());
+    // A stalled provider must not hold the Cart writer transaction indefinitely.
+    // The entire selected-option read adopts one budget, not a new one per group.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     for shipping_option_id in ids {
-        let option = shipping_option_read_port
-            .read_shipping_option_projection(
-                context.clone(),
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let mut option = tokio::time::timeout_at(
+            deadline,
+            shipping_option_read_port.read_shipping_option_projection(
+                context.clone().with_deadline(remaining),
                 ReadShippingOptionProjectionRequest {
                     shipping_option_id,
                     requested_locale: cart.locale_code.clone(),
                     tenant_default_locale: None,
                 },
-            )
-            .await
-            .map_err(|error| CartError::ShippingBoundary {
-                kind: error.kind,
-                code: error.code,
-                message: error.message,
-                retryable: error.retryable,
-            })?;
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(rustok_api::PortError::timeout(
+                "cart.shipping_option_timeout",
+                "Fulfillment shipping option read timed out",
+            ))
+        })
+        .map_err(|error| CartError::ShippingBoundary {
+            kind: error.kind,
+            code: error.code,
+            message: error.message,
+            retryable: error.retryable,
+        })?;
+        if option.tenant_id != cart.tenant_id
+            || option.id != shipping_option_id
+            || option.amount < Decimal::ZERO
+        {
+            return Err(CartError::ShippingBoundary {
+                kind: rustok_api::PortErrorKind::InvariantViolation,
+                code: "cart.shipping_projection_mismatch".into(),
+                message: "Fulfillment returned an invalid shipping option projection".into(),
+                retryable: false,
+            });
+        }
+        if !option.active
+            || !option
+                .currency_code
+                .eq_ignore_ascii_case(&cart.currency_code)
+        {
+            return Err(CartError::ShippingBoundary {
+                kind: rustok_api::PortErrorKind::Validation,
+                code: "cart.shipping_option_unavailable".into(),
+                message: "Selected shipping option is inactive or uses another currency".into(),
+                retryable: false,
+            });
+        }
+        option.currency_code = cart.currency_code.clone();
         options.push(option);
     }
     Ok(options)

@@ -42,6 +42,10 @@ The native Cart module declares Tax, Region and Fulfillment as ordinary required
 
 - Depends on `rustok-core` for module contracts.
 - Used by `rustok-commerce` as the default cart submodule of the ecommerce family.
+- Uses the host-selected `ShippingOptionReadPort` through `CartShippingRuntime`.
+  Digital carts and carts without selected delivery do not contact Fulfillment.
+  A missing, timed-out, or invalid selected option rolls back physical cart mutations;
+  Cart and native checkout do not instantiate a local Fulfillment service.
 - Keeps locale and country snapshots normalized, while letting `rustok-commerce` own cross-module
   store-context resolution against tenant locale policy and regions.
 - Keeps adjustment source identity in `source_type/source_id` and never stores promotion display labels

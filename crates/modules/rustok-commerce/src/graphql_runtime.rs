@@ -71,6 +71,49 @@ impl CommerceShippingOptionReadRuntime {
     pub fn shipping_option_admin_read_port(&self) -> Arc<dyn ShippingOptionAdminReadPort> {
         self.shipping_option_admin_reads.clone()
     }
+
+    pub fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
+        rustok_cart::CartShippingRuntime::new(self.shipping_option_read_port())
+    }
+}
+
+/// Explicit embedded composition for callers that intentionally choose a local
+/// Fulfillment implementation. Cart never constructs that implementation.
+pub fn native_cart_shipping_runtime(db: DatabaseConnection) -> rustok_cart::CartShippingRuntime {
+    rustok_cart::CartShippingRuntime::new(in_process_shipping_option_read_port(db))
+}
+
+/// A mounted host supplies the selected Cart/Fulfillment binding. Missing
+/// selection stays unavailable; no local Fulfillment service is constructed.
+pub fn cart_shipping_runtime_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> rustok_cart::CartShippingRuntime {
+    host.shared_get::<rustok_cart::CartShippingRuntime>()
+        .or_else(|| {
+            host.shared_get::<rustok_fulfillment_ports::ShippingOptionReadBinding>()
+                .map(|binding| rustok_cart::CartShippingRuntime::new(binding.storefront))
+        })
+        .or_else(|| {
+            host.shared_get::<CommerceShippingOptionReadRuntime>()
+                .map(|runtime| runtime.cart_shipping_runtime())
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn cart_shipping_runtime_from_graphql_context(
+    ctx: &Context<'_>,
+    db: DatabaseConnection,
+) -> rustok_cart::CartShippingRuntime {
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return cart_shipping_runtime_from_host(inputs.host());
+    }
+    if let Some(runtime) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return runtime
+            .shipping_option_read_runtime()
+            .cart_shipping_runtime();
+    }
+    // Explicit legacy embedded schema without mounted runtime inputs.
+    shipping_option_read_runtime_for_current_graphql_scope(db).cart_shipping_runtime()
 }
 
 /// Host-selected fulfillment lifecycle projection read port.

@@ -50,6 +50,21 @@ impl StorefrontCheckoutRuntime {
         )
     }
 
+    pub fn from_host_shipping_option_reader(
+        host: &rustok_api::HostRuntimeContext,
+        event_bus: TransactionalEventBus,
+    ) -> Self {
+        Self::with_shipping_option_read_port(
+            host.db_clone(),
+            event_bus,
+            crate::graphql_runtime::cart_shipping_runtime_from_host(host).reader(),
+        )
+    }
+
+    pub(crate) fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
+        rustok_cart::CartShippingRuntime::new(self.shipping_option_read_port.clone())
+    }
+
     pub fn with_shipping_option_read_port(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,

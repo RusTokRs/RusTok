@@ -697,11 +697,49 @@ pub fn build_shared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-cart")]
     if !settings.runtime.is_registry_only() && registry.contains("cart") {
+        use rustok_cart::CartShippingRuntime;
+        use rustok_fulfillment_ports::ShippingOptionReadBinding;
+        let selected = runtime_ctx
+            .shared_get::<ShippingOptionReadBinding>()
+            .or_else(|| extensions.get::<ShippingOptionReadBinding>().cloned());
+        #[cfg(feature = "mod-commerce")]
+        let selected = selected.or_else(|| {
+            use rustok_commerce::graphql_runtime::CommerceShippingOptionReadRuntime;
+            runtime_ctx
+                .shared_get::<CommerceShippingOptionReadRuntime>()
+                .or_else(|| {
+                    extensions
+                        .get::<CommerceShippingOptionReadRuntime>()
+                        .cloned()
+                })
+                .map(|runtime| ShippingOptionReadBinding {
+                    storefront: runtime.shipping_option_read_port(),
+                    admin: runtime.shipping_option_admin_read_port(),
+                })
+        });
+        // A stale selection from an earlier host must not revive an absent
+        // Fulfillment owner. A selected owner may have local or external reads.
+        let selected = if registry.contains("fulfillment") {
+            Some(selected.unwrap_or_else(|| ShippingOptionReadBinding {
+                storefront: rustok_fulfillment::in_process_shipping_option_read_port(db.clone()),
+                admin: rustok_fulfillment::in_process_shipping_option_admin_read_port(db.clone()),
+            }))
+        } else {
+            None
+        };
+        let shipping = selected
+            .as_ref()
+            .map(|binding| CartShippingRuntime::new(binding.storefront.clone()))
+            .unwrap_or_default();
+        if let Some(binding) = selected {
+            extensions.insert(binding);
+        }
+        extensions.insert(shipping.clone());
         let storefront = extensions
             .get::<Arc<dyn rustok_cart::CartStorefrontPort>>()
             .cloned()
             .or_else(|| runtime_ctx.shared_get::<Arc<dyn rustok_cart::CartStorefrontPort>>())
-            .unwrap_or_else(|| rustok_cart::in_process_cart_storefront_port(db.clone()));
+            .unwrap_or_else(|| shipping.storefront_port(db.clone()));
         extensions.insert(storefront);
     }
 

@@ -252,7 +252,10 @@ fn host_runtime_without_product_commands(
     let host = host.with_shared_value(MarketplaceFinancialRuntime::in_process(db.clone()));
     let payment_provider_registry = PaymentProviderRegistry::with_manual_provider();
     host.with_shared_value(payment_provider_registry.clone())
-        .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+        .with_shared_value(
+            rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+                .storefront_port(db.clone()),
+        )
         .with_shared_value(CommercePaymentReadRuntime::in_process(db.clone()))
         .with_shared_value(CommercePaymentCommandRuntime::in_process(
             db.clone(),
@@ -529,7 +532,8 @@ async fn guest_cart_for_port_test(
     tenant_id: Uuid,
 ) -> (rustok_cart::CartResponse, Option<String>) {
     let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
-    let cart = rustok_cart::CartService::new(db.clone())
+    let cart = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .create_cart(
             tenant_id,
             rustok_cart::CreateCartInput {
@@ -555,9 +559,11 @@ async fn rest_cart_context_patch_reads_and_writes_through_the_same_host_cart_por
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
     let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
-    let cart_owner = rustok_cart::CartService::new(db.clone());
+    let cart_owner = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone());
     let selected = Arc::new(RejectCartContextPatch {
-        inner: rustok_cart::in_process_cart_storefront_port(db.clone()),
+        inner: rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .storefront_port(db.clone()),
         calls: Mutex::new(Vec::new()),
     });
     let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
@@ -621,7 +627,8 @@ async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart
     enable_module(&db, tenant_id, "cart").await;
     let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
     let probe = Arc::new(RejectCartContextPatch {
-        inner: rustok_cart::in_process_cart_storefront_port(db.clone()),
+        inner: rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .storefront_port(db.clone()),
         calls: Mutex::new(Vec::new()),
     });
     let ordinary = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()));
@@ -679,7 +686,8 @@ async fn graphql_cart_uses_the_mounted_port_and_never_falls_back_to_a_local_cart
             ("update", cart.id, tenant_id.to_string()),
         ],
     );
-    let cart_owner = rustok_cart::CartService::new(db.clone());
+    let cart_owner = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone());
     assert!(
         cart_owner
             .get_cart(tenant_id, cart.id)
@@ -790,7 +798,10 @@ async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
     let region = seed_native_germany_region(&db, tenant_id).await;
     let base = || {
         HostRuntimeContext::new(db.clone())
-            .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+            .with_shared_value(
+                rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+                    .storefront_port(db.clone()),
+            )
             .with_shared_value(native_checkout_test_pricing(&db))
     };
     let events = mock_transactional_event_bus();
@@ -822,7 +833,8 @@ async fn native_delivery_country_uses_selected_region_and_never_falls_back() {
             .await
         }
     };
-    let carts = rustok_cart::CartService::new(db.clone());
+    let carts = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone());
     let before = serde_json::to_value(carts.get_cart(tenant_id, cart.id).await.unwrap()).unwrap();
     assert!(
         run(base(), Some(" de ")).await.is_err(),
@@ -896,7 +908,8 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
     let request = request_context(tenant_id);
     let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
     let probe = Arc::new(RejectCartContextPatch {
-        inner: rustok_cart::in_process_cart_storefront_port(db.clone()),
+        inner: rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .storefront_port(db.clone()),
         calls: Mutex::new(Vec::new()),
     });
     let host = HostRuntimeContext::new(db.clone())
@@ -1042,7 +1055,8 @@ async fn native_checkout_preparation_uses_the_host_cart_for_payment_and_delivery
             ("update", cart.id, tenant_id.to_string()),
         ],
     );
-    let persisted = rustok_cart::CartService::new(db.clone())
+    let persisted = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .get_cart(tenant_id, cart.id)
         .await
         .unwrap();
@@ -1123,7 +1137,8 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
     let request = request_context(tenant_id);
     let region = seed_native_germany_region(&db, tenant_id).await;
     let (metadata, token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
-    let cart = rustok_cart::CartService::new(db.clone())
+    let cart = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .create_cart(
             tenant_id,
             rustok_cart::CreateCartInput {
@@ -1141,7 +1156,10 @@ async fn native_payment_preparation_requires_selected_region_only_for_fresh_scop
         .unwrap();
     let payment = Arc::new(RefusingNativePayment::default());
     let base = HostRuntimeContext::new(db.clone())
-        .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+        .with_shared_value(
+            rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+                .storefront_port(db.clone()),
+        )
         .with_shared_value(PaymentCartReadRuntime::in_process(db.clone()))
         .with_shared_value(PaymentCollectionRuntime::new(payment.clone()))
         .with_shared_value(native_checkout_test_pricing(&db));
@@ -1275,7 +1293,10 @@ async fn native_payment_preparation_reads_selected_storage_and_never_falls_back_
     let (cart, token) = guest_cart_for_port_test(&db, tenant_id).await;
     let refusal = Arc::new(RefusingNativePayment::default());
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(rustok_cart::in_process_cart_storefront_port(db.clone()))
+        .with_shared_value(
+            rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+                .storefront_port(db.clone()),
+        )
         .with_shared_value(PaymentCartReadRuntime::in_process(payment_db.clone()))
         .with_shared_value(native_checkout_test_pricing(&db));
     let runtime = StorefrontCheckoutRuntime::new(db.clone(), mock_transactional_event_bus())

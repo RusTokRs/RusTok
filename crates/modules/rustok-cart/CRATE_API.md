@@ -10,6 +10,7 @@
 - **Cart Management Services**:
   - `CartService`: Core shopping cart CRUD, adding/updating line items, shipping option selections, customer/guest assignment, and line item recalculation.
   - `CartMarketplaceSnapshotService`: Marketplace seller snapshots and multi-vendor delivery groupings.
+  - `CartShippingRuntime`: Compose the selected public shipping-option reader once and use it for Cart services, guarded storefront/checkout/promotion adapters, marketplace commands, and atomic checkout. Without an explicit selection, shipping-option operations fail closed.
 - **Atomic Checkout Capabilities**:
   - `AtomicCartCheckoutPort`: Atomically binds and locks an active cart during checkout execution, preventing concurrent checkouts.
   - `in_process_atomic_cart_checkout_port` & `bind_in_process_atomic_cart_checkout`: In-process composition hooks for checkout runtimes.
@@ -27,7 +28,7 @@
 - **`rustok-commerce`**: Acts as the primary orchestrator that transitions verified carts into staged checkout and completed orders.
 - **`rustok-product`**: Source of truth for stable SKU/Product identity, publication, fulfillment and descriptive titles; not current sale-price authority.
 - **`rustok-pricing`**: Re-pricing port provider for catalog and dynamic promotional discounts.
-- **`rustok-fulfillment`**: Shipping option discovery and shipping method validation for cart delivery groups.
+- **`rustok-fulfillment-ports`**: Selected shipping option reader for cart delivery groups. Cart never constructs the Fulfillment implementation. The same host binding is retained for totals, guarded promotions, and atomic checkout.
 - **`rustok-tax`**: Tax rate calculation and cart tax line generation.
 - **`rustok-region`**: Reads the base and country tax policy through `RegionService::read_tax_policy_in_tx` in the active Cart transaction, including the selected channel provider.
 
@@ -59,7 +60,7 @@
 - `rustok-api`
 - `rustok-cart-ports`
 - `rustok-region`
-- `rustok-fulfillment`
+- `rustok-fulfillment-ports`
 - `rustok-tax`
 
 ## Minimum Contract Set

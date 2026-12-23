@@ -213,7 +213,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
       '.read_storefront_cart(',
       'CartStorefrontReadRequest',
     ]) {
-      if (!source.includes(marker)) {
+      if (!source.replace(/runtime\s*\.\s*cart_storefront_port\(\)/gu, 'runtime.cart_storefront_port()').includes(marker)) {
         fail(`${surface} missing CartStorefrontPort consumer marker: ${marker}`);
       }
     }
@@ -233,7 +233,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     }
   }
   for (const marker of [
-    'in_process_cart_promotion_port(',
+    '.promotion_port(',
     '.read_cart_promotion_preview(',
     '.apply_cart_promotion(',
     'CartPromotionRequest',
@@ -263,7 +263,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     }
   }
   for (const marker of [
-    'in_process_cart_promotion_port(',
+    '.promotion_port(',
     '.read_cart_promotion_preview(',
     '.apply_cart_promotion(',
     'CartPromotionRequest',

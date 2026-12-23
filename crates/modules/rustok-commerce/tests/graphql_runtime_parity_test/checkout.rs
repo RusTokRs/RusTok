@@ -4473,7 +4473,8 @@ async fn storefront_graphql_payment_collection_rejects_foreign_customer_cart_acc
         .await
         .expect("foreign customer should be created");
 
-    let cart = CartService::new(db.clone())
+    let cart = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .create_cart(
             tenant_id,
             CreateCartInput {
@@ -4583,7 +4584,8 @@ async fn storefront_graphql_discovery_queries_follow_live_region_and_shipping_co
         None,
         serde_json::json!({ "source": "storefront-graphql-discovery" }),
     );
-    let cart = CartService::new(db.clone())
+    let cart = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .create_cart(
             tenant_id,
             CreateCartInput {

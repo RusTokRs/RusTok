@@ -1,8 +1,8 @@
 use async_graphql::{Context, ErrorExtensions, Object, Result};
 use rustok_api::Permission;
 use rustok_api::{
-    AuthContext, PortActor, PortContext, RequestContext,
-    PortError, PortErrorKind, graphql::require_module_enabled,
+    AuthContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
+    graphql::require_module_enabled,
 };
 use rustok_cart::CartStorefrontReadRequest;
 use rustok_fulfillment_ports::{
@@ -27,7 +27,8 @@ fn shipping_option_command_context(
 ) -> Result<PortContext> {
     let auth = ctx.data::<AuthContext>()?;
     let request = ctx.data_opt::<RequestContext>();
-    if auth.tenant_id != tenant_id || request.is_some_and(|request| request.tenant_id != tenant_id) {
+    if auth.tenant_id != tenant_id || request.is_some_and(|request| request.tenant_id != tenant_id)
+    {
         return Err(async_graphql::Error::new(
             "Shipping option command must use the authenticated tenant",
         )
@@ -293,9 +294,10 @@ impl CommerceCheckoutMutation {
             create_fulfillment: input.create_fulfillment.unwrap_or(true),
             metadata: parse_optional_metadata(input.metadata.as_deref())?,
         };
-        let runtime = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::new(
+        let runtime = crate::storefront_checkout_runtime::StorefrontCheckoutRuntime::with_shipping_option_read_port(
             db.clone(),
             event_bus.clone(),
+            crate::graphql_runtime::cart_shipping_runtime_from_graphql_context(ctx, db.clone()).reader(),
         )
         .with_customer_read_port(crate::graphql_runtime::selected_customer_read_port(ctx))
         .with_product_catalog_read_runtime(

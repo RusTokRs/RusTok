@@ -17,16 +17,28 @@ use crate::ports::{
 };
 
 pub fn guarded_cart_storefront_port(db: DatabaseConnection) -> Arc<dyn CartStorefrontPort> {
+    guarded_cart_storefront_port_for(crate::CartService::new(db))
+}
+
+pub(crate) fn guarded_cart_storefront_port_for(
+    service: crate::CartService,
+) -> Arc<dyn CartStorefrontPort> {
     Arc::new(GuardedCartPort::new(
-        crate::owner_ports::owner_cart_storefront_port(db.clone()),
-        crate::owner_ports::owner_cart_checkout_port(db),
+        crate::owner_ports::owner_cart_storefront_port(service.clone()),
+        crate::owner_ports::owner_cart_checkout_port(service),
     ))
 }
 
 pub fn guarded_cart_checkout_port(db: DatabaseConnection) -> Arc<dyn CartCheckoutPort> {
+    guarded_cart_checkout_port_for(crate::CartService::new(db))
+}
+
+pub(crate) fn guarded_cart_checkout_port_for(
+    service: crate::CartService,
+) -> Arc<dyn CartCheckoutPort> {
     Arc::new(GuardedCartPort::new(
-        crate::owner_ports::owner_cart_storefront_port(db.clone()),
-        crate::owner_ports::owner_cart_checkout_port(db),
+        crate::owner_ports::owner_cart_storefront_port(service.clone()),
+        crate::owner_ports::owner_cart_checkout_port(service),
     ))
 }
 

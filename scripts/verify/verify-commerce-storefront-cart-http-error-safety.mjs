@@ -100,7 +100,7 @@ for (const operation of ["create_cart", "get_cart", "update_cart_context",
   const start = controller.indexOf(`pub async fn ${operation}(`);
   const end = controller.indexOf("\n///", start);
   const body = controller.slice(start, end < 0 ? undefined : end);
-  requireText(body, "runtime.cart_storefront_port()", `${operation} uses the selected Cart provider`);
+  requireText(body.replace(/runtime\s*\.\s*cart_storefront_port\(\)/gu, "runtime.cart_storefront_port()"), "runtime.cart_storefront_port()", `${operation} uses the selected Cart provider`);
   if (operation === "update_cart_context") {
     requireText(body, "storefront_port.as_ref(),", "pass the reader's Cart port into the context write");
   }

@@ -11,7 +11,7 @@ fn module_metadata() {
         "Default cart submodule in the ecommerce family"
     );
     assert_eq!(module.version(), env!("CARGO_PKG_VERSION"));
-    assert!(module.dependencies().is_empty());
+    assert_eq!(module.dependencies(), &["tax", "region", "fulfillment"]);
 }
 
 #[test]

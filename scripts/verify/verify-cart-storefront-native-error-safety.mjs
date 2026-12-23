@@ -135,10 +135,24 @@ const composition = rustFunctionBody(serverComposition, "build_shared_runtime_ex
 for (const marker of ['#[cfg(feature = "mod-cart")]', 'registry.contains("cart")',
   'get::<Arc<dyn rustok_cart::CartStorefrontPort>>()',
   'runtime_ctx.shared_get::<Arc<dyn rustok_cart::CartStorefrontPort>>()',
-  'rustok_cart::in_process_cart_storefront_port(db.clone())',
+  'ShippingOptionReadBinding', '.contains("fulfillment")',
+  'CartShippingRuntime::new(binding.storefront.clone())',
+  'shipping.storefront_port(db.clone())',
   'extensions.insert(storefront);']) {
   require(composition, marker, "server-selected Cart provider registration");
 }
+
+// Cart's embedded test fixtures may use a real owner, but production Cart must
+// not reconstruct Fulfillment or acquire its native runtime dependency again.
+const cartManifest = read("crates/modules/rustok-cart/Cargo.toml");
+const cartNormalManifest = cartManifest.split("[dev-dependencies]")[0];
+require(cartNormalManifest, '"dep:rustok-fulfillment-ports"', "Cart consumes the public Fulfillment contract");
+for (const marker of ['"dep:rustok-fulfillment"', "rustok-fulfillment =", "rustok-fulfillment.workspace"])
+  forbid(cartNormalManifest, marker, "Cart has no native Fulfillment runtime dependency");
+const shippingRuntime = read("crates/modules/rustok-cart/src/shipping_runtime.rs");
+require(shippingRuntime, "Self::new(Arc::new(UnavailableShippingOptionReader))", "missing Cart shipping selection stays unavailable");
+for (const file of ["shipping_runtime.rs", "services/cart.rs", "services/marketplace_snapshot.rs"])
+  forbid(read(`crates/modules/rustok-cart/src/${file}`), "in_process_shipping_option_read_port(", "Cart cannot instantiate a native Fulfillment reader");
 
 require(safe, ".update_line_item_quantity(", "shared cross-owner workflow");
 require(safe, "CartStorefrontRemoveLineItemRequest", "fenced remove");

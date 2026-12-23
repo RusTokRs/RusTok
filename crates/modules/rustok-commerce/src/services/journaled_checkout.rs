@@ -1,4 +1,4 @@
-use rustok_cart::{AtomicCartCheckoutHandle, in_process_cart_checkout_port};
+use rustok_cart::AtomicCartCheckoutHandle;
 use rustok_core::events::TransactionalEventBus;
 use rustok_payment::providers::PaymentProviderRegistry;
 use std::sync::Arc;
@@ -102,7 +102,8 @@ impl JournaledCheckoutService {
             event_bus.clone(),
         );
         let reservation_port = inventory.reservation_port();
-        let cart_port = in_process_cart_checkout_port(self.db.clone());
+        let shipping = atomic_cart_checkout.shipping_runtime();
+        let cart_port = shipping.checkout_port(self.db.clone());
         let plan_builder = CheckoutPlanBuilder::new(
             self.db.clone(),
             Arc::new(rustok_region::RegionService::new(self.db.clone())),
@@ -112,6 +113,7 @@ impl JournaledCheckoutService {
                 event_bus.clone(),
             )),
         );
+        let plan_builder = plan_builder.with_shipping_option_read_port(shipping.reader());
         let pipeline = CheckoutStagePipeline::new(
             self.db.clone(),
             event_bus.clone(),

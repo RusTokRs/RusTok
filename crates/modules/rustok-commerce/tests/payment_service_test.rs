@@ -12,7 +12,11 @@ mod support;
 async fn setup() -> (CartService, PaymentService) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
-    (CartService::new(db.clone()), PaymentService::new(db))
+    (
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .cart_service(db.clone()),
+        PaymentService::new(db),
+    )
 }
 
 #[tokio::test]

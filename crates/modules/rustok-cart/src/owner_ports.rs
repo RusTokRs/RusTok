@@ -36,12 +36,12 @@ pub fn in_process_cart_checkout_identity_read_port(
     Arc::new(OwnerCartPort::new(db))
 }
 
-pub fn owner_cart_storefront_port(db: DatabaseConnection) -> Arc<dyn CartStorefrontPort> {
-    Arc::new(OwnerCartPort::new(db))
+pub(crate) fn owner_cart_storefront_port(service: CartService) -> Arc<dyn CartStorefrontPort> {
+    Arc::new(OwnerCartPort { service })
 }
 
-pub fn owner_cart_checkout_port(db: DatabaseConnection) -> Arc<dyn CartCheckoutPort> {
-    Arc::new(OwnerCartPort::new(db))
+pub(crate) fn owner_cart_checkout_port(service: CartService) -> Arc<dyn CartCheckoutPort> {
+    Arc::new(OwnerCartPort { service })
 }
 
 struct OwnerCartPort {

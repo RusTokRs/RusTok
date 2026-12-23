@@ -11,7 +11,7 @@ use crate::checkout_snapshot::{PrepareCartCheckoutSnapshotRequest, PreparedCartC
 use crate::{
     CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest,
     CartContextUpdateRequest, CartResponse, CartStorefrontReadRequest, UpdateCartContextInput,
-    in_process_cart_checkout_identity_read_port, in_process_cart_storefront_port,
+    in_process_cart_checkout_identity_read_port,
 };
 
 const READ_ATOMIC_CART_CHECKOUT_SNAPSHOT_OPERATION: &str = "read_atomic_cart_checkout_snapshot";
@@ -36,6 +36,10 @@ pub struct AtomicCartCheckoutBinding {
 }
 
 impl AtomicCartCheckoutHandle {
+    pub fn shipping_runtime(&self) -> crate::CartShippingRuntime {
+        crate::CartShippingRuntime::new(self.inner.service().shipping_reader())
+    }
+
     pub fn cart_id(&self) -> Uuid {
         self.inner.cart_id()
     }
@@ -120,10 +124,18 @@ pub fn bind_in_process_atomic_cart_checkout(
     ))
 }
 
+pub(crate) fn bind_atomic_cart_checkout_for(
+    service: crate::CartService,
+    request: PrepareCartCheckoutSnapshotRequest,
+) -> AtomicCartCheckoutBinding {
+    wrap_binding(legacy::bind_atomic_cart_checkout(service, request, None))
+}
+
 /// An admitted storefront Cart and its owner. Its atomic checkout and recovery
 /// must use this same storage, not a separately selected storefront provider.
 pub struct AdmittedStorefrontCheckoutCart {
     db: DatabaseConnection,
+    shipping: crate::CartShippingRuntime,
     cart: CartResponse,
 }
 
@@ -137,10 +149,26 @@ pub async fn admit_in_process_storefront_checkout_cart(
     context: PortContext,
     cart_id: Uuid,
 ) -> Result<AdmittedStorefrontCheckoutCart, PortError> {
-    let cart = in_process_cart_storefront_port(db.clone())
+    admit_storefront_checkout_cart_with_shipping(
+        crate::CartShippingRuntime::default(),
+        db,
+        context,
+        cart_id,
+    )
+    .await
+}
+
+pub(crate) async fn admit_storefront_checkout_cart_with_shipping(
+    shipping: crate::CartShippingRuntime,
+    db: DatabaseConnection,
+    context: PortContext,
+    cart_id: Uuid,
+) -> Result<AdmittedStorefrontCheckoutCart, PortError> {
+    let cart = shipping
+        .storefront_port(db.clone())
         .read_storefront_cart(context, CartStorefrontReadRequest { cart_id })
         .await?;
-    Ok(AdmittedStorefrontCheckoutCart { db, cart })
+    Ok(AdmittedStorefrontCheckoutCart { db, shipping, cart })
 }
 
 impl AdmittedStorefrontCheckoutCart {
@@ -153,9 +181,9 @@ impl AdmittedStorefrontCheckoutCart {
         input: UpdateCartContextInput,
         pricing_resolver: Arc<dyn AtomicCartCheckoutPricingResolver>,
     ) -> StorefrontCheckoutCartBinding {
-        let Self { db, cart } = self;
+        let Self { db, shipping, cart } = self;
         let atomic = wrap_binding(legacy::bind_in_process_atomic_cart_checkout_with_pricing(
-            db.clone(),
+            shipping.cart_service(db.clone()),
             PrepareCartCheckoutSnapshotRequest {
                 cart_id: cart.id,
                 input,

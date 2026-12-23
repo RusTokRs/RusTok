@@ -350,8 +350,8 @@ fn checkout_runtime(
             ServerFnError::new("Payment storefront runtime is temporarily unavailable")
         })?;
 
-    let runtime = rustok_commerce::storefront_checkout_runtime::StorefrontCheckoutRuntime::new(
-        runtime_ctx.db_clone(),
+    let runtime = rustok_commerce::storefront_checkout_runtime::StorefrontCheckoutRuntime::from_host_shipping_option_reader(
+        &runtime_ctx,
         event_bus,
     )
     .with_host_customer_read_port(&runtime_ctx)

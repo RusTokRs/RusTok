@@ -44,6 +44,10 @@ mod promotion_guard;
 pub use pricing_context_guard::{CartPricingContextGuard, CartPricingScope, MAX_PRICED_CART_LINES};
 #[cfg(feature = "server")]
 pub mod services;
+#[cfg(feature = "server")]
+mod shipping_runtime;
+#[cfg(feature = "server")]
+pub use shipping_runtime::CartShippingRuntime;
 
 #[cfg(feature = "server")]
 pub use atomic_checkout_guard::{

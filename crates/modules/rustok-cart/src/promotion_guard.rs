@@ -62,9 +62,11 @@ struct CartPromotionOwnerErrorFacts {
 }
 
 pub fn guarded_cart_promotion_port(db: DatabaseConnection) -> Arc<dyn CartPromotionPort> {
-    Arc::new(GuardedCartPromotionPort {
-        service: CartService::new(db),
-    })
+    guarded_cart_promotion_port_for(CartService::new(db))
+}
+
+pub(crate) fn guarded_cart_promotion_port_for(service: CartService) -> Arc<dyn CartPromotionPort> {
+    Arc::new(GuardedCartPromotionPort { service })
 }
 
 struct GuardedCartPromotionPort {

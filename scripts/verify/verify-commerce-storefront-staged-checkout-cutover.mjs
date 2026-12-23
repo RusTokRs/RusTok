@@ -383,7 +383,8 @@ forbidText(
 );
 
 for (const operation of [
-  "admit_in_process_storefront_checkout_cart(",
+  ".admit_storefront_checkout_cart(",
+  ".with_shipping_option_read_port(runtime.cart_shipping_runtime().reader())",
   "admitted.bind_atomic_checkout(",
   "cart_binding.identity_read_port",
   "let compensation = crate::CheckoutCompensationService::new(",

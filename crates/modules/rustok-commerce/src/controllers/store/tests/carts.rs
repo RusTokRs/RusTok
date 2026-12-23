@@ -391,7 +391,8 @@ async fn store_cart_transport_uses_selected_region_and_rejects_currency_mismatch
     let refused = without_region.oneshot(patch()).await.unwrap();
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
-        rustok_cart::CartService::new(db.clone())
+        crate::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .cart_service(db.clone())
             .get_cart(tenant_id, Uuid::parse_str(cart_id).unwrap())
             .await
             .unwrap()
@@ -663,7 +664,8 @@ async fn store_cart_transport_returns_typed_adjustments_and_totals() {
         .variants
         .first()
         .expect("published product must include variant");
-    let cart_service = CartService::new(db.clone());
+    let cart_service =
+        crate::graphql_runtime::native_cart_shipping_runtime(db.clone()).cart_service(db.clone());
     let (metadata, guest_cart_token) = rustok_cart::prepare_guest_cart_metadata(
         None,
         json!({ "source": "store-cart-adjustment-cart" }),
@@ -810,7 +812,8 @@ async fn store_cart_transport_returns_shipping_total_and_shipping_scoped_promoti
         )
         .await
         .expect("shipping option should be created");
-    let cart_service = CartService::new(db.clone());
+    let cart_service =
+        crate::graphql_runtime::native_cart_shipping_runtime(db.clone()).cart_service(db.clone());
     let (metadata, guest_cart_token) = rustok_cart::prepare_guest_cart_metadata(
         None,
         json!({ "source": "store-cart-shipping-promotion" }),
@@ -925,7 +928,8 @@ async fn store_guest_cart_transport_rejects_missing_access_capability() {
         default_locale: "en".to_string(),
         is_active: true,
     };
-    let cart_service = CartService::new(db.clone());
+    let cart_service =
+        crate::graphql_runtime::native_cart_shipping_runtime(db.clone()).cart_service(db.clone());
     let (metadata, _guest_token) =
         rustok_cart::prepare_guest_cart_metadata(None, json!({ "source": "access-regression" }));
     let cart = cart_service

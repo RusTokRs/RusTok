@@ -412,7 +412,8 @@ async fn storefront_graphql_cart_query_rejects_foreign_customer_access() {
         )
         .await
         .expect("foreign customer should be created");
-    let cart = CartService::new(db.clone())
+    let cart = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .create_cart(
             tenant_id,
             CreateCartInput {
@@ -495,7 +496,8 @@ async fn storefront_graphql_cart_context_patch_keeps_tristate_semantics() {
         None,
         serde_json::json!({ "source": "storefront-graphql-cart-context" }),
     );
-    let cart = CartService::new(db.clone())
+    let cart = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+        .cart_service(db.clone())
         .create_cart_with_channel(
             tenant_id,
             CreateCartInput {

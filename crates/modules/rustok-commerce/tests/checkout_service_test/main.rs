@@ -35,12 +35,16 @@ pub(crate) async fn setup() -> (
     let event_bus = mock_transactional_event_bus();
     (
         db.clone(),
-        CartService::new(db.clone()),
+        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+            .cart_service(db.clone()),
         CheckoutService::new(
             db.clone(),
             event_bus.clone(),
             std::sync::Arc::new(rustok_region::RegionService::new(db.clone())),
-            std::sync::Arc::new(rustok_cart::CartService::new(db.clone())),
+            std::sync::Arc::new(
+                rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+                    .cart_service(db.clone()),
+            ),
             std::sync::Arc::new(rustok_inventory::InventoryService::new(
                 db.clone(),
                 event_bus.clone(),
