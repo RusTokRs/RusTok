@@ -114,7 +114,7 @@ if (evidence) {
   if (
     composition.host_context !== 'rustok_api::HostRuntimeContext' ||
     composition.shared_value !== 'Arc<dyn rustok_blog::CommentsThreadPort>' ||
-    composition.facade_reexport !== 'pub use rustok_comments::CommentsThreadPort;' ||
+    composition.facade_reexport !== 'pub use rustok_comments_ports::CommentsThreadPort;' ||
     composition.lookup !== 'HostRuntimeContext::shared_get' ||
     composition.selector !== 'comment_service' ||
     composition.runtime_constructor !== 'CommentService::from_runtime_capabilities' ||
@@ -174,7 +174,7 @@ if (
     'all_other_blog_errors'
 ) failures.push(`${fallbackEvidencePath}: fallback evidence drift`);
 
-requireMarker(facade, 'pub use rustok_comments::CommentsThreadPort;', facadePath);
+requireMarker(facade, 'pub use rustok_comments_ports::CommentsThreadPort;', facadePath);
 
 for (const marker of [
   'use std::sync::Arc;',
@@ -210,7 +210,7 @@ if (countMarker(nativeAdapter, 'comment_service(&runtime_ctx)') < 1) {
   failures.push(`${nativeAdapterPath}: expected public-read selector handoff`);
 }
 requireNoMarker(nativeAdapter, 'rustok_blog::CommentService::new(', nativeAdapterPath);
-requireNoMarker(nativeAdapter, 'rustok_comments::CommentsThreadPort', nativeAdapterPath);
+requireNoMarker(nativeAdapter, 'rustok_comments_ports::CommentsThreadPort', nativeAdapterPath);
 requireNoMarker(nativeAdapter, 'Err(_) => BlogCommentList', nativeAdapterPath);
 requireNoMarker(nativeAdapter, 'fn comments_read_availability(', nativeAdapterPath);
 

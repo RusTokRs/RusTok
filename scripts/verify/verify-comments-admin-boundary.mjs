@@ -106,7 +106,7 @@ assertContains(ui, "use crate::core::", `${uiPath}: Leptos adapter must consume 
 assertContains(ui, "use crate::transport;", `${uiPath}: Leptos adapter must consume transport facade`);
 assertContains(ui, "transport::fetch_threads", `${uiPath}: Leptos adapter must call module-owned transport facade`);
 assertContains(ui, "apply_query_intent", `${uiPath}: Leptos adapter must apply prepared route-query writes`);
-assertContains(ui, "use rustok_ui_leptos::RichTextHtml;", `${uiPath}: moderation UI must use the shared server-projection renderer`);
+assertContains(ui, /use rustok_ui_leptos::(?:RichTextHtml|\{[^}]*\bRichTextHtml\b[^}]*\});/, `${uiPath}: moderation UI must use the shared server-projection renderer`);
 assertContains(ui, "view=comment_view_model.body", `${uiPath}: moderation UI must render the typed owner projection`);
 assertContains(ui, "content_locale=comment_view_model.effective_locale.clone()", `${uiPath}: moderation UI must render with the effective content locale`);
 assertNotContains(ui, "{comment_view_model.body}", `${uiPath}: moderation UI must not collapse the projection into a text node`);
@@ -138,7 +138,7 @@ assertContains(nativeAdapter, "comments_set_comment_status_native", `${nativeAda
 const threadStart = nativeAdapter.indexOf("async fn comments_set_thread_status_native(");
 const moderationStart = nativeAdapter.indexOf("async fn comments_set_comment_status_native(");
 const threadModeration = threadStart === -1 || moderationStart <= threadStart ? "" : nativeAdapter.slice(threadStart, moderationStart);
-for (const marker of [".shared_get::<Arc<dyn CommentsThreadPort>>()", "provider.set_thread_status(", ".with_idempotency_key(", "MODERATION_STALE_REVISION", "MODERATION_REJECTED"]) {
+for (const marker of [".shared_get::<Arc<dyn CommentsThreadPort>>()", /provider\s*\.set_thread_status\(/, ".with_idempotency_key(", "MODERATION_STALE_REVISION", "MODERATION_REJECTED"]) {
   assertContains(threadModeration, marker, `${nativeAdapterPath}: thread moderation must use durable owner port (${marker})`);
 }
 assertNotContains(threadModeration, "CommentsService::", `${nativeAdapterPath}: thread moderation must not bypass owner receipts`);
@@ -151,6 +151,9 @@ assertNotContains(moderation, "CommentsService::", `${nativeAdapterPath}: commen
 assertContains(moderation, "Comments owner provider unavailable", `${nativeAdapterPath}: missing provider must fail closed`);
 assertContains(ui, "moderation_journal::retain", `${uiPath}: retain exact decision before dispatch`);
 assertContains(ui, "moderation_journal::clear", `${uiPath}: clear only acknowledged decision`);
+assertContains(cargoToml, "rustok-comments-ports.workspace = true", `${cargoPath}: Comments admin must depend on the portable DTO contract`);
+assertContains(cargoToml, /rustok-comments\s*=\s*\{[^}]*optional\s*=\s*true[^}]*\}/, `${cargoPath}: Comments owner runtime must be optional outside SSR`);
+assertContains(cargoToml, /ssr\s*=\s*\[[^\]]*"dep:rustok-comments"[^\]]*"rustok-comments\/server"[^\]]*\]/s, `${cargoPath}: native owner runtime is selected only by SSR`);
 assertContains(cargoToml, "rustok-ui-leptos.workspace = true", `${cargoPath}: comments admin must depend on the shared Leptos richtext view boundary`);
 
 assertContains(localPlan, "native-only comments admin exception", `${localPlanPath}: local plan must document native-only exception`);

@@ -24,6 +24,7 @@ ssr = [
   "rustok-api/server",
   "dep:leptos_axum",
   "dep:rustok-core",
+  "dep:rustok-comments",
   "rustok-comments/server",
 ]
 
@@ -36,7 +37,8 @@ rustok-api = { workspace = true, default-features = false }
 rustok-ui-i18n.workspace = true
 leptos-ui-routing.workspace = true
 rustok-ui-leptos.workspace = true
-rustok-comments = { workspace = true, default-features = false }
+rustok-comments = { workspace = true, default-features = false, optional = true }
+rustok-comments-ports.workspace = true
 rustok-core = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 uuid.workspace = true

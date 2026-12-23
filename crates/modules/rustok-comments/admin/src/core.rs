@@ -6,7 +6,7 @@
 use std::fmt::{Display, Formatter};
 
 use rustok_api::RichTextView;
-use rustok_comments::{
+use rustok_comments_ports::{
     CommentRecord, CommentStatus, CommentThreadDetail, CommentThreadStatus, CommentThreadSummary,
 };
 use rustok_ui_core::{AdminQueryKey, UiRouteQueryIntent, normalize_ui_text};

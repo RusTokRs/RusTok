@@ -97,11 +97,13 @@ pub async fn fetch_threads() { let _ = comments_threads_native; }
 `);
   writeFixtureFile(root, "crates/modules/rustok-comments/admin/Cargo.toml", `
 [features]
-ssr = ["leptos/ssr", "rustok-api/server"]
+ssr = ["leptos/ssr", "rustok-api/server", "dep:rustok-comments", "rustok-comments/server"]
 
 [dependencies]
 rustok-api = { workspace = true, default-features = false }
 rustok-ui-leptos.workspace = true
+rustok-comments-ports.workspace = true
+rustok-comments = { workspace = true, default-features = false, optional = true }
 `);
   writeFixtureFile(root, "crates/modules/rustok-comments/docs/implementation-plan.md", `
 native-only comments admin exception

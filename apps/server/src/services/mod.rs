@@ -284,12 +284,17 @@ pub mod module_event_dispatcher {
                 .get::<super::comments_provider_runtime::CommentsProviderRuntimeSelection>()
                 .cloned();
 
-            if selection.is_some_and(|selection| {
-                selection.profile
-                    == super::comments_provider_runtime::CommentsProviderProfile::InProcess
-            }) && extensions
-                .get::<Arc<dyn rustok_comments::CommentsThreadPort>>()
-                .is_none()
+            // A compiled capability is not a selected owner. Only an explicitly
+            // selected remote/preconfigured provider may exist without a local
+            // Comments module; never invent a local storage fallback.
+            if registry.contains("comments")
+                && selection.is_some_and(|selection| {
+                    selection.profile
+                        == super::comments_provider_runtime::CommentsProviderProfile::InProcess
+                })
+                && extensions
+                    .get::<Arc<dyn rustok_comments::CommentsThreadPort>>()
+                    .is_none()
             {
                 let provider = rustok_comments::in_process_comments_thread_port(
                     db.clone(),
@@ -627,6 +632,47 @@ pub mod module_event_dispatcher {
         }
 
         Ok(Arc::new(extensions))
+    }
+
+    #[cfg(all(test, feature = "mod-blog", feature = "mod-comments"))]
+    mod blog_comments_tests {
+        use super::*;
+
+        #[tokio::test]
+        async fn blog_comments_public_package_receives_only_selected_local_owner() {
+            let settings = RustokSettings::default();
+            let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+            for selected in [false, true] {
+                let mut registry = ModuleRegistry::new().register(rustok_blog::BlogModule);
+                if selected {
+                    registry = registry.register(rustok_comments::CommentsModule);
+                }
+                let runtime = ServerRuntimeContext::new(db.clone(), settings.clone());
+                let extensions = build_shared_runtime_extensions_with_host_providers(
+                    &registry,
+                    &settings,
+                    runtime,
+                    crate::auth::test_auth_config(
+                        "test-secret-key-for-unit-tests-only-32bytes!".into(),
+                    ),
+                )
+                .unwrap();
+                // Native owner selection uses the compatibility re-export; Blog
+                // now imports the independent package. The shared-value type ID
+                // and actual selected Arc must remain identical across both.
+                let owner = extensions
+                    .get::<Arc<dyn rustok_comments::CommentsThreadPort>>()
+                    .cloned();
+                let host = extensions
+                    .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+                let consumer = host.shared_get::<Arc<dyn rustok_blog::CommentsThreadPort>>();
+                assert_eq!(owner.is_some(), selected);
+                assert_eq!(consumer.is_some(), selected);
+                if let (Some(owner), Some(consumer)) = (owner, consumer) {
+                    assert!(Arc::ptr_eq(&owner, &consumer));
+                }
+            }
+        }
     }
 
     #[cfg(all(test, feature = "mod-blog"))]

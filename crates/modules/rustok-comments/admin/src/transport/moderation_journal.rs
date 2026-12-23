@@ -46,7 +46,7 @@ mod tests {
     use crate::core::{
         ModerationCommand, ModerationSession, SetCommentStatusCommand, SetThreadStatusCommand,
     };
-    use rustok_comments::{CommentStatus, CommentThreadStatus};
+    use rustok_comments_ports::{CommentStatus, CommentThreadStatus};
     use uuid::Uuid;
 
     #[test]

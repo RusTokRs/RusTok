@@ -11,7 +11,7 @@ requires both Blog and Pages and does not change the website homepage.
 
 `rustok-blog` owns the Blog domain: posts, Blog Category membership/settings,
 Blog-owned post-term relations, and comment integration through the neutral
-`rustok-comments-api` contract implemented by `rustok-comments`.
+`rustok-comments-ports` contract implemented by `rustok-comments`.
 Shared vocabulary and canonical Blog Category localized identity are provided by
 `rustok-taxonomy` through explicit owner boundaries.
 
@@ -208,7 +208,7 @@ copy must use the canonical Taxonomy owner contract.
 - Blog article writes accept the shared `RichTextDocument`; the owner applies
   the fixed `article` profile and persists canonical root JSON.
 - Routes comment reads, create/update/delete, and moderation through the neutral
-  `CommentsThreadPort` contract from `rustok-comments-api`; Blog does not import
+  `CommentsThreadPort` contract from `rustok-comments-ports`; Blog does not import
   or call `CommentsService` directly.
 - A generic `comments:create` grant never permits comments on drafts, archived
   or channel-hidden posts or bypasses the Blog comments mode: public REST and

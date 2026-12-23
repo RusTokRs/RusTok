@@ -96,7 +96,12 @@ fn comment_moderation_requires_the_host_owner_port() {
         .split_once("async fn comments_set_comment_status_native(")
         .expect("moderation endpoint");
     assert!(moderation.contains(".shared_get::<Arc<dyn CommentsThreadPort>>()"));
-    assert!(moderation.contains("provider.set_comment_status("));
+    assert!(
+        moderation
+            .split_whitespace()
+            .collect::<String>()
+            .contains("provider.set_comment_status(")
+    );
     assert!(moderation.contains(".with_idempotency_key("));
     assert!(moderation.contains("MODERATION_REJECTED"));
     assert!(!moderation.contains("CommentsService::"));
@@ -113,7 +118,12 @@ fn thread_moderation_requires_the_host_owner_port() {
         .split_once("async fn comments_set_comment_status_native(")
         .expect("comment endpoint");
     assert!(moderation.contains(".shared_get::<Arc<dyn CommentsThreadPort>>()"));
-    assert!(moderation.contains("provider.set_thread_status("));
+    assert!(
+        moderation
+            .split_whitespace()
+            .collect::<String>()
+            .contains("provider.set_thread_status(")
+    );
     assert!(moderation.contains(".with_idempotency_key("));
     assert!(moderation.contains("MODERATION_STALE_REVISION"));
     assert!(!moderation.contains("CommentsService::"));
@@ -143,4 +153,19 @@ fn comments_admin_native_only_exception_is_documented() {
             "module docs must document native-only transport marker `{marker}`"
         );
     }
+}
+
+#[test]
+fn browser_admin_consumes_only_the_public_comments_contract() {
+    let manifest = read_source("Cargo.toml");
+    assert!(manifest.contains("rustok-comments-ports.workspace = true"));
+    assert!(manifest.contains(
+        "rustok-comments = { workspace = true, default-features = false, optional = true }"
+    ));
+    let core = read_source("src/core.rs");
+    let ui = read_source("src/ui/leptos.rs");
+    assert!(core.contains("rustok_comments_ports::"));
+    assert!(ui.contains("rustok_comments_ports::"));
+    assert!(!core.contains("rustok_comments::"));
+    assert!(!ui.contains("rustok_comments::"));
 }

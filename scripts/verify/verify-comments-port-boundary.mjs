@@ -48,9 +48,10 @@ const evidencePath =
   "crates/modules/rustok-comments/contracts/evidence/comments-contract-test-static-matrix.json";
 const sharedPolicyPath = "crates/libs/rustok-api/src/ports.rs";
 const providerPath = "crates/modules/rustok-comments/src/ports.rs";
-const providerApiPath = "crates/modules/rustok-comments/src/ports.rs";
+const providerApiPath = "crates/modules/rustok-comments/ports/src/thread.rs";
 const publicReadPath = "crates/modules/rustok-comments/src/public_read.rs";
-const dtoPath = "crates/modules/rustok-comments/src/dto.rs";
+const dtoPath = "crates/modules/rustok-comments/ports/src/dto.rs";
+const portableManifestPath = "crates/modules/rustok-comments/ports/Cargo.toml";
 const richtextPath = "crates/modules/rustok-comments/src/richtext.rs";
 const planPath = "crates/modules/rustok-comments/docs/implementation-plan.md";
 const packagePath = "package.json";
@@ -88,6 +89,7 @@ const provider = read(providerPath);
 const providerApi = read(providerApiPath);
 const publicRead = read(publicReadPath);
 const dto = read(dtoPath);
+const portableManifest = read(portableManifestPath);
 const richtext = read(richtextPath);
 const plan = read(planPath);
 
@@ -252,13 +254,22 @@ requireNoMarker(
 );
 
 const implStart = provider.indexOf("impl CommentsThreadPort for InProcessCommentsThreadProvider");
-const traitSlice = provider.slice(0, implStart === -1 ? provider.length : implStart);
+const traitSlice = providerApi;
 const implSlice = implStart === -1 ? "" : provider.slice(implStart);
 
 for (const marker of [
   "pub trait CommentsThreadPort: Send + Sync",
   "use rustok_api::{PortContext, PortError};",
 ]) requireMarker(traitSlice, marker, providerApiPath);
+
+requireMarker(portableManifest, 'name = "rustok-comments-ports"', portableManifestPath);
+for (const dependency of ["sea-orm", "sea_orm", "sqlx", "rustok-core", "rustok-content", "rustok-runtime", "rustok-comments ="]) {
+  requireNoMarker(portableManifest, dependency, portableManifestPath);
+}
+for (const forbidden of ["sea_orm", "CommentsService", "TransactionalEventBus", "DatabaseConnection"]) {
+  requireNoMarker(providerApi, forbidden, providerApiPath);
+  requireNoMarker(dto, forbidden, dtoPath);
+}
 
 for (const operation of expectedOperations) {
   requireMarker(traitSlice, `async fn ${operation}(`, providerApiPath);
@@ -303,7 +314,7 @@ for (const marker of [
   "comment_thread::Column::TargetId.eq(target_id)",
   "comment::Column::TenantId.eq(tenant_id)",
   "comment::Column::DeletedAt.is_null()",
-  "comment::Column::Status.eq(CommentStatus::Approved)",
+  "comment::Column::Status.eq(StoredCommentStatus::Approved)",
   "filter.per_page.clamp(1, MAX_PUBLIC_COMMENTS_PER_PAGE)",
   "IsolationLevel::RepeatableRead",
   "AccessMode::ReadOnly",

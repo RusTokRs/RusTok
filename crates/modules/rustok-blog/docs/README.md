@@ -222,7 +222,7 @@ and post `blog_posts:*` permissions do not grant Blog Category access.
 
 - uses `rustok-taxonomy` as the shared tag dictionary and canonical Blog
   Category projection owner;
-- uses the neutral `rustok-comments-api` contract for optional comment integration;
+- uses the neutral `rustok-comments-ports` contract for optional comment integration;
   the `rustok-comments` implementation is host-composed and Blog publication serving
   remains independent of Comments availability;
 - uses `rustok-profiles` only as optional author presentation enrichment; Blog

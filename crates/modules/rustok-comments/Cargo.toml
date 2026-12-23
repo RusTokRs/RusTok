@@ -42,6 +42,7 @@ rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-api.workspace = true
+rustok-comments-ports.workspace = true
 rustok-telemetry = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }

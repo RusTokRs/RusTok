@@ -284,7 +284,7 @@ impl CommentsService {
             thread_id: Set(thread.id),
             author_id: Set(author_id),
             parent_comment_id: Set(input.parent_comment_id),
-            status: Set(status),
+            status: Set(status.into()),
             position: Set(position),
             revision: Set(1),
             created_at: Set(now.into()),
@@ -829,7 +829,7 @@ impl CommentsService {
                         author_id: item.author_id,
                         parent_comment_id: item.parent_comment_id,
                         body_preview: preview,
-                        status: item.status,
+                        status: item.status.into(),
                         position: item.position,
                         created_at: item.created_at.to_rfc3339(),
                     })
@@ -953,7 +953,9 @@ impl CommentsService {
             }
 
             if let Some(thread_status) = filter.thread_status {
-                query = query.filter(comment_thread::Column::Status.eq(thread_status));
+                query = query.filter(comment_thread::Column::Status.eq(
+                    crate::entities::status::StoredCommentThreadStatus::from(thread_status),
+                ));
             }
 
             if let Some(comment_status) = filter.comment_status {
@@ -963,7 +965,9 @@ impl CommentsService {
                         comment_thread::Relation::Comments.def(),
                     )
                     .filter(comment::Column::DeletedAt.is_null())
-                    .filter(comment::Column::Status.eq(comment_status))
+                    .filter(comment::Column::Status.eq(
+                        crate::entities::status::StoredCommentStatus::from(comment_status),
+                    ))
                     .distinct();
             }
 
@@ -1145,13 +1149,13 @@ impl CommentsService {
             .lock_live_comment_in_tx(txn, tenant_id, candidate)
             .await?;
         require_comment_revision(expected_revision, existing.revision)?;
-        if existing.status != status {
-            let old_status = comment_status_wire(existing.status);
+        if existing.status != status.into() {
+            let old_status = comment_status_wire(existing.status.into());
             let new_status = comment_status_wire(status);
 
             let mut active: comment::ActiveModel = existing.clone().into();
             active.revision = Set(next_comment_revision(existing.revision)?);
-            active.status = Set(status);
+            active.status = Set(status.into());
             active.updated_at = Set(Utc::now().into());
             active.update(txn).await?;
 
@@ -1283,7 +1287,7 @@ impl CommentsService {
                 actual: thread.status_revision,
             });
         }
-        if thread.status == status {
+        if thread.status == status.into() {
             return Ok(thread);
         }
 
@@ -1292,7 +1296,7 @@ impl CommentsService {
             .checked_add(1)
             .ok_or_else(|| sea_orm::DbErr::Custom("Thread status revision exhausted".into()))?;
         let mut active: comment_thread::ActiveModel = thread.into();
-        active.status = Set(status);
+        active.status = Set(status.into());
         active.status_revision = Set(revision);
         active.updated_at = Set(Utc::now().into());
         Ok(active.update(txn).await?)
@@ -1337,7 +1341,7 @@ impl CommentsService {
             tenant_id: Set(tenant_id),
             target_type: Set(target_type.to_string()),
             target_id: Set(target_id),
-            status: Set(crate::dto::CommentThreadStatus::Open),
+            status: Set(crate::dto::CommentThreadStatus::Open.into()),
             status_revision: Set(1),
             comment_count: Set(0),
             last_commented_at: Set(None),
@@ -1574,7 +1578,7 @@ impl CommentsService {
             parent_comment_id: comment.parent_comment_id,
             body: projection.view,
             body_text: projection.plain_text,
-            status: comment.status,
+            status: comment.status.into(),
             position: comment.position,
             created_at: comment.created_at.to_rfc3339(),
             updated_at: comment.updated_at.to_rfc3339(),
@@ -1587,7 +1591,7 @@ impl CommentsService {
             tenant_id: thread.tenant_id,
             target_type: thread.target_type,
             target_id: thread.target_id,
-            status: thread.status,
+            status: thread.status.into(),
             status_revision: thread.status_revision,
             comment_count: thread.comment_count,
             last_commented_at: thread.last_commented_at.map(|value| value.to_rfc3339()),
@@ -1641,7 +1645,7 @@ impl CommentsService {
     }
 
     fn ensure_thread_is_open(&self, thread: &comment_thread::Model) -> CommentsResult<()> {
-        if thread.status == crate::dto::CommentThreadStatus::Closed {
+        if thread.status == crate::dto::CommentThreadStatus::Closed.into() {
             return Err(CommentsError::CommentThreadClosed {
                 target_type: thread.target_type.clone(),
                 target_id: thread.target_id,
@@ -1835,7 +1839,10 @@ mod richtext_validation_tests {
             .await
             .expect("read after rollback")
             .expect("comment exists");
-        assert_eq!(stored.status, CommentStatus::Pending);
+        assert_eq!(
+            crate::dto::CommentStatus::from(stored.status),
+            CommentStatus::Pending
+        );
         assert_eq!(stored.revision, 1);
         db.execute_unprepared("DROP TRIGGER reject_selected_writer")
             .await
@@ -1985,7 +1992,10 @@ mod richtext_validation_tests {
             .await
             .expect("comment read")
             .expect("comment exists");
-        assert_eq!(row.status, CommentStatus::Pending);
+        assert_eq!(
+            crate::dto::CommentStatus::from(row.status),
+            CommentStatus::Pending
+        );
         assert_eq!(row.revision, 1);
         assert_eq!(count(&db, "comment.status_changed").await, 0);
 

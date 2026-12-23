@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_graphql::Context;
 use rustok_api::{SharedStaticModuleSettingsReader, graphql::GraphqlRuntimeInputs};
-use rustok_comments::CommentsThreadPort;
+use rustok_comments_ports::CommentsThreadPort;
 use rustok_profiles_ports::ProfileSummaryReader;
 use sea_orm::DatabaseConnection;
 

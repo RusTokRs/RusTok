@@ -1,0 +1,18 @@
+[package]
+name = "rustok-comments-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Published RusToK Comments owner contracts"
+
+[dependencies]
+async-trait.workspace = true
+rustok-api.workspace = true
+serde.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

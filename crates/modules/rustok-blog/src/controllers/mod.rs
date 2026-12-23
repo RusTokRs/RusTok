@@ -2,7 +2,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 use axum::{Router, http::StatusCode};
 use rustok_api::{HostRuntimeContext, SharedStaticModuleSettingsReader};
-use rustok_comments::CommentsThreadPort;
+use rustok_comments_ports::CommentsThreadPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;

@@ -5,7 +5,7 @@ use sea_orm::{ActiveValue, PaginatorTrait, QueryFilter, QueryOrder, Set};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::dto::CommentThreadStatus;
+use super::status::StoredCommentThreadStatus;
 
 pub(crate) const THREAD_IDENTITY_CONFLICT_MARKER: &str = "comment_thread_identity_conflict";
 
@@ -34,7 +34,7 @@ pub struct Model {
     pub tenant_id: Uuid,
     pub target_type: String,
     pub target_id: Uuid,
-    pub status: CommentThreadStatus,
+    pub status: StoredCommentThreadStatus,
     pub status_revision: i64,
     pub comment_count: i32,
     pub last_commented_at: Option<DateTimeWithTimeZone>,

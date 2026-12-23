@@ -92,7 +92,7 @@ result. SEO resolution and editorial reads use the same underlying service.
 
 - **`rustok-content`**: Shared locale, richtext and route-resolution contracts. Blog derives canonical post routes from its slug and owns retired-route redirects through `BlogPostRouteOwner`.
 - **`rustok-taxonomy`**: Shared taxonomy terms and category localization projection for blog category and tag relations.
-- **`rustok-comments`**: Consumed through `CommentsThreadPort` facade; provides thread moderation, comment counts, and public comment snapshots.
+- **`rustok-comments-ports`**: Consumed through `CommentsThreadPort` facade; provides thread moderation, comment counts, and public comment snapshots.
 - **`rustok-reactions`**: Provides reaction subject metadata and reaction availability checks.
 - **`rustok-seo-targets`**: Resolves post and category SEO targets and metadata.
 - **`rustok-channel`**: Channel module binding and public post visibility allowlists.

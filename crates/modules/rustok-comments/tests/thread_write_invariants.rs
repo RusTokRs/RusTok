@@ -44,7 +44,7 @@ fn new_thread(tenant_id: Uuid, thread_id: Uuid, target_id: Uuid) -> comment_thre
         tenant_id: Set(tenant_id),
         target_type: Set("blog_post".to_string()),
         target_id: Set(target_id),
-        status: Set(CommentThreadStatus::Open),
+        status: Set(CommentThreadStatus::Open.into()),
         status_revision: Set(1),
         comment_count: Set(0),
         last_commented_at: Set(None),
@@ -66,7 +66,7 @@ fn new_comment(
         thread_id: Set(thread_id),
         author_id: Set(Uuid::new_v4()),
         parent_comment_id: Set(None),
-        status: Set(CommentStatus::Approved),
+        status: Set(CommentStatus::Approved.into()),
         position: Set(supplied_position),
         revision: Set(1),
         created_at: Set(now.into()),
@@ -198,14 +198,17 @@ async fn status_only_thread_update_preserves_comment_count() {
     assert_eq!(thread.comment_count, 1);
 
     let mut status_update: comment_thread::ActiveModel = thread.into();
-    status_update.status = Set(CommentThreadStatus::Closed);
+    status_update.status = Set(CommentThreadStatus::Closed.into());
     status_update.updated_at = Set(Utc::now().into());
     let updated = status_update
         .update(&db)
         .await
         .expect("status-only update should succeed");
 
-    assert_eq!(updated.status, CommentThreadStatus::Closed);
+    assert_eq!(
+        CommentThreadStatus::from(updated.status),
+        CommentThreadStatus::Closed
+    );
     assert_eq!(updated.comment_count, 1);
 }
 
@@ -300,7 +303,10 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
         .await
         .expect("lookup should succeed")
         .expect("thread should exist");
-    assert_eq!(persisted.status, CommentThreadStatus::Closed);
+    assert_eq!(
+        CommentThreadStatus::from(persisted.status),
+        CommentThreadStatus::Closed
+    );
 
     service
         .set_thread_status_for_target(
@@ -376,7 +382,10 @@ async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
         .await
         .expect("lookup should succeed")
         .expect("thread should exist");
-    assert_eq!(after.status, CommentThreadStatus::Open);
+    assert_eq!(
+        CommentThreadStatus::from(after.status),
+        CommentThreadStatus::Open
+    );
     assert_eq!(after.status_revision, 3);
     assert_eq!(after.comment_count, 2);
 }
@@ -645,7 +654,10 @@ async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() ->
         .one(&test_db.db_a)
         .await?
         .unwrap();
-    assert_eq!(approved.status, CommentStatus::Approved);
+    assert_eq!(
+        CommentStatus::from(approved.status),
+        CommentStatus::Approved
+    );
     assert_eq!(
         approved.revision, 2,
         "identical concurrent moderation advances once"
@@ -686,12 +698,15 @@ async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() ->
     assert!(final_row.deleted_at.is_some());
     match moderated {
         Ok(_) => {
-            assert_eq!(final_row.status, CommentStatus::Spam);
+            assert_eq!(CommentStatus::from(final_row.status), CommentStatus::Spam);
             assert_eq!(final_row.revision, 4);
         }
         Err(CommentsError::CommentNotFound(missing)) => {
             assert_eq!(missing, id);
-            assert_eq!(final_row.status, CommentStatus::Approved);
+            assert_eq!(
+                CommentStatus::from(final_row.status),
+                CommentStatus::Approved
+            );
             assert_eq!(final_row.revision, 3);
         }
         Err(error) => return Err(error.into()),

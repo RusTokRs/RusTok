@@ -18,7 +18,7 @@ use crate::core::{
     CommentThreadDetailRequest, CommentThreadsRequest, ModerationOutcome, ModerationSession,
     RetainedModeration,
 };
-use rustok_comments::{CommentThreadDetail, CommentThreadSummary};
+use rustok_comments_ports::{CommentThreadDetail, CommentThreadSummary};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum CommentsAdminTransportError {

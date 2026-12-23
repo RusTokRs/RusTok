@@ -2,7 +2,7 @@ use crate::services::comment::comments_public_read_port_context;
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortContext};
-use rustok_comments::{CommentsThreadPort, ListCommentsFilter};
+use rustok_comments_ports::{CommentsThreadPort, ListCommentsFilter};
 use rustok_core::Error;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::events::{EventEnvelope, EventHandler, HandlerResult};

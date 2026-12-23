@@ -4,7 +4,7 @@ use sea_orm::{QueryFilter, QueryOrder, Set};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::dto::CommentStatus;
+use super::status::StoredCommentStatus;
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "comments")]
@@ -15,7 +15,7 @@ pub struct Model {
     pub thread_id: Uuid,
     pub author_id: Uuid,
     pub parent_comment_id: Option<Uuid>,
-    pub status: CommentStatus,
+    pub status: StoredCommentStatus,
     pub position: i64,
     /// Monotonic Comments-owned mutation revision, independent of event identity.
     pub revision: i64,

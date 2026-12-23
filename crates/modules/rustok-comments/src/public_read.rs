@@ -7,7 +7,8 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::dto::{CommentListItem, CommentStatus, ListCommentsFilter};
+use crate::dto::{CommentListItem, ListCommentsFilter};
+use crate::entities::status::StoredCommentStatus;
 use crate::entities::{comment, comment_body, comment_thread};
 use crate::error::{CommentsError, CommentsResult};
 use crate::richtext::project_comment_body;
@@ -107,7 +108,7 @@ pub(crate) async fn list_public_comments_for_target(
         .filter(comment::Column::TenantId.eq(tenant_id))
         .filter(comment::Column::ThreadId.eq(thread.id))
         .filter(comment::Column::DeletedAt.is_null())
-        .filter(comment::Column::Status.eq(CommentStatus::Approved))
+        .filter(comment::Column::Status.eq(StoredCommentStatus::Approved))
         .order_by_asc(comment::Column::Position)
         .paginate(&txn, per_page);
 
@@ -161,7 +162,7 @@ pub(crate) async fn list_public_comments_for_target(
                 author_id: item.author_id,
                 parent_comment_id: item.parent_comment_id,
                 body_preview,
-                status: item.status,
+                status: item.status.into(),
                 position: item.position,
                 created_at: item.created_at.to_rfc3339(),
             })

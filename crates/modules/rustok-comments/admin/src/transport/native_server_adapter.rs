@@ -6,7 +6,7 @@ use crate::core::{
 };
 #[cfg(feature = "ssr")]
 use crate::core::{ModerationCommand, ModerationScope};
-use rustok_comments::{CommentStatus, CommentThreadDetail, CommentThreadStatus};
+use rustok_comments_ports::{CommentStatus, CommentThreadDetail, CommentThreadStatus};
 
 use super::CommentThreadsPayload;
 
@@ -132,7 +132,7 @@ async fn comments_threads_native(
             .list_threads(
                 tenant.id,
                 security_context(&auth),
-                rustok_comments::ListThreadsFilter {
+                rustok_comments_ports::ListThreadsFilter {
                     page: page.max(1),
                     per_page: per_page.clamp(1, crate::core::MAX_PAGE_SIZE),
                     target_type: Some(target_type).filter(|value| !value.trim().is_empty()),
@@ -176,7 +176,7 @@ async fn comments_thread_detail_native(
             .get_thread_detail(
                 tenant.id,
                 security_context(&auth),
-                rustok_comments::GetThreadDetailFilter {
+                rustok_comments_ports::GetThreadDetailFilter {
                     thread_id: parsed_thread_id,
                     locale: effective_locale,
                     fallback_locale: Some(tenant.default_locale),
@@ -203,7 +203,7 @@ async fn comments_set_thread_status_native(
     #[cfg(feature = "ssr")]
     {
         use rustok_api::{PortActor, PortContext};
-        use rustok_comments::{CommentsThreadPort, SetThreadStatusRequest};
+        use rustok_comments_ports::{CommentsThreadPort, SetThreadStatusRequest};
         use std::{sync::Arc, time::Duration};
 
         let (runtime, auth, tenant) = native_context().await?;
@@ -260,13 +260,12 @@ async fn comments_set_thread_status_native(
             }
             Err(error)
                 if !error.retryable
-                    && error.code == rustok_comments::ports::MODERATION_STALE_REVISION =>
+                    && error.code == rustok_comments_ports::MODERATION_STALE_REVISION =>
             {
                 Ok(ModerationOutcome::StaleRevision)
             }
             Err(error)
-                if !error.retryable
-                    && error.code == rustok_comments::ports::MODERATION_REJECTED =>
+                if !error.retryable && error.code == rustok_comments_ports::MODERATION_REJECTED =>
             {
                 Ok(ModerationOutcome::Rejected)
             }
@@ -291,7 +290,7 @@ async fn comments_set_comment_status_native(
     #[cfg(feature = "ssr")]
     {
         use rustok_api::{PortActor, PortContext};
-        use rustok_comments::{CommentsThreadPort, SetCommentStatusRequest};
+        use rustok_comments_ports::{CommentsThreadPort, SetCommentStatusRequest};
         use std::{sync::Arc, time::Duration};
 
         let (runtime, auth, tenant) = native_context().await?;
@@ -351,13 +350,12 @@ async fn comments_set_comment_status_native(
             }
             Err(error)
                 if !error.retryable
-                    && error.code == rustok_comments::ports::MODERATION_STALE_REVISION =>
+                    && error.code == rustok_comments_ports::MODERATION_STALE_REVISION =>
             {
                 Ok(ModerationOutcome::StaleRevision)
             }
             Err(error)
-                if !error.retryable
-                    && error.code == rustok_comments::ports::MODERATION_REJECTED =>
+                if !error.retryable && error.code == rustok_comments_ports::MODERATION_REJECTED =>
             {
                 Ok(ModerationOutcome::Rejected)
             }

@@ -127,7 +127,7 @@ impl RusToKModule for BlogModule {
         };
         let comments_thread_port = ctx
             .extensions
-            .get::<std::sync::Arc<dyn rustok_comments::CommentsThreadPort>>()
+            .get::<std::sync::Arc<dyn rustok_comments_ports::CommentsThreadPort>>()
             .cloned();
         registry.register(services::BlogCommentProjectionHandler::new(
             ctx.db.clone(),

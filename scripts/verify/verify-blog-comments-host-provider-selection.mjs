@@ -11,6 +11,7 @@ const graphqlConsumerPath = 'crates/modules/rustok-blog/src/graphql/runtime_data
 const httpConsumerPath = 'crates/modules/rustok-blog/src/controllers/mod.rs';
 const graphqlHostPath = 'apps/server/src/services/graphql_schema.rs';
 const nativeHostPath = 'apps/server/src/services/app_router.rs';
+const sharedHostPath = 'apps/server/src/services/host_runtime.rs';
 
 function read(path) {
   return fs.readFileSync(path, 'utf8');
@@ -52,6 +53,7 @@ for (const path of [
   httpConsumerPath,
   graphqlHostPath,
   nativeHostPath,
+  sharedHostPath,
 ]) {
   if (!fs.existsSync(path)) fail(`missing source artifact ${path}`);
 }
@@ -65,6 +67,7 @@ const graphqlConsumer = read(graphqlConsumerPath);
 const httpConsumer = read(httpConsumerPath);
 const graphqlHost = read(graphqlHostPath);
 const nativeHost = read(nativeHostPath);
+const sharedHost = read(sharedHostPath);
 
 if (evidence.schema_version !== 1) fail('evidence schema_version drift');
 if (
@@ -151,7 +154,8 @@ hasAll(
     '#[cfg(feature = "mod-comments")]',
     'pub mod comments_provider_runtime;',
     'register_comments_provider_runtime(&mut extensions)',
-    '.map_err(Error::BadRequest)?;',
+    '.map_err(|err| Error::BadRequest(err.to_string()))?;',
+    'registry.contains("comments")',
     'CommentsProviderProfile::InProcess',
     'rustok_comments::CommentsThreadPort',
     'rustok_comments::in_process_comments_thread_port(',
@@ -165,7 +169,7 @@ hasAll(
 hasAll(
   distribution,
   [
-    'mod-comments = ["dep:rustok-comments", "rustok-comments/tcp-transport", "rustok-content-orchestration/mod-comments"]',
+    'mod-comments = ["dep:rustok-comments", "rustok-comments/tcp-transport"]',
   ],
   'distribution feature wiring',
 );
@@ -191,7 +195,7 @@ hasAll(
 hasAll(
   graphqlHost,
   [
-    'runtime_extensions.apply_to_host_runtime(host_runtime)',
+    'host_runtime_context_from_context(ctx)?',
     'GraphqlRuntimeInputs::new(host_runtime)',
   ],
   'GraphQL host snapshot',
@@ -200,13 +204,17 @@ hasAll(
 hasAll(
   nativeHost,
   [
-    // The host runtime is extended through a chained call: rustfmt splits the
-    // chain, so the marker covers the call itself instead of the line break.
-    '.apply_to_host_runtime(runtime_ctx)',
+    'host_runtime_context_from_context(&middleware_runtime_ctx)?',
     'append_optional_module_axum_routers(router, &server_fn_runtime_ctx)',
     'provide_context(runtime_ctx.clone())',
   ],
   'native and HTTP host snapshot',
+);
+
+hasAll(
+  sharedHost,
+  ['.apply_to_host_runtime(host)', '.with_shared_value(extensions.clone())'],
+  'shared host provider publication',
 );
 
 hasAllProse(

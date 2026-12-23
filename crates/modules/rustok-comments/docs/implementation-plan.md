@@ -120,7 +120,18 @@ The Comments owner revision remains internal metadata and is not consumed by Blo
 
 The static `blog -> comments` edge is removed without moving comment storage into Blog.
 
-The source-level package boundary is also complete: `rustok-comments-api` owns the neutral `CommentsThreadPort` contract and wire-facing DTOs, while `rustok-comments` retains SeaORM-backed domain/persistence types and provides the in-process implementation. Explicit conversions keep persistence enums out of the consumer contract.
+The source-level package boundary is also complete: `rustok-comments-ports` owns the neutral `CommentsThreadPort` contract and wire-facing DTOs, while `rustok-comments` retains SeaORM-backed domain/persistence types and provides the in-process implementation. Explicit conversions keep persistence enums out of the consumer contract.
+
+2026-12-23 local verification: the standalone base public package and the
+legacy ports-only facade build without owner/database dependencies in the
+public graph. Blog and CLI use the published package; Comments Admin hydrate
+builds for wasm32 with no Comments runtime or SQL driver. Explicit status
+conversions preserve the existing wire/storage values, confirmed by owner
+unit and PostgreSQL concurrency tests. Blog unit/integration and admin
+boundary tests passed; Comments, Blog Admin and Blog Storefront SSR and
+Blog CLI compiled. The hosted provider selection remains a composition
+responsibility. This does not certify an independent external deployment;
+strict owner FBA still reports the runtime Content dependency.
 The owner port and lifecycle events remain the conditional integration boundary. The
 remaining work is the Blog-owned `comments_mode = disabled/read_only/open` policy plus
 verification of Blog serving with Comments absent, retained comment data, provider

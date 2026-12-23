@@ -115,7 +115,7 @@ const lib = read('crates/modules/rustok-comments/src/lib.rs');
   if (!surface.ok) fail(surface.message);
 }
 hasAll(lib, ['mod public_read;'], 'lib.rs');
-const dto = read('crates/modules/rustok-comments/src/dto.rs');
+const dto = read('crates/modules/rustok-comments/ports/src/dto.rs');
 hasAll(dto, [
   'use rustok_api::{RichTextDocument, RichTextView};',
   'pub body: RichTextDocument',
@@ -156,7 +156,11 @@ if (
 
 const ports = read('crates/modules/rustok-comments/src/ports.rs');
 const providerImpl = 'impl CommentsThreadPort for InProcessCommentsThreadProvider';
-hasAll(ports, ['pub trait CommentsThreadPort', providerImpl, 'PortContext', 'PortError', 'TransactionalEventBus', 'CommentsService::with_event_bus'], 'ports.rs');
+const published = read('crates/modules/rustok-comments/ports/src/thread.rs');
+hasAll(published, ['pub trait CommentsThreadPort', 'PortContext', 'PortError'], 'published ports');
+hasNone(published, ['sea_orm', 'CommentsService', 'TransactionalEventBus'], 'published ports');
+hasNone(dto, ['sea_orm', 'DeriveActiveEnum'], 'published DTO');
+hasAll(ports, [providerImpl, 'PortContext', 'PortError', 'TransactionalEventBus', 'CommentsService::with_event_bus'], 'ports.rs');
 const publicRead = read('crates/modules/rustok-comments/src/public_read.rs');
 hasAll(publicRead, ['CommentStatus::Approved', 'DeletedAt.is_null()', 'list_public_comments_for_target'], 'public comments projection');
 const services = read('crates/modules/rustok-comments/src/services.rs');

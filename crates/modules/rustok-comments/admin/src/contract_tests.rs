@@ -9,7 +9,7 @@ use crate::core::{
 use crate::transport::{
     ACTIVE_TRANSPORT_PATH, CommentsAdminTransportError, CommentsAdminTransportPath,
 };
-use rustok_comments::{CommentStatus, CommentThreadStatus};
+use rustok_comments_ports::{CommentStatus, CommentThreadStatus};
 
 #[test]
 fn test_crate_api_compliance() {

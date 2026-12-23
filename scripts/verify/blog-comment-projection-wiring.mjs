@@ -21,7 +21,7 @@ const moduleConnection = String.raw`ctx\.db\.clone\(\)`;
 const listenerRegistration = new RegExp([
   String.raw`\bfn register_event_listeners\([^)]*\)\s*\{[^{}]*?`,
   String.raw`let Some\((?<bus>[A-Za-z_]\w*)\)=ctx\.extensions\.get::<TransactionalEventBus>\(\)\.cloned\(\)else\s*\{[^{}]*\};\s*`,
-  String.raw`let (?<comments>[A-Za-z_]\w*)=ctx\.extensions\.get::<std::sync::Arc<dyn rustok_comments::CommentsThreadPort>>\(\)\.cloned\(\);\s*`,
+  String.raw`let (?<comments>[A-Za-z_]\w*)=ctx\.extensions\.get::<std::sync::Arc<dyn rustok_comments_ports::CommentsThreadPort>>\(\)\.cloned\(\);\s*`,
   String.raw`\bregistry\.register\(services::BlogCommentProjectionHandler::new\(${moduleConnection},\k<bus>\.clone\(\),\k<comments>,?\),?\);`,
 ].join(''));
 const firstHandler = restartHandlerWiring(String.raw`test_db\.db\.clone\(\)`, 'first_handler');

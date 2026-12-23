@@ -146,3 +146,24 @@ fn comments_tcp_server_adapter_debug_formatting() {
     assert!(debug.contains("TcpJsonCommentsServerAdapter"));
     assert!(debug.contains("max_frame_bytes"));
 }
+
+#[test]
+fn compatibility_facade_and_published_contract_have_identical_type_identity() {
+    use std::{any::TypeId, sync::Arc};
+    assert_eq!(
+        TypeId::of::<Arc<dyn crate::CommentsThreadPort>>(),
+        TypeId::of::<Arc<dyn rustok_comments_ports::CommentsThreadPort>>()
+    );
+    assert_eq!(
+        TypeId::of::<crate::CommentRecord>(),
+        TypeId::of::<rustok_comments_ports::CommentRecord>()
+    );
+    assert_eq!(
+        TypeId::of::<crate::CommentStatus>(),
+        TypeId::of::<rustok_comments_ports::CommentStatus>()
+    );
+    assert_eq!(
+        TypeId::of::<crate::ports::CommentRecoveryCommand>(),
+        TypeId::of::<rustok_comments_ports::CommentRecoveryCommand>()
+    );
+}

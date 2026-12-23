@@ -7,14 +7,14 @@ use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind,
     SharedStaticModuleSettingsReader,
 };
-use rustok_comments::ports::{CommentRecoveryCommand, CommentRecoveryOutcome};
-use rustok_comments::{
+use rustok_comments_ports::{
     CommentListItem as ApiCommentListItem, CommentRecord as ApiCommentRecord,
     CommentStatus as ApiCommentStatus, CommentsThreadPort,
     CreateCommentInput as ApiCreateCommentInput, ListCommentsFilter as ApiListCommentsFilter,
     SetCommentStatusRequest as ApiSetCommentStatusRequest,
     UpdateCommentInput as ApiUpdateCommentInput,
 };
+use rustok_comments_ports::{CommentRecoveryCommand, CommentRecoveryOutcome};
 use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
 use std::{future::Future, sync::Arc, time::Duration};
 
@@ -732,8 +732,8 @@ fn comments_port_error_to_blog_error(error: PortError) -> BlogError {
     let rejected = !error.retryable
         && matches!(
             error.code.as_str(),
-            rustok_comments::ports::MODERATION_REJECTED
-                | rustok_comments::ports::MODERATION_STALE_REVISION
+            rustok_comments_ports::MODERATION_REJECTED
+                | rustok_comments_ports::MODERATION_STALE_REVISION
         );
     let mapped = BlogError::Rich(Box::new(
         rustok_core::error::RichError::new(kind, error.message).with_error_code(error.code),
@@ -763,7 +763,7 @@ mod moderation_outcome_tests {
             BlogError::ModerationRejected(_)
         ));
         let marker = PortError::conflict(
-            rustok_comments::ports::MODERATION_REJECTED,
+            rustok_comments_ports::MODERATION_REJECTED,
             "confirmed rejection",
         );
         assert!(matches!(
@@ -780,13 +780,13 @@ mod moderation_outcome_tests {
             BlogError::ModerationRejected(_)
         ));
         let stale = PortError::conflict(
-            rustok_comments::ports::MODERATION_STALE_REVISION,
+            rustok_comments_ports::MODERATION_STALE_REVISION,
             "confirmed stale revision",
         );
         match comments_port_error_to_blog_error(stale.clone()) {
             BlogError::ModerationRejected(public) => assert_eq!(
                 public.code,
-                rustok_comments::ports::MODERATION_STALE_REVISION
+                rustok_comments_ports::MODERATION_STALE_REVISION
             ),
             other => panic!("expected confirmed stale revision, got {other:?}"),
         }

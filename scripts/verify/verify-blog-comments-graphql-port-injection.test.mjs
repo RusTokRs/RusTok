@@ -82,7 +82,7 @@ function fixture({
     runtimeDataPath,
     `
 ${runtimeApiImport}
-use rustok_comments::CommentsThreadPort;
+use rustok_comments_ports::CommentsThreadPort;
 comments_thread_port: Option<Arc<dyn CommentsThreadPort>>
 settings_reader: Option<SharedStaticModuleSettingsReader>
 pub fn attach_schema_data(

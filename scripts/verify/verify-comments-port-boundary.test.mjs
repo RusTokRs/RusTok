@@ -14,9 +14,10 @@ const evidencePath =
   "crates/modules/rustok-comments/contracts/evidence/comments-contract-test-static-matrix.json";
 const sharedPolicyPath = "crates/libs/rustok-api/src/ports.rs";
 const providerPath = "crates/modules/rustok-comments/src/ports.rs";
-const providerApiPath = "crates/modules/rustok-comments/src/ports.rs";
+const providerApiPath = "crates/modules/rustok-comments/ports/src/thread.rs";
 const publicReadPath = "crates/modules/rustok-comments/src/public_read.rs";
-const dtoPath = "crates/modules/rustok-comments/src/dto.rs";
+const dtoPath = "crates/modules/rustok-comments/ports/src/dto.rs";
+const portableManifestPath = "crates/modules/rustok-comments/ports/Cargo.toml";
 const richtextPath = "crates/modules/rustok-comments/src/richtext.rs";
 const planPath = "crates/modules/rustok-comments/docs/implementation-plan.md";
 const verifierPath = "scripts/verify/verify-comments-port-boundary.mjs";
@@ -88,6 +89,7 @@ function operationSource(operation, { missingWritePolicy, publicBypass, missingP
 
 function fixture({
   missingOperation = false,
+  storageInContract = false,
   missingApiOperation = false,
   missingWritePolicy = false,
   publicBypass = false,
@@ -124,13 +126,25 @@ function fixture({
     `,
   );
 
+  write(root, portableManifestPath, `name = "rustok-comments-ports"
+[dependencies]
+rustok-api.workspace = true
+${storageInContract ? "sea-orm.workspace = true" : ""}`);
+  write(
+    root,
+    providerApiPath,
+    `
+      use rustok_api::{PortContext, PortError};
+      pub trait CommentsThreadPort: Send + Sync {
+        ${apiOperations.map((operation) => `async fn ${operation}(&self);`).join("\n")}
+      }
+    `,
+  );
   write(
     root,
     providerPath,
     `
-      pub trait CommentsThreadPort: Send + Sync {
-        ${apiOperations.map((operation) => `async fn ${operation}(&self);`).join("\n")}
-      }
+      pub use rustok_comments_ports::thread::*;
       use rustok_api::{PortContext, PortError};
       struct InProcessCommentsThreadProvider { db: DatabaseConnection, service: CommentsService }
       use rustok_api::PortActor;
@@ -168,7 +182,7 @@ function fixture({
       comment_thread::Column::TargetId.eq(target_id);
       comment::Column::TenantId.eq(tenant_id);
       comment::Column::DeletedAt.is_null();
-      ${missingApprovedFilter ? "" : "comment::Column::Status.eq(CommentStatus::Approved);"}
+      ${missingApprovedFilter ? "" : "comment::Column::Status.eq(StoredCommentStatus::Approved);"}
       filter.per_page.clamp(1, MAX_PUBLIC_COMMENTS_PER_PAGE);
       IsolationLevel::RepeatableRead;
       AccessMode::ReadOnly;
@@ -400,4 +414,9 @@ test("Comments provider, runtime smoke and Blog use only the current contract", 
     ...dependency,
     operations: [...dependency.operations, "set_thread_status"],
   }, provider), false);
+});
+
+
+test("rejects storage in the portable Comments package", () => {
+  expectRejected({ storageInContract: true }, /forbidden sea-orm/);
 });

@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
-use rustok_comments::{CommentStatus, CommentThreadStatus};
+use rustok_comments_ports::{CommentStatus, CommentThreadStatus};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Button, ButtonVariant, RichTextHtml, Size};
 
