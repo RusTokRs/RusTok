@@ -46,7 +46,14 @@ Do not convert a configured Redis deployment into silent memory-only operation d
 The Redis target is deployment configuration, not a runtime-editable setting. `rustok.cache.redis_url` (or `RUSTOK_REDIS_URL` / `REDIS_URL`) is resolved once when the process starts, and the `cache` settings API reports that resolved document. A settings write that would point the process at a different scheme/host/port/database is rejected with an explicit validation error; the settings service never persists a target that the runtime ignores.
 
 An unpublished Redis candidate may be probed through the Cache service.
-The report covers only the registered value prefixes at preparation time.
+The report covers only the registered value prefixes and declared application
+subscription channels at preparation time. Each owner declares its exact channel
+through `CacheInvalidationService::declare_candidate_channel` before starting the
+listener, including in memory mode; shared consumption also declares it. Identical
+channels are deduplicated across service clones, and declarations persist through
+listener restarts. A new declaration during a probe rejects the incomplete report;
+retry preparation. Capacity exhaustion rejects new declarations rather than evicting
+previous obligations.
 Reserve the logical key segment `__rustok_activation_probe__:<uuid>` for
 candidate probes; these keys expire after 30 seconds. A missing generation
 counter is reported separately, and a counter below the trusted local floor

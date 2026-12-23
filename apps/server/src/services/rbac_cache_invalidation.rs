@@ -626,6 +626,9 @@ pub async fn start_rbac_cache_invalidation_listener(
     ctx: &ServerRuntimeContext,
     cache: CacheService,
 ) -> Result<()> {
+    cache
+        .invalidations()
+        .declare_candidate_channel(RBAC_PERMISSION_INVALIDATION_CHANNEL)?;
     tracing::debug!("Starting RBAC cache invalidation listener");
     ctx.shared_insert_if_absent(RbacCacheInvalidationListenerStartLock::default());
     let start_lock = ctx

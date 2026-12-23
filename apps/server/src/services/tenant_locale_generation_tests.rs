@@ -591,8 +591,12 @@ async fn deterministic_local_lag_recovers_two_replica_locale_values() {
     let cache = CacheService::from_url(None);
     assert!(!cache.redis_configuration_present());
 
-    start_tenant_locale_generation_listener(&ctx_a, cache.clone()).await;
-    start_tenant_locale_generation_listener(&ctx_b, cache.clone()).await;
+    start_tenant_locale_generation_listener(&ctx_a, cache.clone())
+        .await
+        .unwrap();
+    start_tenant_locale_generation_listener(&ctx_b, cache.clone())
+        .await
+        .unwrap();
     let handle_a = ctx_a
         .shared_get::<TenantLocaleGenerationListenerHandle>()
         .expect("first tenant locale listener handle");
@@ -697,8 +701,12 @@ async fn redis_restart_fails_closed_until_generation_is_restored() {
     let cache_b = ensure_cache_service(&ctx_b);
     let app_b = locale_router(ctx_b.clone());
 
-    start_tenant_locale_generation_listener(&ctx_a, cache_a.clone()).await;
-    start_tenant_locale_generation_listener(&ctx_b, cache_b).await;
+    start_tenant_locale_generation_listener(&ctx_a, cache_a.clone())
+        .await
+        .unwrap();
+    start_tenant_locale_generation_listener(&ctx_b, cache_b)
+        .await
+        .unwrap();
     let handle_a = ctx_a
         .shared_get::<TenantLocaleGenerationListenerHandle>()
         .expect("publisher tenant locale listener handle");

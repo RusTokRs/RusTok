@@ -473,7 +473,10 @@ struct TenantLocaleGenerationStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::J
 pub async fn start_tenant_locale_generation_listener(
     ctx: &ServerRuntimeContext,
     cache: CacheService,
-) {
+) -> Result<()> {
+    cache
+        .invalidations()
+        .declare_candidate_channel(TENANT_CACHE_GENERATION_CHANNEL)?;
     let candidate = TenantLocaleGenerationStartLock::default();
     ctx.shared_insert_if_absent(candidate.clone());
     let start_lock = ctx
@@ -482,12 +485,12 @@ pub async fn start_tenant_locale_generation_listener(
     let stop = StopHandle::ensure(ctx);
     let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await
     else {
-        return;
+        return Ok(());
     };
 
     if let Some(existing) = ctx.shared_get::<TenantLocaleGenerationListenerHandle>() {
         if existing.is_running() {
-            return;
+            return Ok(());
         }
         tracing::warn!("Tenant locale generation runtime stopped; replacing workers");
         existing.abort();
@@ -504,7 +507,7 @@ pub async fn start_tenant_locale_generation_listener(
     )
     .await
     {
-        return;
+        return Ok(());
     }
 
     let subscription_plan = cache.invalidations().subscription_plan();
@@ -517,7 +520,7 @@ pub async fn start_tenant_locale_generation_listener(
         .subscribe_local_channel(TENANT_CACHE_GENERATION_CHANNEL);
     let Some(recovery) = await_worker_startup_or_stop(&stop, listener.recover_if_advanced()).await
     else {
-        return;
+        return Ok(());
     };
     let initial_recovery_succeeded = recovery.is_ok();
     if let Err(error) = recovery {
@@ -552,6 +555,7 @@ pub async fn start_tenant_locale_generation_listener(
         redis_required,
         health,
     ));
+    Ok(())
 }
 
 pub(crate) async fn take_listener_tasks_for_shutdown(

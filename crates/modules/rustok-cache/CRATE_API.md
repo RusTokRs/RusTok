@@ -111,6 +111,7 @@
 - Bounded key size: Keys exceeding `MAX_CACHE_KEY_INPUT_BYTES` are rejected or hashed deterministically.
 - Fallback resilience: If Redis connection drops, the service degrades gracefully to local in-memory caching without panicking; degraded reads serve only locally confirmed degraded writes and fail-closed saturation is exited only through `CacheBackend::reconcile_local_state()`.
 - Correctness over acknowledgement: `publish`, `publish_invalidation` and `publish_durable` return an error when Redis is configured but the fan-out failed, and the Redis target is deployment configuration rather than an editable runtime setting.
+- Candidate subscription inventory: owners declare exact application channels through `CacheInvalidationService::declare_candidate_channel` before listener admission. Declarations are bounded, append-only and shared; a changed inventory rejects an in-flight candidate report. Shared consumption also declares its channel.
 - Invalidation idempotency: Replayed invalidation events with identical sequence or generation do not cause spurious cache evictions.
 
 ### Events / Outbox Side Effects
