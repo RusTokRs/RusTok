@@ -29,7 +29,9 @@ A registry-only deployment exposes the same read-only router so another RusToK d
 
 Locale may affect the global presentation projection through the resolved request-locale extension, but locale is not a tenant ownership dimension and must not turn the registry catalog into a tenant-scoped data source.
 
-The catalog response is bounded to a default page size of 100 modules when `limit` is omitted. Shared-cache responses vary on the presentation and tenant-selector inputs that can affect effective locale (`Accept-Language`, `Cookie`, `X-Medusa-Locale`, and `X-Tenant-ID`). Conditional requests use weak-compatible ETag comparison.
+The catalog response is bounded to a default page size of 100 modules when `limit` is omitted. Shared-cache responses vary on the presentation and tenant-selector inputs that can affect effective locale (`Accept-Language`, `Cookie`, `X-Medusa-Locale`, `X-Tenant-ID`, and `X-Tenant-Slug`). Conditional GET and HEAD use weak-compatible ETag comparison for `If-None-Match`. The strong `If-Match` precondition is evaluated first; only a wildcard matches an existing representation with a weak validator, and a failed precondition returns 412.
+
+A registry-only host intentionally uses its static manifest for composition; other hosts read the authoritative active composition. Both require a successful global registry governance projection. If either authoritative read fails, the catalog returns an error, never a cacheable substitute from manifest metadata.
 
 ## Isolation Contract
 
