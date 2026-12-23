@@ -26,6 +26,20 @@
       "semantics": "read_only",
       "implementation_source": "crates/modules/rustok-region/src/services/region/read_port.rs",
       "implementation_service": "RegionService"
+    },
+    {
+      "name": "RegionCurrencyTransactionRead",
+      "owner": "region",
+      "operations": [
+        "read_region_currency"
+      ],
+      "context": "rustok_api::ports::PortContext",
+      "error": "rustok_api::ports::PortError",
+      "deadline_required": true,
+      "idempotency_required": false,
+      "semantics": "read_only",
+      "implementation_source": "crates/modules/rustok-region/src/services/region/read_port.rs",
+      "implementation_service": "RegionService"
     }
   ],
   "consumers": [
@@ -46,6 +60,17 @@
       "module": "storefront-host",
       "profiles": ["region_selector", "country_region_lookup"],
       "degraded_modes": ["show_cached_region_snapshot", "hide_region_selector"]
+    },
+    {
+      "module": "pricing",
+      "profiles": [
+        "selected_region_quote",
+        "native_transaction_currency"
+      ],
+      "degraded_modes": [
+        "typed_retry",
+        "refuse_region_scoped_quote"
+      ]
     }
   ],
   "fallback_profiles": [
@@ -94,6 +119,17 @@
       {
         "operation": "read_tax_policy",
         "assertions": ["typed_port_error_mapping", "context_deadline_preserved", "tenant_scope_preserved", "channel_policy_preserved", "native_transaction_snapshot_preserved"],
+        "write_idempotency_required": false
+      },
+      {
+        "operation": "read_region_currency",
+        "assertions": [
+          "typed_port_error_mapping",
+          "context_deadline_preserved",
+          "tenant_scope_preserved",
+          "region_identity_preserved",
+          "native_transaction_snapshot_preserved"
+        ],
         "write_idempotency_required": false
       }
     ],

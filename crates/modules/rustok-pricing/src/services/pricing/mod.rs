@@ -35,6 +35,7 @@ pub struct PricingService {
     pub(crate) channel_write_reference:
         Option<Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>>,
     pub(crate) channel_selection: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
+    pub(crate) region_read: Option<crate::PricingRegionReadPort>,
     pub(crate) product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
 }
 
@@ -57,6 +58,7 @@ impl PricingService {
             channel_reference_read: None,
             channel_write_reference: None,
             channel_selection: None,
+            region_read: None,
             db,
             event_bus,
             product_catalog_read_runtime,
@@ -173,8 +175,18 @@ impl PricingService {
         Ok(identities)
     }
 
-    pub(crate) fn region_read_port(&self) -> Arc<dyn rustok_region::RegionReadPort> {
-        rustok_region::in_process_region_read_port(self.db.clone())
+    /// A mounted host or an explicit native composition selects the Region reader.
+    pub fn with_region_read_port(mut self, region: Option<crate::PricingRegionReadPort>) -> Self {
+        self.region_read = region;
+        self
+    }
+
+    pub(crate) fn region_read_port(
+        &self,
+    ) -> Result<&dyn rustok_region_ports::RegionReadPort, PortError> {
+        self.region_read
+            .as_deref()
+            .ok_or_else(crate::ports::read::region_provider_unavailable)
     }
 
     pub fn db(&self) -> &DatabaseConnection {

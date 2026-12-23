@@ -696,13 +696,14 @@ pub fn attach_commerce_provider_registries(
                     product,
                     host.shared_get::<rustok_pricing::PricingChannelRuntime>()
                         .or_else(|| server.shared_get::<rustok_pricing::PricingChannelRuntime>()),
+                    host.shared_get::<rustok_pricing::PricingRegionReadPort>(),
                 ))
             });
+        // Do not cache a synthesized Pricing port across host compositions: it
+        // captures the selected Product, Channel and Region capabilities. A host
+        // or server explicitly supplying its own Pricing port still takes precedence.
         match selected {
-            Some(port) => {
-                server.shared_insert(port.clone());
-                host.with_shared_value(port)
-            }
+            Some(port) => host.with_shared_value(port),
             None => host,
         }
     };
@@ -1113,6 +1114,58 @@ mod product_catalog_read_port_tests {
                 .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
                 .is_some()
         );
+    }
+
+    #[cfg(all(
+        feature = "mod-commerce",
+        feature = "mod-pricing",
+        feature = "mod-region"
+    ))]
+    #[tokio::test]
+    async fn synthesized_pricing_binding_is_not_cached_across_region_selections() {
+        type Pricing = Arc<dyn rustok_pricing::PricingReadPort>;
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        server.shared_insert(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
+            db.clone(),
+        ))));
+        let first = attach_commerce_provider_registries(
+            rustok_api::HostRuntimeContext::new(db.clone()),
+            &server,
+        )
+        .unwrap();
+        let first_pricing = first.shared_get::<Pricing>().unwrap();
+        assert!(
+            server.shared_get::<Pricing>().is_none(),
+            "host-composed readers must not become a server-global fallback"
+        );
+        let region = rustok_region::in_process_region_read_port(
+            Database::connect("sqlite::memory:").await.unwrap(),
+        );
+        let second = attach_commerce_provider_registries(
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(region.clone()),
+            &server,
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(
+            &second
+                .shared_get::<rustok_pricing::PricingRegionReadPort>()
+                .unwrap(),
+            &region
+        ));
+        assert!(!Arc::ptr_eq(
+            &first_pricing,
+            &second.shared_get::<Pricing>().unwrap()
+        ));
+        // An explicitly supplied Pricing provider remains authoritative.
+        server.shared_insert(first_pricing.clone());
+        let third =
+            attach_commerce_provider_registries(rustok_api::HostRuntimeContext::new(db), &server)
+                .unwrap();
+        assert!(Arc::ptr_eq(
+            &third.shared_get::<Pricing>().unwrap(),
+            &first_pricing
+        ));
     }
 
     #[tokio::test]

@@ -248,6 +248,7 @@ impl PricingService {
         caller: &PortContext,
         variant_ids: Vec<Uuid>,
         context: PriceResolutionContext,
+        region_currency_read: Option<crate::PricingRegionCurrencyTransactionRead>,
     ) -> Result<BTreeMap<Uuid, Option<ResolvedPrice>>, PortError> {
         use crate::ports::diagnostics::{
             parse_port_tenant_id, pricing_error_to_port_error, read_with_deadline,
@@ -274,18 +275,24 @@ impl PricingService {
         }
         read_with_deadline(caller, async {
             if let Some(region_id) = context.region_id {
-                let currency =
-                    rustok_region::RegionService::read_currency_in_tx(txn, tenant_id, region_id)
-                        .await
-                        .map_err(|err| {
-                            pricing_error_to_port_error(
-                                caller,
-                                OPERATION,
-                                CommerceError::Database(err),
-                            )
-                        })?;
+                let read = region_currency_read
+                    .ok_or_else(crate::ports::read::region_provider_unavailable)?;
+                let projection = read(txn, caller.clone(), region_id).await.map_err(|err| {
+                    crate::ports::diagnostics::resolution_scope_error(
+                        err,
+                        "pricing.region_invalid",
+                        "requested region is not available",
+                    )
+                })?;
+                if projection.as_ref().is_some_and(|value| {
+                    value.tenant_id != tenant_id || value.region_id != region_id
+                }) {
+                    return Err(crate::ports::read::invalid_region_projection());
+                }
                 crate::ports::read::validate_quote_region_currency(
-                    currency.as_deref(),
+                    projection
+                        .as_ref()
+                        .map(|value| value.currency_code.as_str()),
                     &context.currency_code,
                 )?;
             }

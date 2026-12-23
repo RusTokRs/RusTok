@@ -881,6 +881,7 @@ async fn verify_variant_capacity_quote(
         Some(rustok_pricing::PricingChannelRuntime::from(
             rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
         )),
+        Some(rustok_region::in_process_region_read_port(db.clone())),
     );
     let ctx = || {
         PortContext::new(

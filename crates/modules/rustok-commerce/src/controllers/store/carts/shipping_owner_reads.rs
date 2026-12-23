@@ -393,7 +393,7 @@ pub(super) async fn apply_cart_context_patch(
 
     let context = super::super::resolve_context_with_region(
         db,
-        region,
+        region.clone(),
         tenant_id,
         request_context,
         crate::dto::ResolveStoreContextInput {
@@ -456,6 +456,7 @@ pub(super) async fn apply_cart_context_patch(
         event_bus,
         product_runtime,
         pricing_channel_runtime.clone(),
+        region,
     );
     let command = crate::prepare_storefront_cart_context(
         pricing.as_ref(),

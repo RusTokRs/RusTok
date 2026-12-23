@@ -118,6 +118,7 @@ fn pricing_fixture(
     );
     let pricing =
         PricingService::new_with_product_catalog_read_runtime(db.clone(), events.clone(), product)
+            .with_region_read_port(Some(rustok_region::in_process_region_read_port(db.clone())))
             .with_channel_runtime(Some(channel));
     let catalog = CatalogService::new(db.clone(), events)
         .with_pricing_port(prices)

@@ -21,6 +21,11 @@
       "operation": "read_tax_policy",
       "execution_status": "static_locked_runtime_pending",
       "assertions": ["typed_port_error_mapping", "context_deadline_preserved", "tenant_scope_preserved", "channel_policy_preserved", "native_transaction_snapshot_preserved"]
+    },
+    {
+      "operation": "read_region_currency",
+      "execution_status": "static_locked_runtime_pending",
+      "assertions": ["typed_port_error_mapping", "context_deadline_preserved", "tenant_scope_preserved", "region_identity_preserved", "native_transaction_snapshot_preserved"]
     }
   ],
   "fallback_smoke": {

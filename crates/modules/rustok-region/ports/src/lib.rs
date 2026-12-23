@@ -120,3 +120,24 @@ pub trait RegionTaxPolicyReadPort: Send + Sync {
         request: RegionTaxPolicyReadRequest,
     ) -> Result<Option<RegionTaxPolicyProjection>, PortError>;
 }
+
+/// Tenant-bound currency read from an already borrowed native snapshot.
+/// The host supplies the transaction type; this package has no storage dependency.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegionCurrencyProjection {
+    pub tenant_id: Uuid,
+    pub region_id: Uuid,
+    pub currency_code: String,
+}
+
+pub type RegionCurrencyTransactionFuture<'a> = std::pin::Pin<
+    Box<
+        dyn std::future::Future<Output = Result<Option<RegionCurrencyProjection>, PortError>>
+            + Send
+            + 'a,
+    >,
+>;
+
+/// The owner must read within the caller's transaction and must not end or replace it.
+pub type RegionCurrencyTransactionRead<T> =
+    for<'a> fn(&'a T, PortContext, Uuid) -> RegionCurrencyTransactionFuture<'a>;

@@ -29,12 +29,12 @@
 - **Translation Targets**: Implements `RegionTranslationTargetProvider` for localized region presentation and translation journal synchronization.
 - **Cart**: Native tax recalculation uses the host-selected `read_region_tax_policy_projection_in_tx` adapter with the active Cart transaction. The public projection is defined in `rustok-region-ports`.
 - **Outbox**: Translation target application uses owner operation receipts. Region commands append the Region translation change journal in their transaction.
-- **FBA Ports**: `rustok-region-ports` exposes `RegionReadPort` and `RegionTaxPolicyReadPort` without storage or owner-runtime dependencies. The Region crate retains compatibility re-exports.
+- **FBA Ports**: `rustok-region-ports` exposes `RegionReadPort`, `RegionTaxPolicyReadPort` and the generic `RegionCurrencyTransactionRead<T>` without storage or owner-runtime dependencies. The Region crate retains compatibility re-exports.
 
 ## Minimum Contract Set
 - `RegionReadPort`: Decoupled read port for resolving regions, tax rates, and country associations. ID, list, and country reads return base rows, translations, and country policies from one owner snapshot (PostgreSQL repeatable-read/read-only, SQLite read transaction).
 - `RegionService`: Create, update, fetch, list, and resolve-by-country operations on regional aggregates.
-- `RegionService::read_currency_in_tx(&DatabaseTransaction, tenant_id, region_id) -> Result<Option<String>, DbErr>` reads only the currency for an exact tenant-owned Region in a caller's snapshot (used by embedded Pricing). Missing and foreign IDs return `None`; storage failures propagate.
+- `RegionCurrencyTransactionRead<T>` is declared in `rustok-region-ports`; the Region-owned `read_region_currency_projection_in_tx` native callback reads the exact tenant-owned Region currency in a borrowed snapshot without ending it. Missing and foreign IDs return `None`; storage failures map to a bounded typed port error. `RegionService::read_currency_in_tx` is its internal storage helper.
 - `RegionService::read_tax_policy_in_tx(&DatabaseTransaction, tenant_id, region_id, channel_id) -> Result<Option<RegionTaxPolicy>, DbErr>` returns the tenant-scoped base rate, country rules, baseline provider, and selected channel provider from one database statement. Missing and foreign regions return `None`. Storage failures propagate internally; the native composition adapter maps them to a typed unavailable port error.
 - `RegionTranslationService`: Regional translation snapshot and exact locale applying.
 

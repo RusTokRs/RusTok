@@ -78,6 +78,37 @@ impl RegionReadPort for crate::RegionService {
     }
 }
 
+/// Region's currency authority for a caller-owned snapshot.
+pub fn read_region_currency_projection_in_tx<'a>(
+    tx: &'a sea_orm::DatabaseTransaction,
+    context: PortContext,
+    region_id: Uuid,
+) -> rustok_region_ports::RegionCurrencyTransactionFuture<'a> {
+    Box::pin(async move {
+        let operation = "read_region_currency";
+        require_region_read_policy(&context, operation)?;
+        let tenant_id = parse_tenant_id(&context, operation)?;
+        if region_id.is_nil() {
+            return Err(PortError::validation(
+                "region.currency_selector_invalid",
+                "region currency selector is invalid",
+            ));
+        }
+        let currency = crate::RegionService::read_currency_in_tx(tx, tenant_id, region_id)
+            .await
+            .map_err(|error| {
+                map_region_error(&context, operation, crate::RegionError::Database(error))
+            })?;
+        Ok(currency.map(
+            |currency_code| rustok_region_ports::RegionCurrencyProjection {
+                tenant_id,
+                region_id,
+                currency_code,
+            },
+        ))
+    })
+}
+
 /// Native future borrowing the caller's snapshot; not part of the portable port.
 pub type RegionTaxPolicyTransactionFuture<'a> = std::pin::Pin<
     Box<

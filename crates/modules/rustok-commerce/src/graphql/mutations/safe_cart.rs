@@ -597,6 +597,9 @@ mod pricing_read_owner_boundary {
                 crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(
                     db.clone(),
                 ),
+                crate::graphql_runtime::pricing_region_read_port_for_current_graphql_scope(
+                    db.clone(),
+                ),
             ),
         })
     }

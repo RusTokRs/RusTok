@@ -191,7 +191,8 @@ impl CommerceHttpRuntime {
                 db.clone(),
                 event_bus.clone(),
                 product_catalog_read_runtime.clone(), crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
-            )),
+Some(rustok_region::in_process_region_read_port(db.clone())),
+)),
             pricing_channel_runtime: crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
             channel_public_module_read_port: Some(
                 rustok_channel::in_process_public_module_read_port(db.clone()),

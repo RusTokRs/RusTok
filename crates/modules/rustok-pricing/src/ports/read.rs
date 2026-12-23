@@ -404,6 +404,22 @@ impl crate::PricingService {
     }
 }
 
+pub(crate) fn region_provider_unavailable() -> PortError {
+    PortError::new(
+        PortErrorKind::Unavailable,
+        "pricing.region_capability_unavailable",
+        "The selected Region owner is not available",
+        false,
+    )
+}
+
+pub(crate) fn invalid_region_projection() -> PortError {
+    PortError::invariant_violation(
+        "pricing.region_projection_invalid",
+        "The selected Region owner returned inconsistent region identity",
+    )
+}
+
 pub(crate) fn validate_quote_region_currency(
     region_currency: Option<&str>,
     quote_currency: &str,
@@ -467,11 +483,11 @@ pub(crate) async fn resolve_product_prices_in_context(
     pricing.channel_slug = channel_slug;
     if let Some(region_id) = pricing.region_id {
         let projection = service
-            .region_read_port()
+            .region_read_port()?
             .read_region(
                 context.clone(),
-                rustok_region::RegionReadRequest {
-                    selector: rustok_region::RegionReadSelector::Id(region_id),
+                rustok_region_ports::RegionReadRequest {
+                    selector: rustok_region_ports::RegionReadSelector::Id(region_id),
                     requested_locale: Some(context.locale.clone()),
                     tenant_default_locale: None,
                 },
@@ -484,6 +500,11 @@ pub(crate) async fn resolve_product_prices_in_context(
                     "requested region is not available",
                 )
             })?;
+        if projection.as_ref().is_some_and(|value| {
+            value.region.tenant_id != tenant_id || value.region.id != region_id
+        }) {
+            return Err(invalid_region_projection());
+        }
         validate_quote_region_currency(
             projection
                 .as_ref()

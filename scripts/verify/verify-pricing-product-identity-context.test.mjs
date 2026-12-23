@@ -99,8 +99,8 @@ test("durable checkout cannot silently rebuild embedded Product for repricing", 
 test("module-path factory cannot bypass the admitted Pricing facade", () => {
   const sources = changed(
     "read",
-    "PricingService::new(db, event_bus)\n                .with_product_catalog_read_runtime(product_runtime),",
-    "PricingService::new(db, event_bus),",
+    "PricingService::new(db, event_bus)\n                .with_product_catalog_read_runtime(product_runtime)\n                .with_channel_runtime(channel)\n                .with_region_read_port(region),",
+    "PricingService::new(db, event_bus).with_channel_runtime(channel).with_region_read_port(region),",
   );
   assert.ok(
     verifyPricingProductIdentityContext(sources).some((failure) =>
@@ -187,4 +187,9 @@ test("mounted GraphQL pricing alias requires its selected runtime argument", () 
       failure.includes("third argument"),
     ),
   );
+});
+
+test("region-scoped quote cannot ignore the selected Region owner", () => {
+  const sources = changed("read", ".with_region_read_port(region)", ".with_region_read_port(None)");
+  assert.ok(verifyPricingProductIdentityContext(sources).some((failure) => failure.includes("selected Region read service dependency")));
 });

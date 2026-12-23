@@ -4134,6 +4134,7 @@ async fn run_product_search_catalog_evidence(
             &alpha,
             vec![VARIANT_A_ID],
             quote_context.clone(),
+            None,
         )
     };
     let mut no_deadline = alpha.clone();
@@ -4144,6 +4145,7 @@ async fn run_product_search_catalog_evidence(
             &no_deadline,
             vec![VARIANT_A_ID],
             quote_context.clone(),
+            None,
         )
         .await
         .expect_err("embedded pricing still requires a deadline")
@@ -4157,6 +4159,7 @@ async fn run_product_search_catalog_evidence(
             &wrong_channel,
             vec![VARIANT_A_ID],
             quote_context.clone(),
+            None,
         )
         .await
         .expect_err("quote cannot borrow a different Channel scope")
@@ -4297,7 +4300,10 @@ async fn run_product_search_catalog_evidence(
     )
     .with_channel_runtime(Some(
         rustok_distribution::in_process_pricing_channel_runtime(database.work.clone()),
-    ));
+    ))
+    .with_region_read_port(Some(rustok_region::in_process_region_read_port(
+        database.work.clone(),
+    )));
     let regional_context = PriceResolutionContext {
         region_id: Some(region),
         price_list_id: None,
@@ -4330,6 +4336,7 @@ async fn run_product_search_catalog_evidence(
             &alpha,
             vec![VARIANT_A_ID],
             regional_context.clone(),
+            Some(rustok_region::read_region_currency_projection_in_tx),
         )
     };
     let before = ordinary_quote(region).await?;

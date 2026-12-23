@@ -369,11 +369,11 @@ Never regenerate over an existing owner to bring its code up to date.
 
 ### Public contract migration by module
 
-**Current contract inventory, 2026-12-23 (source revision `a30a34d8d1` plus the Inventory runtime cutover).**
+**Current contract inventory, 2026-12-23 (source revision `07db5ff445` plus the Pricing/Region cutover).**
 The full metadata inventory contains 70 native owners, 27 nested ports packages,
-54 portable import pairs, and 64 runtime import pairs. The active review below
+55 portable import pairs, and 63 runtime import pairs. The active review below
 excludes Automation and Workflow, which are separate work: 68 owners, 26 nested
-ports packages, 53 portable and 63 runtime import pairs by in-scope consumer.
+ports packages, 54 portable and 62 runtime import pairs by in-scope consumer.
 The existing Workflow row is retained only as historical context; it is not
 reviewed or included in these counts. Automation is not reviewed here. The
 original reviewed 69-owner baseline at `d122cbaf6b` had 21 nested ports,
@@ -398,10 +398,10 @@ It does not change delivery order, module selection or FBA readiness.
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 6 | 0 | 1 | 5 |
-| Stock Optional | 45 | 20 | 43 | 50 | 45 |
+| Stock Optional | 45 | 20 | 43 | 51 | 44 |
 | Additional profile owners | 9 | 0 | 17 | 1 | 13 |
 | Outside reviewed profiles | 1 | 0 | 1 | 1 | 0 |
-| **Total** | **68** | **26** | **61** | **53** | **63** |
+| **Total** | **68** | **26** | **61** | **54** | **62** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -521,7 +521,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`pages`](../../crates/modules/rustok-pages/docs/implementation-plan.md) | [`PageCacheInvalidationPort`](../../crates/modules/rustok-pages/src/cache_invalidation.rs) | content, events, page_builder | **P** channel, search / **R** channel, content, page_builder, tenant | No package | Review | Verify published revisions after invalidation and reject expired previews. |
 | [`party`](../../crates/modules/rustok-party/docs/implementation-plan.md) | [`PartySearchProjectionSource`](../../crates/modules/rustok-party/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether counterparty data may enter public Search. Verify the approved scope or exclusion. |
 | [`payment`](../../crates/modules/rustok-payment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-payment/ports/Cargo.toml) | [`PaymentCollectionPort`](../../crates/modules/rustok-payment/ports/src/collection.rs) | — | — | Pass | Review | Resolve an uncertain collection by identity before repeating a charge. |
-| [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product / **R** channel, product, region | Blocked | Partial | Native Pricing server feature consumes the host-selected Channel contracts; the standalone service-only Channel dependency and Product/Region remain. Reject stale prices in the Index comparison; bind one channel and currency. |
+| [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product, region / **R** channel, product | Blocked | Partial | Native Pricing server feature consumes the host-selected Channel and Region contracts; the standalone service-only Channel dependency and Product runtime remain. Region currency reads and native borrowed snapshot proof are selected explicitly; 108 scoped Rust tests passed, server and four SSR profiles and Commerce/Distribution test targets compile. Reject stale prices in the Index comparison; bind one channel and currency. |
 | [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductTaxonomyPort`](../../crates/modules/rustok-product/src/ports/taxonomy.rs) | taxonomy | **P** channel, flex, media, pricing, search, taxonomy / **R** events, flex | Blocked | Partial | [Product → Taxonomy](#next-open-binding): portable reads and native SQLite tag reuse and rollback verified; server factory selection and other Product contracts remain open. |
 | [`product_bundles`](../../crates/modules/rustok-product-bundles/docs/implementation-plan.md) | [`BundlePort`](../../crates/modules/rustok-product-bundles/src/ports.rs) | product | **R** product | No package | Review | Recheck component eligibility after a Product revision changes. |
 | [`product_relations`](../../crates/modules/rustok-product-relations/docs/implementation-plan.md) | [`ProductRelationsPort`](../../crates/modules/rustok-product-relations/src/ports/mod.rs) | product | **R** pricing, product | No package | Review | Filter hidden related products before pagination and price display. |
@@ -562,7 +562,7 @@ counting and paging. Include a missing eligible row in the comparison.
 
 #### Contract package layout checks
 
-**Current strict check (2026-12-23, `a30a34d8d1` plus Inventory cutover, ignoring Automation/Workflow):**
+**Current strict check (2026-12-23, `07db5ff445` plus Pricing/Region cutover, ignoring Automation/Workflow):**
 19/26 pass, 7/26 blocked. The first blocker is not a whole-owner review.
 
 | Current result | Owners | Next action |
@@ -719,7 +719,7 @@ present in the checkout (including newly generated source). The totals count
 unique consumer/provider pairs per package kind; qualifiers preserve optional,
 build and target-specific declarations. It rejects duplicate or unmatched
 native identities and missing canonical ports workspace members. It does not
-infer runtime readiness, selected feature graphs or enforcement. The current full snapshot is 70/27/54/64; the
+infer runtime readiness, selected feature graphs or enforcement. The current full snapshot is 70/27/55/63; the
 68-owner reviewed snapshot and strict layout counts are above. The December
 22 run reproduced the 69-owner, 21-port, 44 portable-edge and 76 runtime-edge
 baseline. In the actual freshly generated localized dual-owner workspace it

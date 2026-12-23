@@ -34,7 +34,7 @@ impl RegionService {
 
     /// Read only the tenant-owned region currency in the caller's snapshot.
     /// A missing ID and a foreign-tenant ID are indistinguishable.
-    pub async fn read_currency_in_tx(
+    pub(super) async fn read_currency_in_tx(
         tx: &DatabaseTransaction,
         tenant_id: Uuid,
         region_id: Uuid,

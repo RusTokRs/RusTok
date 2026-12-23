@@ -321,6 +321,7 @@ impl CommercePricingMutation {
                 event_bus.clone(),
             ),
             crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()),
+            crate::graphql_runtime::pricing_region_read_port_for_current_graphql_scope(db.clone()),
         )
         .preview_variant_discount(
             port_context,

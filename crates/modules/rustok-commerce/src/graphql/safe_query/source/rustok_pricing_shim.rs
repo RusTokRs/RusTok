@@ -246,7 +246,10 @@ pub(crate) fn in_process_pricing_read_port(
                     product_runtime,
                 )
                 .with_channel_runtime(channel)
-                .with_channel_selection(active),
+                .with_channel_selection(active)
+                .with_region_read_port(
+                    inputs.shared_get::<::rustok_pricing::PricingRegionReadPort>(),
+                ),
             ))
         }
         // Detached domain schemas explicitly use the embedded baseline.
@@ -256,6 +259,7 @@ pub(crate) fn in_process_pricing_read_port(
             event_bus,
             product_runtime,
             crate::graphql_runtime::native_pricing_channel_runtime(db.clone()),
+            Some(rustok_region::in_process_region_read_port(db.clone())),
         ),
     };
     Arc::new(PricingQueryReadPort { inner })

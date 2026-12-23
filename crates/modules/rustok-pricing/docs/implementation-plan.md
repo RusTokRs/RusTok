@@ -1,5 +1,47 @@
 # Implementation Plan for `rustok-pricing`
 
+## Selected Region currency authority — 2026-12-23
+
+Pricing consumes `rustok-region-ports` in its normal/build graph. The Region
+runtime is retained only as a dev fixture. The selected `RegionReadPort` checks
+ordinary quote scope and currency before Pricing rows; a missing capability,
+foreign/mismatched projection or currency mismatch refuses scoped quotes.
+Host composition passes the selected reader through Commerce REST, GraphQL,
+SSR, Cart and Product storefront. Detached schema compatibility roots explicitly
+select the native owner. The named Product Search composition selects a
+`RegionCurrencyTransactionRead<T>` for regional quotes within its admitted
+borrowed snapshot; without a Region participant the scoped quote fails, and
+non-regional quotes require no Region read. The native callback cannot commit
+or replace the host's transaction. No remote transaction claim is made.
+
+The strict Pricing layout remains blocked by Product runtime and the legacy
+service-only Channel path. Fresh full in-scope layout: 19/26 passes; the
+Pricing normal and service normal/build graphs have no Region runtime. The
+Region ports package remains storage-free. 96 Pricing library and 11 Region
+integration cases passed (one pre-existing PostgreSQL test is ignored).
+The server Commerce profile and all four affected SSR profiles compiled;
+Commerce/Distribution unit and integration targets type-checked. Both owner
+packages passed strict Clippy (`--lib --tests -- -D warnings`), and the existing
+standalone Pricing service profile compiled. The Region
+registry verifier and GraphQL Cart pricing context guard passed, including
+five inventory/table tests. The older Product/Pricing source guard retains
+five already-present checkout/native-payment marker failures and one stale
+durable-checkout mutation fixture, confirmed against unchanged `07db5ff445`;
+12 of 14 targeted source-guard cases now pass. No new marker failure was
+introduced. The embedded host composition does not cache generated Pricing
+readers across new host selections, preserving explicitly registered external
+Pricing providers. The focused server unit regression passed: composing a fresh host with a different
+Region reader creates a new Pricing adapter while an explicitly supplied Pricing
+provider remains authoritative. Total 108 executed Rust tests.
+
+Next Product runtime work must preserve the actual native price lifecycle:
+`ProductPricingPort` still lives in the Product runtime and carries native
+connection/error types. The Product SKU reference and price-revision journal
+need selected transaction participants; the Product live-SKU PostgreSQL
+projection must remain owned by Product and be bound in composition. Moving
+only DTO imports or only the ordinary catalog reader would leave runtime
+coupling and mutation semantics unresolved.
+
 ## Selected native Channel runtime — 2026-12-23
 
 Native Pricing runtime constructors no longer instantiate Channel services. A

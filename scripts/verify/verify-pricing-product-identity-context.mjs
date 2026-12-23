@@ -345,6 +345,10 @@ export function verifyPricingProductIdentityContext(sources) {
       `canonical in-process ${kind} provider constructor`,
     );
   }
+  require(sources.read, ".with_region_read_port(region)", "selected Region read service dependency");
+  forbid(sources.service, "rustok_region::", "Pricing must not reconstruct or read Region storage directly");
+  before(quote, ".region_read_port()?", "resolve_price_snapshot", "selected Region proof before price rows");
+  before(quote, "value.region.tenant_id != tenant_id", "resolve_price_snapshot", "correlated Region projection before price rows");
   const budgets =
     sources.read.match(/crate::ports::read_with_deadline\(/g) ?? [];
   if (budgets.length !== 8)
@@ -370,7 +374,7 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.restReprice,
-      "in_process_pricing_read_port(db.clone(), event_bus, product_runtime, pricing_channel_runtime.clone())",
+      "in_process_pricing_read_port(db.clone(), event_bus, product_runtime, pricing_channel_runtime.clone(), region_read_port)",
       "REST context repricing",
     ],
     [
@@ -385,12 +389,12 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.queryShim,
-      "::rustok_pricing::in_process_pricing_read_port(db.clone(), event_bus, product_runtime, crate::graphql_runtime::native_pricing_channel_runtime(db.clone()))",
+      "::rustok_pricing::in_process_pricing_read_port(db.clone(), event_bus, product_runtime, crate::graphql_runtime::native_pricing_channel_runtime(db.clone()), Some(rustok_region::in_process_region_read_port(db.clone())))",
       "GraphQL query facade",
     ],
     [
       sources.cartShim,
-      "::rustok_pricing::in_process_pricing_read_port(db.clone(), event_bus, product_runtime, crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()))",
+      "::rustok_pricing::in_process_pricing_read_port(db.clone(), event_bus, product_runtime, crate::graphql_runtime::pricing_channel_runtime_for_current_graphql_scope(db.clone()), crate::graphql_runtime::pricing_region_read_port_for_current_graphql_scope(db.clone()))",
       "GraphQL Cart facade",
     ],
     [
@@ -420,7 +424,7 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.nativeCart,
-      "in_process_pricing_read_port(scope.host.db_clone(), events.clone(), product, scope.host.shared_get::<rustok_pricing::PricingChannelRuntime>())",
+      "in_process_pricing_read_port(scope.host.db_clone(), events.clone(), product, scope.host.shared_get::<rustok_pricing::PricingChannelRuntime>(), scope.host.shared_get::<rustok_pricing::PricingRegionReadPort>())",
       "Cart native add",
     ],
     [

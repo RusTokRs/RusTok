@@ -50,10 +50,10 @@ if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "cont
   const surface = requirePortSurface(lib, registry);
   if (!surface.ok) fail(surface.message);
 }
-for (const marker of ['trait RegionReadPort', 'RegionReadRequest', 'RegionListRequest', 'RegionReadProjection', 'trait RegionTaxPolicyReadPort', 'RegionTaxPolicyProjection', 'use rustok_api::{PortContext, PortError};', 'Serialize, Deserialize']) {
+for (const marker of ['trait RegionReadPort', 'RegionReadRequest', 'RegionListRequest', 'RegionReadProjection', 'trait RegionTaxPolicyReadPort', 'RegionTaxPolicyProjection', 'RegionCurrencyTransactionRead', 'RegionCurrencyProjection', 'use rustok_api::{PortContext, PortError};', 'Serialize, Deserialize']) {
   if (!contract.includes(marker)) fail(`port contract missing ${marker}`);
 }
-for (const marker of ['impl RegionReadPort for crate::RegionService', 'require_region_read_policy(', '.require_policy(PortCallPolicy::read())', 'region.country_code_empty', 'region.tenant_id_invalid', 'read_region_tax_policy_projection_in_tx', 'impl rustok_region_ports::RegionTaxPolicyReadPort for crate::RegionService']) {
+for (const marker of ['impl RegionReadPort for crate::RegionService', 'require_region_read_policy(', '.require_policy(PortCallPolicy::read())', 'region.country_code_empty', 'region.tenant_id_invalid', 'read_region_tax_policy_projection_in_tx', 'read_region_currency_projection_in_tx', 'impl rustok_region_ports::RegionTaxPolicyReadPort for crate::RegionService']) {
   if (!ports.includes(marker)) fail(`in-process port adapter missing ${marker}`);
 }
 if (!ports.includes('use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};')) fail('region port must import shared rustok-api primitives');
@@ -63,7 +63,7 @@ if (!central.includes('| `region` |') || !central.includes(registryPath) || !cen
 if (evidence.schema_version !== 1 || evidence.module !== 'region' || evidence.status !== 'static_matrix_locked') fail('evidence identity drift');
 if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-region-fba.mjs' || evidence.contract_id !== contractId || Object.hasOwn(evidence, 'contract_version')) fail('evidence source/runner/contract identity drift');
 if (!sameSet(evidence.profiles, registry.contract_tests.profiles)) fail('evidence profile drift');
-for (const op of ['read_region', 'list_regions_for_tenant', 'read_tax_policy']) {
+for (const op of ['read_region', 'list_regions_for_tenant', 'read_tax_policy', 'read_region_currency']) {
   const registryCase = registry.contract_tests.cases.find((entry) => entry.operation === op);
   const evidenceCase = evidence.cases.find((entry) => entry.operation === op);
   if (!registryCase || !evidenceCase || evidenceCase.execution_status !== 'static_locked_runtime_pending' || !sameSet(evidenceCase.assertions, registryCase.assertions)) fail(`${op} evidence case drift`);
@@ -82,4 +82,11 @@ const taxPolicyBody = ports.split('async fn read_tax_policy(')[1]?.split('struct
 const taxOrder = ['require_region_read_policy(&context, operation)?', 'parse_tenant_id(&context, operation)?', 'self.begin_projection_read()', 'read_region_tax_policy_projection_in_tx(&tx', 'tx.commit()'];
 let prior = -1;
 for (const marker of taxOrder) { const next = taxPolicyBody.indexOf(marker); if (next <= prior) fail(`tax policy admission or snapshot order drift at ${marker}`); prior = next; }
+const currencyPort = registry.ports.find((entry) => entry.name === 'RegionCurrencyTransactionRead');
+if (!currencyPort || currencyPort.owner !== 'region' || !sameSet(currencyPort.operations, ['read_region_currency']) || currencyPort.semantics !== 'read_only' || !currencyPort.deadline_required || currencyPort.idempotency_required) fail('Region currency transaction contract drift');
+const currencyBody = ports.split('pub fn read_region_currency_projection_in_tx')[1]?.split('/// Native future borrowing')[0] ?? '';
+const currencyOrder = ['require_region_read_policy(&context, operation)?', 'parse_tenant_id(&context, operation)?', 'if region_id.is_nil()', 'RegionService::read_currency_in_tx(tx, tenant_id, region_id)', 'RegionCurrencyProjection'];
+prior = -1;
+for (const marker of currencyOrder) { const next = currencyBody.indexOf(marker); if (next <= prior) fail(`currency projection scope or snapshot order drift at ${marker}`); prior = next; }
+for (const forbidden of ['.begin(', '.commit(', '.rollback(']) if (currencyBody.includes(forbidden)) fail(`currency callback finishes or replaces the caller snapshot: ${forbidden}`);
 console.log('[verify-region-fba] Region FBA provider metadata, port semantics and static evidence are consistent');

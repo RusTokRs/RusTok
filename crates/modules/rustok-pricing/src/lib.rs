@@ -81,3 +81,11 @@ pub use rustok_pricing_ports::STOREFRONT_CARD_PRICE_READ_CLAIM;
 mod channel_runtime;
 #[cfg(feature = "server")]
 pub use channel_runtime::PricingChannelRuntime;
+
+/// Host-selected Region reader consumed by scoped quotes.
+#[cfg(feature = "server")]
+pub type PricingRegionReadPort = std::sync::Arc<dyn rustok_region_ports::RegionReadPort>;
+/// Host-selected Region participant for a native quote snapshot.
+#[cfg(feature = "server")]
+pub type PricingRegionCurrencyTransactionRead =
+    rustok_region_ports::RegionCurrencyTransactionRead<sea_orm::DatabaseTransaction>;
