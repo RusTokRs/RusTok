@@ -101,8 +101,8 @@ maintainer verification gate.
 
 ### Durable event intake
 
-The host decodes registered notification source events from root and sealed
-envelopes. `NotificationEventIntake` commits an accepted inbox reference and
+The host injects the distribution compatibility decoder for registered
+historical notification source events from root and sealed envelopes. `NotificationEventIntake` commits an accepted inbox reference and
 receipt, or a permanent rejection, using only Notifications tables. The
 acknowledged Iggy module consumer composes this intake before the remaining
 effects when intake is enabled. It commits the broker offset after the chain

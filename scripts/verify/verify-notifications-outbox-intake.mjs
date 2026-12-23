@@ -43,6 +43,8 @@ const receiptMigration = read(contract.receipt_migration ?? "");
 const rejectionMigration = read(contract.rejection_migration ?? "");
 const owner = read(contract.owner_driver ?? "");
 const server = read(contract.server_worker ?? "");
+const decoder = read(contract.decoder_adapter ?? "");
+const serverProduction = server.split("#[cfg(test)]")[0];
 const eventsSource = read(contract.events_source ?? "");
 const sourcePort = read(contract.source_port ?? "");
 const bootstrap = read(contract.bootstrap ?? "");
@@ -63,6 +65,8 @@ for (const [field, expected] of [
   ["owner_reads_source_table_directly", false],
   ["owner_injects_terminal_id_subqueries", true],
   ["decoder_injected_by_executable_host", true],
+  ["host_uses_distribution_decoder", true],
+  ["historical_claims_independent_of_producer_runtime_membership", true],
   ["rejection_has_cross_module_foreign_key", false],
   ["permanent_failure_quarantined", true],
   ["retryable_failure_has_no_terminal_record", true],
@@ -184,11 +188,13 @@ reject(server, /rustok_outbox::|rustok_outbox_storage::/, "server intake must us
 for (const marker of [
   "OutboxIntakeSource::new",
   "OutboxIntakeSource::acknowledge_in_transaction",
-  "ServerNotificationOutboxEnvelopeDecoder",
+  "notification_intake_decoder()",
+  "Arc<dyn CanonicalNotificationIntakeDecoder>",
+  "Arc<dyn NotificationOutboxEnvelopeDecoder>",
   "ContractEventEnvelope",
-  "ContractEventPayload::ForumMention",
-  "ForumMentionEvent::UserMentionAdded",
-  "DomainEvent::ForumTopicCreated { topic_id",
+  "self.decoder.accepts_event_type(",
+  "self.decoder.decode_contract(envelope)",
+  "let accepted_event_types = decoder.accepted_event_types()",
   "NotificationOutboxIntakeOutcome::Accepted",
   "NotificationOutboxIntakeOutcome::Rejected",
   "RUSTOK_NOTIFICATIONS_OUTBOX_INTAKE_ENABLED",
@@ -197,13 +203,63 @@ for (const marker of [
   ".register_complete_required_event_types(",
   "with_notification_event_intake",
   ".process_source_event(",
-  "messenger_message_source_id",
   "with_receipt_port",
   "terminal_outbox_event_ids_after",
   "acknowledge_existing",
 ]) {
   requireText(server, marker, `server outbox intake worker is missing ${marker}`);
 }
+// The compatibility adapter owns the complete historical claim set for both
+// durable transports. Neither the server nor Notifications domain intake
+// can reintroduce producer-specific mapping or membership filtering.
+reject(
+  serverProduction,
+  /forum\.topic\.|forum\.mention\.|messenger\.message\.|ContractEventPayload::|DomainEvent::|messenger_message_source_id/,
+  "server intake must not know individual producer event types or payloads",
+);
+for (const marker of [
+  "LegacyNotificationEnvelopeDecoder",
+  "pub trait CanonicalNotificationIntakeDecoder: NotificationOutboxEnvelopeDecoder",
+  "Arc<dyn CanonicalNotificationIntakeDecoder>",
+  "HISTORICAL_NOTIFICATION_EVENT_TYPES",
+  "ContractEventPayload::ForumMention",
+  "ForumMentionEvent::UserMentionAdded",
+  "DomainEvent::ForumTopicCreated { topic_id",
+  "DomainEvent::ForumTopicReplied { reply_id",
+  "messenger_message_source_id(*conversation_id, revision)",
+  ".with_previous_id(*conversation_id)",
+  "envelope.id() != record.outbox_event_id",
+  "envelope.event_type() != record.event_type",
+  "Some(record.schema_version)",
+  "HISTORICAL_NOTIFICATION_EVENT_TYPES.contains(&event_type)",
+]) {
+  requireText(decoder, marker, `historical intake adapter is missing ${marker}`);
+}
+const decoderProduction = decoder.split("#[cfg(test)]")[0];
+if (!/HISTORICAL_NOTIFICATION_EVENT_TYPES\s*\.map\(str::to_string\)\s*\.to_vec\(\)/.test(decoderProduction)) {
+  failures.push("Outbox claims must use the same historical list as Iggy");
+}
+reject(
+  decoderProduction,
+  /rustok_forum::|rustok_messenger::|feature\s*=\s*"mod-(forum|messenger)"|ModuleRegistry/,
+  "historical claims must not depend on installed producer runtime crates",
+);
+const historicalConstants = new Map(
+  [...decoderProduction.matchAll(/const ((?:FORUM|MESSENGER)_[A-Z_]+): &str = "(.*?)";/g)]
+    .map((m) => [m[1], m[2]]),
+);
+const claimDeclaration = /const HISTORICAL_NOTIFICATION_EVENT_TYPES: \[&str; 4\] = \[([\s\S]*?)\];/.exec(decoderProduction);
+const historicalTypes = (claimDeclaration?.[1] ?? "").split(",").map((name) => name.trim())
+  .filter(Boolean).map((name) => historicalConstants.get(name)).sort();
+const contractTypes = Object.keys(contract.supported_envelopes ?? {}).sort();
+if (JSON.stringify(historicalTypes) !== JSON.stringify(contractTypes) || historicalTypes.length !== 4) {
+  failures.push("historical Notification declaration vocabulary drift");
+}
+if (contract.supported_envelopes?.["messenger.message.dispatched"]?.source_event_identity !== "messenger_message_source_id(conversation_id, message_id)" ||
+    contract.supported_envelopes?.["messenger.message.dispatched"]?.legacy_source_event_identity !== "conversation_id") {
+  failures.push("Messenger replay compatibility identity must match the decoder");
+}
+
 requireOrder(
   bootstrap,
   [

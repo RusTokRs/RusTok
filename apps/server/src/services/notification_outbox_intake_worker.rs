@@ -3,19 +3,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rustok_core::events::{EventTransport, ReliabilityLevel};
-use rustok_events::{
-    ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope, ForumMentionEvent,
-    messenger_message_source_id,
+use rustok_distribution::notification_intake::{
+    CanonicalNotificationIntakeDecoder, notification_intake_decoder,
 };
+use rustok_events::{ContractEventEnvelope, EventEnvelope};
 use rustok_events_module::OutboxIntakeSource;
-use rustok_notifications::api::{
-    NotificationSourceEventRef, NotificationSourceSlug, NotificationTypeKey,
-};
 use rustok_notifications::{
     DEFAULT_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE, NotificationError, NotificationEventIntake,
-    NotificationIntakeSource, NotificationOutboxEnvelopeDecoder, NotificationOutboxEnvelopeRecord,
-    NotificationOutboxIntakeOutcome, NotificationOutboxIntakeReceiptPort,
-    NotificationOutboxIntakeWorker, NotificationResult,
+    NotificationOutboxEnvelopeDecoder, NotificationOutboxIntakeOutcome,
+    NotificationOutboxIntakeReceiptPort, NotificationOutboxIntakeWorker, NotificationResult,
 };
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -32,105 +28,7 @@ pub const NOTIFICATION_OUTBOX_INTAKE_ENABLED_ENV: &str =
     "RUSTOK_NOTIFICATIONS_OUTBOX_INTAKE_ENABLED";
 const OUTBOX_INTAKE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const NOTIFICATION_OUTBOX_CONSUMER_KEY: &str = "notifications.outbox-intake";
-const FORUM_SOURCE: &str = "forum";
-const FORUM_TOPIC_CREATED: &str = "forum.topic.created";
-const FORUM_TOPIC_REPLIED: &str = "forum.topic.replied";
-const FORUM_USER_MENTION_ADDED: &str = "forum.mention.user_added";
-const MESSENGER_SOURCE: &str = "messenger";
-const MESSENGER_MESSAGE_DISPATCHED: &str = "messenger.message.dispatched";
-const NOTIFICATION_EVENT_TYPES: [&str; 4] = [
-    FORUM_TOPIC_CREATED,
-    FORUM_TOPIC_REPLIED,
-    FORUM_USER_MENTION_ADDED,
-    MESSENGER_MESSAGE_DISPATCHED,
-];
 static NOTIFICATION_OUTBOX_INTAKE_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
-
-#[derive(Debug, Default)]
-struct ServerNotificationOutboxEnvelopeDecoder;
-
-impl NotificationOutboxEnvelopeDecoder for ServerNotificationOutboxEnvelopeDecoder {
-    fn decode(
-        &self,
-        record: &NotificationOutboxEnvelopeRecord,
-    ) -> NotificationResult<NotificationSourceEventRef> {
-        self.decode_source(record)
-            .map(NotificationIntakeSource::into_current)
-    }
-
-    fn decode_source(
-        &self,
-        record: &NotificationOutboxEnvelopeRecord,
-    ) -> NotificationResult<NotificationIntakeSource> {
-        let envelope = match serde_json::from_value::<ContractEventEnvelope>(record.payload.clone())
-        {
-            Ok(envelope) => envelope,
-            Err(_) => {
-                let root = serde_json::from_value::<EventEnvelope>(record.payload.clone())?;
-                ContractEventEnvelope::from_root_envelope(root)
-                    .map_err(|_| NotificationError::InvalidEvent)?
-            }
-        };
-        if envelope.id() != record.outbox_event_id
-            || envelope.event_type() != record.event_type
-            || i16::try_from(envelope.schema_version()).ok() != Some(record.schema_version)
-        {
-            return Err(NotificationError::InvalidEvent);
-        }
-        decode_notification_event(&envelope)
-    }
-
-    fn accepted_event_types(&self) -> Vec<String> {
-        NOTIFICATION_EVENT_TYPES.map(str::to_string).to_vec()
-    }
-}
-
-/// Decode the canonical envelope used by both durable transports.
-fn decode_notification_event(
-    envelope: &ContractEventEnvelope,
-) -> NotificationResult<NotificationIntakeSource> {
-    let tenant_id = envelope.tenant_id();
-    let event_id = envelope.id();
-    match envelope
-        .payload()
-        .map_err(|_| NotificationError::InvalidEvent)?
-    {
-        ContractEventPayload::Root(DomainEvent::ForumTopicCreated { topic_id, .. }) => {
-            source_event_ref(tenant_id, *topic_id, FORUM_SOURCE, FORUM_TOPIC_CREATED, 1)
-        }
-        // One fan-out per reply. The provider resolves its topic and audience.
-        ContractEventPayload::Root(DomainEvent::ForumTopicReplied { reply_id, .. }) => {
-            source_event_ref(tenant_id, *reply_id, FORUM_SOURCE, FORUM_TOPIC_REPLIED, 1)
-        }
-        ContractEventPayload::ForumMention(ForumMentionEvent::UserMentionAdded {
-            source_revision_id,
-            ..
-        }) => source_event_ref(
-            tenant_id,
-            event_id,
-            FORUM_SOURCE,
-            FORUM_USER_MENTION_ADDED,
-            u64::try_from(*source_revision_id).map_err(|_| NotificationError::InvalidEvent)?,
-        ),
-        ContractEventPayload::Root(DomainEvent::MessengerMessageDispatched {
-            conversation_id,
-            message_id,
-            ..
-        }) => {
-            let revision =
-                u64::try_from(*message_id).map_err(|_| NotificationError::InvalidEvent)?;
-            source_event_ref(
-                tenant_id,
-                messenger_message_source_id(*conversation_id, revision),
-                MESSENGER_SOURCE,
-                MESSENGER_MESSAGE_DISPATCHED,
-                revision,
-            )?
-            .with_previous_id(*conversation_id)
-        }
-        _ => Err(NotificationError::InvalidEvent),
-    }
-}
 
 /// Adds durable Notifications intake to the acknowledged Iggy delivery chain.
 /// The consumer commits its broker offset after this transport and subsequent
@@ -141,19 +39,21 @@ pub fn with_notification_event_intake(
 ) -> Arc<dyn EventTransport> {
     Arc::new(NotificationIntakeTransport {
         intake: NotificationEventIntake::new(db),
+        decoder: notification_intake_decoder(),
         downstream,
     })
 }
 
 struct NotificationIntakeTransport {
     intake: NotificationEventIntake,
+    decoder: Arc<dyn CanonicalNotificationIntakeDecoder>,
     downstream: Arc<dyn EventTransport>,
 }
 
 #[async_trait::async_trait]
 impl EventTransport for NotificationIntakeTransport {
     async fn publish(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
-        if NOTIFICATION_EVENT_TYPES.contains(&envelope.event_type.as_str()) {
+        if self.decoder.accepts_event_type(&envelope.event_type) {
             let canonical = ContractEventEnvelope::from_root_envelope(envelope.clone())
                 .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
             self.accept(&canonical).await?;
@@ -162,7 +62,7 @@ impl EventTransport for NotificationIntakeTransport {
     }
 
     async fn publish_contract(&self, envelope: ContractEventEnvelope) -> rustok_core::Result<()> {
-        if NOTIFICATION_EVENT_TYPES.contains(&envelope.event_type()) {
+        if self.decoder.accepts_event_type(envelope.event_type()) {
             self.accept(&envelope).await?;
         }
         self.downstream.publish_contract(envelope).await
@@ -190,7 +90,7 @@ impl NotificationIntakeTransport {
                 event_id,
                 event_type,
                 schema_version,
-                decode_notification_event(envelope),
+                self.decoder.decode_contract(envelope),
             )
             .await
             .map_err(|error| {
@@ -315,7 +215,7 @@ pub async fn start_notification_outbox_intake_if_enabled(ctx: &ServerRuntimeCont
         return Ok(());
     }
 
-    let decoder = Arc::new(ServerNotificationOutboxEnvelopeDecoder);
+    let decoder: Arc<dyn NotificationOutboxEnvelopeDecoder> = notification_intake_decoder();
     let accepted_event_types = decoder.accepted_event_types();
     let source = Arc::new(OutboxIntakeSource::new(ctx.db_clone()));
     source
@@ -494,24 +394,6 @@ async fn notification_outbox_intake_loop(
     }
 }
 
-fn source_event_ref(
-    tenant_id: Uuid,
-    event_id: Uuid,
-    source_slug: &str,
-    event_type: &str,
-    source_revision: u64,
-) -> NotificationResult<NotificationIntakeSource> {
-    NotificationSourceEventRef::new(
-        tenant_id,
-        event_id,
-        NotificationSourceSlug::new(source_slug).map_err(|_| NotificationError::InvalidEvent)?,
-        NotificationTypeKey::new(event_type).map_err(|_| NotificationError::InvalidEvent)?,
-        source_revision,
-    )
-    .map(Into::into)
-    .map_err(|_| NotificationError::InvalidEvent)
-}
-
 pub(crate) fn outbox_intake_enabled_from_environment() -> bool {
     match std::env::var(NOTIFICATION_OUTBOX_INTAKE_ENABLED_ENV) {
         Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
@@ -550,128 +432,12 @@ mod tests {
         assert!(*late_subscriber.borrow());
     }
 
-    use rustok_events::{
-        ContractEventEnvelope, DomainEvent, EventEnvelope, ForumMentionEvent,
-        messenger_message_source_id,
-    };
-    use rustok_notifications::{
-        NotificationError, NotificationIntakeSource, NotificationOutboxEnvelopeDecoder,
-        NotificationOutboxEnvelopeRecord,
+    use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope};
+    use rustok_notifications::NotificationError;
+    use rustok_notifications::api::{
+        NotificationSourceEventRef, NotificationSourceSlug, NotificationTypeKey,
     };
     use uuid::Uuid;
-
-    use super::{
-        FORUM_TOPIC_CREATED, FORUM_TOPIC_REPLIED, FORUM_USER_MENTION_ADDED,
-        MESSENGER_MESSAGE_DISPATCHED, MESSENGER_SOURCE, ServerNotificationOutboxEnvelopeDecoder,
-        decode_notification_event,
-    };
-
-    #[test]
-    fn decoder_maps_root_topic_and_contract_mention_semantics() {
-        let tenant_id = Uuid::new_v4();
-        let topic_id = Uuid::new_v4();
-        let topic = EventEnvelope::new(
-            tenant_id,
-            Some(Uuid::new_v4()),
-            DomainEvent::ForumTopicCreated {
-                topic_id,
-                category_id: Uuid::new_v4(),
-                author_id: Some(Uuid::new_v4()),
-                locale: "en".to_string(),
-            },
-        );
-        let topic_record = NotificationOutboxEnvelopeRecord {
-            outbox_event_id: topic.id,
-            event_type: topic.event_type.clone(),
-            schema_version: i16::try_from(topic.schema_version).expect("schema fits"),
-            payload: serde_json::to_value(topic).expect("topic envelope serializes"),
-        };
-        let decoded = ServerNotificationOutboxEnvelopeDecoder
-            .decode(&topic_record)
-            .expect("topic envelope decodes");
-        assert_eq!(decoded.tenant_id(), tenant_id);
-        assert_eq!(decoded.event_id(), topic_id);
-        assert_eq!(decoded.event_type().as_str(), FORUM_TOPIC_CREATED);
-        assert_eq!(decoded.source_revision(), 1);
-
-        let reply_topic_id = Uuid::new_v4();
-        let reply_id = Uuid::new_v4();
-        let reply = EventEnvelope::new(
-            tenant_id,
-            Some(Uuid::new_v4()),
-            DomainEvent::ForumTopicReplied {
-                topic_id: reply_topic_id,
-                reply_id,
-                author_id: Some(Uuid::new_v4()),
-            },
-        );
-        let reply_record = NotificationOutboxEnvelopeRecord {
-            outbox_event_id: reply.id,
-            event_type: reply.event_type.clone(),
-            schema_version: i16::try_from(reply.schema_version).expect("schema fits"),
-            payload: serde_json::to_value(reply).expect("reply envelope serializes"),
-        };
-        let decoded_reply = ServerNotificationOutboxEnvelopeDecoder
-            .decode(&reply_record)
-            .expect("reply envelope decodes");
-        assert_eq!(decoded_reply.tenant_id(), tenant_id);
-        assert_eq!(decoded_reply.event_id(), reply_id);
-        assert_eq!(decoded_reply.event_type().as_str(), FORUM_TOPIC_REPLIED);
-        assert_eq!(decoded_reply.source_revision(), 1);
-
-        let mismatched = NotificationOutboxEnvelopeRecord {
-            outbox_event_id: reply_record.outbox_event_id,
-            event_type: FORUM_TOPIC_CREATED.to_string(),
-            schema_version: reply_record.schema_version,
-            payload: reply_record.payload.clone(),
-        };
-        assert!(
-            ServerNotificationOutboxEnvelopeDecoder
-                .decode(&mismatched)
-                .is_err(),
-            "a replied payload under another event type must not be claimed as a topic"
-        );
-
-        let mention_revision = 7_i64;
-        let mention = ContractEventEnvelope::new(
-            tenant_id,
-            Some(Uuid::new_v4()),
-            ForumMentionEvent::UserMentionAdded {
-                source_kind: "topic".to_string(),
-                source_id: topic_id,
-                source_revision_id: mention_revision,
-                source_locale: "en".to_string(),
-                mentioned_user_id: Uuid::new_v4(),
-            },
-        )
-        .expect("mention envelope validates");
-        let mention_id = mention.id();
-        let mention_record = NotificationOutboxEnvelopeRecord {
-            outbox_event_id: mention_id,
-            event_type: mention.event_type().to_string(),
-            schema_version: i16::try_from(mention.schema_version()).expect("schema fits"),
-            payload: serde_json::to_value(mention).expect("mention envelope serializes"),
-        };
-        let decoded = ServerNotificationOutboxEnvelopeDecoder
-            .decode(&mention_record)
-            .expect("mention envelope decodes");
-        assert_eq!(decoded.event_id(), mention_id);
-        assert_eq!(decoded.event_type().as_str(), FORUM_USER_MENTION_ADDED);
-        assert_eq!(decoded.source_revision(), mention_revision as u64);
-    }
-
-    #[test]
-    fn intake_claims_exactly_the_decoded_event_types() {
-        assert_eq!(
-            ServerNotificationOutboxEnvelopeDecoder.accepted_event_types(),
-            vec![
-                FORUM_TOPIC_CREATED.to_string(),
-                FORUM_TOPIC_REPLIED.to_string(),
-                FORUM_USER_MENTION_ADDED.to_string(),
-                MESSENGER_MESSAGE_DISPATCHED.to_string(),
-            ]
-        );
-    }
 
     #[tokio::test]
     async fn delivered_messenger_messages_reuse_historical_intake_without_outbox() {
@@ -718,14 +484,14 @@ mod tests {
         let first = message(41);
         let second = message(42);
         let historical = || {
-            super::source_event_ref(
+            NotificationSourceEventRef::new(
                 tenant_id,
                 conversation_id,
-                MESSENGER_SOURCE,
-                MESSENGER_MESSAGE_DISPATCHED,
+                NotificationSourceSlug::new("messenger").unwrap(),
+                NotificationTypeKey::new("messenger.message.dispatched").unwrap(),
                 41,
             )
-            .map(NotificationIntakeSource::into_current)
+            .map_err(|_| NotificationError::InvalidEvent)
         };
         let intake = super::NotificationEventIntake::new(db.clone());
         let initial = intake
@@ -756,7 +522,7 @@ mod tests {
                     second.id(),
                     second.event_type(),
                     1,
-                    decode_notification_event(&second),
+                    super::notification_intake_decoder().decode_contract(&second),
                 )
                 .await
                 .unwrap(),
@@ -764,89 +530,25 @@ mod tests {
         assert!(first.replayed && second.replayed);
         assert_eq!(first.source_inbox_id, initial.source_inbox_id);
         assert_ne!(second.source_inbox_id, initial.source_inbox_id);
-    }
 
-    #[test]
-    fn decoder_claims_and_decodes_messenger_message_dispatched() {
-        let tenant_id = Uuid::new_v4();
-        let conversation_id = Uuid::new_v4();
-        let sender_id = Uuid::new_v4();
-        let message_id = 42_i64;
-
-        let msg_event = EventEnvelope::new(
-            tenant_id,
-            Some(sender_id),
-            DomainEvent::MessengerMessageDispatched {
-                conversation_id,
-                message_id,
-                sender_id,
-            },
-        );
-
-        let record = NotificationOutboxEnvelopeRecord {
-            outbox_event_id: msg_event.id,
-            event_type: msg_event.event_type.clone(),
-            schema_version: i16::try_from(msg_event.schema_version).expect("schema fits"),
-            payload: serde_json::to_value(&msg_event).expect("payload serializes"),
-        };
-
-        let decoded = ServerNotificationOutboxEnvelopeDecoder
-            .decode(&record)
-            .expect("messenger envelope decodes");
-        assert_eq!(decoded.tenant_id(), tenant_id);
-        assert_eq!(
-            decoded.event_id(),
-            messenger_message_source_id(conversation_id, 42)
-        );
-        assert_eq!(decoded.source().as_str(), MESSENGER_SOURCE);
-        assert_eq!(decoded.event_type().as_str(), MESSENGER_MESSAGE_DISPATCHED);
-        assert_eq!(decoded.source_revision(), 42);
-
-        let broker_envelope = ContractEventEnvelope::from_root_envelope(msg_event).unwrap();
-        let sealed = NotificationOutboxEnvelopeRecord {
-            payload: serde_json::to_value(broker_envelope.clone()).unwrap(),
-            ..record
-        };
-        let sealed_event = ServerNotificationOutboxEnvelopeDecoder
-            .decode(&sealed)
+        // Neither transport entrypoint may quarantine an event it does not
+        // claim. Both must leave it available for other durable consumers.
+        let foreign = EventEnvelope::new(tenant_id, None, DomainEvent::TenantCreated { tenant_id });
+        adapter.publish(foreign.clone()).await.unwrap();
+        adapter
+            .publish_contract(ContractEventEnvelope::from_root_envelope(foreign).unwrap())
+            .await
             .unwrap();
-        assert_eq!(sealed_event, decoded);
-        let expected = NotificationIntakeSource::from(decoded)
-            .with_previous_id(conversation_id)
+        let counts = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT (SELECT COUNT(*) FROM notification_outbox_intake_receipts) AS accepted,
+                        (SELECT COUNT(*) FROM notification_outbox_intake_rejections) AS rejected",
+            ))
+            .await
+            .unwrap()
             .unwrap();
-        assert_eq!(
-            decode_notification_event(&broker_envelope).unwrap(),
-            expected
-        );
-        assert_eq!(
-            ServerNotificationOutboxEnvelopeDecoder
-                .decode_source(&sealed)
-                .unwrap(),
-            expected
-        );
-        let next = ContractEventEnvelope::from_root_envelope(EventEnvelope::new(
-            tenant_id,
-            Some(sender_id),
-            DomainEvent::MessengerMessageDispatched {
-                conversation_id,
-                message_id: message_id + 1,
-                sender_id,
-            },
-        ))
-        .unwrap();
-        let next_source = decode_notification_event(&next).unwrap().into_current();
-        assert_eq!(
-            next_source.event_id(),
-            messenger_message_source_id(conversation_id, 43)
-        );
-
-        let mismatched_id = NotificationOutboxEnvelopeRecord {
-            outbox_event_id: Uuid::new_v4(),
-            ..sealed
-        };
-        assert!(matches!(
-            ServerNotificationOutboxEnvelopeDecoder.decode(&mismatched_id),
-            Err(NotificationError::InvalidEvent)
-        ));
+        assert_eq!(counts.try_get::<i64>("", "accepted").unwrap(), 2);
+        assert_eq!(counts.try_get::<i64>("", "rejected").unwrap(), 0);
     }
 }

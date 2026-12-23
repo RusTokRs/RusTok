@@ -7,6 +7,9 @@ on:
       - "crates/libs/rustok-outbox-storage/src/consumers.rs"
       - "crates/modules/rustok-events-module/src/outbox_intake.rs"
       - "apps/server/src/services/notification_outbox_intake_worker.rs"
+      - "crates/modules/rustok-distribution/src/notification_intake.rs"
+      - "crates/modules/rustok-distribution/src/lib.rs"
+      - "crates/modules/rustok-distribution/Cargo.toml"
       - "crates/modules/rustok-notifications/contracts/notifications-outbox-intake.json"
       - "scripts/verify/verify-notifications-outbox-intake.mjs"
       - ".github/workflows/notifications-decoder-claims.yml"
@@ -15,6 +18,9 @@ on:
       - "crates/libs/rustok-outbox-storage/src/consumers.rs"
       - "crates/modules/rustok-events-module/src/outbox_intake.rs"
       - "apps/server/src/services/notification_outbox_intake_worker.rs"
+      - "crates/modules/rustok-distribution/src/notification_intake.rs"
+      - "crates/modules/rustok-distribution/src/lib.rs"
+      - "crates/modules/rustok-distribution/Cargo.toml"
       - "crates/modules/rustok-notifications/contracts/notifications-outbox-intake.json"
       - "scripts/verify/verify-notifications-outbox-intake.mjs"
       - ".github/workflows/notifications-decoder-claims.yml"
@@ -33,7 +39,7 @@ env:
 jobs:
   durable-claims:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -53,3 +59,20 @@ jobs:
           grep -F 'test consumers::tests::complete_decoder_registration_preserves_historical_obligations ... ok' "$RUNNER_TEMP/outbox-claims.log"
           cargo test --locked -p rustok-events-module --no-default-features --features outbox-publisher --lib outbox_intake::tests::complete_intake_claims_reject_an_omitted_existing_subscription -- --exact | tee "$RUNNER_TEMP/events-claims.log"
           grep -F 'test outbox_intake::tests::complete_intake_claims_reject_an_omitted_existing_subscription ... ok' "$RUNNER_TEMP/events-claims.log"
+      - name: Test all historical decoder types without their producer runtimes
+        shell: bash
+        run: |
+          cargo tree --locked -p rustok-distribution --no-default-features --features mod-notifications --edges normal,build --prefix none --format '{p} [{f}]' > "$RUNNER_TEMP/notification-owner-tree.log"
+          if grep -Eq '^rustok-messenger v|^rustok-forum v.*\[[^]]*\bserver\b' "$RUNNER_TEMP/notification-owner-tree.log"; then
+            echo "historical compatibility pulled in a producer runtime" >&2
+            exit 1
+          fi
+          cargo test --locked -p rustok-distribution --no-default-features --features mod-notifications --lib notification_intake::tests | tee "$RUNNER_TEMP/notification-decoder.log"
+          grep -F 'test notification_intake::tests::decoder_maps_root_topic_and_contract_mention_semantics ... ok' "$RUNNER_TEMP/notification-decoder.log"
+          grep -F 'test notification_intake::tests::intake_claims_exactly_the_decoded_event_types ... ok' "$RUNNER_TEMP/notification-decoder.log"
+          grep -F 'test notification_intake::tests::decoder_claims_and_decodes_messenger_message_dispatched ... ok' "$RUNNER_TEMP/notification-decoder.log"
+      - name: Test actual host transport adapter and historical receipt continuity
+        shell: bash
+        run: |
+          cargo test --locked -p rustok-server --no-default-features --features mod-notifications --lib services::notification_outbox_intake_worker::tests::delivered_messenger_messages_reuse_historical_intake_without_outbox -- --exact | tee "$RUNNER_TEMP/notification-transport.log"
+          grep -F 'test services::notification_outbox_intake_worker::tests::delivered_messenger_messages_reuse_historical_intake_without_outbox ... ok' "$RUNNER_TEMP/notification-transport.log"
