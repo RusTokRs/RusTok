@@ -369,9 +369,16 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 - Lifecycle, policy, security, promotion, and retention mutations use typed
   authorization, revision/CAS, and idempotency contracts where required; durable
   state and outbox evidence are committed atomically.
-- `ModuleDefinitionCatalog` construction rejects locally invalid definitions,
-  self-dependencies, and dependency cycles among known definitions; absent
-  dependencies remain effective-policy denials rather than catalog errors.
+- `ModuleDefinitionCatalog` construction and wire decoding share the same
+  validated insertion path. Duplicate keys, mismatched key/slug identity,
+  locally invalid definitions, self-dependencies and dependency cycles among
+  known definitions are rejected; absent dependencies remain effective-policy
+  denials rather than catalog errors. Decoding is structural validation, not
+  proof of the source's authority.
+- Governed transition observation windows are positive and at most seven days
+  at the service, activation and coordinator boundaries. Checkpoint revision
+  advances reject invalid or exhausted positive database revisions without
+  mutating the checkpoint.
 - Dependency resolution is bounded and skips malformed provider-owned release
   candidates with stable diagnostics; malformed requests and provider failures
   remain typed errors. Distinct constraint admission is bounded before queueing.

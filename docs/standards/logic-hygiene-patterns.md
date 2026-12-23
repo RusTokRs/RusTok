@@ -52,6 +52,20 @@ automatic diagnostic or requires evidence from the owner.
 - **Evidence:** [dependency solver](../../crates/modules/rustok-modules/src/resolution.rs);
   regression sources authored, not executed.
 
+### P-CATALOG-WIRE-ADMISSION — Deserialize through the same invariant gate
+
+- **Category / dimensions:** domain identity, input admission and branch parity.
+- **Failure:** the derived catalog decoder populated its private definition map
+  directly, bypassing checks for source identity, self-dependencies and cycles.
+  A mismatched map key or duplicate key could also evade canonical insertion.
+- **Correction:** visit original map entries, require the key to match the
+  value's slug, then call the same validated `catalog.insert(definition)?`
+  for every entry. Reject duplicate keys before a map can collapse them.
+  Structural validity is not evidence of catalog provenance.
+- **Detection:** `rg -n 'deserialize_validated_definitions|ensure_dependency_graph_acyclic' crates/modules/rustok-modules/src/definition.rs`.
+- **Evidence:** [module definition catalog](../../crates/modules/rustok-modules/src/definition.rs);
+  regression sources authored, not executed.
+
 ### P-UI-RETIRED-JOURNAL-ACKNOWLEDGEMENT — Fence cleanup before storage mutation
 
 - **Category / dimensions:** UI command recovery, asynchronous ordering and ABA.

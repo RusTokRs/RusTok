@@ -840,10 +840,9 @@ mod tests {
     #[tokio::test]
     async fn exact_requirement_accepts_build_metadata_without_losing_release_identity() {
         let mut catalog = Catalog::default();
-        catalog.0.insert(
-            "app".into(),
-            vec![candidate("app", "1.0.0+build.1", &[])],
-        );
+        catalog
+            .0
+            .insert("app".into(), vec![candidate("app", "1.0.0+build.1", &[])]);
 
         let result = resolve_module_dependencies(&catalog, request(&[("app", "=1.0.0")]))
             .await
@@ -858,10 +857,9 @@ mod tests {
             "app".into(),
             vec![candidate("app", "1.0.0", &[("base", "=2.0.0")])],
         );
-        catalog.0.insert(
-            "base".into(),
-            vec![candidate("base", "2.0.0+release", &[])],
-        );
+        catalog
+            .0
+            .insert("base".into(), vec![candidate("base", "2.0.0+release", &[])]);
 
         let result = resolve_module_dependencies(&catalog, request(&[("app", "*")]))
             .await
@@ -879,10 +877,9 @@ mod tests {
     #[tokio::test]
     async fn another_constraint_cannot_admit_a_version_outside_a_strict_requirement() {
         let mut catalog = Catalog::default();
-        catalog.0.insert(
-            "app".into(),
-            vec![candidate("app", "1.0.0+build.1", &[])],
-        );
+        catalog
+            .0
+            .insert("app".into(), vec![candidate("app", "1.0.0+build.1", &[])]);
 
         let error = resolve_module_dependencies(
             &catalog,
@@ -904,13 +901,14 @@ mod tests {
             vec![candidate("app", "18446744073709551615.0.0", &[])],
         );
 
-        let result = resolve_module_dependencies(
-            &catalog,
-            request(&[("app", "^18446744073709551615")]),
-        )
-        .await
-        .expect("valid SemVer constraint needs no synthetic successor number");
-        assert_eq!(result.lock_graph.nodes[0].version, "18446744073709551615.0.0");
+        let result =
+            resolve_module_dependencies(&catalog, request(&[("app", "^18446744073709551615")]))
+                .await
+                .expect("valid SemVer constraint needs no synthetic successor number");
+        assert_eq!(
+            result.lock_graph.nodes[0].version,
+            "18446744073709551615.0.0"
+        );
     }
 
     #[tokio::test]

@@ -521,10 +521,11 @@ async fn apply_governed_activation_fence(
         return assert_no_unresolved_governed_checkpoint(transaction, scope, slug, "activation")
             .await;
     };
-    if governed.operation_id.is_nil() || governed.observation_duration.is_zero() {
+    if governed.operation_id.is_nil()
+        || !crate::transition_coordinator::valid_observation_duration(governed.observation_duration)
+    {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(
-            "governed activation requires a non-nil operation and a positive observation window"
-                .into(),
+            "governed activation requires a non-nil operation and a positive observation window no longer than seven days".into(),
         ));
     }
     assert_no_other_unresolved_governed_checkpoint(

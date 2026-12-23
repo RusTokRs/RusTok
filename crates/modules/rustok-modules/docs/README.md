@@ -617,6 +617,12 @@ and migration execution remain unverified.
 
 ### Irreversible checkpoint under watchdog preemption
 
+The coordinator uses one positive, at-most-seven-day observation duration
+bound with service admission and installation activation. It derives the
+deadline with checked arithmetic and refuses a revision advance outside the
+positive database range before mutating the checkpoint. This is not evidence
+that the underlying rollout has converged. Regression source is unrun.
+
 A transition past the point of no return remains visible and forward-only.
 The watchdog preserves its checkpoint revision, reason, and fences rather
 than moving it to ordinary intervention, which can permit explicit
@@ -1306,7 +1312,10 @@ remain `platform_native`, while every promoted module becomes
 release revision, native artifact digest, and `static_native` executor facts.
 The same catalog can be supplied to the owner lifecycle and effective-policy
 services; lifecycle dispatch still resolves the implementation only from the
-compiled registry. Admission does not deploy code or mutate the running
+compiled registry. Wire decoding uses the same validated insertion path as
+native catalog construction, rejecting duplicate map keys, key/slug mismatch,
+invalid source identity and cycles before the catalog can reach policy.
+Decoding does not establish source provenance. Regression sources are unrun. Admission does not deploy code or mutate the running
 composition. `ModuleControlPlane::static_distribution_rollout` freezes the
 then-serving direct predecessor and exact `(node, role)` assignments, persists
 desired/observed rollout, and advances the serving head only after every
