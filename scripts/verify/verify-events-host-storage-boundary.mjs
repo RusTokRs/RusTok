@@ -90,3 +90,19 @@ assert(ownerRuntime.includes("Self::InitializationCleanupFailed { primary, clean
 assert(ownerRuntime.includes("Self::InitializationCleanupTimedOut { primary }"));
 assert(read("crates/modules/rustok-events-module/src/runtime_preparation.rs").includes("IggyTransportOpenError::InitializationCleanupFailed"));
 console.log("Native startup compensation retains Events-visible close evidence");
+
+const serverHealth = read(root + "/controllers/health.rs").split("\n#[cfg(test)]\nmod tests")[0];
+const readiness = read("crates/modules/rustok-events-module/src/readiness.rs");
+for (const marker of ["EventStorageReadiness::for_registry_writer(", "events.check(ctx.db()).await?", "module_readiness_contract(", ".delivery_lag_probe("]) {
+  assert(serverHealth.includes(marker), marker);
+}
+for (const table of ["sys_events", "iggy_journal_checkpoint", "iggy_event_publications", "iggy_module_completions"]) {
+  assert(!serverHealth.includes('"' + table + '"'), "host must not know Events schema: " + table);
+  assert(readiness.includes('"' + table + '"'), "Events owner schema contract: " + table);
+}
+for (const worker of ["product_index_refresh_worker.rs", "forum_search_contract_consumer.rs", "social_graph_index_worker.rs"]) {
+  const source = read(root + "/services/" + worker);
+  assert(source.includes(".contract_consumer_source()"), worker + " must use Events capability admission");
+  assert(!source.includes(".requires_iggy()"), worker + " chooses a backend in the host");
+}
+console.log("Events owns schema, module/lag diagnostics and persistent consumer source admission");

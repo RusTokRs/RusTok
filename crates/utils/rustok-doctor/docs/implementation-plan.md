@@ -270,6 +270,67 @@ omitted one baseline finding, found zero new findings and zero AST failures,
 exit 0 with identical JSON at worker settings 1/4. No Product scans/edits,
 owner rewrites, new IDs, dependencies or manual full CI dispatch.
 
+### Named JSON buffers used only for a size guard — 2026-12-23
+
+Follow-up to direct JSON byte-count evidence on PR #4925 head
+`d65c3c432afc5624ff78b0d168d3fa2f4a502268`. Main refreshed to
+`9e22a324f745aa8ac5066285dc3619238c3ff155`; affected sources and Doctor inputs
+unchanged. Existing advisory
+`P-RUST-INTERMEDIATE-COLLECT` now recognizes an immutable named `to_vec`
+result propagated with `?` (optional `map_err`), immediately followed by a
+returning upper-size guard on the same binding. The guard can be a direct
+operand of `||`. Review the entire remaining lexical block at most 32
+statements / 512 visit units, with bounded child lists and conservative
+unsupported-expression rejection. The buffer must be read only via direct
+`len()`; moves, other methods, aliases, shadowing, deferred roots, unknown
+macros, conditional scope or exhaustion cancel the candidate. Literal-only
+conventional `format!` error messages are accepted only when the decoded
+literal does not contain the binding name; explicit formatting arguments
+and other macros remain unknown. Separate `json_size` analysis owns both
+old direct and new guarded shapes, preserving source evidence and rule ID.
+
+Actual before/after 16 non-Product Rust files: zero → seven observations,
+no AST failures. Payment providers:464, payment metadata:1186, provider
+event metadata:938; Events guest payload validation:1911; Moderation
+object validation:580; Page Builder publish runtime:51; Automation HTTP
+request size:137. Seven real controls retaining bytes for output, transport,
+cache or archive stay quiet (Pages cache, Comments TCP, Translation exchange,
+Backup archive, Athanor, Blog public comments snapshot, Build release overlay).
+Fly symbol and Modules dispatcher also remain unreported but are **unassessed**
+for this narrower shape (explicit format arguments and cast/field-based
+size guards respectively); do not infer their buffers are justified or
+re-run the same corpus without a new supported shape.
+
+The prior typed serde_json 1.0.157 counting-writer replay is relevant to this
+same materialization cost: exact byte count and encoding error parity,
+16 MiB output Vec avoided and approximately 11.9 MiB lower median process
+peak RSS on the isolated 14,000,035-byte example; Clippy all/pedantic/nursery
+reported no warning. Reuse this evidence, not a new measurement or blanket
+runtime claim. A bounded early-stop writer may change error precedence, so
+review whether the owner needs the complete serialization outcome rather
+than blindly replacing it. Three targeted hygiene fixtures passed (the named
+fixture went from zero of two initial positive cases to three with additional
+combined-guard, explicit capture and statement/child-budget controls), strict
+Doctor Clippy, fmt and staged remediation/dependency checks passed. Strict
+comparison against `d65c3c4` scanned three Rust files, omitted one baseline
+finding, found zero new findings and zero AST failures, exit 0 and identical
+JSON at worker settings 1/4. No owner changes, new rule IDs, Product scans,
+manual full CI or automatic source rewrite.
+
+### Automatically executed Doctor package evidence — 2026-12-23
+
+[Doctor job 158636524868](https://github.com/RusTokRs/RusTok/actions/runs/51347775405/job/158636524868)
+completed successfully on PR #4925's previous exact head `d65c3c4`, using
+GitHub merge checkout `32287b63a7c48b2e1036d4177208030d21474028` against
+`bc19f401c9b0adb0345edcb3f1ab154ab64e79da`. The test logs report
+331 + 86 + 133 + 30 = **580 passed, 0 failed, 6 ignored**. The strict gate
+passed with three already documented index error-text advisories and 13
+matching baseline findings omitted. This is actual Doctor package evidence
+on the predecessor of the named JSON guard, not a full workspace CI pass,
+not integration of the PR, and not a package run on the subsequent head.
+The maintainer's decision to continue without waiting remains in force;
+retain the result and targeted verification without rerunning the full suite.
+
 ### Plan status and release boundary
 
 | Phase | Current status |

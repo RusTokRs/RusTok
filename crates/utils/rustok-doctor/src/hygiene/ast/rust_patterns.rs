@@ -1,6 +1,7 @@
 use super::{AstFinding, Severity, is_test_item};
 
 mod blocking_helpers;
+mod json_size;
 mod logic;
 mod stream_limits;
 use crate::catalog::rule::*;
@@ -882,6 +883,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.check_logic_block(block);
         for (index, statement) in block.stmts.iter().enumerate() {
+            if let Some(line) = json_size::guarded_length(block, index) {
+                self.add(
+                    line,
+                    RUST_INTERMEDIATE_COLLECT,
+                    "JSON Buffer Retained Only for a Size Guard",
+                    Severity::Medium,
+                    "A named serde_json::to_vec buffer is checked by an adjacent returning size guard, and its bounded visible remaining scope uses it only through len(). The encoded bytes themselves are not consumed.",
+                    "Review counting or limit-aware serialization through a writer instead of materializing the full document. Preserve serialization errors, the exact byte rule, and other validation behavior.",
+                );
+            }
             if let Some(line) = stream_limits::metadata_only_full_read(block, index) {
                 self.add(
                     line,
@@ -1336,7 +1347,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         self.check_logic_method(item);
         let method = item.method.to_string();
-        if let Some(line) = json_vec_length_only(item) {
+        if let Some(line) = json_size::direct_length(item) {
             self.add(
                 line,
                 RUST_INTERMEDIATE_COLLECT,
@@ -5099,60 +5110,6 @@ fn nonempty_token_predicate(expression: &Expr) -> bool {
             if check.attrs.is_empty() && check.method == "is_empty"
                 && check.args.is_empty() && check.turbofish.is_none()
                 && local_path_name(&check.receiver) == Some(binding))
-}
-
-// Direct encoded length consumers only: no inference through a named Vec,
-// arbitrary adapters, side-effectful closures or serialization aliases.
-fn json_vec_length_only(call: &ExprMethodCall) -> Option<usize> {
-    if !call.attrs.is_empty() || call.turbofish.is_some() {
-        return None;
-    }
-    let serializer = if call.method == "len" && call.args.is_empty() {
-        let Expr::Try(propagated) = strip_parens(&call.receiver) else {
-            return None;
-        };
-        match strip_parens(&propagated.expr) {
-            Expr::MethodCall(mapped)
-                if mapped.method == "map_err"
-                    && mapped.args.len() == 1
-                    && mapped.turbofish.is_none()
-                    && mapped.attrs.is_empty() =>
-            {
-                strip_parens(&mapped.receiver)
-            }
-            expression => expression,
-        }
-    } else if (call.method == "map" && call.args.len() == 1)
-        || (call.method == "map_or" && call.args.len() == 2)
-    {
-        let receiver = strip_parens(&call.receiver);
-        if !single_argument_call(receiver, &["serde_json::to_vec"]) {
-            return None;
-        }
-        let Expr::Closure(closure) = strip_parens(call.args.last()?) else {
-            return None;
-        };
-        if !closure.attrs.is_empty() || closure.asyncness.is_some() || closure.inputs.len() != 1 {
-            return None;
-        }
-        let binding = plain_binding(closure.inputs.first()?)?;
-        let Expr::MethodCall(length) = strip_parens(&closure.body) else {
-            return None;
-        };
-        if length.method != "len"
-            || !length.args.is_empty()
-            || length.turbofish.is_some()
-            || !length.attrs.is_empty()
-            || local_path_name(&length.receiver) != Some(binding)
-        {
-            return None;
-        }
-        receiver
-    } else {
-        return None;
-    };
-    single_argument_call(serializer, &["serde_json::to_vec"])
-        .then_some(serializer.span().start().line)
 }
 
 fn joins_temporary_whitespace_tokens(join: &ExprMethodCall, collect: &ExprMethodCall) -> bool {

@@ -88,8 +88,8 @@ for (const marker of [
 for (const marker of [
   "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED",
   "Err(env::VarError::NotPresent) => Ok(false)",
-  "profile.requires_iggy()",
-  "profile == EventDeliveryProfile::Iggy",
+  ".contract_consumer_source()",
+  "source == ContractConsumerSource::Journal",
   "SocialGraphIndexConsumer::open_standalone",
   "ctx.shared_get::<Arc<IggyTransport>>()",
   "Events runtime did not provide the configured Iggy transport",

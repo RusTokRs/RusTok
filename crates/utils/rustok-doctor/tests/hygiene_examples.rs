@@ -2364,6 +2364,109 @@ struct TestOnlyPacked {
 }
 
 #[test]
+fn named_json_buffer_size_guard_requires_bounded_length_only_uses() {
+    let source = r#"
+fn first(value: &Value, max: usize) -> Result<(), Error> {
+    let length_only = serde_json::to_vec(value).map_err(convert)?;
+    if length_only.len() > max { return Err(Error::Limit(format!("maximum {max}"))); }
+    Ok(())
+}
+fn second(value: Value) -> Result<Value, Error> {
+    let measured = serde_json::to_vec(&value)?;
+    if measured.len() > MAX { return Err(Error::TooLarge); }
+    validate(&value)?;
+    Ok(value)
+}
+fn combined(value: &Value) -> Result<(), Error> {
+    let measured_with_depth = serde_json::to_vec(value)?;
+    if measured_with_depth.len() > MAX || depth(value) > MAX_DEPTH { return Err(Error::TooLarge); }
+    Ok(())
+}
+fn explicit_capture(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::Limit(format!("{:?}", encoded))); }
+    Ok(())
+}
+fn retained(value: &Value) -> Result<Vec<u8>, Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    Ok(encoded)
+}
+fn transmitted(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    send(&encoded)?;
+    Ok(())
+}
+fn captured(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::Limit(format!("{encoded:?}"))); }
+    Ok(())
+}
+fn opaque_macro(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    custom_macro!();
+    Ok(())
+}
+fn deferred(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    let later = || encoded.len();
+    Ok(())
+}
+fn shadowed(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    let encoded = other();
+    Ok(())
+}
+fn unknown(value: &Value) -> Result<(), Error> {
+    let encoded = serde_json::to_vec(value)?;
+    if encoded.len() > MAX { log(); }
+    Ok(())
+}
+fn other_serializer(value: &Value) -> Result<(), Error> {
+    let encoded = custom::to_vec(value)?;
+    if encoded.len() > MAX { return Err(Error::TooLarge); }
+    Ok(())
+}
+"#;
+    let mut source = source.to_owned();
+    source.push_str("fn exhausted(value: &Value) -> Result<(), Error> {\nlet encoded = serde_json::to_vec(value)?;\nif encoded.len() > MAX { return Err(Error::TooLarge); }\n");
+    for _ in 0..40 {
+        source.push_str("observe();\n");
+    }
+    source.push_str("Ok(())\n}\n");
+    source.push_str("fn wide(value: &Value) -> Result<(), Error> {\nlet encoded = serde_json::to_vec(value)?;\nif encoded.len() > MAX { return Err(Error::TooLarge); }\nobserve((");
+    for _ in 0..600 {
+        source.push_str("0,");
+    }
+    source.push_str("));\nOk(())\n}\n");
+    let findings = rustok_doctor::scan_source(Path::new("src/named_json_count.rs"), &source);
+    let actual: Vec<_> = findings
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|f| f.line)
+        .collect();
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            [
+                "let length_only =",
+                "let measured =",
+                "let measured_with_depth =",
+            ]
+            .iter()
+            .any(|prefix| line.trim_start().starts_with(prefix))
+        })
+        .map(|(line, _)| line + 1)
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn json_byte_count_reviews_only_discarded_serialization_buffers() {
     let source = r#"
 fn count(value: &serde_json::Value) -> Result<usize, Error> {
