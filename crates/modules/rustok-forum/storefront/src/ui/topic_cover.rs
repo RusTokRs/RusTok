@@ -20,6 +20,7 @@ pub(super) fn TopicCoverEditor(
     let busy = RwSignal::new(false);
     let issue = RwSignal::new(false);
     let upload_notice = RwSignal::new(None::<(bool, String)>);
+    let pending_upload = RwSignal::new(None::<String>);
     let state = RwSignal::new(None::<TopicCoverEditorState>);
     let selected = RwSignal::new(String::new());
     let edit_label = t(locale.as_deref(), "forum.cover.edit", "Edit topic cover");
@@ -49,13 +50,11 @@ pub(super) fn TopicCoverEditor(
         "forum.cover.uploadHint",
         "PNG, JPEG or WebP up to 2 MiB. Media create permission is required.",
     ));
-    #[cfg(target_arch = "wasm32")]
     let upload_saved = StoredValue::new(t(
         locale.as_deref(),
         "forum.cover.uploaded",
         "Image uploaded and selected. Save the cover to apply it.",
     ));
-    #[cfg(target_arch = "wasm32")]
     let upload_pending = StoredValue::new(t(
         locale.as_deref(),
         "forum.cover.uploadPending",
@@ -82,8 +81,27 @@ pub(super) fn TopicCoverEditor(
                 return;
             }
             if let Ok(editor) = result {
+                let Some(pending_id) = pending_upload.try_get_untracked() else {
+                    return;
+                };
+                let eligible = pending_id.as_ref().is_some_and(|id| {
+                    editor.can_choose && editor.choices.iter().any(|choice| &choice.id == id)
+                });
+                let chosen = if eligible {
+                    pending_id.clone().unwrap_or_default()
+                } else {
+                    editor.cover.media_id.clone().unwrap_or_default()
+                };
+                if pending_id.is_some() {
+                    let label = if eligible {
+                        upload_saved.get_value()
+                    } else {
+                        upload_pending.get_value()
+                    };
+                    let _ = upload_notice.try_set(Some((eligible, label)));
+                }
                 on_cover_change.run(editor.cover.cover_url.clone());
-                let _ = selected.try_set(editor.cover.media_id.clone().unwrap_or_default());
+                let _ = selected.try_set(chosen);
                 let _ = state.try_set(Some(editor));
             } else {
                 let _ = issue.try_set(true);
@@ -113,6 +131,7 @@ pub(super) fn TopicCoverEditor(
             match result {
                 Ok(cover) => {
                     let _ = upload_notice.try_set(None);
+                    let _ = pending_upload.try_set(None);
                     on_cover_change.run(cover.cover_url.clone());
                     let _ = selected.try_set(cover.media_id.clone().unwrap_or_default());
                     let _ = state.try_update(|editor| {
@@ -157,19 +176,21 @@ pub(super) fn TopicCoverEditor(
         };
         busy.set(true);
         upload_notice.set(None);
+        pending_upload.set(None);
         let (topic_id, locale) = target.get_value();
         spawn_local(async move {
             if !scope.current() {
                 return;
             }
             let result = upload_cover_image(file, &token, &tenant).await;
-            if !scope.current() {
+            if !scope.current() || pending_upload.try_get_untracked().is_none() {
                 return;
             }
             match result {
                 Ok(uploaded_id) => {
+                    let _ = pending_upload.try_set(Some(uploaded_id.clone()));
                     let read = load_cover_editor(scope, topic_id, locale).await;
-                    if !scope.current() {
+                    if !scope.current() || pending_upload.try_get_untracked().is_none() {
                         return;
                     }
                     if let Ok(editor) = read {
@@ -190,7 +211,7 @@ pub(super) fn TopicCoverEditor(
                         };
                         let _ = upload_notice.try_set(Some((eligible, label)));
                     } else {
-                        let _ = upload_notice.try_set(Some((false, upload_failed.get_value())));
+                        let _ = upload_notice.try_set(Some((false, upload_pending.get_value())));
                     }
                 }
                 Err(CoverUploadError::Invalid) => {
@@ -248,7 +269,11 @@ pub(super) fn TopicCoverEditor(
                             <span>{image_label.get_value()}</span>
                             <select prop:value=move || selected.get()
                                 disabled=move || busy.get() || issue.get()
-                                on:change=move |event| selected.set(event_target_value(&event))
+                                on:change=move |event| {
+                                    pending_upload.set(None);
+                                    upload_notice.set(None);
+                                    selected.set(event_target_value(&event));
+                                }
                                 class="block w-full rounded-lg border border-border bg-background p-2">
                                 <option value="">{none_label.get_value()}</option>
                                 {current_missing.then(|| view! {

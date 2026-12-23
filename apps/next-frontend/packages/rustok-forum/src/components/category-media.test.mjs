@@ -77,3 +77,12 @@ test('upload selects only an image re-admitted by the author editor and never sa
   assert.match(leptosUpload, /upload_cover_image[\s\S]*load_cover_editor[\s\S]*choices\.iter\(\)\.any\(\|choice\| choice\.id == uploaded_id\)/);
   assert.doesNotMatch(leptosUpload, /save_cover\(/);
 });
+
+test('pending uploaded cover is selected only after a later admitted read', () => {
+  const next = readFileSync(new URL('./topic-cover-editor.tsx', import.meta.url), 'utf8');
+  const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/topic_cover.rs', import.meta.url), 'utf8');
+  assert.match(next, /pendingUpload\.current = \{ scope: uploadScope, id: uploadedId \}/);
+  assert.match(next, /pendingId !== null && editor\.canChoose && editor\.choices\.some/);
+  assert.match(leptos, /pending_upload\.try_set\(Some\(uploaded_id\.clone\(\)\)\)/);
+  assert.match(leptos, /pending_id\.as_ref\(\)\.is_some_and[\s\S]*editor\.can_choose && editor\.choices\.iter\(\)\.any/);
+});

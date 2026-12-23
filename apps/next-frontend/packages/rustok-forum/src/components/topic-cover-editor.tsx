@@ -20,21 +20,28 @@ export function TopicCoverEditor({ topicId, locale, tenantSlug, token, onCoverCh
   const [issue, setIssue] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<'invalid' | 'uploaded' | 'pending' | 'failed' | null>(null);
   const generation = useRef(0);
+  const uploadScope = JSON.stringify([topicId, locale, tenantSlug ?? auth.tenantSlug, token]);
+  const pendingUpload = useRef<{ scope: string; id: string } | null>(null);
   useEffect(() => {
     if (!open || !auth.isCurrent()) return;
+    if (pendingUpload.current?.scope !== uploadScope) pendingUpload.current = null;
     const request = ++generation.current;
     setState(null); setIssue(false); setUploadStatus(null); setBusy(true);
     const current = () => generation.current === request && auth.isCurrent();
     void fetchForumTopicCoverEditor({ topicId, locale, tenantSlug, token })
       .then(editor => {
         if (!current()) return;
-        setState(editor); setSelected(editor.cover.mediaId ?? '');
+        const pendingId = pendingUpload.current?.scope === uploadScope ? pendingUpload.current.id : null;
+        const eligible = pendingId !== null && editor.canChoose && editor.choices.some(choice => choice.id === pendingId);
+        setState(editor);
+        setSelected(eligible && pendingId !== null ? pendingId : editor.cover.mediaId ?? '');
+        if (pendingId !== null) setUploadStatus(eligible ? 'uploaded' : 'pending');
         onCoverChange(editor.cover.coverUrl ?? null);
       })
       .catch(() => { if (current()) setIssue(true); })
       .finally(() => { if (current()) setBusy(false); });
     return () => { generation.current++; };
-  }, [open, reload, topicId, locale, tenantSlug, token, auth, onCoverChange]);
+  }, [open, reload, topicId, locale, tenantSlug, token, auth, onCoverChange, uploadScope]);
 
   async function upload(file: File) {
     if (!state?.canChoose || busy || issue || !auth.isCurrent()) return;
@@ -46,10 +53,12 @@ export function TopicCoverEditor({ topicId, locale, tenantSlug, token, onCoverCh
     }
     const request = ++generation.current;
     const current = () => generation.current === request && auth.isCurrent();
+    pendingUpload.current = null;
     setBusy(true); setUploadStatus(null);
     try {
       const uploadedId = await uploadForumCoverImage(file, token, tenant);
       if (!current()) return;
+      pendingUpload.current = { scope: uploadScope, id: uploadedId };
       const editor = await fetchForumTopicCoverEditor({ topicId, locale, tenantSlug: tenant, token });
       if (!current()) return;
       const eligible = editor.canChoose && editor.choices.some(choice => choice.id === uploadedId);
@@ -58,7 +67,7 @@ export function TopicCoverEditor({ topicId, locale, tenantSlug, token, onCoverCh
       onCoverChange(editor.cover.coverUrl ?? null);
       setUploadStatus(eligible ? 'uploaded' : 'pending');
     } catch {
-      if (current()) setUploadStatus('failed');
+      if (current()) setUploadStatus(pendingUpload.current?.scope === uploadScope ? 'pending' : 'failed');
     } finally {
       if (current()) setBusy(false);
     }
@@ -76,6 +85,7 @@ export function TopicCoverEditor({ topicId, locale, tenantSlug, token, onCoverCh
       if (current()) {
         setState({ ...state, cover });
         setSelected(cover.mediaId ?? '');
+        pendingUpload.current = null;
         setUploadStatus(null);
         onCoverChange(cover.coverUrl ?? null);
       }
@@ -111,7 +121,11 @@ export function TopicCoverEditor({ topicId, locale, tenantSlug, token, onCoverCh
       </p>}
       {state && <label className="block space-y-1 text-sm">
         <span>{forum('topicCoverImage')}</span>
-        <select value={selected} disabled={busy || issue} onChange={event => setSelected(event.target.value)}
+        <select value={selected} disabled={busy || issue} onChange={event => {
+          pendingUpload.current = null;
+          setUploadStatus(null);
+          setSelected(event.target.value);
+        }}
           className="block w-full rounded-lg border border-border bg-background p-2">
           <option value="">{forum('topicCoverNone')}</option>
           {state.cover.mediaId && !state.choices.some(choice => choice.id === state.cover.mediaId) &&
