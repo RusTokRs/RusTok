@@ -7,10 +7,12 @@ use async_graphql::extensions::{
 use async_graphql::{Request, ServerResult};
 use rustok_api::TenantContext;
 use rustok_api::graphql::GraphQLError;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
+};
 use uuid::Uuid;
 
-use rustok_tenant::entities::tenant as tenants;
+use rustok_tenant::{TenantError, TenantService, entities::tenant as tenants};
 
 use crate::services::rbac_service::RbacService;
 
@@ -121,6 +123,24 @@ impl Loader<Uuid> for TenantNameLoader {
         let keys = keys.to_vec();
 
         async move {
+            if db.get_database_backend() == DbBackend::Sqlite {
+                // SQLite can retain legacy TEXT UUIDs alongside newer BLOB
+                // identifiers. A raw IN query binds UUIDs as BLOB and silently
+                // misses the text-backed tenant. Use the canonical owner
+                // lookup, which accepts both and refuses ambiguous identity.
+                let service = TenantService::new(db);
+                let mut names = HashMap::with_capacity(key_count);
+                for key in keys {
+                    match service.get_tenant(key).await {
+                        Ok(tenant) => {
+                            names.insert(tenant.id, tenant.name);
+                        }
+                        Err(TenantError::NotFound) => {}
+                        Err(error) => return Err(tenant_name_loader_error(error, key_count)),
+                    }
+                }
+                return Ok(names);
+            }
             let tenants = tenants::Entity::find()
                 .filter(tenants::Column::Id.is_in(keys))
                 .all(&db)
@@ -334,6 +354,37 @@ mod tests {
             loader.load_one(editor).await.unwrap().as_deref(),
             Some("warehouse-editor")
         );
+    }
+
+    #[tokio::test]
+    async fn tenant_name_loader_resolves_legacy_text_and_blob_sqlite_tenants() {
+        use async_graphql::dataloader::Loader;
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE tenants (
+                id BLOB PRIMARY KEY NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE,
+                domain TEXT, settings TEXT NOT NULL DEFAULT '{}', default_locale TEXT NOT NULL DEFAULT 'en',
+                is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO tenants (id, name, slug) VALUES
+                ('00000000-0000-0000-0000-000000000001', 'Legacy tenant', 'legacy'),
+                (x'00000000000000000000000000000002', 'New tenant', 'new')",
+        ).await.unwrap();
+        let legacy = Uuid::from_u128(1);
+        let new = Uuid::from_u128(2);
+        let missing = Uuid::from_u128(3);
+        let names = super::TenantNameLoader::new(db)
+            .load(&[legacy, new, missing])
+            .await
+            .unwrap();
+        assert_eq!(
+            names.get(&legacy).map(String::as_str),
+            Some("Legacy tenant")
+        );
+        assert_eq!(names.get(&new).map(String::as_str), Some("New tenant"));
+        assert!(!names.contains_key(&missing));
     }
 
     #[test]
