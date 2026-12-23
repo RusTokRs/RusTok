@@ -241,6 +241,20 @@ unchanged. JSON went from five findings to the two actual typed discards,
 which opt-in Clippy already reports. Six targeted tests passed, including
 the shared-budget case. No application source or CI configuration changed.
 
+### Maintenance: keep report destinations out of Rust source paths
+
+Input main: `b6bcc728c6784ff55b12dcd516e49a6036a8d8c2`. A focused CLI
+regression demonstrated that a narrow `--path` scan accepted an unselected
+`.rs` file as a CSV destination and returned success, both directly and
+through a symlink. A report must not create or replace Rust source merely
+because it was outside the selected targets. Validate the supplied and
+resolved destination extensions before any report is opened, preserving
+existing manifest, source-identity and output-alias checks. Normal report
+paths remain supported. Both new CLI regressions failed on the input source
+and passed after the correction; five existing report controls passed as
+well. Doctor-only strict Clippy and formatting passed. No rule, gate,
+application source or CI workflow is changed.
+
 ### Deferred, not release blockers
 
 The D01–D03 binding/CFG/data-flow machinery has internal slices and focused

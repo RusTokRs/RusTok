@@ -3011,6 +3011,53 @@ fn output_paths_cannot_overwrite_sources_or_each_other() {
 }
 
 #[test]
+fn report_outputs_cannot_replace_or_create_unscanned_rust_sources() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    let original = b"pub fn other() -> u32 { 7 }\n";
+    fs::write(root.join("other.rs"), original).unwrap();
+
+    for flag in ["--csv", "--markdown-report", "--patch"] {
+        let output = doctor(root, &["--path", "source.rs", flag, "other.rs"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Rust source"));
+        assert_eq!(fs::read(root.join("other.rs")).unwrap(), original);
+    }
+    for flag in ["--markdown-report", "--patch"] {
+        let output = doctor(
+            root,
+            &[
+                "--path",
+                "source.rs",
+                "--csv",
+                "clean.csv",
+                flag,
+                "missing.rs",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(!root.join("missing.rs").exists());
+        assert!(!root.join("clean.csv").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn report_outputs_cannot_replace_unscanned_rust_source_through_symlink() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    let original = b"pub fn other() -> u32 { 7 }\n";
+    fs::write(root.join("other.rs"), original).unwrap();
+    std::os::unix::fs::symlink(root.join("other.rs"), root.join("alias.csv")).unwrap();
+    let output = doctor(root, &["--path", "source.rs", "--csv", "alias.csv"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Rust source"));
+    assert_eq!(fs::read(root.join("other.rs")).unwrap(), original);
+}
+
+#[test]
 fn report_outputs_cannot_replace_or_create_cargo_manifests() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

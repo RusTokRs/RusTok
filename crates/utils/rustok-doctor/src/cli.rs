@@ -747,6 +747,17 @@ fn validate_outputs(
                 path.display()
             ));
         }
+        // A narrow scan must not turn an unselected Rust source into a
+        // report, either directly or through a resolved output alias.
+        if [&destination, &identity].iter().any(|path| {
+            path.extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("rs"))
+        }) {
+            return Err(format!(
+                "output path conflicts with a Rust source: {}",
+                path.display()
+            ));
+        }
         if sources.contains(&identity) || !outputs.insert(identity) {
             return Err(format!(
                 "output path conflicts with another output, scanned source, or Cargo diagnostics input: {}",
