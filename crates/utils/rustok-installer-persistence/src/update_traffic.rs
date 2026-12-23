@@ -196,6 +196,7 @@ impl CoreUpdateTraffic {
 
     pub async fn authorize_recovery(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         host: CoreUpdateTrafficHost<'_>,
         url: &str,
         key: &str,
@@ -299,30 +300,35 @@ impl ModuleStaticDistributionRolloutAuthorizer for TrafficAuthority {
 
     async fn authorize_request(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionRolloutRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
     }
     async fn authorize_report(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionAssignmentReport,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
     }
     async fn authorize_assignment_claim(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionAssignmentClaimCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
     }
     async fn authorize_assignment_heartbeat(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionAssignmentHeartbeatCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())
     }
     async fn authorize_recovery(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _: &ModuleStaticDistributionRecoveryRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(denied())

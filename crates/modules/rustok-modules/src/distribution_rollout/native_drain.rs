@@ -1209,7 +1209,7 @@ async fn persist(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::Database;
+    use sea_orm::{Database, TransactionTrait};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
 
     fn command() -> ModuleStaticNativePredecessorDrainCommand {

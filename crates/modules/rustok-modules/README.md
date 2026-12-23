@@ -443,9 +443,14 @@ production readiness. The documented implementation and operational gaps include
   and a final authority check, including idempotent replay. Bootstrap
   admission uses exact signed evidence and a database-clock validity window.
   Production authorizer composition is not established by owner tests.
-- Release lineage is still captured at admission; reconciling it with the
-  directly observed serving predecessor at rollout and defining revocation
-  of an in-flight recovery source remain open safety work.
+- Rollout and recovery now use the exact observed serving predecessor frozen
+  at transition, not the admission-time lineage hint. Revocation settles an
+  in-flight transition whose release snapshot can no longer converge;
+  nullable heads cannot reset rollout identity or first-install authority.
+  These database fences do not prove physical process quiescence. Reconciliation
+  of an interrupted native maintenance/Recovery chain and sustained Recovery
+  serving cutover, and reapproval of a stale unselected admission remain
+  production safety work.
 - Release-safety closure still needs the release-admission installer and update
   coordinator, admission/recovery reconcilers and executor prefetch/readiness,
   authenticated outside-candidate deployment/process supervision, singular

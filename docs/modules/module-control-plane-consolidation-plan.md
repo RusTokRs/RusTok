@@ -137,9 +137,13 @@ below wherever they differ.
   concurrent-replay validation. Release admission/revocation require
   transaction-bound authority and commit checks, with verification outside
   the owner transaction and consistent common/subtype receipts. Revocation
-  clears matching terminal rollout heads. These changes do not mount
-  production host authority or resolve transition-time predecessor lineage
-  and recovery-source revocation. R3-23 closed: UI collision checks read the admission-time
+  clears matching terminal rollout heads. Rollout authority is now
+  transaction-bound and rechecked at commit; transition predecessor is
+  frozen from the exact observed serving rollout, recovery follows its
+  lineage, revocation settles invalidated in-flight snapshots, and rollout
+  revision allocation survives head clearance. These owner changes do not
+  establish production release authority, physical process quiescence or
+  sustained Recovery serving cutover. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in

@@ -583,8 +583,8 @@ impl Fixture {
         .await
     }
 
-    async fn with_controller<'a, T, F, Fut>(
-        &'a self,
+    async fn with_controller<T, F, Fut>(
+        &self,
         owner: impl ModuleStaticDistributionAgentPort + 'static,
         run: F,
     ) -> Result<T, Box<dyn Error>>
@@ -634,7 +634,11 @@ impl Fixture {
         let mut task = tokio::spawn(server.serve_with_incoming_shutdown(
             TcpIncoming::from(listener),
             async {
-                let _ = stopping.await;
+                // Closing the sender is the fixture's graceful shutdown signal.
+                assert!(
+                    stopping.await.is_err(),
+                    "fixture shutdown must close the sender"
+                );
             },
         ));
 

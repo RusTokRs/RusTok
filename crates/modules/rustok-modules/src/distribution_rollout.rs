@@ -60,10 +60,7 @@ pub use native_workers::{
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, QueryResult, Statement,
-    TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, QueryResult, Statement};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -347,12 +344,20 @@ impl ModuleStaticDistributionAssignmentHeartbeatReceipt {
     }
 }
 
+/// Request/staging, recovery and assignment authorizers run on the owner's
+/// transaction before owner locks and again before successful commit
+/// (including replay). The
+/// second call must only revalidate already acquired authority and its
+/// deadline; implementations must not perform unbounded external I/O or
+/// acquire new locks out of order. Node agent transport authentication
+/// remains an independent host responsibility.
 #[async_trait]
 pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
     /// Staging an update requires its own authority; first-install, ordinary
     /// deployment and maintenance approvals are not interchangeable.
     async fn authorize_native_update_stage(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         _command: &ModuleStaticDistributionRolloutRequest,
         _stage: &ModuleStaticNativeUpdateStage,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
@@ -516,26 +521,31 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
 
     async fn authorize_request(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         command: &ModuleStaticDistributionRolloutRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError>;
 
     async fn authorize_report(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         command: &ModuleStaticDistributionAssignmentReport,
     ) -> Result<(), ModuleStaticDistributionRolloutError>;
 
     async fn authorize_assignment_claim(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         command: &ModuleStaticDistributionAssignmentClaimCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError>;
 
     async fn authorize_assignment_heartbeat(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         command: &ModuleStaticDistributionAssignmentHeartbeatCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError>;
 
     async fn authorize_recovery(
         &self,
+        _transaction: &sea_orm::DatabaseTransaction,
         command: &ModuleStaticDistributionRecoveryRequest,
     ) -> Result<(), ModuleStaticDistributionRolloutError>;
 }
@@ -672,6 +682,28 @@ where
             .await
     }
 
+    async fn authorize_rollout_request(
+        &self,
+        tx: &DatabaseTransaction,
+        command: &ModuleStaticDistributionRolloutRequest,
+        stage: Option<&ModuleStaticNativeUpdateStage>,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        match stage {
+            Some(stage) => {
+                self.authorizer
+                    .authorize_native_update_stage(tx, command, stage)
+                    .await?;
+                if rollout_lease_database_now(tx).await? >= stage.expires_at {
+                    return Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                        "native update staging evidence expired".into(),
+                    ));
+                }
+                Ok(())
+            }
+            None => self.authorizer.authorize_request(tx, command).await,
+        }
+    }
+
     async fn request_with_install_binding(
         &self,
         command: ModuleStaticDistributionRolloutRequest,
@@ -679,30 +711,12 @@ where
         update_stage: Option<&ModuleStaticNativeUpdateStage>,
     ) -> Result<ModuleStaticDistributionRolloutReceipt, ModuleStaticDistributionRolloutError> {
         validate_request(&command)?;
-        match update_stage {
-            Some(stage) => {
-                self.authorizer
-                    .authorize_native_update_stage(&command, stage)
-                    .await?
-            }
-            None => self.authorizer.authorize_request(&command).await?,
-        }
-        if command.installer_preparation_digest.is_some() != binding.is_some() {
+        if command.installer_preparation_digest.is_some() != binding.is_some()
+            || binding.is_some_and(|binding| {
+                binding.distribution_release_id != command.distribution_release_id
+            })
+        {
             return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
-        }
-        if let Some(binding) = binding {
-            if command.distribution_release_id != binding.distribution_release_id {
-                return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
-            }
-            let admitted = crate::resolve_static_distribution_install_binding(
-                &self.db,
-                command.distribution_release_id,
-            )
-            .await
-            .map_err(release_error)?;
-            if &admitted != binding {
-                return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
-            }
         }
         let request_digest = match update_stage {
             Some(stage) => crate::idempotency::semantic_request_digest(&(
@@ -714,8 +728,23 @@ where
         }
         .map_err(promotion_error)?;
         let principal_id = command.context.actor_id.to_string();
+        let preflight = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        crate::backend::set_platform_scope(&preflight)
+            .await
+            .map_err(store_error)?;
+        self.authorize_rollout_request(&preflight, &command, update_stage)
+            .await?;
+        if binding.is_some() {
+            let bound_release =
+                load_release_record(&preflight, command.distribution_release_id, false)
+                    .await
+                    .map_err(release_error)?;
+            validate_install_binding(&bound_release, binding)?;
+        }
         if let Some(operation) = load_operation(
-            &self.db,
+            &preflight,
             command.context.idempotency_key,
             "request",
             &request_digest,
@@ -724,19 +753,42 @@ where
         )
         .await?
         {
-            return replay_request(&operation, "request");
+            let receipt = replay_request(&operation, "request")?;
+            self.authorize_rollout_request(&preflight, &command, update_stage)
+                .await?;
+            preflight.commit().await.map_err(store_error)?;
+            return Ok(receipt);
         }
-
-        let release_state = load_release_state(&self.db, false)
+        let release_state = load_release_state(&preflight, false)
             .await
             .map_err(release_error)?;
         if release_state.revision != command.expected_release_state_revision {
+            // An exact request may have committed between these READ COMMITTED reads.
+            if let Some(operation) = load_operation(
+                &preflight,
+                command.context.idempotency_key,
+                "request",
+                &request_digest,
+                &principal_id,
+                Some(&command.context),
+            )
+            .await?
+            {
+                let receipt = replay_request(&operation, "request")?;
+                self.authorize_rollout_request(&preflight, &command, update_stage)
+                    .await?;
+                preflight.commit().await.map_err(store_error)?;
+                return Ok(receipt);
+            }
             return Err(ModuleStaticDistributionRolloutError::ReleaseRevisionConflict);
         }
-        let release = load_release_record(&self.db, command.distribution_release_id, false)
+        let release = load_release_record(&preflight, command.distribution_release_id, false)
             .await
             .map_err(release_error)?;
         validate_release(&release, &command)?;
+        validate_install_binding(&release, binding)?;
+        preflight.commit().await.map_err(store_error)?;
+        // Resolve the topology without holding owner or authority locks.
         let topology = self
             .topology
             .resolve(&release, &command.policy_revision)
@@ -744,10 +796,14 @@ where
             .map_err(ModuleStaticDistributionRolloutError::TopologyResolution)?;
         validate_topology(&topology, &release)?;
 
-        let transaction = self.db.begin().await.map_err(store_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
+        self.authorize_rollout_request(&transaction, &command, update_stage)
+            .await?;
         if let Some(operation) = reserve_operation(
             &transaction,
             command.context.idempotency_key,
@@ -758,8 +814,11 @@ where
         )
         .await?
         {
+            let receipt = replay_request(&operation, "request")?;
+            self.authorize_rollout_request(&transaction, &command, update_stage)
+                .await?;
             transaction.commit().await.map_err(store_error)?;
-            return replay_request(&operation, "request");
+            return Ok(receipt);
         }
         let locked_release_state = load_release_state(&transaction, true)
             .await
@@ -798,6 +857,8 @@ where
             Some(rollout_id) => Some(load_rollout(&transaction, rollout_id, true).await?),
             None => None,
         };
+        validate_serving_predecessor(&transaction, &locked_release_state, predecessor.as_ref())
+            .await?;
         if let Some(stage) = update_stage {
             let now = rollout_lease_database_now(&transaction).await?;
             if now >= stage.expires_at {
@@ -815,7 +876,6 @@ where
                             == ModuleStaticDistributionExecutorMode::StaticNative
                         && locked_release_state.active_release_id
                             == Some(current.distribution_release_id)
-                        && release.predecessor_release_id == Some(current.distribution_release_id)
                 })
                 .ok_or(ModuleStaticDistributionRolloutError::StaleRollout)?;
             if !matches!(
@@ -841,12 +901,9 @@ where
         }) {
             return Err(ModuleStaticDistributionRolloutError::NoRolloutChange);
         }
-        let rollout_revision = prior_desired.as_ref().map_or(Ok(1_u64), |rollout| {
-            rollout
-                .rollout_revision
-                .checked_add(1)
-                .ok_or(ModuleStaticDistributionRolloutError::RevisionOverflow)
-        })?;
+        // The head may be empty after revocation. Reuse neither a historical
+        // revision nor the first-install execution authority associated with 1.
+        let rollout_revision = next_rollout_revision(&transaction).await?;
         let rollout_state_revision = state
             .revision
             .checked_add(1)
@@ -904,7 +961,7 @@ where
                         bundle_root_digest: release.evidence.bundle_root_digest,
                         role_set_digest: release.evidence.role_set_digest,
                         topology_digest: topology.topology_digest,
-                        policy_revision: command.policy_revision,
+                        policy_revision: command.policy_revision.clone(),
                         target_assignments: u32::try_from(topology.assignments.len())
                             .map_err(|_| ModuleStaticDistributionRolloutError::InvalidTopology)?,
                         executor_mode: "static_native".to_string(),
@@ -913,6 +970,8 @@ where
             )
             .await
             .map_err(store_error)?;
+        self.authorize_rollout_request(&transaction, &command, update_stage)
+            .await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(receipt)
     }
@@ -922,27 +981,18 @@ where
         command: ModuleStaticDistributionRecoveryRequest,
     ) -> Result<ModuleStaticDistributionRolloutReceipt, ModuleStaticDistributionRolloutError> {
         validate_recovery_request(&command)?;
-        self.authorizer.authorize_recovery(&command).await?;
         let request_digest =
             crate::idempotency::semantic_request_digest(&command).map_err(promotion_error)?;
         let principal_id = command.context.actor_id.to_string();
-        if let Some(operation) = load_operation(
-            &self.db,
-            command.context.idempotency_key,
-            "recovery",
-            &request_digest,
-            &principal_id,
-            Some(&command.context),
-        )
-        .await?
-        {
-            return replay_request(&operation, "recovery");
-        }
-
-        let transaction = self.db.begin().await.map_err(store_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_recovery(&transaction, &command)
+            .await?;
         if let Some(operation) = reserve_operation(
             &transaction,
             command.context.idempotency_key,
@@ -953,8 +1003,12 @@ where
         )
         .await?
         {
+            let receipt = replay_request(&operation, "recovery")?;
+            self.authorizer
+                .authorize_recovery(&transaction, &command)
+                .await?;
             transaction.commit().await.map_err(store_error)?;
-            return replay_request(&operation, "recovery");
+            return Ok(receipt);
         }
         let release_state = load_release_state(&transaction, true)
             .await
@@ -988,16 +1042,20 @@ where
             == ModuleStaticDistributionRolloutStatus::Converged
             && state.converged_id() == Some(current.rollout_id)
             && source_release.status == ModuleStaticDistributionReleaseStatus::Active
+            && predecessor.status == ModuleStaticDistributionRolloutStatus::Superseded
             && target_release.status == ModuleStaticDistributionReleaseStatus::Superseded
             && release_state.active_release_id == Some(source_release.distribution_release_id);
         let partial_rollout_failure = current.status
             == ModuleStaticDistributionRolloutStatus::Failed
             && state.observed_id == Some(predecessor.rollout_id)
             && source_release.status == ModuleStaticDistributionReleaseStatus::Admitted
+            && predecessor.status == ModuleStaticDistributionRolloutStatus::Converged
             && target_release.status == ModuleStaticDistributionReleaseStatus::Active
             && release_state.active_release_id == Some(target_release.distribution_release_id);
         if (!accepted_regression && !partial_rollout_failure)
-            || target_release.predecessor_release_id == Some(current.distribution_release_id)
+            || predecessor.distribution_release_id == current.distribution_release_id
+            || !release_matches_rollout(&target_release, &predecessor)
+            || !release_matches_rollout(&source_release, &current)
             || predecessor.assignments.len() != current.assignments.len()
             || current.assignments.iter().any(|assignment| {
                 assignment
@@ -1032,10 +1090,7 @@ where
         };
         validate_topology(&topology, &target_release)?;
 
-        let rollout_revision = current
-            .rollout_revision
-            .checked_add(1)
-            .ok_or(ModuleStaticDistributionRolloutError::RevisionOverflow)?;
+        let rollout_revision = next_rollout_revision(&transaction).await?;
         let rollout_state_revision = state
             .revision
             .checked_add(1)
@@ -1046,7 +1101,7 @@ where
             expected_release_state_revision: command.expected_release_state_revision,
             expected_distribution_release_revision: target_release.release_revision,
             expected_rollout_state_revision: command.expected_rollout_state_revision,
-            policy_revision: command.policy_revision,
+            policy_revision: command.policy_revision.clone(),
             installer_preparation_digest: None,
             context: command.context.clone(),
         };
@@ -1094,12 +1149,15 @@ where
                         rollout_state_revision,
                         topology_digest: topology.topology_digest,
                         policy_revision: request.policy_revision,
-                        reason: command.reason,
+                        reason: command.reason.clone(),
                     },
                 ),
             )
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_recovery(&transaction, &command)
+            .await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(receipt)
     }
@@ -1131,25 +1189,33 @@ where
         ModuleStaticDistributionRolloutError,
     > {
         validate_assignment_claim(&command)?;
-        self.authorizer.authorize_assignment_claim(&command).await?;
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_assignment_claim(&transaction, &command)
+            .await?;
         // All rollout paths lock the release head before the rollout head.
         load_release_state(&transaction, true)
             .await
             .map_err(release_error)?;
         let state = load_rollout_state(&transaction, true).await?;
         let Some(rollout_id) = state.desired_id else {
+            self.authorizer
+                .authorize_assignment_claim(&transaction, &command)
+                .await?;
             transaction.commit().await.map_err(store_error)?;
             return Ok(None);
         };
         let rollout = load_rollout(&transaction, rollout_id, true).await?;
         let scope = scope.for_rollout(&rollout);
         if !scope.permits_rollout(rollout.status) {
+            self.authorizer
+                .authorize_assignment_claim(&transaction, &command)
+                .await?;
             transaction.commit().await.map_err(store_error)?;
             return Ok(None);
         }
@@ -1165,6 +1231,9 @@ where
         )
         .await?
         else {
+            self.authorizer
+                .authorize_assignment_claim(&transaction, &command)
+                .await?;
             transaction.commit().await.map_err(store_error)?;
             return Ok(None);
         };
@@ -1177,6 +1246,10 @@ where
         if let Some((claim_id, lease_expires_at)) =
             replayable_assignment_claim(&assignment, &command.agent_id, now)
         {
+            self.authorizer
+                .authorize_assignment_claim(&transaction, &command)
+                .await?;
+            ensure_rollout_lease_live(&transaction, lease_expires_at).await?;
             transaction.commit().await.map_err(store_error)?;
             return Ok(Some(ModuleStaticDistributionAssignmentWorkItem {
                 claim_id,
@@ -1199,6 +1272,10 @@ where
         assignment.active_claim_id = Some(claim_id);
         assignment.claimed_by_agent = Some(command.agent_id.clone());
         assignment.claim_expires_at = Some(lease_expires_at);
+        self.authorizer
+            .authorize_assignment_claim(&transaction, &command)
+            .await?;
+        ensure_rollout_lease_live(&transaction, lease_expires_at).await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(Some(ModuleStaticDistributionAssignmentWorkItem {
             claim_id,
@@ -1230,15 +1307,15 @@ where
         ModuleStaticDistributionRolloutError,
     > {
         validate_assignment_heartbeat(&command)?;
-        self.authorizer
-            .authorize_assignment_heartbeat(&command)
-            .await?;
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_assignment_heartbeat(&transaction, &command)
+            .await?;
         // Match request/claim/report lock order. A native predecessor may
         // only renew its existing Active lease while its replacement is staged.
         load_release_state(&transaction, true)
@@ -1277,6 +1354,9 @@ where
             }
             other => other?,
         };
+        self.authorizer
+            .authorize_assignment_heartbeat(&transaction, &command)
+            .await?;
         let lease_checked_at = rollout_lease_database_now(&transaction).await?;
         let receipt = ModuleStaticDistributionAssignmentHeartbeatReceipt {
             claim_id: command.claim_id,
@@ -1305,28 +1385,17 @@ where
     ) -> Result<ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionRolloutError>
     {
         validate_report(&command)?;
-        self.authorizer.authorize_report(&command).await?;
         let request_digest =
             crate::idempotency::semantic_request_digest(&command).map_err(promotion_error)?;
-        if let Some(operation) = load_operation(
-            &self.db,
-            command.idempotency_key,
-            "report",
-            &request_digest,
-            &command.agent_id,
-            None,
-        )
-        .await?
-        {
-            return replay_report(&operation);
-        }
-
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
+        self.authorizer
+            .authorize_report(&transaction, &command)
+            .await?;
         if let Some(operation) = reserve_operation(
             &transaction,
             command.idempotency_key,
@@ -1337,8 +1406,12 @@ where
         )
         .await?
         {
+            let receipt = replay_report(&operation)?;
+            self.authorizer
+                .authorize_report(&transaction, &command)
+                .await?;
             transaction.commit().await.map_err(store_error)?;
-            return replay_report(&operation);
+            return Ok(receipt);
         }
         let release_state = load_release_state(&transaction, true)
             .await
@@ -1393,6 +1466,16 @@ where
             ),
             None => None,
         };
+        if rollout.transition_kind == ModuleStaticDistributionTransitionKind::Recovery
+            && release_state.revision == rollout.release_state_revision_at_request
+            && matches!(
+                rollout.status,
+                ModuleStaticDistributionRolloutStatus::Preparing
+                    | ModuleStaticDistributionRolloutStatus::Activating
+            )
+        {
+            validate_recovery_lineage(&transaction, &rollout).await?;
+        }
         if !rollout_release_identity_valid(
             &rollout,
             &release_state,
@@ -1455,6 +1538,7 @@ where
         let mut state_revision = state.revision;
         let mut observed_rollout_id = state.observed_id;
         let mut status_failure = None;
+        let mut invalidated_candidate = None;
         let mut release_convergence = None;
         if command.phase == ModuleReconciliationPhase::Failed {
             status_failure = command.failure.clone();
@@ -1491,6 +1575,19 @@ where
             if from_release_id != Some(rollout.distribution_release_id) {
                 let release_state_revision = match rollout.transition_kind {
                     ModuleStaticDistributionTransitionKind::Update => {
+                        let predecessor = match rollout.predecessor_rollout_id {
+                            Some(id) => Some(load_rollout(&transaction, id, true).await?),
+                            None => None,
+                        };
+                        if state.observed_id != rollout.predecessor_rollout_id {
+                            return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+                        }
+                        validate_serving_predecessor(
+                            &transaction,
+                            &release_state,
+                            predecessor.as_ref(),
+                        )
+                        .await?;
                         crate::distribution_release::commit_admitted_release(
                             &transaction,
                             rollout.release_state_revision_at_request,
@@ -1503,6 +1600,7 @@ where
                     ModuleStaticDistributionTransitionKind::Recovery => {
                         let from_release_id = from_release_id
                             .ok_or(ModuleStaticDistributionRolloutError::RecoveryUnavailable)?;
+                        validate_recovery_lineage(&transaction, &rollout).await?;
                         commit_recovery_release(
                             &transaction,
                             rollout.release_state_revision_at_request,
@@ -1517,6 +1615,30 @@ where
             }
         }
 
+        if retained && next_status == ModuleStaticDistributionRolloutStatus::Degraded {
+            let candidate = load_rollout(&transaction, desired_id, true).await?;
+            if matches!(
+                candidate.status,
+                ModuleStaticDistributionRolloutStatus::Preparing
+                    | ModuleStaticDistributionRolloutStatus::Activating
+            ) {
+                let failure = ModuleReconciliationFailure {
+                    code: "serving_predecessor_unhealthy".into(),
+                    detail:
+                        "the exact serving predecessor lost its healthy observation during staging"
+                            .into(),
+                };
+                update_rollout_status(
+                    &transaction,
+                    candidate.rollout_id,
+                    candidate.status,
+                    ModuleStaticDistributionRolloutStatus::Failed,
+                    Some(&failure),
+                )
+                .await?;
+                invalidated_candidate = Some((candidate, failure));
+            }
+        }
         if next_status != rollout.status {
             state_revision = state
                 .revision
@@ -1596,10 +1718,10 @@ where
                     None,
                     DomainEvent::ModuleStaticDistributionAssignmentObserved {
                         rollout_id: rollout.rollout_id,
-                        node_id: command.node_id,
+                        node_id: command.node_id.clone(),
                         role: command.role.as_str().to_string(),
-                        candidate_artifact_digest: command.candidate_artifact_digest,
-                        reporter_id: command.agent_id,
+                        candidate_artifact_digest: command.candidate_artifact_digest.clone(),
+                        reporter_id: command.agent_id.clone(),
                         observation_revision,
                         phase: command.phase.as_str().to_string(),
                         report_digest: request_digest,
@@ -1637,6 +1759,39 @@ where
                 .await
                 .map_err(store_error)?;
         }
+        if let Some((candidate, failure)) = invalidated_candidate {
+            self.infrastructure
+                .write_event(
+                    &transaction,
+                    self.infrastructure.event_envelope(
+                        None,
+                        None,
+                        DomainEvent::ModuleStaticDistributionRolloutStatusChanged {
+                            rollout_id: candidate.rollout_id,
+                            distribution_release_id: candidate.distribution_release_id,
+                            rollout_revision: candidate.rollout_revision,
+                            rollout_state_revision: state_revision,
+                            status: ModuleStaticDistributionRolloutStatus::Failed
+                                .as_str()
+                                .into(),
+                            observed_rollout_id,
+                            failure_code: Some(failure.code),
+                        },
+                    ),
+                )
+                .await
+                .map_err(store_error)?;
+        }
+        self.authorizer
+            .authorize_report(&transaction, &command)
+            .await?;
+        ensure_rollout_lease_live(
+            &transaction,
+            assignment
+                .claim_expires_at
+                .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?,
+        )
+        .await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(receipt)
     }
@@ -1658,14 +1813,41 @@ where
         if command.installer_preparation_digest.is_none() {
             return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
         }
-        self.authorizer.authorize_request(command).await?;
-        observe_static_distribution_rollout(&self.db, command).await
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        crate::backend::set_platform_scope(&transaction)
+            .await
+            .map_err(store_error)?;
+        self.authorizer
+            .authorize_request(&transaction, command)
+            .await?;
+        // The same head lock order as mutation paths gives a coherent snapshot
+        // without preventing host authority from taking its locks first.
+        load_release_state(&transaction, true)
+            .await
+            .map_err(release_error)?;
+        load_rollout_state(&transaction, true).await?;
+        let observation = observe_static_distribution_rollout(&transaction, command).await?;
+        self.authorizer
+            .authorize_request(&transaction, command)
+            .await?;
+        transaction.commit().await.map_err(store_error)?;
+        Ok(observation)
     }
 
     pub async fn state(
         &self,
     ) -> Result<ModuleDesiredObservedState, ModuleStaticDistributionRolloutError> {
-        load_rollout_state(&self.db, false).await
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        crate::backend::set_platform_scope(&tx)
+            .await
+            .map_err(store_error)?;
+        let state = load_rollout_state(&tx, false).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(state)
     }
 
     pub async fn get(
@@ -1675,7 +1857,15 @@ where
         if rollout_id.is_nil() {
             return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
         }
-        load_rollout(&self.db, rollout_id, false).await
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        crate::backend::set_platform_scope(&tx)
+            .await
+            .map_err(store_error)?;
+        let rollout = load_rollout(&tx, rollout_id, false).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(rollout)
     }
 }
 
@@ -1701,20 +1891,14 @@ impl ObservedStaticDistributionRollout {
 /// snapshot prevents mixing a rollout's evidence with a newer release head.
 /// None means that the requested rollout is still desired but not converged.
 async fn observe_static_distribution_rollout(
-    db: &DatabaseConnection,
+    transaction: &DatabaseTransaction,
     command: &ModuleStaticDistributionRolloutRequest,
 ) -> Result<Option<ObservedStaticDistributionRollout>, ModuleStaticDistributionRolloutError> {
     let request_digest =
         crate::idempotency::semantic_request_digest(command).map_err(promotion_error)?;
     let expected_release_id = command.distribution_release_id;
-    let transaction = crate::backend::begin_snapshot_transaction(db)
-        .await
-        .map_err(store_error)?;
-    crate::backend::set_platform_scope(&transaction)
-        .await
-        .map_err(store_error)?;
     let operation = load_operation(
-        &transaction,
+        transaction,
         command.context.idempotency_key,
         "request",
         &request_digest,
@@ -1728,11 +1912,11 @@ async fn observe_static_distribution_rollout(
     }
     let receipt = replay_request(&operation, "request")?;
     let rollout_id = receipt.rollout_id;
-    let state = load_rollout_state(&transaction, false).await?;
+    let state = load_rollout_state(transaction, false).await?;
     if state.desired_id != Some(rollout_id) {
         return Err(ModuleStaticDistributionRolloutError::StaleRollout);
     }
-    let rollout = load_rollout(&transaction, rollout_id, false).await?;
+    let rollout = load_rollout(transaction, rollout_id, false).await?;
     if rollout.distribution_release_id != expected_release_id
         || rollout.rollout_revision != receipt.rollout_revision
     {
@@ -1742,7 +1926,6 @@ async fn observe_static_distribution_rollout(
         ModuleStaticDistributionRolloutStatus::Preparing
         | ModuleStaticDistributionRolloutStatus::Activating
         | ModuleStaticDistributionRolloutStatus::Degraded => {
-            transaction.commit().await.map_err(store_error)?;
             return Ok(None);
         }
         ModuleStaticDistributionRolloutStatus::Failed
@@ -1752,10 +1935,10 @@ async fn observe_static_distribution_rollout(
         ModuleStaticDistributionRolloutStatus::Converged => {}
     }
 
-    let release_state = load_release_state(&transaction, false)
+    let release_state = load_release_state(transaction, false)
         .await
         .map_err(release_error)?;
-    let release = load_release_record(&transaction, expected_release_id, false)
+    let release = load_release_record(transaction, expected_release_id, false)
         .await
         .map_err(release_error)?;
     release
@@ -1791,17 +1974,15 @@ async fn observe_static_distribution_rollout(
     }
     if rollout.predecessor_rollout_id.is_some()
         && !native_activation::has_current_activation_or_legacy_observation(
-            &transaction,
+            transaction,
             &rollout,
             state,
             release_state,
         )
         .await?
     {
-        transaction.commit().await.map_err(store_error)?;
         return Ok(None);
     }
-    transaction.commit().await.map_err(store_error)?;
     Ok(Some(ObservedStaticDistributionRollout { rollout, release }))
 }
 
@@ -1811,6 +1992,7 @@ pub(crate) async fn revoke_rollouts_for_release(
     transaction: &DatabaseTransaction,
     infrastructure: &ControlPlaneInfrastructure,
     release_id: Uuid,
+    release_state: &ModuleStaticDistributionReleaseState,
     context: &ModuleCommandContext,
     policy_revision: &str,
 ) -> Result<(), ModuleStaticDistributionRolloutError> {
@@ -1832,7 +2014,31 @@ pub(crate) async fn revoke_rollouts_for_release(
     let mut observed_rollout_id = state.observed_id;
     let mut status_events = Vec::new();
     for rollout in rollouts {
-        if rollout.distribution_release_id != release_id {
+        let target_revoked = rollout.distribution_release_id == release_id;
+        let in_flight = matches!(
+            rollout.status,
+            ModuleStaticDistributionRolloutStatus::Preparing
+                | ModuleStaticDistributionRolloutStatus::Activating
+        ) && !(release_state.active_release_id
+            == Some(rollout.distribution_release_id)
+            && release_state.revision > rollout.release_state_revision_at_request);
+        // Even an unrelated revocation advances the release state revision.
+        // Such a transition can no longer converge. Settle it rather than
+        // leaving a permanently Preparing/Activating desired head.
+        let source_revoked = if in_flight {
+            match rollout.predecessor_rollout_id {
+                Some(id) => {
+                    load_rollout(transaction, id, false)
+                        .await?
+                        .distribution_release_id
+                        == release_id
+                }
+                None => false,
+            }
+        } else {
+            false
+        };
+        if !target_revoked && !in_flight {
             continue;
         }
         // Clearing head pointers is required even when the rollout already
@@ -1852,9 +2058,14 @@ pub(crate) async fn revoke_rollouts_for_release(
         };
         if let Some(next_status) = next_status {
             let failure = ModuleReconciliationFailure {
-                code: "release_revoked".to_string(),
+                code: if target_revoked || source_revoked {
+                    "release_revoked"
+                } else {
+                    "release_state_changed"
+                }
+                .to_string(),
                 detail: format!(
-                    "distribution release was revoked under policy `{policy_revision}`"
+                    "distribution release state changed by revoking {release_id} under policy `{policy_revision}`"
                 ),
             };
             update_rollout_status(
@@ -1870,10 +2081,10 @@ pub(crate) async fn revoke_rollouts_for_release(
         next_state_revision = next_state_revision
             .checked_add(1)
             .ok_or(ModuleStaticDistributionRolloutError::RevisionOverflow)?;
-        if desired_rollout_id == Some(rollout.rollout_id) {
+        if (target_revoked || source_revoked) && desired_rollout_id == Some(rollout.rollout_id) {
             desired_rollout_id = None;
         }
-        if observed_rollout_id == Some(rollout.rollout_id) {
+        if target_revoked && observed_rollout_id == Some(rollout.rollout_id) {
             observed_rollout_id = None;
         }
     }
@@ -2036,6 +2247,7 @@ fn validate_release(
 ) -> Result<(), ModuleStaticDistributionRolloutError> {
     if release.distribution_release_id != command.distribution_release_id
         || release.release_revision != command.expected_distribution_release_revision
+        || release.release_revision != command.expected_release_state_revision
         || release.status != ModuleStaticDistributionReleaseStatus::Admitted
         || release
             .items
@@ -2045,6 +2257,128 @@ fn validate_release(
         return Err(ModuleStaticDistributionRolloutError::ReleaseRevisionConflict);
     }
     Ok(())
+}
+
+fn validate_install_binding(
+    release: &ModuleStaticDistributionRelease,
+    binding: Option<&crate::ModuleStaticDistributionInstallBinding>,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    if let Some(binding) = binding
+        && (binding.distribution_release_id != release.distribution_release_id
+            || binding.preparation_id != release.distribution_build_id
+            || binding.bundle_reference != release.evidence.bundle_reference
+            || binding.bundle_root_digest != release.evidence.bundle_root_digest
+            || binding.role_set_digest != release.evidence.role_set_digest
+            || binding.roles != release.evidence.roles)
+    {
+        return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
+    }
+    Ok(())
+}
+
+fn release_matches_rollout(
+    release: &ModuleStaticDistributionRelease,
+    rollout: &ModuleStaticDistributionRollout,
+) -> bool {
+    release.distribution_release_id == rollout.distribution_release_id
+        && release.release_revision == rollout.distribution_release_revision
+        && release.composition_revision == rollout.composition_revision
+        && release.composition_digest == rollout.composition_digest
+        && release.evidence.bundle_reference == rollout.bundle_reference
+        && release.evidence.bundle_root_digest == rollout.bundle_root_digest
+        && release.evidence.role_set_digest == rollout.role_set_digest
+        && release.admission.admitted()
+        && rollout.assignments.iter().all(|assignment| {
+            release.evidence.roles.iter().any(|role| {
+                role.role == assignment.role
+                    && role.artifact_digest == assignment.candidate_artifact_digest
+            })
+        })
+}
+
+/// The observed serving rollout is the sole direct predecessor authority.
+/// Admission-time lineage is only immutable historical evidence.
+async fn validate_serving_predecessor(
+    tx: &DatabaseTransaction,
+    state: &ModuleStaticDistributionReleaseState,
+    predecessor: Option<&ModuleStaticDistributionRollout>,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    match (state.active_release_id, predecessor) {
+        (None, None) => Ok(()),
+        (Some(id), Some(predecessor))
+            if id == predecessor.distribution_release_id
+                && predecessor.status == ModuleStaticDistributionRolloutStatus::Converged =>
+        {
+            let release = load_release_record(tx, id, true)
+                .await
+                .map_err(release_error)?;
+            if release.status == ModuleStaticDistributionReleaseStatus::Active
+                && release_matches_rollout(&release, predecessor)
+            {
+                Ok(())
+            } else {
+                Err(ModuleStaticDistributionRolloutError::StaleRollout)
+            }
+        }
+        _ => Err(ModuleStaticDistributionRolloutError::StaleRollout),
+    }
+}
+
+async fn validate_recovery_lineage(
+    tx: &DatabaseTransaction,
+    recovery: &ModuleStaticDistributionRollout,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    let source_id = recovery
+        .predecessor_rollout_id
+        .ok_or(ModuleStaticDistributionRolloutError::RecoveryUnavailable)?;
+    let source = load_rollout(tx, source_id, true).await?;
+    let predecessor_id = source
+        .predecessor_rollout_id
+        .ok_or(ModuleStaticDistributionRolloutError::RecoveryUnavailable)?;
+    let predecessor = load_rollout(tx, predecessor_id, true).await?;
+    let source_release = load_release_record(tx, source.distribution_release_id, true)
+        .await
+        .map_err(release_error)?;
+    let target_release = load_release_record(tx, predecessor.distribution_release_id, true)
+        .await
+        .map_err(release_error)?;
+    if source.transition_kind != ModuleStaticDistributionTransitionKind::Update
+        || source.rollout_revision >= recovery.rollout_revision
+        || predecessor.rollout_revision >= source.rollout_revision
+        || predecessor.distribution_release_id != recovery.distribution_release_id
+        || !release_matches_rollout(&source_release, &source)
+        || !release_matches_rollout(&target_release, &predecessor)
+        || !release_matches_rollout(&target_release, recovery)
+        || source_release.status == ModuleStaticDistributionReleaseStatus::Revoked
+        || source.distribution_release_id == predecessor.distribution_release_id
+        || predecessor.assignments.len() != recovery.assignments.len()
+        || recovery.assignments.iter().any(|target| {
+            !predecessor.assignments.iter().any(|old| {
+                old.node_id == target.node_id
+                    && old.role == target.role
+                    && old.candidate_artifact_digest == target.candidate_artifact_digest
+            })
+        })
+    {
+        return Err(ModuleStaticDistributionRolloutError::RecoveryUnavailable);
+    }
+    Ok(())
+}
+
+/// Called under the singleton rollout-state writer fence. The durable
+/// immutable rollout history, not a nullable desired head, allocates identity.
+async fn next_rollout_revision(
+    tx: &DatabaseTransaction,
+) -> Result<u64, ModuleStaticDistributionRolloutError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    let row = tx.query_one_raw(Statement::from_string(backend.db_backend(),
+        "SELECT COALESCE(MAX(rollout_revision), 0) AS latest FROM module_static_distribution_rollouts".to_owned()))
+        .await.map_err(store_error)?.ok_or_else(|| store_error("rollout revision query returned no row"))?;
+    let latest = revision_from_row(&row, "latest", true)?;
+    latest
+        .checked_add(1)
+        .filter(|value| *value <= i64::MAX as u64)
+        .ok_or(ModuleStaticDistributionRolloutError::RevisionOverflow)
 }
 
 #[derive(Serialize)]
@@ -2475,14 +2809,17 @@ fn rollout_release_identity_valid(
     current_release: &ModuleStaticDistributionRelease,
     recovery_source_release: Option<&ModuleStaticDistributionRelease>,
 ) -> bool {
-    if current_release.release_revision != rollout.distribution_release_revision {
+    if !release_matches_rollout(current_release, rollout) {
         return false;
     }
     if matches!(
         rollout.status,
         ModuleStaticDistributionRolloutStatus::Converged
             | ModuleStaticDistributionRolloutStatus::Degraded
-    ) {
+    ) || (rollout.status == ModuleStaticDistributionRolloutStatus::Activating
+        && release_state.revision > rollout.release_state_revision_at_request
+        && release_state.active_release_id == Some(rollout.distribution_release_id))
+    {
         return current_release.status == ModuleStaticDistributionReleaseStatus::Active
             && release_state.active_release_id == Some(rollout.distribution_release_id);
     }
@@ -2535,6 +2872,16 @@ async fn validate_rollout_release_identity(
         } else {
             None
         };
+    if rollout.transition_kind == ModuleStaticDistributionTransitionKind::Recovery
+        && release_state.revision == rollout.release_state_revision_at_request
+        && matches!(
+            rollout.status,
+            ModuleStaticDistributionRolloutStatus::Preparing
+                | ModuleStaticDistributionRolloutStatus::Activating
+        )
+    {
+        validate_recovery_lineage(transaction, rollout).await?;
+    }
     if !rollout_release_identity_valid(
         rollout,
         &release_state,
@@ -3039,6 +3386,16 @@ async fn rollout_lease_database_now(
         .map_err(store_error)
 }
 
+async fn ensure_rollout_lease_live(
+    tx: &DatabaseTransaction,
+    expires_at: DateTime<Utc>,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    if rollout_lease_database_now(tx).await? >= expires_at {
+        return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
+    }
+    Ok(())
+}
+
 fn replayable_assignment_claim(
     assignment: &ModuleStaticDistributionRolloutAssignment,
     agent_id: &str,
@@ -3285,6 +3642,10 @@ async fn heartbeat_rollout_assignment_in_phases(
         ""
     };
     let canonical = rollout_lease_timestamp_is_canonical_sql(backend);
+    let greatest = match backend {
+        SupportedBackend::Postgres => "GREATEST",
+        SupportedBackend::Sqlite => "max",
+    };
     // Acquire row locks before sampling the wall clock. In particular an
     // UPDATE's WHERE predicate must not be evaluated before a lock wait.
     let rows = transaction
@@ -3314,10 +3675,11 @@ async fn heartbeat_rollout_assignment_in_phases(
             backend.db_backend(),
             format!(
                 "UPDATE module_static_distribution_rollout_assignments \
-                 SET claim_expires_at = {}, last_claimed_at = {} \
+                 SET claim_expires_at = {greatest}(claim_expires_at, {}), last_claimed_at = {greatest}(COALESCE(last_claimed_at, {}), {}) \
                  WHERE rollout_id = {} AND active_claim_id = {} AND claimed_by_agent = {} \
                    AND {canonical} AND claim_expires_at > {}",
                 rollout_lease_expiry_sql(backend),
+                rollout_lease_now_sql(backend),
                 rollout_lease_now_sql(backend),
                 backend.placeholder(1),
                 backend.placeholder(2),
@@ -3454,14 +3816,14 @@ async fn load_operation<C: ConnectionTrait>(
     operation_kind: &str,
     request_digest: &str,
     principal_id: &str,
-    _context: Option<&ModuleCommandContext>,
+    context: Option<&ModuleCommandContext>,
 ) -> Result<Option<OperationRecord>, ModuleStaticDistributionRolloutError> {
     let backend = SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
     let Some(row) = connection
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT operation_kind, request_digest, principal_id, correlation_id, rollout_id,
+                "SELECT operation_kind, request_digest, principal_id, trace_id, correlation_id, rollout_id,
                         rollout_revision, rollout_state_revision, rollout_status,
                         node_id, role, observation_revision, assignment_phase,
                         (completed_at IS NOT NULL) AS completed
@@ -3511,6 +3873,12 @@ async fn load_operation<C: ConnectionTrait>(
     if record.operation_kind != operation_kind
         || record.request_digest != request_digest
         || record.principal_id != principal_id
+        || record.correlation_id != context.map(|context| context.correlation_id)
+        || row
+            .try_get::<Option<String>>("", "trace_id")
+            .map_err(store_error)?
+            .as_deref()
+            != context.map(|context| context.trace_id.as_str())
     {
         return Err(ModuleStaticDistributionRolloutError::IdempotencyConflict);
     }
@@ -4153,6 +4521,7 @@ mod tests {
     impl super::ModuleStaticDistributionRolloutAuthorizer for TestNativeMaintenanceGate {
         async fn authorize_native_update_stage(
             &self,
+            _transaction: &sea_orm::DatabaseTransaction,
             command: &ModuleStaticDistributionRolloutRequest,
             _: &super::ModuleStaticNativeUpdateStage,
         ) -> Result<(), ModuleStaticDistributionRolloutError> {
@@ -4371,30 +4740,35 @@ mod tests {
 
         async fn authorize_request(
             &self,
+            _transaction: &sea_orm::DatabaseTransaction,
             _: &ModuleStaticDistributionRolloutRequest,
         ) -> Result<(), ModuleStaticDistributionRolloutError> {
             panic!("maintenance fixture must not choose a rollout")
         }
         async fn authorize_report(
             &self,
+            _transaction: &sea_orm::DatabaseTransaction,
             _: &ModuleStaticDistributionAssignmentReport,
         ) -> Result<(), ModuleStaticDistributionRolloutError> {
             panic!("maintenance fixture must not report agent observations")
         }
         async fn authorize_assignment_claim(
             &self,
+            _transaction: &sea_orm::DatabaseTransaction,
             _: &ModuleStaticDistributionAssignmentClaimCommand,
         ) -> Result<(), ModuleStaticDistributionRolloutError> {
             panic!("maintenance fixture must not operate assignment leases")
         }
         async fn authorize_assignment_heartbeat(
             &self,
+            _transaction: &sea_orm::DatabaseTransaction,
             _: &ModuleStaticDistributionAssignmentHeartbeatCommand,
         ) -> Result<(), ModuleStaticDistributionRolloutError> {
             panic!("maintenance fixture must not operate assignment leases")
         }
         async fn authorize_recovery(
             &self,
+            _transaction: &sea_orm::DatabaseTransaction,
             request: &super::ModuleStaticDistributionRecoveryRequest,
         ) -> Result<(), ModuleStaticDistributionRolloutError> {
             if request.reason == "native serving continuity fixture" {
@@ -4674,7 +5048,11 @@ mod tests {
             );
             release.release_revision = release_state.revision + 1;
             release.composition_revision = revision;
-            release.predecessor_release_id = release_state.active_release_id;
+            // Admission-time lineage is deliberately absent even for the
+            // replacement. Request, activation and Recovery must derive
+            // the predecessor from the actual observed rollout, not this
+            // historical admission field.
+            release.predecessor_release_id = None;
             let artifact_digest = if revision == 2 {
                 boot.map(|boot| boot.artifact_digest.clone())
                     .unwrap_or_else(|| digest(hash))
@@ -5367,6 +5745,15 @@ mod tests {
                 let state = load_rollout_state(db, false).await.unwrap();
                 assert_eq!(state.observed_id, None);
                 assert_eq!(state.desired_id, Some(rollout_id));
+                let invalidated = load_rollout(db, rollout_id, false).await.unwrap();
+                assert_eq!(
+                    invalidated.status,
+                    ModuleStaticDistributionRolloutStatus::Failed
+                );
+                assert_eq!(
+                    invalidated.failure.unwrap().code,
+                    "serving_predecessor_unhealthy"
+                );
             }
             assert!(matches!(
                 service.heartbeat_assignment(heartbeat).await,
@@ -8783,6 +9170,14 @@ mod tests {
             &release_record_fixture(release_id, ModuleStaticDistributionReleaseStatus::Active,),
             None,
         ));
+        let mut reconverging = converged.clone();
+        reconverging.status = ModuleStaticDistributionRolloutStatus::Activating;
+        assert!(rollout_release_identity_valid(
+            &reconverging,
+            &post_convergence_state,
+            &release_record_fixture(release_id, ModuleStaticDistributionReleaseStatus::Active),
+            None,
+        ));
         // A later release taking the head retires drift observation.
         assert!(!rollout_release_identity_valid(
             &converged,
@@ -8959,6 +9354,10 @@ mod tests {
             &transaction,
             &infrastructure,
             release_id,
+            &ModuleStaticDistributionReleaseState {
+                revision: 1,
+                active_release_id: None,
+            },
             &context,
             "policy-revoked",
         )
@@ -9001,6 +9400,10 @@ mod tests {
             &transaction,
             &infrastructure,
             release_id,
+            &ModuleStaticDistributionReleaseState {
+                revision: 1,
+                active_release_id: None,
+            },
             &context,
             "policy-revoked",
         )
@@ -9012,6 +9415,373 @@ mod tests {
         assert!(state.observed_id.is_none());
         assert_eq!(state.revision, 3);
         assert_eq!(event_writer.0.lock().unwrap().len(), 1);
+        let transaction = database.begin().await.unwrap();
+        assert_eq!(super::next_rollout_revision(&transaction).await.unwrap(), 2);
+        transaction.commit().await.unwrap();
+
+        // Seed a different release and an in-flight recovery whose exact
+        // source rollout was previously retained. Revoking its source
+        // must clear the desired head, despite a different target release.
+        let recovery = Uuid::new_v4();
+        let target_release = Uuid::new_v4();
+        database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            "INSERT INTO module_static_distribution_releases (distribution_release_id) VALUES (?1)", [target_release.to_string().into()])).await.unwrap();
+        database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            "INSERT INTO module_static_distribution_rollouts (
+                rollout_id, predecessor_rollout_id, distribution_release_id, transition_kind, rollout_revision,
+                distribution_release_revision, release_state_revision_at_request, composition_revision,
+                composition_digest, bundle_reference, bundle_root_digest, role_set_digest, executor_mode,
+                topology_reference, topology_digest, policy_revision, target_assignment_count, status, requested_by)
+             SELECT ?1, rollout_id, ?2, 'recovery', 2, distribution_release_revision,
+                release_state_revision_at_request, composition_revision, composition_digest, bundle_reference,
+                bundle_root_digest, role_set_digest, executor_mode, topology_reference, topology_digest,
+                policy_revision, target_assignment_count, 'preparing', requested_by
+             FROM module_static_distribution_rollouts WHERE rollout_id = ?3",
+            [recovery.to_string().into(), target_release.to_string().into(), rollout_id.to_string().into()])).await.unwrap();
+        database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            "INSERT INTO module_static_distribution_rollout_assignments (rollout_id, node_id, role, candidate_artifact_digest, ordinal, phase)
+             SELECT ?1, node_id, role, candidate_artifact_digest, ordinal, 'pending' FROM module_static_distribution_rollout_assignments WHERE rollout_id = ?2",
+            [recovery.to_string().into(), rollout_id.to_string().into()])).await.unwrap();
+        database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            "UPDATE module_static_distribution_rollout_state SET desired_rollout_id = ?1, revision = 4 WHERE state_id = 'current'", [recovery.to_string().into()])).await.unwrap();
+        // An unrelated revocation also invalidates the frozen revision, but
+        // must retain the failed desired head and avoid pretending its target
+        // was revoked. Roll back the isolated scenario before testing source.
+        let transaction = database.begin().await.unwrap();
+        let unrelated_events = ControlPlaneInfrastructure::default()
+            .with_transactional_event_writer(Arc::new(CapturingEventWriter::default()));
+        revoke_rollouts_for_release(
+            &transaction,
+            &unrelated_events,
+            Uuid::new_v4(),
+            &ModuleStaticDistributionReleaseState {
+                revision: 1,
+                active_release_id: None,
+            },
+            &context,
+            "policy-revoked",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            super::load_rollout_state(&transaction, false)
+                .await
+                .unwrap()
+                .desired_id,
+            Some(recovery)
+        );
+        assert_eq!(
+            super::load_rollout(&transaction, recovery, false)
+                .await
+                .unwrap()
+                .failure
+                .unwrap()
+                .code,
+            "release_state_changed"
+        );
+        transaction.rollback().await.unwrap();
+        let transaction = database.begin().await.unwrap();
+        revoke_rollouts_for_release(
+            &transaction,
+            &infrastructure,
+            release_id,
+            &ModuleStaticDistributionReleaseState {
+                revision: 1,
+                active_release_id: None,
+            },
+            &context,
+            "policy-revoked",
+        )
+        .await
+        .unwrap();
+        transaction.commit().await.unwrap();
+        assert!(
+            super::load_rollout_state(&database, false)
+                .await
+                .unwrap()
+                .desired_id
+                .is_none()
+        );
+        let failed = super::load_rollout(&database, recovery, false)
+            .await
+            .unwrap();
+        assert_eq!(failed.status, ModuleStaticDistributionRolloutStatus::Failed);
+        assert_eq!(failed.failure.unwrap().code, "release_revoked");
+        // The next sequence is independent of the now-null desired head.
+        let transaction = database.begin().await.unwrap();
+        assert_eq!(super::next_rollout_revision(&transaction).await.unwrap(), 3);
+        transaction.commit().await.unwrap();
+    }
+
+    #[derive(Clone, Default)]
+    struct RolloutAuthorityProbe {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+        deny_at: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl RolloutAuthorityProbe {
+        fn check(&self) -> Result<(), ModuleStaticDistributionRolloutError> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let call = self.calls.fetch_add(1, SeqCst) + 1;
+            if call == self.deny_at.load(SeqCst) {
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                    "fixture authority expired".into(),
+                ))
+            } else {
+                Ok(())
+            }
+        }
+        fn deny_on(&self, call: usize) {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.calls.store(0, SeqCst);
+            self.deny_at.store(call, SeqCst);
+        }
+    }
+    #[async_trait]
+    impl super::ModuleStaticDistributionRolloutAuthorizer for RolloutAuthorityProbe {
+        async fn authorize_request(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: &ModuleStaticDistributionRolloutRequest,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            self.check()
+        }
+        async fn authorize_report(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: &ModuleStaticDistributionAssignmentReport,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            self.check()
+        }
+        async fn authorize_assignment_claim(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: &ModuleStaticDistributionAssignmentClaimCommand,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            self.check()
+        }
+        async fn authorize_assignment_heartbeat(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: &ModuleStaticDistributionAssignmentHeartbeatCommand,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            self.check()
+        }
+        async fn authorize_recovery(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: &super::ModuleStaticDistributionRecoveryRequest,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            self.check()
+        }
+    }
+    #[derive(Clone)]
+    struct RolloutProbeTopology(Option<Arc<tokio::sync::Barrier>>);
+    #[async_trait]
+    impl super::ModuleStaticDistributionTopologyResolver for RolloutProbeTopology {
+        async fn resolve(
+            &self,
+            release: &ModuleStaticDistributionRelease,
+            _: &str,
+        ) -> Result<
+            super::ModuleStaticDistributionTopologySnapshot,
+            super::ModuleStaticDistributionTopologyResolveError,
+        > {
+            if let Some(barrier) = &self.0 {
+                barrier.wait().await;
+            }
+            let assignments = release
+                .evidence
+                .roles
+                .iter()
+                .map(|role| ModuleStaticDistributionAssignment {
+                    node_id: "fixture-node".into(),
+                    role: role.role,
+                    candidate_artifact_digest: role.artifact_digest.clone(),
+                })
+                .collect::<Vec<_>>();
+            let topology_reference = "fixture:rollout".to_string();
+            let topology_digest =
+                module_static_distribution_topology_digest(&topology_reference, &assignments)
+                    .unwrap();
+            Ok(super::ModuleStaticDistributionTopologySnapshot {
+                topology_reference,
+                topology_digest,
+                assignments,
+            })
+        }
+    }
+
+    async fn admitted_rollout_probe(
+        db: &sea_orm::DatabaseConnection,
+        hash: char,
+    ) -> ModuleStaticDistributionRolloutRequest {
+        use crate::distribution_release::{
+            ModuleStaticDistributionReleaseInsert, advance_release_state_optional,
+            insert_admission, insert_release, load_release_state,
+        };
+        let tx = db.begin().await.unwrap();
+        let state = load_release_state(&tx, true).await.unwrap();
+        let mut release = release_record_fixture(
+            Uuid::new_v4(),
+            ModuleStaticDistributionReleaseStatus::Admitted,
+        );
+        release.release_revision = state.revision + 1;
+        release.composition_revision = release.release_revision;
+        release.evidence.bundle_root_digest = digest(hash);
+        insert_staging_test_build(&tx, &mut release, digest(hash)).await;
+        insert_release(
+            &tx,
+            ModuleStaticDistributionReleaseInsert {
+                distribution_release_id: release.distribution_release_id,
+                predecessor_release_id: None, // not a serving authority
+                release_revision: release.release_revision,
+                actor_id: release.admitted_by,
+                admitted_at: release.admitted_at,
+                distribution_build_id: release.distribution_build_id,
+                composition_revision: release.composition_revision,
+                composition_digest: &release.composition_digest,
+                evidence: &release.evidence,
+            },
+        )
+        .await
+        .unwrap();
+        insert_admission(
+            &tx,
+            Uuid::new_v4(),
+            release.distribution_release_id,
+            &release.admission,
+            release.verified_at,
+        )
+        .await
+        .unwrap();
+        advance_release_state_optional(
+            &tx,
+            state.revision,
+            release.release_revision,
+            state.active_release_id,
+        )
+        .await
+        .unwrap();
+        let rollout_state = super::load_rollout_state(&tx, true).await.unwrap();
+        tx.commit().await.unwrap();
+        ModuleStaticDistributionRolloutRequest {
+            distribution_release_id: release.distribution_release_id,
+            expected_release_state_revision: release.release_revision,
+            expected_distribution_release_revision: release.release_revision,
+            expected_rollout_state_revision: rollout_state.revision,
+            policy_revision: "policy-1".into(),
+            installer_preparation_digest: None,
+            context: crate::distribution_bootstrap::tests::context(),
+        }
+    }
+
+    #[tokio::test]
+    async fn sqlite_rollout_authority_rechecked_after_resolution_and_before_commit() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        crate::distribution_bootstrap::tests::setup_owner_schema(&db).await;
+        let command = admitted_rollout_probe(&db, 'a').await;
+        let auth = RolloutAuthorityProbe::default();
+        let service = super::SeaOrmModuleStaticDistributionRolloutService::with_infrastructure(
+            db.clone(),
+            auth.clone(),
+            RolloutProbeTopology(None),
+            ControlPlaneInfrastructure::for_database(db.clone()),
+        );
+        for denial in [2, 3] {
+            auth.deny_on(denial);
+            assert!(matches!(
+                service.request(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+            ));
+            assert!(service.state().await.unwrap().desired_id.is_none());
+        }
+        auth.deny_on(0);
+        let receipt = service.request(command.clone()).await.unwrap();
+        assert_eq!(receipt.rollout_revision, 1);
+        auth.deny_on(2);
+        assert!(matches!(
+            service.request(command.clone()).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+        ));
+        auth.deny_on(0);
+        assert!(!service.request(command.clone()).await.unwrap().created);
+        let mut changed = command.clone();
+        changed.context.trace_id = "changed-trace".into();
+        assert!(matches!(
+            service.request(changed).await,
+            Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+        ));
+        let claim = ModuleStaticDistributionAssignmentClaimCommand {
+            node_id: "fixture-node".into(),
+            agent_id: "fixture-agent".into(),
+        };
+        auth.deny_on(2);
+        assert!(matches!(
+            service.claim_assignment(claim.clone()).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+        ));
+        assert!(
+            service.get(receipt.rollout_id).await.unwrap().assignments[0]
+                .active_claim_id
+                .is_none()
+        );
+        auth.deny_on(0);
+        let work = service.claim_assignment(claim).await.unwrap().unwrap();
+        assert_eq!(work.rollout.rollout_id, receipt.rollout_id);
+        let heartbeat = ModuleStaticDistributionAssignmentHeartbeatCommand {
+            claim_id: work.claim_id,
+            agent_id: "fixture-agent".into(),
+        };
+        auth.deny_on(2);
+        assert!(matches!(
+            service.heartbeat_assignment(heartbeat).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+        ));
+        assert_eq!(
+            service.get(receipt.rollout_id).await.unwrap().assignments[0].claim_expires_at,
+            Some(work.lease_expires_at)
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
+    async fn postgres_concurrent_rollout_request_replays_under_owner_fence() {
+        use sea_orm::ConnectOptions;
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+        let admin = Database::connect(&url).await.unwrap();
+        let schema = format!("rollout_request_{}", Uuid::new_v4().simple());
+        admin
+            .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
+        let mut options = ConnectOptions::new(url);
+        options.set_schema_search_path(&schema).max_connections(4);
+        let db = Database::connect(options).await.unwrap();
+        crate::distribution_bootstrap::tests::setup_owner_schema(&db).await;
+        let command = admitted_rollout_probe(&db, 'a').await;
+        let service = super::SeaOrmModuleStaticDistributionRolloutService::with_infrastructure(
+            db.clone(),
+            RolloutAuthorityProbe::default(),
+            RolloutProbeTopology(Some(Arc::new(tokio::sync::Barrier::new(2)))),
+            ControlPlaneInfrastructure::for_database(db.clone()),
+        );
+        let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(
+                service.request(command.clone()),
+                service.request(command.clone())
+            )
+        })
+        .await
+        .unwrap();
+        let (first, second) = (first.unwrap(), second.unwrap());
+        assert_ne!(first.created, second.created);
+        assert_eq!(first.rollout_id, second.rollout_id);
+        assert_eq!(service.state().await.unwrap().revision, 1);
+        db.close().await.unwrap();
+        admin
+            .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     fn digest(character: char) -> String {

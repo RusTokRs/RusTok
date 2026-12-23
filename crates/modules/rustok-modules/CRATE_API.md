@@ -590,6 +590,14 @@ restart evidence remains open. See the [Inventory packet](../rustok-inventory/co
   database wall clock after acquiring both state fences and before commit.
   Exact bootstrap replay requires matching persisted signed material and
   a still-fresh target. Neither path activates a running release.
+- `ModuleStaticDistributionRolloutAuthorizer` receives the owner transaction
+  for command/request, staging, recovery and assignment authorization.
+  Implementations acquire authority before owner locks and revalidate it on
+  the same transaction before commit, including replay; topology resolution
+  is outside the transaction. The exact observed serving rollout, not the
+  release-admission predecessor hint, is rollback lineage. Assignment leases
+  and observed release state are database authority only, not physical
+  process supervision.
 
 ### Transaction-bound serving static policy
 

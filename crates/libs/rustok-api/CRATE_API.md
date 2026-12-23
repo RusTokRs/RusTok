@@ -15,6 +15,7 @@ Deliberate public modules and exports:
 
 - `context` — typed request contexts for multi-tenant and channel-aware execution:
   - `RequestContext` — trusted scope data without server features; Axum extraction remains server-only.
+  - `context::is_oauth_scope_token`, `parse_oauth_scope_parameter`, and `scope_matches` — pure scope syntax and matching helpers available without server features; authorization and HTTP extraction remain server-only.
   - `TenantContext`, `OptionalTenant`, `TenantContextExt`
   - `AuthContext`, `AuthPrincipalContext`, `AuthPrincipalKind`, `OptionalAuthContext`
   - `ChannelContext`, `ChannelResolutionOutcome`, `OptionalChannel`

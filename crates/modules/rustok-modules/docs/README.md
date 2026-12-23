@@ -2462,11 +2462,46 @@ one receipt; replay requires the original signed build, completion and
 release/admission evidence and a still-fresh target. Ordinary release
 admission cannot authorize a signed-bootstrap preparation.
 
-The owner operations do not establish production authorizer/installer
-composition or outside-candidate process observation. Release lineage
-currently records a predecessor on admission; reconciliation with the
-serving predecessor at transition and revocation of a recovery source
-(not just its target) remain open rollout safety work.
+The owner operations do not establish production release authorizer/installer
+composition or outside-candidate process observation.
+
+### Static rollout authority, lineage and revocation
+
+Rollout request, staging, recovery, claim, heartbeat and report use
+transaction-local command authorization before owner locks and recheck
+authority immediately before commit, including exact replay. Topology
+resolution runs outside the transaction; the owner reauthorizes and compares
+the release before persisting a decision. The signed installer adapters use
+the database wall clock for their signed validity windows. Request receipts
+retain exact trace and correlation identity; a historical replay is not
+a new deployment permission. Install observation authorizes on the same
+transaction and holds the release and rollout state fences.
+
+The current release-admission revision must be selectable at request. An older admitted candidate
+whose selection revision was invalidated cannot be silently reselected; a
+separate current-policy reapproval contract remains open.
+Admission-time predecessor is retained only as historical evidence. The
+direct predecessor is the exact converged observed rollout whose release
+is Active under the locked release head. Recovery follows the recorded
+source rollout's direct predecessor and validates the retained assignments;
+convergence never derives rollback authority from admission lineage.
+An absent or contradictory serving observation denies a new serving
+predecessor selection. Rollout revisions advance from retained owner
+history under the state fence, even after revocation clears desired/observed
+heads. Subsequent native work remains preparation-only unless a separately
+authorized execution path is admitted.
+
+Target or source revocation invalidates matching in-flight work; an unrelated
+revocation also advances the frozen release-state revision, so any affected
+Preparing/Activating rollout is settled as Failed rather than stranded.
+Unrelated serving heads and active-release reconvergence are preserved.
+A retained predecessor's unhealthy observation also settles its staged
+candidate as Failed; it does not prove a stopped process. Exact claim/renewal and a report's
+original claim deadline are checked immediately before successful commit;
+renewals preserve the greater persisted deadline across backwards database
+clock movement. A lost lease or database revocation is not process exit,
+traffic withdrawal or a rollback authorization. Physical supervision and
+sustained Recovery activation are still distinct, unfinished evidence lanes.
 
 ### Schedule digest upgrade note (R3-41)
 

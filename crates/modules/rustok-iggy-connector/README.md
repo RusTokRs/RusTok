@@ -36,6 +36,9 @@
   operator-managed Iggy deployment.
 - Can be reused by other transport experiments without pulling in `rustok-iggy` transport policy.
 - Keeps Iggy SDK specifics and connector-mode switching out of higher-level runtime crates.
+- Schema-only consumers compile without the `iggy` SDK feature: broker topology
+  and configuration state is present only in SDK builds. Connection admission
+  remains an explicit configuration error when the SDK is absent.
 
 ## Docs
 

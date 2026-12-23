@@ -350,7 +350,7 @@ async fn loopback_window_waits_for_independent_decision_then_drains_the_exact_pi
     impl Drop for Root {
         fn drop(&mut self) {
             if let Err(error) = std::fs::remove_dir_all(&self.0) {
-                eprintln!("could not remove the loopback test directory: {error}");
+                tracing::warn!(%error, "could not remove the loopback test directory");
             }
         }
     }
