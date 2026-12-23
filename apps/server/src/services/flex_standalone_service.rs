@@ -96,20 +96,16 @@ impl FlexStandaloneSeaOrmService {
     }
 
     async fn get_schema_or_not_found(
-        &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         schema_id: Uuid,
     ) -> Result<flex_schemas::Model, FlexError> {
         flex_schemas::Entity::find_by_id(schema_id)
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(txn)
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?
             .ok_or(FlexError::NotFound(schema_id))
-    }
-
-    async fn tenant_default_locale(&self, tenant_id: Uuid) -> Result<String, FlexError> {
-        tenant_default_locale_on(&self.db, tenant_id).await
     }
 
     pub fn select_schema_translation<'a>(
@@ -120,7 +116,7 @@ impl FlexStandaloneSeaOrmService {
     }
 
     async fn load_schema_translation_map(
-        &self,
+        txn: &DatabaseTransaction,
         schema_ids: &[Uuid],
     ) -> Result<HashMap<Uuid, Vec<flex_schema_translations::Model>>, FlexError> {
         if schema_ids.is_empty() {
@@ -129,7 +125,9 @@ impl FlexStandaloneSeaOrmService {
 
         let rows = flex_schema_translations::Entity::find()
             .filter(flex_schema_translations::Column::SchemaId.is_in(schema_ids.iter().copied()))
-            .all(&self.db)
+            .order_by_asc(flex_schema_translations::Column::SchemaId)
+            .order_by_asc(flex_schema_translations::Column::Locale)
+            .all(txn)
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
 
@@ -183,6 +181,8 @@ impl FlexStandaloneSeaOrmService {
         let rows = flex_entry_localized_values::Entity::find()
             .filter(flex_entry_localized_values::Column::TenantId.eq(tenant_id))
             .filter(flex_entry_localized_values::Column::EntryId.is_in(entry_ids.iter().copied()))
+            .order_by_asc(flex_entry_localized_values::Column::EntryId)
+            .order_by_asc(flex_entry_localized_values::Column::Locale)
             .all(db)
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
@@ -201,25 +201,33 @@ impl FlexStandaloneSeaOrmService {
 impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
     async fn list_schemas(&self, tenant_id: Uuid) -> Result<Vec<flex::FlexSchemaView>, FlexError> {
         validate_standalone_uuid(tenant_id, "tenant_id")?;
-        let preferred_locale = self.tenant_default_locale(tenant_id).await?;
+        let txn = super::read_snapshot::begin_read_snapshot(&self.db)
+            .await
+            .map_err(|e| FlexError::Database(e.to_string()))?;
+        let preferred_locale = tenant_default_locale_on(&txn, tenant_id).await?;
         let rows = flex_schemas::Entity::find()
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
             .order_by_asc(flex_schemas::Column::Slug)
-            .all(&self.db)
+            .all(&txn)
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
 
         let schema_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-        let translations = self.load_schema_translation_map(&schema_ids).await?;
+        let translations = Self::load_schema_translation_map(&txn, &schema_ids).await?;
 
-        rows.into_iter()
+        let views = rows
+            .into_iter()
             .map(|row| {
                 let translation = translations
                     .get(&row.id)
                     .and_then(|items| Self::select_schema_translation(items, &preferred_locale));
                 flex::standalone_schema_view_from_source(&row, translation)
             })
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        txn.commit()
+            .await
+            .map_err(|e| FlexError::Database(e.to_string()))?;
+        Ok(views)
     }
 
     async fn find_schema(
@@ -229,26 +237,33 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
     ) -> Result<Option<flex::FlexSchemaView>, FlexError> {
         validate_standalone_uuid(tenant_id, "tenant_id")?;
         validate_standalone_uuid(schema_id, "schema_id")?;
-        let preferred_locale = self.tenant_default_locale(tenant_id).await?;
+        let txn = super::read_snapshot::begin_read_snapshot(&self.db)
+            .await
+            .map_err(|e| FlexError::Database(e.to_string()))?;
+        let preferred_locale = tenant_default_locale_on(&txn, tenant_id).await?;
         let row = flex_schemas::Entity::find_by_id(schema_id)
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(&txn)
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
 
         let Some(row) = row else {
+            txn.commit()
+                .await
+                .map_err(|e| FlexError::Database(e.to_string()))?;
             return Ok(None);
         };
 
-        let translations = self.load_schema_translation_map(&[row.id]).await?;
+        let translations = Self::load_schema_translation_map(&txn, &[row.id]).await?;
         let translation = translations
             .get(&row.id)
             .and_then(|items| Self::select_schema_translation(items, &preferred_locale));
 
-        Ok(Some(flex::standalone_schema_view_from_source(
-            &row,
-            translation,
-        )?))
+        let view = flex::standalone_schema_view_from_source(&row, translation)?;
+        txn.commit()
+            .await
+            .map_err(|e| FlexError::Database(e.to_string()))?;
+        Ok(Some(view))
     }
 
     async fn create_schema(
@@ -435,8 +450,11 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
     ) -> Result<Vec<flex::FlexEntryView>, FlexError> {
         validate_standalone_uuid(tenant_id, "tenant_id")?;
         validate_standalone_uuid(schema_id, "schema_id")?;
-        let preferred_locale = self.tenant_default_locale(tenant_id).await?;
-        let schema = self.get_schema_or_not_found(tenant_id, schema_id).await?;
+        let txn = super::read_snapshot::begin_read_snapshot(&self.db)
+            .await
+            .map_err(|e| FlexError::Database(e.to_string()))?;
+        let preferred_locale = tenant_default_locale_on(&txn, tenant_id).await?;
+        let schema = Self::get_schema_or_not_found(&txn, tenant_id, schema_id).await?;
         let localized_keys =
             flex::standalone_localized_field_keys(&schema.build_custom_fields_schema()?);
 
@@ -444,14 +462,15 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
             .filter(flex_entries::Column::TenantId.eq(tenant_id))
             .filter(flex_entries::Column::SchemaId.eq(schema_id))
             .order_by_asc(flex_entries::Column::CreatedAt)
-            .all(&self.db)
+            .order_by_asc(flex_entries::Column::Id)
+            .all(&txn)
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
 
         let entry_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-        let localized = Self::load_entry_localization_map(&self.db, tenant_id, &entry_ids).await?;
+        let localized = Self::load_entry_localization_map(&txn, tenant_id, &entry_ids).await?;
 
-        Ok(rows
+        let views = rows
             .into_iter()
             .map(|row| {
                 let localized_data = localized
@@ -460,7 +479,11 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
                     .map(|item| &item.data);
                 flex::standalone_entry_view_from_source(&row, localized_data, &localized_keys)
             })
-            .collect())
+            .collect();
+        txn.commit()
+            .await
+            .map_err(|e| FlexError::Database(e.to_string()))?;
+        Ok(views)
     }
 
     async fn find_entry(
@@ -472,32 +495,38 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         validate_standalone_uuid(tenant_id, "tenant_id")?;
         validate_standalone_uuid(schema_id, "schema_id")?;
         validate_standalone_uuid(entry_id, "entry_id")?;
-        let preferred_locale = self.tenant_default_locale(tenant_id).await?;
-        let schema = self.get_schema_or_not_found(tenant_id, schema_id).await?;
+        let txn = super::read_snapshot::begin_read_snapshot(&self.db)
+            .await
+            .map_err(|e| FlexError::Database(e.to_string()))?;
+        let preferred_locale = tenant_default_locale_on(&txn, tenant_id).await?;
+        let schema = Self::get_schema_or_not_found(&txn, tenant_id, schema_id).await?;
         let localized_keys =
             flex::standalone_localized_field_keys(&schema.build_custom_fields_schema()?);
         let row = flex_entries::Entity::find_by_id(entry_id)
             .filter(flex_entries::Column::TenantId.eq(tenant_id))
             .filter(flex_entries::Column::SchemaId.eq(schema_id))
-            .one(&self.db)
+            .one(&txn)
             .await
             .map_err(|e| FlexError::Database(e.to_string()))?;
 
         let Some(row) = row else {
+            txn.commit()
+                .await
+                .map_err(|e| FlexError::Database(e.to_string()))?;
             return Ok(None);
         };
 
-        let localized = Self::load_entry_localization_map(&self.db, tenant_id, &[row.id]).await?;
+        let localized = Self::load_entry_localization_map(&txn, tenant_id, &[row.id]).await?;
         let localized_data = localized
             .get(&row.id)
             .and_then(|items| Self::select_entry_localization(items, &preferred_locale))
             .map(|item| &item.data);
 
-        Ok(Some(flex::standalone_entry_view_from_source(
-            &row,
-            localized_data,
-            &localized_keys,
-        )))
+        let view = flex::standalone_entry_view_from_source(&row, localized_data, &localized_keys);
+        txn.commit()
+            .await
+            .map_err(|e| FlexError::Database(e.to_string()))?;
+        Ok(Some(view))
     }
 
     async fn create_entry(
@@ -1268,6 +1297,113 @@ mod tests {
             .await
             .expect("entry lookup should succeed");
         assert!(entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn standalone_reads_have_stable_fallbacks_and_entry_order() {
+        let db = setup_standalone_test_db().await;
+        let tenant_id = Uuid::new_v4();
+        let schema_id = Uuid::new_v4();
+        seed_test_schema(&db, tenant_id, schema_id).await;
+        let service = FlexStandaloneSeaOrmService::new(
+            db.clone(),
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        );
+        // No English copy exists, so the final fallback must use a stable
+        // order instead of whichever row the storage optimizer returns first.
+        let now = Utc::now().fixed_offset();
+        let schema_row = flex_schemas::Entity::find_by_id(schema_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut fields =
+            flex::parse_standalone_fields_config(schema_row.fields_config.clone()).unwrap();
+        fields[0].is_localized = true;
+        let mut schema: flex_schemas::ActiveModel = schema_row.into();
+        schema.fields_config = Set(flex::serialize_standalone_fields_config(fields).unwrap());
+        schema.update(&db).await.unwrap();
+        for (locale, name) in [("ru", "Russian"), ("fr", "French")] {
+            flex_schema_translations::ActiveModel {
+                schema_id: Set(schema_id),
+                locale: Set(locale.into()),
+                name: Set(name.into()),
+                description: Set(None),
+                created_at: Set(now),
+                updated_at: Set(now),
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+        }
+        let ids = [Uuid::from_u128(20), Uuid::from_u128(10)];
+        for entry_id in ids {
+            flex_entries::ActiveModel {
+                id: Set(entry_id),
+                tenant_id: Set(tenant_id),
+                schema_id: Set(schema_id),
+                entity_type: Set(None),
+                entity_id: Set(None),
+                data: Set(json!({})),
+                status: Set("draft".into()),
+                created_at: Set(now),
+                updated_at: Set(now),
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+            for (locale, title) in [("ru", "Russian"), ("fr", "French")] {
+                flex_entry_localized_values::ActiveModel {
+                    entry_id: Set(entry_id),
+                    locale: Set(locale.into()),
+                    tenant_id: Set(tenant_id),
+                    data: Set(json!({"title": title})),
+                    created_at: Set(now),
+                    updated_at: Set(now),
+                }
+                .insert(&db)
+                .await
+                .unwrap();
+            }
+        }
+        assert_eq!(
+            service.list_schemas(tenant_id).await.unwrap()[0].name,
+            "French"
+        );
+        assert_eq!(
+            service
+                .find_schema(tenant_id, schema_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .name,
+            "French"
+        );
+
+        let entries = service.list_entries(tenant_id, schema_id).await.unwrap();
+        assert_eq!(
+            entries.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            vec![ids[1], ids[0]]
+        );
+        for entry in entries {
+            assert_eq!(entry.data, json!({"title": "French"}));
+            assert_eq!(
+                service
+                    .find_entry(tenant_id, schema_id, entry.id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .data,
+                entry.data
+            );
+        }
+        assert!(
+            service
+                .find_entry(tenant_id, schema_id, Uuid::new_v4())
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
