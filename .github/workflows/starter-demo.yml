@@ -17,6 +17,8 @@ on:
       - "crates/utils/rustok-cli/src/main.rs"
       - "crates/utils/rustok-cli-registry/**"
       - "scripts/build/prepare-installer-build.py"
+      - "scripts/verify/verify-digital-keys-pilot.py"
+      - "scripts/tests/test_digital_keys_pilot.py"
       - "crates/modules/rustok-forum/Cargo.toml"
       - "crates/modules/rustok-forum/storefront/Cargo.toml"
       - "crates/modules/rustok-navigation/Cargo.toml"
@@ -41,6 +43,8 @@ on:
       - "crates/utils/rustok-cli/src/main.rs"
       - "crates/utils/rustok-cli-registry/**"
       - "scripts/build/prepare-installer-build.py"
+      - "scripts/verify/verify-digital-keys-pilot.py"
+      - "scripts/tests/test_digital_keys_pilot.py"
       - "crates/modules/rustok-forum/Cargo.toml"
       - "crates/modules/rustok-forum/storefront/Cargo.toml"
       - "crates/modules/rustok-navigation/Cargo.toml"
@@ -146,6 +150,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: installer-build-input
+      - name: Verify stock Content demo comparison runner contract
+        run: python3 -m unittest discover -s scripts/tests -p test_digital_keys_pilot.py
       - name: Resolve exact Core, Content, Digital Case and combined build input
         run: cargo test --locked -p rustok-manifest --bin rustok-release-composition installer_build_plan_requires_exact_named_cli_profiles
       - name: Stage and validate exact manifest bytes without linking
@@ -160,3 +166,6 @@ jobs:
           test ! -e "$RUNNER_TEMP/rejected"
       - name: Compile independent installer CLI identity probe
         run: cargo check --locked -p rustok-cli --bin rustok-cli --no-default-features --features content,digital-case
+      - name: Compile signed PostgreSQL native install fixture without executing it
+        if: github.event_name == 'workflow_dispatch'
+        run: cargo check --locked -p rustok-installer-persistence --test postgres_base_distribution_import --no-default-features
