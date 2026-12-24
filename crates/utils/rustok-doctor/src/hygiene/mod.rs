@@ -1357,6 +1357,7 @@ fn scan_crate_source_observed(
             ast_findings.extend(ast::url_owner::scan(path, &parsed));
             ast_findings.extend(ast::http_body_owner::scan(path, &parsed));
             ast_findings.extend(ast::permit_owner::scan(path, &parsed));
+            ast_findings.extend(ast::mounted_secret::scan_startup(path, &parsed));
             if path.ends_with(Path::new("crates/modules/rustok-auth/src/credentials.rs")) {
                 ast_findings.extend(ast::auth_crypto::scan(&parsed));
             } else if path.ends_with(Path::new("crates/utils/rustok-secrets/src/lib.rs")) {

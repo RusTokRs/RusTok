@@ -2821,6 +2821,55 @@ governance passed. Full package/runtime/CI suites remain with the
 maintainer. D07.1 remains open for evidence-backed residual safety
 contracts; D08 remains conditional on managed Rust CodeQL evidence.
 
+### D07.6/D07.7: bound deployment and installer credential files — 2026-12-24
+
+Input main `aebc0e82331ba374375de229e8e26256994507ba`.
+The prior workload credential detector covers Rustok Secrets remote
+resolver token/CA reads, not the AI deployment's configured static
+Vault token or installer-local files. The AI owner contract makes
+`RUSTOK_AI_SECRET_RESOLVERS_JSON` process-owned; tenant profiles
+cannot choose its Vault token file. The installer owner contract
+resolves operator-managed file/mounted-file/dotenv secret references
+during apply, before validating the database URL and administrator
+password. Three direct whole-file reads lack a visible enforced
+byte budget: AI `runtime_extensions.rs:283`, installer
+`secrets.rs:91` and `:115`. Trimming a token or parsing a selected
+dotenv key after reading the complete file is not a byte limit.
+No tenant-controlled path, actual oversized deployed input or
+credential disclosure is asserted.
+
+Reuse `P-RUST-FULL-STREAM-BUFFER` without changing its security
+classification or catalog ID. Recognize the exact owner paths and
+root functions, direct qualified std whole-file read with mapped
+error propagation, AI token/file match and SecretString conversion,
+installer direct path parameter or dotenv reference split before
+reading. Unknown owners, conditional/generic functions, alternate
+paths, bounded helpers and ambiguous std imports are outside the
+selector. Reuse the existing bounded import-shadow guard, now
+including grouped `self` imports of a name std. Keep the separate
+mounted-path and remote projected-volume contracts unchanged.
+The detector is not type resolution, generic file taint
+analysis, or a numerical limit for all credential formats.
+
+**Independent evidence:** real standard whole-file and bounded
+File::take helpers on a synthetic dotenv file. Whole-file reading
+materializes beyond a fixture-only 4 KiB comparison cap even when
+the desired key appears first. Maximum-plus-one reading rejects
+oversize and invalid UTF-8, accepts exactly the cap and rejects
+cap-plus-one. Path selection, special-file admission and rotation
+remain separately owned; no real secrets or external services used.
+
+**Verification:** five focused hygiene tests (including independent
+filesystem fixture and existing remote/stdlib-import regressions),
+30 security CLI tests, strict scoped Clippy and rustfmt passed.
+Across 39 selected scopes at input main, 4,637 Rust files, all
+1,684 previous complete findings preserved, exactly three new
+setup-file candidates, zero AST parse failures. Security coverage
+JSON is identical (56 executable IDs). Documentation verified.
+No owner code, dependency pins, or CI/gate changes; full package
+and runtime suites remain with the maintainer. D07 families remain
+open for residual evidence; D08 remains conditional on Rust CodeQL.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

@@ -9087,3 +9087,30 @@ impl Provider {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn setup_credential_file_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/utils/rustok-installer/src/secrets.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"fn read_secret_file(path: &str, label: &str) -> Result<String, SecretResolutionError> {
+    let value = std::fs::read_to_string(path).map_err(|e| wrap(label, e, "SYNTHETIC_SETUP_SENTINEL"))?;
+    Ok(value)
+}
+"#,
+    ).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_SETUP_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_SETUP_SENTINEL"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-FULL-STREAM-BUFFER";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+}

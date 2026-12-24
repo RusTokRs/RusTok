@@ -1,6 +1,7 @@
 //! The remote secret resolver's constructor-selected workload token and CA
 //! files have a separate size contract from tenant-selected mounted secrets.
 //! Do not infer path injection or prohibit projected-volume symlink rotation.
+use std::path::Path;
 use syn::spanned::Spanned;
 use syn::{Expr, Item, Member, Pat, Stmt, UseTree};
 
@@ -252,4 +253,178 @@ pub(in crate::hygiene) fn scan(file: &syn::File) -> Vec<AstFinding> {
         }
     }
     findings
+}
+
+// Operator-selected setup credentials have the same whole-file resource
+// boundary, but are not tenant-selected paths or fixed in-cluster CA files.
+fn direct_setup_read(expr: &Expr, expected_path: &str) -> Option<usize> {
+    let Expr::Try(propagate) = expr else {
+        return None;
+    };
+    let map = method(&propagate.expr, "map_err", 1)?;
+    if conditional_attributes(&propagate.attrs)
+        || !matches!(&map.args[0], Expr::Closure(closure) if !conditional_attributes(&closure.attrs))
+    {
+        return None;
+    }
+    let read = qualified_call(&map.receiver, &["std", "fs", "read_to_string"], 1)?;
+    path_expr(&read.args[0], &[expected_path]).then_some(read.span().start().line)
+}
+
+fn plain_binding(pat: &Pat, name: &str) -> bool {
+    matches!(pat, Pat::Ident(binding) if binding.ident == name
+        && binding.by_ref.is_none() && binding.mutability.is_none()
+        && binding.subpat.is_none() && !conditional_attributes(&binding.attrs))
+}
+
+fn none_pattern(pat: &Pat) -> bool {
+    plain_binding(pat, "None")
+        || matches!(pat, Pat::Path(path) if path.qself.is_none()
+            && !conditional_attributes(&path.attrs) && path.path.is_ident("None"))
+}
+
+fn vault_setup_read(function: &syn::ItemFn) -> Option<usize> {
+    if !parameter_at(function, 0, "token_env") || !parameter_at(function, 1, "token_file") {
+        return None;
+    }
+    let first = function.block.stmts.first()?;
+    let Expr::Match(selection) = named_local(first, "token", true)? else {
+        return None;
+    };
+    let Expr::Tuple(pair) = selection.expr.as_ref() else {
+        return None;
+    };
+    if conditional_attributes(&selection.attrs)
+        || conditional_attributes(&pair.attrs)
+        || pair.elems.len() != 2
+        || !path_expr(&pair.elems[0], &["token_env"])
+        || !path_expr(&pair.elems[1], &["token_file"])
+    {
+        return None;
+    }
+    for arm in &selection.arms {
+        let Pat::Tuple(pattern) = &arm.pat else {
+            continue;
+        };
+        if conditional_attributes(&arm.attrs)
+            || conditional_attributes(&pattern.attrs)
+            || pattern.elems.len() != 2
+            || !none_pattern(&pattern.elems[0])
+            || !matches!(&pattern.elems[1], Pat::TupleStruct(some) if some.qself.is_none()
+                && some.path.is_ident("Some") && !conditional_attributes(&some.attrs)
+                && some.elems.len() == 1 && plain_binding(&some.elems[0], "path"))
+        {
+            continue;
+        }
+        let Some(value) = qualified_call(&arm.body, &["Some"], 1)
+            .and_then(|some| qualified_call(&some.args[0], &["SecretString", "from"], 1))
+            .and_then(|secret| method(&secret.args[0], "to_string", 0))
+            .and_then(|owned| method(&owned.receiver, "trim", 0))
+            .and_then(|trim| direct_setup_read(&trim.receiver, "path"))
+        else {
+            continue;
+        };
+        return Some(value);
+    }
+    None
+}
+
+fn parameter_at(function: &syn::ItemFn, index: usize, name: &str) -> bool {
+    matches!(function.sig.inputs.iter().nth(index), Some(syn::FnArg::Typed(arg))
+        if !conditional_attributes(&arg.attrs) && plain_binding(&arg.pat, name))
+}
+
+fn installer_setup_read(function: &syn::ItemFn, dotenv: bool) -> Option<usize> {
+    let target = if dotenv { "contents" } else { "value" };
+    let path_index = if dotenv {
+        // The visible owner splits the reference at '#' before inspecting
+        // the path/key and directly materializing contents. Require that
+        // origin; a reassigned or unrelated path is not inferred.
+        if !parameter_at(function, 0, "reference_key") {
+            return None;
+        }
+        let Stmt::Local(split) = function.block.stmts.first()? else {
+            return None;
+        };
+        let Pat::Tuple(pair) = &split.pat else {
+            return None;
+        };
+        let init = split.init.as_ref()?;
+        if conditional_attributes(&split.attrs)
+            || conditional_attributes(&pair.attrs)
+            || pair.elems.len() != 2
+            || !plain_binding(&pair.elems[0], "path")
+            || !plain_binding(&pair.elems[1], "key")
+            || init.diverge.is_some()
+        {
+            return None;
+        }
+        let fallback = method(&init.expr, "unwrap_or", 1)?;
+        let split = method(&fallback.receiver, "split_once", 1)?;
+        if !path_expr(&split.receiver, &["reference_key"])
+            || !matches!(&split.args[0], Expr::Lit(literal) if matches!(&literal.lit, syn::Lit::Char(ch) if ch.value() == '#'))
+            || !matches!(
+                function.block.stmts.get(1),
+                Some(Stmt::Expr(Expr::If(_), _))
+            )
+        {
+            return None;
+        }
+        2
+    } else {
+        if !parameter_at(function, 0, "path") {
+            return None;
+        }
+        0
+    };
+    named_local(function.block.stmts.get(path_index)?, target, true)
+        .and_then(|expr| direct_setup_read(expr, "path"))
+}
+
+fn std_shadowed(file: &syn::File) -> bool {
+    let mut budget = 1024;
+    file.items.iter().any(|item| match item {
+        Item::Mod(module) => module.ident == "std",
+        Item::Type(ty) => ty.ident == "std",
+        Item::Struct(item) => item.ident == "std",
+        Item::Enum(item) => item.ident == "std",
+        Item::Union(item) => item.ident == "std",
+        Item::Trait(item) => item.ident == "std",
+        Item::ExternCrate(item) => item.rename.as_ref().is_some_and(|(_, name)| name == "std"),
+        Item::Use(item) => {
+            super::super::rust_patterns::imports_possible_std_shadow(&item.tree, &mut budget)
+        }
+        _ => false,
+    })
+}
+
+pub(in crate::hygiene) fn scan_startup(path: &Path, file: &syn::File) -> Vec<AstFinding> {
+    let ai = path.ends_with("crates/modules/rustok-ai/src/runtime_extensions.rs");
+    let installer = path.ends_with("crates/utils/rustok-installer/src/secrets.rs");
+    if (!ai && !installer) || std_shadowed(file) {
+        return Vec::new();
+    }
+    file.items.iter().filter_map(|item| {
+        let Item::Fn(function) = item else { return None };
+        if conditional_attributes(&function.attrs)
+            || !function.sig.generics.params.is_empty()
+            || function.sig.asyncness.is_some()
+        {
+            return None;
+        }
+        let (line, name) = match (ai, function.sig.ident.to_string().as_str()) {
+            (true, "vault_auth") => (vault_setup_read(function)?, "Vault Token File Materialized Without Visible Byte Limit"),
+            (false, "read_secret_file") => (installer_setup_read(function, false)?, "Installer Secret File Materialized Without Visible Byte Limit"),
+            (false, "read_dotenv_secret") => (installer_setup_read(function, true)?, "Installer Dotenv File Materialized Without Visible Byte Limit"),
+            _ => return None,
+        };
+        Some(AstFinding {
+            line,
+            pattern_id: RUST_FULL_STREAM_BUFFER,
+            rule_name: name,
+            severity: Severity::Medium,
+            message: "The recognized setup credential reader consumes an operator-selected file to completion without a visible enforced byte budget. Subsequent credential validation or dotenv key selection does not bound that read.".to_owned(),
+            suggested_fix: "Use an owner-approved regular-file and maximum-plus-one byte admission policy before materializing the credential or dotenv file, preserving UTF-8, newline, key selection and typed failure behavior.".to_owned(),
+        })
+    }).collect()
 }

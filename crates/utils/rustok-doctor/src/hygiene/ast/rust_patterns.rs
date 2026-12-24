@@ -1,6 +1,7 @@
 use super::{AstFinding, Severity, is_test_item};
 
 mod blocking_helpers;
+pub(super) use blocking_helpers::imports_possible_std_shadow;
 mod client_builds;
 mod json_copy;
 mod json_digest;

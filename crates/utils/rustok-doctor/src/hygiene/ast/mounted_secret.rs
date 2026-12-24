@@ -9,7 +9,7 @@ use crate::catalog::rule::MOUNTED_SECRET_READ_BOUNDARY;
 use crate::syntax::{conditional_attributes, expression_attributes};
 
 mod remote_credential;
-pub(in crate::hygiene) use remote_credential::scan as scan_remote;
+pub(in crate::hygiene) use remote_credential::{scan as scan_remote, scan_startup};
 
 fn path_is(path: &syn::Path, names: &[&str]) -> bool {
     path.segments.len() == names.len()

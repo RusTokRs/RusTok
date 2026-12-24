@@ -9880,3 +9880,103 @@ mod adapters {
         assert!(selected(&variant).is_empty(), "{variant}");
     }
 }
+
+#[test]
+fn setup_credential_whole_file_reads_reuse_existing_budget_rule() {
+    let ai_path = "crates/modules/rustok-ai/src/runtime_extensions.rs";
+    let installer_path = "crates/utils/rustok-installer/src/secrets.rs";
+    let ai = r#"fn vault_auth(token_env: Option<String>, token_file: Option<PathBuf>) -> AiResult<VaultAuth> {
+    let token = match (token_env, token_file) {
+        (None, Some(path)) => Some(SecretString::from(
+            std::fs::read_to_string(path).map_err(|e| AiError::InvalidConfig(e.to_string()))?.trim().to_string(),
+        )),
+        _ => None,
+    };
+    finish(token)
+}
+"#;
+    let installer = r#"fn read_secret_file(path: &str, label: &str) -> Result<String, SecretResolutionError> {
+    let value = std::fs::read_to_string(path).map_err(|e| wrap(label, e))?;
+    Ok(strip_secret_newline(value))
+}
+fn read_dotenv_secret(reference_key: &str, label: &str) -> Result<String, SecretResolutionError> {
+    let (path, key) = reference_key.split_once('#').unwrap_or((".env", reference_key));
+    if path.is_empty() || key.is_empty() { return Err(bad()); }
+    let contents = std::fs::read_to_string(path).map_err(|e| wrap(label, e))?;
+    parse_dotenv_value(&contents, key)
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(ai_path, ai), [4]);
+    assert_eq!(selected(installer_path, installer), [2, 8]);
+    for source in [
+        ai.replace("std::fs::read_to_string(path)", "bounded_token(path)"),
+        ai.replace("(None, Some(path))", "(None, Some(other))"),
+        ai.replace("vault_auth", "unrelated"),
+        ai.replace("fn vault_auth", "#[cfg(test)] fn vault_auth"),
+        format!("use fake::std;\n{ai}"),
+        format!("use fake::std::{{self}};\n{ai}"),
+        format!("mod std {{}}\n{ai}"),
+    ] {
+        assert!(selected(ai_path, &source).is_empty(), "{source}");
+    }
+    assert!(selected("src/runtime_extensions.rs", ai).is_empty());
+    assert!(selected("src/secrets.rs", installer).is_empty());
+    assert!(
+        selected(
+            installer_path,
+            &installer.replace("std::fs::read_to_string(path)", "bounded_read(path)")
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        selected(
+            installer_path,
+            &installer.replace("let (path, key)", "let (other, key)")
+        ),
+        [2]
+    );
+    assert_eq!(
+        selected(
+            installer_path,
+            &installer.replace("read_secret_file(path:", "read_secret_file(other:")
+        ),
+        [8]
+    );
+}
+
+#[test]
+fn setup_credential_dotenv_file_byte_budget_precedes_parse() {
+    use std::io::Read;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("synthetic.env");
+    let cap = 4096;
+    let contents = format!("TOKEN=synthetic\n#{}", "x".repeat(cap));
+    std::fs::write(&path, &contents).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().len() > cap);
+
+    // Compare the real std whole-file helper with a bounded read.
+    let limited = |path: &std::path::Path| -> std::io::Result<String> {
+        let mut buffer = Vec::new();
+        std::fs::File::open(path)?
+            .take((cap + 1) as u64)
+            .read_to_end(&mut buffer)?;
+        if buffer.len() > cap {
+            return Err(std::io::Error::other("fixture byte budget exceeded"));
+        }
+        String::from_utf8(buffer).map_err(std::io::Error::other)
+    };
+    assert!(limited(&path).is_err());
+    std::fs::write(&path, "x".repeat(cap)).unwrap();
+    assert_eq!(limited(&path).unwrap().len(), cap);
+    std::fs::write(&path, "x".repeat(cap + 1)).unwrap();
+    assert!(limited(&path).is_err());
+    std::fs::write(&path, [0xff]).unwrap();
+    assert!(limited(&path).is_err());
+}
