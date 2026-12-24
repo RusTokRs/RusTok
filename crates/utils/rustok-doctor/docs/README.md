@@ -295,8 +295,14 @@ dependency set or source files still trigger a scan in their own right.
 Paths from the base tree whose directory was replaced by a file count as
 deleted, not as scan errors.
 
-The scanner compares the two versions of each file in the same worker,
-rather than retaining every baseline finding until the current scan completes.
+The scanner compares the two versions of each file in the same worker.
+After admitting and scanning the baseline version in full, it consumes
+the scoped baseline findings into exact identity counts before reading the
+current version. Only distinct matching source/cause text and multiplicities
+survive; report-only file, line, fix and other evidence are discarded.
+This does not shorten current report text, change baseline equality, or
+bypass the per-version native finding budget. The compact identity map and
+current-version evidence still incur transient memory and allocator costs.
 Severity, confidence, and ignore filters happen after baseline matching, so
 those hidden findings still count toward the baseline's existing-findings total.
 The default code-quality scope and an explicit `--rule` selection apply before

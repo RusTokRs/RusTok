@@ -931,7 +931,7 @@ fn scan(
                                 heavy.as_ref(),
                             )?;
                             let ScannedSource {
-                                mut findings,
+                                findings,
                                 source,
                                 failure,
                             } = scanned;
@@ -939,10 +939,11 @@ fn scan(
                             // Do not hold a baseline source buffer while
                             // reserving the current version's input.
                             drop(source_buffer);
-                            findings.retain(|finding| in_report_scope(options, finding));
-                            (findings, failure)
+                            // Retain only exact multiset identities before scanning
+                            // the current version, not baseline report evidence.
+                            (BaselineMatches::new(findings, options), failure)
                         } else {
-                            (Vec::new(), None)
+                            (BaselineMatches::default(), None)
                         };
                         let dev_only = dev_only_crates_for_target(&target.path, manifests_ref)
                             .unwrap_or(empty_ref);
@@ -963,7 +964,7 @@ fn scan(
                         } = scanned;
                         // Compare like scopes before counting or canceling baseline matches.
                         findings.retain(|finding| in_report_scope(options, finding));
-                        let existing_findings = remove_existing(&mut findings, &previous);
+                        let existing_findings = previous.remove_existing(&mut findings);
                         findings.retain(|finding| selected_finding(options, finding));
                         if findings.len() < findings.capacity() / 2 || findings.is_empty() {
                             findings.shrink_to_fit();
@@ -1115,12 +1116,16 @@ fn scan(
     })
 }
 
-fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
-    if previous.is_empty() || findings.is_empty() {
-        return 0;
-    }
+type BaselineKind = (&'static str, &'static str, Severity, bool);
+type BaselineCauses = [BTreeMap<String, usize>; 2];
 
-    fn kind(finding: &Finding) -> (&'static str, &'static str, Severity, bool) {
+#[derive(Default)]
+struct BaselineMatches {
+    counts: BTreeMap<BaselineKind, BTreeMap<String, BaselineCauses>>,
+}
+
+impl BaselineMatches {
+    fn kind(finding: &Finding) -> BaselineKind {
         (
             finding.pattern_id,
             finding.rule_name,
@@ -1163,33 +1168,61 @@ fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
         }
     }
 
-    // Keep the diagnostic cause separate from the source text, without copying either.
-    let mut counts = BTreeMap::<_, BTreeMap<&str, [BTreeMap<&str, usize>; 2]>>::new();
-    for finding in previous {
-        let (category, message) = cause(finding);
-        *counts
-            .entry(kind(finding))
-            .or_default()
-            .entry(source_identity(finding))
-            .or_default()[category]
-            .entry(message)
-            .or_default() += 1;
+    fn new(findings: Vec<Finding>, options: &Options) -> Self {
+        let mut matches = Self::default();
+        for finding in findings {
+            if !in_report_scope(options, &finding) {
+                continue;
+            }
+            let kind = Self::kind(&finding);
+            let empty_source = Self::source_identity(&finding).is_empty();
+            let (category, cause) = Self::cause(&finding);
+            let message = if category == 0 {
+                finding.message
+            } else {
+                cause.to_owned()
+            };
+            let content = if empty_source {
+                String::new()
+            } else {
+                finding.content
+            };
+            // Owned keys use the original Strings whenever they are part
+            // of identity; duplicate observations share a single count.
+            // File, position, fix and other report-only evidence are freed.
+            *matches
+                .counts
+                .entry(kind)
+                .or_default()
+                .entry(content)
+                .or_default()[category]
+                .entry(message)
+                .or_default() += 1;
+        }
+        matches
     }
-    let before = findings.len();
-    findings.retain(|finding| {
-        let (category, message) = cause(finding);
-        let Some(count) = counts
-            .get_mut(&kind(finding))
-            .and_then(|sources| sources.get_mut(source_identity(finding)))
-            .and_then(|messages| messages[category].get_mut(message))
-            .filter(|count| **count > 0)
-        else {
-            return true;
-        };
-        *count -= 1;
-        false
-    });
-    before - findings.len()
+
+    fn remove_existing(mut self, findings: &mut Vec<Finding>) -> usize {
+        if self.counts.is_empty() || findings.is_empty() {
+            return 0;
+        }
+        let before = findings.len();
+        findings.retain(|finding| {
+            let (category, message) = Self::cause(finding);
+            let Some(count) = self
+                .counts
+                .get_mut(&Self::kind(finding))
+                .and_then(|sources| sources.get_mut(Self::source_identity(finding)))
+                .and_then(|messages| messages[category].get_mut(message))
+                .filter(|count| **count > 0)
+            else {
+                return true;
+            };
+            *count -= 1;
+            false
+        });
+        before - findings.len()
+    }
 }
 
 fn parse_severity(value: &str) -> Result<Severity, String> {
@@ -1761,6 +1794,38 @@ mod scan_worker_tests {
                 .unwrap_err()
                 .contains(&Path::new("src").join("Cargo.toml").display().to_string())
         );
+    }
+
+    #[test]
+    fn baseline_multiset_retains_only_distinct_invocation_identities() {
+        use super::{BaselineMatches, Options};
+        use crate::hygiene::scan_crate_source_with_status;
+        use std::{collections::BTreeSet, path::Path};
+
+        let invocation = "include!(\"local.rs\");";
+        let source = format!("{}\n", invocation.repeat(64));
+        let (findings, error) =
+            scan_crate_source_with_status(Path::new("old.rs"), &source, &BTreeSet::new());
+        assert!(error.is_none(), "{error:?}");
+        assert_eq!(findings.len(), 64);
+        let mut current = findings.clone();
+        for finding in &mut current {
+            finding.file = "new.rs".to_owned();
+            finding.line += 5;
+            finding.content = "different surrounding source".to_owned();
+        }
+        current.push(current[0].clone());
+        let expected = current[64].clone();
+
+        let matches = BaselineMatches::new(findings, &Options::default());
+        assert_eq!(matches.counts.len(), 1);
+        let sources = matches.counts.values().next().unwrap();
+        assert_eq!(sources.len(), 1);
+        let causes = &sources[""][0];
+        assert_eq!(causes.len(), 1);
+        assert_eq!(causes.values().copied().next(), Some(64));
+        assert_eq!(matches.remove_existing(&mut current), 64);
+        assert_eq!(current, vec![expected]);
     }
 
     #[test]

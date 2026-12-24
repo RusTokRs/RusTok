@@ -2617,6 +2617,62 @@ evidence and Git-reader/allocator costs, broader real-corpus release
 acceptance and any resulting concrete defects. The payload invariants
 are deliberately not an RSS guarantee.
 
+### D09: compact baseline identities before current scans — 2026-12-24
+
+Input main `a061d489165db2e9bcb456d597b416423643d9b9`. The per-version
+native limit caps accounted finding evidence at 32 MiB, but the worker
+previously kept all baseline report records alive while materializing
+the current version; only then did it build borrowed multiset counts.
+This is unnecessary retention even for a completely canceled report.
+Consume scoped baseline findings into the same exact multiset before
+reading the current version. Move the owned strings used for equality,
+share duplicate source/cause keys, retain the existing lexical guard
+normalization and include invocation identity, and discard file, line,
+fix and other report-only evidence. Current findings are unchanged.
+Scope selection, multiplicity, post-match filters, earliest failure
+selection, per-version limits and aggregate report admission are
+unchanged. No hash-based approximation or new dynamic global rejection
+is introduced. The map is not a separate RSS quota. Compiler diagnostics
+cannot be paired with `--only-new`; the existing independent import
+and expansion limits remain in force.
+
+Paired locked release replay on the cloud computer, 1/4 workers and the
+same exact Git inputs in each pair. Each synthetic fixture contains 24
+changed files (parallel threshold exceeded), baseline and current differ
+only in an added blank line. Repeated include has 1,150 invocations on
+one line per file; distinct include has 900 unique invocations on one
+line; ordinary distinct lines have 3,000 unwrap observations per file.
+The actual Doctor-source corpus has 48 changed Rust files. Peak RSS is
+the Doctor process only, not child Git/total host memory.
+
+| Fixture | Existing matches | Old 1 / 4 peak KiB | New 1 / 4 peak KiB | Old / new 4 wall s |
+| --- | ---: | ---: | ---: | ---: |
+| Repeated include | 27,600 | 85,604 / 262,832 | 57,592 / 149,996 | 0.254 / 0.282 |
+| Distinct include | 21,600 | 69,504 / 210,348 | 47,940 / 123,640 | 0.198 / 0.191 |
+| Distinct source lines | 72,000 | 23,704 / 48,164 | 24,064 / 49,860 | 0.505 / 0.487 |
+| Actual Doctor source | 18 | 31,960 / 64,352 | 31,800 / 62,924 | 0.413 / 0.429 |
+
+All four report pairs and 1/4 worker comparisons are byte-identical,
+zero new findings and zero parse failures. The repeated and distinct
+include peak reductions at four workers are about 43% and 41%; the
+distinct-source-line control instead has a small RSS increase (~3.5%),
+so this is not universal memory improvement. Timings are individual
+observations. The new unit test inspects the compact distinct baseline
+key counts and verifies exact multiplicity when surrounding source,
+path and position differ. Eight targeted CLI controls cover canceled
+aggregate findings, native rejection in staged/baseline, shifted and
+added occurrences, exact include identity, distinct manifest causes,
+guard normalization, parallel filters/patch and contract-review
+scope. Locked Doctor warnings-denied Clippy (all targets, no dependencies),
+format, remediation/architecture gate and documentation verification passed.
+Strict delta against input main (one changed Rust file) matches at 1/4
+requested workers: three existing, zero new and zero parse failures.
+Graph index unavailable; manually traced the only baseline matcher
+call site in the private scan pipeline and reviewed the full diff.
+No new diagnostic, dependency, owner change or full package/workspace
+tests. D09 remains open for Git reader/allocator costs and final
+real-corpus acceptance.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
