@@ -327,10 +327,29 @@ recreates the deferred closure trigger. The CAT-33 cycle-only assertion remains 
 a subsequent rollback of CAT-33 is the step that restores closure parity as a commit
 authority. This preserves truthful CAT-34 → CAT-33 → CAT-32 rollback sequencing.
 
-Non-PostgreSQL backends keep their existing `catalog_category_closure` table, create
-writes and effective-form ancestry reads unchanged. CAT-34 is therefore physical
-PostgreSQL storage retirement only; it does not remove the compatibility seam from
-SQLite/MySQL or change Product navigation projections.
+At the historical CAT-34 migration boundary, non-PostgreSQL backends kept their
+existing `catalog_category_closure` table, create writes and effective-form ancestry
+reads unchanged. CAT-34 itself therefore retires only physical PostgreSQL storage.
+The later Same-ID cutover (Migration 32, below) retires the runtime closure
+write/read compatibility pair on every backend, even where the old table remains.
+The CAT-34 source verifier enforces this current, stronger owner boundary, while
+the isolated migration rehearsal and its SQL assertions remain pinned to CAT-34.
+
+### CAT-34 disposable test fixture
+
+The rehearsal requires an explicit disposable `RUSTOK_MIGRATION_SMOKE_ADMIN_URL`.
+A supplied `RUSTOK_MIGRATION_SMOKE_DB_NAME` is validated but never grants ownership:
+exclusive creation must succeed, and a collision fails without deleting or
+modifying the original database. Normal execution uses the shared supervised
+PostgreSQL fixture (including error, panic and cancellation cleanup).
+`RUSTOK_MIGRATION_SMOKE_KEEP_DB=1` is an explicit retention mode used by the
+job-local CAT-34 workflow for its post-test SQL assertions. Only a successfully
+created database is retained; diagnostics report its name, not its connection
+URL. A retained database must be cleaned up by its owner after inspection.
+The same existing CAT-34 test now first attempts retained creation against a
+separate supervisor-owned sentinel, requires PostgreSQL duplicate-database
+SQLSTATE 42P04, and verifies the original row is intact. The historical
+migration up/down/up and post-test SQL checks are unchanged.
 
 ## Product-owned state retained after CAT-34
 

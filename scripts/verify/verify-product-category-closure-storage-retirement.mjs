@@ -167,52 +167,70 @@ for (const [source, marker, message] of [
   requireIncludes(source, marker, message);
 }
 
-const closureHelperStart = categories.indexOf(
-  "fn should_write_product_category_closure(",
-);
-const syncStart = categories.indexOf("async fn sync_created_category_to_taxonomy_in_tx(");
-if (closureHelperStart < 0 || syncStart <= closureHelperStart) {
-  throw new Error("Product closure compatibility helper boundaries are required");
+// CAT-34 is a historical migration boundary. Migration 32 subsequently
+// made Taxonomy the hierarchy owner on every backend, retiring even the
+// non-PostgreSQL runtime compatibility branch. Preserve the stronger current
+// invariant without changing the historical migration or its rollback proof.
+for (const [source, label] of [
+  [categories, "Product category mutations"],
+  [effectiveForms, "Product effective forms"],
+]) {
+  requireExcludes(
+    source,
+    "catalog_category_closure",
+    `${label} must not read or write retired closure storage on any backend`,
+  );
+  requireExcludes(
+    source,
+    "should_write_product_category_closure",
+    `${label} must not restore the retired compatibility helper`,
+  );
 }
-requireIncludes(
-  categories.slice(closureHelperStart, syncStart),
-  "backend != DatabaseBackend::Postgres",
-  "PostgreSQL runtime must remain closure-write retired before physical storage retirement",
-);
+
+const createStart = categories.indexOf("pub async fn create_category(");
+const createEnd = categories.indexOf("pub async fn category_delete_preflight(");
+if (createStart < 0 || createEnd <= createStart) {
+  throw new Error("Product category create boundaries are required");
+}
+const createBody = categories.slice(createStart, createEnd);
+const syncStart = createBody.indexOf("sync_created_category_to_taxonomy_in_tx(");
+const insertStart = createBody.indexOf("INSERT INTO catalog_categories");
+const commitStart = createBody.indexOf("txn.commit().await?");
+if (!(syncStart >= 0 && syncStart < insertStart && insertStart < commitStart)) {
+  throw new Error("Same-ID Taxonomy owner sync must precede Product category insert and commit");
+}
 
 const labelsStart = effectiveForms.indexOf("pub async fn load_effective_form_group_labels(");
-const categoryMapStart = effectiveForms.indexOf("async fn load_category_schema_map<C>(");
+const categoryMapStart = effectiveForms.indexOf("pub(super) async fn load_category_schema_map<C>(");
 if (labelsStart < 0 || categoryMapStart <= labelsStart) {
   throw new Error("effective-form group label boundaries are required");
 }
 const labelsBody = effectiveForms.slice(labelsStart, categoryMapStart);
-const postgresBranch = labelsBody.indexOf(
-  "self.db.get_database_backend() == DatabaseBackend::Postgres",
-);
+const ownerPort = labelsBody.indexOf("let taxonomy_port = self.taxonomy();");
+const parentMap = labelsBody.indexOf("load_taxonomy_category_parent_map(");
 const taxonomyChain = labelsBody.indexOf("taxonomy_ancestor_chain(category_id, &parent_map)?");
-const compatibilityElse = labelsBody.indexOf("} else {");
-const closureRead = labelsBody.indexOf("FROM catalog_category_closure");
-if (
-  postgresBranch < 0 ||
-  taxonomyChain < 0 ||
-  compatibilityElse < 0 ||
-  closureRead < 0 ||
-  !(postgresBranch < taxonomyChain &&
-    taxonomyChain < compatibilityElse &&
-    compatibilityElse < closureRead)
-) {
+const categoryRank = labelsBody.indexOf("let category_rank = category_ids");
+if (!(ownerPort >= 0 && ownerPort < parentMap &&
+    parentMap < taxonomyChain && taxonomyChain < categoryRank)) {
   throw new Error(
-    "PostgreSQL must remain Taxonomy-backed while closure reads stay only in the non-PostgreSQL compatibility branch",
+    "Effective-form labels must derive ranked ancestry from the selected Taxonomy owner",
   );
 }
+requireExcludes(
+  labelsBody,
+  "DatabaseBackend::",
+  "Effective-form label ancestry must not branch on a database backend",
+);
 
 for (const marker of [
-  "TAXONOMY-CAT-34 PostgreSQL closure storage retirement",
+  "## CAT-34 PostgreSQL closure storage retirement",
   "physical PostgreSQL `catalog_category_closure` storage",
   "without `CASCADE`",
   "one-step rollback",
   "Non-PostgreSQL backends",
   "`parent_id`, `path` and `level` projections",
+  "must not be used by runtime ancestry consumers",
+  "Taxonomy owns parent links and cycle prevention on every supported backend",
 ]) {
   requireIncludes(contract, marker, `CAT-34 contract is missing marker: ${marker}`);
 }
