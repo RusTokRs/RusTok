@@ -1042,10 +1042,24 @@ fn cargo_diagnostics_bound_highlight_parser_and_skip_unselected_fragments() {
         String::from_utf8_lossy(&output.stderr)
             .contains("AST delimiter nesting exceeds safety limit")
     );
+    let mut unselected_delimiter = message.clone();
+    unselected_delimiter["message"]["spans"][0]["file_name"] = json!("unselected.rs");
+    let recursive = format!("{}read().ok();", "return ".repeat(1024));
+    message["message"]["spans"][0]["text"][0]["text"] = json!(recursive);
+    message["message"]["spans"][0]["text"][0]["highlight_end"] = json!(recursive.len() + 1);
+    write_cargo_capture(&capture, &[message.clone()], Some(true));
+    let output = doctor(root, &args);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("AST recursive expression tokens exceed safety limit")
+    );
     message["message"]["spans"][0]["file_name"] = json!("unselected.rs");
     write_cargo_capture(
         &capture,
         &[
+            unselected_delimiter,
             message,
             compiler_message("let_underscore_lock", Path::new("selected.rs"), 1, 1, line),
         ],
@@ -4886,6 +4900,86 @@ fn recursive_punctuation_failure_preserves_lexical_findings_and_parallel_report(
 }
 
 #[test]
+fn recursive_expression_token_failure_preserves_lexical_findings_and_parallel_report() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let cases = [
+        (
+            "return.rs",
+            format!("fn f() {{ {}0; }}", "return ".repeat(1024)),
+        ),
+        (
+            "break.rs",
+            format!("fn f() {{ loop {{ {}0; }} }}", "break ".repeat(512)),
+        ),
+        (
+            "yield.rs",
+            format!("fn f() {{ {}0; }}", "yield ".repeat(1024)),
+        ),
+        (
+            "assignment.rs",
+            format!("fn f() {{ {}0; }}", "a = ".repeat(1024)),
+        ),
+        (
+            "cast.rs",
+            format!("fn f() {{ let _ = 0{}; }}", " as u32".repeat(8192)),
+        ),
+        (
+            "else_if.rs",
+            format!(
+                "fn f() {{ if true {{}} {}else {{}} }}",
+                "else if true {} ".repeat(8192)
+            ),
+        ),
+        (
+            "if_condition.rs",
+            format!(
+                "fn f() {{ {}true{}; }}",
+                "if ".repeat(1024),
+                " {} else { false }".repeat(1024)
+            ),
+        ),
+    ];
+    for (name, source) in cases {
+        fs::write(
+            root.join(name),
+            format!("include!(\"local.rs\");\n{source}"),
+        )
+        .unwrap();
+    }
+    for index in 0..20 {
+        fs::write(root.join(format!("clean_{index}.rs")), "fn clean() {}\n").unwrap();
+    }
+    let serial = doctor(root, &["--path", ".", "--threads", "1", "--json"]);
+    let parallel = doctor(
+        root,
+        &["--path", ".", "--threads", "4", "--strict", "--json"],
+    );
+    assert!(serial.status.success(), "{serial:?}");
+    assert_eq!(parallel.status.code(), Some(2), "{parallel:?}");
+    assert_eq!(serial.stdout, parallel.stdout);
+    let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 27);
+    let failures = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 7);
+    assert!(failures.iter().all(|failure| {
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains("line 2: AST recursive expression tokens")
+    }));
+    assert_eq!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["pattern_id"] == "P-ZERO-INCLUDE")
+            .count(),
+        7
+    );
+}
+
+#[test]
 fn pagination_review_rejects_flat_recursive_source_and_dto() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -4903,7 +4997,22 @@ fn pagination_review_rejects_flat_recursive_source_and_dto() {
         "struct Owner; impl Owner { fn page(&self) {} }",
     )
     .unwrap();
+    fs::write(
+        root.join("returns.rs"),
+        format!("fn f() {{ {}0; }}", "return ".repeat(1024)),
+    )
+    .unwrap();
     for (source, dto, expected) in [
+        (
+            "returns.rs",
+            "owner.rs",
+            "source AST recursive expression tokens exceed safety limit",
+        ),
+        (
+            "owner.rs",
+            "returns.rs",
+            "DTO AST recursive expression tokens exceed safety limit",
+        ),
         (
             "deep.rs",
             "owner.rs",

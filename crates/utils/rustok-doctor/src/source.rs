@@ -53,10 +53,11 @@ pub(crate) struct SourceViews<'a> {
 }
 
 // Conservative input bounds, not a general recursion guarantee or Rust
-// validity proof. Separate physical groups and recursive punctuation
-// preserve the existing physical 128-group boundary.
+// validity proof. Separate physical groups, recursive punctuation and
+// expression tokens preserve the existing group/punctuation boundaries.
 const MAX_AST_DELIMITER_DEPTH: usize = 128;
 const MAX_AST_RECURSIVE_PUNCTUATION: usize = 128;
+const MAX_AST_RECURSIVE_TOKENS: usize = 128;
 
 #[derive(Clone, Copy, Default)]
 struct ParseFrame {
@@ -64,6 +65,7 @@ struct ParseFrame {
     opaque_macro: bool,
     operators: usize,
     angles: usize,
+    recursive_tokens: usize,
 }
 
 impl ParseFrame {
@@ -71,15 +73,56 @@ impl ParseFrame {
         self.operators + self.angles
     }
 
-    fn reset(&mut self, total: &mut usize) {
+    fn reset(&mut self, total: &mut usize, recursive_tokens: &mut usize) {
         *total -= self.cost();
+        *recursive_tokens -= self.recursive_tokens;
         self.operators = 0;
         self.angles = 0;
+        self.recursive_tokens = 0;
     }
 }
 
 fn identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 128
+}
+
+// These token shapes can build recursive expressions without increasing
+// physical nesting or the existing punctuation count. A raw identifier is
+// not a keyword; compound assignment punctuation is already budgeted.
+fn recursive_expression_token(bytes: &[u8], offset: usize) -> bool {
+    let keyword: &[u8] = match bytes[offset] {
+        b'=' => {
+            return !matches!(bytes.get(offset + 1), Some(b'=' | b'>'))
+                && !matches!(
+                    offset.checked_sub(1).and_then(|index| bytes.get(index)),
+                    Some(
+                        b'=' | b'!'
+                            | b'<'
+                            | b'>'
+                            | b'+'
+                            | b'-'
+                            | b'*'
+                            | b'/'
+                            | b'%'
+                            | b'&'
+                            | b'|'
+                            | b'^'
+                    )
+                );
+        }
+        b'a' => b"as",
+        b'b' => b"break",
+        b'i' => b"if",
+        b'r' => b"return",
+        b'y' => b"yield",
+        _ => return false,
+    };
+    (offset == 0 || !identifier_byte(bytes[offset - 1]))
+        && (offset < 2 || &bytes[offset - 2..offset] != b"r#")
+        && bytes[offset..].starts_with(keyword)
+        && bytes
+            .get(offset + keyword.len())
+            .is_none_or(|&byte| !identifier_byte(byte))
 }
 
 // A closing block immediately followed by an identifier or attribute
@@ -108,6 +151,7 @@ fn independent_after_brace(tail: &[u8]) -> bool {
 pub(crate) enum RustParseError {
     DelimiterDepth { line: usize },
     RecursivePunctuation { line: usize },
+    RecursiveTokens { line: usize },
     Syntax(syn::Error),
 }
 
@@ -122,13 +166,17 @@ impl std::fmt::Display for RustParseError {
                 f,
                 "line {line}: AST recursive punctuation exceeds safety limit {MAX_AST_RECURSIVE_PUNCTUATION}"
             ),
+            Self::RecursiveTokens { line } => write!(
+                f,
+                "line {line}: AST recursive expression tokens exceed safety limit {MAX_AST_RECURSIVE_TOKENS}"
+            ),
             Self::Syntax(error) => write!(f, "line {}: {error}", error.span().start().line),
         }
     }
 }
 
 impl SourceViews<'_> {
-    /// Bound physical groups and recursive punctuation before handing the
+    /// Bound physical groups, recursive punctuation and expression tokens before handing the
     /// original source to the recursive parser. The syntax view masks
     /// comments, strings and chars. Work and stack are linear and bounded.
     pub(crate) fn parse_rust(&self) -> Result<syn::File, RustParseError> {
@@ -142,6 +190,7 @@ impl SourceViews<'_> {
         let mut frames = [ParseFrame::default(); MAX_AST_DELIMITER_DEPTH + 1];
         let mut depth = 0;
         let mut total = 0;
+        let mut recursive_tokens = 0;
         let bytes = self.syntax.as_bytes();
         let line_at = |offset: usize| {
             bytes[..offset]
@@ -181,7 +230,7 @@ impl SourceViews<'_> {
                         _ => b'{',
                     };
                     if frames[depth].opening == opener {
-                        frames[depth].reset(&mut total);
+                        frames[depth].reset(&mut total, &mut recursive_tokens);
                         depth -= 1;
                         // Adjacent block statements/items do not form
                         // one recursive expression. Postfix, operators,
@@ -190,18 +239,20 @@ impl SourceViews<'_> {
                             && !frames[depth].opaque_macro
                             && independent_after_brace(&bytes[offset + 1..])
                         {
-                            frames[depth].reset(&mut total);
+                            frames[depth].reset(&mut total, &mut recursive_tokens);
                         }
                     }
                 }
                 _ if frames[depth].opaque_macro => {}
-                b';' => frames[depth].reset(&mut total),
+                b';' => frames[depth].reset(&mut total, &mut recursive_tokens),
                 b',' => {
                     // Commas separate sibling operands, but may also be
                     // inside a nested generic type. Retain unmatched '<'
                     // candidates across commas rather than losing that bound.
                     total -= frames[depth].operators;
+                    recursive_tokens -= frames[depth].recursive_tokens;
                     frames[depth].operators = 0;
+                    frames[depth].recursive_tokens = 0;
                 }
                 b'-' if bytes.get(offset + 1) == Some(&b'>') => {}
                 b'>' if offset > 0 && matches!(bytes[offset - 1], b'-' | b'=') => {}
@@ -220,6 +271,12 @@ impl SourceViews<'_> {
                     frames[depth].operators += 1;
                     total += 1;
                 }
+                b'=' | b'a' | b'b' | b'i' | b'r' | b'y'
+                    if recursive_expression_token(bytes, offset) =>
+                {
+                    frames[depth].recursive_tokens += 1;
+                    recursive_tokens += 1;
+                }
                 _ => {}
             }
             if !byte.is_ascii_whitespace() {
@@ -227,6 +284,11 @@ impl SourceViews<'_> {
             }
             if total > MAX_AST_RECURSIVE_PUNCTUATION {
                 return Err(RustParseError::RecursivePunctuation {
+                    line: line_at(offset),
+                });
+            }
+            if recursive_tokens > MAX_AST_RECURSIVE_TOKENS {
+                return Err(RustParseError::RecursiveTokens {
                     line: line_at(offset),
                 });
             }
@@ -516,6 +578,68 @@ mod tests {
         assert!(matches!(
             lex(unmatched).parse_rust(),
             Err(RustParseError::Syntax(_))
+        ));
+    }
+
+    #[test]
+    fn ast_recursive_expression_tokens_bound_keyword_and_assignment_chains() {
+        use super::MAX_AST_RECURSIVE_TOKENS;
+        let at_limit = format!(
+            "fn f() {{ {}0; }}",
+            "return ".repeat(MAX_AST_RECURSIVE_TOKENS)
+        );
+        assert!(lex(&at_limit).parse_rust().is_ok());
+        let assignments = format!("fn f() {{ {}0; }}", "a = ".repeat(MAX_AST_RECURSIVE_TOKENS));
+        assert!(lex(&assignments).parse_rust().is_ok());
+        let cases = [
+            format!("fn f() {{ {}0; }}", "return ".repeat(129)),
+            format!("fn f() {{ loop {{ {}0; }} }}", "break ".repeat(512)),
+            format!("fn f() {{ {}0; }}", "yield ".repeat(1024)),
+            format!("fn f() {{ {}0; }}", "a = ".repeat(1024)),
+            format!("fn f() {{ let _ = 0{}; }}", " as u32".repeat(8192)),
+            format!(
+                "fn f() {{ if true {{}} {}else {{}} }}",
+                "else if true {} ".repeat(8192)
+            ),
+            format!(
+                "fn f() {{ {}true{}; }}",
+                "if ".repeat(1024),
+                " {} else { false }".repeat(1024)
+            ),
+        ];
+        for source in cases {
+            assert!(matches!(
+                lex(&source).parse_rust(),
+                Err(RustParseError::RecursiveTokens { line: 1 })
+            ));
+        }
+        // Semicolons, sibling arguments, and independent braces separate
+        // chains. Keyword spellings in raw identifiers, comments, strings,
+        // and opaque macro token trees do not contribute recursive work.
+        let controls = format!(
+            "fn f() {{ {} call({}); opaque! {{ {} }}; let _ = \"{}\"; /* {} */ }}",
+            "if ready { return; } x = 0;".repeat(256),
+            "return 0,".repeat(256),
+            "if return break yield as a = ".repeat(256),
+            "if return break yield as a = ".repeat(256),
+            "if return break yield as a = ".repeat(256),
+        );
+        assert!(lex(&controls).parse_rust().is_ok());
+        let identifiers = format!(
+            "fn f() {{ call({}); }}",
+            "r#if,returning,breakfast,yielded,asymmetry,".repeat(256)
+        );
+        assert!(lex(&identifiers).parse_rust().is_ok());
+        let arms = format!("fn f() {{ match x {{ {} }} }}", "0 => 0,".repeat(256));
+        assert!(lex(&arms).parse_rust().is_ok());
+        let nested = format!(
+            "fn f() {{ {}( {}0); }}",
+            "return ".repeat(65),
+            "return ".repeat(64)
+        );
+        assert!(matches!(
+            lex(&nested).parse_rust(),
+            Err(RustParseError::RecursiveTokens { .. })
         ));
     }
 

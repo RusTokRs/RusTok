@@ -61,14 +61,18 @@ with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
 
 Before recursive Rust parsing, a common input guard caps physical
-delimiter nesting and active recursive punctuation at 128 each outside
-masked comments and literals. The second budget covers visible nested
-angle candidates, operator and method chains; it conservatively counts
-ambiguous angle tokens without resolving Rust types. Independent statement
-and operand boundaries reset their respective counters, while unmatched
-angles persist across commas. Attached identifier! macro token trees
-remain subject to the physical depth limit, not the flat expression
-punctuation count. Ordinary hygiene retains lexical observations
+delimiter nesting, active recursive punctuation and active recursive
+expression tokens at 128 each outside masked comments and literals. The
+second budget covers visible nested angle candidates, operator and method
+chains; it conservatively counts ambiguous angle tokens without resolving
+Rust types. The third covers plain `=` assignments and exact `if`, `return`,
+`break`, `yield` and `as` keywords, including flat else-if and cast chains.
+Compound assignments are already accounted for by punctuation; equality,
+match arrows and raw identifiers are not plain assignment/keyword tokens.
+Independent statement and operand boundaries reset their respective
+counters, while unmatched angles persist across commas. Attached identifier!
+macro token trees remain subject to the physical depth limit, not the flat
+expression punctuation or keyword count. Ordinary hygiene retains lexical observations
 and reports the file as incomplete; strict/threshold gates return exit 2.
 The selected pagination review applies the same guard to both source and DTO
 files and rejects an over-limit review with exit 2. This does not prove all
