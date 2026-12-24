@@ -16,10 +16,38 @@ pub(crate) async fn terminate_after_failure(
     child: &mut OwnedNativeChild,
     reason: String,
 ) -> String {
+    terminate_after_failure_inner(child, reason, false).await
+}
+
+/// Only the first-install Core process uses the classified startup exit codes.
+/// The marker is diagnostic; forced or nonzero exit never grants admission.
+pub(crate) async fn terminate_after_managed_core_failure(
+    child: &mut OwnedNativeChild,
+    reason: String,
+) -> String {
+    terminate_after_failure_inner(child, reason, true).await
+}
+
+async fn terminate_after_failure_inner(
+    child: &mut OwnedNativeChild,
+    reason: String,
+    managed_core: bool,
+) -> String {
     match terminate_owned_child(child).await {
-        Ok(status) => format!(
-            "{reason}; owned process exit confirmed after failure ({status}); local fence retained"
-        ),
+        Ok(status) => {
+            let stage = if managed_core {
+                status
+                    .code()
+                    .and_then(rustok_runtime::ManagedCoreStartupStage::from_exit_code)
+                    .map(|stage| format!("; managed Core last startup stage: {stage}"))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            format!(
+                "{reason}; owned process exit confirmed after failure ({status}){stage}; local fence retained"
+            )
+        }
         Err(error) => {
             tracing::warn!(kind = ?error.kind(), "owned native process termination unconfirmed");
             format!("{reason}; owned process termination unconfirmed; local fence retained")
@@ -83,7 +111,7 @@ mod tests {
 
     #[tokio::test]
     async fn clean_nonzero_and_previously_reaped_children_remain_distinct() {
-        for code in [0, 7] {
+        for code in [0, 7, 29] {
             let mut child = OwnedNativeChild::spawn(
                 Command::new("/bin/sh")
                     .process_group(0)
@@ -98,6 +126,14 @@ mod tests {
             let failure = terminate_after_failure(&mut child, "fixture".into()).await;
             assert!(failure.contains(&format!("({status})")), "{failure}");
             assert!(failure.ends_with("local fence retained"), "{failure}");
+            assert!(!failure.contains("startup stage"), "{failure}");
+            let managed = terminate_after_managed_core_failure(&mut child, "fixture".into()).await;
+            assert_eq!(
+                managed.contains("managed Core last startup stage: runtime_context"),
+                code == 29,
+                "{managed}"
+            );
+            assert!(managed.ends_with("local fence retained"), "{managed}");
         }
     }
 

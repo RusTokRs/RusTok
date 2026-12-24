@@ -290,7 +290,8 @@ impl ManagedFirstInstall {
                 Err(error) => format!("{reason}; {error}"),
             }
         } else {
-            crate::native_process::terminate_after_failure(&mut self.child, reason).await
+            crate::native_process::terminate_after_managed_core_failure(&mut self.child, reason)
+                .await
         }
     }
 }
@@ -546,7 +547,8 @@ impl NativeReadinessObserver {
             Ok(ready) => ready,
             Err(error) => {
                 return Err(
-                    crate::native_process::terminate_after_failure(&mut child, error).await,
+                    crate::native_process::terminate_after_managed_core_failure(&mut child, error)
+                        .await,
                 );
             }
         };

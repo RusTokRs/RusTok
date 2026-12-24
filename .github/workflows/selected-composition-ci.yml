@@ -95,6 +95,9 @@ jobs:
               print("Linux compile/test feedback only, not native release installation evidence.", file=summary)
           PY
 
+      - name: Verify bounded managed Core startup diagnostics
+        run: cargo test --locked -p rustok-runtime --lib managed_core_startup_stage_codes_are_unique_bounded_and_reversible
+
       - name: Compile only the selected server graph
         shell: bash
         run: |

@@ -6,4 +6,7 @@ pub(crate) use rustok_runtime::native_process::{
 pub(crate) const NATIVE_DRAIN_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
 mod termination;
-pub(crate) use termination::{confirm_clean_exit, terminate_after_failure, terminate_owned_child};
+pub(crate) use termination::{
+    confirm_clean_exit, terminate_after_failure, terminate_after_managed_core_failure,
+    terminate_owned_child,
+};

@@ -9,10 +9,12 @@ pub use candidate::run_candidate;
 
 use std::{
     path::{Path, PathBuf},
+    sync::Mutex,
     time::Duration,
 };
 
 use rustok_api::sha256_digest;
+use rustok_runtime::{ManagedCoreStartupFailure, ManagedCoreStartupStage as StartupStage};
 use tokio::io::AsyncReadExt;
 
 use sea_orm::{ConnectOptions, Database};
@@ -149,9 +151,34 @@ pub async fn run() -> Result<()> {
 /// Starts the same host with an additional shutdown signal from its parent.
 /// This does not grant worker or traffic admission.
 pub async fn run_managed() -> Result<()> {
+    run_managed_observed(None).await
+}
+
+/// Run the same managed host, but expose only the last entered startup phase
+/// on failure. The caller can report a bounded exit code without raw logs.
+pub async fn run_managed_classified() -> Result<(), ManagedCoreStartupFailure> {
+    let progress = Mutex::new(StartupStage::Configuration);
+    run_managed_observed(Some(&progress))
+        .await
+        .map_err(|_| ManagedCoreStartupFailure {
+            stage: *progress
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        })
+}
+
+fn mark_managed_startup(progress: Option<&Mutex<StartupStage>>, stage: StartupStage) {
+    if let Some(progress) = progress {
+        *progress
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = stage;
+    }
+}
+
+async fn run_managed_observed(progress: Option<&Mutex<StartupStage>>) -> Result<()> {
     let signed = std::env::var_os("RUSTOK_CORE_INSTALL_PREPARATION_FILE").is_some();
     let (permit, admission) = tokio::sync::watch::channel(CoreAdmission::Waiting);
-    run_with_shutdown(true, signed.then_some(admission), None, async {
+    run_with_shutdown_observed(true, signed.then_some(admission), None, progress, async {
         tokio::select! {
             biased;
             result = wait_for_managed_shutdown(signed.then_some(permit)) => result,
@@ -324,8 +351,18 @@ async fn load_managed_core_preparation(
 
 async fn run_with_shutdown(
     managed: bool,
+    core_admission: Option<tokio::sync::watch::Receiver<CoreAdmission>>,
+    successor: Option<update_boot::AdmittedWorkerStartup>,
+    shutdown_signal: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    run_with_shutdown_observed(managed, core_admission, successor, None, shutdown_signal).await
+}
+
+async fn run_with_shutdown_observed(
+    managed: bool,
     mut core_admission: Option<tokio::sync::watch::Receiver<CoreAdmission>>,
     successor: Option<update_boot::AdmittedWorkerStartup>,
+    progress: Option<&Mutex<StartupStage>>,
     shutdown_signal: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
     if successor.is_none() && update_boot::has_update_configuration() {
@@ -347,6 +384,7 @@ async fn run_with_shutdown(
         result = load_config() => result?,
     };
 
+    mark_managed_startup(progress, StartupStage::EndpointConfiguration);
     let mut config = config;
     // Reject invalid endpoint configuration before any persistent startup work.
     let (binding, port) = resolve_server_endpoint(&config.server)?;
@@ -368,6 +406,7 @@ async fn run_with_shutdown(
     let production = crate::common::is_production_security_mode();
     validate_database_deployment(&database_uri, production)?;
     validate_database_runtime_policy(&config.database, production)?;
+    mark_managed_startup(progress, StartupStage::SignedPreparation);
     let prepared_core = if successor.is_some() {
         None
     } else {
@@ -395,6 +434,7 @@ async fn run_with_shutdown(
             .require_endpoint(&database_uri)
             .map_err(|error| Error::BadRequest(error.to_string()))?;
     }
+    mark_managed_startup(progress, StartupStage::SecurityBootstrap);
     let mut database_options = database_connect_options(&config.database, &database_uri)?;
     if successor.is_some() {
         // PostgreSQL still searches implicit pg_catalog first. public remains
@@ -435,6 +475,7 @@ async fn run_with_shutdown(
 
     // Refuse invalid independent authority before app DB migrations and
     // honor early shutdown while opening the authority.
+    mark_managed_startup(progress, StartupStage::IndependentAuthority);
     let authority = rustok_auth::JwtAuthorityConfig::from_env().map_err(crate::auth::auth_err)?;
     let independent_fence = match authority {
         Some(authority) => Some(tokio::select! {
@@ -450,6 +491,7 @@ async fn run_with_shutdown(
         }
     };
 
+    mark_managed_startup(progress, StartupStage::DatabaseBinding);
     let db = tokio::select! {
         biased;
         signal = &mut shutdown_signal => {
@@ -492,6 +534,7 @@ async fn run_with_shutdown(
             ));
         }
     }
+    mark_managed_startup(progress, StartupStage::WorkerAdmission);
     if let Some(admission) = &mut core_admission {
         let admitted = tokio::select! {
             biased;
@@ -509,6 +552,7 @@ async fn run_with_shutdown(
     // Do not cancel a migration halfway through. If shutdown arrives during
     // migration, let the current migration finish and then exit before starting
     // workers or opening the HTTP listener.
+    mark_managed_startup(progress, StartupStage::SchemaReadiness);
     let shutdown_during_migration = {
         let migration = migrate_database_if_enabled(&db, config.database.auto_migrate);
         tokio::pin!(migration);
@@ -558,6 +602,7 @@ async fn run_with_shutdown(
     }
 
     // Production never takes JWT authority from the restorable application DB.
+    mark_managed_startup(progress, StartupStage::JwtLease);
     let fence =
         independent_fence.unwrap_or_else(|| rustok_auth::JwtGenerationFence::new(db.clone()));
     loop {
@@ -600,6 +645,7 @@ async fn run_with_shutdown(
     }
     tracing::info!(generation, "JWT keyring runtime initialized");
 
+    mark_managed_startup(progress, StartupStage::RuntimeContext);
     let runtime_ctx = ServerRuntimeContext::new(db, rustok_settings);
     // Bind the original validated host document before any consumer can
     // construct an HTTP surface using a different snapshot.
@@ -621,9 +667,11 @@ async fn run_with_shutdown(
     let result = with_runtime_shutdown(&runtime_ctx, async {
         let mut supervisor = Box::pin(supervisor.run(production));
         let startup = async {
+            mark_managed_startup(progress, StartupStage::RuntimeOwners);
             initialize_server_context(&runtime_ctx, &config.auth.jwt.mac_root, &database_uri)
                 .await?;
 
+            mark_managed_startup(progress, StartupStage::ApplicationRouter);
             let router = application_router(
                 runtime_ctx.settings().runtime.host_mode,
                 runtime_ctx.settings(),
@@ -649,6 +697,7 @@ async fn run_with_shutdown(
             } else {
                 router
             };
+            mark_managed_startup(progress, StartupStage::Listener);
             let listener = bind_http_listener((binding.as_str(), port)).await?;
             let address = listener.local_addr()?;
             tracing::info!(%address, "RusTok Axum host listening");
@@ -666,6 +715,7 @@ async fn run_with_shutdown(
             result = &mut supervisor => return result,
         };
 
+        mark_managed_startup(progress, StartupStage::Serving);
         let http_shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
         let serve = transport::serve(listener, router, http_shutdown.clone(), transport_policy);
         serve_with_supervisor(&http_shutdown, serve, shutdown_signal, &mut supervisor).await

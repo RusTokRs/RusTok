@@ -365,6 +365,13 @@ ID and checksum match what the installer persisted. Keep the
 [content distribution production scenario](../../crates/utils/rustok-installer/docs/implementation-plan.md#first-production-distribution-scenario)
 open until it has its own evidence; neither pilot substitutes for it.
 
+When `native-managed` fails before Active, the executable reports the last
+entered host phase as a bounded exit code (19–33); the first-install agent
+decodes that code only after observing the owned child's exit. The runtime
+contract owns the mapping. This identifies a failing phase without retaining
+raw Core stdout/stderr or configuration secrets. It is never a clean drain,
+readiness, or release admission receipt and never releases an uncertain fence.
+
 ### Core managed readiness fixture
 
 The stock-only modes do not run the separate Core readiness and simulated
