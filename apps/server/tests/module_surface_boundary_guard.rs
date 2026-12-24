@@ -306,11 +306,11 @@ fn flex_attached_payload_logic_is_owned_by_flex_crate() {
     }
 
     for delegated_call in [
-        "prepare_attached_values_create(schema, payload, locale)",
-        "prepare_attached_values_update(",
-        "resolve_attached_payload(",
-        "persist_localized_values(db, tenant_id, entity_type, entity_id, locale, values).await",
-        "delete_attached_localized_values(db, tenant_id, entity_type, entity_id).await",
+        "rustok_auth::user_flex::prepare_create(",
+        "rustok_auth::user_flex::prepare_update_in_tx(",
+        "rustok_auth::user_flex::read_on(",
+        "rustok_auth::user_flex::persist_in_tx(",
+        "rustok_auth::user_flex::clear_in_tx(",
         "rustok_order::services::OrderService::read_flex_attached_values_on(",
         "rustok_forum::services::TopicService::read_flex_attached_values_on(",
     ] {
@@ -1732,4 +1732,63 @@ fn ordinary_forum_topic_uses_selected_flex_storage_without_runtime_features() {
             "missing selected Topic participant: {path}"
         );
     }
+}
+
+#[test]
+fn user_flex_uses_selected_owner_value_proofs_on_all_mounted_paths() {
+    let repo = repo_root();
+    let read = |path: &str| std::fs::read_to_string(repo.join(path)).unwrap();
+    let owner = read("crates/modules/rustok-auth/src/user_flex.rs");
+    for marker in [
+        "FlexHistoricalDonor::User",
+        "read_verified_exact_locale(",
+        "read_verified_localized_batch(",
+        "replace_verified_exact_locale(",
+        "delete_verified_all_locales(",
+        "write readback differs",
+    ] {
+        assert!(
+            owner.contains(marker),
+            "missing selected Auth proof: {marker}"
+        );
+    }
+    for marker in [
+        "flex::",
+        "flex_attached_localized_values",
+        ".begin(",
+        ".commit(",
+    ] {
+        assert!(
+            !owner.contains(marker),
+            "Auth owner bypass or independent transaction: {marker}"
+        );
+    }
+    let host = read("apps/server/src/services/auth_admin_mutation_provider/user_admin.rs");
+    let adapter = read("apps/server/src/services/flex_attached_values.rs");
+    let graphql = read("apps/server/src/graphql/types.rs");
+    for marker in [
+        "selected_user_flex_port(",
+        "admitted_user_flex_schema(",
+        "rustok_auth::user_flex::prepare_create(",
+        "rustok_auth::user_flex::prepare_update_in_tx(",
+        "rustok_auth::user_flex::persist_in_tx(",
+    ] {
+        assert!(host.contains(marker), "missing Auth owner path {marker}");
+    }
+    for marker in [
+        "FlexAttachedValuesService::prepare_user_update",
+        "FlexAttachedValuesService::persist_localized_values",
+        "resolve_merged_payload(",
+        "prepare_attached_values_update(",
+        "delete_attached_localized_values(",
+    ] {
+        assert!(
+            !host.contains(marker) && !adapter.contains(marker) && !graphql.contains(marker),
+            "legacy User runtime bypass {marker}"
+        );
+    }
+    assert!(graphql.contains("resolve_registered_generic_values_with_port("));
+    assert!(graphql.contains("GraphqlRuntimeInputs"));
+    assert!(adapter.contains("begin_read_snapshot(db)"));
+    assert!(host.contains("if custom_fields_updated"));
 }

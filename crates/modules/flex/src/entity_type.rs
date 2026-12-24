@@ -1,8 +1,7 @@
 use rustok_core::field_schema::is_valid_field_key;
 
 pub const MAX_FLEX_ENTITY_TYPE_BYTES: usize = 64;
-pub use flex_ports::{ORDER_ENTITY_TYPE, PRODUCT_ENTITY_TYPE, TOPIC_ENTITY_TYPE};
-pub const USER_ENTITY_TYPE: &str = "user";
+pub use flex_ports::{ORDER_ENTITY_TYPE, PRODUCT_ENTITY_TYPE, TOPIC_ENTITY_TYPE, USER_ENTITY_TYPE};
 pub const ACCOUNTING_DOCUMENT_ENTITY_TYPE: &str = "accounting.document";
 pub const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";
 

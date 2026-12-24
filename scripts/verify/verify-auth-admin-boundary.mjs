@@ -408,18 +408,29 @@ for (const [fn, call] of [
 }
 const createUser = rustFunction(userAdminProvider, "create_user");
 assertPattern(
-  createUser, /persist_localized_values\s*\(\s*&tx\s*,/,
+  createUser, /rustok_auth::user_flex::persist_in_tx\s*\(\s*&tx\s*,/,
   `${userAdminProviderPath}: localized values must share the create-user transaction`,
 );
 assertOrder(
   createUser,
-  ["prepare_admin_transaction(", ".update(&tx)", "persist_localized_values(", "verify_creation_settlement(",
+  ["prepare_admin_transaction(", ".update(&tx)", "rustok_auth::user_flex::persist_in_tx(", "verify_creation_settlement(",
     'commit_auth_transaction(tx, "create_user")'],
   `${userAdminProviderPath}: user and localized values must be settled together before commit`,
 );
 assertContains(
-  rustFunction(userAdminProvider, "update_user"), "FlexAttachedValuesService::prepare_user_update(",
+  rustFunction(userAdminProvider, "update_user"), "rustok_auth::user_flex::prepare_update_in_tx(",
   `${userAdminProviderPath}: user update must use the owner custom-field preparation`,
+);
+assertOrder(
+  createUser,
+  ["prepare_admin_transaction(", "lock_user_admin_authority(", "admitted_user_flex_schema(", "rustok_auth::user_flex::prepare_create("],
+  `${userAdminProviderPath}: User schema preparation must follow locked admission`,
+);
+const updateUser = rustFunction(userAdminProvider, "update_user");
+assertOrder(
+  updateUser,
+  ["lock_user_admin_authority(", "if custom_fields_updated", "admitted_user_flex_schema(", "rustok_auth::user_flex::prepare_update_in_tx(", "rustok_auth::user_flex::persist_in_tx(", 'commit_auth_transaction(tx, "update_user")'],
+  `${userAdminProviderPath}: exact selected User fields must share owner transaction and only follow explicit patch`,
 );
 for (const marker of ["fn parse_user_role", "value.trim().to_ascii_lowercase()", ".map(parse_user_role)", "parses_admin_user_enums_case_insensitively"]) {
   assertContains(authMutationProvider, marker, `${userAdminProviderPath}: shared provider must normalize admin user role/status enums from native and GraphQL adapters (${marker})`);

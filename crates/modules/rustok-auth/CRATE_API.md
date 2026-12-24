@@ -14,6 +14,7 @@ excluded from this public count.
 ## Platform Capability Bindings
 
 - **Core Module Registration**: Exposes `AuthModule` implementing `RusToKModule` (slug `"auth"`, kind `ModuleKind::Core`) and `MigrationSource`.
+- **Attached custom fields (Flex)**: `user_flex` consumes the selected public `flex-ports` native transaction participant for User's exact locale, scoped resolved read, verified replacement/readback and explicit cleanup. Host adapters supply the admitted historical schema and user row on the same transaction; no Flex serving runtime is imported by Auth. Flex is optional; unrelated identity changes do not modify fields. Account deactivation retains them.
 - **Tenant Admission Fence**: `lock_active_auth_tenant(&DatabaseTransaction, Uuid) -> Result<bool, DbErr>` is the single auth-owned backend-specific fence reused by bootstrap, lifecycle, invitation, and administrative identity writes. Missing, inactive, and nil tenants fail closed; PostgreSQL uses a shared row lock and SQLite uses the no-op update protocol.
 - **JWT signatures**: direct and OAuth access tokens support RS256 and ES256; link tokens remain RS256-only. Trusted purpose and exact kid select a prepared verifier whose algorithm must match the JOSE header. No symmetric signer or verifier fallback exists.
 - **JWT rollback witness**: `JwtAuthorityConfig::init_witness` and `recover_witness` are explicit offline operator paths. `open` and `revoke_key` require a matching independently configured witness and verified TLS; every authority mutation advances its authenticated checkpoint.

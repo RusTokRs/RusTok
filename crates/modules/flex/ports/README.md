@@ -23,7 +23,7 @@ TLS or explicit loopback HTTP in local development. See the
 The native historical donor storage contract
 (`FlexAttachedValuesReadPort<C>` / `FlexAttachedValuesTransactionPort<T>`)
 covers exact-locale and bounded batch reads, exact locale replacement, and
-complete localized cleanup for Order and Topic. Scope envelopes bind tenant,
+complete localized cleanup for User, Order and Topic. Scope envelopes bind tenant,
 donor and exact identity/locale; consumers verify each proof before completing
 the donor operation. The generic connection/transaction is the admitted
 caller's snapshot, never opened or committed by the selected Flex provider.

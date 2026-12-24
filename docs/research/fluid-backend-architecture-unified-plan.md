@@ -554,16 +554,16 @@ Never regenerate over an existing owner to bring its code up to date.
 
 **Inventory on 2026-12-24, including Commerce, Bundles, Relations and Marketplace Listing → Product cutovers and portable Product schema/Media/Shipping Profile contracts, selected native UI Product readers and Product Taxonomy / Category Image, selected Product command/schema/Media and checkout public contracts.**
 The full inventory counts 70 native owners (including separately maintained
-Automation and Workflow), 39 nested ports packages, 85 import pairs targeting
+Automation and Workflow), 39 nested ports packages, 86 import pairs targeting
 ports and 34 targeting owner roots. The reviewed slice excludes those two
-owners: 68 owners, 38 ports packages, 84 public and 33 owner-root import pairs.
+owners: 68 owners, 38 ports packages, 85 public and 33 owner-root import pairs.
 The four historical Auth/Product/Commerce/Forum → Flex pairs are migration-only
 under the [MP-05 consolidation correction](../modules/module-presets-plan.md#mp-05-flex-owner-consolidation-correction-2026-12-08).
 Thus 29 other owner-root pairs remain for serving/composition/schema classification;
 the Order → Flex runtime declaration was removed; no independently installable schema
 package is claimed. The strict layout lint recognizes only these named historical
 DDL references, with default features disabled and no serving feature escalation.
-Forum and Order now use the published selected localized-value storage contract for ordinary and admitted administrative operations. Forum retains only the named historical schema DDL prerequisite.
+Auth/User, Forum and Order now use the published selected localized-value storage contract for ordinary and admitted administrative operations. Forum retains only the named historical schema DDL prerequisite.
 CodeGraph callers were cross-checked against current source and locked feature
 graphs. The seven xtask layout tests and three Flex cache-generation source
 guards pass; all 38 reviewed package lints were rerun (31 pass, seven first
@@ -674,11 +674,11 @@ It does not change delivery order, module selection or FBA readiness.
 
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Stock Core | 13 | 8 | 0 | 2 | 6 |
+| Stock Core | 13 | 8 | 0 | 3 | 6 |
 | Stock Optional | 47 | 24 | 44 | 69 | 27 |
 | Additional profile owners | 9 | 7 | 17 | 13 | 0 |
 | Outside reviewed profiles | 1 | 0 | 2 | 1 | 1 |
-| **Total** | **70** | **39** | **63** | **85** | **34** |
+| **Total** | **70** | **39** | **63** | **86** | **34** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -748,7 +748,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | Module and plan | Example boundary | Requires | Imports | Layout | Review status | Next check |
 | --- | --- | --- | --- | --- | --- | --- |
 | [`modules`](../../crates/modules/rustok-modules/docs/implementation-plan.md) | [`lock_enabled_static_module_in_transaction`](../../crates/modules/rustok-modules/src/policy_revision_consumer.rs) | — | **R** events | No package | Queued | Race scheduled publication with Blog disable in the write transaction. |
-| [`auth`](../../crates/modules/rustok-auth/docs/implementation-plan.md) [ports](../../crates/modules/rustok-auth/ports/Cargo.toml) | [`lock_active_auth_tenant`](../../crates/modules/rustok-auth/src/tenant_admission.rs) | — | **R** flex | Pass | Partial | Flex is the MP-05 historical migration-only schema prerequisite; Auth publishes clean selected OAuth directory, identity and transaction reference ports. Race scheduled Blog publication with tenant deactivation. Verify refusal commits no post. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): User custom-field read/write still runs through the concrete host adapter; selected native value and definition authority remain open. |
+| [`auth`](../../crates/modules/rustok-auth/docs/implementation-plan.md) [ports](../../crates/modules/rustok-auth/ports/Cargo.toml) | [`lock_active_auth_tenant`](../../crates/modules/rustok-auth/src/tenant_admission.rs) | — | **P** flex / **R** flex | Pass | Partial | Flex is the MP-05 historical migration-only schema prerequisite; Auth publishes clean selected OAuth directory, identity and transaction reference ports. Race scheduled Blog publication with tenant deactivation. Verify refusal commits no post. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): User localized reads, writes and explicit cleanup now use the selected Auth/Flex native participant. Ordinary Auth writes prepare fields in the admitted transaction; GraphQL reads a consistent owner snapshot. Selected schema-definition authority and broader lifecycle verification remain open. |
 | [`cache`](../../crates/modules/rustok-cache/docs/implementation-plan.md) [ports](../../crates/modules/rustok-cache/ports/Cargo.toml) | [`CacheBackend`](../../crates/modules/rustok-cache/ports/src/lib.rs) | — | — | Pass | Review | Verify tenant isolation and refusal of unsupported atomic operations. |
 | [`channel`](../../crates/modules/rustok-channel/docs/implementation-plan.md) [ports](../../crates/modules/rustok-channel/ports/Cargo.toml) | [`SALES_CHANNEL_ROW_SELECT`](../../crates/modules/rustok-channel/ports/src/postgres_projection.rs) | — | **P** auth / **R** events | Blocked | Queued | Channel now selects the clean Auth read/reference contracts; Events remains its first strict blocker; the owner-selected active identity implementation is shared by native host and standalone Pricing, including the existing guarded native relation. Compare Index scan and exact reload under the same tenant and channel revision. |
 | [`email`](../../crates/modules/rustok-email/docs/implementation-plan.md) [ports](../../crates/modules/rustok-email/ports/Cargo.toml) | [`EmailDeliveryPort`](../../crates/modules/rustok-email/ports/src/lib.rs) | — | — | Pass | Review | Trace a Forms delivery and reconcile an uncertain send before retry. |

@@ -38,17 +38,29 @@ expectNotContains(
   "legacy inline localized fallback branch in standalone owner runtime",
 );
 for (const snippet of [
-  "prepare_attached_values_create(schema, payload, locale)",
-  "prepare_attached_values_update(",
-  "resolve_attached_payload(",
-  "persist_localized_values(db, tenant_id, entity_type, entity_id, locale, values).await",
-  "delete_attached_localized_values(db, tenant_id, entity_type, entity_id).await",
+  "rustok_auth::user_flex::prepare_create(",
+  "rustok_auth::user_flex::prepare_update_in_tx(",
+  "rustok_auth::user_flex::read_on(",
+  "rustok_auth::user_flex::persist_in_tx(",
+  "rustok_auth::user_flex::clear_in_tx(",
 ]) {
   expectContains(
     "apps/server/src/services/flex_attached_values.rs",
     snippet,
     "server attached Flex adapter delegates to owner crate",
   );
+}
+for (const snippet of [
+  "FlexHistoricalDonor::User", "read_verified_exact_locale(",
+  "read_verified_localized_batch(", "replace_verified_exact_locale(",
+  "delete_verified_all_locales(",
+]) {
+  expectContains("crates/modules/rustok-auth/src/user_flex.rs", snippet,
+    "Auth uses scoped native Flex proofs");
+}
+for (const snippet of ["flex::", "flex_attached_localized_values", ".begin(", ".commit("]) {
+  expectNotContains("crates/modules/rustok-auth/src/user_flex.rs", snippet,
+    "Auth must not select its own Flex implementation or transaction");
 }
 for (const snippet of [
   "fn prepare_write(",

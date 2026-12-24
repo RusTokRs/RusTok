@@ -46,6 +46,7 @@ pub mod recovery_tokens;
 pub mod rest;
 pub mod retention;
 pub mod tenant_admission;
+pub mod user_flex;
 pub mod validation;
 mod verified_mailbox;
 pub mod worker_context;

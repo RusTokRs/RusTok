@@ -15,14 +15,11 @@ use flex::PRODUCT_ENTITY_TYPE;
 )]
 use flex::{
     AttachedEntityRef, FlexMappedErrorKind, ORDER_ENTITY_TYPE, TAXONOMY_CATEGORY_ENTITY_TYPE,
-    TOPIC_ENTITY_TYPE, USER_ENTITY_TYPE, delete_attached_localized_values,
-    delete_generic_attached_values, load_exact_locale_values, load_generic_attached_schema,
-    load_generic_attached_shared_values, load_localized_values_by_locale,
-    lock_attached_translation_schema_in_tx, map_flex_error, merge_donor_flex_metadata,
-    persist_localized_values, persist_prepared_generic_attached_values,
-    prepare_attached_values_create, prepare_attached_values_update,
-    prepare_generic_attached_values_update, record_flex_attached_translation_deleted_in_tx,
-    resolve_attached_payload, resolve_generic_attached_values, split_donor_metadata,
+    TOPIC_ENTITY_TYPE, USER_ENTITY_TYPE, delete_generic_attached_values, load_exact_locale_values,
+    load_generic_attached_schema, load_generic_attached_shared_values,
+    load_localized_values_by_locale, lock_attached_translation_schema_in_tx, map_flex_error,
+    persist_prepared_generic_attached_values, prepare_generic_attached_values_update,
+    record_flex_attached_translation_deleted_in_tx, resolve_generic_attached_values,
 };
 use flex_ports::{FlexAttachedValuesTransactionPort, SharedFlexAttachedValuesTransactionPort};
 use rustok_core::field_schema::{CustomFieldsSchema, FlexError};
@@ -51,6 +48,7 @@ pub use flex::PreparedAttachedValuesWrite;
 pub struct FlexAttachedValuesService;
 
 impl FlexAttachedValuesService {
+    #[cfg(test)]
     pub async fn prepare_create(
         db: &DatabaseConnection,
         tenant_id: Uuid,
@@ -59,9 +57,10 @@ impl FlexAttachedValuesService {
         payload: Option<Value>,
     ) -> Result<PreparedAttachedValuesWrite, FlexError> {
         let schema = load_schema(db, tenant_id, entity_type).await?;
-        prepare_attached_values_create(schema, payload, locale)
+        rustok_auth::user_flex::prepare_create(schema, payload, locale)
     }
 
+    #[cfg(test)]
     pub async fn prepare_update(
         db: &DatabaseConnection,
         tenant_id: Uuid,
@@ -71,107 +70,29 @@ impl FlexAttachedValuesService {
         existing_metadata: &Value,
         payload: Option<Value>,
     ) -> Result<PreparedAttachedValuesWrite, FlexError> {
-        let schema = load_schema(db, tenant_id, entity_type).await?;
-        prepare_attached_values_update(
-            db,
-            AttachedEntityRef {
-                tenant_id,
-                entity_type,
-                entity_id,
-            },
-            schema,
-            locale,
-            existing_metadata,
-            payload,
-        )
-        .await
-    }
-
-    /// Prepare a user custom-field update against the caller's transaction.
-    ///
-    /// The user row must already be locked by the caller so localized values are
-    /// read after the mutation fence, preventing concurrent patches from
-    /// overwriting one another with stale locale snapshots.
-    pub async fn prepare_user_update<C>(
-        db: &C,
-        tenant_id: Uuid,
-        entity_id: Uuid,
-        locale: &str,
-        existing_metadata: &Value,
-        payload: Option<Value>,
-    ) -> Result<PreparedAttachedValuesWrite, FlexError>
-    where
-        C: ConnectionTrait,
-    {
-        let schema = UserFieldService::get_schema(db, tenant_id).await?;
-        prepare_attached_values_update(
-            db,
-            AttachedEntityRef {
-                tenant_id,
-                entity_type: USER_ENTITY_TYPE,
-                entity_id,
-            },
-            schema,
-            locale,
-            existing_metadata,
-            payload,
-        )
-        .await
-    }
-
-    pub async fn resolve_merged_payload(
-        db: &DatabaseConnection,
-        tenant_id: Uuid,
-        entity_type: &str,
-        entity_id: Uuid,
-        shared_metadata: &Value,
-        preferred_locale: &str,
-        tenant_default_locale: &str,
-    ) -> Result<Option<Value>, FlexError> {
-        let schema = load_schema(db, tenant_id, entity_type).await?;
-        resolve_attached_payload(
-            db,
-            AttachedEntityRef {
-                tenant_id,
-                entity_type,
-                entity_id,
-            },
-            schema,
-            shared_metadata,
-            preferred_locale,
-            tenant_default_locale,
-        )
-        .await
-    }
-    /// Explicit detached exact-locale mutation for a registered local donor.
-    /// Serving GraphQL uses the same persistence path with transaction-bound
-    /// lifecycle admission. Category retains its schema-generation/revision law.
-    #[tracing::instrument(skip(db, payload), fields(tenant_id = %tenant_id, entity_type = %entity_type, entity_id = %entity_id, locale = %locale))]
-    pub async fn update_registered_generic_values(
-        db: &DatabaseConnection,
-        tenant_id: Uuid,
-        entity_type: &str,
-        entity_id: Uuid,
-        locale: &str,
-        payload: Option<Value>,
-    ) -> ServerResult<()> {
-        let (txn, user) = AttachedWriteAdmission::Detached
-            .begin(db, tenant_id, entity_type, entity_id)
+        if entity_type != USER_ENTITY_TYPE {
+            return Err(FlexError::UnknownEntityType(entity_type.into()));
+        }
+        let txn = super::read_snapshot::begin_read_snapshot(db)
             .await
-            .map_err(map_flex_host_error)?;
-        let donor_values = flex::in_process_attached_values_transaction_port();
-        Self::update_registered_generic_values_in_tx(
-            txn,
-            user,
-            Some(donor_values.as_ref()),
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let schema = UserFieldService::get_schema(&txn, tenant_id).await?;
+        let port = flex::in_process_attached_values_transaction_port();
+        let prepared = rustok_auth::user_flex::prepare_update_in_tx(
+            &txn,
+            Some(port.as_ref()),
             tenant_id,
-            entity_type,
             entity_id,
+            schema,
             locale,
+            existing_metadata,
             payload,
         )
-        .await
-        .map(|_| ())
+        .await?;
+        txn.commit()
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Ok(prepared)
     }
 
     async fn update_registered_generic_values_in_tx(
@@ -187,28 +108,28 @@ impl FlexAttachedValuesService {
         match entity_type {
             USER_ENTITY_TYPE => {
                 let user = user.ok_or(Error::NotFound)?;
+                flex::lock_field_definition_generation_in_tx(&txn)
+                    .await
+                    .map_err(map_flex_host_error)?;
                 let schema = UserFieldService::get_schema(&txn, tenant_id)
                     .await
                     .map_err(map_flex_host_error)?;
-                let entity = attached_ref(tenant_id, entity_type, entity_id);
-                let prepared = prepare_attached_values_update(
+                let prepared = rustok_auth::user_flex::prepare_update_in_tx(
                     &txn,
-                    entity,
-                    schema.clone(),
+                    donor_values,
+                    tenant_id,
+                    entity_id,
+                    schema,
                     locale,
                     &user.metadata,
                     payload,
                 )
                 .await
                 .map_err(map_flex_host_error)?;
-
-                let new_metadata = match prepared.metadata.as_ref() {
-                    Some(flex_meta) => {
-                        merge_donor_flex_metadata(&schema, &user.metadata, flex_meta)
-                    }
-                    None => user.metadata.clone(),
-                };
-
+                let new_metadata = prepared
+                    .metadata
+                    .clone()
+                    .unwrap_or_else(|| user.metadata.clone());
                 let mut active: crate::models::_entities::users::ActiveModel = user.into();
                 active.metadata = sea_orm::ActiveValue::Set(new_metadata);
                 active.updated_at = sea_orm::ActiveValue::Set(chrono::Utc::now().into());
@@ -218,9 +139,16 @@ impl FlexAttachedValuesService {
                     prepared.locale.as_deref(),
                     prepared.localized_values.as_ref(),
                 ) {
-                    persist_localized_values(&txn, tenant_id, entity_type, entity_id, loc, values)
-                        .await
-                        .map_err(map_flex_host_error)?;
+                    rustok_auth::user_flex::persist_in_tx(
+                        &txn,
+                        donor_values,
+                        tenant_id,
+                        entity_id,
+                        loc,
+                        values,
+                    )
+                    .await
+                    .map_err(map_flex_host_error)?;
                 }
             }
             #[cfg(feature = "mod-order")]
@@ -276,28 +204,7 @@ impl FlexAttachedValuesService {
         Ok(values)
     }
 
-    pub async fn resolve_registered_generic_values(
-        db: &DatabaseConnection,
-        tenant_id: Uuid,
-        entity_type: &str,
-        entity_id: Uuid,
-        preferred_locale: &str,
-        tenant_default_locale: &str,
-    ) -> ServerResult<Option<Value>> {
-        let donor_values = flex::in_process_attached_values_transaction_port();
-        Self::resolve_registered_generic_values_with_port(
-            db,
-            Some(donor_values.as_ref()),
-            tenant_id,
-            entity_type,
-            entity_id,
-            preferred_locale,
-            tenant_default_locale,
-        )
-        .await
-    }
-
-    async fn resolve_registered_generic_values_with_port(
+    pub(crate) async fn resolve_registered_generic_values_with_port(
         db: &DatabaseConnection,
         donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
         tenant_id: Uuid,
@@ -333,7 +240,7 @@ impl FlexAttachedValuesService {
     ) -> ServerResult<Option<Value>> {
         match entity_type {
             USER_ENTITY_TYPE => {
-                let schema = load_schema(db, tenant_id, entity_type)
+                let schema = UserFieldService::get_schema(db, tenant_id)
                     .await
                     .map_err(map_flex_host_error)?;
                 let user = crate::models::_entities::users::Entity::find_by_id(entity_id)
@@ -341,10 +248,12 @@ impl FlexAttachedValuesService {
                     .one(db)
                     .await?
                     .ok_or(Error::NotFound)?;
-                resolve_attached_payload(
+                rustok_auth::user_flex::read_on(
                     db,
-                    attached_ref(tenant_id, entity_type, entity_id),
-                    schema,
+                    donor_values,
+                    tenant_id,
+                    entity_id,
+                    &schema,
                     &user.metadata,
                     preferred_locale,
                     tenant_default_locale,
@@ -423,29 +332,6 @@ impl FlexAttachedValuesService {
         }
     }
 
-    #[tracing::instrument(skip(db), fields(tenant_id = %tenant_id, entity_type = %entity_type, entity_id = %entity_id))]
-    pub async fn delete_registered_generic_values(
-        db: &DatabaseConnection,
-        tenant_id: Uuid,
-        entity_type: &str,
-        entity_id: Uuid,
-    ) -> ServerResult<()> {
-        let (txn, user) = AttachedWriteAdmission::Detached
-            .begin(db, tenant_id, entity_type, entity_id)
-            .await
-            .map_err(map_flex_host_error)?;
-        let donor_values = flex::in_process_attached_values_transaction_port();
-        Self::delete_registered_generic_values_in_tx(
-            txn,
-            user,
-            Some(donor_values.as_ref()),
-            tenant_id,
-            entity_type,
-            entity_id,
-        )
-        .await
-    }
-
     async fn delete_registered_generic_values_in_tx(
         txn: sea_orm::DatabaseTransaction,
         user: Option<crate::models::users::Model>,
@@ -457,16 +343,18 @@ impl FlexAttachedValuesService {
         match entity_type {
             USER_ENTITY_TYPE => {
                 let user = user.ok_or(Error::NotFound)?;
+                flex::lock_field_definition_generation_in_tx(&txn)
+                    .await
+                    .map_err(map_flex_host_error)?;
                 let schema = UserFieldService::get_schema(&txn, tenant_id)
                     .await
                     .map_err(map_flex_host_error)?;
-                let (reserved, _) = split_donor_metadata(&schema, &user.metadata);
+                let reserved = rustok_auth::user_flex::reserved_metadata(&schema, &user.metadata);
                 let mut active: crate::models::_entities::users::ActiveModel = user.into();
-                active.metadata = sea_orm::ActiveValue::Set(serde_json::Value::Object(reserved));
+                active.metadata = sea_orm::ActiveValue::Set(reserved);
                 active.updated_at = sea_orm::ActiveValue::Set(chrono::Utc::now().into());
                 active.update(&txn).await?;
-
-                delete_attached_localized_values(&txn, tenant_id, entity_type, entity_id)
+                rustok_auth::user_flex::clear_in_tx(&txn, donor_values, tenant_id, entity_id)
                     .await
                     .map_err(map_flex_host_error)?;
                 txn.commit().await?;
@@ -506,33 +394,6 @@ impl FlexAttachedValuesService {
                 "generic Flex owner adapter is not registered for {other}"
             ))),
         }
-    }
-
-    pub async fn persist_localized_values<C>(
-        db: &C,
-        tenant_id: Uuid,
-        entity_type: &str,
-        entity_id: Uuid,
-        locale: &str,
-        values: &Value,
-    ) -> Result<(), FlexError>
-    where
-        C: ConnectionTrait,
-    {
-        persist_localized_values(db, tenant_id, entity_type, entity_id, locale, values).await
-    }
-
-    #[tracing::instrument(skip(db), fields(tenant_id = %tenant_id, entity_type = %entity_type, entity_id = %entity_id))]
-    pub async fn delete_localized_values<C>(
-        db: &C,
-        tenant_id: Uuid,
-        entity_type: &str,
-        entity_id: Uuid,
-    ) -> Result<u64, FlexError>
-    where
-        C: ConnectionTrait,
-    {
-        delete_attached_localized_values(db, tenant_id, entity_type, entity_id).await
     }
 }
 

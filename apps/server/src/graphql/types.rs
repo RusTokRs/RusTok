@@ -512,12 +512,19 @@ impl User {
             .map(|request| request.locale.as_str())
             .unwrap_or(tenant.default_locale.as_str());
 
-        let fields = FlexAttachedValuesService::resolve_merged_payload(
+        let selected = ctx
+            .data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+            .and_then(|runtime| {
+                runtime.shared_get::<flex_ports::SharedFlexAttachedValuesTransactionPort<
+                    sea_orm::DatabaseTransaction,
+                >>()
+            });
+        let fields = FlexAttachedValuesService::resolve_registered_generic_values_with_port(
             db,
+            selected.as_deref(),
             self.tenant_id,
             "user",
             self.id,
-            &self.metadata,
             preferred_locale,
             tenant.default_locale.as_str(),
         )

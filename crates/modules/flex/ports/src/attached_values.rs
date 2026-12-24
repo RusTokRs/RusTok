@@ -1,4 +1,4 @@
-//! Native attached-value storage proofs for historical Order and Topic donors.
+//! Native attached-value storage proofs for historical User, Order and Topic donors.
 //! The provider owns localized persistence; callers own the donor aggregate,
 //! schema and pure payload validation. No ORM, transaction implementation or
 //! cross-process transaction claim belongs in this package.
@@ -12,6 +12,7 @@ use std::{
 };
 use uuid::Uuid;
 
+pub const USER_ENTITY_TYPE: &str = "user";
 pub const ORDER_ENTITY_TYPE: &str = "order";
 pub const TOPIC_ENTITY_TYPE: &str = "topic";
 pub const MAX_ATTACHED_VALUES_BATCH: usize = 200;
@@ -19,6 +20,7 @@ pub const MAX_ATTACHED_VALUES_BATCH: usize = 200;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FlexHistoricalDonor {
+    User,
     Order,
     Topic,
 }
@@ -26,6 +28,7 @@ pub enum FlexHistoricalDonor {
 impl FlexHistoricalDonor {
     pub const fn entity_type(self) -> &'static str {
         match self {
+            Self::User => USER_ENTITY_TYPE,
             Self::Order => ORDER_ENTITY_TYPE,
             Self::Topic => TOPIC_ENTITY_TYPE,
         }
