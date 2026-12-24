@@ -235,10 +235,18 @@ The acceptor and each connection observe expiry independently of the
 supervisor's RPC or observation future. Only a live accepted renewal or the
 exact owner-authorized claim transition may replace the local deadline.
 Replaying the same owner expiry cannot extend it; an expired window cannot
-reopen. The first-install Healthy-to-Active handoff must settle inside the
-incumbent local window. This local task deadline does not establish a
-hard real-time guarantee during process/host freeze or physical worker
-quiescence.
+reopen. First-install Prepared-to-Healthy and Healthy-to-Active claim handoffs
+must settle inside their respective incumbent local windows. The sole
+first-install worker/traffic pipe writer is owned by a deadline-watched
+task before worker admission and tracks the accepted owner lease even
+during the supervisor's RPC awaits. Expiry, cancellation or an uncertain
+admission withdraws the writer without replay. Host EOF requests ordinary
+shutdown; an authorized planned stop requires independently acknowledged
+EOF within both the live control window and original stop deadline,
+followed by verified native exit. Unsolicited EOF is not clean-stop evidence.
+The local task deadline does not establish hard real-time enforcement during
+process/host freeze or physical worker quiescence. The equivalent
+Update/Recovery worker-control deadline guard remains outstanding.
 
 Terminal local ingress withdrawal must join all
 forwarding tasks before a planned control-pipe EOF. Recheck the original

@@ -18,13 +18,10 @@ use rustok_runtime::{
     InstanceLayout, NativeRoleProbeSnapshot, RoleMaterializationRequest,
     snapshot_native_role_for_probe,
 };
-use tokio::{
-    io::AsyncWriteExt,
-    time::{Instant, sleep},
-};
+use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
-use super::{ManagedNativeDrain, ManagedNativeExit};
+use super::{ManagedNativeExit, control_pipe::ControlPipe};
 use crate::native_lease::{NativeAssignmentLease, REVISION, rpc_error, validate_protocol};
 use crate::native_process::OwnedNativeChild;
 use crate::native_readiness::{
@@ -43,6 +40,8 @@ const CLEAN_DRAIN_LIMIT: Duration = Duration::from_secs(15);
 #[must_use = "the supervisor must retain the process or drain it explicitly"]
 pub struct ManagedFirstInstall {
     child: OwnedNativeChild,
+    control: ControlPipe,
+    prepared_lease: NativeAssignmentLease,
     snapshot: NativeRoleProbeSnapshot,
     fence: FirstInstallFence,
     work: ModuleStaticDistributionAssignmentWorkItem,
@@ -64,17 +63,36 @@ impl ManagedFirstInstall {
         &mut self,
         observer: &mut NativeReadinessObserver,
     ) -> Result<NativeServingHandoff, String> {
-        if exact_owned_listener(&mut self.child, &self.snapshot, self.port).await? != self.listener
-        {
-            return Err("managed Core listener changed before reporting health".into());
+        let result = async {
+            if self.healthy_revision.is_some() {
+                return Err("managed Core Healthy claim was already reported".into());
+            }
+            self.control.live_deadline()?;
+            if exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
+                != self.listener
+            {
+                return Err("managed Core listener changed before reporting health".into());
+            }
+            let outcome = observer
+                .observe_and_report_healthy_under_lease(
+                    &self.work,
+                    &self.snapshot,
+                    &mut self.child,
+                    self.port,
+                    &mut self.prepared_lease,
+                    |deadline| self.control.replace_live_deadline(deadline),
+                )
+                .await?;
+            if let NativeServingHandoff::Recorded(receipt) = &outcome {
+                self.healthy_revision = Some(receipt.observation_revision);
+            }
+            Ok(outcome)
         }
-        let outcome = observer
-            .observe_and_report_healthy(&self.work, &self.snapshot, &mut self.child, self.port)
-            .await?;
-        if let NativeServingHandoff::Recorded(receipt) = &outcome {
-            self.healthy_revision = Some(receipt.observation_revision);
+        .await;
+        if result.is_err() {
+            self.control.withdraw();
         }
-        Ok(outcome)
+        result
     }
 
     /// Verify a real change in access to the exact child's loopback HTTP
@@ -87,9 +105,7 @@ impl ManagedFirstInstall {
     ) -> Result<ManagedNativeExit, String> {
         let result = self.verify_loopback_and_drain(observer).await;
         match result {
-            Err(error) if self.child.id().is_some() => {
-                Err(crate::native_process::terminate_after_failure(&mut self.child, error).await)
-            }
+            Err(error) if self.child.id().is_some() => Err(self.cleanup_after_failure(error).await),
             result => result,
         }
     }
@@ -98,56 +114,80 @@ impl ManagedFirstInstall {
         &mut self,
         observer: &mut NativeReadinessObserver,
     ) -> Result<ManagedNativeExit, String> {
-        let work = self.claim_healthy(observer).await?;
-        let mut lease = NativeAssignmentLease::new(&work);
-        lease.renew(&mut observer.controller).await?;
-        let mut pipe = self
-            .child
-            .stdin
-            .take()
-            .ok_or("managed Core control pipe missing")?;
+        let (_work, mut lease) = self.claim_healthy_lease(observer).await?;
         lease
-            .watch(&mut observer.controller, async {
-                if exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
-                    != self.listener
-                    || loopback_reply(&observer.http, self.port, "/health")
-                        .await?
-                        .0
-                        != reqwest::StatusCode::SERVICE_UNAVAILABLE
-                {
-                    return Err(
-                        "managed Core was not fenced before loopback traffic admission".into(),
-                    );
-                }
-                pipe.write_all(&[rustok_runtime::MANAGED_CORE_ADMIT_TRAFFIC])
-                    .await
-                    .map_err(|_| "could not deliver managed Core traffic admission")?;
-                let deadline = Instant::now() + Duration::from_secs(5);
-                loop {
-                    let (status, _) = loopback_reply(&observer.http, self.port, "/health").await?;
-                    if status == reqwest::StatusCode::OK {
-                        break;
-                    }
-                    if Instant::now() >= deadline {
+            .watch_with_deadline(
+                &mut observer.controller,
+                async {
+                    if exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
+                        != self.listener
+                        || loopback_reply(&observer.http, self.port, "/health")
+                            .await?
+                            .0
+                            != reqwest::StatusCode::SERVICE_UNAVAILABLE
+                    {
                         return Err(
-                            "managed Core did not open its loopback application route".into()
+                            "managed Core was not fenced before loopback traffic admission".into(),
                         );
                     }
-                    sleep(Duration::from_millis(50)).await;
-                }
-                if exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
-                    != self.listener
-                {
-                    return Err("managed Core listener changed during traffic admission".into());
-                }
-                Ok::<(), String>(())
-            })
+                    self.control
+                        .send_byte(rustok_runtime::MANAGED_CORE_ADMIT_TRAFFIC)
+                        .await?;
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    loop {
+                        let (status, _) =
+                            loopback_reply(&observer.http, self.port, "/health").await?;
+                        if status == reqwest::StatusCode::OK {
+                            break;
+                        }
+                        if Instant::now() >= deadline {
+                            return Err(
+                                "managed Core did not open its loopback application route".into()
+                            );
+                        }
+                        sleep(Duration::from_millis(50)).await;
+                    }
+                    if exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
+                        != self.listener
+                    {
+                        return Err("managed Core listener changed during traffic admission".into());
+                    }
+                    Ok::<(), String>(())
+                },
+                |deadline| self.control.replace_live_deadline(deadline),
+            )
             .await??;
-        // Dropping the privately borrowed pipe on any error or cancellation
-        // immediately withdraws HTTP admission and requests an ordinary drain.
         lease.renew(&mut observer.controller).await?;
-        self.child.stdin = Some(pipe);
+        self.control.replace_live_deadline(lease.live_deadline()?)?;
         self.drain_child().await
+    }
+
+    async fn claim_healthy_lease(
+        &self,
+        observer: &mut NativeReadinessObserver,
+    ) -> Result<
+        (
+            ModuleStaticDistributionAssignmentWorkItem,
+            NativeAssignmentLease,
+        ),
+        String,
+    > {
+        // The Prepared report consumed its claim. Never bridge an expired
+        // worker-control window using a newly acquired Healthy claim.
+        let incumbent = self.control.live_deadline()?;
+        let (work, lease) = timeout_at(incumbent, async {
+            let work = self.claim_healthy(observer).await?;
+            let mut lease = NativeAssignmentLease::new(&work);
+            lease.renew(&mut observer.controller).await?;
+            Ok::<_, String>((work, lease))
+        })
+        .await
+        .map_err(|_| "managed Core Healthy claim handoff exceeded the Prepared lease")??;
+        if Instant::now() >= incumbent {
+            return Err("managed Core Healthy claim handoff exceeded the Prepared lease".into());
+        }
+        self.control.replace_live_deadline(lease.live_deadline()?)?;
+        Ok((work, lease))
     }
 
     async fn claim_healthy(
@@ -173,6 +213,8 @@ impl ManagedFirstInstall {
             || assignment.observation_revision != revision
             || work.expected_observation_revision != revision
             || work.claim_id.is_nil()
+            || work.claim_id == self.work.claim_id
+            || assignment.claimed_by_agent != self.work.assignment.claimed_by_agent
             || assignment.active_claim_id != Some(work.claim_id)
             || assignment.claim_expires_at != Some(work.lease_expires_at)
             || assignment
@@ -192,14 +234,14 @@ impl ManagedFirstInstall {
     }
 
     async fn drain_child(&mut self) -> Result<ManagedNativeExit, String> {
-        let exit = self.confirm_child_exit(|| true).await?;
+        let exit = self.confirm_child_exit(None).await?;
         self.fence.release()?;
         Ok(exit)
     }
 
     async fn confirm_child_exit(
         &mut self,
-        authorize: impl FnOnce() -> bool,
+        stop_deadline: Option<Instant>,
     ) -> Result<ManagedNativeExit, String> {
         let result = async {
             if exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
@@ -207,18 +249,49 @@ impl ManagedFirstInstall {
             {
                 return Err("managed Core listener changed before drain".into());
             }
-            let mut drain =
-                ManagedNativeDrain::track(&self.snapshot, &mut self.child, self.port).await?;
-            drain
-                .drain_with_authority(CLEAN_DRAIN_LIMIT, authorize)
-                .await
+            self.control.request_eof(stop_deadline).await?;
+            crate::native_process::confirm_clean_exit(
+                &mut self.child,
+                CLEAN_DRAIN_LIMIT,
+                "managed Core",
+            )
+            .await?;
+            Ok(ManagedNativeExit {
+                pid: self.listener.pid,
+                operation_id: self.snapshot.operation_id(),
+                role: self.snapshot.role().to_owned(),
+                artifact_digest: self.snapshot.artifact_digest().to_owned(),
+            })
         }
         .await;
         match result {
-            Err(error) if self.child.id().is_some() => {
-                Err(crate::native_process::terminate_after_failure(&mut self.child, error).await)
-            }
+            Err(error) if self.child.id().is_some() => Err(self.cleanup_after_failure(error).await),
             result => result,
+        }
+    }
+
+    /// An unsolicited EOF closes the worker gate but never certifies a
+    /// planned/clean drain. Let the owned host finish ordinary shutdown
+    /// before escalating to bounded forced cleanup; keep the fence.
+    async fn cleanup_after_failure(&mut self, reason: String) -> String {
+        self.control.withdraw();
+        let joined =
+            tokio::time::timeout(Duration::from_secs(1), self.control.withdraw_and_join()).await;
+        if matches!(joined, Ok(Ok(()))) {
+            match crate::native_process::confirm_clean_exit(
+                &mut self.child,
+                CLEAN_DRAIN_LIMIT,
+                "managed Core after control withdrawal",
+            )
+            .await
+            {
+                Ok(()) => format!(
+                    "{reason}; ordinary host exit confirmed after withdrawal; local fence retained"
+                ),
+                Err(error) => format!("{reason}; {error}"),
+            }
+        } else {
+            crate::native_process::terminate_after_failure(&mut self.child, reason).await
         }
     }
 }
@@ -384,61 +457,68 @@ impl NativeReadinessObserver {
         let mut child = OwnedNativeChild::from_spawned(child)
             .map_err(|_| "could not own the managed first-install process group".to_string())?;
         let ready = async {
-            lease.renew(&mut self.controller).await?;
             let pipe = child
                 .stdin
-                .as_mut()
+                .take()
                 .ok_or("managed Core control pipe missing")?;
+            let control = ControlPipe::start(pipe, lease.live_deadline()?)?;
+            lease.renew(&mut self.controller).await?;
+            control.replace_live_deadline(lease.live_deadline()?)?;
             lease
-                .watch(
+                .watch_with_deadline(
                     &mut self.controller,
-                    pipe.write_all(&[rustok_runtime::MANAGED_CORE_ADMIT_WORKERS]),
+                    control.send_byte(rustok_runtime::MANAGED_CORE_ADMIT_WORKERS),
+                    |deadline| control.replace_live_deadline(deadline),
                 )
-                .await?
-                .map_err(|_| "could not deliver managed Core worker admission")?;
+                .await??;
             let deadline = Instant::now() + SERVING_PROBE_LIMIT;
             let (listener, status) = lease
-                .watch(&mut self.controller, async {
-                    let mut last = None;
-                    let mut failure =
-                        "managed Core did not expose a serving readiness response".into();
-                    while Instant::now() < deadline {
-                        if !matches!(child.is_running(), Ok(true)) {
-                            return Err("managed Core process group is no longer live".into());
-                        }
-                        match exact_owned_listener(&mut child, &snapshot, port).await {
-                            Ok(before) => match probe(&self.http, port).await {
-                                Ok(status) => {
-                                    if exact_owned_listener(&mut child, &snapshot, port).await?
-                                        != before
-                                    {
-                                        return Err(
-                                            "managed Core listener changed during readiness"
-                                                .to_owned(),
-                                        );
+                .watch_with_deadline(
+                    &mut self.controller,
+                    async {
+                        let mut last = None;
+                        let mut failure =
+                            "managed Core did not expose a serving readiness response".into();
+                        while Instant::now() < deadline {
+                            if !matches!(child.is_running(), Ok(true)) {
+                                return Err("managed Core process group is no longer live".into());
+                            }
+                            match exact_owned_listener(&mut child, &snapshot, port).await {
+                                Ok(before) => match probe(&self.http, port).await {
+                                    Ok(status) => {
+                                        if exact_owned_listener(&mut child, &snapshot, port).await?
+                                            != before
+                                        {
+                                            return Err(
+                                                "managed Core listener changed during readiness"
+                                                    .to_owned(),
+                                            );
+                                        }
+                                        if status == NativeServingStatus::Ok {
+                                            return Ok((before, status));
+                                        }
+                                        last = Some((before, status));
                                     }
-                                    if status == NativeServingStatus::Ok {
-                                        return Ok((before, status));
-                                    }
-                                    last = Some((before, status));
-                                }
+                                    Err(error) => failure = error,
+                                },
                                 Err(error) => failure = error,
-                            },
-                            Err(error) => failure = error,
+                            }
+                            sleep(Duration::from_millis(150)).await;
                         }
-                        sleep(Duration::from_millis(150)).await;
-                    }
-                    last.ok_or(failure)
-                })
+                        last.ok_or(failure)
+                    },
+                    |deadline| control.replace_live_deadline(deadline),
+                )
                 .await??;
             lease.renew(&mut self.controller).await?;
+            control.replace_live_deadline(lease.live_deadline()?)?;
             if exact_owned_listener(&mut child, &snapshot, port).await? != listener {
                 return Err("managed Core listener changed before readiness handoff".into());
             }
-            Ok::<_, String>((listener, status))
+            Ok::<_, String>((listener, status, control))
         }
         .await;
-        let (listener, status) = match ready {
+        let (listener, status, control) = match ready {
             Ok(ready) => ready,
             Err(error) => {
                 return Err(
@@ -456,6 +536,8 @@ impl NativeReadinessObserver {
         };
         Ok(ManagedFirstInstall {
             child,
+            control,
+            prepared_lease: lease,
             snapshot,
             fence,
             work,

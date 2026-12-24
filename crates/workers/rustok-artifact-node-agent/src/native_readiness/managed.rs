@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::{ListeningSocket, exact_listener};
 
+mod control_pipe;
 mod first_install;
 mod ingress;
 pub use first_install::{ManagedFirstInstall, ManagedFirstInstallTermination, PlannedDrainOutcome};

@@ -1919,8 +1919,16 @@ backend preflight.
   Healthy-to-Active claim handoff is bounded by the incumbent local budget.
   Repeated owner expiry cannot extend authority and expired windows cannot
   reopen. This constrains local TCP admission/forwarding even while the
-  supervisor is awaiting owner IO; it does not certify termination of the
-  private backend or workers when the entire agent/runtime is stalled. Successor launch now has a separate
+  supervisor is awaiting owner IO. The first-install worker/traffic
+  control writer is now retained by a separately timed task before W and
+  tracks the accepted Prepared, Healthy and Active windows; the first
+  claim handoff cannot revive an expired control pipe. Watchdog EOF
+  closes host admission and requests ordinary shutdown, but only a
+  still-authorized explicit EOF acknowledgement followed by proved
+  clean exit can produce a planned stop receipt. No claim is made that
+  workers have ceased before that proof, on whole-runtime freeze, or
+  under the Update/Recovery worker-control sequences that still need
+  their independent deadline guard. Successor launch now has a separate
   operator-side Modules decision and a signed `rustok.core_update_launch`
   document binding the exact stop, target executable, PostgreSQL identity,
   instance, schema/recovery evidence and operations tools. The execution-only

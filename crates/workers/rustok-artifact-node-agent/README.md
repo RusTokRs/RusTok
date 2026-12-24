@@ -30,9 +30,20 @@ local ingress now has a conservative monotonic window, including first
 install: the acceptor and each connection expire independently of the
 supervisor coroutine. Only an accepted heartbeat or exact Healthy-to-Active
 handoff may renew this window while still live; the same owner expiry cannot
-extend it. This is not a hard real-time guarantee during runtime/host freeze,
-or a guarantee about escaped descendants, Windows process-tree containment,
+extend it. For a first-install native Core, a dedicated task owns the sole
+worker/traffic control-pipe writer before worker admission. Accepted
+Prepared, Healthy and Active heartbeats renew its bounded window; the
+Prepared-to-Healthy handoff must finish before the incumbent deadline.
+Expiry or cancelled admission withdraws the writer even if the supervisor
+is awaiting IO, requesting ordinary host shutdown. A planned stop requires
+an explicit EOF acknowledged within the original authority window, followed
+by independently verified process exit. Watchdog EOF cannot free the launch
+fence; failure cleanup requests a bounded ordinary drain before forcing
+termination.
+This is not a hard real-time guarantee during runtime/host freeze, or a
+guarantee about escaped descendants, Windows process-tree containment,
 worker cessation after agent death, provider effects or sustained Recovery.
+Update/Recovery worker-control lifetime still needs this independent guard.
 Linux process-group inspection is bounded observational evidence and assumes
 trusted roles remain in that group and the supervisor can inspect their
 process table; it is not a kernel cgroup containment guarantee.

@@ -138,15 +138,32 @@ impl NativeReadinessObserver {
         child: &mut Child,
         port: u16,
     ) -> Result<NativeServingHandoff, String> {
-        let (observation, lease) = self
-            .observe_under_lease(work, snapshot, child, port)
+        let mut lease = NativeAssignmentLease::new(work);
+        self.observe_and_report_healthy_under_lease(work, snapshot, child, port, &mut lease, |_| {
+            Ok(())
+        })
+        .await
+    }
+
+    /// Stock managed supervision retains the already accepted lease rather
+    /// than rebuilding its budget from the stale original assignment.
+    async fn observe_and_report_healthy_under_lease(
+        &mut self,
+        work: &ModuleStaticDistributionAssignmentWorkItem,
+        snapshot: &NativeRoleProbeSnapshot,
+        child: &mut Child,
+        port: u16,
+        lease: &mut NativeAssignmentLease,
+        publish: impl FnMut(Instant) -> Result<(), String>,
+    ) -> Result<NativeServingHandoff, String> {
+        let observation = self
+            .observe_under_current_lease(work, snapshot, child, port, lease, publish)
             .await?;
         if observation.status != NativeServingStatus::Ok {
             return Ok(NativeServingHandoff::NotReady(observation));
         }
-
         let report = serving_report(work, observation, ModuleReconciliationPhase::Healthy, None)?;
-        let receipt = self.submit_serving_report(work, &lease, report).await?;
+        let receipt = self.submit_serving_report(work, lease, report).await?;
         Ok(NativeServingHandoff::Recorded(receipt))
     }
 
@@ -205,38 +222,62 @@ impl NativeReadinessObserver {
         child: &mut Child,
         port: u16,
     ) -> Result<(NativeServingObservation, NativeAssignmentLease), String> {
-        self.validate_prepared_monolith(work, snapshot, port)?;
         let mut lease = NativeAssignmentLease::new(work);
+        let observation = self
+            .observe_under_current_lease(work, snapshot, child, port, &mut lease, |_| Ok(()))
+            .await?;
+        Ok((observation, lease))
+    }
+
+    async fn observe_under_current_lease(
+        &mut self,
+        work: &ModuleStaticDistributionAssignmentWorkItem,
+        snapshot: &NativeRoleProbeSnapshot,
+        child: &mut Child,
+        port: u16,
+        lease: &mut NativeAssignmentLease,
+        mut publish: impl FnMut(Instant) -> Result<(), String>,
+    ) -> Result<NativeServingObservation, String> {
+        self.validate_prepared_monolith(work, snapshot, port)?;
         lease.renew(&mut self.controller).await?;
+        publish(lease.live_deadline()?)?;
         let (before, status) = lease
-            .watch(&mut self.controller, async {
-                let before = exact_listener(child, snapshot, port).await?;
-                let status = probe(&self.http, port).await?;
-                if exact_listener(child, snapshot, port).await? != before {
-                    return Err("native listener changed during readiness observation".to_string());
-                }
-                Ok((before, status))
-            })
+            .watch_with_deadline(
+                &mut self.controller,
+                async {
+                    let before = exact_listener(child, snapshot, port).await?;
+                    let status = probe(&self.http, port).await?;
+                    if exact_listener(child, snapshot, port).await? != before {
+                        return Err(
+                            "native listener changed during readiness observation".to_string()
+                        );
+                    }
+                    Ok((before, status))
+                },
+                &mut publish,
+            )
             .await??;
         lease.renew(&mut self.controller).await?;
+        publish(lease.live_deadline()?)?;
         if lease
-            .watch(&mut self.controller, exact_listener(child, snapshot, port))
+            .watch_with_deadline(
+                &mut self.controller,
+                exact_listener(child, snapshot, port),
+                publish,
+            )
             .await??
             != before
         {
             return Err("native listener changed while renewing readiness observation".into());
         }
-        Ok((
-            NativeServingObservation {
-                claim_id: work.claim_id,
-                rollout_id: work.rollout.rollout_id,
-                node_id: self.node_id,
-                expected_observation_revision: work.expected_observation_revision,
-                artifact_digest: snapshot.artifact_digest().to_owned(),
-                status,
-            },
-            lease,
-        ))
+        Ok(NativeServingObservation {
+            claim_id: work.claim_id,
+            rollout_id: work.rollout.rollout_id,
+            node_id: self.node_id,
+            expected_observation_revision: work.expected_observation_revision,
+            artifact_digest: snapshot.artifact_digest().to_owned(),
+            status,
+        })
     }
 
     fn validate_prepared_monolith(

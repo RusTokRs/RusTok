@@ -164,7 +164,15 @@ below wherever they differ.
   heartbeats update it without reviving an expired window or extending the
   same owner expiry; the Healthy-to-Active claim handoff is bounded by the
   previous deadline and exact immutable deployment/assignment identity.
-  This closes the local supervisor-await ingress gap. Linux native launches
+  This closes the local supervisor-await ingress gap. First-install native
+  worker admission now has a dedicated sole writer task with the same live
+  owner-derived deadline, beginning before W. The Prepared lease survives
+  health reporting and a Healthy claim handoff is bounded by the incumbent
+  window. Expiry or uncertain admission withdraws the writer (host EOF
+  requests ordinary worker shutdown), independently of supervisor awaits.
+  Only a live explicit EOF and proved exit authorize planned stop. Update
+  and Recovery worker-control watchdogs and autonomous hard-stop
+  enforcement remain outstanding. Linux native launches
   additionally isolate cooperating roles in their own group and defer
   leader reaping until group settlement. An observed executing member
   after leader exit forces bounded group cleanup and prevents a clean stop
