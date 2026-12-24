@@ -17,6 +17,21 @@ last_reviewed: 2026-12-08
 - Structural shape: `core_transport_ui`
 - Evidence: `scripts/verify/verify-forum-admin-boundary.mjs` locks the forum fast boundary guardrail, including category interactive drag-and-drop owner-command integration.
 
+## Attached Flex boundary (2026-12-24 CodeGraph review)
+
+- Migration-only Forum selects the consolidated Flex owner with only its
+  `migrations` feature; serving Forum also selects `attached`. The historical
+  topic trigger retains its identity and generation prerequisite.
+- Serving Forum still uses the concrete Flex attached-value helpers. CodeGraph
+  and current source show import/ordinary create, edit, admin update/clear,
+  single and batch read resolution, and exact-locale persistence. Topic
+  metadata, admission, row lock and event publication belong to Forum.
+- Remaining: share the owner-selected native Flex transaction contract with
+  Order for locale preparation, read resolution, persist and delete. Preserve
+  import/create/update atomicity, bounded batch identity, no locale seeding from
+  fallback, lifecycle refusal and unrelated reserved metadata. Keep distinct
+  migration and serving features. This is not a completed FBA cutover.
+
 ## Canonical-source policy
 
 This file is the single source of truth for Forum product scope, Forum-owned

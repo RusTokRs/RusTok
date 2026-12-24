@@ -98,10 +98,20 @@ digital order creation or historical reads. The canonical matrix is in
 
 ## Flex attached values
 
-- [ ] Trace [Order's attached value commands](../src/services/order.rs)
-  through the host. Compare [Flex ports](../../flex/ports/src/lib.rs) with
-  the schema, policy, preparation, localized persistence and cleanup calls.
-  Specify any missing operation with Flex before moving the runtime binding.
+- [x] Trace [Order's attached value commands](../src/services/order.rs) through
+  the host (2026-12-24 CodeGraph callers, source and feature verification).
+  The read-only portable Flex schema/policy contracts do not yet cover
+  `resolve_attached_payload`, exact-locale preparation, persistence or cleanup.
+  Create, regular reads, and host-admin update/delete all reach the shared
+  attached-value store. Order owns its schema definitions, row lock and
+  reserved metadata; Flex owns the localized-value persistence. Several
+  preparation/merge functions are pure shared field-schema logic, not
+  additional cross-owner commands.
+- [ ] Publish the missing owner-selected native transaction participant with
+  storage-neutral scope/DTO/error declarations and explicit host wiring;
+  read resolution and exact-locale writes retain the caller snapshot and
+  transaction, including receipt replay. Do not introduce a local Flex
+  service fallback or place SeaORM in the portable package.
 - [ ] Keep the Order lock, metadata and localized writes in one admitted
   transaction. Test update, clear, rollback after a failed localized write,
   preservation of unrelated metadata, locale fallback, tenant isolation and

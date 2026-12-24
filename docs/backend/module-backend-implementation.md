@@ -59,6 +59,21 @@ cross-module calls and keep outgoing requirements and native transaction seams
 in the owner implementation. Keep owner runtimes, ORM types and storage drivers
 out of the ports package and verify the resolved client-only dependency graph.
 
+The historical Flex generation-table prerequisite is a narrowly documented
+schema dependency, not a serving FBA operation. The
+[MP-05 Flex consolidation correction](../modules/module-presets-plan.md#mp-05-flex-owner-consolidation-correction-2026-12-08)
+keeps the shared DDL and numbered migrations in the single Flex owner. Auth,
+Product and Commerce may retain the canonical `flex` dependency with default
+features disabled and only `migrations` enabled, exclusively for their named
+historical cache-generation migrations. Layout lint checks the manifest feature
+closure and Rust source references; a serving use, feature escalation, another
+owner or a source outside the audited DDL boundary remains a foreign-runtime
+blocker. Forum still enables actual attached operations in its server profile.
+Keep these schema-only declarations visible in the Cargo inventory; they are
+not public contracts and do not certify independent schema installation. Do not
+create a separate Flex migration owner, widen this historical allowance, or add
+storage to portable ports to make lint green.
+
 Expose `grpc-client` and `grpc-server` as additive opt-in features when publishing
 request/response operations over gRPC. Gate protocol code generation and its build
 dependencies. An event-only owner uses its event contracts and delivery adapter.

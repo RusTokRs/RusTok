@@ -1,5 +1,24 @@
 # Implementation plan for `rustok-auth`
 
+## Public Auth reference boundary (2026-12-24 CodeGraph review)
+
+The historical user-field trigger is Auth's only direct Flex source reference.
+Under MP-05 the shared DDL remains in the consolidated Flex owner. Auth imports
+only the migration feature; this is not a serving operation or a new public
+contract.
+
+The first remaining strict port blocker is the embedded SeaORM adapter in
+[`rustok-auth-ports`](../ports/Cargo.toml). CodeGraph and source confirm four
+operations: Channel active OAuth reference admission, Channel ordered cascade
+parent pinning, the REST/native Admin localized application directory, and the
+server's trusted client-ID resolution. None needs the Auth credential engine.
+Separate the native owner adapter from the portable contract, publish explicit
+selected transaction and read interfaces, preserve exact namespace, active/
+unrevoked evidence, non-waiting locks and ambiguous-identity refusal. Adopt the
+published package in the owner itself and wire selected providers at the host;
+do not let Channel read Auth tables or create a fallback provider. This is
+remaining work, not a completed contract migration.
+
 ## Current state
 
 `rustok-auth` is the mandatory core capability for JWT, claims, credential and

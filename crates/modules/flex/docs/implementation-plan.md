@@ -140,7 +140,10 @@ exact-invalidation path. Durable convergence is source-complete:
 - transaction-local database triggers advance it for every INSERT/UPDATE/DELETE on the registered
   definition stores, including generic attached definitions used by `taxonomy.category`;
 - Flex owns `m20260716_000000_create_field_definition_cache_generation`; owner trigger migrations
-  depend on the shared generation before installing their triggers;
+  depend on the shared generation before installing their triggers. MP-05 keeps the canonical DDL
+  inside the consolidated Flex package. Auth, Product and Commerce use only the `migrations`
+  feature for this historic prerequisite; Order and Forum retain actual attached-value runtime
+  collaborations. The migration-only classification is checked separately from portable FBA.
 - every serving runtime reads the durable generation, clears the complete cache before marking the
   generation applied, polls every five seconds and repeats the clear on advancement;
 - database read failure or generation regression clears the process cache, leaves readiness failed,

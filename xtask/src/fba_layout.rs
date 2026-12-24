@@ -100,6 +100,7 @@ pub(crate) fn lint(workspace: &Path, slug: &str) -> Result<()> {
         &ports_manifest,
         catalog,
         &registered_owners,
+        Some(&owner_root),
     )?;
     let (ports_key, definition, inherited) =
         owner_ports_dependency(&owner_manifest, catalog, &ports_name)?;
@@ -201,6 +202,7 @@ fn check_manifests(
     ports: &Value,
     catalog: Option<&Value>,
     registered_owners: &HashSet<&str>,
+    owner_root: Option<&Path>,
 ) -> Result<()> {
     let ports_name = format!("{owner_name}-ports");
     for (manifest, name) in [(owner, owner_name), (ports, ports_name.as_str())] {
@@ -217,7 +219,20 @@ fn check_manifests(
     for section in dependency_scopes(owner) {
         for kind in ["dependencies", "build-dependencies"] {
             for (key, dependency) in dependencies(section, kind) {
-                let (package, _) = resolve_dependency(key, dependency, catalog)?;
+                let (package, definition) = resolve_dependency(key, dependency, catalog)?;
+                // MP-05 explicitly retains these historical schema helpers in
+                // the single Flex owner. This is not a serving dependency and
+                // is not a general exemption for foreign owner roots.
+                if package == "flex"
+                    && kind == "dependencies"
+                    && std::ptr::eq(section, owner)
+                    && let Some(root) = owner_root
+                    && let Some(migration) = historical_flex_donor_migration(owner_name)
+                    && is_migrations_only_flex_dependency(owner, key, dependency, definition)
+                {
+                    verify_historical_flex_source(root, migration)?;
+                    continue;
+                }
                 ensure!(
                     !registered_owners.contains(package) && package != "rustok-server",
                     "Owner '{owner_name}' declares a dependency on runtime '{package}'; bind its public ports instead"
@@ -309,6 +324,118 @@ fn check_manifests(
         }
     }
     Ok(())
+}
+
+/// The existing schema prerequisites accepted in MP-05. Forum is deliberately
+/// absent: its server feature enables attached Flex operations.
+fn historical_flex_donor_migration(owner: &str) -> Option<&'static str> {
+    match owner {
+        "rustok-auth" => Some("m20260716_000001_create_flex_field_definition_cache_generation.rs"),
+        "rustok-product" => Some("m20260716_000002_add_product_field_cache_generation_trigger.rs"),
+        "rustok-commerce" => Some("m20260716_000003_add_order_field_cache_generation_trigger.rs"),
+        _ => None,
+    }
+}
+
+fn is_migrations_only_flex_dependency(
+    owner: &Value,
+    key: &str,
+    dependency: &Value,
+    definition: &Value,
+) -> bool {
+    if key != "flex"
+        || dependency.get("workspace").and_then(Value::as_bool) != Some(true)
+        || definition.get("path").and_then(Value::as_str) != Some("crates/modules/flex")
+        || definition.get("default-features").and_then(Value::as_bool) != Some(false)
+        || dependency.get("default-features").and_then(Value::as_bool) == Some(true)
+    {
+        return false;
+    }
+    let features: HashSet<_> = [definition, dependency]
+        .into_iter()
+        .filter_map(|value| value.get("features"))
+        .flat_map(strings)
+        .collect();
+    if features != HashSet::from(["migrations"]) {
+        return false;
+    }
+    // Cargo feature unification must not turn the schema edge into attached,
+    // server, service or another future implementation feature, including weak
+    // activation and inactive opt-in profiles.
+    owner
+        .get("features")
+        .and_then(Value::as_table)
+        .into_iter()
+        .flat_map(|features| features.values())
+        .flat_map(strings)
+        .all(|feature| {
+            feature.split_once('/').is_none_or(|(dependency, enabled)| {
+                dependency.trim_end_matches('?') != key || enabled == "migrations"
+            })
+        })
+}
+
+/// Tokenize rather than grep: comments and strings are not references, and
+/// grouped use trees, qualified paths and macro tokens cannot hide a Flex
+/// identifier. Only the named historical migration may refer to
+/// `flex::cache_generation`; newly introduced references fail closed.
+fn flex_source_is_ddl_only(tokens: proc_macro2::TokenStream, allow_ddl: bool) -> bool {
+    use proc_macro2::TokenTree;
+    let tokens: Vec<_> = tokens.into_iter().collect();
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            TokenTree::Group(group) if !flex_source_is_ddl_only(group.stream(), allow_ddl) => {
+                return false;
+            }
+            TokenTree::Ident(name) if name == "flex" || name == "r#flex" => {
+                let is_ddl = allow_ddl
+                    && matches!(tokens.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == ':')
+                    && matches!(tokens.get(i + 2), Some(TokenTree::Punct(p)) if p.as_char() == ':')
+                    && matches!(tokens.get(i + 3), Some(TokenTree::Ident(name)) if name == "cache_generation");
+                if !is_ddl {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+fn verify_historical_flex_source(root: &Path, migration: &str) -> Result<()> {
+    let approved = root.join("src/migrations").join(migration);
+    ensure!(
+        approved.is_file(),
+        "Missing approved historical Flex migration {}",
+        approved.display()
+    );
+    fn visit(path: &Path, approved: &Path) -> Result<()> {
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
+                visit(&path, approved)?;
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                ensure!(
+                    kind.is_file(),
+                    "Cannot verify non-regular Rust source {}",
+                    path.display()
+                );
+                let source = fs::read_to_string(&path)?;
+                let tokens: proc_macro2::TokenStream = source.parse().map_err(|error| {
+                    anyhow::anyhow!("Cannot tokenize {}: {error}", path.display())
+                })?;
+                ensure!(
+                    flex_source_is_ddl_only(tokens, path == approved),
+                    "Historical Flex migration dependency is used outside the approved DDL boundary in {}; bind the public contract instead",
+                    path.display()
+                );
+            }
+        }
+        Ok(())
+    }
+    visit(&root.join("src"), &approved)
 }
 
 fn check_service(owner: &Value, root: &Path, grpc_ports_key: Option<&str>) -> Result<()> {
@@ -532,7 +659,7 @@ private-owner = { package = "rustok-peer", path = "crates/modules/rustok-peer" }
     fn ports_dependency_is_local_and_base_builds_need_no_grpc() {
         let owner = toml::from_str(OWNER).unwrap();
         let ports = toml::from_str(PORTS).unwrap();
-        check_manifests("rustok-sample", &owner, &ports, None, &HashSet::new()).unwrap();
+        check_manifests("rustok-sample", &owner, &ports, None, &HashSet::new(), None).unwrap();
         let (key, definition, inherited) =
             owner_ports_dependency(&owner, None, "rustok-sample-ports").unwrap();
         assert_eq!(key, "owner-contract");
@@ -594,10 +721,17 @@ private-owner = { package = "rustok-peer", path = "crates/modules/rustok-peer" }
         ))
         .unwrap();
         assert!(
-            check_manifests("rustok-sample", &owner, &ports, Some(&catalog), &owners)
-                .unwrap_err()
-                .to_string()
-                .contains("rustok-peer")
+            check_manifests(
+                "rustok-sample",
+                &owner,
+                &ports,
+                Some(&catalog),
+                &owners,
+                None
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("rustok-peer")
         );
         let owner = toml::from_str(&format!(
             "{OWNER}\n[target.'cfg(unix)'.dependencies]\nprivate-owner.workspace = true\n"
@@ -605,11 +739,104 @@ private-owner = { package = "rustok-peer", path = "crates/modules/rustok-peer" }
         .unwrap();
         let ports = toml::from_str(PORTS).unwrap();
         assert!(
-            check_manifests("rustok-sample", &owner, &ports, Some(&catalog), &owners)
-                .unwrap_err()
-                .to_string()
-                .contains("bind its public ports")
+            check_manifests(
+                "rustok-sample",
+                &owner,
+                &ports,
+                Some(&catalog),
+                &owners,
+                None
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("bind its public ports")
         );
+    }
+
+    #[test]
+    fn historical_flex_schema_edge_requires_exact_features_and_canonical_owner() {
+        let catalog: Value = toml::from_str(
+            r#"
+flex = { path = "crates/modules/flex", default-features = false }
+"#,
+        )
+        .unwrap();
+        let source = format!(
+            r#"{OWNER}
+flex = {{ workspace = true, features = ["migrations"] }}
+
+[features]
+default = ["server"]
+server = ["flex/migrations"]
+"#
+        );
+        let check = |source: &str, catalog: &Value| {
+            let owner: Value = toml::from_str(source).unwrap();
+            let (key, dep) = dependencies(&owner, "dependencies")
+                .find(|(key, _)| *key == "flex")
+                .unwrap();
+            let (_, definition) = resolve_dependency(key, dep, Some(catalog)).unwrap();
+            is_migrations_only_flex_dependency(&owner, key, dep, definition)
+        };
+        assert!(check(&source, &catalog));
+        for invalid in [
+            source.replace("flex/migrations", "flex/attached"),
+            source.replace("flex/migrations", "flex?/server"),
+            source.replace("flex/migrations", "flex/default"),
+            source.replace(
+                "features = [\"migrations\"]",
+                "features = [\"migrations\", \"service\"]",
+            ),
+            source.replace("features = [\"migrations\"]", "features = []"),
+            source.replace(
+                "workspace = true",
+                "workspace = true, default-features = true",
+            ),
+        ] {
+            assert!(!check(&invalid, &catalog), "{invalid}");
+        }
+        let default_enabled: Value =
+            toml::from_str("flex = { path = \"crates/modules/flex\" }").unwrap();
+        assert!(!check(&source, &default_enabled));
+        assert!(historical_flex_donor_migration("rustok-auth").is_some());
+        assert!(historical_flex_donor_migration("rustok-product").is_some());
+        assert!(historical_flex_donor_migration("rustok-commerce").is_some());
+        assert!(historical_flex_donor_migration("rustok-forum").is_none());
+        assert!(historical_flex_donor_migration("rustok-sample").is_none());
+    }
+
+    #[test]
+    fn historical_flex_schema_source_cannot_hide_serving_usage() {
+        let approved =
+            "use flex :: cache_generation::{create_field_definition_cache_generation_table};";
+        assert!(flex_source_is_ddl_only(approved.parse().unwrap(), true));
+        assert!(!flex_source_is_ddl_only(approved.parse().unwrap(), false));
+        for source in [
+            "use flex::{AttachedEntityRef};",
+            "fn f() { flex::prepare_attached_values_update(); }",
+            "use ::flex as owner;",
+            "extern crate flex as owner;",
+            "use {flex::{attached}};",
+            "some_macro!(flex::attached);",
+            "fn f() { r#flex::attached(); }",
+        ] {
+            assert!(
+                !flex_source_is_ddl_only(source.parse().unwrap(), true),
+                "{source}"
+            );
+            assert!(
+                !flex_source_is_ddl_only(source.parse().unwrap(), false),
+                "{source}"
+            );
+        }
+        assert!(flex_source_is_ddl_only(
+            r#"// flex::attached
+            const LABEL: &str = "flex::attached";
+            use flex_ports::FlexAttachedSchemaReadPort;"#
+                .parse()
+                .unwrap(),
+            false
+        ));
     }
 
     #[test]
@@ -620,7 +847,7 @@ private-owner = { package = "rustok-peer", path = "crates/modules/rustok-peer" }
         ))
         .unwrap();
         assert!(
-            check_manifests("rustok-sample", &owner, &ports, None, &HashSet::new())
+            check_manifests("rustok-sample", &owner, &ports, None, &HashSet::new(), None)
                 .unwrap_err()
                 .to_string()
                 .contains("opt-in")
