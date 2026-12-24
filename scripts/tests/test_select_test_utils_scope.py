@@ -87,6 +87,18 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(scope.select(["crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres.rs"], None, None),
                          {"distribution-postgres"})
 
+    def test_forum_revision_uses_existing_focused_job(self):
+        paths = [
+            "crates/modules/rustok-forum/tests/moderation_revision_migration_contract.rs",
+            "crates/modules/rustok-forum/docs/forum-moderation-revision-migration-contract.md",
+            "scripts/verify/verify-forum-moderation-revision-migration-contract.mjs",
+        ]
+        self.assertEqual(scope.select(paths, None, None), {"forum-moderation-postgres"})
+        self.assertEqual(scope.lock_scope(lock(["tokio"], name="rustok-forum"),
+                         lock(["tokio", "rustok-test-utils"], name="rustok-forum")),
+                         {"forum-moderation-postgres"})
+        self.assertEqual(scope.select(["crates/modules/rustok-forum/tests/unknown.rs"], None, None), scope.ALL)
+
     def test_mixed_owner_tests_take_union(self):
         paths = [
             "crates/modules/rustok-blog/tests/widgets.rs",

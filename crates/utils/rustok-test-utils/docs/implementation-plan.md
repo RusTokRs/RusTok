@@ -1019,7 +1019,24 @@ position column. Use the actual Category, Topic and Reply services with the
 native Taxonomy owner port and real Outbox bus; retain the same exactly-once
 assertions and require zero status-change events before the first effect.
 Static stage-only diagnostics complement the supervisor's redacted error.
-Corrected runtime proof remains pending.
+Corrected exact `48e88fc` [run 51681570384](https://github.com/RusTokRs/RusTok/actions/runs/51681570384)
+passed Forum 2/2 and Moderation 9/9, with all five unrelated jobs skipped.
+The real receipt replay case and explicit URL admission both executed.
+
+### Forum revision migration grouped ownership
+
+The historical revision-clock migration contract now takes its clean and
+upgrade databases together through the shared template0 supervisor, instead
+of creating and dropping schemas manually. Each has a registered single
+session; the live clean store is rechecked after the historical upgrade and
+the exact clock assertions stay enabled on PostgreSQL and SQLite. SQLite
+uses one connection for its explicit historical migration sequence. Require
+the explicit disposable admin URL; no implicit generic database fallback.
+The current minimal tenant prerequisite is included. No production migration
+source changes. Add only the strict dev-only test-utils edge to Forum.
+The existing Forum/Moderation CI job compiles both exact test targets in one
+Cargo invocation and checks the combined graph excludes unrelated domains.
+Actual four-case migration runtime proof is pending.
 
 ## Verification
 

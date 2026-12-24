@@ -36,6 +36,10 @@ on:
       - "crates/modules/rustok-distribution/src/product_index/storefront_federation_postgres.rs"
       - "crates/modules/rustok-distribution/src/product_index/variant_replay_postgres_tests.rs"
       - "crates/modules/rustok-distribution/src/inventory_index/tests/**"
+      - "crates/modules/rustok-forum/Cargo.toml"
+      - "crates/modules/rustok-forum/tests/moderation_revision_migration_contract.rs"
+      - "crates/modules/rustok-forum/docs/forum-moderation-revision-migration-contract.md"
+      - "scripts/verify/verify-forum-moderation-revision-migration-contract.mjs"
       - "crates/modules/rustok-distribution/tests/forum_moderation_lost_response_postgres.rs"
       - "crates/modules/rustok-moderation/docs/forum-lost-response-postgres-contract.md"
       - "scripts/verify/verify-forum-moderation-lost-response-postgres.mjs"
@@ -626,7 +630,8 @@ jobs:
           set -euo pipefail
           node scripts/verify/verify-forum-moderation-lost-response-postgres.mjs
           node --test scripts/verify/verify-forum-moderation-lost-response-postgres.test.mjs
-          cargo tree --locked -p rustok-distribution --no-default-features --features mod-forum,mod-moderation --prefix none --format '{p}' > forum-owner-graph.txt
+          node scripts/verify/verify-forum-moderation-revision-migration-contract.mjs
+          cargo tree --locked -p rustok-distribution -p rustok-forum --no-default-features --features rustok-distribution/mod-forum,rustok-distribution/mod-moderation,rustok-forum/server --prefix none --format '{p}' > forum-owner-graph.txt
           grep -E '^rustok-forum v' forum-owner-graph.txt
           grep -E '^rustok-moderation v' forum-owner-graph.txt
           if grep -E '^rustok-(product|cart|checkout|order|payment|fulfillment|inventory|pricing|marketplace|commerce|digital-key) v' forum-owner-graph.txt; then
@@ -640,8 +645,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked -p rustok-distribution --no-default-features --features mod-forum,mod-moderation \
-            --test forum_moderation_lost_response_postgres -- --include-ignored --test-threads=1 | tee forum-moderation-owner.log
+          cargo test --locked -p rustok-distribution -p rustok-forum --no-default-features \
+            --features rustok-distribution/mod-forum,rustok-distribution/mod-moderation,rustok-forum/server \
+            --test forum_moderation_lost_response_postgres --test moderation_revision_migration_contract \
+            -- --include-ignored --test-threads=1 | tee forum-moderation-owner.log
           grep -F 'test forum_receipt_replays_after_lost_response_before_stale_revision_check ... ok' forum-moderation-owner.log
           grep -F 'test postgres_admission_requires_explicit_disposable_url ... ok' forum-moderation-owner.log
           grep -Eq 'test result: ok\. 2 passed; 0 failed; 0 ignored' forum-moderation-owner.log
+          for contract in \
+            sqlite_moderation_revision_migration_backfills_and_tracks_owner_changes \
+            sqlite_clean_install_initializes_moderation_revision_clocks \
+            postgres_moderation_revision_migration_clean_upgrade_and_trigger_contract \
+            postgres_revision_admission_requires_explicit_disposable_url; do
+            grep -F "test $contract ... ok" forum-moderation-owner.log
+          done
+          grep -Eq 'test result: ok\. 4 passed; 0 failed; 0 ignored' forum-moderation-owner.log

@@ -14924,6 +14924,7 @@ dependencies = [
  "rustok-taxonomy",
  "rustok-telemetry",
  "rustok-tenant",
+ "rustok-test-utils",
  "rustok-translation-targets",
  "rustok-web",
  "sea-orm",

@@ -28,6 +28,7 @@ STANDALONE = {
 ALL = set(PROFILES) | set(STANDALONE)
 OWNER_SCOPES = {
     "rustok-moderation": {"moderation-postgres"},
+    "rustok-forum": {"forum-moderation-postgres"},
     "rustok-blog": {"blog", "blog-postgres"},
     "rustok-digital-key": {"digital-key"},
     "rustok-outbox": {"outbox"},
@@ -180,6 +181,9 @@ def path_scope(path, read_before, read_after):
         "crates/modules/rustok-moderation/docs/forum-lost-response-postgres-contract.md",
         "scripts/verify/verify-forum-moderation-lost-response-postgres.mjs",
         "scripts/verify/verify-forum-moderation-lost-response-postgres.test.mjs",
+        "crates/modules/rustok-forum/tests/moderation_revision_migration_contract.rs",
+        "crates/modules/rustok-forum/docs/forum-moderation-revision-migration-contract.md",
+        "scripts/verify/verify-forum-moderation-revision-migration-contract.mjs",
     ):
         return {"forum-moderation-postgres"}
     for owner, scopes in OWNER_SCOPES.items():
@@ -187,6 +191,9 @@ def path_scope(path, read_before, read_after):
         if owner == "rustok-installer-persistence":
             base = "crates/utils/rustok-installer-persistence/"
         if path.startswith(base + "tests/"):
+            if owner == "rustok-forum":
+                # Only the exact revision target is currently in the narrow job.
+                return set(ALL)
             if owner == "rustok-distribution":
                 return {"distribution-postgres"}
             return set(scopes)

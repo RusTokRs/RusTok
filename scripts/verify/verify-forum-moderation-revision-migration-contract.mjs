@@ -30,6 +30,14 @@ for (const marker of [
   "sqlite_clean_install_initializes_moderation_revision_clocks",
   "postgres_moderation_revision_migration_clean_upgrade_and_trigger_contract",
   "install_forum_before_revision_migration",
+  "with_postgres_databases_from_template0(",
+  '[&clean_name, &upgrade_name]',
+  "clean.connect_single_session().await?",
+  "upgrade.connect_single_session().await?",
+  "assert_backfilled_revisions(&clean_db, clean_seed).await?",
+  "postgres_revision_admission_requires_explicit_disposable_url",
+  '#[ignore = "requires an explicitly disposable PostgreSQL admin URL"]',
+  "CREATE TABLE IF NOT EXISTS tenants",
   "ForumModule.migrations()",
   "assert_backfilled_revisions",
   "forum_topic_moderation_subject_revisions",
@@ -48,6 +56,10 @@ for (const marker of [
   "assert_new_subject_initialization",
 ]) {
   requireText(test, marker, `Forum moderation revision migration contract is missing ${marker}`);
+}
+
+for (const forbidden of ["CREATE SCHEMA", "DROP SCHEMA", 'env::var("DATABASE_URL")']) {
+  if (test.includes(forbidden)) failures.push(`Forum revision fixture bypasses database ownership: ${forbidden}`);
 }
 
 for (const marker of [
@@ -100,7 +112,7 @@ for (const marker of [
   "Trigger parity",
   "current-state fencing clocks only",
   "never silent retargeting",
-  "cargo test -p rustok-forum --test moderation_revision_migration_contract",
+  "cargo test --locked -p rustok-forum --test moderation_revision_migration_contract",
 ]) {
   requireText(docs, marker, `Forum moderation revision migration handoff is missing ${marker}`);
 }
