@@ -2527,3 +2527,51 @@ consumers. The expanded server provider-selection unit regression is authored
 but not executed in this pass; no remote or FFA/browser parity claim.
 Two unrelated existing Forum source guards still report missing hierarchy/
 audience and deployment evidence markers in untouched source files.
+
+
+## Pricing owner selection — 2026-12-24
+
+CodeGraph traced the residual read/write construction in completely detached
+GraphQL schemas and the two detached Product catalog collaborator factories.
+The HTTP in-process constructor is a test fixture; mounted GraphQL and native
+HTTP already selected Pricing read and write authority independently.
+
+Commerce now imports the existing portable Pricing ports only in normal/build
+profiles. Detached schemas must supply PricingReadPort and PricingWritePort
+independently using the typed optional schema slot (authoritative explicit
+None) or a bare explicitly selected provider for compatibility. A request-level
+or schema-local provider cannot override a mounted or host-authoritative
+absence. Pricing-only GraphQL selection no longer needs a DatabaseConnection
+or transactional event bus to construct a private owner. Detached module
+admission retains its existing local tenant policy check.
+
+For local Product compatibility paths, the caller selects the existing
+Product-owned transaction-generic Pricing lifecycle participant, using the
+canonical native alias. It is passed to both Product read and command runtimes;
+Commerce never reconstructs Pricing or the underlying Channel/Region authority.
+The participant retains Product's actual borrowed transaction. Missing Pricing
+must refuse priced Product creation rather than persist an incomplete Product.
+No new public package, schema field, transport or UI redesign is introduced.
+
+Local verification: 668 successful scoped Rust tests (389 Commerce library,
+89 GraphQL parity, 105 Pricing, 35 checkout, 48 mounted owner failure cases,
+one Brand public-contract case and one actual isolated PostgreSQL 16.13 checkout
+compensation rollback/retry). Both new actual detached schema scenarios passed:
+missing and explicitly withdrawn selected Pricing over valid local data,
+independent read/write authority, mounted host precedence, selected native
+Product lifecycle with an initial EUR price and replay without the participant.
+Product's existing conservative receipt lease remains reclaimable on unavailable
+dependency outcomes; the separate negative keys prove no Product commit rather
+than claiming immediate retry of an uncertain receipt. Three previously
+reproduced unrelated failures remain unchanged; one other PostgreSQL case is
+still gated. No new Rust test failure.
+
+CodeGraph traced 62 symbols across six files. Commerce's normal/build graph
+excludes the Pricing owner root even transitively, and base/gRPC-client Pricing
+ports contain no ORM, Core or Product/Pricing owner runtime. 69 source
+regression cases (13 new, 16 Channel, 12 Region/Tax and 28 Product/Pricing
+identity) passed. Pricing query and Cart diagnostic source guards now agree
+with the actually mounted query shim; architecture/table/docs gates passed.
+The broad commerce-domain runtime smoke still reports pre-existing Inventory
+invocation-trace operation drift in unchanged evidence; no execution claim
+for that check. Locked default server/native SSR compilation passed (3m45s).

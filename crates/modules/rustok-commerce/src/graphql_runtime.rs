@@ -397,17 +397,15 @@ pub(crate) fn native_pricing_channel_runtime(
     ))
 }
 
-// The detached schema composition must supply the selected Pricing Channel
-// participant bundle; a missing bundle grants neither read nor write authority.
-fn detached_pricing_channel_runtime(
-    ctx: &Context<'_>,
-) -> Option<rustok_pricing::PricingChannelRuntime> {
-    ctx.data_opt::<Option<rustok_pricing::PricingChannelRuntime>>()
+// Detached Product composition must explicitly select its Pricing lifecycle
+// participant. The caller-owned transaction is carried by the Product contract;
+// the absence of this capability cannot be repaired by constructing Pricing.
+type ProductPricing = Arc<rustok_product::NativeProductPricingPort>;
+
+fn detached_product_pricing_port(ctx: &Context<'_>) -> Option<ProductPricing> {
+    ctx.data_opt::<Option<ProductPricing>>()
         .cloned()
-        .unwrap_or_else(|| {
-            ctx.data_opt::<rustok_pricing::PricingChannelRuntime>()
-                .cloned()
-        })
+        .unwrap_or_else(|| ctx.data_opt::<ProductPricing>().cloned())
 }
 
 // Explicit compatibility baseline only for schemas with neither mounted data nor host inputs.
@@ -416,11 +414,7 @@ fn detached_product_catalog_read_runtime(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> ProductCatalogReadRuntime {
-    let pricing = rustok_pricing::in_process_product_pricing_port(
-        Some(rustok_product::in_process_product_variant_pricing_reference_port()),
-        event_bus.clone(),
-        detached_pricing_channel_runtime(ctx),
-    );
+    let pricing = detached_product_pricing_port(ctx);
     let inventory = rustok_inventory::in_process_product_inventory_port(
         crate::services::context::embedded_inventory_transaction_reference(),
         db.clone(),
@@ -429,7 +423,7 @@ fn detached_product_catalog_read_runtime(
     ProductCatalogReadRuntime::in_process_with_collaborators(
         db,
         event_bus,
-        Some(pricing),
+        pricing,
         Some(inventory),
         None,
     )
@@ -542,11 +536,7 @@ fn detached_product_command_runtime(
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> ProductCatalogCommandRuntime {
-    let pricing = rustok_pricing::in_process_product_pricing_port(
-        Some(rustok_product::in_process_product_variant_pricing_reference_port()),
-        event_bus.clone(),
-        detached_pricing_channel_runtime(ctx),
-    );
+    let pricing = detached_product_pricing_port(ctx);
     let inventory = rustok_inventory::in_process_product_inventory_port(
         crate::services::context::embedded_inventory_transaction_reference(),
         db.clone(),
@@ -555,7 +545,7 @@ fn detached_product_command_runtime(
     let runtime = ProductCatalogCommandRuntime::in_process_with_collaborators(
         db.clone(),
         event_bus,
-        Some(pricing),
+        pricing,
         Some(inventory),
         None,
     )
@@ -728,23 +718,19 @@ fn selected_pricing_write_from_host(
     host.shared_get::<Option<Arc<dyn rustok_pricing_ports::PricingWritePort>>>()
         .unwrap_or_else(|| host.shared_get::<Arc<dyn rustok_pricing_ports::PricingWritePort>>())
 }
-pub(crate) fn selected_pricing_write_port(
-    ctx: &Context<'_>,
-    db: DatabaseConnection,
-    events: rustok_core::events::TransactionalEventBus,
-) -> Option<Arc<dyn rustok_pricing_ports::PricingWritePort>> {
+type PricingRead = Arc<dyn rustok_pricing_ports::PricingReadPort>;
+type PricingWrite = Arc<dyn rustok_pricing_ports::PricingWritePort>;
+
+pub(crate) fn selected_pricing_write_port(ctx: &Context<'_>) -> Option<PricingWrite> {
     if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         return data.pricing_write_port.clone();
     }
     if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
         return selected_pricing_write_from_host(inputs.host());
     }
-    Some(rustok_pricing::in_process_pricing_write_port(
-        db.clone(),
-        events.clone(),
-        detached_product_catalog_read_runtime(ctx, db.clone(), events),
-        detached_pricing_channel_runtime(ctx),
-    ))
+    ctx.data_opt::<Option<PricingWrite>>()
+        .cloned()
+        .unwrap_or_else(|| ctx.data_opt::<PricingWrite>().cloned())
 }
 pub(crate) fn selected_inventory_availability_from_host(
     host: &rustok_api::HostRuntimeContext,
@@ -791,25 +777,18 @@ pub(crate) fn selected_region_read_port(ctx: &Context<'_>) -> Option<RegionRead>
         .unwrap_or_else(|| ctx.data_opt::<RegionRead>().cloned())
 }
 
-pub(crate) fn selected_pricing_read_port(
-    ctx: &Context<'_>,
-    db: DatabaseConnection,
-    events: rustok_core::events::TransactionalEventBus,
-) -> Option<Arc<dyn rustok_pricing_ports::PricingReadPort>> {
+pub(crate) fn selected_pricing_read_port(ctx: &Context<'_>) -> Option<PricingRead> {
     if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         return data.pricing_read_port.clone();
     }
     if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
         return selected_pricing_read_from_host(inputs.host());
     }
-    // Only completely detached schemas compose the explicit native baseline.
-    Some(rustok_pricing::in_process_pricing_read_port(
-        db.clone(),
-        events.clone(),
-        detached_product_catalog_read_runtime(ctx, db.clone(), events),
-        detached_pricing_channel_runtime(ctx),
-        selected_region_read_port(ctx),
-    ))
+    // A detached schema may select an owner without a native database.
+    // An explicit None remains authoritative over a legacy bare Arc.
+    ctx.data_opt::<Option<PricingRead>>()
+        .cloned()
+        .unwrap_or_else(|| ctx.data_opt::<PricingRead>().cloned())
 }
 pub(crate) fn selected_inventory_availability_port(
     ctx: &Context<'_>,

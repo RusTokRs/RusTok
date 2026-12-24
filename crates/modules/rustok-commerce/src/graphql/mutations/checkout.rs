@@ -132,7 +132,6 @@ impl CommerceCheckoutMutation {
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let request_context = ctx.data::<RequestContext>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let tenant_id =
             current_tenant_scope(ctx, tenant_id, "Storefront payment collection creation")?;
         let cart_storefront_port = crate::graphql_runtime::selected_cart_storefront_port(ctx)?;
@@ -157,7 +156,7 @@ impl CommerceCheckoutMutation {
                 .await?;
         ensure_storefront_cart_access(&cart, customer_id)?;
         let cart = reprice_storefront_cart_line_items(
-            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone()),
+            crate::graphql_runtime::selected_pricing_read_port(ctx),
             tenant_id,
             request_context,
             cart_storefront_port.as_ref(),
@@ -296,7 +295,7 @@ impl CommerceCheckoutMutation {
         .with_product_catalog_read_port(
             crate::graphql_runtime::selected_product_catalog_read_port(ctx),
         )
-        .with_pricing_read_port(crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone()))
+        .with_pricing_read_port(crate::graphql_runtime::selected_pricing_read_port(ctx))
         .with_region_read_port(
             crate::graphql_runtime::selected_region_read_port(ctx),
         )

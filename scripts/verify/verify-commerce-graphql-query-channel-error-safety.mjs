@@ -91,7 +91,7 @@ const pricingFactory = between(
   '#[::async_trait::async_trait]',
 );
 requires(pricingFactory, [
-  'selected_pricing_read_port(ctx, db, event_bus)',
+  'selected_pricing_read_port(ctx)',
   'PricingQueryReadPort { inner }',
 ], 'Hosted selected Pricing capability');
 forbids(pricingFactory, /in_process_pricing_read_port|PricingService::new|unwrap_or/, 'Hosted Pricing embedded fallback');
@@ -105,7 +105,7 @@ for (const [resolverName, end] of [
   const body = between(query, `async fn ${resolverName}(`, `async fn ${end}`);
   requires(body, [
     'super::require_pricing_storefront_channel_enabled(ctx).await?',
-    'selected_pricing_query_port(ctx, db.clone(), event_bus.clone())',
+    'selected_pricing_query_port(ctx)',
   ], resolverName);
   forbids(body, /require_storefront_channel_enabled\(/, resolverName);
 }

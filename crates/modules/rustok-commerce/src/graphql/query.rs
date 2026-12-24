@@ -234,9 +234,7 @@ impl CommerceQuery {
         )?;
 
         let tenant_id = product_query_tenant(ctx, tenant_id)?;
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let request_context = ctx.data_opt::<RequestContext>();
         let requested_locale =
             resolve_commerce_graphql_locale(ctx, locale.as_deref(), tenant.default_locale.as_str());
@@ -260,7 +258,7 @@ impl CommerceQuery {
             selected_channel_slug.clone(),
             quantity,
         )?;
-        let pricing_read_port = selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?;
+        let pricing_read_port = selected_pricing_query_port(ctx)?;
         let detail = match pricing_read_port
             .read_admin_product_pricing_projection(
                 pricing_admin_product_port_context(
@@ -368,8 +366,6 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_pricing_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         if tenant_id.is_some_and(|requested_tenant_id| requested_tenant_id != tenant.id) {
             return Err(<FieldError as GraphQLError>::permission_denied(
@@ -389,7 +385,7 @@ impl CommerceQuery {
         } else {
             request_context.and_then(public_channel_slug_from_request)
         };
-        let pricing_read_port = selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?;
+        let pricing_read_port = selected_pricing_query_port(ctx)?;
         let items = pricing_read_port
             .list_active_price_list_projections(
                 pricing_active_lists_port_context(
@@ -424,8 +420,6 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_pricing_storefront_channel_enabled(ctx).await?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = storefront_catalog_locale(ctx, locale.as_deref(), tenant);
         let request_context = ctx.data_opt::<RequestContext>();
         let explicit_scope = channel_id.is_some() || channel_slug.is_some();
@@ -445,7 +439,7 @@ impl CommerceQuery {
             selected_slug.as_deref(),
             request_context,
         );
-        selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?
+        selected_pricing_query_port(ctx)?
             .list_storefront_product_pricing(
                 context,
                 StorefrontProductPricingListRequest {
@@ -483,8 +477,6 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_pricing_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         if tenant_id.is_some_and(|requested_tenant_id| requested_tenant_id != tenant.id) {
             return Err(<FieldError as GraphQLError>::permission_denied(
@@ -529,7 +521,7 @@ impl CommerceQuery {
             selected_channel_slug.clone(),
             quantity,
         )?;
-        let pricing_read_port = selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?;
+        let pricing_read_port = selected_pricing_query_port(ctx)?;
         let detail = pricing_read_port
             .read_storefront_product_pricing_projection(
                 pricing_storefront_product_port_context(

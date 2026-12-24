@@ -52,7 +52,7 @@ export function verifyCommerceRegionTaxBoundary(source) {
   need("runtime", "host.shared_get::<Option<RegionRead>>().unwrap_or_else(|| host.shared_get::<RegionRead>())");
   need("runtime", "return data.region_read_port.clone();");
   need("runtime", "ctx.data_opt::<Option<RegionRead>>()");
-  need("runtime", "detached_pricing_channel_runtime(ctx), selected_region_read_port(ctx),");
+  need("runtime", "ctx.data_opt::<Option<PricingRead>>()");
   for (const key of ["query", "cart", "checkout"]) need(key, "selected_region_read_port(ctx)");
   need("http", "region_read_port: crate::graphql_runtime::selected_region_read_from_host(runtime)");
   need("context", "tokio::time::timeout(STORE_CONTEXT_PORT_TIMEOUT, read)");

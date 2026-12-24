@@ -112,7 +112,6 @@ impl CommerceCartMutation {
         let customer_id =
             resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let product_port = crate::graphql_runtime::selected_product_catalog_read_port(ctx)
             .ok_or_else(|| {
                 cart_port_error(rustok_api::PortError::unavailable(
@@ -121,13 +120,12 @@ impl CommerceCartMutation {
                 ))
             })?;
         let pricing = selected_pricing_context(
-            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone())
-                .ok_or_else(|| {
-                    cart_port_error(rustok_api::PortError::unavailable(
-                        "commerce.storefront_pricing_provider_missing",
-                        "Storefront Pricing provider is unavailable",
-                    ))
-                })?,
+            crate::graphql_runtime::selected_pricing_read_port(ctx).ok_or_else(|| {
+                cart_port_error(rustok_api::PortError::unavailable(
+                    "commerce.storefront_pricing_provider_missing",
+                    "Storefront Pricing provider is unavailable",
+                ))
+            })?,
         );
         let inventory = crate::graphql_runtime::selected_inventory_availability_port(ctx)
             .ok_or_else(|| {
@@ -233,7 +231,6 @@ impl CommerceCartMutation {
             .await
             .map_err(cart_port_error)?;
         ensure_storefront_cart_access(&cart, customer_id)?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
 
         let region_was_explicit = !input.region_id.is_undefined();
         let email = maybe_undefined_or_existing(input.email, cart.email.clone());
@@ -323,8 +320,7 @@ impl CommerceCartMutation {
         )
         .await?;
         let pricing =
-            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone())
-                .map(selected_pricing_context);
+            crate::graphql_runtime::selected_pricing_read_port(ctx).map(selected_pricing_context);
         let command = crate::storefront_checkout_pricing::prepare_storefront_cart_context_with_selected_pricing(
             pricing.as_deref(),
             write_context.clone(),
@@ -400,7 +396,6 @@ impl CommerceCartMutation {
             .await
             .map_err(cart_port_error)?;
         ensure_storefront_cart_access(&cart, customer_id)?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let product_port = crate::graphql_runtime::selected_product_catalog_read_port(ctx)
             .ok_or_else(|| {
                 cart_port_error(rustok_api::PortError::unavailable(
@@ -409,13 +404,12 @@ impl CommerceCartMutation {
                 ))
             })?;
         let pricing = selected_pricing_context(
-            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone())
-                .ok_or_else(|| {
-                    cart_port_error(rustok_api::PortError::unavailable(
-                        "commerce.storefront_pricing_provider_missing",
-                        "Storefront Pricing provider is unavailable",
-                    ))
-                })?,
+            crate::graphql_runtime::selected_pricing_read_port(ctx).ok_or_else(|| {
+                cart_port_error(rustok_api::PortError::unavailable(
+                    "commerce.storefront_pricing_provider_missing",
+                    "Storefront Pricing provider is unavailable",
+                ))
+            })?,
         );
         let inventory = crate::graphql_runtime::selected_inventory_availability_port(ctx)
             .ok_or_else(|| {

@@ -44,7 +44,6 @@ server = [
     "dep:rustok-product-bundles-ports",
     "dep:rustok-region-ports",
     "dep:rustok-tax-ports",
-    "dep:rustok-pricing",
     "dep:rustok-pricing-ports",
     "dep:rustok-inventory",
     "dep:rustok-order",
@@ -103,7 +102,6 @@ rustok-media-ports = { workspace = true, optional = true }
 rustok-product-bundles-ports = { workspace = true, optional = true }
 rustok-region-ports = { workspace = true, optional = true }
 rustok-tax-ports = { workspace = true, optional = true }
-rustok-pricing = { workspace = true, optional = true }
 rustok-pricing-ports = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
 rustok-inventory-ports = { workspace = true, optional = true }
@@ -139,6 +137,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-pricing.workspace = true
 rustok-channel.workspace = true
 rustok-region.workspace = true
 rustok-tax.workspace = true

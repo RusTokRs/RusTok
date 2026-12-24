@@ -483,7 +483,7 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.query,
-      "selected_pricing_query_port(ctx, db.clone(), event_bus.clone())",
+      "selected_pricing_query_port(ctx)",
       "GraphQL queries",
     ],
     [
@@ -493,7 +493,7 @@ export function verifyPricingProductIdentityContext(sources) {
     ],
     [
       sources.queryShim,
-      "crate::graphql_runtime::selected_pricing_read_port(ctx, db, event_bus)",
+      "crate::graphql_runtime::selected_pricing_read_port(ctx)",
       "GraphQL query facade",
     ],
     [
