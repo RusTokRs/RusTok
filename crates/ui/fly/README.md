@@ -68,6 +68,13 @@ It does not stop at the first failure: one run reports every problem, with the t
 failing log, so a fix cycle is one pass rather than one pass per defect. Steps that need a
 toolchain you do not have are skipped rather than failed, so `gates` is useful on its own.
 
+The [Fly Page Builder CI](../../../.github/workflows/fly-page-builder.yml) runs
+native integration and the six wasm32 browser adapter/host checks in parallel,
+with independent caches and time budgets. Select `suite=wasm-hosts` on manual
+dispatch to run only the browser target checks; normal push and pull request
+runs still execute the full Fly owner suite. Targeted manual evidence is not
+cancelled by an unrelated push.
+
 ## Layout
 
 ```text
