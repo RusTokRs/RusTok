@@ -49,25 +49,31 @@ checkout and record test results there. The checkboxes below are open.
 
 ## Next results
 
-1. [ ] **Lock the public mock and fixture contract.** Add executable
+1. [x] **Lock the public mock and fixture contract.** Add executable
    tests through the crate's public imports. Preserve existing consumers.
    Cover [response failures](#acceptance-cases), identity, database
    isolation, event recording and time. Keep optional features isolated.
 2. [ ] **Prove the helpers in two consumers.** Follow the [adoption order](#adoption-order).
    Keep the same business assertions and run the existing tests before
    and after migration. Demonstrate a failure the original check missed.
+   **Post-migration proof passed in both owners;** the maintainer explicitly
+   deferred pre-migration runs, so historical baseline execution is not
+   claimed. Before/after behavior is compared from source and the negative
+   controls in the shared suite.
 3. [ ] **Publish the tested recipe.** Synchronize [CRATE_API.md](../CRATE_API.md),
    examples and owner evidence. Inventory actual server fixture callers
    before proposing replacements. Remove duplication only after equivalent
-   coverage passes. Hand the tested recipe to the scaffold owner.
+   coverage passes. The tested recipe and handoff link have been published;
+   the remaining owner-specific server fixture migrations are a separate
+   verification boundary.
 
 ## Fixture safeguards
 
 ### Database isolation
 
-- [ ] **PostgreSQL ownership first.** [Name generation](../src/db.rs) uses
-  a truncated prefix, milliseconds and process ID. Calls in one process
-  can collide. A standalone local probe of those functions produced only
+- [x] **PostgreSQL ownership first.** [Name generation](../src/db.rs) initially used
+  a truncated prefix, milliseconds and process ID, permitting collisions
+  in one process. It now uses a fresh UUID suffix. A standalone local probe of those functions produced only
   four distinct names in 1,000 same-prefix calls. This demonstrates the
   naming risk without accessing PostgreSQL. Use a fresh unique suffix
   within 63 bytes and treat successful exclusive creation as ownership.
@@ -82,7 +88,7 @@ checkout and record test results there. The checkboxes below are open.
   failure, panic and cancellation. Close connections, preserve both primary
   and cleanup failures and identify any resources left for recovery.
   Follow [fixture ownership](../../../../docs/standards/logic-hygiene-patterns.md#pattern-26-clean-up-only-created-fixtures-p-fixture-ownership).
-- [ ] **SQLite.** Plain setup currently allows five connections. Migrated
+- [x] **SQLite.** Plain setup currently allows five connections. Migrated
   setup allows one. Check schema visibility and isolation under concurrent
   use of both helpers. Cover migration errors and verify rollback from
   a subsequent read. Exercise a real awaited query in `with_test_transaction`.
@@ -91,26 +97,26 @@ checkout and record test results there. The checkboxes below are open.
 
 ### Identity, time and effects
 
-- [ ] Verify [context helpers](../src/helpers.rs) against [Core authority](../../../libs/rustok-core/src/rbac.rs).
-  `super_admin_context()` currently returns system authority without a
-  user ID. Test an authenticated administrator, system, anonymous and
+- [x] Verify [context helpers](../src/helpers.rs) against [Core authority](../../../libs/rustok-core/src/rbac.rs).
+  `super_admin_context()` initially returned system authority without a
+  user ID; it now creates an authenticated super-admin. Test an authenticated administrator, system, anonymous and
   service actors separately. Preserve explicit fixture IDs, distinguish
   permissions from service scopes and check revocation on a later request.
-- [ ] Cover [fixture defaults and overrides](../src/fixtures.rs), including
+- [x] Cover [fixture defaults and overrides](../src/fixtures.rs), including
   linked IDs and deliberately invalid inputs. Document which builders only
   construct values. Keep domain validation in the owning module.
-- [ ] `wait_for` measures elapsed time with `std::time::Instant` and
-  sleeps on Tokio time. Use one time source for local deadlines. Exercise
+- [x] `wait_for` previously mixed `std::time::Instant` and Tokio sleeps.
+  It now uses one Tokio time source for local deadlines. Exercise
   immediate success, zero timeout, the deadline boundary, expiry and
   cancellation under controlled time. Keep database time and lease tests
   on the real integration path.
-- [ ] Separate attempted publication, accepted publication, durable
+- [x] Separate attempted publication, accepted publication, durable
   commit and delivery. [MockEventBus](../src/events.rs) records before
   forwarding. The mock transport counts both domain and contract events
   but `events_of_type` returns domain events only. Test both kinds, tenant
   filtering, per-stream ordering, clone visibility, clear and independent
   recorders. Document the difference between a shared clone and a fresh bus.
-- [ ] The [test fallback](../../../libs/rustok-core/src/events/transactional.rs)
+- [x] The [test fallback](../../../libs/rustok-core/src/events/transactional.rs)
   can publish to an in-memory recorder before commit. Use the real
   [transactional Outbox tests](../../../modules/rustok-outbox/tests/transactional_events_integration_test.rs)
   to prove commit and rollback. Verify rejection of a non-transactional
@@ -157,20 +163,20 @@ execution distinct from HTTP authentication and middleware coverage.
 
 ### Adoption order
 
-- [ ] Apply the assertions to the [Blog edit tests](../../../modules/rustok-blog/docs/implementation-plan.md#api-test-reference).
-  Prove that replacing the current `raw_body` fallback catches invalid JSON.
+- [x] Apply the assertions to the [Blog edit tests](../../../modules/rustok-blog/docs/implementation-plan.md#api-test-reference).
+  Prove that replacing the former `raw_body` fallback catches invalid JSON.
   Keep successful, denied and conflicting requests in the fixture.
-- [ ] Reuse the same helpers with the [Digital Keys service client](../../../modules/rustok-digital-key/docs/implementation-plan.md#invoice-api-tests).
+- [x] Reuse the same helpers with the [Digital Keys service client](../../../modules/rustok-digital-key/docs/implementation-plan.md#invoice-api-tests).
   Verify the second module needs no Blog dependency or domain-specific
   branch in the shared crate.
-- [ ] Reject unexpected outbound calls in isolated tests. Scope doubles,
+- [x] Reject unexpected outbound calls in isolated tests. Scope doubles,
   recorded calls and controllable clocks to each test. Prove parallel
   isolation, retry deadlines and expiry without sleeping. Add mail, payment,
   storage, notification or AI doubles only at a demonstrated consumer port.
   Exercise timeout, cancellation and retry with one stable operation ID.
   Fail on an unmatched call before network access and on unused required
   expectations at teardown. State which clients the double intercepts.
-- [ ] Publish the proven recipe for [generated checks](../../../../xtask/docs/implementation-plan.md#generated-api-tests).
+- [x] Publish the proven recipe for [generated checks](../../../../xtask/docs/implementation-plan.md#generated-api-tests).
   Keep separate real PostgreSQL clock, locking, restart, delivery and
   explicitly configured external adapter checks.
 
@@ -352,6 +358,92 @@ runnable synthetic examples. Their execution remains unverified until the
 next scoped run. The scaffold recipe uses verified public helpers rather
 than proposed fluent fixture syntax.
 
+### Third scoped CI run: the shared and mounted recipes passed
+
+[Run 51527714532](https://github.com/RusTokRs/RusTok/actions/runs/51527714532)
+checked out exactly `b2bda88352ebe517b8cbf88b6b73d61db67dadaa` and passed
+all five scoped jobs:
+
+| Check | Executed result |
+| --- | --- |
+| Shared default unit/public contracts | 42 passed; zero failed or ignored |
+| Serial fixture/call/event isolation rerun | 19 passed; zero ignored |
+| Shared doctests | 26 passed; zero ignored (all three repaired examples ran) |
+| JWT opt-in library | 17 passed; zero ignored |
+| Axum opt-in bounded response | 7 passed; zero ignored |
+| Blog creation, edit and widgets | 3 + 2 + 4 passed; two owner PostgreSQL cases explicitly ignored |
+| Digital Keys exact mounted bridge | 1 passed, 20 intentionally filtered out |
+| Outbox, no fallback feature | 7 passed; separate exact rejection rerun 1 passed, 6 filtered out |
+| Disposable PostgreSQL fixture ownership | 3 passed; zero ignored |
+
+The actual first and second Blog failures and fixes are recorded above.
+The third-run runtime and scoped checks substantiate the checked fixture,
+time, mock and owner-adoption items. This is not a pre-migration baseline
+run or a claim about the whole platform. The separate automatic
+[Settings PostgreSQL job](https://github.com/RusTokRs/RusTok/actions/runs/51527714414)
+checked out the same SHA and passed both locale-fence and multi-replica
+translation/replay cases. The Product image owner case and the two ignored
+Blog PostgreSQL cases still need their dedicated owner verification.
+
+The remaining automatic broad gates were not manually initiated. On the
+same PR revision, Repository Hardening reported reference-rule violations
+in Blog production `integrations/reaction_subject.rs`; Ecommerce Hardening
+reported a storefront error-envelope mismatch and an unused import in
+Commerce production GraphQL; Browser E2E had nine Next.js storefront
+smoke failures. These files are outside the test-utils PR diff and the
+results are not attributed to the scoped fixtures. They remain owner issues;
+the scoped green result is not a statement that all PR checks passed.
+
+### Remaining server fixture ownership migration
+
+The direct pre-drop-before-exclusive-create inventory was refreshed on
+`b2bda88`: 25 server test files remain. The initial two migrated examples
+are Product image and Static Settings; only Settings has owner evidence
+above. Names below are relative to `apps/server/tests/`:
+
+- Single-contract translation families (20):
+  `alloy_script_presentation_translation_target_postgres.rs`,
+  `commerce_collection_translation_target_postgres.rs`,
+  `flex_schema_translation_target_postgres.rs`,
+  `flex_standalone_translation_policy_rbac_postgres.rs`,
+  `flex_standalone_translation_target_postgres.rs`,
+  `fulfillment_shipping_option_translation_target_postgres.rs`,
+  `inventory_stock_location_translation_target_postgres.rs`,
+  `marketplace_seller_translation_target_postgres.rs`,
+  `oauth_app_translation_target_postgres.rs`,
+  `pricing_price_list_translation_target_postgres.rs`,
+  `product_attribute_schema_translation_target_postgres.rs`,
+  `product_attribute_translation_target_postgres.rs`,
+  `product_attribute_value_translation_target_postgres.rs`,
+  `product_category_form_translation_target_postgres.rs`,
+  `product_product_translation_target_postgres.rs`,
+  `product_variant_translation_target_postgres.rs`,
+  `region_translation_target_postgres.rs`,
+  `seo_translation_target_postgres.rs`,
+  `taxonomy_category_flex_translation_policy_rbac_postgres.rs`,
+  `taxonomy_category_flex_translation_target_postgres.rs`.
+- Cross-process/concurrency owners (5):
+  `blog_comments_schedule_audit_postgres.rs`,
+  `blog_comments_schedule_audit_postgres_faults.rs`,
+  `rbac_postgres_concurrency.rs`,
+  `rbac_two_process_durable_recovery.rs`,
+  `rbac_two_process_redis_restart.rs`.
+
+Inventory method: trace a direct `drop_postgres_database_if_exists(...).await?;`
+then `create_postgres_database(...).await?;` in Rust under the server test
+directory. This finds the exact direct sequence and is not an exhaustive
+proof of all resource ownership paths. Migrate single-contract families in
+owner batches using the tested owned fixture, then address cross-process
+cases separately (child-process completion/cancellation, previously
+registered pools and real recovery must remain intact). Never pre-drop a
+collision. Keep the owner-specific PostgreSQL commands and record equivalent
+coverage before removing their original fixture setup. Do not run the broad
+server suite as part of shared-crate verification.
+
+A follow-up synthetic unit test covers retaining the primary and multiple
+cleanup failures together and redacting default fixture-error diagnostics.
+It is source-only until the next scoped run.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed
@@ -370,9 +462,9 @@ unavailable service leaves the corresponding check open.
 
 Use `cargo metadata --locked --no-deps --format-version 1` to check every
 workspace consumer by package name and dependency kind, including renamed,
-target-specific and build dependencies. Require dev-only use. The current
-[shell check](../../../../scripts/verify/verify-code-quality.sh) misses nested
-crate manifests. Compare normal and build graphs of affected consumers
+target-specific and build dependencies. Require dev-only use. The updated
+[shell check](../../../../scripts/verify/verify-code-quality.sh) uses Cargo
+metadata for nested workspace members and aliases. Compare normal and build graphs of affected consumers
 with their test graphs to rule out runtime activation of test features.
 Repeat isolation cases concurrently and serially. Record disposable
 PostgreSQL evidence separately from the local suite.

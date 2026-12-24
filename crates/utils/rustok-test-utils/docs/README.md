@@ -7,7 +7,9 @@ support only and must not contain production runtime or domain behavior.
 Use it from test/dev dependencies for database, event/outbox, tenancy/RBAC, and
 common fixture setup. The active migration and contract work is recorded in the
 [implementation plan](./implementation-plan.md). The [HTTP and GraphQL test interface](./implementation-plan.md#mounted-consumer-tests)
-is being implemented. The mounted fixture syntax is still planned.
+is implemented through the bounded public response helpers and explicit
+owner-provided mounted fixtures. The source-only planned fluent wrapper
+is not a prerequisite for adoption.
 
 For existing consumers, the transport-neutral `response::ResponseCheck`
 validates supplied status, content type and bounded collected bytes before
@@ -58,7 +60,10 @@ isolated security store; retain the fixture only when testing restart,
 replication, or rotation within the same store. The helper does not provision
 the MAC root, call OpenSSL as an external process, or write private keys.
 It uses the same locked AWS-LC backend and PEM codec already present in the
-workspace. Source regressions are authored; execution remains pending.
+workspace. The opt-in JWT library checks passed in the
+[scoped CI run](https://github.com/RusTokRs/RusTok/actions/runs/51527714532)
+on `b2bda88` along with the shared default, Axum and both mounted consumer
+profiles.
 
 
 ## Recipe for fixture-local port expectations
@@ -70,4 +75,7 @@ calls and call `finish()` after all test tasks complete. This only intercepts
 calls to that explicit adapter and does not prove an external commit. See the
 Digital Keys Accounting capture example in
 [controller tests](../../../modules/rustok-digital-key/src/controllers/tests.rs).
-This recipe is authored but must be verified before scaffold adoption.
+The Digital Keys bridge and the shared port expectation checks passed on
+`b2bda88`. The [scaffold plan](../../../../xtask/docs/implementation-plan.md#generated-api-tests)
+can now adopt this tested recipe while retaining its independent generated
+test acceptance gates.

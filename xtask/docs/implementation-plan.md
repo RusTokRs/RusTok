@@ -101,6 +101,16 @@ not execute them. Resolve two failures before relying on these checks.
 
 ### Generated API tests
 
+
+Shared fixture handoff: [rustok-test-utils recipe](../../crates/utils/rustok-test-utils/docs/README.md#mounted-consumer-recipe)
+and [exact-head test evidence](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#third-scoped-ci-run-the-shared-and-mounted-recipes-passed)
+are available. On `b2bda88`, Blog and Digital Keys post-migration mounted
+consumers passed the scoped suite. Generate from the actual public helpers
+with explicit owner-supplied fixtures and declared status/media/body
+contracts; do not generate the earlier illustrative fluent wrapper.
+The separate generator implementation and its acceptance runs remain with
+the scaffold owner.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

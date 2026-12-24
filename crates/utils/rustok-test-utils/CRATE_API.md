@@ -24,6 +24,9 @@
   exclusive creation grants ownership. The callback receives `PostgresDatabase`,
   whose primary pool and registered replica pools close before dropping the
   owned database. Work errors, panics, and cleanup errors are retained separately.
+  Default Display/Debug identify the fixture, stage and cleanup count without
+  dumping driver or work payloads; typed primary and cleanup fields remain
+  available for deliberate inspection.
   Cancellation aborts the worker and leaves the supervisor responsible for
   cleanup while the Tokio runtime remains alive. Whole-process/runtime failure
   can leave resources for operator recovery; the error identifies the fixture
@@ -98,6 +101,19 @@
   - Clippy verification: 0 warnings with `-D warnings`.
 
 ---
+
+### 2026-12-24 scoped contract verification
+
+[Run 51527714532](https://github.com/RusTokRs/RusTok/actions/runs/51527714532)
+at `b2bda88352ebe517b8cbf88b6b73d61db67dadaa` passed all five scoped
+jobs: 42 default shared tests, 19 serial reruns, all 26 doctests, 17 JWT
+library tests, seven Axum tests, nine Blog and one exact Digital Keys
+mounted test, seven Outbox tests plus the separate fallback-disabled
+rejection rerun, and three disposable PostgreSQL tests. The two Blog
+PostgreSQL owner cases were explicitly ignored in that run. The
+[implementation plan](docs/implementation-plan.md#third-scoped-ci-run-the-shared-and-mounted-recipes-passed)
+records exact scope and remaining owner evidence. Not a full-workspace
+verification claim.
 
 ## Minimum Contract Set
 

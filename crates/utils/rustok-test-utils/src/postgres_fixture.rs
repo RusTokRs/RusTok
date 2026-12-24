@@ -36,16 +36,15 @@ pub enum CleanupFailure {
 
 /// Both the primary failure and any cleanup failures are retained. The name
 /// is safe to use for operator recovery, but does not on its own prove ownership.
-#[derive(Debug)]
 pub struct PostgresFixtureError<E> {
     pub database_name: String,
     pub primary: Option<FixtureFailure<E>>,
     pub cleanup: Vec<CleanupFailure>,
 }
 
-impl<E> fmt::Display for PostgresFixtureError<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let stage = match &self.primary {
+impl<E> PostgresFixtureError<E> {
+    fn stage(&self) -> &'static str {
+        match &self.primary {
             Some(FixtureFailure::ConnectAdmin(_)) => "admin connection failed",
             Some(FixtureFailure::Create(_)) => "exclusive creation failed",
             Some(FixtureFailure::ConnectDatabase(_)) => "fixture connection failed",
@@ -54,18 +53,55 @@ impl<E> fmt::Display for PostgresFixtureError<E> {
             Some(FixtureFailure::Cancelled) => "fixture cancelled",
             Some(FixtureFailure::Supervisor(_)) => "fixture supervisor stopped unexpectedly",
             None => "fixture cleanup failed",
-        };
+        }
+    }
+}
+
+impl<E> fmt::Display for PostgresFixtureError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
             "{}: {}; {} cleanup failure(s)",
             self.database_name,
-            stage,
+            self.stage(),
             self.cleanup.len()
         )
     }
 }
 
-impl<E: fmt::Debug> std::error::Error for PostgresFixtureError<E> {}
+// Test runners often render an unwrap error using Debug. Preserve typed
+// failures for deliberate inspection without dumping driver or work payloads.
+impl<E> fmt::Debug for PostgresFixtureError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PostgresFixtureError")
+            .field("database_name", &self.database_name)
+            .field("stage", &self.stage())
+            .field("cleanup_failures", &self.cleanup.len())
+            .finish()
+    }
+}
+
+impl<E> std::error::Error for PostgresFixtureError<E> {}
+
+fn finish_fixture<R, E>(
+    name: &str,
+    outcome: Result<R, FixtureFailure<E>>,
+    cleanup: Vec<CleanupFailure>,
+) -> Result<R, PostgresFixtureError<E>> {
+    match outcome {
+        Ok(value) if cleanup.is_empty() => Ok(value),
+        Ok(_) => Err(PostgresFixtureError {
+            database_name: name.to_owned(),
+            primary: None,
+            cleanup,
+        }),
+        Err(primary) => Err(PostgresFixtureError {
+            database_name: name.to_owned(),
+            primary: Some(primary),
+            cleanup,
+        }),
+    }
+}
 
 async fn close_connection(db: DatabaseConnection) -> Result<(), DbErr> {
     tokio::time::timeout(Duration::from_secs(5), db.close())
@@ -214,19 +250,7 @@ where
             outcome
         }.await;
 
-        let final_result = match outcome {
-            Ok(value) if cleanup.is_empty() => Ok(value),
-            Ok(_) => Err(PostgresFixtureError {
-                database_name: name.clone(),
-                primary: None,
-                cleanup,
-            }),
-            Err(primary) => Err(PostgresFixtureError {
-                database_name: name.clone(),
-                primary: Some(primary),
-                cleanup,
-            }),
-        };
+        let final_result = finish_fixture(&name, outcome, cleanup);
 
         // A caller that dropped the future cannot receive the typed error.
         // Surface possible retained resources without logging URLs or payloads.
@@ -245,4 +269,59 @@ where
             cleanup: Vec::new(),
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_and_cleanup_failures_preserve_typed_details_without_logging_payloads() {
+        let error = finish_fixture::<(), _>(
+            "owned_fixture",
+            Err(FixtureFailure::Work("SYNTHETIC_SECRET")),
+            vec![
+                CleanupFailure::CloseDatabase(DbErr::Custom("SYNTHETIC_SECRET".into())),
+                CleanupFailure::DropDatabase(DbErr::Custom("SYNTHETIC_SECRET".into())),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(error.database_name, "owned_fixture");
+        assert!(
+            matches!(&error.primary, Some(FixtureFailure::Work(value)) if *value == "SYNTHETIC_SECRET")
+        );
+        assert!(matches!(
+            error.cleanup.as_slice(),
+            [
+                CleanupFailure::CloseDatabase(_),
+                CleanupFailure::DropDatabase(_)
+            ]
+        ));
+        for diagnostic in [error.to_string(), format!("{error:?}")] {
+            assert!(diagnostic.contains("owned_fixture"));
+            assert!(diagnostic.contains("fixture operation failed"));
+            assert!(!diagnostic.contains("SYNTHETIC_SECRET"));
+        }
+    }
+
+    #[test]
+    fn cleanup_failure_cannot_be_hidden_by_successful_work() {
+        let error = finish_fixture::<_, ()>(
+            "owned_fixture",
+            Ok(42),
+            vec![CleanupFailure::DropDatabase(DbErr::Custom(
+                "drop failed".into(),
+            ))],
+        )
+        .unwrap_err();
+        assert!(error.primary.is_none());
+        assert!(matches!(
+            error.cleanup.as_slice(),
+            [CleanupFailure::DropDatabase(_)]
+        ));
+        assert_eq!(
+            finish_fixture::<_, ()>("owned_fixture", Ok(42), vec![]).unwrap(),
+            42
+        );
+    }
 }
