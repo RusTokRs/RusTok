@@ -426,6 +426,209 @@ Statement constructor separately before expanding models. Compare actual
 scheduled extraction and qualified owner evidence when available; then
 review RusToK tenant/RBAC authority contracts. D07.3 remains open.
 
+### D07.3: isolate helper transfer and Statement SQL text — 2026-12-24
+
+Input main: `e4fed9bb642e1d63d651c54fd477d072a5fb5c6f`.
+Continue the seven-case comparison with a second independent, static-only
+MIT fixture. This is not a direct CodeQL analysis of RusToK. Keep the
+same exact direct dependency versions and features, Rust 1.100.1 and
+CodeQL 2.27.7/`rust-queries@0.1.48`/`rust-all@0.2.27` from the previous
+checkpoint. Rename the independent package to `doctor-sql-flow`.
+Its generated 169-package lock SHA-256 is
+`d35e6d81afd7a89683d2e2fa64b5b5ee994deb9acc663e367c2b853bcd6f4bc1`.
+The fixture deliberately separates a direct SQL sink, implicit
+`&String` to `&str` conversion, explicit conversion, owned and borrowed
+helper arguments, identity returns, SQL text versus bound values, and
+the SQLx 0.9.1 assertion wrapper. Do not expose these routes or execute
+their SQL.
+
+```rust
+// SPDX-License-Identifier: MIT
+// Independent static-analysis controls. Never serve routes or execute queries.
+use axum::{Router, extract::{Path, State}, routing::get};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use sqlx::{AssertSqlSafe, PgPool, Postgres};
+
+pub fn sea_routes() -> Router<DatabaseConnection> {
+    Router::new()
+        .route("/direct/{name}", get(sea_direct))
+        .route("/implicit/{name}", get(sea_implicit))
+        .route("/explicit/{name}", get(sea_explicit))
+        .route("/owned/{name}", get(sea_owned))
+        .route("/borrowed/{name}", get(sea_borrowed))
+        .route("/identity/{name}", get(sea_identity))
+        .route("/str-identity/{name}", get(sea_str_identity))
+        .route("/statement/{name}", get(sea_statement))
+        .route("/mixed/{name}", get(sea_mixed))
+        .route("/bound/{name}", get(sea_bound))
+        .route("/constant/{name}", get(sea_constant))
+        .route("/allow/{name}", get(sea_allow))
+}
+
+pub fn sqlx_routes() -> Router<PgPool> {
+    Router::new()
+        .route("/direct/{name}", get(sqlx_direct))
+        .route("/owned/{name}", get(sqlx_owned))
+        .route("/helper/{name}", get(sqlx_helper))
+        .route("/bound/{name}", get(sqlx_bound))
+}
+
+fn build_str(name: &str) -> String {
+    format!("SELECT id FROM demo WHERE name = '{name}'")
+}
+fn build_owned(name: String) -> String {
+    format!("SELECT id FROM demo WHERE name = '{name}'")
+}
+fn build_borrowed(name: &String) -> String {
+    format!("SELECT id FROM demo WHERE name = '{name}'")
+}
+fn identity(name: String) -> String { name }
+fn str_identity(name: &str) -> &str { name }
+fn constant_query(_: String) -> String { "SELECT 1".to_owned() }
+
+async fn sea_direct(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&format!("SELECT id FROM demo WHERE name = '{name}'")).await);
+}
+async fn sea_implicit(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&build_str(&name)).await);
+}
+async fn sea_explicit(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&build_str(name.as_str())).await);
+}
+async fn sea_owned(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&build_owned(name)).await);
+}
+async fn sea_borrowed(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&build_borrowed(&name)).await);
+}
+async fn sea_identity(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let name = identity(name);
+    drop(db.execute_unprepared(&format!("SELECT id FROM demo WHERE name = '{name}'")).await);
+}
+async fn sea_str_identity(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let name = str_identity(name.as_str());
+    drop(db.execute_unprepared(&format!("SELECT id FROM demo WHERE name = '{name}'")).await);
+}
+async fn sea_statement(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_string(DbBackend::Postgres, format!("SELECT id FROM demo WHERE name = '{name}'"));
+    drop(db.execute_raw(stmt).await);
+}
+async fn sea_mixed(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_sql_and_values(
+        DbBackend::Postgres, format!("SELECT id FROM demo WHERE name = '{name}' AND enabled = $1"),
+        [Value::from(true)],
+    );
+    drop(db.execute_raw(stmt).await);
+}
+async fn sea_bound(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_sql_and_values(
+        DbBackend::Postgres, "SELECT id FROM demo WHERE name = $1", [Value::from(name)],
+    );
+    drop(db.execute_raw(stmt).await);
+}
+async fn sea_constant(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&constant_query(name)).await);
+}
+async fn sea_allow(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let table = match name.as_str() { "a" => "demo_a", "b" => "demo_b", _ => return };
+    drop(db.execute_unprepared(&format!("SELECT id FROM {table}")).await);
+}
+async fn sqlx_direct(State(pool): State<PgPool>, Path(name): Path<String>) {
+    drop(sqlx::query::<Postgres>(AssertSqlSafe(format!("SELECT id FROM demo WHERE name = '{name}'"))).execute(&pool).await);
+}
+async fn sqlx_owned(State(pool): State<PgPool>, Path(name): Path<String>) {
+    drop(sqlx::query::<Postgres>(AssertSqlSafe(name)).execute(&pool).await);
+}
+async fn sqlx_helper(State(pool): State<PgPool>, Path(name): Path<String>) {
+    drop(sqlx::query::<Postgres>(AssertSqlSafe(build_str(&name))).execute(&pool).await);
+}
+async fn sqlx_bound(State(pool): State<PgPool>, Path(name): Path<String>) {
+    drop(sqlx::query::<Postgres>("SELECT id FROM demo WHERE name = $1").bind(name).execute(&pool).await);
+}
+```
+
+`cargo check --locked --lib --jobs 2` succeeded (42.69 s). Scoped Clippy
+with `-D warnings -A clippy::ptr_arg` also succeeded; the single explicit
+exception is intentional only in this test fixture so the borrowed
+`&String` and `&str` controls can be contrasted. No workspace build/test,
+route execution or database service was started.
+
+Run `codeql database create` in Rust build-mode none. Analyze the
+unchanged upstream `SqlInjection.ql` query first with the existing
+opt-in model pack 0.0.1, then with the trial model extensions. Use
+the same database and query each time, `--rerun`, and assert the exact
+line set of successful SARIF results. No synthetic findings are uploaded.
+
+The shipped Doctor at the input revision scanned this one source file
+without AST parse failures and returned SQL review lines 45, 61, 65,
+89. Line 89 is a closed identifier allowlist: advisory false positive,
+not an injection. The original external pack sees a different subset.
+
+| Static control | Expected | Doctor SQL review | Model 0.0.1 | Trial and final model 0.0.2 |
+| --- | --- | --- | --- | --- |
+| Direct SeaORM interpolation (45) | positive | yes | yes | yes |
+| Helper, implicit `&String` → `&str` (48) | positive | no | no | no |
+| Helper, explicit `as_str` (51) | positive | no | no | no |
+| Helper, owned String (54) | positive | no | yes | yes |
+| Helper, borrowed `&String` (57) | positive | no | no | no |
+| Owned identity return (61) | positive | yes | yes | yes |
+| Borrowed identity return (65) | positive | yes | no | no |
+| Direct `Statement::from_string` (68) | positive | no | no | yes |
+| Dynamic SQL text with separate bound value (73) | positive | no | no | yes |
+| Static SQL with dynamic bound value (80) | negative | no | no | no |
+| Helper returns constant despite tainted argument (85) | negative | no | no | no |
+| Static identifier allowlist (89) | negative | review false positive | no | no |
+| SQLx assertion wrapping formatted SQL (92) | positive | no | no | yes |
+| SQLx assertion wrapping owned request string (95) | positive | no | no | yes |
+| SQLx assertion wrapping borrowed helper output (98) | positive | no | no | no |
+| SQLx static SQL plus bound value (101) | negative | no | no | no |
+
+The model extension experiment separately added two SeaORM SQL text
+sinks (argument 1 of `Statement::from_string` and
+`Statement::from_sql_and_values`). Crucially it did not model the bound
+value list as a SQL sink. It also tested a SQLx sink for
+`Argument[0].Field[sqlx_core::sql_str::AssertSqlSafe(0)]` at the
+existing canonical `sqlx_core::query::query` function. The tuple wrapper
+field is meaningful SQL text; merely constructing an assertion does
+not make it a sanitizer or a sink elsewhere. These are precise library
+models, not a heuristic blessing of arbitrary wrappers or new queries.
+
+The resulting [opt-in model pack](../../../../.github/codeql/rust-security-models/README.md)
+0.0.2 contains those three additional rows. Baseline returned 3/12
+expected positive findings, the trial and exact checked-in pack returned
+7/12, with no findings at any of the four negative controls. The final
+pack's expected SARIF result lines are exactly 45, 54, 61, 68, 73, 92,
+95 (no duplicates). All selected queries succeeded. Creation took
+114.52 s (largest child RSS 2,356,548 KiB); baseline query 126.57 s
+(2,285,916 KiB); trial warm query 25.45 s (2,024,572 KiB).
+The exact final pack rerun took 24.21 s (2,004,336 KiB largest-child RSS).
+These are two-thread, 4096 MiB requested-RAM synthetic measurements,
+not an aggregate RSS guarantee or full workspace timing. No workflow
+configuration, native rule or production gate changed.
+
+The differentiating controls show that global analysis is not categorically
+broken: owned String transfer through both formatting and identity helpers
+is detected. In the tested borrowed shapes, even explicit as_str and
+&String without implicit String-to-str coercion are missed. This narrows
+the remaining gap to reference-related transfer/formatting (not just an
+absent SeaORM sink); the exact internal failed step is not proven by
+these outcomes. Do not fabricate an entry for the demonstration helper,
+globally force references to be tainted, infer that String ownership
+changes security, or duplicate general CodeQL flow machinery in Doctor.
+Report the narrowed upstream reference limitation for the pinned version,
+keep the native heuristic in place, and require real owner evidence
+before adding a specialized Doctor fallback. The three new model rows
+solve independent sink/model gaps without resolving borrowed helpers.
+
+A real control read in `crates/modules/rustok-modules/src/security_epoch.rs`
+(lines 190–205) uses a backend-selected fixed SQL suffix in a raw
+Statement constructor. Doctor scans it without AST failure or SQL
+interpolation findings. This is a control shape, not proof of actual
+CodeQL coverage; standalone CodeQL was not run on BSL owner source.
+Next review actual scheduled Rust extraction/results, then prioritize
+tenant/RBAC contract comparisons instead of indefinitely expanding a
+generic reference analyzer. D07.3 remains open.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

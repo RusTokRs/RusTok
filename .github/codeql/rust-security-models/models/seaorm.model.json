@@ -6,7 +6,24 @@
         "extensible": "sinkModel"
       },
       "data": [
-        ["<sea_orm::database::connection::ConnectionTrait>::execute_unprepared", "Argument[0]", "sql-injection", "manual"]
+        [
+          "<sea_orm::database::connection::ConnectionTrait>::execute_unprepared",
+          "Argument[0]",
+          "sql-injection",
+          "manual"
+        ],
+        [
+          "<sea_orm::database::statement::Statement>::from_string",
+          "Argument[1]",
+          "sql-injection",
+          "manual"
+        ],
+        [
+          "<sea_orm::database::statement::Statement>::from_sql_and_values",
+          "Argument[1]",
+          "sql-injection",
+          "manual"
+        ]
       ]
     }
   ]
