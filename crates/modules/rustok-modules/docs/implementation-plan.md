@@ -1142,9 +1142,13 @@ Still outside the owner boundary:
   owner exposes it through status snapshots and advances it in the same
   transaction as every current request-state transition. Reject,
   request-changes, hold, resume, final-publication, artifact-attach, and
-  validation-enqueue commands carry the revision observed by the authorized
-  host snapshot; their SQL updates compare it before mutating state and return
-  a typed current-versus-expected conflict on staleness. A validation-worker
+  validation-enqueue commands carry an expected revision; their SQL updates
+  compare it before mutating state and return a typed current-versus-expected
+  conflict on staleness. For reject, request-changes, hold and resume, the
+  REST caller supplies its reviewed revision and the host forwards it unchanged.
+  The owner rechecks the current owner binding or authenticated platform
+  capability under the request lock before replay and CAS. Other host adapters
+  still derive their revisions from an authorized host snapshot. A validation-worker
   lease carries that same revision, so its result cannot overwrite a later
   request transition, while an exact terminal redelivery remains idempotent.
   Platform-build, external-prebuilt, and Alloy-authored staging use the same
@@ -1817,7 +1821,15 @@ lifecycle snapshot as `modules:read` and all tenant lifecycle mutations,
 including enablement, as `modules:manage` before resolver execution. The owner
 facade remains the second authorization boundary. The same guard classifies the
 composition snapshot as read and marketplace registry freshness as manage,
-matching those resolver/owner boundaries. The current `enabledModules` tenant
+matching those resolver/owner boundaries. The document permission table also
+includes purge previews, retention, governed transition reads/writes,
+settings recovery operations, data purge, reviewed settings CAS, exact
+settings reads and module deployment. Resolver admission independently
+intersects the request's effective credential snapshot and live/scoped RBAC
+for the exact active tenant; it does not substitute a new broader grant.
+Stronger platform/direct-session and transactional owner checks remain in force.
+Reviewed settings CAS follows the regular settings cache invalidation path.
+The current `enabledModules` tenant
 availability list, also consumed by storefronts, is not read-gated by that module
 permission guard or its resolver; it is capped at 100 without completeness. Next
 Admin can use the existing complete `moduleEffectivePolicy` read at the cap if

@@ -30,8 +30,8 @@ use rustok_server::{
 #[cfg(feature = "mod-translation")]
 use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    assert_postgres_url, unique_postgres_database_name,
+    postgres_fixture::with_postgres_database,
 };
 use rustok_translation_targets::{
     TranslationFieldPatch, TranslationPatchRequest, provider_support::field_hash,
@@ -593,36 +593,24 @@ fn command_context(tenant_id: Uuid, idempotency_key: Uuid) -> ModuleCommandConte
 
 async fn with_settings_postgres_database<T, F, Fut>(prefix: &str, test: F) -> TestResult<T>
 where
-    F: FnOnce(DatabaseConnection, DatabaseConnection, DatabaseConnection) -> Fut,
-    Fut: Future<Output = TestResult<T>>,
+    F: FnOnce(DatabaseConnection, DatabaseConnection, DatabaseConnection) -> Fut + Send + 'static,
+    Fut: Future<Output = TestResult<T>> + Send + 'static,
+    T: Send + 'static,
 {
     let admin_url = std::env::var(ADMIN_URL_ENV)
         .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".to_string());
     assert_postgres_url(&admin_url);
 
     let database_name = unique_postgres_database_name(prefix);
-    let target_url = postgres_database_url(&admin_url, &database_name);
-    let admin = connect_postgres(&admin_url)
-        .await
-        .map_err(|error| format!("PostgreSQL admin database must be reachable: {error}"))?;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    create_postgres_database(&admin, &database_name).await?;
-
-    let test_result = async {
-        let replica_a = connect_postgres(&target_url).await?;
+    let result = with_postgres_database(&admin_url, &database_name, move |database| async move {
+        let replica_a = database.connection();
         Migrator::up(&replica_a, None).await?;
-        let replica_b = connect_postgres(&target_url).await?;
-        let recovery = connect_postgres(&target_url).await?;
-        let result = test(replica_a.clone(), replica_b.clone(), recovery.clone()).await;
+        let replica_b = database.connect().await?;
+        let recovery = database.connect().await?;
+        let result = test(replica_a, replica_b, recovery).await;
         tokio::time::sleep(Duration::from_millis(200)).await;
-        replica_a.close().await?;
-        replica_b.close().await?;
-        recovery.close().await?;
         result
-    }
-    .await;
-
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    admin.close().await?;
-    test_result
+    })
+    .await?;
+    Ok(result)
 }

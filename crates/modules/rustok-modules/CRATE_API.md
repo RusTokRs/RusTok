@@ -495,10 +495,12 @@ credentials. Two enforcement shapes exist:
   platform slug activation lock. The host must acquire and retain direct
   credential and current RBAC fences through the state, receipt, and outbox
   commit. An exact receipt replay is not an authorization bypass.
-- Registry governance review actions (reject, request changes, hold, resume
-  publish request) remain pre-authorized by the composing host before owner
-  invocation; the owner validates command shape, actor context, revisions,
-  and state transitions but performs no in-service reviewer-capability check.
+- Registry governance review actions (reject, request changes, hold, resume)
+  carry the host-authenticated actor and `actor_can_manage_modules` fact.
+  Under the request lock the owner requires that fact or a matching current
+  persisted owner binding (locked for the transaction), including on replay.
+  Receipt lookup precedes the reviewed-revision CAS; no server snapshot may
+  replace the caller's reviewed revision.
 
 Computing capability facts from an authenticated principal is always the
 host's responsibility; the owner only enforces the facts it is given.

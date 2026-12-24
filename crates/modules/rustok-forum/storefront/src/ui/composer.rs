@@ -77,7 +77,9 @@ pub fn ForumComposer(
             && let Some(root) = inline_root.get_untracked()
         {
             root.scroll_into_view();
-            let _ = root.focus();
+            if root.focus().is_err() {
+                leptos::logging::warn!("Could not focus the inline forum composer");
+            }
         }
     });
     let live_categories = Memo::new(move |_| {

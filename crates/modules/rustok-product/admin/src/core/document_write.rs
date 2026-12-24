@@ -51,9 +51,11 @@ impl JournalScope for DocumentWriteScope {
             ..self.clone()
         }
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn product_id(&self) -> Option<&str> {
         self.product_id.as_deref()
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn peer_identity(&self, product_id: &str) -> Option<(String, String)> {
         (self
             .product_id
@@ -127,9 +129,11 @@ impl JournalState for DocumentWritePhase {
     fn is_terminal(&self) -> bool {
         matches!(self, Self::Confirmed { .. } | Self::Rejected { .. })
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn is_confirmed(&self) -> bool {
         matches!(self, Self::Confirmed { .. })
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn confirmed_product_ids(&self, _scope: &Self::Scope) -> Vec<String> {
         self.confirmed_id().map(str::to_owned).into_iter().collect()
     }

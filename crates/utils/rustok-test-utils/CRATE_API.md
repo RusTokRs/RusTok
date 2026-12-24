@@ -19,11 +19,39 @@
   - `create_postgres_database(...)` / `drop_postgres_database_if_exists(...)`
   - `unique_postgres_database_name(...)` / `postgres_database_url(...)`
   - `assert_postgres_table_missing(...)` / `assert_postgres_column_missing(...)` / `assert_postgres_column_contract(...)`
+- `postgres_fixture::with_postgres_database(admin_url, name, work)`: supervised
+  fixture lifecycle for explicitly disposable PostgreSQL servers. Only successful
+  exclusive creation grants ownership. The callback receives `PostgresDatabase`,
+  whose primary pool and registered replica pools close before dropping the
+  owned database. Work errors, panics, and cleanup errors are retained separately.
+  Cancellation aborts the worker and leaves the supervisor responsible for
+  cleanup while the Tokio runtime remains alive. Whole-process/runtime failure
+  can leave resources for operator recovery; the error identifies the fixture
+  by name. Never drop a database to make room for creation.
+- `calls::ExpectedCalls`: owner-local port expectations, exact typed input
+  and per-call result, shared cloneable recorder and fixture-local teardown.
+  Unmatched calls fail before yielding a result; unused required expectations
+  and ignored unmatched calls fail at teardown. Repeated identical inputs
+  consume expectations in order. Never treats a matched call as a durable
+  effect or intercepts clients that were not injected with the recorder.
 - `events`: Event bus mocking and assertion helpers.
   - `MockEventTransport`: Implements `rustok_core::EventTransport`.
   - `MockEventBus`: Implements `rustok_core::EventBus`.
   - `mock_event_bus() -> Arc<MockEventBus>`
   - `mock_transactional_event_bus() -> TransactionalEventBus`
+- `response::ResponseCheck`: dependency-neutral HTTP response assertions. Supply
+  the expected and actual status, content type, bounded body collection result
+  and byte limit. Check scalar/typed JSON, JSON pointers, explicit null or
+  absence, empty bodies, UTF-8 text and binary media types. Diagnostics contain
+  only static operation labels, assertions and expected pointers, never decoder
+  messages or response bytes. Collection must enforce the limit before buffering.
+- `response::axum::collect` (opt-in `axum` feature): bounded stream collection
+  against the exact HTTP status, explicit media types and header assertions.
+  This test dependency is enabled by Blog and Digital Keys, not by default.
+- `response::GraphqlCheck`: accepts a serialized GraphQL envelope from the
+  consumer's schema or HTTP host; asserts error counts, codes and paths
+  independently from typed data, null and absence. This helper does not mount
+  a schema or host and does not establish authentication coverage.
 - `fixtures`: Builder patterns for domain entities.
   - `UserFixture`: Creates test users (`admin`, `super_admin`, `customer`, `manager`).
   - `TenantFixture`: Creates multi-tenant workspace records.
@@ -45,16 +73,16 @@
 
 ## 3. Error Contracts & Edge Case Guarantees
 
-- **Migration Isolation:** SQLite in-memory connections enforce single-connection configuration (`max_connections = 1`) to eliminate multi-connection "table not found" race conditions.
-- **Fail-Closed Database Cleanup:** PostgreSQL dynamic test database helpers drop transient databases via `DROP DATABASE IF EXISTS` with active connection termination.
+- **Migration Isolation:** Migrated SQLite fixtures use one connection. Plain fixtures keep up to five connections with a UUID-named shared memory database for existing concurrent callers. Each fixture has a separate schema; `with_rollback(&db, async |txn| ...)` explicitly rolls back before a subsequent read.
+- **PostgreSQL Fixture Ownership:** Names use fresh UUID suffixes within the 63-byte identifier limit. Exclusive successful creation establishes ownership; force-drop only an owned database. Do not drop before creation.
 - **Deterministic Event Ordering:** `MockEventTransport` preserves event insertion order under thread-safe mutex locks.
 
 ---
 
 ## 4. Concurrency & Concurrency Models
 
-- **Mutex-Protected In-Memory Repositories:** Recorded events in `MockEventTransport` are guarded by `Arc<Mutex<Vec<RecordedEvent>>>`, allowing parallel test workers to publish and inspect events safely.
-- **Global In-Memory SQLite Lock:** `DB_LOCK` serializes concurrent SQLite in-memory schema setups across parallel test threads.
+- **Mutex-Protected Recorders:** Clones of a recorder share one lock and ordered stream snapshots; fresh recorders are independent. The transport exposes full domain and contract envelopes, including tenant and actor metadata.
+- **Independent SQLite Fixtures:** Separate in-memory names isolate migration state without a process-wide setup lock.
 
 ---
 
@@ -74,16 +102,16 @@
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
-- Fixture builders provide fluent methods (`with_*`) that validate preconditions before building domain DTOs.
-- Helpers create strictly valid `SecurityContext` models matching RBAC role requirements.
+- Fixture builders construct values, including explicit overrides for negative tests. The owning domain validates them.
+- User-role helpers construct authenticated actor contexts; `super_admin_context()` has a fresh user ID. Use Core’s `SecurityContext::system()` or `public_read()` for distinct trusted-system or anonymous authority.
 
 ### Domain Invariants
 - Multi-tenant boundary invariants (tenant/resource isolation, auth context) are preserved in test contexts.
 - No fixture produces invalid UUIDs (e.g. nil UUID) unless explicitly requested for negative test scenarios.
 
 ### Events / Outbox Side Effects
-- Mock transport implements `EventTransport` and `publish_contract` faithfully.
-- Event recording records both domain events and contract event envelopes.
+- Mock transport accepts and records envelopes in memory. This is not evidence of a durable commit or delivery; the real Outbox adapter owns transaction semantics.
+- Transport counts include both streams; domain-only `events_of_type` is retained for existing consumers. `MockEventBus::event_count` counts attempts (including rejections), while `accepted_envelopes` records successful sends. Assert actual subscriber receipt separately.
 
 ### Errors / Failure Codes
 - Assertion macros preserve typed domain error classes without loss of error metadata.

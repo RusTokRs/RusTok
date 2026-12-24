@@ -312,7 +312,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                 #[cfg(feature = "ui-forum")]
                 Some(render) if route_segment == "forum" => {
                     let page_render = page.render;
-                    let fallback: ChildrenFn = std::sync::Arc::new(move || page_render());
+                    let fallback: ChildrenFn = std::sync::Arc::new(page_render);
                     let forum_slot: rustok_pages_storefront::ForumWorkspaceRenderer =
                         std::sync::Arc::new(move |plan| {
                             provide_context(rustok_forum_storefront::ForumBlockLayout {

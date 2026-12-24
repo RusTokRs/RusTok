@@ -470,31 +470,30 @@ async fn real_rest_router_serves_catalog_validation_preview_and_explicit_denials
     );
     let id = create_post(&posts, tenant.id, auth.user_id, "HTTP preview", None).await;
     let app = router(db.clone(), bus.clone(), tenant.clone(), Some(auth.clone()));
-    let (status, catalog) =
-        http(app.clone(), "GET", "/api/blog/widgets/catalog", Value::Null).await;
-    assert_eq!(status, StatusCode::OK);
+    let catalog = http(app.clone(), "GET", "/api/blog/widgets/catalog", Value::Null, StatusCode::OK)
+        .await.check().json::<Value>().unwrap();
     assert_eq!(catalog["items"].as_array().unwrap().len(), 3);
-    let (status, validation) = http(
+    let validation = http(
         app.clone(),
         "POST",
         "/api/blog/widgets/validate",
         json!({"widget_type": "blog.post_list", "props": {"tenant_id": tenant.id}}),
+        StatusCode::UNPROCESSABLE_ENTITY,
     )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    .await.check().json::<Value>().unwrap();
     assert_eq!(validation["valid"], false);
-    let (status, preview) = http(
+    let preview = http(
         app,
         "POST",
         "/api/blog/widgets/preview",
         json!({"widget_type": "blog.post_detail", "props": {"post_id": id}}),
+        StatusCode::OK,
     )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    .await.check().json::<Value>().unwrap();
     assert_eq!(preview["payload"]["title"], "HTTP preview");
     assert_eq!(preview["payload"]["requested_locale"], "fr");
     let auth_service = service_auth(&auth);
-    let (status, preview) = http(
+    let preview = http(
         router(
             db.clone(),
             bus.clone(),
@@ -504,14 +503,13 @@ async fn real_rest_router_serves_catalog_validation_preview_and_explicit_denials
         "POST",
         "/api/blog/widgets/preview",
         json!({"widget_type": "blog.post_detail", "props": {"post_id": id}}),
+        StatusCode::OK,
     )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{preview}");
+    .await.check().json::<Value>().unwrap();
     assert_eq!(preview["payload"]["title"], "HTTP preview");
     let mut no_service_read = auth_service;
     no_service_read.permissions.clear();
-    assert_eq!(
-        http(
+    http(
             router(
                 db.clone(),
                 bus.clone(),
@@ -520,53 +518,38 @@ async fn real_rest_router_serves_catalog_validation_preview_and_explicit_denials
             ),
             "POST",
             "/api/blog/widgets/preview",
-            json!({"widget_type": "blog.post_detail", "props": {"post_id": id}})
-        )
-        .await
-        .0,
-        StatusCode::FORBIDDEN
-    );
+            json!({"widget_type": "blog.post_detail", "props": {"post_id": id}}),
+            StatusCode::FORBIDDEN,
+        ).await.check().json::<rustok_web::ErrorBody>().unwrap();
     let mut no_read = auth.clone();
     no_read.permissions.clear();
-    assert_eq!(
-        http(
+    http(
             router(db.clone(), bus.clone(), tenant.clone(), Some(no_read)),
             "GET",
             "/api/blog/widgets/catalog",
-            Value::Null
-        )
-        .await
-        .0,
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        http(
+            Value::Null,
+            StatusCode::FORBIDDEN,
+        ).await.check().json::<rustok_web::ErrorBody>().unwrap();
+    http(
             router(db.clone(), bus.clone(), tenant.clone(), None),
             "GET",
             "/api/blog/widgets/catalog",
-            Value::Null
-        )
-        .await
-        .0,
-        StatusCode::UNAUTHORIZED
-    );
+            Value::Null,
+            StatusCode::UNAUTHORIZED,
+        ).await.check().text("text/plain").unwrap();
     db.execute_raw(Statement::from_string(
         db.get_database_backend(),
         "UPDATE tenant_modules SET enabled = false WHERE module_slug = 'blog'".to_string(),
     ))
     .await
     .unwrap();
-    assert_eq!(
-        http(
-            router(db, bus, tenant, Some(auth)),
-            "GET",
-            "/api/blog/widgets/catalog",
-            Value::Null
-        )
-        .await
-        .0,
-        StatusCode::FORBIDDEN
-    );
+    http(
+        router(db, bus, tenant, Some(auth)),
+        "GET",
+        "/api/blog/widgets/catalog",
+        Value::Null,
+        StatusCode::FORBIDDEN,
+    ).await.check().json::<rustok_web::ErrorBody>().unwrap();
 }
 
 #[tokio::test]

@@ -15,6 +15,7 @@ import {
 import type { GqlOpts, MarketplaceModule } from '@/shared/api/modules';
 import { MetadataChecklistView } from './detail/metadata-checklist-view';
 import { GovernanceForm } from './detail/governance-form';
+import type { WorkspaceWriteLease } from './workspace-command';
 
 function humanizeToken(value: string): string {
   return value
@@ -54,7 +55,12 @@ interface ModuleDetailPanelProps {
   loading: boolean;
   onClose: () => void;
   apiOpts?: GqlOpts;
-  onRefresh?: () => void;
+  governanceReady: boolean;
+  writeBlocked: boolean;
+  beginGovernanceWrite: (
+    module: MarketplaceModule
+  ) => WorkspaceWriteLease | null;
+  onRefresh: () => void;
 }
 
 export function ModuleDetailPanel({
@@ -64,6 +70,9 @@ export function ModuleDetailPanel({
   loading,
   onClose,
   apiOpts = {},
+  governanceReady,
+  writeBlocked,
+  beginGovernanceWrite,
   onRefresh
 }: ModuleDetailPanelProps) {
   const versionTrail = module?.versions.slice(0, 5) ?? [];
@@ -112,7 +121,7 @@ export function ModuleDetailPanel({
                   {module.compatible ? 'Compatible' : 'Compatibility risk'}
                 </Badge>
                 {module.signaturePresent && (
-                  <Badge variant='secondary'>Signed</Badge>
+                  <Badge variant='secondary'>Signature reported</Badge>
                 )}
                 {module.installed && (
                   <Badge variant='secondary'>
@@ -254,7 +263,7 @@ export function ModuleDetailPanel({
                           <Badge variant='destructive'>Yanked</Badge>
                         )}
                         {version.signaturePresent && (
-                          <Badge variant='secondary'>Signed</Badge>
+                          <Badge variant='secondary'>Signature reported</Badge>
                         )}
                         <span className='text-muted-foreground text-xs'>
                           {formatTimestamp(version.publishedAt)}
@@ -291,14 +300,26 @@ export function ModuleDetailPanel({
               key={module.slug}
               module={module}
               apiOpts={apiOpts}
-              onSuccess={onRefresh}
+              beginWrite={() => beginGovernanceWrite(module)}
+              writeBlocked={writeBlocked || !governanceReady}
+              onRefresh={onRefresh}
             />
           </>
         ) : (
-          <p className='text-muted-foreground text-sm'>
-            The selected module is not available in the current catalog
-            snapshot.
-          </p>
+          <div className='space-y-2'>
+            <p className='text-muted-foreground text-sm'>
+              The selected module is not available in the current catalog
+              snapshot.
+            </p>
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={loading || writeBlocked}
+              onClick={onRefresh}
+            >
+              Refresh module detail
+            </Button>
+          </div>
         )}
       </CardContent>
     </Card>

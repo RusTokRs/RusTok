@@ -51,7 +51,7 @@ cargo xtask module owner-transfer <slug> <new-owner-user-id> --dry-run --auth-to
 cargo xtask module yank <slug> <version> --dry-run --auth-token <token> --reason <text> --reason-code <code>
 ```
 
-Use `--dry-run` first for commands that would contact the registry or mutate publish lifecycle state.
+Use `--dry-run` first for commands that would contact the registry or mutate publish lifecycle state. For live `request-changes`, `hold` and `resume`, inspect the exact request status with `GET /v2/catalog/publish/{request_id}`, then supply `--expected-revision <reviewed-revision>` and `--idempotency-key <non-nil-uuid>`. Retain both values for an uncertain retry of the same decision; a new review must use a new key. The CLI does not substitute a newly fetched revision.
 The live remote runner consumes the canonical camelCase claim contract and
 reconstructs the local publish bundle before every executable stage. It refuses
 the claim unless the bundle SHA-256 and crate identity match the owner-issued

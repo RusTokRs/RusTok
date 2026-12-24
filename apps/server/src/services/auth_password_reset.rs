@@ -8,8 +8,6 @@ use crate::auth::{
     AuthConfig, decode_password_reset_token, hash_password_async,
     password_reset_credential_matches, validate_password_policy,
 };
-#[cfg(test)]
-use crate::models::tenants;
 use crate::models::users;
 
 use super::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};

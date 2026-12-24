@@ -20,18 +20,18 @@ async fn rest_creation_replays_the_original_id_and_refuses_changed_input() {
         "command_id": Uuid::new_v4(), "locale": "en", "title": "REST creation",
         "content": RichTextDocument::single_paragraph("Body"), "publish": false, "tags": []
     });
-    let (status, first) = http(app.clone(), "POST", "/api/blog/posts", input.clone()).await;
-    assert_eq!(status, StatusCode::CREATED, "{first}");
-    assert!(!Uuid::parse_str(first.as_str().unwrap()).unwrap().is_nil());
-    let (status, replay) = http(app.clone(), "POST", "/api/blog/posts", input.clone()).await;
-    assert_eq!(status, StatusCode::CREATED, "{replay}");
+    let first = http(app.clone(), "POST", "/api/blog/posts", input.clone(), StatusCode::CREATED)
+        .await.check().json::<Uuid>().unwrap();
+    assert!(!first.is_nil());
+    let replay = http(app.clone(), "POST", "/api/blog/posts", input.clone(), StatusCode::CREATED)
+        .await.check().json::<Uuid>().unwrap();
     assert_eq!(replay, first);
     input["title"] = json!("Different input");
-    let (status, _) = http(app.clone(), "POST", "/api/blog/posts", input.clone()).await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    http(app.clone(), "POST", "/api/blog/posts", input.clone(), StatusCode::CONFLICT)
+        .await.check().json::<rustok_web::ErrorBody>().unwrap();
     input.as_object_mut().unwrap().remove("command_id");
-    let (status, _) = http(app, "POST", "/api/blog/posts", input).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let invalid = http(app, "POST", "/api/blog/posts", input, StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert!(!invalid.check().text("text/plain").unwrap().is_empty());
     let counts = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),
@@ -173,8 +173,8 @@ async fn selected_channel_writer_reaches_rest_and_graphql_creation() {
         "tags": [], "channel_slugs": ["web"]
     });
     let absent = router(db.clone(), bus.clone(), tenant.clone(), Some(auth.clone()));
-    let (status, response) = http(absent, "POST", "/api/blog/posts", rest_input.clone()).await;
-    assert!(status.is_server_error(), "{status}: {response}");
+    http(absent, "POST", "/api/blog/posts", rest_input.clone(), StatusCode::INTERNAL_SERVER_ERROR)
+        .await.check().json::<rustok_web::ErrorBody>().unwrap();
     let selected = transport::router_with_channel(
         db.clone(),
         bus.clone(),
@@ -182,8 +182,9 @@ async fn selected_channel_writer_reaches_rest_and_graphql_creation() {
         Some(auth.clone()),
         true,
     );
-    let (status, body) = http(selected, "POST", "/api/blog/posts", rest_input).await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let created = http(selected, "POST", "/api/blog/posts", rest_input, StatusCode::CREATED)
+        .await.check().json::<Uuid>().unwrap();
+    assert!(!created.is_nil());
 
     let input = json!({
         "commandId": Uuid::new_v4(), "locale": "en", "title":"Scoped GraphQL",

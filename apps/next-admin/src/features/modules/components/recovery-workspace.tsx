@@ -15,9 +15,13 @@ import {
   listTenantModules,
   retryFailedModuleOperationPostHook,
   type GqlOpts,
-  type ModuleOperationRecoveryPlan,
-  type TenantModule
+  type ModuleOperationRecoveryPlan
 } from '@/shared/api/modules';
+import { parseSettingsObject } from './module-settings-json';
+import type {
+  BeginWorkspaceWrite,
+  PendingRecoveryCommand
+} from './workspace-command';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { Button } from '@/shared/ui/shadcn/button';
 import {
@@ -30,43 +34,69 @@ import {
 
 interface RecoveryWorkspaceProps {
   apiOpts: GqlOpts;
-  onModuleUpdated?: (module: TenantModule) => void;
-  onRefresh?: () => void;
+  beginWrite: BeginWorkspaceWrite;
+  writeBlocked?: boolean;
+  pendingCommands: Map<string, PendingRecoveryCommand>;
 }
-
-type PendingCommand = { revision: number; key: string };
 
 /** Operator controls for owner-issued failed lifecycle operations. */
 export function RecoveryWorkspace({
   apiOpts,
-  onModuleUpdated,
-  onRefresh
+  beginWrite,
+  writeBlocked = false,
+  pendingCommands
 }: RecoveryWorkspaceProps) {
   const t = useTranslations('modules');
   const [plans, setPlans] = useState<ModuleOperationRecoveryPlan[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [busyOperation, setBusyOperation] = useState<string | null>(null);
   const busyRef = useRef(false);
   const generation = useRef(0);
   const scopeGeneration = useRef(0);
-  const pending = useRef(new Map<string, PendingCommand>());
+  // A stale rendered row cannot authorize a recovery command after a new
+  // owner read starts or fails.
+  const observedPlans = useRef<ModuleOperationRecoveryPlan[] | null>(null);
 
   const refresh = useCallback(async () => {
     const current = ++generation.current;
+    observedPlans.current = null;
     setLoading(true);
-    setError(null);
+    setReadError(null);
     try {
       const next = await listFailedModuleOperationRecoveryPlans(
         undefined,
         10,
         apiOpts
       );
-      if (current === generation.current) setPlans(next);
+      if (
+        !Array.isArray(next) ||
+        next.some(
+          (plan) =>
+            !plan ||
+            typeof plan.operationId !== 'string' ||
+            !plan.operationId ||
+            typeof plan.moduleSlug !== 'string' ||
+            !plan.moduleSlug ||
+            typeof plan.tenantId !== 'string' ||
+            !plan.tenantId ||
+            (apiOpts.tenantId && plan.tenantId !== apiOpts.tenantId) ||
+            typeof plan.retryable !== 'boolean'
+        ) ||
+        new Set(next.map((plan) => plan.operationId)).size !== next.length
+      ) {
+        throw new Error('Recovery plans did not match the current tenant');
+      }
+      if (current === generation.current) {
+        observedPlans.current = next;
+        setPlans(next);
+      }
     } catch (cause) {
       if (current === generation.current) {
         setPlans([]);
-        setError(
+        observedPlans.current = null;
+        setReadError(
           cause instanceof Error ? cause.message : t('recovery.load.error')
         );
       }
@@ -79,10 +109,14 @@ export function RecoveryWorkspace({
     busyRef.current = false;
     setBusyOperation(null);
     setPlans([]);
+    setLoading(true);
+    setReadError(null);
+    setActionError(null);
+    observedPlans.current = null;
     return () => {
       generation.current += 1;
       scopeGeneration.current += 1;
-      pending.current.clear();
+      observedPlans.current = null;
     };
   }, [apiOpts]);
 
@@ -99,73 +133,102 @@ export function RecoveryWorkspace({
   ) => {
     if (
       busyRef.current ||
+      writeBlocked ||
+      !observedPlans.current?.includes(plan) ||
       !plan.retryable ||
       (action === 'compensate' && plan.issue !== 'post_hook_failed')
     )
       return;
+    const lease = beginWrite();
+    if (!lease) return;
     busyRef.current = true;
     setBusyOperation(plan.operationId);
-    setError(null);
-    const commandId = `${plan.operationId}:${action}`;
+    setActionError(null);
+    const commandId = JSON.stringify([
+      plan.tenantId,
+      plan.operationId,
+      plan.moduleSlug,
+      action
+    ]);
     const scope = scopeGeneration.current;
+    let dispatched = false;
     try {
-      let command = pending.current.get(commandId);
+      let command = pendingCommands.get(commandId);
       if (!command) {
         const modules = await listTenantModules(apiOpts);
         if (scope !== scopeGeneration.current) return;
         const current = modules.find(
           (item) => item.moduleSlug === plan.moduleSlug
         );
-        if (!current) throw new Error(t('recovery.revision.error'));
+        if (
+          !current ||
+          !Number.isSafeInteger(current.revision) ||
+          current.revision < 0
+        )
+          throw new Error(t('recovery.revision.error'));
         command = { revision: current.revision, key: crypto.randomUUID() };
-        pending.current.set(commandId, command);
+        pendingCommands.set(commandId, command);
       }
+      dispatched = true;
       if (action === 'retry') {
-        await retryFailedModuleOperationPostHook(
+        const receipt = await retryFailedModuleOperationPostHook(
           plan.operationId,
           command.revision,
           command.key,
           apiOpts
         );
+        if (
+          receipt?.operationId !== plan.operationId ||
+          receipt.moduleSlug !== plan.moduleSlug ||
+          receipt.tenantId !== plan.tenantId ||
+          typeof receipt.status !== 'string' ||
+          typeof receipt.retryable !== 'boolean'
+        )
+          throw new Error('Recovery receipt did not match the command');
       } else {
-        const module = await compensateFailedModuleOperation(
+        const receipt = await compensateFailedModuleOperation(
           plan.operationId,
           command.revision,
           command.key,
           apiOpts
         );
-        if (scope !== scopeGeneration.current) return;
-        onModuleUpdated?.(module);
+        if (
+          receipt?.moduleSlug !== plan.moduleSlug ||
+          typeof receipt.enabled !== 'boolean' ||
+          typeof receipt.settings !== 'string' ||
+          !Number.isSafeInteger(receipt.revision) ||
+          receipt.revision < command.revision
+        )
+          throw new Error('Compensation receipt did not match the command');
+        parseSettingsObject(receipt.settings);
+        lease.acknowledge(receipt.moduleSlug, receipt.revision);
       }
+      // A valid receipt settles the exact command, even if the tab unmounted.
+      // The shared map is owned by the original workspace, not this child.
+      if (pendingCommands.get(commandId) === command)
+        pendingCommands.delete(commandId);
       if (scope !== scopeGeneration.current) return;
-      pending.current.delete(commandId);
       toast.success(`${t('recovery.action.success')} ${plan.moduleSlug}`);
-      await refresh();
-      if (scope !== scopeGeneration.current) return;
-      try {
-        const modules = await listTenantModules(apiOpts);
-        if (scope !== scopeGeneration.current) return;
-        const current = modules.find(
-          (item) => item.moduleSlug === plan.moduleSlug
-        );
-        if (current) onModuleUpdated?.(current);
-      } catch (cause) {
-        if (scope !== scopeGeneration.current) return;
-        setError(
-          cause instanceof Error ? cause.message : t('recovery.refresh.error')
-        );
-      }
-      onRefresh?.();
     } catch (cause) {
       if (scope !== scopeGeneration.current) return;
-      const message =
+      const detail =
         cause instanceof Error ? cause.message : t('recovery.action.error');
-      setError(message);
+      const message = dispatched
+        ? `${t('recovery.action.error')}${cause instanceof Error ? `: ${detail}` : ''}`
+        : detail;
+      setActionError(message);
       toast.error(message);
     } finally {
-      if (scope === scopeGeneration.current) {
-        busyRef.current = false;
-        setBusyOperation(null);
+      try {
+        // A failed or lost reply must also reread the owner; never clear the
+        // pending key until an exact, valid command receipt is received.
+        if (scope === scopeGeneration.current) await refresh();
+      } finally {
+        await lease.finish();
+        if (scope === scopeGeneration.current) {
+          busyRef.current = false;
+          setBusyOperation(null);
+        }
       }
     }
   };
@@ -182,19 +245,26 @@ export function RecoveryWorkspace({
             variant='outline'
             size='sm'
             disabled={loading || Boolean(busyOperation)}
-            onClick={() => void refresh()}
+            onClick={() => {
+              if (!busyRef.current) void refresh();
+            }}
           >
             {loading ? t('recovery.refreshing') : t('recovery.refresh')}
           </Button>
         </div>
       </CardHeader>
       <CardContent className='space-y-3'>
-        {error && (
+        {actionError && (
           <p className='text-destructive text-sm' role='alert'>
-            {error}
+            {actionError}
           </p>
         )}
-        {!loading && !error && plans.length === 0 && (
+        {readError && (
+          <p className='text-destructive text-sm' role='alert'>
+            {readError}
+          </p>
+        )}
+        {!loading && !readError && plans.length === 0 && (
           <p className='text-muted-foreground text-sm'>{t('recovery.empty')}</p>
         )}
         {plans.map((plan) => (
@@ -229,7 +299,13 @@ export function RecoveryWorkspace({
               <Button
                 variant='outline'
                 size='sm'
-                disabled={Boolean(busyOperation) || !plan.retryable}
+                disabled={
+                  writeBlocked ||
+                  loading ||
+                  Boolean(readError) ||
+                  Boolean(busyOperation) ||
+                  !plan.retryable
+                }
                 onClick={() => void execute(plan, 'retry')}
               >
                 {t('recovery.retry')}
@@ -237,6 +313,9 @@ export function RecoveryWorkspace({
               <Button
                 size='sm'
                 disabled={
+                  writeBlocked ||
+                  loading ||
+                  Boolean(readError) ||
                   Boolean(busyOperation) ||
                   !plan.retryable ||
                   plan.issue !== 'post_hook_failed'

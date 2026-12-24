@@ -92,11 +92,15 @@ pub(crate) async fn public_menu_available(
             "Navigation availability is temporarily unavailable",
         )
     };
-    let policy = policy
-        .ok_or_else(unavailable)?
-        .0
-        .resolve(tenant_id)
+    let reader = policy.ok_or_else(unavailable)?;
+    let policy = tokio::time::timeout(Duration::from_secs(2), reader.0.resolve(tenant_id))
         .await
+        .map_err(|_| {
+            PortError::timeout(
+                "navigation.module_policy_timeout",
+                "Navigation module policy verification timed out",
+            )
+        })?
         .map_err(|_| unavailable())?;
     if !policy
         .decisions
@@ -106,4 +110,48 @@ pub(crate) async fn public_menu_available(
         return Ok(false);
     }
     public_menu_channel_available(channels, tenant_id, request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustok_api::module_policy::{
+        ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError, ModuleEffectivePolicyView,
+    };
+
+    struct UnresponsivePolicy;
+
+    #[async_trait::async_trait]
+    impl ModuleEffectivePolicyReader for UnresponsivePolicy {
+        async fn resolve(
+            &self,
+            _: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn public_menu_refuses_unresponsive_policy_even_without_channel() {
+        let tenant_id = Uuid::new_v4();
+        let request = RequestContext {
+            tenant_id,
+            user_id: None,
+            channel_id: None,
+            channel_slug: None,
+            channel_resolution_source: None,
+            locale: "en".into(),
+            correlation_id: "menu-policy-timeout".into(),
+        };
+        let policy = SharedModuleEffectivePolicyReader(Arc::new(UnresponsivePolicy));
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            public_menu_available(Some(&policy), None, tenant_id, &request),
+        )
+        .await
+        .expect("module policy must enforce its own deadline")
+        .unwrap_err();
+        assert_eq!(result.kind, PortErrorKind::Timeout);
+        assert_eq!(result.code, "navigation.module_policy_timeout");
+    }
 }

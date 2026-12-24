@@ -18,6 +18,7 @@ workspace = true
 [features]
 default = ["full-distribution"]
 content = [
+    "dep:rustok-content-orchestration",
     "blog-schema",
     "comments-schema",
     "content-schema",
@@ -62,6 +63,7 @@ digital-case = [
     "rustok-distribution/mod-digiseller_connector",
 ]
 full-distribution = [
+    "dep:rustok-content-orchestration",
     "accounting-schema",
     "ai-schema",
     "alloy-schema",
@@ -102,6 +104,7 @@ full-distribution = [
     "rustok-distribution/mod-forum",
     "rustok-distribution/mod-comments",
     "rustok-distribution/mod-pages",
+    "rustok-distribution/mod-navigation",
     "rustok-distribution/mod-page_builder",
     "rustok-distribution/mod-taxonomy",
     "rustok-distribution/mod-alloy",
@@ -148,6 +151,7 @@ iggy-schema = ["rustok-installer-persistence/iggy-schema", "rustok-events-module
 async-trait.workspace = true
 chrono.workspace = true
 rustok-cli-core.workspace = true
+rustok-content-orchestration = { workspace = true, optional = true, features = ["mod-blog"] }
 rustok-artifact-node-transport.workspace = true
 rustok-worker-transport.workspace = true
 rustok-distribution.workspace = true

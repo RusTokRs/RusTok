@@ -7,8 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, mpsc};
 
 use crate::{
-    Confidence, Finding, Severity, compiler::CargoDiagnostics, discovery,
-    hygiene::scan_crate_source_with_status, parse_dev_only_crates, report,
+    Confidence, Finding, Severity,
+    compiler::CargoDiagnostics,
+    discovery,
+    hygiene::{ScanFailure, scan_crate_source_with_status},
+    parse_dev_only_crates, report,
 };
 
 #[derive(Default)]
@@ -292,11 +295,7 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
 
 fn root() -> Result<PathBuf, String> {
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
-    let bytes = match discovery::git(&cwd, &["rev-parse", "--show-toplevel"]) {
-        Ok(bytes) => bytes,
-        Err(_) => return Ok(cwd),
-    };
-    discovery::path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes))
+    Ok(discovery::git_root(&cwd)?.unwrap_or(cwd))
 }
 
 fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, String), String> {
@@ -323,7 +322,7 @@ fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, St
             format!("git diff against {reference}"),
         ));
     }
-    let mut files = BTreeSet::new();
+    let mut files = discovery::FilesystemSelection::default();
     let description;
     if let Some(names) = &options.crate_names {
         for path in discovery::crates(root, names)? {
@@ -361,31 +360,81 @@ fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, St
             );
         }
     }
-    Ok((
-        files
-            .into_iter()
-            .map(|path| discovery::Target { path, blob: None })
-            .collect(),
-        description,
-    ))
+    Ok((files.into_targets(), description))
+}
+
+// A per-manifest input cap does not bound the dependency contexts retained
+// across a selection. Account their owned paths, dependency slots and names
+// before retaining them, including temporary negative lookup entries.
+const MAX_MANIFEST_CONTEXT_BYTES: usize = 32 * 1024 * 1024;
+
+struct ManifestContextBudget {
+    limit: usize,
+    remaining: usize,
+}
+
+impl ManifestContextBudget {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            remaining: limit,
+        }
+    }
+
+    fn reserve(&mut self, path: &Path, bytes: usize) -> Result<(), String> {
+        let remaining = self.remaining.checked_sub(bytes).ok_or_else(|| {
+            format!(
+                "{}: manifest context exceeds {} byte budget",
+                path.display(),
+                self.limit
+            )
+        })?;
+        self.remaining = remaining;
+        Ok(())
+    }
+}
+
+fn manifest_context_bytes(path: &Path, dependencies: &BTreeSet<String>) -> usize {
+    dependencies.iter().fold(
+        std::mem::size_of::<(PathBuf, BTreeSet<String>)>().saturating_add(path.as_os_str().len()),
+        |bytes, dependency| {
+            bytes
+                .saturating_add(std::mem::size_of::<String>())
+                .saturating_add(dependency.len())
+        },
+    )
 }
 
 fn load_dev_only_crates_by_manifest(
     root: &Path,
     targets: &[discovery::Target],
     manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
+    budget: &mut ManifestContextBudget,
 ) -> Result<BTreeMap<PathBuf, BTreeSet<String>>, String> {
+    // A Git manifest snapshot is a complete index of relevant manifests;
+    // its absent entries need neither filesystem I/O nor negative caching.
+    if manifest_blobs.is_some_and(BTreeMap::is_empty) {
+        return Ok(BTreeMap::new());
+    }
     let mut reader = discovery::SourceReader::new(root);
     let mut manifests = BTreeMap::new();
-    let mut absent = BTreeSet::new();
-    for target in targets {
-        let mut dir = target.path.parent();
-        while let Some(current) = dir {
-            let path = current.join("Cargo.toml");
-            if manifests.contains_key(&path) {
-                break;
-            }
-            if !absent.contains(&path) {
+    // Every directory is already a slice of an admitted target path. Keep
+    // borrowed keys during loading rather than cloning a Cargo.toml path
+    // for every absent ancestor (quadratic bytes with directory depth).
+    let mut absent = BTreeSet::<&Path>::new();
+    let mut absent_bytes = 0;
+    let result = (|| -> Result<(), String> {
+        for target in targets {
+            let mut dir = target.path.parent();
+            while let Some(current) = dir {
+                if absent.contains(current) {
+                    dir = current.parent();
+                    continue;
+                }
+                let path = current.join("Cargo.toml");
+                if manifests.contains_key(&path) {
+                    break;
+                }
                 let content = match manifest_blobs {
                     Some(tree) => tree
                         .get(&path)
@@ -396,15 +445,37 @@ fn load_dev_only_crates_by_manifest(
                 if let Some(content) = content {
                     let dev_only = parse_dev_only_crates(&content)
                         .map_err(|error| format!("{}: {error}", path.display()))?;
+                    budget.reserve(&path, manifest_context_bytes(&path, &dev_only))?;
                     manifests.insert(path, dev_only);
                     break;
                 }
-                absent.insert(path);
+                // Only working-tree absence costs a filesystem lookup.
+                // The staged/baseline map already proves absence without
+                // accumulating cloned ancestor paths per selected file.
+                if manifest_blobs.is_none() {
+                    let bytes = std::mem::size_of::<&Path>();
+                    budget.reserve(&path, bytes)?;
+                    absent_bytes += bytes;
+                    absent.insert(current);
+                }
+                dir = current.parent();
             }
-            dir = current.parent();
         }
+        Ok(())
+    })();
+    match (result, reader.finish()) {
+        (Err(error), Err(cleanup)) => {
+            return Err(format!(
+                "{error}; manifest reader cleanup also failed: {cleanup}"
+            ));
+        }
+        (Err(error), _) | (_, Err(error)) => return Err(error),
+        (Ok(()), Ok(())) => {}
     }
-    reader.finish()?;
+    // Only successful manifest contexts survive into scanning and baseline
+    // loading. The negative cache never crosses snapshot boundaries.
+    drop(absent);
+    budget.remaining += absent_bytes;
     Ok(manifests)
 }
 
@@ -412,6 +483,9 @@ fn dev_only_crates_for_target<'a>(
     target_path: &Path,
     manifests: &'a BTreeMap<PathBuf, BTreeSet<String>>,
 ) -> Option<&'a BTreeSet<String>> {
+    if manifests.is_empty() {
+        return None;
+    }
     let mut dir = target_path.parent();
     while let Some(current) = dir {
         let candidate = current.join("Cargo.toml");
@@ -429,6 +503,64 @@ struct ScannedFile {
     ast_error: Option<report::AstParseFailure>,
     baseline_error: Option<report::AstParseFailure>,
     existing_findings: usize,
+}
+
+impl ScannedFile {
+    fn accounted_bytes(&self, path: &Path) -> usize {
+        let mut bytes = std::mem::size_of::<(usize, Self)>();
+        for finding in &self.findings {
+            bytes = bytes.saturating_add(finding.accounted_bytes());
+        }
+        // These source snapshots are retained only when the advisory patch
+        // needs them. Account the path copied into the later patch map too.
+        if let Some(source) = &self.source {
+            bytes = bytes
+                .saturating_add(source.len())
+                .saturating_add(std::mem::size_of::<PathBuf>())
+                .saturating_add(path.as_os_str().len());
+        }
+        for failure in [&self.ast_error, &self.baseline_error]
+            .into_iter()
+            .flatten()
+        {
+            bytes = bytes
+                .saturating_add(failure.file.len())
+                .saturating_add(failure.message.len());
+        }
+        bytes
+    }
+}
+
+// This is a ceiling on accounted complete report results after selection,
+// not a heap/RSS ceiling or a second per-source scanning budget. A failed
+// reservation is sticky: no partial aggregate can be emitted.
+const MAX_RETAINED_REPORT_BYTES: usize = 128 * 1024 * 1024;
+
+struct ReportRetention {
+    remaining: AtomicUsize,
+}
+
+impl ReportRetention {
+    const EXHAUSTED: usize = usize::MAX;
+
+    fn new(limit: usize) -> Self {
+        Self {
+            remaining: AtomicUsize::new(limit),
+        }
+    }
+
+    fn admit(&self, bytes: usize) -> bool {
+        self.remaining
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+                (remaining != Self::EXHAUSTED)
+                    .then(|| remaining.checked_sub(bytes).unwrap_or(Self::EXHAUSTED))
+            })
+            .is_ok_and(|remaining| remaining >= bytes)
+    }
+
+    fn exhausted(&self) -> bool {
+        self.remaining.load(Ordering::Relaxed) == Self::EXHAUSTED
+    }
 }
 
 struct ScannedSource {
@@ -468,13 +600,17 @@ fn scan_admitted_source(
     cargo_diagnostics: Option<&CargoDiagnostics>,
 ) -> Result<ScannedSource, String> {
     let (mut findings, error) = scan_crate_source_with_status(&target.path, &source, dev_only);
+    if let Some(error @ ScanFailure::FindingEvidenceLimit { .. }) = &error {
+        let phase = if baseline { "baseline" } else { "current" };
+        return Err(format!("{} ({phase}): {error}", target.path.display()));
+    }
     if let Some(diagnostics) = cargo_diagnostics {
         findings.extend(diagnostics.findings(&target.path, &source)?);
     }
     Ok(ScannedSource {
         findings,
         source: Some(source),
-        failure: error.map(|message| source_failure(target, baseline, message, false)),
+        failure: error.map(|error| source_failure(target, baseline, error.to_string(), false)),
     })
 }
 
@@ -650,10 +786,17 @@ fn scan(
     manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
     baseline: Option<&discovery::Baseline>,
 ) -> Result<Vec<ScannedFile>, String> {
-    let manifests = load_dev_only_crates_by_manifest(root, targets, manifest_blobs)?;
+    let mut manifest_budget = ManifestContextBudget::new(MAX_MANIFEST_CONTEXT_BYTES);
+    let manifests =
+        load_dev_only_crates_by_manifest(root, targets, manifest_blobs, &mut manifest_budget)?;
     let baseline_manifests = if let Some(base) = baseline {
         let previous_targets: Vec<_> = base.previous.values().cloned().collect();
-        load_dev_only_crates_by_manifest(root, &previous_targets, Some(&base.manifests))?
+        load_dev_only_crates_by_manifest(
+            root,
+            &previous_targets,
+            Some(&base.manifests),
+            &mut manifest_budget,
+        )?
     } else {
         BTreeMap::new()
     };
@@ -662,6 +805,7 @@ fn scan(
     let next = AtomicUsize::new(0);
     let cutoff = AtomicUsize::new(targets.len());
     let admission = ScanAdmission::default();
+    let retention = ReportRetention::new(MAX_RETAINED_REPORT_BYTES);
     std::thread::scope(|scope| {
         let manifests_ref = &manifests;
         let baseline_manifests_ref = &baseline_manifests;
@@ -669,6 +813,7 @@ fn scan(
         let next_ref = &next;
         let cutoff_ref = &cutoff;
         let admission_ref = &admission;
+        let retention_ref = &retention;
         let (heavy_sender, heavy_handle) = if workers > 1 {
             let (sender, receiver) = mpsc::channel::<HeavyScanRequest<'_>>();
             let handle = std::thread::Builder::new()
@@ -702,6 +847,9 @@ fn scan(
                 let mut items = Vec::new();
                 let mut target_failure = None;
                 loop {
+                    if retention_ref.exhausted() {
+                        items.clear();
+                    }
                     // Each worker retains its own lazy Git batch, but requests
                     // the next unclaimed source only when it becomes idle.
                     let index = next_ref.fetch_add(1, Ordering::Relaxed);
@@ -771,7 +919,19 @@ fn scan(
                         })
                     })();
                     match result {
-                        Ok(item) => items.push((index, item)),
+                        Ok(item) => {
+                            if !retention_ref.exhausted()
+                                && retention_ref.admit(item.accounted_bytes(&target.path))
+                            {
+                                items.push((index, item));
+                            } else {
+                                // Keep scanning solely to preserve the same
+                                // target-error ordering for every worker count.
+                                // Once the aggregate cannot be reported, do
+                                // not retain any more successful results.
+                                items.clear();
+                            }
+                        }
                         Err(error) => {
                             // All lower indices were already claimed. Let those
                             // workers finish so the first target error is
@@ -781,6 +941,9 @@ fn scan(
                             break;
                         }
                     }
+                }
+                if retention_ref.exhausted() {
+                    items.clear();
                 }
                 let mut reader_failure = reader.finish().err();
                 if let Some((_, primary)) = &mut target_failure
@@ -825,7 +988,11 @@ fn scan(
                     if let Some(error) = reader_failure {
                         first_reader_failure.get_or_insert(error);
                     }
-                    output.extend(items);
+                    if retention.exhausted() {
+                        output.clear();
+                    } else {
+                        output.extend(items);
+                    }
                 }
                 Err(_) => {
                     infrastructure_failure
@@ -859,6 +1026,11 @@ fn scan(
         }
         if let Some(error) = first_reader_failure {
             return Err(error);
+        }
+        if retention.exhausted() {
+            return Err(format!(
+                "retained report evidence exceeds {MAX_RETAINED_REPORT_BYTES} byte budget"
+            ));
         }
         // Completion order is deliberately independent of report order.
         output.sort_unstable_by_key(|(index, _)| *index);
@@ -975,11 +1147,22 @@ fn output_identity(path: &Path) -> Result<PathBuf, String> {
         .join(name))
 }
 
-// Normal repositories have a .git directory; linked worktrees and
-// separate-git-dir repositories have a pointer file instead. Resolve both
-// admin directories so a report cannot corrupt an index, ref or shared
-// config through a path outside the working tree.
-fn git_output_directories(root: &Path) -> Result<Vec<PathBuf>, String> {
+fn git_metadata_path(root: &Path, args: &[&str]) -> Result<PathBuf, String> {
+    let bytes = discovery::git(root, args)?;
+    let path = discovery::path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes))?;
+    Ok(root.join(path))
+}
+
+fn index_lock_path(index: &Path) -> PathBuf {
+    let mut lock = index.as_os_str().to_owned();
+    lock.push(".lock");
+    lock.into()
+}
+
+// Resolve the worktree and shared administrative directories, the actual
+// object directory and index. Git can relocate the latter two independently
+// via environment variables or filesystem aliases, outside either admin dir.
+fn git_output_paths(root: &Path) -> Result<Vec<PathBuf>, String> {
     match fs::symlink_metadata(root.join(".git")) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -989,18 +1172,45 @@ fn git_output_directories(root: &Path) -> Result<Vec<PathBuf>, String> {
         }
         Err(error) => return Err(format!("cannot inspect Git metadata: {error}")),
     }
-    [
+    let mut paths = Vec::new();
+    for args in [
         &["rev-parse", "--absolute-git-dir"][..],
         &["rev-parse", "--path-format=absolute", "--git-common-dir"][..],
-    ]
-    .into_iter()
-    .map(|args| {
-        let bytes = discovery::git(root, args)?;
-        let path = discovery::path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes))?;
-        fs::canonicalize(root.join(path))
-            .map_err(|error| format!("cannot resolve Git metadata: {error}"))
-    })
-    .collect()
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ][..],
+    ] {
+        let path = git_metadata_path(root, args)?;
+        paths.push(
+            fs::canonicalize(path)
+                .map_err(|error| format!("cannot resolve Git metadata: {error}"))?,
+        );
+    }
+    let index = git_metadata_path(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )?;
+    // Git permits an empty alternate index in a not-yet-created directory.
+    // Neither it nor its lock can be an admitted output in that case: output
+    // validation also requires an existing, canonicalizable parent directory.
+    let parent = index
+        .parent()
+        .ok_or_else(|| format!("invalid Git index path: {}", index.display()))?;
+    match fs::metadata(parent) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(paths),
+        Err(error) => return Err(format!("cannot inspect Git index parent: {error}")),
+    }
+    // The alternate index and its lock need not exist yet. Git can also
+    // resolve a symlink before locking, so protect both lock spellings.
+    let identity = output_identity(&index)?;
+    paths.push(output_identity(&index_lock_path(&index))?);
+    paths.push(output_identity(&index_lock_path(&identity))?);
+    paths.push(identity);
+    Ok(paths)
 }
 
 fn validate_outputs(
@@ -1021,7 +1231,13 @@ fn validate_outputs(
     if let Some(path) = &options.cargo_diagnostics {
         sources.insert(output_identity(&root.join(path))?);
     }
-    let git_directories = git_output_directories(root)?;
+    let git_paths = git_output_paths(root)?;
+    let tracked_root = if git_paths.is_empty() {
+        None
+    } else {
+        Some(fs::canonicalize(root).map_err(|error| format!("{}: {error}", root.display()))?)
+    };
+    let mut tracked_candidates = BTreeSet::new();
     let mut outputs = BTreeSet::new();
     for path in [&options.csv, &options.markdown, &options.patch]
         .into_iter()
@@ -1065,9 +1281,9 @@ fn validate_outputs(
         if [&destination, &identity].iter().any(|path| {
             path.components()
                 .any(|component| component.as_os_str().eq_ignore_ascii_case(".git"))
-        }) || git_directories
+        }) || git_paths
             .iter()
-            .any(|directory| identity.starts_with(directory))
+            .any(|protected| identity.starts_with(protected))
         {
             return Err(format!(
                 "output path conflicts with Git metadata: {}",
@@ -1105,9 +1321,49 @@ fn validate_outputs(
                 path.display()
             ));
         }
+        if let Some(tracked_root) = &tracked_root {
+            // Check both the requested entry (including a tracked symlink)
+            // and its resolved target against the current checkout's index.
+            let parent = destination
+                .parent()
+                .ok_or_else(|| format!("invalid output path: {}", path.display()))?;
+            let name = destination
+                .file_name()
+                .ok_or_else(|| format!("invalid output path: {}", path.display()))?;
+            let entry = fs::canonicalize(parent)
+                .map_err(|error| format!("{}: {error}", parent.display()))?
+                .join(name);
+            for candidate in [&identity, &entry] {
+                if let Ok(relative) = candidate.strip_prefix(tracked_root) {
+                    tracked_candidates.insert(relative.to_owned());
+                }
+            }
+        }
         if sources.contains(&identity) || !outputs.insert(identity) {
             return Err(format!(
                 "output path conflicts with another output, scanned source, or Cargo diagnostics input: {}",
+                path.display()
+            ));
+        }
+    }
+    if !tracked_candidates.is_empty() {
+        // Use one bounded list of literal paths, not an entire index walk
+        // or pathspec matching that treats output names as wildcards.
+        let mut args = vec![
+            "--literal-pathspecs".into(),
+            "ls-files".into(),
+            "-z".into(),
+            "--".into(),
+        ];
+        args.extend(tracked_candidates.into_iter().map(PathBuf::into_os_string));
+        let tracked = discovery::git(root, &args)?;
+        if let Some(record) = tracked
+            .split(|&byte| byte == 0)
+            .find(|record| !record.is_empty())
+        {
+            let path = discovery::path_from_bytes(record)?;
+            return Err(format!(
+                "output path conflicts with a Git-tracked file: {}",
                 path.display()
             ));
         }
@@ -1368,6 +1624,157 @@ mod scan_worker_tests {
         ACTIVE_SOURCE_BUDGET, MAX_HYGIENE_WORKERS, MIN_SOURCE_WEIGHT, ScanAdmission,
         scan_worker_count,
     };
+
+    #[test]
+    fn manifest_context_budget_shares_snapshots_and_releases_negative_cache() {
+        use super::{
+            ManifestContextBudget, discovery, load_dev_only_crates_by_manifest,
+            manifest_context_bytes,
+        };
+        use std::collections::{BTreeMap, BTreeSet};
+        use std::path::{Path, PathBuf};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[dev-dependencies]\nfoo-bar = \"1\"",
+        )
+        .unwrap();
+        let targets = ["src/a.rs", "src/b.rs"].map(|path| discovery::Target {
+            path: PathBuf::from(path),
+            blob: None,
+        });
+        let manifest = PathBuf::from("Cargo.toml");
+        let expected = BTreeSet::from(["foo_bar".to_owned()]);
+        let positive = manifest_context_bytes(&manifest, &expected);
+        let negative = std::mem::size_of::<&Path>();
+        let mut budget = ManifestContextBudget::new(positive * 2 + negative);
+        let current = load_dev_only_crates_by_manifest(root, &targets, None, &mut budget).unwrap();
+        assert_eq!(current[&manifest], expected);
+        assert_eq!(budget.remaining, positive + negative);
+        let mut exact_working = ManifestContextBudget::new(positive + negative);
+        let working =
+            load_dev_only_crates_by_manifest(root, &targets, None, &mut exact_working).unwrap();
+        assert_eq!(working, current);
+        assert_eq!(exact_working.remaining, negative);
+        let baseline_blobs = BTreeMap::from([(
+            manifest.clone(),
+            discovery::Target {
+                path: manifest.clone(),
+                blob: None,
+            },
+        )]);
+        let previous =
+            load_dev_only_crates_by_manifest(root, &targets, Some(&baseline_blobs), &mut budget)
+                .unwrap();
+        assert_eq!(previous, current);
+        assert_eq!(budget.remaining, negative);
+        let mut exact = ManifestContextBudget::new(positive);
+        let snapshot =
+            load_dev_only_crates_by_manifest(root, &targets, Some(&baseline_blobs), &mut exact)
+                .unwrap();
+        assert_eq!(snapshot, current);
+        assert_eq!(exact.remaining, 0);
+        assert!(
+            load_dev_only_crates_by_manifest(root, &targets, Some(&BTreeMap::new()), &mut exact)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            load_dev_only_crates_by_manifest(root, &targets, None, &mut budget)
+                .unwrap_err()
+                .contains("manifest context exceeds")
+        );
+        let mut too_small = ManifestContextBudget::new(negative - 1);
+        assert!(
+            load_dev_only_crates_by_manifest(root, &targets, None, &mut too_small)
+                .unwrap_err()
+                .contains(&Path::new("src").join("Cargo.toml").display().to_string())
+        );
+    }
+
+    #[test]
+    fn retained_report_budget_accepts_exact_concurrent_total_and_stays_exhausted() {
+        use super::ReportRetention;
+        let budget = ReportRetention::new(16);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4).map(|_| scope.spawn(|| budget.admit(4))).collect();
+            for handle in handles {
+                assert!(handle.join().unwrap());
+            }
+        });
+        assert!(!budget.exhausted());
+        assert!(budget.admit(0));
+        assert!(!budget.admit(1));
+        assert!(budget.exhausted());
+        assert!(!budget.admit(0));
+        let oversized = ReportRetention::new(16);
+        assert!(!oversized.admit(usize::MAX));
+        assert!(oversized.exhausted());
+    }
+
+    #[test]
+    fn retained_report_accounts_compiler_evidence_patch_source_and_failures() {
+        use super::{ScannedFile, report};
+        use crate::{Confidence, Evidence, Finding, Severity};
+        let native = Finding {
+            pattern_id: "P-TEST",
+            rule_name: "Test",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            file: "file.rs".to_owned(),
+            line: 1,
+            content: "line".to_owned(),
+            message: "message".to_owned(),
+            suggested_fix: Some("fix".to_owned()),
+            evidence: Evidence::Ast,
+        };
+        let imported = Finding {
+            evidence: Evidence::Clippy {
+                code: "clippy::test".to_owned(),
+                column: 1,
+            },
+            ..native.clone()
+        };
+        assert_eq!(
+            imported.accounted_bytes(),
+            native.accounted_bytes() + "clippy::test".len()
+        );
+        let path = std::path::Path::new("file.rs");
+        let item = ScannedFile {
+            findings: vec![native, imported],
+            source: None,
+            ast_error: None,
+            baseline_error: None,
+            existing_findings: 0,
+        };
+        let original = item.accounted_bytes(path);
+        let mut with_evidence = item;
+        with_evidence.source = Some("source".to_owned());
+        with_evidence.ast_error = Some(report::AstParseFailure {
+            file: "file.rs".to_owned(),
+            baseline: false,
+            lexical_skipped: false,
+            message: "parse failed".to_owned(),
+        });
+        with_evidence.baseline_error = Some(report::AstParseFailure {
+            file: "file.rs".to_owned(),
+            baseline: true,
+            lexical_skipped: false,
+            message: "baseline failed".to_owned(),
+        });
+        assert_eq!(
+            with_evidence.accounted_bytes(path),
+            original
+                + "source".len()
+                + std::mem::size_of::<std::path::PathBuf>()
+                + path.as_os_str().len()
+                + 2 * "file.rs".len()
+                + "parse failed".len()
+                + "baseline failed".len()
+        );
+    }
 
     #[test]
     fn source_weights_allow_small_work_and_admit_large_source_exclusively() {

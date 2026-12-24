@@ -140,34 +140,29 @@ pub(crate) async fn navigation_paths(
             crate::module_route_lookup("products", modules),
             crate::StorefrontPageLookup::Found(page) if page.module_slug == "product",
         )
-    {
-        if let Ok(Some(routes)) =
+        && let Ok(Some(routes)) =
             rustok_commerce_storefront::read_admitted_shop_routes(&locales).await
-        {
-            if let Some(route) = routes
-                .iter()
-                .find(|route| route.locale == locale && safe_segment(&route.segment))
-            {
-                links.push(("shop", presentation_path(format!("/{}", route.segment))));
-            }
-        }
+        && let Some(route) = routes
+            .iter()
+            .find(|route| route.locale == locale && safe_segment(&route.segment))
+    {
+        links.push(("shop", presentation_path(format!("/{}", route.segment))));
     }
 
     let blog_mounted = cfg!(feature = "ui-blog") && mounted("blog");
     let forum_mounted = cfg!(feature = "ui-forum") && mounted("forum");
-    if blog_mounted || forum_mounted {
-        if let Ok(Some(admitted)) =
+    if (blog_mounted || forum_mounted)
+        && let Ok(Some(admitted)) =
             rustok_pages_storefront::read_admitted_section_routes(&locales).await
-        {
-            let current = admitted.routes.iter().find(|row| row.locale == locale);
-            for (index, enabled) in [
-                (Index::Blog, blog_mounted && admitted.blog_enabled),
-                (Index::Forum, forum_mounted && admitted.forum_enabled),
-            ] {
-                if enabled {
-                    let path = index.bare_path(current.and_then(|row| index.segment(row)));
-                    links.push((index.module(), presentation_path(path)));
-                }
+    {
+        let current = admitted.routes.iter().find(|row| row.locale == locale);
+        for (index, enabled) in [
+            (Index::Blog, blog_mounted && admitted.blog_enabled),
+            (Index::Forum, forum_mounted && admitted.forum_enabled),
+        ] {
+            if enabled {
+                let path = index.bare_path(current.and_then(|row| index.segment(row)));
+                links.push((index.module(), presentation_path(path)));
             }
         }
     }

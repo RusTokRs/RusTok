@@ -869,7 +869,7 @@ its runtime checks remain pending. No audit ledger or integration status is adva
 ### Real in-process Forum Taxonomy host adapter — implementation, runtime pending
 
 The continuation implements the previously missing concrete provider at
-`apps/server/src/services/forum_taxonomy.rs`. The composition root depends on both
+`crates/modules/rustok-distribution/src/forum_taxonomy_port.rs`. The composition root depends on both
 modules; neither Forum nor Taxonomy gains a new production dependency on the other.
 All 12 port operations delegate to Taxonomy owner APIs; category reads and
 category/tag mutation scopes are fixed to `forum`. There are no direct foreign entities/table reads in this host adapter.

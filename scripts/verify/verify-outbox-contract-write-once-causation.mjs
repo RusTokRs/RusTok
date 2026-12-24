@@ -37,13 +37,13 @@ if (constructorPosition < 0 || identityPosition <= constructorPosition || caused
 
 const outboxPath = 'crates/libs/rustok-outbox-storage/src/transactional.rs';
 const outbox = requireMarkers(outboxPath, [
-  'pub async fn publish_contract_once_direct_in_tx_with_envelope_id_and_causation<C, E>(',
+  'pub async fn publish_contract_once_direct_in_tx_with_envelope_id_and_causation<E>(',
   'ContractEventEnvelope::new_with_envelope_id_and_causation(',
   'OutboxTransport::write_contract_envelope_once_in_tx(txn, envelope).await',
   'ContractEventWriteOnceError::Unavailable',
 ]);
 const publishPosition = outbox.indexOf(
-  'pub async fn publish_contract_once_direct_in_tx_with_envelope_id_and_causation<C, E>(',
+  'pub async fn publish_contract_once_direct_in_tx_with_envelope_id_and_causation<E>(',
 );
 const buildPosition = outbox.indexOf(
   'ContractEventEnvelope::new_with_envelope_id_and_causation(',

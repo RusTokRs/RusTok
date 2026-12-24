@@ -174,6 +174,97 @@ execution distinct from HTTP authentication and middleware coverage.
   Keep separate real PostgreSQL clock, locking, restart, delivery and
   explicitly configured external adapter checks.
 
+## Execution evidence
+
+Initial implementation based on main `7ff3260a70ffce8b0848e3ba86e6720a5c3439b4`:
+
+- Added public transport-neutral response assertions and synthetic negative
+  controls. No new HTTP or GraphQL dependencies. Stream collection is still the
+  consumer's responsibility. Mounted and GraphQL adoption remains open.
+- Added UUID-suffixed PostgreSQL names, aligned plain SQLite setup with migrated
+  single-connection setup, and enabled the SQLite smoke test. Added local fixture
+  contract tests; real PostgreSQL collision, cleanup, and rollback evidence is pending.
+- Distinguished authenticated SuperAdmin from system authority; changed polling
+  to Tokio time and a bounded remaining sleep. Authored paused-time tests
+  for success, deadline, expiry, zero timeout and cancellation. Event tests
+  remain open.
+- A manifest scan with Python TOML parsing (including nested manifests and target
+  dependencies) found 27 direct declarations, all dev dependencies. Cargo
+  metadata and feature graph verification remain required.
+- Cargo and rustfmt were not installed in the initial execution environment.
+  Tests authored but not executed there; CI evidence must be recorded against
+  the integrated revision before checking any acceptance item.
+
+Second implementation pass (main base `e83f4ae82c28481c32df303af861403a5dfa63b5`):
+
+- Authored serialized GraphQL response checks and partial-data negative controls
+  without adding schema-engine dependencies. Invalid JSON pointers cannot pass
+  absence checks. No mounted host coverage claimed.
+- Transport recording retains full domain and contract envelopes and supports
+  per-tenant filtering, canonical event names and independent stream snapshots.
+  The mock bus now distinguishes attempts, accepted sends and subscriber receipt.
+- Restored the plain SQLite fixture's existing multi-connection profile after
+  tracing concurrent consumers. Both helpers have a unique shared-memory name;
+  migrated fixtures retain one connection. Added migration-error, independent
+  schema, explicit rollback and fixture/actor snapshot regressions.
+- Maintainer direction: do not wait for main CI (new pushes cancel preceding
+  runs); implement on main, then verify the integrated work on a separate
+  development branch refreshed from main. All tests in this pass are authored,
+  not executed. Leave acceptance boxes open until evidence exists.
+
+Third implementation pass (main base `141908f553984f29d2f957eebabadabed13148fc`):
+
+- Supervised exclusive PostgreSQL acquisition and cleanup implemented with
+  registered primary and replica pools, cancellation, join failure, and separate
+  typed work/cleanup errors. Unknown or failed creation never authorizes a drop.
+- Migrated the two named Product image and Static Settings server fixture
+  boundaries to the supervisor without changing owner business assertions.
+  A source inventory found 27 server test files with direct drop-before-create
+  sequences (including those two); the remaining 25 need owner-coordinated
+  migration. This source inventory is not a proof of safe resource ownership.
+- Authored ignored integration cases for a colliding sentinel, failure, panic,
+  cancellation and successful cleanup. Requires an explicit disposable
+  `RUSTOK_TEST_UTILS_POSTGRES_ADMIN_URL`; no server was contacted.
+  Integration and cleanup-failure evidence are still pending.
+
+Fourth implementation pass (main base `9cc06e1be1b9aeda1a5978fe9ca647d99c3ab271`):
+
+- Authored an opt-in bounded Axum body collector with exact status, explicit
+  JSON/text/empty contracts, header checks, and synthetic stream-failure and
+  byte-limit controls. No schema-engine dependency.
+- Blog's shared fixture no longer substitutes a raw body for invalid JSON.
+  Creation, edit and widget callers use the collector; edit explicitly checks
+  empty successful PUT responses, denied JSON and malformed-request text.
+  Native GraphQL edit checks typed scalar data and rejection extensions.
+- Digital Keys uses the same test-only feature, preserves receipt and grant
+  assertions, and adds receipt and delivery replay checks without printing
+  key material. No new production dependency or authentication claim.
+- Replaced the shell dev-only scan with Cargo metadata checking workspace
+  members, including nested, renamed and target-specific declarations.
+  The lockfile dependency entries were updated for the added test-only feature.
+- Per maintainer instruction, these changes are source-only; Rust checks,
+  metadata guard, before/after consumer tests and all acceptance results
+  await the separate development-branch verification. Scaffold generation
+  remains with its owner.
+
+Fifth implementation pass (main base `ffa88640f517fc64d54ba9b9b5672de786669a3c`):
+
+- Added fixture-local typed call expectations with exact input matching,
+  independent recorders, stable retry identity, and mandatory teardown
+  accounting. The Digital Keys capture path exercises the actual Accounting
+  published port with a synthetic timeout followed by replay. The port
+  response is simulated; it is not evidence of an Accounting journal commit.
+- Authored tenant isolation controls in the same database for Blog and Digital
+  Keys; Blog additionally reads draft state and the edited owner state through
+  its authorized REST entry point and checks denial after grants are removed.
+- The port and mounted recipes are documented for scaffold ownership review.
+  No generated code changed. The Outbox integration test already contains
+  explicit commit, rollback and non-transactional transport rejection cases;
+  run the latter without the test fallback feature and in its own invocation.
+- No Rust tests or CI re-runs initiated in this pass, in line with the
+  maintainer's instruction to verify later on a separate refreshed branch.
+  Unfinished or unproven acceptance items remain open.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed
@@ -182,12 +273,13 @@ unavailable service leaves the corresponding check open.
 
 | When | Scoped checks |
 | --- | --- |
-| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly. |
+| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly: `--test response --test fixtures --test events --test calls`. |
 | Feature isolation | `cargo test --locked -p rustok-test-utils --lib --features jwt`. Compare the default and opt-in dependency graphs. |
 | SQLite baseline | `cargo test --locked -p rustok-test-utils --lib test_setup_test_db -- --include-ignored`. After resolving the skip, require it in the ordinary run. |
 | Blog | `cargo test --locked -p rustok-blog --test post_edit_transport` |
 | Digital Keys | `cargo test --locked -p rustok-digital-key --lib bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client` plus the new replay cases |
-| Transaction evidence | `cargo test --locked -p rustok-outbox --test transactional_events_integration_test` in a separate invocation. Confirm the rejection case actually runs. |
+| PostgreSQL fixture | `cargo test --locked -p rustok-test-utils --test postgres_fixture -- --ignored` on an explicitly disposable server only |
+| Transaction evidence | `cargo test --locked -p rustok-outbox --test transactional_events_integration_test` in a separate invocation. Confirm the rejection case actually runs: `cargo test --locked -p rustok-outbox --no-default-features --test transactional_events_integration_test test_transactional_publish_rejects_non_transactional_transport -- --exact`. |
 
 Use `cargo metadata --locked --no-deps --format-version 1` to check every
 workspace consumer by package name and dependency kind, including renamed,

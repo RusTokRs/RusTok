@@ -1487,7 +1487,7 @@ async fn reject_publish_request(
                     .collect(),
                 errors: Vec::new(),
                 next_step: Some(format!(
-                    "Use the same endpoint with dry_run=false, a non-empty reason, and a supported reason_code ({}) to reject the publish request.",
+                    "Use the same endpoint with dry_run=false, expectedRequestRevision from the reviewed status, a non-empty reason, and a supported reason_code ({}) to reject the publish request.",
                     REGISTRY_REJECT_REASON_CODES.join(", ")
                 )),
             }),
@@ -1516,6 +1516,7 @@ async fn reject_publish_request(
             )
         })?;
 
+    let expected_revision = required_review_revision(&request)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1527,6 +1528,7 @@ async fn reject_publish_request(
             &request_id,
             &authority,
             command_context,
+            expected_revision,
             reason,
             reason_code,
         )
@@ -1627,7 +1629,7 @@ async fn request_changes_publish_request(
                     .collect(),
                 errors: Vec::new(),
                 next_step: Some(format!(
-                    "Use the same endpoint with dry_run=false, a non-empty reason, and a supported reason_code ({}) to move the request into changes_requested.",
+                    "Use the same endpoint with dry_run=false, expectedRequestRevision from the reviewed status, a non-empty reason, and a supported reason_code ({}) to move the request into changes_requested.",
                     REGISTRY_REQUEST_CHANGES_REASON_CODES.join(", ")
                 )),
             }),
@@ -1657,6 +1659,7 @@ async fn request_changes_publish_request(
             )
         })?;
 
+    let expected_revision = required_review_revision(&request)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1668,6 +1671,7 @@ async fn request_changes_publish_request(
             &request_id,
             &authority,
             command_context,
+            expected_revision,
             reason,
             reason_code,
         )
@@ -1768,7 +1772,7 @@ async fn hold_publish_request(
                     .collect(),
                 errors: Vec::new(),
                 next_step: Some(format!(
-                    "Use the same endpoint with dry_run=false, a non-empty reason, and a supported reason_code ({}) to move the request into on_hold.",
+                    "Use the same endpoint with dry_run=false, expectedRequestRevision from the reviewed status, a non-empty reason, and a supported reason_code ({}) to move the request into on_hold.",
                     REGISTRY_HOLD_REASON_CODES.join(", ")
                 )),
             }),
@@ -1796,6 +1800,7 @@ async fn hold_publish_request(
             )
         })?;
 
+    let expected_revision = required_review_revision(&request)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1807,6 +1812,7 @@ async fn hold_publish_request(
             &request_id,
             &authority,
             command_context,
+            expected_revision,
             reason,
             reason_code,
         )
@@ -1907,7 +1913,7 @@ async fn resume_publish_request(
                     .collect(),
                 errors: Vec::new(),
                 next_step: Some(format!(
-                    "Use the same endpoint with dry_run=false, a non-empty reason, and a supported reason_code ({}) to resume the held request.",
+                    "Use the same endpoint with dry_run=false, expectedRequestRevision from the reviewed status, a non-empty reason, and a supported reason_code ({}) to resume the held request.",
                     REGISTRY_RESUME_REASON_CODES.join(", ")
                 )),
             }),
@@ -1937,6 +1943,7 @@ async fn resume_publish_request(
             )
         })?;
 
+    let expected_revision = required_review_revision(&request)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1948,6 +1955,7 @@ async fn resume_publish_request(
             &request_id,
             &authority,
             command_context,
+            expected_revision,
             reason,
             reason_code,
         )
@@ -2973,6 +2981,17 @@ fn validate_yank_request(request: &RegistryYankRequest) -> Result<Vec<String>, E
     Ok(warnings)
 }
 
+/// Review decisions must be bound to the revision supplied by the reviewer.
+/// The owner performs the actual CAS under lock, after replay lookup.
+fn required_review_revision(request: &RegistryPublishDecisionRequest) -> Result<i64, Error> {
+    request
+        .expected_request_revision
+        .filter(|revision| (1..i64::MAX).contains(revision))
+        .ok_or_else(|| Error::BadRequest(
+            "Live registry review requires a positive expectedRequestRevision from the reviewed status".to_string()
+        ))
+}
+
 fn validate_publish_reject_request(
     request: &RegistryPublishDecisionRequest,
 ) -> Result<Vec<String>, Error> {
@@ -3036,6 +3055,12 @@ fn validate_publish_resume_request(
 }
 
 fn validate_publish_approve_request(request: &RegistryPublishDecisionRequest) -> Result<(), Error> {
+    if request.expected_request_revision.is_some() {
+        return Err(Error::BadRequest(
+            "Final approval does not support expectedRequestRevision yet; do not rely on a revision fence for this endpoint".to_string(),
+        ));
+    }
+
     if let Some(reason_code) = request.reason_code.as_deref().map(str::trim)
         && !reason_code.is_empty()
         && !REGISTRY_APPROVE_OVERRIDE_REASON_CODES
@@ -3608,6 +3633,30 @@ mod marketplace_registry_tests {
     use axum::body::to_bytes;
     use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header::IF_NONE_MATCH};
     use rustok_modules::{ModuleGovernanceError, ModuleGovernanceErrorCategory};
+
+    #[test]
+    fn live_review_requires_the_explicit_reviewed_revision() {
+        for value in [
+            serde_json::json!({}),
+            serde_json::json!({"expectedRequestRevision": null}),
+            serde_json::json!({"expectedRequestRevision": 0}),
+            serde_json::json!({"expectedRequestRevision": -1}),
+            serde_json::json!({"expectedRequestRevision": i64::MAX}),
+        ] {
+            let request: super::RegistryPublishDecisionRequest =
+                serde_json::from_value(value).expect("review payload");
+            assert!(super::required_review_revision(&request).is_err());
+        }
+        let request: super::RegistryPublishDecisionRequest =
+            serde_json::from_value(serde_json::json!({
+                "expectedRequestRevision": 7, "reason": "reviewed", "reason_code": "release_window"
+            }))
+            .expect("review payload");
+        assert_eq!(
+            super::required_review_revision(&request).expect("reviewed revision"),
+            7
+        );
+    }
 
     fn module(slug: &str) -> CatalogManifestModule {
         CatalogManifestModule {

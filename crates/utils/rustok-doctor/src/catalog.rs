@@ -203,7 +203,7 @@ pub(crate) mod rule {
         RUST_LINEAR_MEMBERSHIP_FILTER = "P-RUST-LINEAR-MEMBERSHIP-FILTER" => Source, CodeQuality,
         RUST_LINKEDLIST_LOCALITY = "P-RUST-LINKEDLIST-LOCALITY" => Source, CodeQuality,
         RUST_LITERAL_OVERFLOW_POLICY = "P-RUST-LITERAL-OVERFLOW-POLICY" => Source, CodeQuality,
-        RUST_LOCK_FOR_ATOMIC = "P-RUST-LOCK-FOR-ATOMIC" => Source, CodeQuality,
+        RUST_LOCK_FOR_ATOMIC = "P-RUST-LOCK-FOR-ATOMIC" => Compiler, CodeQuality,
         RUST_MAYBEUNINIT_PROOF = "P-RUST-MAYBEUNINIT-PROOF" => Source, CodeQuality,
         RUST_NAN_COMPARISON = "P-RUST-NAN-COMPARISON" => Source, CodeQuality,
         RUST_OVERALIGNMENT = "P-RUST-OVERALIGNMENT" => Source, CodeQuality,

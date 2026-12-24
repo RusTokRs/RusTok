@@ -344,6 +344,7 @@ impl RegistryGovernanceService {
         request_id: &str,
         authority: &RegistryAuthority,
         context: ModuleCommandContext,
+        expected_revision: i64,
         reason: &str,
         reason_code: &str,
     ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
@@ -365,9 +366,10 @@ impl RegistryGovernanceService {
         self.publication_service()
             .reject_publish_request(ModulePublishRequestRejectCommand {
                 request_id: request.request.id.clone(),
-                expected_revision: request.request.revision,
+                expected_revision,
                 context,
                 actor_principal: authority.principal().to_json_value(),
+                actor_can_manage_modules: authority.can_manage_modules(),
                 reason: normalized_reason,
                 reason_code: normalized_reason_code,
             })
@@ -383,6 +385,7 @@ impl RegistryGovernanceService {
         request_id: &str,
         authority: &RegistryAuthority,
         context: ModuleCommandContext,
+        expected_revision: i64,
         reason: &str,
         reason_code: &str,
     ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
@@ -404,9 +407,10 @@ impl RegistryGovernanceService {
         self.publication_service()
             .request_publish_request_changes(ModulePublishRequestChangesCommand {
                 request_id: request.request.id.clone(),
-                expected_revision: request.request.revision,
+                expected_revision,
                 context,
                 actor_principal: authority.principal().to_json_value(),
+                actor_can_manage_modules: authority.can_manage_modules(),
                 reason: normalized_reason,
                 reason_code: normalized_reason_code,
             })
@@ -422,6 +426,7 @@ impl RegistryGovernanceService {
         request_id: &str,
         authority: &RegistryAuthority,
         context: ModuleCommandContext,
+        expected_revision: i64,
         reason: &str,
         reason_code: &str,
     ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
@@ -442,9 +447,10 @@ impl RegistryGovernanceService {
         self.publication_service()
             .hold_publish_request(ModulePublishRequestHoldCommand {
                 request_id: request.request.id.clone(),
-                expected_revision: request.request.revision,
+                expected_revision,
                 context,
                 actor_principal: authority.principal().to_json_value(),
+                actor_can_manage_modules: authority.can_manage_modules(),
                 reason: normalized_reason,
                 reason_code: normalized_reason_code,
             })
@@ -460,6 +466,7 @@ impl RegistryGovernanceService {
         request_id: &str,
         authority: &RegistryAuthority,
         context: ModuleCommandContext,
+        expected_revision: i64,
         reason: &str,
         reason_code: &str,
     ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
@@ -480,9 +487,10 @@ impl RegistryGovernanceService {
         self.publication_service()
             .resume_publish_request(ModulePublishRequestResumeCommand {
                 request_id: request.request.id.clone(),
-                expected_revision: request.request.revision,
+                expected_revision,
                 context,
                 actor_principal: authority.principal().to_json_value(),
+                actor_can_manage_modules: authority.can_manage_modules(),
                 reason: normalized_reason,
                 reason_code: normalized_reason_code,
             })

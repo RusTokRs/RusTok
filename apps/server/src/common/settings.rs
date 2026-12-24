@@ -2259,11 +2259,13 @@ mod tests {
 
     #[test]
     fn smtp_settings_accept_bare_hosts_but_reject_url_components() {
-        let mut email = EmailSettings::default();
-        email.enabled = true;
-        email.provider = EmailProvider::Smtp;
-        email.from = "mailer@pilot.example.invalid".into();
-        email.reset_base_url = "https://pilot.example.invalid/reset".into();
+        let mut email = EmailSettings {
+            enabled: true,
+            provider: EmailProvider::Smtp,
+            from: "mailer@pilot.example.invalid".into(),
+            reset_base_url: "https://pilot.example.invalid/reset".into(),
+            ..Default::default()
+        };
         for host in ["localhost", "127.0.0.1", "smtp.dev.internal"] {
             email.smtp.host = host.into();
             validate_email_settings(&email, false).expect("valid SMTP hostname");
@@ -3238,8 +3240,10 @@ mod tests {
 
     #[test]
     fn tenant_policy_rejects_nil_default_when_it_is_routing_authority() {
-        let mut settings = TenantSettings::default();
-        settings.default_id = Uuid::nil();
+        let mut settings = TenantSettings {
+            default_id: Uuid::nil(),
+            ..Default::default()
+        };
         // Strict request-derived routing never selects this unused value.
         assert!(settings.validate().is_ok());
         settings.profile = TenantRuntimeProfile::SingleTenant;

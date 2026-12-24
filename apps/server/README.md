@@ -400,6 +400,10 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
   are source-wired offline operations. Multi-owner PostgreSQL/broker runtime
   verification remains pending; owner and neutral poison receipts remain
   under their existing retention authority. See [event transport](docs/event-transport.md).
+- Protected Modules GraphQL fields share one read/manage document gate and
+  a resolver-side credential ceiling intersected with live scoped RBAC.
+  Recovery, reviewed settings CAS, transition and retention fields are
+  included; public/shell availability and stronger host authority stay distinct.
 - Host GraphQL availability uses the same effective tenant policy as module
   navigation. Some Blog/Forum HTTP and native adapters, Search eligibility,
   and background consumers still check the stored tenant override directly.

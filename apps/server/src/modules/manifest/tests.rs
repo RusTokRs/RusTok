@@ -4,7 +4,7 @@ use super::{
 use crate::modules::build_registry;
 use rustok_build::{BuildRuntimeMode, DeploymentProfile, FrontendArtifactKind, FrontendBuildTool};
 use serial_test::serial;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use tempfile::tempdir;
 
 fn manifest_with_modules(slugs: &[&str]) -> ModulesManifest {

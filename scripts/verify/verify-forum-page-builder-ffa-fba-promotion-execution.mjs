@@ -221,7 +221,7 @@ for (const label of [
 
 for (const marker of [
   "async fn compare_and_swap_module_settings",
-  "Permission::MODULES_MANAGE",
+  "ensure_modules_manage_permission(ctx).await?",
   "MODULE_SETTINGS_SNAPSHOT_CONFLICT",
   "requires_rereview",
 ]) requireText(resolver, marker, resolverPath);

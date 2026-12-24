@@ -1474,7 +1474,11 @@ pub fn ProductEditorPage(
             <Show when=move || peer_write_conflict.get()>
                 <div role="alert" class="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive flex items-center justify-between">
                     <span>{if is_ru { "Товар изменён в другой вкладке или клиенте. Новые записи заблокированы до перезагрузки актуальной версии." } else { "This Product changed in another tab or client. New writes are blocked until the current Product is reloaded." }}</span>
-                    <button type="button" class="text-xs font-bold underline" on:click=move |_| { let _ = write_journal::reload_owner_document(); }>
+                    <button type="button" class="text-xs font-bold underline" on:click=move |_| {
+                        if write_journal::reload_owner_document().is_err() {
+                            set_error_msg.set(Some(if is_ru { "Не удалось перезагрузить товар." } else { "Could not reload Product." }.to_string()));
+                        }
+                    }>
                         {if is_ru { "Перезагрузить товар" } else { "Reload Product" }}
                     </button>
                 </div>

@@ -1225,11 +1225,15 @@ and must not be used as artifact identity or durable artifact policy state.
   idempotency, and approval facts with the resulting release. Only an exact
   retry replays a published request, while a changed context, a missing receipt,
   or conflicting key reuse fails closed. Live review transitions (reject,
-  request-changes, hold, and resume) require the same non-nil header and
-  platform-scoped context. One immutable owner receipt ledger binds their
-  operation kind, revision, actor, trace, correlation, reason, and reason code;
-  exact retry succeeds after the request state has changed, while every changed
-  fact fails closed. Static-promotion request and approval reserve a global
+  request-changes, hold, and resume) require the same non-nil header,
+  platform-scoped context, and caller-reviewed `expectedRequestRevision`.
+  Under the request lock, the owner checks authenticated platform authority
+  or the current locked owner binding before replay. One immutable owner receipt
+  ledger binds operation kind, reviewed revision, actor and reason code; trace,
+  correlation and free-text reason are audit evidence. A matching authorized
+  retry succeeds after the request state has changed; a changed semantic
+  identity conflicts. Final approval and validation enqueue still require
+  separate caller-reviewed revision admission. Static-promotion request and approval reserve a global
   operation key with the complete command digest and actor, persist the original
   status/revision receipt, replay only an exact retry, and reject any conflicting
   reuse. Future distribution-selection commands must use the same operation
@@ -3974,6 +3978,11 @@ workers, transports, and UI.
   late renewals. Coordinate controller/agent upgrade after draining old
   agents. Physical
   process/traffic proof and lease-loss external fencing remain open.
+  The GraphQL Modules document permission floor now covers recovery,
+  settings CAS, purge previews, retention and governed transitions alongside
+  lifecycle operations. Resolver admission intersects the originally admitted
+  credential with scoped RBAC for the exact tenant; existing stronger owner
+  checks remain in force. Reviewed settings CAS invalidates local policy.
   The server's non-lifecycle artifact executor now consumes the read-only
   `SeaOrmArtifactNodeReadiness` gate before CAS/sandbox execution. It requires
   a configured stable node UUID and compares the selected installation, live

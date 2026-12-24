@@ -830,11 +830,13 @@ async fn verify_variant_capacity(
         }
         peer_sku = ids.first().copied();
 
-        eprintln!(
-            "product variant capacity {count}: create={}ms preview={}ms apply={}ms preview_bytes={preview_bytes}",
-            create_elapsed.as_millis(),
-            preview_elapsed.as_millis(),
-            apply_elapsed.as_millis(),
+        tracing::info!(
+            count,
+            create_ms = create_elapsed.as_millis(),
+            preview_ms = preview_elapsed.as_millis(),
+            apply_ms = apply_elapsed.as_millis(),
+            preview_bytes,
+            "product variant capacity"
         );
     }
     let before = counts().await?;
@@ -995,8 +997,11 @@ async fn verify_variant_capacity_quote(
             "a same-size request cannot substitute a real SKU from another Product"
         );
     }
-    eprintln!(
-        "product variant quote capacity {count}: quote={quote_ms}ms projection={projection_ms}ms"
+    tracing::info!(
+        count,
+        quote_ms,
+        projection_ms,
+        "product variant quote capacity"
     );
     Ok(())
 }

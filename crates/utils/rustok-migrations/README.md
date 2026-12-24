@@ -53,6 +53,13 @@ ordering.
   enablement. The scaffold matrix compares the exported executable inventories
   to verify that the new step follows the existing history.
 
+The `rustok-migrate` binary can also be built with `composition-base` and
+the exact owner schema features resolved from the selected host Cargo graph.
+The browser smoke workflow uses that graph to install and verify the disposable
+database before booting the matching server with automatic migration disabled.
+It does not use a full historical migration plan to provision a scoped host.
+The full-plan PostgreSQL migration smoke remains separate.
+
 The crate does not depend on `apps/server`. The HTTP host owns request runtime
 only; operational schema changes are invoked through the platform CLI or the
 installer workflow.

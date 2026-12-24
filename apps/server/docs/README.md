@@ -232,6 +232,24 @@ WebSocket revalidation and independent REST CurrentUser extraction are unchanged
 Existing durable root admission remains in force; this is not a transaction
 fence. Focused regression sources are unrun.
 
+## Modules GraphQL document and resolver authorization
+
+The selected document's protected Modules root fields (including aliases and
+fragments) are checked against the caller's admitted read/manage permission
+before any resolver runs. Recovery settings/data, exact settings reads,
+reviewed settings CAS, transition and retention operations participate in
+the same base classification. The resolver independently intersects the
+admitted credential-limited permission set with durable/scoped RBAC, checks
+the exact active tenant, and never widens the credential by a later grant.
+Native and GraphQL exact static settings reads share the same request ceiling.
+Platform operators, direct-session operations and transaction-bound owner
+checks still require their stronger authority. The reviewed settings CAS
+invalidates the local effective policy cache after success, including replay;
+durable events and generation fences remain the cross-process contract.
+Public and authenticated shell availability projections are not module
+inventory permission gates. Pre-execution classification is not a guarantee
+that an entire mutation document is transactionally atomic.
+
 ## Canonical network identity and forwarded authority
 
 IPv4-mapped IPv6 peer and forwarding hop addresses normalize to IPv4 before
@@ -2809,7 +2827,7 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
 - Registry publish-request translations are written only through the owner create/publication transactions; the server no longer retains a parallel translation upsert helper.
 - Registry audit payload no longer holds historical runtime fallback: `registry_governance_events.details` is normalized to a typed shape (`stage_key`, nested `owner_transition`, structured principal objects), and the controller maps lifecycle failures from typed `RegistryGovernanceError`, not from substring matching.
 - Final registry publication at `POST /v2/catalog/publish/{request_id}/approve` requires a non-nil UUID `Idempotency-Key` header when `dry_run=false`. The session-backed transport derives one platform-scoped `ModuleCommandContext`; the owner binds its actor UUID to the structured approval principal and persists actor, trace, correlation, idempotency, and approval facts with the resulting release. It replays only an identical retry and rejects changed context, changed approval data, or a published row without a receipt.
-- Live registry review transitions at `POST /v2/catalog/publish/{request_id}/reject`, `request-changes`, `hold`, and `resume` likewise require a non-nil `Idempotency-Key`. They derive a platform-scoped context from the session and telemetry, use one immutable owner receipt ledger keyed within the publish request, and replay only the same operation kind, revision, actor, trace, correlation, reason, and reason code. Dry-run previews remain non-mutating and do not reserve an operation key.
+- Live registry review transitions at `POST /v2/catalog/publish/{request_id}/reject`, `request-changes`, `hold`, and `resume` require a non-nil `Idempotency-Key` and a positive `expectedRequestRevision` copied from the reviewed GET status. The host does not substitute the revision from its later authorization read. Under the owner request lock, non-platform reviewers must still hold the persisted owner binding; owner replay precedes the CAS and binds the operation kind, reviewed revision, actor and reason code. Trace, correlation and free-text reason are audit facts. A changed revision or replay identity returns a conflict; a revoked owner is denied. Dry-run previews remain non-mutating and do not reserve an operation key. Approval and validation enqueue still have separate evidence/queue admission paths; they do not yet expose the same reviewed-revision contract.
 - Live registry release yanking likewise requires a non-nil `Idempotency-Key`. The session and telemetry derive the global-registry command context; the owner locks the exact release and records actor, trace, correlation, principal, privilege, reason, and reason code in an immutable receipt. Only the exact retry succeeds after a yank; changed input fails closed.
 - Live registry owner transfer likewise requires a non-nil `Idempotency-Key`. The owner locks the slug binding, records the previous and new owner with actor, trace, correlation, privilege, and reason facts, and accepts only an identical retry.
 - Live registry publish-request creation requires a non-nil `Idempotency-Key`. The request ID remains the deterministic business-command identity, while a separate immutable create receipt binds the authenticated actor, trace, correlation, principal, and privilege facts for exact replay.

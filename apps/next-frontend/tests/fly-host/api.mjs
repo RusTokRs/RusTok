@@ -96,6 +96,23 @@ createServer(async (req, res) => {
       routes: [{ locale: 'en', blogSegment: 'blog', forumSegment: null }],
     } } });
   }
+  if (op === 'StorefrontHomePage') {
+    const locale = payload.variables?.locale;
+    const english = locale === 'en';
+    const russian = locale === 'ru';
+    if (!english && !russian) return send(res, 200, { data: { storefrontHomePage: null } });
+    const title = english ? 'Published RusToK site demo' : 'Опубликованная витрина RusToK';
+    const home = {
+      title,
+      description: english ? 'Assigned published landing' : 'Назначенная опубликованная страница',
+      landing: {
+        locale, artifactHash: 'fake-site-home-' + locale,
+        html: `<section data-testid="published-site-home" class="demo-site-hero"><h1>${title}</h1><a href="/modules/blog">${english ? 'Read the blog' : 'Читать блог'}</a><a href="/modules/forum">${english ? 'Visit the forum' : 'Перейти на форум'}</a></section>`,
+        css: '.demo-site-hero { color: rgb(10, 20, 30); }',
+      },
+    };
+    return send(res, 200, { data: { storefrontHomePage: home } });
+  }
   if (op === 'StorefrontSectionHome') {
     const home = payload.variables?.section === 'BLOG'
       ? { locale: 'en', html: blogHome, css: '', artifactHash: 'fake-blog-hash' }

@@ -4,4 +4,8 @@ pub use crate::shared::context::enabled_modules::{
     use_is_module_enabled,
 };
 
+#[cfg(any(
+    feature = "embedded-hydration",
+    all(feature = "hydrate", target_arch = "wasm32")
+))]
 pub(crate) use crate::shared::context::enabled_modules::InitialDocumentPolicy;

@@ -62,7 +62,7 @@ upload a new file or write Product media attachments.
 
 ### Non-mounted reference compositions
 
-`ui::leptos::ProductAdmin` and `ui::catalog_admin::ProductAdmin` (the same composition behind
+Crate-private `ui::leptos::ProductAdmin` and `ui::catalog_admin::ProductAdmin` (the same composition behind
 the catalog-controls query shell) are **not mounted**: the host code generator mounts
 `ui::ProductAdmin`. They remain the catalog-controls reference pinned by the catalog
 verification suite, not alternate advertised entry points. A selected `product_id` now mounts

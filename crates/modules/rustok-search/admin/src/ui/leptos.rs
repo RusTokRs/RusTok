@@ -418,7 +418,9 @@ pub fn SearchAdmin(
                         drop(set_preview_error.try_set(Some(preview_error_label)));
                     }
                 }
-                drop(set_busy.try_set(false));
+                if set_busy.try_set(false).is_some() {
+                    tracing::debug!("Search preview busy signal was disposed");
+                }
             }
         });
     });

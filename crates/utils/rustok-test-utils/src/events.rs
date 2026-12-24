@@ -9,43 +9,34 @@ use std::any::Any;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-/// Mock event transport that records events for testing.
-#[derive(Debug, Clone)]
+/// In-memory event sink. A shared clone sees the same recordings; a new
+/// transport has its own empty recorder. Acceptance is not durable commit or
+/// subscriber delivery, including when used through a test transaction fallback.
+#[derive(Debug, Clone, Default)]
 pub struct MockEventTransport {
-    recorded_events: Arc<Mutex<Vec<RecordedEvent>>>,
-    recorded_contract_events: Arc<Mutex<Vec<ContractEventEnvelope>>>,
+    records: Arc<Mutex<TransportRecords>>,
 }
 
-#[derive(Debug, Clone)]
-struct RecordedEvent {
-    pub tenant_id: Uuid,
-    pub event_type: String,
-    pub event: DomainEvent,
+#[derive(Debug, Default)]
+struct TransportRecords {
+    domain: Vec<EventEnvelope>,
+    contract: Vec<ContractEventEnvelope>,
 }
 
 #[async_trait::async_trait]
 impl EventTransport for MockEventTransport {
     async fn publish(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
-        let event_type = event_type_name(&envelope.event);
-        let recorded = RecordedEvent {
-            tenant_id: envelope.tenant_id,
-            event_type,
-            event: envelope.event.clone(),
-        };
-        {
-            let mut events = self.recorded_events.lock().unwrap();
-            events.push(recorded);
-        }
+        self.records.lock().unwrap().domain.push(envelope);
         Ok(())
     }
 
     async fn publish_contract(&self, envelope: ContractEventEnvelope) -> rustok_core::Result<()> {
-        let mut events = self.recorded_contract_events.lock().unwrap();
-        events.push(envelope);
+        self.records.lock().unwrap().contract.push(envelope);
         Ok(())
     }
 
     fn reliability_level(&self) -> ReliabilityLevel {
+        // Preserve the existing test adapter profile, not a durability guarantee.
         ReliabilityLevel::Outbox
     }
 
@@ -56,59 +47,87 @@ impl EventTransport for MockEventTransport {
 
 impl MockEventTransport {
     pub fn new() -> Self {
-        Self {
-            recorded_events: Arc::new(Mutex::new(Vec::new())),
-            recorded_contract_events: Arc::new(Mutex::new(Vec::new())),
-        }
+        Self::default()
     }
 
+    /// Total accepted domain and contract envelopes in this recorder.
     pub fn event_count(&self) -> usize {
-        self.recorded_events.lock().unwrap().len()
-            + self.recorded_contract_events.lock().unwrap().len()
+        let records = self.records.lock().unwrap();
+        records.domain.len() + records.contract.len()
     }
 
+    /// Complete domain envelopes in recording order, including actor and event ID.
+    pub fn recorded_domain_events(&self) -> Vec<EventEnvelope> {
+        self.records.lock().unwrap().domain.clone()
+    }
+
+    /// Complete contract envelopes in recording order.
     pub fn recorded_contract_events(&self) -> Vec<ContractEventEnvelope> {
-        self.recorded_contract_events.lock().unwrap().clone()
+        self.records.lock().unwrap().contract.clone()
     }
 
+    /// Matches either a canonical domain name (or its historical fixture alias)
+    /// or an exact contract name.
     pub fn has_event_of_type(&self, event_type: &str) -> bool {
-        self.recorded_events
-            .lock()
-            .unwrap()
+        let records = self.records.lock().unwrap();
+        records
+            .domain
             .iter()
-            .any(|e| e.event_type == event_type)
-            || self
-                .recorded_contract_events
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|e| e.event_type() == event_type)
+            .any(|e| matches_domain_type(&e.event, event_type))
+            || records.contract.iter().any(|e| e.event_type() == event_type)
     }
 
+    /// Domain payloads only. Use contract_events_of_type for typed contracts.
     pub fn events_of_type(&self, event_type: &str) -> Vec<DomainEvent> {
-        self.recorded_events
+        self.records
             .lock()
             .unwrap()
+            .domain
             .iter()
-            .filter(|e| e.event_type == event_type)
+            .filter(|e| matches_domain_type(&e.event, event_type))
             .map(|e| e.event.clone())
             .collect()
     }
 
+    pub fn contract_events_of_type(&self, event_type: &str) -> Vec<ContractEventEnvelope> {
+        self.records
+            .lock()
+            .unwrap()
+            .contract
+            .iter()
+            .filter(|e| e.event_type() == event_type)
+            .cloned()
+            .collect()
+    }
+
+    pub fn domain_events_for_tenant(&self, tenant_id: Uuid) -> Vec<EventEnvelope> {
+        self.records
+            .lock()
+            .unwrap()
+            .domain
+            .iter()
+            .filter(|e| e.tenant_id == tenant_id)
+            .cloned()
+            .collect()
+    }
+
+    pub fn contract_events_for_tenant(&self, tenant_id: Uuid) -> Vec<ContractEventEnvelope> {
+        self.records
+            .lock()
+            .unwrap()
+            .contract
+            .iter()
+            .filter(|e| e.tenant_id() == tenant_id)
+            .cloned()
+            .collect()
+    }
+
     pub fn clear(&self) {
-        self.recorded_events.lock().unwrap().clear();
-        self.recorded_contract_events.lock().unwrap().clear();
+        *self.records.lock().unwrap() = TransportRecords::default();
     }
 
     pub fn is_empty(&self) -> bool {
-        self.recorded_events.lock().unwrap().is_empty()
-            && self.recorded_contract_events.lock().unwrap().is_empty()
-    }
-}
-
-impl Default for MockEventTransport {
-    fn default() -> Self {
-        Self::new()
+        self.event_count() == 0
     }
 }
 
@@ -130,39 +149,49 @@ pub fn mock_transactional_event_bus() -> TransactionalEventBus {
     TransactionalEventBus::new(transport)
 }
 
-/// A mock event bus that records all published events for verification.
+/// A mock event bus that records attempted and accepted publications separately.
 ///
-/// This is useful for testing that events are published correctly without
-/// actually dispatching them to real handlers.
+/// Without a subscriber, the inner bus rejects publication. Attempt counts
+/// do not prove acceptance, durable effects or delivery. Clones share both
+/// the bus and recorder; construct a new instance for an independent fixture.
 ///
 /// # Example
 ///
 /// ```rust
 /// use rustok_test_utils::MockEventBus;
-/// use rustok_core::{DomainEvent, EventBus};
+/// use rustok_core::DomainEvent;
 /// use uuid::Uuid;
 ///
 /// #[tokio::test]
 /// async fn test_event_publishing() {
 ///     let mock_bus = MockEventBus::new();
 ///     let tenant_id = Uuid::new_v4();
+///     let mut receiver = mock_bus.subscribe();
 ///
 ///     // Publish an event
 ///     mock_bus.publish(tenant_id, None, DomainEvent::NodeCreated {
-///         id: Uuid::new_v4(),
+///         node_id: Uuid::new_v4(),
 ///         kind: "post".to_string(),
-///         tenant_id,
+///         author_id: None,
 ///     }).unwrap();
 ///
 ///     // Verify event was recorded
 ///     assert_eq!(mock_bus.event_count(), 1);
 ///     assert!(mock_bus.has_event_of_type("NodeCreated"));
+///     assert_eq!(mock_bus.accepted_envelopes().len(), 1);
+///     assert_eq!(receiver.recv().await.unwrap().tenant_id, tenant_id);
 /// }
 /// ```
 #[derive(Debug, Clone)]
 pub struct MockEventBus {
     inner: EventBus,
-    recorded_events: Arc<Mutex<Vec<RecordedEvent>>>,
+    records: Arc<Mutex<BusRecords>>,
+}
+
+#[derive(Debug, Default)]
+struct BusRecords {
+    attempted: Vec<EventEnvelope>,
+    accepted: Vec<EventEnvelope>,
 }
 
 impl MockEventBus {
@@ -170,7 +199,7 @@ impl MockEventBus {
     pub fn new() -> Self {
         Self {
             inner: EventBus::new(),
-            recorded_events: Arc::new(Mutex::new(Vec::new())),
+            records: Arc::new(Mutex::new(BusRecords::default())),
         }
     }
 
@@ -178,84 +207,93 @@ impl MockEventBus {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             inner: EventBus::with_capacity(capacity),
-            recorded_events: Arc::new(Mutex::new(Vec::new())),
+            records: Arc::new(Mutex::new(BusRecords::default())),
         }
     }
 
-    /// Publishes an event and records it for later verification.
+    /// Subscribe to the real in-memory bus. Receipt is a separate assertion
+    /// from successful publication.
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<EventEnvelope> {
+        self.inner.subscribe()
+    }
+
+    /// Records an attempt, then records acceptance only on a successful send.
     pub fn publish(
         &self,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         event: DomainEvent,
     ) -> rustok_core::Result<()> {
-        let event_type = event_type_name(&event);
-
-        let recorded = RecordedEvent {
-            tenant_id,
-            event_type,
-            event: event.clone(),
-        };
-
-        {
-            let mut events = self.recorded_events.lock().unwrap();
-            events.push(recorded);
-        }
-
-        self.inner.publish(tenant_id, actor_id, event)
+        let envelope = EventEnvelope::new(tenant_id, actor_id, event);
+        let mut records = self.records.lock().unwrap();
+        records.attempted.push(envelope.clone());
+        self.inner.publish_envelope(envelope.clone())?;
+        records.accepted.push(envelope);
+        Ok(())
     }
 
-    /// Returns the number of events that have been published.
+    /// Historical count: attempts, including rejected publications.
     pub fn event_count(&self) -> usize {
-        self.recorded_events.lock().unwrap().len()
+        self.records.lock().unwrap().attempted.len()
     }
 
-    /// Returns true if any event of the given type has been published.
+    pub fn attempted_envelopes(&self) -> Vec<EventEnvelope> {
+        self.records.lock().unwrap().attempted.clone()
+    }
+
+    pub fn accepted_envelopes(&self) -> Vec<EventEnvelope> {
+        self.records.lock().unwrap().accepted.clone()
+    }
+
+    /// Matches attempts, including rejected publications.
     pub fn has_event_of_type(&self, event_type: &str) -> bool {
-        self.recorded_events
+        self.records
             .lock()
             .unwrap()
+            .attempted
             .iter()
-            .any(|e| e.event_type == event_type)
+            .any(|e| matches_domain_type(&e.event, event_type))
     }
 
-    /// Returns all recorded events of a specific type.
+    /// Returns attempted payloads of a specific domain type.
     pub fn events_of_type(&self, event_type: &str) -> Vec<DomainEvent> {
-        self.recorded_events
+        self.records
             .lock()
             .unwrap()
+            .attempted
             .iter()
-            .filter(|e| e.event_type == event_type)
+            .filter(|e| matches_domain_type(&e.event, event_type))
             .map(|e| e.event.clone())
             .collect()
     }
 
-    /// Returns all recorded events for a specific tenant.
+    /// Returns attempted payloads for a specific tenant.
     pub fn events_for_tenant(&self, tenant_id: Uuid) -> Vec<DomainEvent> {
-        self.recorded_events
+        self.records
             .lock()
             .unwrap()
+            .attempted
             .iter()
             .filter(|e| e.tenant_id == tenant_id)
             .map(|e| e.event.clone())
             .collect()
     }
 
-    /// Clears all recorded events.
+    /// Clears the recorder, not queued subscriber messages.
     pub fn clear(&self) {
-        self.recorded_events.lock().unwrap().clear();
+        *self.records.lock().unwrap() = BusRecords::default();
     }
 
-    /// Returns true if no events have been published.
     pub fn is_empty(&self) -> bool {
-        self.recorded_events.lock().unwrap().is_empty()
+        self.event_count() == 0
     }
 
-    /// Returns a copy of all recorded events.
+    /// Returns all attempted payloads.
     pub fn all_events(&self) -> Vec<DomainEvent> {
-        self.recorded_events
+        self.records
             .lock()
             .unwrap()
+            .attempted
             .iter()
             .map(|e| e.event.clone())
             .collect()
@@ -283,7 +321,11 @@ pub fn mock_event_bus() -> MockEventBus {
     MockEventBus::new()
 }
 
-/// Returns the type name of a DomainEvent as a string.
+fn matches_domain_type(event: &DomainEvent, event_type: &str) -> bool {
+    event.event_type() == event_type || event_type_name(event) == event_type
+}
+
+/// Preserves the historical PascalCase fixture selector.
 fn event_type_name(event: &DomainEvent) -> String {
     event
         .event_type()
@@ -310,7 +352,7 @@ mod tests {
         assert!(bus.is_empty());
         assert_eq!(bus.event_count(), 0);
 
-        bus.publish(
+        assert!(bus.publish(
             tenant_id,
             None,
             DomainEvent::NodeCreated {
@@ -319,7 +361,7 @@ mod tests {
                 author_id: Some(Uuid::new_v4()),
             },
         )
-        .ok();
+        .is_err());
 
         assert!(!bus.is_empty());
         assert_eq!(bus.event_count(), 1);
@@ -332,7 +374,7 @@ mod tests {
         let bus = MockEventBus::new();
         let tenant_id = Uuid::new_v4();
 
-        bus.publish(
+        assert!(bus.publish(
             tenant_id,
             None,
             DomainEvent::NodeCreated {
@@ -341,9 +383,9 @@ mod tests {
                 author_id: Some(Uuid::new_v4()),
             },
         )
-        .ok();
+        .is_err());
 
-        bus.publish(
+        assert!(bus.publish(
             tenant_id,
             None,
             DomainEvent::NodeUpdated {
@@ -351,7 +393,7 @@ mod tests {
                 kind: "post".to_string(),
             },
         )
-        .ok();
+        .is_err());
 
         assert_eq!(bus.events_of_type("NodeCreated").len(), 1);
         assert_eq!(bus.events_of_type("NodeUpdated").len(), 1);
@@ -362,7 +404,7 @@ mod tests {
         let bus = MockEventBus::new();
         let tenant_id = Uuid::new_v4();
 
-        bus.publish(
+        assert!(bus.publish(
             tenant_id,
             None,
             DomainEvent::NodeCreated {
@@ -371,7 +413,7 @@ mod tests {
                 author_id: Some(Uuid::new_v4()),
             },
         )
-        .ok();
+        .is_err());
 
         assert_eq!(bus.event_count(), 1);
 

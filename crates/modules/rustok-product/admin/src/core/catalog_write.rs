@@ -51,6 +51,7 @@ impl JournalScope for CatalogWriteScope {
             ..self.clone()
         }
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn peer_identity(&self, product_id: &str) -> Option<(String, String)> {
         valid_uuid(product_id).then(|| (self.tenant_id.clone(), self.actor_id.clone()))
     }
@@ -172,11 +173,13 @@ impl JournalState for CatalogWritePhase {
     fn is_terminal(&self) -> bool {
         !self.is_ready() && !self.is_pending()
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn is_confirmed(&self) -> bool {
         self.items()
             .iter()
             .any(|item| item.state == CatalogItemState::Confirmed)
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn confirmed_product_ids(&self, _scope: &Self::Scope) -> Vec<String> {
         self.items()
             .iter()

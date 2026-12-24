@@ -244,9 +244,9 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "compiler"
     );
     assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
+    assert_eq!(report["patterns"]["P-RUST-LOCK-FOR-ATOMIC"], "compiler");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",
-        "P-RUST-LOCK-FOR-ATOMIC",
         "P-RUST-OVERALIGNMENT",
         "P-RUST-OWNED-ARGUMENT-NOT-CONSUMED",
         "P-RUST-REFERENCE-COUNTING-OVERUSE",
@@ -486,6 +486,102 @@ fn format_append_is_imported_from_clippy_without_a_native_duplicate() {
         assert_eq!(finding["evidence"]["kind"], "clippy");
         assert_eq!(finding["evidence"]["code"], code);
     }
+}
+
+#[test]
+fn scalar_mutex_diagnostics_are_imported_without_type_only_warning() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let file = Path::new("probe.rs");
+    let source = include_str!("fixtures/clippy_scalar_mutex.rs");
+    let rule = "P-RUST-LOCK-FOR-ATOMIC";
+    fs::write(root.join(file), source).unwrap();
+    let native = doctor(root, &["hygiene", "--path", "probe.rs", "--json"]);
+    assert!(native.status.success(), "{native:?}");
+    let native: Value = serde_json::from_slice(&native.stdout).unwrap();
+    assert_eq!(native["ast_parse_failures"], json!([]));
+    assert!(
+        native["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding["pattern_id"] != rule)
+    );
+    let no_capture = doctor(
+        root,
+        &["hygiene", "--path", "probe.rs", "--rule", rule, "--json"],
+    );
+    assert_eq!(no_capture.status.code(), Some(2), "{no_capture:?}");
+    assert!(
+        String::from_utf8_lossy(&no_capture.stderr)
+            .contains("compiler rules require --cargo-diagnostics FILE")
+    );
+    let messages: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let (_, code) = line.split_once("// import: ")?;
+            Some(compiler_message(
+                &format!("clippy::{code}"),
+                file,
+                index + 1,
+                1,
+                line,
+            ))
+        })
+        .collect();
+    assert_eq!(messages.len(), 3);
+    let mut duplicated = messages.clone();
+    duplicated.extend(messages.clone());
+    write_cargo_capture(&root.join("cargo.jsonl"), &duplicated, Some(true));
+    let imported = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "probe.rs",
+            "--rule",
+            rule,
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+        ],
+    );
+    assert!(imported.status.success(), "{imported:?}");
+    let report: Value = serde_json::from_slice(&imported.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 3);
+    for (finding, code) in findings.iter().zip([
+        "clippy::mutex_atomic",
+        "clippy::mutex_atomic",
+        "clippy::mutex_integer",
+    ]) {
+        assert_eq!(finding["pattern_id"], rule);
+        assert_eq!(finding["confidence"], "heuristic");
+        assert_eq!(finding["evidence"]["kind"], "clippy");
+        assert_eq!(finding["evidence"]["code"], code);
+    }
+    let strict = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "probe.rs",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--strict",
+            "--json",
+        ],
+    );
+    assert!(strict.status.success(), "{strict:?}");
+    let strict: Value = serde_json::from_slice(&strict.stdout).unwrap();
+    let strict_imports: Vec<_> = strict["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["pattern_id"] == rule)
+        .collect();
+    assert_eq!(strict_imports.len(), 3);
 }
 
 #[test]
@@ -919,6 +1015,63 @@ fn cargo_diagnostics_reject_oversized_records_before_writing_reports() {
     assert!(!root.join("report.md").exists());
 }
 
+// The fixture deliberately uses paths beyond Windows/macOS default limits.
+#[cfg(target_os = "linux")]
+#[test]
+fn cargo_diagnostics_reject_expanded_finding_evidence_before_reports() {
+    use std::io::{BufWriter, Write};
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let parent = (0..12)
+        .map(|_| "a".repeat(245))
+        .collect::<std::path::PathBuf>();
+    let path = parent.join("source.rs");
+    fs::create_dir_all(root.join(parent)).unwrap();
+    fs::write(root.join(&path), "// x\n".repeat(12_000)).unwrap();
+    let capture = root.join("capture.jsonl");
+    let mut writer = BufWriter::new(fs::File::create(&capture).unwrap());
+    // Unique short span texts fit the capture's retained observation budget,
+    // but repeating the selected path in every expanded finding does not.
+    for line in 1..=12_000 {
+        writeln!(
+            writer,
+            "{}",
+            compiler_message("clippy::cast_possible_truncation", &path, line, 1, "// x")
+        )
+        .unwrap();
+    }
+    writeln!(writer, r#"{{"reason":"build-finished","success":true}}"#).unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            ".",
+            "--cargo-diagnostics",
+            "capture.jsonl",
+            "--summary-only",
+            "--csv",
+            "report.csv",
+            "--markdown-report",
+            "report.md",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("imported finding evidence exceeds 33554432 byte budget")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "previous report\n"
+    );
+    assert!(!root.join("report.md").exists());
+}
+
 #[test]
 fn cargo_diagnostics_bound_highlight_parser_and_skip_unselected_fragments() {
     let dir = TempDir::new().unwrap();
@@ -946,10 +1099,24 @@ fn cargo_diagnostics_bound_highlight_parser_and_skip_unselected_fragments() {
         String::from_utf8_lossy(&output.stderr)
             .contains("AST delimiter nesting exceeds safety limit")
     );
+    let mut unselected_delimiter = message.clone();
+    unselected_delimiter["message"]["spans"][0]["file_name"] = json!("unselected.rs");
+    let recursive = format!("{}read().ok();", "return ".repeat(1024));
+    message["message"]["spans"][0]["text"][0]["text"] = json!(recursive);
+    message["message"]["spans"][0]["text"][0]["highlight_end"] = json!(recursive.len() + 1);
+    write_cargo_capture(&capture, &[message.clone()], Some(true));
+    let output = doctor(root, &args);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("AST recursive expression tokens exceed safety limit")
+    );
     message["message"]["spans"][0]["file_name"] = json!("unselected.rs");
     write_cargo_capture(
         &capture,
         &[
+            unselected_delimiter,
             message,
             compiler_message("let_underscore_lock", Path::new("selected.rs"), 1, 1, line),
         ],
@@ -1399,6 +1566,134 @@ fn staged_batch_invalid_utf8_fails_without_a_partial_report() {
             "{error}"
         );
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn deep_working_manifest_lookup_does_not_copy_missing_ancestor_paths() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let chain = vec!["d".repeat(12); 256].join("/");
+    for i in 0..100 {
+        let path = root.join(format!("branch_{i:03}")).join(&chain);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("source.rs"), "use helper::Fixture;\n").unwrap();
+    }
+    let args = ["--path", ".", "--threads", "1", "--json"];
+    let output = doctor(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 100);
+    assert_eq!(report["total_findings"], 0);
+
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = \"1\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("branch_001/Cargo.toml"),
+        "[dependencies]\nhelper = \"1\"\n",
+    )
+    .unwrap();
+    let output = doctor(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 100);
+    assert_eq!(report["total_findings"], 99);
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| {
+                finding["pattern_id"] == "P-DEV-DEP-PROD-LEAK"
+                    && !finding["file"].as_str().unwrap().starts_with("branch_001/")
+            })
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn deep_staged_manifest_lookup_retains_only_actual_manifest_contexts() {
+    use std::io::{BufWriter, Write};
+    use std::process::Stdio;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "baseline",
+        ],
+    );
+    fs::write(root.join("blob"), "use helper::Fixture;\n").unwrap();
+    let oid = command(root, "git", &["hash-object", "-w", "blob"]);
+    assert!(oid.status.success());
+    let oid = std::str::from_utf8(&oid.stdout).unwrap().trim();
+    let mut update = Command::new("git")
+        .current_dir(root)
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = BufWriter::new(update.stdin.take().unwrap());
+    let descendants = "d/".repeat(1000);
+    for i in 0..120 {
+        write!(
+            input,
+            "100644 {oid}\tbranch_{i:03}/{descendants}source.rs\0"
+        )
+        .unwrap();
+    }
+    input.flush().unwrap();
+    drop(input);
+    assert!(update.wait().unwrap().success());
+    // Index-only sources have no ancestor manifests in the first snapshot.
+    let args = ["--staged", "--threads", "1", "--json"];
+    let output = doctor(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 120);
+    assert_eq!(report["total_findings"], 0);
+
+    // A real root dependency context is shared by all branches except the
+    // one with its own nearer manifest, even without working-tree sources.
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = \"1\"\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("branch_001")).unwrap();
+    fs::write(
+        root.join("branch_001/Cargo.toml"),
+        "[dependencies]\nhelper = \"1\"\n",
+    )
+    .unwrap();
+    git(root, &["add", "--", "Cargo.toml", "branch_001/Cargo.toml"]);
+    let output = doctor(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 120);
+    assert_eq!(report["total_findings"], 119);
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| {
+                finding["pattern_id"] == "P-DEV-DEP-PROD-LEAK"
+                    && !finding["file"].as_str().unwrap().starts_with("branch_001/")
+            })
+    );
 }
 
 #[test]
@@ -2114,6 +2409,103 @@ fn git_snapshot_reports_keep_rule_batches_and_baselines_in_sync() {
         fs::read_to_string(root.join("fixture.rs")).unwrap(),
         working
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn staged_git_metadata_budget_rejects_large_index_output_before_report_writes() {
+    use std::io::{BufWriter, Write};
+    use std::process::Stdio;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "baseline",
+        ],
+    );
+    fs::write(root.join("blob"), "x").unwrap();
+    let oid = command(root, "git", &["hash-object", "-w", "blob"]);
+    assert!(oid.status.success(), "{oid:?}");
+    let oid = std::str::from_utf8(&oid.stdout).unwrap().trim();
+    let prefix = vec!["d".repeat(245); 10].join("/");
+    let mut update = Command::new("git")
+        .current_dir(root)
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = BufWriter::new(update.stdin.take().unwrap());
+    // Index-only non-Rust paths exercise actual Git metadata output, not
+    // the source, manifest, or report-retention admission limits.
+    for i in 0..14_000 {
+        write!(input, "100644 {oid}\t{prefix}/doc_{i:05}.txt\0").unwrap();
+    }
+    input.flush().unwrap();
+    drop(input);
+    assert!(update.wait().unwrap().success());
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    let output = doctor(
+        root,
+        &[
+            "--staged",
+            "--summary-only",
+            "--csv",
+            "report.csv",
+            "--markdown-report",
+            "report.md",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("git stdout exceeds 33554432 byte limit")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "previous report\n"
+    );
+    assert!(!root.join("report.md").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn git_root_capture_failure_is_not_treated_as_a_non_git_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let git = bin.join("git");
+    fs::write(&git, "#!/bin/sh\nexec head -c 1048577 /dev/zero >&2\n").unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rustok-doctor"))
+        .current_dir(root)
+        .env("PATH", path)
+        .args(["--path", ".", "--json", "--markdown-report", "report.md"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("git stderr exceeds 1048576 byte limit")
+    );
+    assert!(!root.join("report.md").exists());
 }
 
 #[test]
@@ -3626,6 +4018,115 @@ fn report_outputs_cannot_replace_or_create_cargo_lockfiles() {
 }
 
 #[test]
+fn report_outputs_cannot_replace_tracked_non_rust_files() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    fs::write(root.join("README.md"), "committed documentation\n").unwrap();
+    fs::write(root.join("report1.csv"), "configuration\n").unwrap();
+    fs::write(root.join("missing.md"), "indexed documentation\n").unwrap();
+    git(
+        root,
+        &[
+            "add",
+            "--",
+            "source.rs",
+            "README.md",
+            "report1.csv",
+            "missing.md",
+        ],
+    );
+    let index = fs::read(root.join(".git/index")).unwrap();
+    fs::write(root.join("README.md"), "uncommitted documentation\n").unwrap();
+    fs::remove_file(root.join("missing.md")).unwrap();
+
+    for flag in ["--csv", "--markdown-report", "--patch"] {
+        let output = doctor(root, &["--path", "source.rs", flag, "README.md"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Git-tracked file"));
+        assert_eq!(
+            fs::read_to_string(root.join("README.md")).unwrap(),
+            "uncommitted documentation\n"
+        );
+    }
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            "source.rs",
+            "--csv",
+            "clean.csv",
+            "--markdown-report",
+            "missing.md",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(!root.join("clean.csv").exists());
+    assert!(!root.join("missing.md").exists());
+
+    // Literal names are not glob pathspecs. Untracked report files can
+    // be created and updated without changing the tracked configuration.
+    for _ in 0..2 {
+        let output = doctor(root, &["--path", "source.rs", "--csv", "report[1].csv"]);
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert!(
+        fs::read_to_string(root.join("report[1].csv"))
+            .unwrap()
+            .contains("pattern_id")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("report1.csv")).unwrap(),
+        "configuration\n"
+    );
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+}
+
+#[cfg(unix)]
+#[test]
+fn report_outputs_cannot_replace_tracked_files_through_aliases() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("repo");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    let original = "tracked documentation\n";
+    fs::write(root.join("README.md"), original).unwrap();
+    symlink(root.join("README.md"), root.join("alias.csv")).unwrap();
+    let external = dir.path().join("external.csv");
+    fs::write(&external, "external report\n").unwrap();
+    symlink(&external, root.join("tracked-alias.csv")).unwrap();
+    git(&root, &["add", "--", "README.md", "tracked-alias.csv"]);
+    fs::create_dir(root.join("sub")).unwrap();
+    for target in ["alias.csv", "sub/../README.md", "tracked-alias.csv"] {
+        let output = doctor(&root, &["--path", "source.rs", "--csv", target]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Git-tracked file"));
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("README.md")).unwrap(),
+        original
+    );
+    assert_eq!(fs::read_to_string(&external).unwrap(), "external report\n");
+
+    // Untracked aliases to an external regular report remain supported.
+    symlink(&external, root.join("untracked-alias.csv")).unwrap();
+    let output = doctor(
+        &root,
+        &["--path", "source.rs", "--csv", "untracked-alias.csv"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        fs::read_to_string(&external)
+            .unwrap()
+            .contains("pattern_id")
+    );
+}
+
+#[test]
 fn report_outputs_cannot_replace_git_metadata() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -3654,6 +4155,154 @@ fn report_outputs_cannot_replace_git_metadata() {
     assert!(!root.join(".git/refs/heads/report").exists());
     assert!(!root.join("clean.csv").exists());
     git(root, &["status", "--short"]);
+}
+
+#[test]
+fn report_outputs_protect_relocated_git_index_lock_and_objects() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("repo");
+    let objects = dir.path().join("objects");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&objects).unwrap();
+    git(&root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn main() {}\n").unwrap();
+    let run = |executable: &str, args: &[&str]| {
+        Command::new(executable)
+            .current_dir(&root)
+            .args(args)
+            .env("GIT_INDEX_FILE", "custom-index.csv")
+            .env("GIT_OBJECT_DIRECTORY", &objects)
+            .output()
+            .unwrap()
+    };
+    let added = run("git", &["add", "--", "source.rs"]);
+    assert!(added.status.success(), "{added:?}");
+    let hashed = run("git", &["hash-object", "source.rs"]);
+    assert!(hashed.status.success(), "{hashed:?}");
+    let oid = String::from_utf8(hashed.stdout).unwrap();
+    let oid = oid.trim();
+    let blob = objects.join(&oid[..2]).join(&oid[2..]);
+    let index = root.join("custom-index.csv");
+    let lock = root.join("custom-index.csv.lock");
+    let original_index = fs::read(&index).unwrap();
+    let original_blob = fs::read(&blob).unwrap();
+
+    for target in [
+        "custom-index.csv",
+        "custom-index.csv.lock",
+        blob.to_str().unwrap(),
+    ] {
+        for flag in ["--csv", "--markdown-report", "--patch"] {
+            let output = run(
+                env!("CARGO_BIN_EXE_rustok-doctor"),
+                &["--path", "source.rs", flag, target, "--json"],
+            );
+            assert_eq!(output.status.code(), Some(2), "{flag} {target}: {output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("Git metadata"),
+                "{output:?}"
+            );
+        }
+    }
+    assert_eq!(fs::read(&index).unwrap(), original_index);
+    assert_eq!(fs::read(&blob).unwrap(), original_blob);
+    assert!(!lock.exists());
+    let output = run(
+        env!("CARGO_BIN_EXE_rustok-doctor"),
+        &[
+            "--path",
+            "source.rs",
+            "--csv",
+            "report.csv",
+            "--patch",
+            "custom-index.csv.lock",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(!root.join("report.csv").exists());
+    assert!(!lock.exists());
+    let output = run(
+        env!("CARGO_BIN_EXE_rustok-doctor"),
+        &["--path", "source.rs", "--csv", "report.csv"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(root.join("report.csv").exists());
+    assert!(run("git", &["ls-files", "--stage"]).status.success());
+    assert_eq!(
+        run("git", &["cat-file", "blob", oid]).stdout,
+        b"fn main() {}\n"
+    );
+}
+
+#[test]
+fn report_outputs_protect_missing_alternate_index_without_rejecting_normal_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn main() {}\n").unwrap();
+    let index = root.join("alternate/index.csv");
+    let run = |target: &str| {
+        Command::new(env!("CARGO_BIN_EXE_rustok-doctor"))
+            .current_dir(root)
+            .args(["--path", "source.rs", "--csv", target])
+            .env("GIT_INDEX_FILE", &index)
+            .output()
+            .unwrap()
+    };
+    let ordinary = run("report.csv");
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(root.join("report.csv").exists());
+    assert!(!index.exists());
+    fs::create_dir(root.join("alternate")).unwrap();
+    for target in ["alternate/index.csv", "alternate/index.csv.lock"] {
+        let output = run(target);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Git metadata"));
+        assert!(!root.join(target).exists());
+    }
+    let ordinary = run("report.csv");
+    assert!(ordinary.status.success(), "{ordinary:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn report_outputs_protect_git_index_and_object_directory_symlink_targets() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("repo");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn main() {}\n").unwrap();
+    git(&root, &["add", "--", "source.rs"]);
+    let index = dir.path().join("index.csv");
+    let objects = dir.path().join("objects");
+    fs::rename(root.join(".git/index"), &index).unwrap();
+    fs::rename(root.join(".git/objects"), &objects).unwrap();
+    symlink(&index, root.join(".git/index")).unwrap();
+    symlink(&objects, root.join(".git/objects")).unwrap();
+    let original = fs::read(&index).unwrap();
+    symlink(&index, root.join("index-alias.csv")).unwrap();
+    let lock = dir.path().join("index.csv.lock");
+    let object_report = objects.join("report.csv");
+    for target in [
+        "index-alias.csv",
+        index.to_str().unwrap(),
+        lock.to_str().unwrap(),
+        object_report.to_str().unwrap(),
+    ] {
+        let output = doctor(&root, &["--path", "source.rs", "--csv", target]);
+        assert_eq!(output.status.code(), Some(2), "{target}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Git metadata"),
+            "{output:?}"
+        );
+    }
+    assert_eq!(fs::read(&index).unwrap(), original);
+    assert!(!lock.exists());
+    assert!(!object_report.exists());
+    git(&root, &["ls-files", "--stage"]);
 }
 
 #[cfg(unix)]
@@ -3874,6 +4523,126 @@ fn strict_mode_rejects_multiline_include() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["findings"][0]["pattern_id"], "P-ZERO-INCLUDE");
     assert_eq!(report["findings"][0]["line"], 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn filesystem_selection_budget_is_shared_across_roots_before_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let chain = vec!["d".repeat(12); 248].join("/");
+    for owner in ["crates", "apps"] {
+        let path = root.join(owner).join(&chain);
+        fs::create_dir_all(&path).unwrap();
+        for i in 0..5400 {
+            fs::write(path.join(format!("file_{i:05}.rs")), "").unwrap();
+        }
+    }
+    // Each root fits independently, but their combined selected paths do
+    // not. No source reading or report destination may happen on overflow.
+    let output = doctor(
+        root,
+        &["hotspots", "--path", "crates", "--top", "1", "--json"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["selected_files"], 5400);
+    let csv = root.join("report.csv");
+    fs::write(&csv, "previous report\n").unwrap();
+    for args in [
+        &[
+            "--all",
+            "--summary-only",
+            "--csv",
+            "report.csv",
+            "--markdown-report",
+            "report.md",
+        ][..],
+        &["hotspots", "--all", "--json"][..],
+    ] {
+        let output = doctor(root, args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("filesystem selection exceeds 33554432 byte budget")
+        );
+    }
+    assert_eq!(fs::read_to_string(csv).unwrap(), "previous report\n");
+    assert!(!root.join("report.md").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn deep_discovery_does_not_hold_ancestor_directory_descriptors() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let mut deep = root.to_path_buf();
+    for _ in 0..128 {
+        deep.push("d");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(root.join("root.rs"), "fn root() {}\n").unwrap();
+    fs::write(deep.join("deep.rs"), "include!(\"local.rs\");\n").unwrap();
+    let sibling = root.join("sibling");
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("other.rs"), "fn other() {}\n").unwrap();
+    for name in ["target", "node_modules", ".git"] {
+        fs::create_dir(deep.join(name)).unwrap();
+        fs::write(
+            deep.join(name).join("excluded.rs"),
+            "include!(\"excluded.rs\");",
+        )
+        .unwrap();
+    }
+    std::os::unix::fs::symlink(root, deep.join("ancestor-link")).unwrap();
+    std::os::unix::fs::symlink(root.join("root.rs"), deep.join("alias.rs")).unwrap();
+    for subcommand in ["hygiene", "hotspots"] {
+        let args = [subcommand, "--path", ".", "--json"];
+        let normal = doctor(root, &args);
+        let limited = command(
+            root,
+            "sh",
+            &[
+                &[
+                    "-c",
+                    "ulimit -n 32 && exec \"$@\"",
+                    "sh",
+                    env!("CARGO_BIN_EXE_rustok-doctor"),
+                ],
+                &args[..],
+            ]
+            .concat(),
+        );
+        assert_eq!(normal.status.code(), Some(0), "{normal:?}");
+        assert_eq!(limited.status.code(), normal.status.code(), "{limited:?}");
+        assert_eq!(limited.stdout, normal.stdout);
+        assert_eq!(limited.stderr, normal.stderr);
+        let report: Value = serde_json::from_slice(&limited.stdout).unwrap();
+        if subcommand == "hotspots" {
+            assert_eq!(report["selected_files"], 3);
+            assert_eq!(report["ranked_files"], 3);
+        } else {
+            assert_eq!(report["scanned_files"], 3);
+            assert_eq!(report["total_findings"], 1);
+            assert_eq!(
+                report["findings"][0]["file"],
+                deep.join("deep.rs")
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+            );
+        }
+    }
+    // Explicitly selected files still bypass descendant traversal/exclusions.
+    let selected = deep.join("target").join("excluded.rs");
+    let output = doctor(
+        root,
+        &["hotspots", "--path", selected.to_str().unwrap(), "--json"],
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["selected_files"], 1);
 }
 
 #[test]
@@ -4130,6 +4899,50 @@ fn hotspots_validate_working_file_bodies_and_count_physical_lines() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("generated.rs:"));
+}
+
+#[test]
+fn hotspots_stream_long_body_lines_and_fail_closed_on_large_headers() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let source = root.join("large.rs");
+    // The body exceeds the hygiene byte limit but does not need lexical views.
+    // The multibyte character straddles a body-read boundary in a fixed chunk.
+    let content = format!(
+        "{}{}🦀{}\r\n// @generated",
+        "\n".repeat(20),
+        "x".repeat(8191),
+        "y".repeat(4 * 1024 * 1024),
+    );
+    fs::write(&source, &content).unwrap();
+    git(root, &["add", "--", "large.rs"]);
+    let working = doctor(root, &["hotspots", "--path", ".", "--json"]);
+    assert!(working.status.success(), "{working:?}");
+    let report: Value = serde_json::from_slice(&working.stdout).unwrap();
+    assert_eq!(report["excluded_generated"], 0);
+    assert_eq!(report["files"][0]["lines"], 22);
+
+    // An incomplete/oversized header cannot establish generated-file status.
+    fs::write(
+        &source,
+        format!("//{} @generated", "x".repeat(2 * 1024 * 1024)),
+    )
+    .unwrap();
+    let working = doctor(root, &["hotspots", "--path", ".", "--json"]);
+    assert_eq!(working.status.code(), Some(2), "{working:?}");
+    assert!(working.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&working.stderr).contains("hotspots generated header exceeds"));
+    let staged = doctor(root, &["hotspots", "--staged", "--json"]);
+    assert!(staged.status.success(), "{staged:?}");
+    let report: Value = serde_json::from_slice(&staged.stdout).unwrap();
+    assert_eq!(report["files"][0]["lines"], 22);
+
+    git(root, &["add", "--", "large.rs"]);
+    let staged = doctor(root, &["hotspots", "--staged", "--json"]);
+    assert_eq!(staged.status.code(), Some(2), "{staged:?}");
+    assert!(staged.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&staged.stderr).contains("hotspots generated header exceeds"));
 }
 
 #[test]
@@ -4489,6 +5302,86 @@ fn recursive_punctuation_failure_preserves_lexical_findings_and_parallel_report(
 }
 
 #[test]
+fn recursive_expression_token_failure_preserves_lexical_findings_and_parallel_report() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let cases = [
+        (
+            "return.rs",
+            format!("fn f() {{ {}0; }}", "return ".repeat(1024)),
+        ),
+        (
+            "break.rs",
+            format!("fn f() {{ loop {{ {}0; }} }}", "break ".repeat(512)),
+        ),
+        (
+            "yield.rs",
+            format!("fn f() {{ {}0; }}", "yield ".repeat(1024)),
+        ),
+        (
+            "assignment.rs",
+            format!("fn f() {{ {}0; }}", "a = ".repeat(1024)),
+        ),
+        (
+            "cast.rs",
+            format!("fn f() {{ let _ = 0{}; }}", " as u32".repeat(8192)),
+        ),
+        (
+            "else_if.rs",
+            format!(
+                "fn f() {{ if true {{}} {}else {{}} }}",
+                "else if true {} ".repeat(8192)
+            ),
+        ),
+        (
+            "if_condition.rs",
+            format!(
+                "fn f() {{ {}true{}; }}",
+                "if ".repeat(1024),
+                " {} else { false }".repeat(1024)
+            ),
+        ),
+    ];
+    for (name, source) in cases {
+        fs::write(
+            root.join(name),
+            format!("include!(\"local.rs\");\n{source}"),
+        )
+        .unwrap();
+    }
+    for index in 0..20 {
+        fs::write(root.join(format!("clean_{index}.rs")), "fn clean() {}\n").unwrap();
+    }
+    let serial = doctor(root, &["--path", ".", "--threads", "1", "--json"]);
+    let parallel = doctor(
+        root,
+        &["--path", ".", "--threads", "4", "--strict", "--json"],
+    );
+    assert!(serial.status.success(), "{serial:?}");
+    assert_eq!(parallel.status.code(), Some(2), "{parallel:?}");
+    assert_eq!(serial.stdout, parallel.stdout);
+    let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 27);
+    let failures = report["ast_parse_failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 7);
+    assert!(failures.iter().all(|failure| {
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains("line 2: AST recursive expression tokens")
+    }));
+    assert_eq!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["pattern_id"] == "P-ZERO-INCLUDE")
+            .count(),
+        7
+    );
+}
+
+#[test]
 fn pagination_review_rejects_flat_recursive_source_and_dto() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -4506,7 +5399,22 @@ fn pagination_review_rejects_flat_recursive_source_and_dto() {
         "struct Owner; impl Owner { fn page(&self) {} }",
     )
     .unwrap();
+    fs::write(
+        root.join("returns.rs"),
+        format!("fn f() {{ {}0; }}", "return ".repeat(1024)),
+    )
+    .unwrap();
     for (source, dto, expected) in [
+        (
+            "returns.rs",
+            "owner.rs",
+            "source AST recursive expression tokens exceed safety limit",
+        ),
+        (
+            "owner.rs",
+            "returns.rs",
+            "DTO AST recursive expression tokens exceed safety limit",
+        ),
         (
             "deep.rs",
             "owner.rs",
@@ -4539,6 +5447,213 @@ fn pagination_review_rejects_flat_recursive_source_and_dto() {
             "{output:?}"
         );
     }
+}
+
+#[test]
+fn aggregate_report_budget_is_deterministic_and_preserves_earliest_source_error() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = format!("{}\n", "include!(\"local.rs\");".repeat(1000));
+    // Each individual version is admitted; only the retained sum is too big.
+    for index in 0..7 {
+        fs::write(root.join(format!("finding_{index:02}.rs")), &source).unwrap();
+    }
+    for index in 0..14 {
+        fs::write(root.join(format!("clean_{index:02}.rs")), "fn clean() {}\n").unwrap();
+    }
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    let args = [
+        "--path",
+        ".",
+        "--csv",
+        "report.csv",
+        "--markdown-report",
+        "report.md",
+        "--patch",
+        "report.patch",
+        "--summary-only",
+    ];
+    let serial = doctor(root, &[&args[..], &["--threads", "1"]].concat());
+    let parallel = doctor(root, &[&args[..], &["--threads", "4", "--strict"]].concat());
+    for output in [&serial, &parallel] {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("retained report evidence exceeds 134217728 byte budget"),
+            "{output:?}"
+        );
+    }
+    assert_eq!(serial.stderr, parallel.stderr);
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "previous report\n"
+    );
+    assert!(!root.join("report.md").exists());
+    assert!(!root.join("report.patch").exists());
+    // Filtering happens before aggregate admission, not before the separate
+    // per-source native finding budget.
+    let ignored = doctor(
+        root,
+        &[
+            "--path",
+            ".",
+            "--ignore-rule",
+            "P-ZERO-INCLUDE",
+            "--strict",
+            "--json",
+            "--threads",
+            "4",
+        ],
+    );
+    assert!(ignored.status.success(), "{ignored:?}");
+    let report: Value = serde_json::from_slice(&ignored.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    assert_eq!(report["scanned_files"], 21);
+    // Even when all earlier good sources exceed the retention budget, a
+    // later source error must not be masked by a completion-order race.
+    fs::write(root.join("zz_invalid.rs"), [0xff]).unwrap();
+    let serial = doctor(root, &["--path", ".", "--threads", "1", "--json"]);
+    let parallel = doctor(root, &["--path", ".", "--threads", "4", "--json"]);
+    assert_eq!(serial.status.code(), Some(2), "{serial:?}");
+    assert_eq!(parallel.status.code(), Some(2), "{parallel:?}");
+    assert_eq!(serial.stderr, parallel.stderr);
+    assert!(serial.stdout.is_empty() && parallel.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&serial.stderr).contains("zz_invalid.rs"),
+        "{serial:?}"
+    );
+}
+
+#[test]
+fn aggregate_report_budget_excludes_canceled_baseline_findings() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let source = format!("{}\n", "include!(\"local.rs\");".repeat(1000));
+    for index in 0..7 {
+        fs::write(root.join(format!("finding_{index:02}.rs")), &source).unwrap();
+    }
+    git(root, &["add", "--all"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for index in 0..7 {
+        fs::write(
+            root.join(format!("finding_{index:02}.rs")),
+            format!("{source}\n"),
+        )
+        .unwrap();
+    }
+    for index in 0..14 {
+        fs::write(root.join(format!("clean_{index:02}.rs")), "fn clean() {}\n").unwrap();
+    }
+    let flags = ["--changed", "--only-new", "--strict", "--json"];
+    let serial = doctor(root, &[&flags[..], &["--threads", "1"]].concat());
+    let parallel = doctor(root, &[&flags[..], &["--threads", "4"]].concat());
+    assert!(serial.status.success(), "{serial:?}");
+    assert!(parallel.status.success(), "{parallel:?}");
+    assert_eq!(serial.stdout, parallel.stdout);
+    let report: Value = serde_json::from_slice(&parallel.stdout).unwrap();
+    assert_eq!(report["baseline"]["existing_findings"], 7000);
+    assert_eq!(report["total_findings"], 0);
+    assert_eq!(report["scanned_files"], 21);
+}
+
+#[test]
+fn native_evidence_budget_rejects_overflow_before_any_partial_report() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = root.join("amplified.rs");
+    fs::write(
+        &source,
+        format!("{}\n", "include!(\"local.rs\");".repeat(2000)),
+    )
+    .unwrap();
+    for index in 0..20 {
+        fs::write(root.join(format!("clean_{index}.rs")), "fn clean() {}\n").unwrap();
+    }
+    fs::write(root.join("report.csv"), "preserve previous report\n").unwrap();
+    let args = [
+        "--path",
+        ".",
+        "--json",
+        "--csv",
+        "report.csv",
+        "--markdown-report",
+        "report.md",
+        "--patch",
+        "report.patch",
+    ];
+    let serial = doctor(root, &[&args[..], &["--threads", "1"]].concat());
+    let parallel = doctor(root, &[&args[..], &["--threads", "4", "--strict"]].concat());
+    for output in [&serial, &parallel] {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("amplified.rs (current): line 1: native finding evidence exceeds 33554432 byte budget"), "{output:?}");
+    }
+    assert_eq!(serial.stderr, parallel.stderr);
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "preserve previous report\n"
+    );
+    for output in ["report.md", "report.patch"] {
+        assert!(!root.join(output).exists());
+    }
+    let summary = doctor(root, &["--path", "amplified.rs", "--summary-only"]);
+    assert_eq!(summary.status.code(), Some(2), "{summary:?}");
+    assert!(summary.stdout.is_empty(), "{summary:?}");
+}
+
+#[test]
+fn native_evidence_budget_rejects_staged_and_baseline_snapshots() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let path = root.join("source.rs");
+    fs::write(
+        &path,
+        format!("{}\n", "include!(\"local.rs\");".repeat(2000)),
+    )
+    .unwrap();
+    git(root, &["add", "--", "source.rs"]);
+    fs::write(&path, "fn clean() {}\n").unwrap();
+    let staged = doctor(root, &["--staged", "--json"]);
+    assert_eq!(staged.status.code(), Some(2), "{staged:?}");
+    assert!(staged.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&staged.stderr)
+            .contains("source.rs (current): line 1: native finding evidence exceeds")
+    );
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    let baseline = doctor(root, &["--changed", "--only-new", "--json"]);
+    assert_eq!(baseline.status.code(), Some(2), "{baseline:?}");
+    assert!(baseline.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&baseline.stderr)
+            .contains("source.rs (baseline): line 1: native finding evidence exceeds")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "fn clean() {}\n");
 }
 
 #[test]
@@ -4696,6 +5811,91 @@ fn oversized_manifest_cannot_establish_dependency_context() {
     let staged = doctor(root, &["--staged", "--json", "--strict"]);
     assert_eq!(staged.status.code(), Some(2), "{staged:?}");
     assert!(String::from_utf8_lossy(&staged.stderr).contains("1048576 byte limit"));
+}
+
+#[test]
+fn manifest_context_budget_covers_current_and_baseline_before_report_output() {
+    use std::fmt::Write;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let mut manifest = "[dev-dependencies]\n".to_owned();
+    let suffix = "x".repeat(188);
+    for i in 0..4800 {
+        writeln!(manifest, "dep_{i:05}_{suffix} = \"1\"").unwrap();
+    }
+    assert!(manifest.len() < 1024 * 1024);
+    for i in 0..18 {
+        let path = root.join(format!("crate_{i:02}"));
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("Cargo.toml"), &manifest).unwrap();
+        fs::write(path.join("source.rs"), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "."]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for i in 0..18 {
+        fs::write(
+            root.join(format!("crate_{i:02}/source.rs")),
+            "fn clean() {}\n\n",
+        )
+        .unwrap();
+    }
+    // Each snapshot independently fits; only combined contexts exceed the
+    // cache limit. The current-only selection must remain fully admitted.
+    let working = doctor(root, &["--changed", "--strict", "--json"]);
+    assert!(working.status.success(), "{working:?}");
+    let report: Value = serde_json::from_slice(&working.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 18);
+    assert_eq!(report["total_findings"], 0);
+    let csv = root.join("report.csv");
+    fs::write(&csv, "previous report\n").unwrap();
+    let args = [
+        "--changed",
+        "--only-new",
+        "--strict",
+        "--json",
+        "--csv",
+        "report.csv",
+        "--markdown-report",
+        "report.md",
+    ];
+    let output = doctor(root, &args);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("manifest context exceeds 33554432 byte budget")
+    );
+    assert_eq!(fs::read_to_string(csv).unwrap(), "previous report\n");
+    assert!(!root.join("report.md").exists());
+
+    // The same aggregate admission also guards the index-only entry point.
+    for i in 18..36 {
+        let path = root.join(format!("crate_{i:02}"));
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("Cargo.toml"), &manifest).unwrap();
+        fs::write(path.join("source.rs"), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "--", "crate_*"]);
+    let staged = doctor(root, &["--staged", "--strict", "--summary-only"]);
+    assert_eq!(staged.status.code(), Some(2), "{staged:?}");
+    assert!(staged.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&staged.stderr)
+            .contains("manifest context exceeds 33554432 byte budget")
+    );
 }
 
 #[test]

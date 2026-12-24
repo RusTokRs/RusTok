@@ -17,9 +17,10 @@ use super::detail::{
         destructive_governance_confirmation_message, follow_up_gate_label,
         follow_up_gate_status_summary, governance_action_reason_code_required,
         governance_action_reason_code_validation_message, governance_action_reason_required,
-        governance_event_summary, governance_event_title, latest_automated_checks,
-        latest_validation_event, latest_validation_job_event, lifecycle_detail_lines,
-        merge_governance_actions, moderation_history_badge_label, moderation_history_badge_status,
+        governance_event_summary, governance_event_title, is_registry_review_receipt,
+        is_reviewed_request_status, latest_automated_checks, latest_validation_event,
+        latest_validation_job_event, lifecycle_detail_lines, merge_governance_actions,
+        moderation_history_badge_label, moderation_history_badge_status,
         moderation_history_context_lines, moderation_history_events, registry_governance_hint,
         registry_live_api_action_lines, registry_mutation_result_summary,
         registry_next_action_lines, registry_operator_command_lines,
@@ -313,6 +314,8 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
     let (governance_result, set_governance_result) = signal(None::<RegistryMutationResult>);
     let (governance_confirmation_action, set_governance_confirmation_action) =
         signal(None::<String>);
+    let review_confirmation = RwSignal::new(None::<String>);
+    let review_keys = RwSignal::new(HashMap::<String, String>::new());
     let (governance_intent_action, set_governance_intent_action) = signal(None::<String>);
     let (governance_status_contract, set_governance_status_contract) =
         signal(None::<RegistryPublishStatus>);
@@ -321,6 +324,12 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
     let (governance_status_contract_error, set_governance_status_contract_error) =
         signal(None::<String>);
     let (governance_contract_refresh_nonce, set_governance_contract_refresh_nonce) = signal(0u32);
+    Effect::new(move |_| {
+        let _scope = (access_token.get(), tenant_slug.get());
+        review_keys.set(HashMap::new());
+        review_confirmation.set(None);
+        set_governance_confirmation_action.set(None);
+    });
     let status_request_id = module.as_ref().and_then(|module| {
         module
             .registry_lifecycle
@@ -348,29 +357,35 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
             return;
         }
 
+        set_governance_status_contract.set(None);
         set_governance_status_contract_loading.set(true);
         set_governance_status_contract_error.set(None);
 
         spawn_local(async move {
+            let requested_token = token.clone();
+            let requested_tenant = tenant.clone();
+            let current = || {
+                governance_contract_refresh_nonce.get_untracked() == requested_refresh_nonce
+                    && access_token.get_untracked() == requested_token
+                    && tenant_slug.get_untracked() == requested_tenant
+            };
             match transport::fetch_registry_publish_request_status(request_id, token, tenant).await
             {
                 Ok(status) => {
-                    if governance_contract_refresh_nonce.get_untracked() == requested_refresh_nonce
-                    {
+                    if current() {
                         set_governance_status_contract.set(Some(status));
                         set_governance_status_contract_error.set(None);
                     }
                 }
                 Err(error) => {
-                    if governance_contract_refresh_nonce.get_untracked() == requested_refresh_nonce
-                    {
+                    if current() {
                         set_governance_status_contract.set(None);
                         set_governance_status_contract_error.set(Some(error.to_string()));
                     }
                 }
             }
 
-            if governance_contract_refresh_nonce.get_untracked() == requested_refresh_nonce {
+            if current() {
                 set_governance_status_contract_loading.set(false);
             }
         });
@@ -632,6 +647,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                         let governance_hint = registry_governance_hint(&module, locale);
                         let checksum = short_checksum(module.checksum_sha256.as_deref());
                         let request_id = latest_registry_request.as_ref().map(|request| request.id.clone());
+                        let request_revision_floor = latest_registry_request.as_ref().map_or(0, |request| request.revision);
                         let has_request_status_contract = latest_registry_request.is_some();
                         let summary_release_management_actions_for_form =
                             summary_release_management_actions.clone();
@@ -794,7 +810,9 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                         };
                         let on_request_changes_request = {
                             let request_id = request_id.clone();
+                            let module_slug_for_actions = module_slug_for_actions.clone();
                             Callback::new(move |_| {
+                                if governance_submitting.get_untracked() || governance_status_contract_loading.get_untracked() { return; }
                                 set_governance_intent_action
                                     .set(Some("request_changes".to_string()));
                                 set_governance_confirmation_action.set(None);
@@ -805,6 +823,13 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     ));
                                     return;
                                 };
+                                let Some(status) = governance_status_contract.get_untracked().filter(|status|
+                                    is_reviewed_request_status(status, &request_id, &module_slug_for_actions, request_revision_floor, "request_changes")
+                                ) else {
+                                    set_governance_error.set(Some(tr(locale, "Refresh the registry status before reviewing this request.", "Обновите статус registry перед принятием решения.").to_string()));
+                                    return;
+                                };
+                                let expected_revision = status.revision;
                                 let reason = governance_reason.get_untracked().trim().to_string();
                                 let reason_code =
                                     governance_reason_code.get_untracked().trim().to_string();
@@ -846,42 +871,61 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     set_governance_error.set(Some(message));
                                     return;
                                 }
+                                let identity = serde_json::json!([
+                                    "request_changes", tenant_slug.get_untracked(), request_id,
+                                    expected_revision, status.slug, status.version, reason, reason_code, dry_run
+                                ]).to_string();
                                 set_governance_submitting.set(true);
                                 set_governance_feedback.set(None);
                                 set_governance_error.set(None);
                                 let token = access_token.get_untracked();
                                 let tenant = tenant_slug.get_untracked();
+                                let idempotency_key = review_keys.with_untracked(|keys| keys.get(&identity).cloned()).unwrap_or_else(|| {
+                                    let key = uuid::Uuid::new_v4().to_string();
+                                    review_keys.update(|keys| { keys.insert(identity.clone(), key.clone()); });
+                                    key
+                                });
+                                let review = transport::RegistryPublishReviewInput {
+                                    request_id, expected_revision, reason, reason_code, dry_run, idempotency_key,
+                                };
                                 spawn_local(async move {
-                                    match transport::request_changes_registry_publish_request(
-                                        request_id,
-                                        reason,
-                                        reason_code,
-                                        dry_run,
+                                    let requested_token = token.clone();
+                                    let requested_tenant = tenant.clone();
+                                    let outcome = transport::request_changes_registry_publish_request(
+                                        review,
                                         token,
                                         tenant,
                                     )
-                                    .await
-                                    {
-                                        Ok(result) => {
+                                    .await;
+                                    if access_token.get_untracked() != requested_token || tenant_slug.get_untracked() != requested_tenant {
+                                        set_governance_submitting.set(false);
+                                        return;
+                                    }
+                                    match outcome {
+                                        Ok(result) if is_registry_review_receipt(&result, "request_changes", &status, dry_run) => {
+                                            review_keys.update(|keys| { keys.remove(&identity); });
                                             set_governance_feedback.set(Some(
                                                 registry_mutation_result_summary(&result, locale),
                                             ));
                                             set_governance_result.set(Some(result));
-                                            set_governance_contract_refresh_nonce.update(|value| *value += 1);
-                                            on_refresh_detail.run(());
+
                                         }
+                                        Ok(_) => set_governance_error.set(Some(tr(locale, "Registry review outcome not confirmed: mismatched receipt.", "Результат review не подтверждён: ответ не соответствует запросу.").into())),
                                         Err(error) => {
-                                            set_governance_error
-                                                .set(Some(error.to_string()));
+                                            set_governance_error.set(Some(format!("{}: {error}", tr(locale, "Registry review outcome not confirmed", "Результат review не подтверждён"))));
                                         }
                                     }
+                                    set_governance_contract_refresh_nonce.update(|value| *value += 1);
+                                    on_refresh_detail.run(());
                                     set_governance_submitting.set(false);
                                 });
                             })
                         };
                         let on_hold_request = {
                             let request_id = request_id.clone();
+                            let module_slug_for_actions = module_slug_for_actions.clone();
                             Callback::new(move |_| {
+                                if governance_submitting.get_untracked() || governance_status_contract_loading.get_untracked() { return; }
                                 set_governance_intent_action.set(Some("hold".to_string()));
                                 set_governance_confirmation_action.set(None);
                                 let Some(request_id) = request_id.clone() else {
@@ -891,6 +935,13 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     ));
                                     return;
                                 };
+                                let Some(status) = governance_status_contract.get_untracked().filter(|status|
+                                    is_reviewed_request_status(status, &request_id, &module_slug_for_actions, request_revision_floor, "hold")
+                                ) else {
+                                    set_governance_error.set(Some(tr(locale, "Refresh the registry status before reviewing this request.", "Обновите статус registry перед принятием решения.").to_string()));
+                                    return;
+                                };
+                                let expected_revision = status.revision;
                                 let reason = governance_reason.get_untracked().trim().to_string();
                                 let reason_code =
                                     governance_reason_code.get_untracked().trim().to_string();
@@ -932,42 +983,61 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     set_governance_error.set(Some(message));
                                     return;
                                 }
+                                let identity = serde_json::json!([
+                                    "hold", tenant_slug.get_untracked(), request_id,
+                                    expected_revision, status.slug, status.version, reason, reason_code, dry_run
+                                ]).to_string();
                                 set_governance_submitting.set(true);
                                 set_governance_feedback.set(None);
                                 set_governance_error.set(None);
                                 let token = access_token.get_untracked();
                                 let tenant = tenant_slug.get_untracked();
+                                let idempotency_key = review_keys.with_untracked(|keys| keys.get(&identity).cloned()).unwrap_or_else(|| {
+                                    let key = uuid::Uuid::new_v4().to_string();
+                                    review_keys.update(|keys| { keys.insert(identity.clone(), key.clone()); });
+                                    key
+                                });
+                                let review = transport::RegistryPublishReviewInput {
+                                    request_id, expected_revision, reason, reason_code, dry_run, idempotency_key,
+                                };
                                 spawn_local(async move {
-                                    match transport::hold_registry_publish_request(
-                                        request_id,
-                                        reason,
-                                        reason_code,
-                                        dry_run,
+                                    let requested_token = token.clone();
+                                    let requested_tenant = tenant.clone();
+                                    let outcome = transport::hold_registry_publish_request(
+                                        review,
                                         token,
                                         tenant,
                                     )
-                                    .await
-                                    {
-                                        Ok(result) => {
+                                    .await;
+                                    if access_token.get_untracked() != requested_token || tenant_slug.get_untracked() != requested_tenant {
+                                        set_governance_submitting.set(false);
+                                        return;
+                                    }
+                                    match outcome {
+                                        Ok(result) if is_registry_review_receipt(&result, "hold", &status, dry_run) => {
+                                            review_keys.update(|keys| { keys.remove(&identity); });
                                             set_governance_feedback.set(Some(
                                                 registry_mutation_result_summary(&result, locale),
                                             ));
                                             set_governance_result.set(Some(result));
-                                            set_governance_contract_refresh_nonce.update(|value| *value += 1);
-                                            on_refresh_detail.run(());
+
                                         }
+                                        Ok(_) => set_governance_error.set(Some(tr(locale, "Registry review outcome not confirmed: mismatched receipt.", "Результат review не подтверждён: ответ не соответствует запросу.").into())),
                                         Err(error) => {
-                                            set_governance_error
-                                                .set(Some(error.to_string()));
+                                            set_governance_error.set(Some(format!("{}: {error}", tr(locale, "Registry review outcome not confirmed", "Результат review не подтверждён"))));
                                         }
                                     }
+                                    set_governance_contract_refresh_nonce.update(|value| *value += 1);
+                                    on_refresh_detail.run(());
                                     set_governance_submitting.set(false);
                                 });
                             })
                         };
                         let on_resume_request = {
                             let request_id = request_id.clone();
+                            let module_slug_for_actions = module_slug_for_actions.clone();
                             Callback::new(move |_| {
+                                if governance_submitting.get_untracked() || governance_status_contract_loading.get_untracked() { return; }
                                 set_governance_intent_action.set(Some("resume".to_string()));
                                 set_governance_confirmation_action.set(None);
                                 let Some(request_id) = request_id.clone() else {
@@ -977,6 +1047,13 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     ));
                                     return;
                                 };
+                                let Some(status) = governance_status_contract.get_untracked().filter(|status|
+                                    is_reviewed_request_status(status, &request_id, &module_slug_for_actions, request_revision_floor, "resume")
+                                ) else {
+                                    set_governance_error.set(Some(tr(locale, "Refresh the registry status before reviewing this request.", "Обновите статус registry перед принятием решения.").to_string()));
+                                    return;
+                                };
+                                let expected_revision = status.revision;
                                 let reason = governance_reason.get_untracked().trim().to_string();
                                 let reason_code =
                                     governance_reason_code.get_untracked().trim().to_string();
@@ -1018,35 +1095,52 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     set_governance_error.set(Some(message));
                                     return;
                                 }
+                                let identity = serde_json::json!([
+                                    "resume", tenant_slug.get_untracked(), request_id,
+                                    expected_revision, status.slug, status.version, reason, reason_code, dry_run
+                                ]).to_string();
                                 set_governance_submitting.set(true);
                                 set_governance_feedback.set(None);
                                 set_governance_error.set(None);
                                 let token = access_token.get_untracked();
                                 let tenant = tenant_slug.get_untracked();
+                                let idempotency_key = review_keys.with_untracked(|keys| keys.get(&identity).cloned()).unwrap_or_else(|| {
+                                    let key = uuid::Uuid::new_v4().to_string();
+                                    review_keys.update(|keys| { keys.insert(identity.clone(), key.clone()); });
+                                    key
+                                });
+                                let review = transport::RegistryPublishReviewInput {
+                                    request_id, expected_revision, reason, reason_code, dry_run, idempotency_key,
+                                };
                                 spawn_local(async move {
-                                    match transport::resume_registry_publish_request(
-                                        request_id,
-                                        reason,
-                                        reason_code,
-                                        dry_run,
+                                    let requested_token = token.clone();
+                                    let requested_tenant = tenant.clone();
+                                    let outcome = transport::resume_registry_publish_request(
+                                        review,
                                         token,
                                         tenant,
                                     )
-                                    .await
-                                    {
-                                        Ok(result) => {
+                                    .await;
+                                    if access_token.get_untracked() != requested_token || tenant_slug.get_untracked() != requested_tenant {
+                                        set_governance_submitting.set(false);
+                                        return;
+                                    }
+                                    match outcome {
+                                        Ok(result) if is_registry_review_receipt(&result, "resume", &status, dry_run) => {
+                                            review_keys.update(|keys| { keys.remove(&identity); });
                                             set_governance_feedback.set(Some(
                                                 registry_mutation_result_summary(&result, locale),
                                             ));
                                             set_governance_result.set(Some(result));
-                                            set_governance_contract_refresh_nonce.update(|value| *value += 1);
-                                            on_refresh_detail.run(());
+
                                         }
+                                        Ok(_) => set_governance_error.set(Some(tr(locale, "Registry review outcome not confirmed: mismatched receipt.", "Результат review не подтверждён: ответ не соответствует запросу.").into())),
                                         Err(error) => {
-                                            set_governance_error
-                                                .set(Some(error.to_string()));
+                                            set_governance_error.set(Some(format!("{}: {error}", tr(locale, "Registry review outcome not confirmed", "Результат review не подтверждён"))));
                                         }
                                     }
+                                    set_governance_contract_refresh_nonce.update(|value| *value += 1);
+                                    on_refresh_detail.run(());
                                     set_governance_submitting.set(false);
                                 });
                             })
@@ -1055,6 +1149,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                             let request_id = request_id.clone();
                             let module_slug_for_actions = module_slug_for_actions.clone();
                             Callback::new(move |_| {
+                                if governance_submitting.get_untracked() || governance_status_contract_loading.get_untracked() { return; }
                                 set_governance_intent_action.set(Some("reject".to_string()));
                                 let Some(request_id) = request_id.clone() else {
                                     set_governance_error.set(Some(
@@ -1063,6 +1158,13 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     ));
                                     return;
                                 };
+                                let Some(status) = governance_status_contract.get_untracked().filter(|status|
+                                    is_reviewed_request_status(status, &request_id, &module_slug_for_actions, request_revision_floor, "reject")
+                                ) else {
+                                    set_governance_error.set(Some(tr(locale, "Refresh the registry status before reviewing this request.", "Обновите статус registry перед принятием решения.").to_string()));
+                                    return;
+                                };
+                                let expected_revision = status.revision;
                                 let reason = governance_reason.get_untracked().trim().to_string();
                                 let reason_code =
                                     governance_reason_code.get_untracked().trim().to_string();
@@ -1104,12 +1206,17 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     set_governance_error.set(Some(message));
                                     return;
                                 }
+                                let identity = serde_json::json!([
+                                    "reject", tenant_slug.get_untracked(), request_id,
+                                    expected_revision, status.slug, status.version, reason, reason_code, dry_run
+                                ]).to_string();
                                 if !dry_run
-                                    && governance_confirmation_action.get_untracked().as_deref()
-                                        != Some("reject")
+                                    && (governance_confirmation_action.get_untracked().as_deref()
+                                        != Some("reject") || review_confirmation.get_untracked().as_deref() != Some(identity.as_str()))
                                 {
                                     set_governance_confirmation_action
                                         .set(Some("reject".to_string()));
+                                    review_confirmation.set(Some(identity.clone()));
                                     set_governance_feedback.set(Some(
                                         destructive_governance_confirmation_message(
                                             "reject",
@@ -1124,35 +1231,49 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     return;
                                 }
                                 set_governance_confirmation_action.set(None);
+                                review_confirmation.set(None);
                                 set_governance_submitting.set(true);
                                 set_governance_feedback.set(None);
                                 set_governance_error.set(None);
                                 let token = access_token.get_untracked();
                                 let tenant = tenant_slug.get_untracked();
+                                let idempotency_key = review_keys.with_untracked(|keys| keys.get(&identity).cloned()).unwrap_or_else(|| {
+                                    let key = uuid::Uuid::new_v4().to_string();
+                                    review_keys.update(|keys| { keys.insert(identity.clone(), key.clone()); });
+                                    key
+                                });
+                                let review = transport::RegistryPublishReviewInput {
+                                    request_id, expected_revision, reason, reason_code, dry_run, idempotency_key,
+                                };
                                 spawn_local(async move {
-                                    match transport::reject_registry_publish_request(
-                                        request_id,
-                                        reason,
-                                        reason_code,
-                                        dry_run,
+                                    let requested_token = token.clone();
+                                    let requested_tenant = tenant.clone();
+                                    let outcome = transport::reject_registry_publish_request(
+                                        review,
                                         token,
                                         tenant,
                                     )
-                                    .await
-                                    {
-                                        Ok(result) => {
+                                    .await;
+                                    if access_token.get_untracked() != requested_token || tenant_slug.get_untracked() != requested_tenant {
+                                        set_governance_submitting.set(false);
+                                        return;
+                                    }
+                                    match outcome {
+                                        Ok(result) if is_registry_review_receipt(&result, "reject", &status, dry_run) => {
+                                            review_keys.update(|keys| { keys.remove(&identity); });
                                             set_governance_feedback.set(Some(
                                                 registry_mutation_result_summary(&result, locale),
                                             ));
                                             set_governance_result.set(Some(result));
-                                            set_governance_contract_refresh_nonce.update(|value| *value += 1);
-                                            on_refresh_detail.run(());
+
                                         }
+                                        Ok(_) => set_governance_error.set(Some(tr(locale, "Registry review outcome not confirmed: mismatched receipt.", "Результат review не подтверждён: ответ не соответствует запросу.").into())),
                                         Err(error) => {
-                                            set_governance_error
-                                                .set(Some(error.to_string()));
+                                            set_governance_error.set(Some(format!("{}: {error}", tr(locale, "Registry review outcome not confirmed", "Результат review не подтверждён"))));
                                         }
                                     }
+                                    set_governance_contract_refresh_nonce.update(|value| *value += 1);
+                                    on_refresh_detail.run(());
                                     set_governance_submitting.set(false);
                                 });
                             })

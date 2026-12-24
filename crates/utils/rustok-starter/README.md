@@ -11,7 +11,8 @@ Public surface and contract invariants are documented in [CRATE_API.md](CRATE_AP
 - Define the typed `StarterBlueprint` schema and JSON/YAML deserialization contracts.
 - Orchestrate topological, multi-module starter content provisioning across:
   - `rustok-taxonomy` (vocabularies, terms, categories)
-  - `rustok-pages` (Fly / GrapesJS landing pages, atomic publication)
+  - `rustok-pages` (Fly landing pages, exact-locale reviewed publication)
+  - `rustok-channel` (default site assignment without overwriting operator choices)
   - `rustok-blog` (categories, posts, tags, rich-text bodies)
   - `rustok-forum` (categories, topics, replies, accepted solution)
   - `rustok-navigation` (header/footer menus and navigation trees)
@@ -34,7 +35,8 @@ Public surface and contract invariants are documented in [CRATE_API.md](CRATE_AP
 ## Interactions
 
 - Driven by `rustok-installer-cli` / `rustok-cli` during seed and installation workflows.
-- Invoked by `apps/server` via GraphQL mutation `importStarter` under `system:manage` authorization.
+- Invoked by `apps/server` via GraphQL mutation `importStarter` under `modules:manage` or `tenants:manage` authorization.
+- Authored content requires an existing actor identity and real selected Blog/Forum Taxonomy ports; the importer does not invent identities or substitute no-op providers.
 - Interacts strictly with module-owned public application services (`PageService`, `PostService`, `CategoryService`, `TopicService`, `TaxonomyService`, `NavigationService`).
 
 ## Documentation

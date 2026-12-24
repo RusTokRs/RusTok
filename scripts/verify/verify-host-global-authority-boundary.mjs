@@ -17,6 +17,9 @@ const serverLibSource = read('apps/server/src/lib.rs');
 const credentialSource = read('apps/server/src/host_authority.rs');
 const tenantMiddlewareSource = read('apps/server/src/middleware/auth_context.rs');
 const graphqlControllerSource = read('apps/server/src/controllers/graphql.rs');
+const moduleNativeSource = read(
+  'apps/admin/src/features/modules/transport/native_server_adapter.rs',
+);
 const eventsNativeSource = read(
   'crates/modules/rustok-events-module/admin/src/transport/native_server_adapter.rs',
 );
@@ -184,6 +187,30 @@ forbidText(
   'HostAuthorityContext',
   'WebSocket connection data must not retain host authority',
 );
+
+const nativeBuildControl = between(
+  moduleNativeSource,
+  'async fn platform_build_control_native()',
+  'pub async fn active_build_native()',
+  'native platform build control',
+);
+requireOrder(
+  nativeBuildControl,
+  [
+    'extract::<HostAuthorityContext>()',
+    'authority.allows(HostAuthority::Read)',
+    'shared_get::<rustok_build::SharedBuildControl>()',
+  ],
+  'native platform build host read',
+);
+for (const [name, end, readMarker] of [
+  ['active_build_native()', 'pub async fn build_history_native(', '.active_build()'],
+  ['build_history_native(', 'pub async fn fetch_registry_publish_request_status_native(', '.list_builds_page('],
+]) {
+  const reader = between(moduleNativeSource, `pub async fn ${name}`, end, `native ${name}`);
+  requireOrder(reader, ['platform_build_control_native().await?', readMarker], `native ${name}`);
+  forbidText(reader, 'modules_server_context()', `native ${name} tenant modules permission`);
+}
 
 const nativeRead = between(
   eventsNativeSource,
@@ -408,5 +435,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  '✔ Host-owned opaque credentials are removed before dispatch and issue request-scoped typed HTTP/native authority for Events and Iggy independently from tenant OAuth, RBAC, scopes, roles and metadata; WebSocket remains fail-closed',
+  '✔ Host-owned opaque credentials are removed before dispatch and issue request-scoped typed HTTP/native authority for Events, Iggy and platform builds independently from tenant OAuth, RBAC, scopes, roles and metadata; WebSocket remains fail-closed',
 );

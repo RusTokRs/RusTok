@@ -256,14 +256,13 @@ impl ContractConsumer {
     }
 
     async fn verify_journal_cursor(&self) -> Result<()> {
-        if let Some(scope) = &self.journal {
-            if PostgresJournalTransport::consumer_generation(&scope.db, &scope.route).await?
+        if let Some(scope) = &self.journal
+            && PostgresJournalTransport::consumer_generation(&scope.db, &scope.route).await?
                 != scope.generation
-            {
-                return Err(Error::Validation(
-                    "Iggy contract cursor generation changed".into(),
-                ));
-            }
+        {
+            return Err(Error::Validation(
+                "Iggy contract cursor generation changed".into(),
+            ));
         }
         Ok(())
     }
@@ -347,12 +346,12 @@ impl ContractConsumer {
     ) -> Result<()> {
         let fence = self.fence_published_delivery(delivery).await?;
         if let Err(error) = self.group.acknowledge(&delivery.0).await {
-            if let Some(txn) = fence {
-                if let Err(rollback) = txn.rollback().await {
-                    return Err(Error::External(format!(
-                        "{error}; journal publication fence rollback failed: {rollback}"
-                    )));
-                }
+            if let Some(txn) = fence
+                && let Err(rollback) = txn.rollback().await
+            {
+                return Err(Error::External(format!(
+                    "{error}; journal publication fence rollback failed: {rollback}"
+                )));
             }
             return Err(error);
         }

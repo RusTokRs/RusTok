@@ -318,7 +318,7 @@ pub(super) async fn verify(
             if !browser.status().await?.success() {
                 if session_diagnostics {
                     let clock_available = rustok_auth::application_clock::check_local().is_ok();
-                    eprintln!("Product browser fixture: local Auth clock available={clock_available}");
+                    tracing::warn!(clock_available, "Product browser fixture: local Auth clock availability");
                 }
                 return Err("Product admin browser scenario failed".into());
             }
@@ -359,7 +359,11 @@ pub(super) async fn verify(
             tokio::try_join!(browser_run, coordinate)
         }).await;
         server.abort();
-        let _ = server.await;
+        match server.await {
+            Ok(result) => result?,
+            Err(error) if error.is_cancelled() => {}
+            Err(error) => return Err(error.into()),
+        }
         outcome??;
         assert_eq!(owner_state(product).await?, prior, "Collision fixture changed");
         for (case, locale, title) in &create_cases {

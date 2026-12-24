@@ -1039,7 +1039,7 @@ async fn install_sales_channel_index_listener(
     };
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
     let manager = SchemaManager::new(db);
-    db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY, default_locale VARCHAR(32) NOT NULL DEFAULT 'en'); CREATE TABLE oauth_apps (id UUID PRIMARY KEY);").await?;
+    db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY, default_locale VARCHAR(32) NOT NULL DEFAULT 'en'); CREATE TABLE oauth_apps (id UUID PRIMARY KEY, tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, UNIQUE (tenant_id, id));").await?;
     for migration in rustok_channel::ChannelModule
         .migrations()
         .into_iter()

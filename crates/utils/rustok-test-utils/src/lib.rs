@@ -21,12 +21,15 @@
 //! }
 //! ```
 
+pub mod calls;
 pub mod db;
 pub mod events;
 pub mod fixtures;
 pub mod helpers;
 #[cfg(feature = "jwt")]
 pub mod jwt;
+pub mod postgres_fixture;
+pub mod response;
 pub mod translation;
 
 pub use db::{

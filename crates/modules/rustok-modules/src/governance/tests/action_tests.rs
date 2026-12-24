@@ -485,6 +485,7 @@ async fn hold_then_resume_preserves_predecessor_state_and_audit_facts() {
                 publisher_principal TEXT NULL, held_by_principal TEXT NULL, held_reason TEXT NULL,\
                 held_reason_code TEXT NULL, held_at TEXT NULL, held_from_status TEXT NULL, updated_at TEXT NOT NULL\
              )",
+        "CREATE TABLE registry_module_owners (slug TEXT PRIMARY KEY, owner_principal TEXT NOT NULL)",
         "CREATE TABLE registry_governance_events (\
                 id TEXT PRIMARY KEY, slug TEXT NOT NULL, request_id TEXT NULL, release_id TEXT NULL,\
                 event_type TEXT NOT NULL, actor_principal TEXT NOT NULL, publisher_principal TEXT NULL,\
@@ -533,6 +534,7 @@ async fn hold_then_resume_preserves_predecessor_state_and_audit_facts() {
                     idempotency_key: Uuid::new_v4(),
                 },
                 actor_principal: actor_principal.clone(),
+                actor_can_manage_modules: true,
                 reason: "release window".to_string(),
                 reason_code: "release_window".to_string(),
             })
@@ -554,9 +556,19 @@ async fn hold_then_resume_preserves_predecessor_state_and_audit_facts() {
             idempotency_key,
         },
         actor_principal: actor_principal.clone(),
+        actor_can_manage_modules: false,
         reason: "release window".to_string(),
         reason_code: "release_window".to_string(),
     };
+    assert_eq!(
+        service.hold_publish_request(hold.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestReviewUnauthorized)
+    );
+    database.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO registry_module_owners (slug, owner_principal) VALUES ('sample_module', ?)",
+        [actor_principal.to_string().into()],
+    )).await.expect("bind current reviewer");
     service
         .hold_publish_request(hold.clone())
         .await
@@ -565,13 +577,35 @@ async fn hold_then_resume_preserves_predecessor_state_and_audit_facts() {
         .hold_publish_request(hold.clone())
         .await
         .expect("hold request replay");
-    let mut changed_replay = hold;
+    let mut changed_revision = hold.clone();
+    changed_revision.expected_revision = 2;
+    assert_eq!(
+        service.hold_publish_request(changed_revision).await,
+        Err(ModuleGovernanceError::PublishRequestReviewIdempotencyConflict)
+    );
+    let mut changed_replay = hold.clone();
     changed_replay.context.trace_id = "test:review:changed-trace".to_string();
     changed_replay.context.correlation_id = Uuid::new_v4();
     service
         .hold_publish_request(changed_replay)
         .await
         .expect("changed observability context replays hold");
+    // An actor who was owner at review time no longer has owner authority
+    // after the binding changes, not even for an otherwise valid replay.
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE registry_module_owners SET owner_principal = ? WHERE slug = 'sample_module'",
+            [serde_json::json!({"kind":"user", "user_id":Uuid::new_v4()})
+                .to_string()
+                .into()],
+        ))
+        .await
+        .expect("transfer owner");
+    assert_eq!(
+        service.hold_publish_request(hold).await,
+        Err(ModuleGovernanceError::PublishRequestReviewUnauthorized)
+    );
     let resume_idempotency_key = Uuid::new_v4();
     service
         .resume_publish_request(ModulePublishRequestResumeCommand {
@@ -585,6 +619,7 @@ async fn hold_then_resume_preserves_predecessor_state_and_audit_facts() {
                 idempotency_key: resume_idempotency_key,
             },
             actor_principal,
+            actor_can_manage_modules: true,
             reason: "window closed".to_string(),
             reason_code: "review_complete".to_string(),
         })

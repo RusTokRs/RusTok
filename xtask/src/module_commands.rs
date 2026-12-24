@@ -52,13 +52,13 @@ pub(crate) fn print_module_usage() {
         "  cargo xtask module publish <slug> [--dry-run] [--registry-url <url>] [--auth-token <token>] [--auto-approve] [--approve-reason <text>] [--approve-reason-code <code>] [--confirm-manual-review]"
     );
     println!(
-        "  cargo xtask module request-changes <request-id> [--dry-run] [--registry-url <url>] --auth-token <token> --reason <text> --reason-code <code>"
+        "  cargo xtask module request-changes <request-id> [--dry-run] [--registry-url <url>] --auth-token <token> --reason <text> --reason-code <code> --expected-revision <reviewed-revision> --idempotency-key <uuid>"
     );
     println!(
-        "  cargo xtask module hold <request-id> [--dry-run] [--registry-url <url>] --auth-token <token> --reason <text> --reason-code <code>"
+        "  cargo xtask module hold <request-id> [--dry-run] [--registry-url <url>] --auth-token <token> --reason <text> --reason-code <code> --expected-revision <reviewed-revision> --idempotency-key <uuid>"
     );
     println!(
-        "  cargo xtask module resume <request-id> [--dry-run] [--registry-url <url>] --auth-token <token> --reason <text> --reason-code <code>"
+        "  cargo xtask module resume <request-id> [--dry-run] [--registry-url <url>] --auth-token <token> --reason <text> --reason-code <code> --expected-revision <reviewed-revision> --idempotency-key <uuid>"
     );
     println!(
         "  cargo xtask module stage <request-id> <stage> <status> [--dry-run] [--detail <text>] [--reason-code <code>] [--registry-url <url>] [--auth-token <token>] [--requeue]"

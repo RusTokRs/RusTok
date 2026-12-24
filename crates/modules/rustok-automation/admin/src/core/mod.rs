@@ -207,18 +207,12 @@ pub fn save(
         Some("event")
             if trigger["event_type"]
                 .as_str()
-                .is_some_and(|v| !v.trim().is_empty()) =>
-        {
-            ()
-        }
+                .is_some_and(|v| !v.trim().is_empty()) => {}
         Some("manual") => (),
         Some("cron")
             if trigger["expression"]
                 .as_str()
-                .is_some_and(|v| !v.trim().is_empty()) =>
-        {
-            ()
-        }
+                .is_some_and(|v| !v.trim().is_empty()) => {}
         Some("webhook") if !slug.trim().is_empty() => {
             let slug = slug.trim();
             if secret.is_empty() {

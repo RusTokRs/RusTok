@@ -560,7 +560,9 @@ CREATE TABLE taxonomy_term_translations (
     slug TEXT NOT NULL
 );
 CREATE TABLE oauth_apps (
-    id UUID PRIMARY KEY
+    id UUID PRIMARY KEY,
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    UNIQUE (tenant_id, id)
 );
 "#,
     )

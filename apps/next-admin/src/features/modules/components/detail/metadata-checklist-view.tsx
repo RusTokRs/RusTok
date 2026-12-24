@@ -21,7 +21,7 @@ export function MetadataChecklistView({ module }: MetadataChecklistViewProps) {
     const items: MetadataItem[] = [];
 
     // Description
-    const descLen = module.description?.trim().length ?? 0;
+    const descLen = Array.from(module.description?.trim() ?? '').length;
     if (descLen >= 20) {
       items.push({
         label: 'Description',
@@ -63,10 +63,11 @@ export function MetadataChecklistView({ module }: MetadataChecklistViewProps) {
     if (module.signaturePresent && module.checksumSha256) {
       items.push({
         label: 'Integrity & Signature',
-        state: 'ready',
+        state: 'info',
         priority: 'required',
-        summary: 'Signed',
-        detail: `Valid SHA-256 checksum and cryptographic signature present.`
+        summary: 'Evidence reported',
+        detail:
+          'The catalog reports a checksum and signature. Cryptographic verification is an owner operation.'
       });
     } else if (module.checksumSha256) {
       items.push({
@@ -120,7 +121,7 @@ export function MetadataChecklistView({ module }: MetadataChecklistViewProps) {
         detail:
           yankedCount > 0
             ? `${yankedCount} yanked version(s) recorded in immutable history.`
-            : 'All recorded releases are active.'
+            : 'No yank is reported in the returned version history.'
       });
     } else {
       items.push({
@@ -149,7 +150,7 @@ export function MetadataChecklistView({ module }: MetadataChecklistViewProps) {
     <div className='bg-background/80 space-y-3 rounded-lg border p-4'>
       <div className='flex flex-wrap items-center gap-2'>
         <p className='text-muted-foreground text-xs font-semibold tracking-wider uppercase'>
-          Registry Readiness Checklist
+          Catalog metadata checklist
         </p>
         <Badge
           variant={requiredGaps > 0 ? 'destructive' : 'default'}
@@ -168,10 +169,14 @@ export function MetadataChecklistView({ module }: MetadataChecklistViewProps) {
           </Badge>
         )}
         <Badge variant='secondary' className='text-xs'>
-          {readySignals} ready signal(s)
+          {readySignals} metadata signal(s)
         </Badge>
       </div>
 
+      <p className='text-muted-foreground text-xs'>
+        Metadata hints only. Owner validation and governance determine release
+        eligibility.
+      </p>
       <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
         {checklist.map((item) => {
           const badgeVariant =

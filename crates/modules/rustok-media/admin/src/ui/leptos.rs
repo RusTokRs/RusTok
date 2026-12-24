@@ -240,15 +240,14 @@ pub fn MediaAdmin() -> impl IntoView {
         if busy_key.get().is_some() {
             return;
         }
-        if let Some((loaded, loaded_page, nonce, Ok(payload))) = library.get() {
-            if loaded.1
-                && loaded == scope.get()
-                && loaded_page == page.get()
-                && nonce == refresh_nonce.get()
-                && media_page_needs_reset(loaded_page, 12, payload.total)
-            {
-                set_page.set(1);
-            }
+        if let Some((loaded, loaded_page, nonce, Ok(payload))) = library.get()
+            && loaded.1
+            && loaded == scope.get()
+            && loaded_page == page.get()
+            && nonce == refresh_nonce.get()
+            && media_page_needs_reset(loaded_page, 12, payload.total)
+        {
+            set_page.set(1);
         }
     });
     Effect::new(move |_| {

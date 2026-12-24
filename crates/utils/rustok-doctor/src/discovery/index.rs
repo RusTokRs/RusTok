@@ -150,15 +150,26 @@ fn expand_staged_manifest_targets(
     Ok(())
 }
 
+// Path ordering is component-wise: all strict descendants of a directory
+// occupy a contiguous range immediately after that directory. Query only
+// actual manifest records against sorted borrowed target paths instead of
+// materializing every possible ancestor manifest path.
+fn has_selected_descendant(sorted_targets: &[&Path], directory: &Path) -> bool {
+    let first = sorted_targets.partition_point(|target| *target <= directory);
+    sorted_targets
+        .get(first)
+        .is_some_and(|target| target.starts_with(directory))
+}
+
 pub(crate) fn staged_manifests(
     root: &Path,
     targets: &[Target],
 ) -> Result<BTreeMap<PathBuf, Target>, String> {
-    let ancestors: BTreeSet<_> = targets
-        .iter()
-        .flat_map(|target| target.path.ancestors().skip(1))
-        .map(|dir| dir.join("Cargo.toml"))
-        .collect();
+    if targets.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut selected: Vec<&Path> = targets.iter().map(|target| target.path.as_path()).collect();
+    selected.sort_unstable();
     let entries = git(
         root,
         &["ls-files", "--stage", "-z", "--", ":(glob)**/Cargo.toml"],
@@ -170,7 +181,10 @@ pub(crate) fn staged_manifests(
             .position(|byte| *byte == b'\t')
             .ok_or("invalid Git index record")?;
         let path = path_from_bytes(&record[separator + 1..])?;
-        if !ancestors.contains(&path) {
+        if !path
+            .parent()
+            .is_some_and(|directory| has_selected_descendant(&selected, directory))
+        {
             continue;
         }
         let metadata =
@@ -197,4 +211,27 @@ pub(crate) fn staged_manifests(
         }
     }
     Ok(manifests)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_descendant_lookup_preserves_component_boundaries() {
+        let mut targets = [
+            Path::new("a/b/source.rs"),
+            Path::new("a/b-other/lib.rs"),
+            Path::new("root.rs"),
+            Path::new("z/lib.rs"),
+        ];
+        targets.sort_unstable();
+        for directory in ["", "a", "a/b", "a/b-other", "z"] {
+            assert!(has_selected_descendant(&targets, Path::new(directory)));
+        }
+        for directory in ["a/b-oth", "a/ba", "a/b/source.rs", "b", "zz"] {
+            assert!(!has_selected_descendant(&targets, Path::new(directory)));
+        }
+        assert!(!has_selected_descendant(&[], Path::new("")));
+    }
 }

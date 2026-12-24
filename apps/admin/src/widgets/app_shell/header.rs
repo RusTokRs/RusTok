@@ -458,11 +458,11 @@ fn HeaderGlobalSearch() -> impl IntoView {
     let on_keydown = move |ev: KeyboardEvent| match ev.key().as_str() {
         "Enter" => {
             ev.prevent_default();
-            if let Some((seq, scope, submitted_query, Ok(items))) = current_read.get_untracked() {
-                if let Some(first) = items.first() {
-                    navigate_to_result.run((first.clone(), seq, scope, submitted_query));
-                    return;
-                }
+            if let Some((seq, scope, submitted_query, Ok(items))) = current_read.get_untracked()
+                && let Some(first) = items.first()
+            {
+                navigate_to_result.run((first.clone(), seq, scope, submitted_query));
+                return;
             }
             open_full_search.run(());
         }
@@ -717,6 +717,17 @@ fn search_response_is_current(
         && current_query == submitted_query
 }
 
+fn set_document_title(_title: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(window) = web_sys::window() {
+            if let Some(document) = window.document() {
+                document.set_title(_title);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod search_lifecycle_tests {
     use super::*;
@@ -849,16 +860,5 @@ mod search_lifecycle_tests {
             "book",
             "book"
         ));
-    }
-}
-
-fn set_document_title(_title: &str) {
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(window) = web_sys::window() {
-            if let Some(document) = window.document() {
-                document.set_title(_title);
-            }
-        }
     }
 }

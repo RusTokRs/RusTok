@@ -14453,6 +14453,7 @@ dependencies = [
  "rustok-core",
  "rustok-runtime",
  "rustok-secrets",
+ "rustok-test-utils",
  "rustok-web",
  "sea-orm",
  "sea-orm-migration",
@@ -15332,6 +15333,7 @@ dependencies = [
  "rustok-api",
  "rustok-artifact-node-transport",
  "rustok-cli-core",
+ "rustok-content-orchestration",
  "rustok-core",
  "rustok-distribution",
  "rustok-events-module",
@@ -18011,11 +18013,14 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "flex",
  "rustok-api",
  "rustok-blog",
  "rustok-channel",
  "rustok-content",
+ "rustok-content-orchestration",
  "rustok-core",
+ "rustok-distribution",
  "rustok-forum",
  "rustok-navigation",
  "rustok-outbox",
@@ -18327,7 +18332,9 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
+ "axum",
  "chrono",
+ "futures-util",
  "pem",
  "rustok-api",
  "rustok-core",
@@ -18340,6 +18347,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-test",
+ "tracing",
  "uuid",
 ]
 

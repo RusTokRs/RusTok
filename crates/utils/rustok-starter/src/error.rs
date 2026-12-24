@@ -11,6 +11,10 @@ pub enum StarterError {
     Json(#[from] serde_json::Error),
 
     #[cfg(feature = "mod-pages")]
+    #[error("Channel domain error: {0}")]
+    Channel(#[from] rustok_channel::ChannelError),
+
+    #[cfg(feature = "mod-pages")]
     #[error("Pages domain error: {0}")]
     Pages(#[from] rustok_pages::error::PagesError),
 

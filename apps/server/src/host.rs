@@ -243,7 +243,9 @@ async fn wait_for_managed_shutdown(
             } else {
                 read_managed_shutdown(input)
             };
-            let _ = done.send(result);
+            if done.send(result).is_err() {
+                tracing::debug!("Managed host completion receiver closed");
+            }
         })?;
     wait.await
         .map_err(|_| Error::Message("Managed shutdown watcher exited".into()))??;
@@ -353,16 +355,15 @@ async fn run_with_shutdown(
     apply_database_environment_overrides(&mut config.database)?;
     let database_url = read_optional_env("DATABASE_URL")?;
     let database_uri = resolve_database_uri(database_url.as_deref(), &config.database.uri);
-    if let Some(startup) = &successor {
-        if binding != "127.0.0.1"
+    if let Some(startup) = &successor
+        && (binding != "127.0.0.1"
             || config.database.auto_migrate
             || core_admission.is_none()
-            || database_uri != startup.database_uri
-        {
-            return Err(Error::BadRequest(
-                "managed successor requires diagnostics on loopback, the admitted database and no migrations".into(),
-            ));
-        }
+            || database_uri != startup.database_uri)
+    {
+        return Err(Error::BadRequest(
+            "managed successor requires diagnostics on loopback, the admitted database and no migrations".into(),
+        ));
     }
     let production = crate::common::is_production_security_mode();
     validate_database_deployment(&database_uri, production)?;

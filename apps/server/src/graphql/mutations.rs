@@ -43,7 +43,7 @@ use crate::services::platform_composition::{
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use rustok_api::graphql::GraphQLError;
-use rustok_api::{AuthPrincipalContext, Permission, PortError, PortErrorKind};
+use rustok_api::{AuthPrincipalContext, AuthPrincipalKind, Permission, PortError, PortErrorKind};
 use rustok_auth::{
     AuthAdminMutationContext, AuthAdminMutationError, CreateUserCommand, IssueUserInviteCommand,
     UpdateUserCommand, UserAdminMutationRuntime, UserMutationRecord,
@@ -348,23 +348,13 @@ fn map_manifest_error(err: ManifestError) -> FieldError {
 pub(crate) async fn ensure_modules_manage_permission(
     ctx: &Context<'_>,
 ) -> Result<(AuthContext, TenantContext)> {
-    let auth = ctx
-        .data::<AuthContext>()
-        .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?
-        .clone();
+    super::module_security::require_module_authority(
+        ctx,
+        super::module_security::ModuleAuthority::Manage,
+    )
+    .await?;
+    let auth = ctx.data::<AuthContext>()?.clone();
     let tenant = ctx.data::<TenantContext>()?.clone();
-    let db = ctx.data::<DatabaseConnection>()?;
-
-    let can_manage_modules =
-        RbacService::has_permission(db, &tenant.id, &auth.user_id, &Permission::MODULES_MANAGE)
-            .await
-            .map_err(|err| graphql_mutation_internal_error("GraphQL mutation failed", err))?;
-
-    if !can_manage_modules {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Permission denied: modules:manage required",
-        ));
-    }
 
     Ok((auth, tenant))
 }
@@ -373,11 +363,7 @@ pub(crate) async fn ensure_modules_manage_permission(
 /// available only to a direct SuperAdmin authenticated for the current tenant;
 /// ordinary tenant `modules:manage` permission is intentionally insufficient.
 pub(super) async fn ensure_platform_composition_operator(ctx: &Context<'_>) -> Result<AuthContext> {
-    let auth = ctx
-        .data::<AuthContext>()
-        .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?
-        .clone();
-    let tenant = ctx.data::<TenantContext>()?.clone();
+    let (auth, tenant) = ensure_modules_manage_permission(ctx).await?;
     let principal_context = *ctx
         .data::<AuthPrincipalContext>()
         .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
@@ -385,17 +371,7 @@ pub(super) async fn ensure_platform_composition_operator(ctx: &Context<'_>) -> R
     let role = RbacService::get_user_role(db, &tenant.id, &auth.user_id)
         .await
         .map_err(|error| graphql_mutation_internal_error("GraphQL mutation failed", error))?;
-    let can_manage_modules =
-        RbacService::has_permission(db, &tenant.id, &auth.user_id, &Permission::MODULES_MANAGE)
-            .await
-            .map_err(|error| graphql_mutation_internal_error("GraphQL mutation failed", error))?;
-    require_platform_composition_operator(
-        &auth,
-        principal_context,
-        tenant.id,
-        role,
-        can_manage_modules,
-    )?;
+    require_platform_composition_operator(&auth, principal_context, tenant.id, role)?;
 
     Ok(auth)
 }
@@ -405,7 +381,6 @@ fn require_platform_composition_operator(
     principal_context: AuthPrincipalContext,
     tenant_id: Uuid,
     role: UserRole,
-    can_manage_modules: bool,
 ) -> Result<()> {
     let principal = RbacControlPlanePrincipal {
         tenant_id: auth.tenant_id,
@@ -421,7 +396,17 @@ fn require_platform_composition_operator(
             "Platform composition requires the SuperAdmin role",
         ));
     }
-    if !can_manage_modules {
+    if AuthPrincipalKind::from_authenticated_facts(
+        &auth.grant_type,
+        auth.client_id,
+        auth.session_id,
+    ) != Some(AuthPrincipalKind::DirectUser)
+    {
+        return Err(<FieldError as GraphQLError>::permission_denied(
+            "Platform composition requires a direct SuperAdmin",
+        ));
+    }
+    if !rustok_api::has_effective_permission(&auth.permissions, &Permission::MODULES_MANAGE) {
         return Err(<FieldError as GraphQLError>::permission_denied(
             "Permission denied: modules:manage required",
         ));
@@ -1639,10 +1624,7 @@ impl RootMutation {
         reason: String,
         idempotency_key: Uuid,
     ) -> Result<ArtifactDataPurgeReceipt> {
-        let auth = ctx
-            .data::<AuthContext>()
-            .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-        let tenant = ctx.data::<TenantContext>()?;
+        let (auth, tenant) = ensure_modules_manage_permission(ctx).await?;
         let principal = ctx
             .data::<AuthPrincipalContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
@@ -1658,11 +1640,6 @@ impl RootMutation {
                 "Artifact data purge requires a direct tenant session",
             )
         })?;
-        if !rustok_api::has_effective_permission(&auth.permissions, &Permission::MODULES_MANAGE) {
-            return Err(<FieldError as GraphQLError>::permission_denied(
-                "Permission denied: modules:manage required",
-            ));
-        }
         if installation_id.is_nil() || idempotency_key.is_nil() || expected_namespace_revision <= 0
         {
             return Err(<FieldError as GraphQLError>::bad_user_input(
@@ -2136,16 +2113,14 @@ mod tests {
                 AuthPrincipalContext::new(AuthPrincipalKind::DirectUser),
                 tenant_id,
                 UserRole::SuperAdmin,
-                true,
             )
             .is_ok()
         );
 
-        for (principal_kind, role, can_manage_modules) in [
-            (AuthPrincipalKind::DelegatedUser, UserRole::SuperAdmin, true),
-            (AuthPrincipalKind::Service, UserRole::SuperAdmin, true),
-            (AuthPrincipalKind::DirectUser, UserRole::Admin, true),
-            (AuthPrincipalKind::DirectUser, UserRole::SuperAdmin, false),
+        for (principal_kind, role) in [
+            (AuthPrincipalKind::DelegatedUser, UserRole::SuperAdmin),
+            (AuthPrincipalKind::Service, UserRole::SuperAdmin),
+            (AuthPrincipalKind::DirectUser, UserRole::Admin),
         ] {
             assert!(
                 require_platform_composition_operator(
@@ -2153,11 +2128,34 @@ mod tests {
                     AuthPrincipalContext::new(principal_kind),
                     tenant_id,
                     role,
-                    can_manage_modules,
                 )
                 .is_err()
             );
         }
+        let mut narrow = auth.clone();
+        narrow.permissions = vec![Permission::MODULES_READ];
+        assert!(
+            require_platform_composition_operator(
+                &narrow,
+                AuthPrincipalContext::new(AuthPrincipalKind::DirectUser),
+                tenant_id,
+                UserRole::SuperAdmin
+            )
+            .is_err()
+        );
+        let mut inconsistent = auth;
+        inconsistent.grant_type = "client_credentials".into();
+        inconsistent.session_id = Uuid::nil();
+        inconsistent.client_id = Some(Uuid::new_v4());
+        assert!(
+            require_platform_composition_operator(
+                &inconsistent,
+                AuthPrincipalContext::new(AuthPrincipalKind::DirectUser),
+                tenant_id,
+                UserRole::SuperAdmin
+            )
+            .is_err()
+        );
     }
 
     fn field_definition_model(

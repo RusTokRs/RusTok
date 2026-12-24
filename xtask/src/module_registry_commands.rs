@@ -51,13 +51,12 @@ pub(crate) fn module_publish_governance_command(
         if let Some(registry_url) = registry_url {
             let payload = publish_request_governance_via_registry(
                 &registry_url,
-                request_id,
                 command_name,
-                action_key,
                 auth_token.as_deref(),
-                reason,
-                reason_code,
+                &preview,
                 true,
+                None,
+                None,
             )?;
             println!("{payload}");
         } else {
@@ -84,15 +83,28 @@ pub(crate) fn module_publish_governance_command(
         )
     })?;
 
+    let expected_revision = cli_option_value(&args[1..], "--expected-revision")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|revision| (1..i64::MAX).contains(revision))
+        .with_context(|| {
+            format!("Live module {command_name} requires --expected-revision <reviewed-revision>")
+        })?;
+    let idempotency_key = cli_option_value(&args[1..], "--idempotency-key")
+        .filter(|value| !value.trim().is_empty())
+        .with_context(|| format!("Live module {command_name} requires --idempotency-key <uuid>"))?;
+    let preview = ModulePublishGovernanceDryRunPreview {
+        reason: Some(reason),
+        reason_code: Some(reason_code),
+        ..preview
+    };
     let payload = publish_request_governance_via_registry(
         &registry_url,
-        request_id,
         command_name,
-        action_key,
         Some(&auth_token),
-        Some(reason),
-        Some(reason_code),
+        &preview,
         false,
+        Some(expected_revision),
+        Some(&idempotency_key),
     )?;
     println!("{payload}");
     Ok(())

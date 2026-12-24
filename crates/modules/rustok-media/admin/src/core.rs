@@ -21,10 +21,6 @@ impl MediaAdminBusyKey {
     }
 }
 
-pub fn is_busy_key(current: Option<&str>, expected: MediaAdminBusyKey) -> bool {
-    current == Some(expected.as_storage_key().as_str())
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaAdminErrorMessage {
     pub message: String,
@@ -305,8 +301,14 @@ mod tests {
             MediaAdminBusyKey::Delete("media-1".to_string()).as_storage_key(),
             "delete:media-1"
         );
-        assert!(is_busy_key(Some("upload"), MediaAdminBusyKey::Upload));
-        assert!(!is_busy_key(Some("translation"), MediaAdminBusyKey::Upload));
+        assert_ne!(
+            MediaAdminBusyKey::Translation.as_storage_key(),
+            MediaAdminBusyKey::Upload.as_storage_key()
+        );
+        assert_ne!(
+            MediaAdminBusyKey::Delete("media-1".to_string()).as_storage_key(),
+            MediaAdminBusyKey::Delete("media-2".to_string()).as_storage_key()
+        );
     }
 
     #[test]

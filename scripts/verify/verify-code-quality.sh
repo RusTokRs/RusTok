@@ -208,20 +208,42 @@ done
 # в”Ђв”Ђв”Ђ 8. rustok-test-utils only in dev-dependencies в”Ђв”Ђв”Ђ
 header "8. Dependency: test-utils only in dev-dependencies"
 
-test_utils_in_deps=$(grep -rl 'rustok-test-utils' crates/*/Cargo.toml apps/*/Cargo.toml 2>/dev/null || true)
-if [[ -n "$test_utils_in_deps" ]]; then
-    for cargo_file in $test_utils_in_deps; do
-        # Check if it's under [dev-dependencies] or [dependencies]
-        in_dev=$(awk '/\[dev-dependencies\]/,/\[/' "$cargo_file" 2>/dev/null | grep "rustok-test-utils" || true)
-        in_deps=$(awk '/\[dependencies\]/,/\[/' "$cargo_file" 2>/dev/null | grep "rustok-test-utils" || true)
-        if [[ -n "$in_deps" && -z "$in_dev" ]]; then
-            fail "$cargo_file вЂ” rustok-test-utils in [dependencies] (should be [dev-dependencies])"
-        else
-            pass "$cargo_file вЂ” rustok-test-utils in [dev-dependencies]"
-        fi
-    done
+# Cargo metadata resolves workspace dependencies and aliases, including nested
+# members and target-specific normal/build/dev declarations. A failed metadata
+# invocation is a failed guard, not a clean dependency graph.
+if test_utils_report=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c '
+import json
+import sys
+
+metadata = json.load(sys.stdin)
+members = set(metadata["workspace_members"])
+violations = []
+consumers = set()
+for package in metadata["packages"]:
+    if package["id"] not in members:
+        continue
+    for dep in package["dependencies"]:
+        if dep["name"] != "rustok-test-utils":
+            continue
+        consumers.add(package["name"])
+        if dep["kind"] != "dev":
+            target = dep.get("target") or "all targets"
+            alias = dep.get("rename") or dep["name"]
+            kind = dep.get("kind") or "normal"
+            package_name = package["name"]
+            violations.append(f"{package_name}: {alias} ({kind}; {target})")
+for violation in violations:
+    print(violation)
+if violations:
+    sys.exit(1)
+print(f"{len(consumers)} workspace consumers use rustok-test-utils only as a dev dependency")
+'); then
+    pass "$test_utils_report"
 else
-    pass "rustok-test-utils not referenced (or only in dev)"
+    fail "rustok-test-utils dev-only dependency guard failed"
+    if [[ -n "$test_utils_report" ]]; then
+        echo "$test_utils_report"
+    fi
 fi
 
 # в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ

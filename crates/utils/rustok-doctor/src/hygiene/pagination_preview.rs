@@ -284,12 +284,18 @@ fn observe(
         RustParseError::RecursivePunctuation { .. } => {
             "source AST recursive punctuation exceeds safety limit"
         }
+        RustParseError::RecursiveTokens { .. } => {
+            "source AST recursive expression tokens exceed safety limit"
+        }
         RustParseError::Syntax(_) => "source parse failed",
     })?;
     let dto = lex(declaration).parse_rust().map_err(|error| match error {
         RustParseError::DelimiterDepth { .. } => "DTO AST delimiter nesting exceeds safety limit",
         RustParseError::RecursivePunctuation { .. } => {
             "DTO AST recursive punctuation exceeds safety limit"
+        }
+        RustParseError::RecursiveTokens { .. } => {
+            "DTO AST recursive expression tokens exceed safety limit"
         }
         RustParseError::Syntax(_) => "DTO parse failed",
     })?;

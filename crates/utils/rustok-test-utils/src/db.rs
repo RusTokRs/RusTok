@@ -6,12 +6,8 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
     TransactionTrait,
 };
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::Mutex;
+use std::time::Duration;
 use uuid::Uuid;
-
-static DB_LOCK: tokio::sync::OnceCell<Arc<Mutex<()>>> = tokio::sync::OnceCell::const_new();
 
 /// Sets up an in-memory SQLite database for testing.
 ///
@@ -33,26 +29,9 @@ static DB_LOCK: tokio::sync::OnceCell<Arc<Mutex<()>>> = tokio::sync::OnceCell::c
 /// }
 /// ```
 pub async fn setup_test_db() -> DatabaseConnection {
-    // Use a lock to prevent concurrent migration runs which can cause conflicts
-    let lock = DB_LOCK
-        .get_or_init(|| async { Arc::new(Mutex::new(())) })
-        .await;
-    let _guard = lock.lock().await;
-
-    let db_url = format!(
-        "sqlite:file:rustok_test_{}?mode=memory&cache=shared",
-        Uuid::new_v4()
-    );
-    let mut opts = ConnectOptions::new(db_url);
-    // In-memory SQLite schema state is connection-scoped enough that
-    // migrations can observe inconsistent DDL across pooled connections.
-    // Keep test databases on a single connection for deterministic schema
-    // visibility during migrations and test execution.
-    opts.max_connections(5)
-        .min_connections(1)
-        .sqlx_logging(false);
-
-    let db = Database::connect(opts)
+    // Retain the plain fixture's multi-connection API for concurrent consumers.
+    // A UUID-named shared-cache memory database gives its pool one schema.
+    let db = Database::connect(in_memory_sqlite_options(5))
         .await
         .expect("Failed to connect to test database");
 
@@ -61,6 +40,20 @@ pub async fn setup_test_db() -> DatabaseConnection {
     // `setup_test_db_with_migrations::<M>()`.
 
     db
+}
+
+fn in_memory_sqlite_options(max_connections: u32) -> ConnectOptions {
+    let db_url = format!(
+        "sqlite:file:rustok_test_{}?mode=memory&cache=shared",
+        Uuid::new_v4()
+    );
+    let mut opts = ConnectOptions::new(db_url);
+    // Migrated fixtures use one connection; plain fixtures preserve the
+    // shared-cache pool for callers that need independent connections.
+    opts.max_connections(max_connections)
+        .min_connections(1)
+        .sqlx_logging(false);
+    opts
 }
 
 /// Sets up a test database with specific migrations.
@@ -75,7 +68,7 @@ pub async fn setup_test_db() -> DatabaseConnection {
 /// # Example
 ///
 /// ```rust,ignore
-/// use rustok_test_utils::setup_test_db_with_migrations;
+/// use rustok_test_utils::db::setup_test_db_with_migrations;
 /// use rustok_content::migrations::Migrator;
 ///
 /// #[tokio::test]
@@ -84,30 +77,11 @@ pub async fn setup_test_db() -> DatabaseConnection {
 ///     // Test with content migrations only...
 /// }
 /// ```
-fn in_memory_sqlite_options() -> ConnectOptions {
-    let db_url = format!(
-        "sqlite:file:rustok_test_{}?mode=memory&cache=shared",
-        Uuid::new_v4()
-    );
-    let mut opts = ConnectOptions::new(db_url);
-    // For in-memory SQLite, migrations and subsequent queries must share
-    // the same connection to avoid "no such table" races across the pool.
-    opts.max_connections(1)
-        .min_connections(1)
-        .sqlx_logging(false);
-    opts
-}
-
 pub async fn setup_test_db_with_migrations<M>() -> DatabaseConnection
 where
     M: sea_orm_migration::MigratorTrait,
 {
-    let lock = DB_LOCK
-        .get_or_init(|| async { Arc::new(Mutex::new(())) })
-        .await;
-    let _guard = lock.lock().await;
-
-    let db = Database::connect(in_memory_sqlite_options())
+    let db = Database::connect(in_memory_sqlite_options(1))
         .await
         .expect("Failed to connect to test database");
 
@@ -157,6 +131,8 @@ pub async fn create_postgres_database(
 }
 
 /// Force-drops an isolated PostgreSQL test database when it exists.
+/// Call only after successful exclusive creation by this fixture; a name alone
+/// is not evidence of ownership. Never call before creation to clear a collision.
 pub async fn drop_postgres_database_if_exists(
     admin: &DatabaseConnection,
     database_name: &str,
@@ -199,16 +175,12 @@ pub fn postgres_database_url(admin_url: &str, database_name: &str) -> String {
     )
 }
 
-/// Generates a process-unique PostgreSQL test database name.
+/// Generates a fresh UUID-suffixed PostgreSQL test database name.
+/// Only successful exclusive creation establishes ownership.
 pub fn unique_postgres_database_name(prefix: &str) -> String {
     assert_valid_postgres_database_name(prefix);
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock must be after UNIX_EPOCH")
-        .as_millis();
-    let pid = std::process::id();
-    let suffix = format!("_{millis}_{pid}");
-    let max_prefix_len = 63usize.saturating_sub(suffix.len());
+    let suffix = format!("_{}", Uuid::new_v4().simple());
+    let max_prefix_len = 63 - suffix.len();
     let prefix = if prefix.len() > max_prefix_len {
         &prefix[..max_prefix_len]
     } else {
@@ -359,23 +331,30 @@ fn quoted_identifier(identifier: &str) -> String {
 ///
 /// #[tokio::test]
 /// async fn test_with_transaction() {
-///     with_test_transaction(|txn| async move {
-///         // Perform database operations...
-///         // Changes are automatically rolled back
+///     with_test_transaction(async |txn| {
+///         use sea_orm::ConnectionTrait;
+///         txn.execute_unprepared("CREATE TABLE example (id INTEGER)").await.unwrap();
 ///     }).await;
 /// }
 /// ```
-pub async fn with_test_transaction<F, Fut, R>(f: F) -> R
+pub async fn with_test_transaction<F, R>(f: F) -> R
 where
-    F: FnOnce(&sea_orm::DatabaseTransaction) -> Fut,
-    Fut: std::future::Future<Output = R>,
+    F: for<'a> AsyncFnOnce(&'a sea_orm::DatabaseTransaction) -> R,
 {
     let db = setup_test_db().await;
+    with_rollback(&db, f).await
+}
+
+/// Runs a borrowed async fixture against an existing database and explicitly
+/// rolls it back before returning. Inspect subsequent owner reads on the same
+/// database to prove rollback; a recorder count alone cannot establish it.
+pub async fn with_rollback<F, R>(db: &DatabaseConnection, f: F) -> R
+where
+    F: for<'a> AsyncFnOnce(&'a sea_orm::DatabaseTransaction) -> R,
+{
     let txn = db.begin().await.expect("Failed to begin transaction");
-
     let result = f(&txn).await;
-
-    // Transaction is dropped here, causing rollback
+    txn.rollback().await.expect("Failed to roll back transaction");
     result
 }
 
@@ -384,7 +363,6 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    #[ignore = "requires sqlite driver feature in SeaORM"]
     async fn test_setup_test_db() {
         let db = setup_test_db().await;
 

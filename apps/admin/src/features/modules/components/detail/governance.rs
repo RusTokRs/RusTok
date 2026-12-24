@@ -7,7 +7,47 @@ use crate::entities::module::model::{
     RegistryGovernanceEventPayloadLifecycle, RegistryOwnerLifecycle,
     RegistryPublishRequestLifecycle, RegistryReleaseLifecycle, RegistryValidationStageLifecycle,
 };
-use crate::features::modules::transport::RegistryMutationResult;
+use crate::features::modules::transport::{RegistryMutationResult, RegistryPublishStatus};
+
+/// The request status, rather than a newly fetched server revision, is the
+/// operator's reviewed witness. Never dispatch against an unavailable or stale
+/// observation or a policy belonging to another aggregate.
+pub fn is_reviewed_request_status(
+    status: &RegistryPublishStatus,
+    request_id: &str,
+    slug: &str,
+    minimum_revision: i64,
+    action: &str,
+) -> bool {
+    status.request_id == request_id
+        && status.slug == slug
+        && !status.version.is_empty()
+        && (1..i64::MAX).contains(&status.revision)
+        && status.revision >= minimum_revision
+        && status
+            .governance_actions
+            .iter()
+            .filter(|item| item.key == action)
+            .count()
+            == 1
+}
+
+pub fn is_registry_review_receipt(
+    result: &RegistryMutationResult,
+    action: &str,
+    status: &RegistryPublishStatus,
+    dry_run: bool,
+) -> bool {
+    result.action == action
+        && result.dry_run == dry_run
+        && result.request_id.as_deref() == Some(status.request_id.as_str())
+        && result.slug == status.slug
+        && result.version == status.version
+        && result
+            .status
+            .as_ref()
+            .is_some_and(|value| !value.is_empty())
+}
 
 #[derive(Clone)]
 pub struct RegistryLiveApiActionHint {
@@ -1335,6 +1375,8 @@ pub fn registry_live_api_action_lines(
     let manage_publish_authority =
         registry_manage_publish_authority_label(request, owner_binding, locale);
     let bearer_header_hint = || "Authorization: Bearer <session-user-jwt>".to_string();
+    let review_header_hint =
+        || format!("{}\nIdempotency-Key: <non-nil-uuid>", bearer_header_hint());
 
     let mut lines = vec![RegistryLiveApiActionHint {
         endpoint: format!("GET /v2/catalog/publish/{}", request.id),
@@ -1396,15 +1438,8 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
@@ -1449,15 +1484,8 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<governance-reason>\", \"reason_code\": \"policy_mismatch\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<governance-reason>\", \"reason_code\": \"policy_mismatch\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<governance-reason>\", \"reason_code\": \"policy_mismatch\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
@@ -1472,15 +1500,8 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<change-request-reason>\", \"reason_code\": \"quality_gap\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<change-request-reason>\", \"reason_code\": \"quality_gap\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<change-request-reason>\", \"reason_code\": \"quality_gap\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
@@ -1495,15 +1516,8 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
@@ -1600,15 +1614,8 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
@@ -1624,15 +1631,8 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<resume-reason>\", \"reason_code\": \"review_complete\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<resume-reason>\", \"reason_code\": \"review_complete\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<resume-reason>\", \"reason_code\": \"review_complete\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
@@ -2531,6 +2531,88 @@ pub fn governance_event_type_label(event_type: &str, locale: Locale) -> &'static
 mod tests {
     use super::*;
     use crate::entities::module::model::RegistryOwnerLifecycle;
+
+    #[test]
+    fn review_dispatch_and_receipt_use_the_exact_observation() {
+        let mut status = RegistryPublishStatus {
+            request_id: "req_123".into(),
+            revision: 7,
+            slug: "sample-module".into(),
+            version: "1.0.0".into(),
+            status: "approved".into(),
+            artifact_origin: "platform_built".into(),
+            accepted: true,
+            warnings: Vec::new(),
+            errors: Vec::new(),
+            follow_up_gates: Vec::new(),
+            validation_stages: Vec::new(),
+            approval_override_required: false,
+            approval_override_reason_codes: Vec::new(),
+            governance_actions: vec![RegistryGovernanceActionLifecycle {
+                key: "hold".into(),
+                reason_required: true,
+                reason_code_required: true,
+                reason_codes: vec!["release_window".into()],
+                destructive: false,
+            }],
+            next_step: None,
+        };
+        assert!(is_reviewed_request_status(
+            &status,
+            "req_123",
+            "sample-module",
+            7,
+            "hold"
+        ));
+        assert!(!is_reviewed_request_status(
+            &status,
+            "req_123",
+            "sample-module",
+            8,
+            "hold"
+        ));
+        assert!(!is_reviewed_request_status(
+            &status,
+            "other",
+            "sample-module",
+            7,
+            "hold"
+        ));
+        assert!(!is_reviewed_request_status(
+            &status,
+            "req_123",
+            "sample-module",
+            7,
+            "resume"
+        ));
+        status
+            .governance_actions
+            .push(status.governance_actions[0].clone());
+        assert!(!is_reviewed_request_status(
+            &status,
+            "req_123",
+            "sample-module",
+            7,
+            "hold"
+        ));
+        let mut receipt = RegistryMutationResult {
+            action: "hold".into(),
+            dry_run: false,
+            accepted: true,
+            request_id: Some("req_123".into()),
+            status: Some("on_hold".into()),
+            slug: "sample-module".into(),
+            version: "1.0.0".into(),
+            warnings: Vec::new(),
+            errors: Vec::new(),
+            next_step: None,
+        };
+        assert!(is_registry_review_receipt(&receipt, "hold", &status, false));
+        receipt.version = "2.0.0".into();
+        assert!(!is_registry_review_receipt(
+            &receipt, "hold", &status, false
+        ));
+    }
 
     fn sample_owner(owner: &str) -> RegistryOwnerLifecycle {
         RegistryOwnerLifecycle {

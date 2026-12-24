@@ -69,4 +69,5 @@ server = ["rustok-api/server", "rustok-api/runtime",
 ]
 
 [dev-dependencies]
+rustok-test-utils = { workspace = true, features = ["axum"] }
 tower = { workspace = true, features = ["util"] }

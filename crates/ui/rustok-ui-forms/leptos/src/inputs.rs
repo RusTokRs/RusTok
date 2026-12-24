@@ -524,10 +524,10 @@ pub fn FormSearchInput(
     let has_value = Signal::derive(move || !val.get().is_empty());
 
     let on_clear_click = move |_| {
-        if !is_disabled.get_untracked() {
-            if let Some(cb) = on_clear {
-                cb.run(());
-            }
+        if !is_disabled.get_untracked()
+            && let Some(cb) = on_clear
+        {
+            cb.run(());
         }
     };
 

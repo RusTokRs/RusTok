@@ -1,7 +1,8 @@
 # Implementation plan for `rustok-doctor`
 
-Status: `in_progress` — data-flow and code-security redesign approved by the
-maintainer on 2026-12-15. This is the single living implementation plan.
+Status: `in_progress` — repository hygiene and RusToK-specific analysis,
+with ecosystem-complement scope confirmed by the maintainer on 2026-12-24.
+This is the single living implementation plan.
 The [owner contract](README.md) describes shipped behavior; this plan describes
 target work and evidence, not functionality that already exists.
 
@@ -10,8 +11,64 @@ target work and evidence, not functionality that already exists.
 This is the current decision point; older implementation-slice and environment
 blocker records below are historical evidence, not the live stage. There are
 two separate milestones: a production-ready **internal code-quality tool**
-and the full proposed D00–D09 shared-analysis/security redesign. The broad
-redesign is not a prerequisite for shipping the already working quality tool.
+and evidence-backed extensions for RusToK-specific gaps. The original
+D00–D09 shared-analysis/security proposal is a conditional backlog, not
+an obligation to build a general Rust static analyzer.
+
+### Scope decision: complement the ecosystem — 2026-12-24
+
+Maintainer decision: **Doctor complements the Rust analysis ecosystem; it
+does not replace it.** The purpose is to report actionable RusToK-specific
+implementation-quality gaps and violations of stable architecture contracts, including
+agent-generated anti-patterns that established tools do not adequately
+cover. Existing owner-review restrictions, evidence and strict-gate scope
+remain in force; a platform-specific policy is not automatically a native
+lint. This decision supersedes any unconditional general-purpose analyzer
+or security-engine expansion in the older work breakdown and checkpoints.
+
+- Keep `rustc` and Clippy responsible for compiler and type-aware language
+  diagnostics, Cargo Audit/Cargo Deny for their supported dependency and
+  policy checks, and established security/verification tools for their
+  supported analysis. They may run independently in CI or locally;
+  Doctor does not need to invoke, wrap or merge every report. Existing
+  optional compiler evidence imports remain supported, not mandatory.
+- Before implementing or broadening a native diagnostic, shared flow
+  mechanism, or security analysis, record a concrete RusToK witness,
+  applicable contract, negative controls and comparison against the pinned
+  compiler/Clippy and relevant established tools on the same inputs.
+  Check the canonical [compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap).
+  If an external tool already owns the signal, delegate to that tool;
+  do not reimplement the rule or its generic analysis machinery. Record
+  the decision, scope and evidence, not a duplicate executable rule.
+- Evaluate [CodeQL for Rust](https://codeql.github.com/docs/codeql-language-guides/codeql-for-rust/)
+  and its [query coverage](https://codeql.github.com/codeql-query-help/rust/)
+  before investing in generalized CFG, cross-function data flow or taint
+  analysis. CodeQL can model additional libraries and expose path evidence;
+  verify actual workspace compatibility, framework models, positive and
+  negative examples, coverage, time, peak RSS and licensing before adoption.
+  [Semgrep](https://docs.semgrep.dev/semgrep-ce-languages) is another
+  candidate for supported patterns; check edition-specific limitations.
+  [Kani](https://model-checking.github.io/kani/) is a candidate for selective
+  proof harnesses, not a substitute for ordinary linting. These are evaluation
+  candidates, not integrations already shipped or claims of complete coverage.
+- D09 remains the immediate stabilization track for the existing Doctor.
+  D00 retains baseline/inventory evidence; D01–D03 may reuse the existing
+  local core only for measured uncovered Doctor-owned witnesses, without
+  rebuilding general parsing, type resolution, borrowing or interprocedural
+  infrastructure. D04–D05 remain deferred and are not automatic bulk
+  migrations. D06–D08 remain conditional on an external-tool comparison;
+  postpone or retire overlapping work instead of creating a parallel
+  general-purpose security analyzer. Independent external runs are a valid
+  end state. No new external mandatory dependency, report adapter or CI
+  gate is approved by this scope decision.
+- For any remaining gap, choose the smallest adequate implementation:
+  external configuration/model/query first; then a narrow Doctor rule
+  or existing local analysis only when justified by measured distinct
+  value. Confirm deduplication and false-positive controls, and preserve
+  deterministic reports and resource budgets. If no justified native
+  gap remains, stop native development for that family; document external
+  coverage or owner verification instead of counting it as active Doctor
+  coverage.
 
 ### Verified state
 
@@ -1239,6 +1296,1055 @@ refreshed to `11898715`: no Doctor/dependency/xtask/toolchain/workflow
 changes; 19 newly changed owner Rust files yielded four byte-identical
 findings without AST failures. Product and owner code untouched;
 full CI not manually dispatched. Broader D09 acceptance remains open.
+
+### Scalar mutex compiler ownership — 2026-12-24
+
+Start from integrated PR #4927, main `15de809e` (merge parents
+`11898715` and `ad73f928`). The previous Doctor delta produced a
+visible P-RUST-LOCK-FOR-ATOMIC advisory on its new admission counter.
+Inspection reproduces three current production type-only advisories:
+Doctor `src/cli.rs:596` and Core `events/bus.rs:21,29`. The former
+coordinates reservation with Condvar::wait_while and notification;
+the Core lock couples receiver ownership/subscription and the
+publication check with the send operation. Simply replacing these
+fields with atomic scalars would not preserve their invariants.
+No owner code change. A tracked-source search of conventional
+scalar Mutex declarations/constructors outside Product found
+test-oriented examples and these coordinated production fields;
+no confirmed actionable independent scalar-lock defect was
+established by the type-only check. Do not repeat this search
+without new evidence.
+
+Pinned Rust/Clippy 1.100.1 on the type-correct
+`tests/fixtures/clippy_scalar_mutex.rs` replay: the default scoped
+Cargo capture contains no relevant diagnostics; explicit
+`-W clippy::mutex_atomic -W clippy::mutex_integer` produces three
+typed observations at local constructions (bool/usize/u32,
+lines 55–57). Coordinated Condvar and check-and-send fields and a
+custom Mutex control produce none. Clippy intentionally does not
+cover all field/parameter or async/custom lock shapes; their
+synchronization remains owner review. The old native type matcher
+also warns about the three independent typed locals, duplicating
+the opt-in compiler observation; it cannot establish real
+synchronization semantics for the other types.
+
+Retire this native source-only matcher rather than build a second
+partial Mutex lint or suppress the valid locks with allow attributes.
+The existing ID remains compiler-owned with the two explicit Clippy
+codes, P2 heuristic only. Ordinary native scans no longer warn from
+Mutex type declarations; explicit rule selection requires a Cargo
+capture. A real Cargo JSON import returns exactly the three opt-in
+findings with original lint codes and columns, zero from the default
+capture, and strict exit 0. Compiler diagnostics are still review
+evidence, not an automatic invitation to replace a lock.
+
+Current catalog 832/218 native (148 ordinary; 70 contract review)/
+12 compiler imports/602 owner review; no IDs added or deleted.
+Nine bounded current-source replay selections (1,174 files) report
+280 before / 277 after, all other observations and metadata equal
+after removing only these three coordinated-lock advisories;
+the seven previously measured owner selections preserve all 274
+findings on 1,172 files, zero AST parse failures. The strict six-Rust
+file delta is byte-identical at worker counts 1/4, exit 0, no new
+findings or parse failures, one matching baseline omitted. Five focused CLI tests and two hygiene tests (including the established
+JSON snapshot) passed; strict Clippy, fmt, remediation and architecture
+passed. The compiler overlap register and fixture snapshots record the
+retirement. Main refreshed to `fead1b08`; no relevant Doctor, dependencies,
+toolchain, xtask, workflow or replayed owner inputs changed.
+No Product scan, owner edits or manually dispatched full CI.
+
+### JSON clone before filter and decode — 2026-12-24
+
+Input PR #4928 `b273666` (main `fead1b08`). Pages
+`src/services/page/helpers.rs:369` clones the typed
+`Option<&serde_json::Value>` before rejecting non-object metadata.
+The rejected input can be an allocated large array or string.
+PageBuilder admin `src/browser_intent.rs:142` clones its borrowed
+JSON payload before deserializing the existing
+`SsrLocalePolicyRequest` and mapping the error; unconsumed fields
+are copied too. Pages generic artifact decoder `from_json` and
+Core API `TenantContext::get_setting` contain the same qualified
+from_value(clone) cost. These are source review candidates, not
+claims about current runtime payload size or a change to contracts.
+
+Expand two existing native IDs, no new rules:
+
+- P-RUST-ZERO-COPY-OPPORTUNITY recognizes only an explicit,
+  qualified serde_json::from_value supplied with a zero-argument
+  clone of a simple local, one local dereference, or one field on
+  a local, followed directly by map_err(...) or ok(). The existing
+  P-RUST-JSON-CLONE-FOR-STATUS remains the sole direct is_ok/is_err
+  owner. Computed/indexed clone receivers, unqualified/custom
+  deserializers, other consumers and already borrowed deserialization
+  stay out of this extension. Moving a no-longer-needed original
+  can also be correct; a borrowed Value deserializer may allocate
+  for output or call different custom visitor callbacks, so measure
+  and compare output/error behavior before changing the implementation.
+- P-RUST-CLONE-BEFORE-FILTER now reports a leading local initializer
+  using an explicit Option<&serde_json::Value> function/method parameter,
+  cloned before a pure is_object/is_array/is_string predicate on its
+  closure binding, optionally followed by unwrap_or_else. This narrow
+  leading initializer avoids local shadowing; cheap null-only rejection
+  (real SEO snapshot at meta.rs:838–839), unknown types/predicates,
+  and already-filtered input remain clean. Native direct iterator
+  iter().cloned().filter is removed: pinned Clippy default
+  iter_overeager_cloned reports the typed String iterator, corrected
+  filter-before-cloned control is clean, and no direct real production
+  matches were found in the explored non-Product paths. Leave that
+  form to Clippy instead of importing another duplicate. Record the
+  negative search and verified overlap.
+
+Typed control: exact PageBuilder locale-policy DTO fields and Pages
+metadata helper body are reproduced in
+`tests/fixtures/json_clone_ownership.rs`. With project-pinned
+serde 1.0.229 / serde_json 1.0.157 and Rust 1.100.1, independent
+borrowed implementations equal the owned implementations for
+accepted output, rejection error text, empty/null inputs and
+accepted/rejected metadata. Normal and opt-in Clippy
+redundant_clone/clone_on_copy/iter_overeager_cloned/
+unnecessary_to_owned do not flag these actual borrowed JSON
+clone/decode or Option shape expressions (the opt-in replay did
+flag unrelated fixture input construction clones). Default Clippy
+does catch the iterator-only case above.
+
+Separate locked Release allocation-counter replay uses 50,000
+128-byte strings in an ignored input field or rejected array,
+ten invocations per variant, source construction outside the
+measurement, two repeated runs with identical allocation counts.
+Total requested allocation bytes, not RSS or live bytes:
+
+| Case | Old allocations / bytes | Borrowed or filtered allocations / bytes |
+| --- | ---: | ---: |
+| Accepted DTO, large ignored field | 500,070 / 80,006,770 | 20 / 70 |
+| Rejected DTO, wrong field type | 500,080 / 80,008,330 | 40 / 1,800 |
+| Rejected metadata array | 500,040 / 80,006,440 | 30 / 6,440 |
+| Accepted small metadata object | 90 / 12,940 | 90 / 12,940 |
+
+The cost here is material (about 8 MB of allocation requests per call
+on the deliberately large ignored/rejected value); the accepted-object
+control shows why there is no universal zero-copy claim. No owner
+implementation was changed. Do not extrapolate these measurements
+to ordinary input sizes or to every reported DTO.
+
+Nine real owner selections (Modules, Page Builder, Pages, Blog,
+Sandbox, Installer, Docs, SEO, Core API), 1,298 Rust files,
+302→348 findings: 45 direct cloned-decode review locations and
+one Pages shape-filter location, all other findings identical,
+no AST failures. Examples include capability decoding in Sandbox,
+event/schedule delivery in Modules, and bulk decode in SEO.
+No native iterator-only warning removed on this corpus; new
+findings are source-level candidates, not runtime-proven defects
+or blanket speedup promises. Six targeted hygiene tests (typed
+replay, exact source boundaries, existing status and ownership
+fixtures, iterator overlap and snapshot) plus two scoped CLI tests
+passed. Strict Clippy/fmt and strict three-Rust-file delta (1/4
+byte-identical, exit 0, one baseline match, zero new/parse) passed.
+Current catalog remains 832/218/12/602. Refreshed main
+`fc036c5f`: Doctor's 61-package locked dependency closure,
+toolchain, workflow and xtask unchanged; changed PageBuilder Rust
+file replayed with zero findings, byte-identical. Product not
+scanned, owner code untouched, no manually dispatched full CI.
+
+### JSON selected-field fallback and cloned array projection — 2026-12-24
+
+Input PR #4928 `72a2a41`. Six actual source-review locations extend
+the preceding deep JSON clone work. PageBuilder admin
+`browser_intent.rs:131,441` and `capability_access.rs:227` select
+a nested patch/stroke, clone it, or clone the same entire payload
+when that field is absent, then decode it. Two named stroke owners
+are immediately consumed by the adjacent from_value(...).map_err
+initializer. Avoiding the input clone must not turn a present null
+or malformed nested field into the whole-payload fallback.
+
+SEO `services/meta.rs:844` clones the array of translation snapshot
+values before per-item deserialization; Search `dictionaries.rs:681`
+and Modules `governance/upload.rs:341` clone a whole JSON array before
+collecting string projections. The latter two can recursively copy
+even non-string entries that will be discarded. Blog discussion's
+non-JSON child collection clone is a negative control, not evidence
+for this rule.
+
+Expand the existing P-RUST-ZERO-COPY-OPPORTUNITY for exactly
+`local.get("literal").cloned().unwrap_or_else(|| local.clone())`
+feeding qualified from_value with direct map_err/ok, or the adjacent
+named local consumed in the next local initializer. Require the
+same simple receiver, literal key, no intervening statement or
+general binding inference. The existing direct clone/status
+boundaries stay unchanged.
+
+Expand P-RUST-INTERMEDIATE-COLLECT for immediately collected
+filter_map projections of a cloned JSON array through
+unwrap_or_default().into_iter(). Three bounded forms: explicitly
+typed serde_json::Value row read and as_array, qualified parsed JSON
+followed by a direct local as_array().cloned() callback (strings
+only), and Value::as_array followed by a direct qualified per-item
+from_value match (decode only). The string consumer must be the
+exact as_str().map(ToOwned::to_owned or ToString::to_string) shape.
+No general clone/iterator inference or lazy uncollected iterator,
+unknown input/projection or already borrowed traversal; the typed
+controls preserve missing/non-array behavior, ordering, invalid
+entries and decoded output/error semantics. No owner implementation
+change or automatic repair.
+
+Pinned Rust/Clippy 1.100.1, serde 1.0.229 / serde_json 1.0.157:
+type-correct controls using the actual KeyStroke/ModifierState
+fields, the SEO translation input DTO fields, and Search/Modules
+string projection are retained in
+`tests/fixtures/json_selected_copy.rs`. Present null/invalid stroke
+is rejected even when a valid whole payload is available; absent
+stroke falls back to the root. Array replay compares accepted
+strings (including repeated values) and records the ordered
+per-entry decode successes/errors instead of logging, to verify
+both accepted and rejected outcomes. Default Clippy plus explicit
+redundant_clone, clone_on_copy, iter_overeager_cloned,
+unnecessary_to_owned and needless_collect emitted no diagnostics
+on the typed replay. The earlier iterator-only overlap remains
+owned by Clippy.
+
+Independent Release allocation-counter replay with large ignored
+or rejected input (50,000 x 128-byte strings), ten calls per variant,
+two repetitions with identical counts; total requested allocation
+bytes, not live bytes or peak RSS. Input construction is outside
+measurement. No wall-time claim (local build contention varied).
+
+| Case | Old allocations / requested bytes | Borrowed allocations / requested bytes |
+| --- | ---: | ---: |
+| KeyStroke present nested field | 500,150 / 80,013,290 | 20 / 50 |
+| KeyStroke root fallback | 500,150 / 80,013,290 | 20 / 50 |
+| Strings, rejected nested array | 500,090 / 80,003,100 | 40 / 990 |
+| Strings, only accepted small strings | 70 / 1,020 | 40 / 990 |
+| Translation accepted/rejected entries, large ignored fields | 1,000,210 / 160,027,300 | 80 / 8,580 |
+
+This deliberately large replay demonstrates material copy cost,
+not a runtime payload-size claim or a universal speedup. Output
+ownership, error logging, malformed-present vs missing behavior and
+custom Deserialize contracts must be checked by the owner.
+
+Ten current real selections (previous nine plus Search), 1,411 Rust
+files, 385→391 findings: three selected decodes and three array
+projection locations, no other changes or AST parse failures. Seven
+focused tests (six hygiene, one CLI), strict Clippy, fmt, remediation
+and architecture passed. Strict four-Rust-file delta exit 0 at 1/4
+workers, byte-identical, no new findings/parse failures, one baseline
+match. Catalog unchanged 832/218/12/602. Refreshed main
+`70adc6da`: relevant Doctor source, dependency, toolchain, xtask
+and workflow inputs unchanged; 29 changed Blog/Pages Rust files
+replay with 12 identical findings and zero parse failures. Product
+not scanned, owner code untouched and full CI not manually dispatched.
+
+### File-local repeated sorting keys and optional position lookups — 2026-12-24
+
+Input PR #4928 `fbce6f8` (main `70adc6da`). Real witnesses:
+Marketplace Balance `reversal.rs:271,685` sorts through the
+same private file-local `entry_sort_key` that returns
+`(Uuid, Uuid, String, String)`, materializing account and direction
+labels. Existing direct sort-key checks missed both a bare helper
+function reference and the callback forwarding a borrowed field.
+Commerce `checkout_plan_builder.rs:672,689` and
+`checkout.rs:1279,1296` map adjustments/tax lines into result
+records whose optional line item ID triggers a linear position
+search of the captured cart line items. This can multiply outer and
+inner collection sizes. No owner or Product code change.
+
+Expand two existing native IDs. P-RUST-ALLOCATING-SORT-KEY follows
+only a unique attribute-free private file-root helper with a single
+immutable reference argument, explicit String or flat tuple
+(including the String-returning converted component), expression-only
+body and the already supported direct conversion shape. Direct
+sort_by_key/sort_unstable_by_key statements in root free functions
+or direct impl methods receive either the bare function reference
+or a unary callback forwarding the item or its borrowed named
+field. Exclude cached keys, computed arguments, helper shadowing by
+parameters/generics/preceding local patterns, unknown macro binding
+or local items and nested modules. First identify possible allocating
+helpers; files without them do not get a binding/body scan. No
+transitive call analysis. The clone-only balance.currency_code
+case remains owner review rather than assuming an arbitrary clone
+allocates; the real Channel predicate position sort handles at
+most five constructed predicates, so do not add a generic sort
+linear-lookup rule on that small bounded case.
+
+P-RUST-REPEATED-LINEAR-LOOKUP adds direct iter/into_iter mappings
+whose struct result leading field resolves an optional named
+outer field with and_then. The unshadowed callback key is compared
+with an inner item's named field in a captured local/one-field
+collection's direct iter().position predicate. Allow its
+expression-only block wrapper. Other predicates, row-local lists,
+computed or different keys, index lookups, preceding field effects
+and nonleading arbitrary searches remain out. Preserve absent or
+missing keys, first-match semantics for duplicates and outer
+order; measure actual collection sizes. Report advice, not rewrite.
+
+Pinned Rust 1.100.1 `clippy-driver` default plus explicit
+unnecessary_sort_by/redundant_clone/map_entry emitted no diagnostics
+for the typed old or control shapes. Release typed replay models the
+real Marketplace field ordering with u128 identity components
+(equivalent ordered identity test inputs) and the actual
+account/direction enum labels, 10,000 deliberately mixed rows;
+stable old, cached-key and borrowed tuple comparator produce exactly
+the same row order including ties. Two repeated allocation-counter
+runs, input setup outside the measurement (total requested allocation
+bytes, not RSS):
+
+| Sort | Allocations | Requested bytes | Two wall observations (ms) |
+| --- | ---: | ---: | ---: |
+| Owned helper key | 577,685 | 8,036,679 | 14.012 / 25.723 |
+| Cached owned keys | 20,001 | 1,218,333 | 3.801 / 5.941 |
+| Borrowed comparator | 1 | 480,000 | 1.210 / 3.066 |
+
+Commerce replay uses 5,001 line items (including a duplicate)
+and 5,000 optional references, including missing and absent IDs.
+Identical first-match positions and outer order. Linear
+12,826,677 equality comparisons vs 5,001 indexed construction
+attempts and 4,705 present-key lookups (operation counts, not an
+equivalent raw hash-comparison count). Linear requested allocation
+80,000 bytes vs indexed 350,352 bytes; measured 11.964/17.687 ms
+vs 0.527/0.454 ms. An index consumes more memory and may not help
+small carts; no extrapolation to actual production cardinalities.
+The typed test replay retains tie order and missing/duplicate key
+controls; no business logic is changed.
+
+Thirteen non-Product selections (previous ten plus Commerce,
+Marketplace Balance and Channel): 1,879 Rust files, 523→529
+findings, exactly four optional-position and two helper-sort
+advisories, all prior observations identical, zero AST parse
+failures. Five focused hygiene and one CLI test passed, strict
+Clippy/fmt/remediation/architecture passed, strict four-Rust-file
+delta exit 0, matching baseline one, no new findings or parse
+failures and byte-identical at 1/4 workers. Catalog unchanged
+832/218/12/602. Main refreshed to `19de1133`: no relevant Doctor
+source/dependency/toolchain/workflow/xtask changes; ten updated
+non-Product Channel/Search Rust files yield 12 byte-identical
+findings (two Product-named Search sources not replayed). No Product
+changes or manual full CI. These are six source-level review
+locations; the measured costs are controlled typed replays, not
+runtime-reproduced business defects.
+
+### D09: tracked report destination safety and package evidence — 2026-12-24
+
+Automatic Doctor acceptance of the previous scope has now completed.
+[PR #4928, run 51463321122/job 159043045861](https://github.com/RusTokRs/RusTok/actions/runs/51463321122/job/159043045861)
+checked the exact synthetic merge `ea11481f7d6fd017414e7e2f5f1fa9903b311574`
+of head `0557d065aaf93c8afdd6ebe9a1d9fc2a68a29d58` into
+`19de1133a8b04d02f031f83990fe2ce1a5c8d51e`; its tree has no file
+delta against that head. Locked package tests passed **644 / 0 / 6**
+(349 library, 103 CLI, 162 hygiene, 30 logic); strict review of 11 Rust
+files found zero new findings, one baseline match. The earlier
+[final #4927 Doctor job](https://github.com/RusTokRs/RusTok/actions/runs/51451712136/job/159000115828)
+checked `8cfbed36bdb04118549f8a45b7088fee3991c51d`, the synthetic
+merge of `ad73f928` into `11898715` before integration as `15de809`;
+637 / 0 / 6 package tests passed and the strict gate passed with one
+P2 scalar-mutex advisory subsequently retired by #4928.
+These are version-specific package results, not all-workspace CI.
+
+The report preflight already rejects Rust sources, Cargo inputs, Git
+metadata and hard-link aliases, but could still truncate tracked non-Rust
+content. On an isolated Git checkout using the actual Doctor README and
+main.rs copied from `0557d06`, with an uncommitted documentation addition,
+`hygiene --path source.rs --markdown-report README.md --json` returned
+0 and overwrote the README (its SHA-256 changed). The new binary returns
+2, emits no report/JSON, and preserves its bytes and Git index.
+
+Check requested entries and resolved destinations against the current
+checkout's index with one literal-pathspec Git query for up to six
+relative paths. Tracked staged additions and missing files are refused
+before any report is written. A symlink to a tracked target and a
+tracked symlink to an external report are both refused; an ordinary
+untracked report, including a literal glob-like name, can still be
+created or updated, and an untracked external alias is supported.
+The guard is not a concurrent filesystem/index lock. Explicitly export
+to an untracked path first if a versioned report is desired.
+
+No rule IDs or scanner producers change. Seven focused CLI tests
+passed, including two new regressions, Git snapshot report parity,
+existing Git metadata safeguards and untracked output controls.
+Strict Clippy and formatting passed. Captured main
+`d9416d5d73c34c8c56be1e737fcc341e1472b744` retains identical Doctor,
+catalog, dependency, toolchain, CI and xtask inputs. On 35 refreshed
+non-Product Rust files from the prior selections (14 manifests,
+one Product-named source excluded), old worker-1 and new worker-4
+JSON/CSV/Markdown/patch are byte-identical, with 23 findings and
+zero parse failures; rebuilt xtask matches every format and refuses the
+same tracked README with exit 2. Strict two-file delta exits 0 with
+three matching baseline findings, no new findings or parse failures,
+byte-identical at one/four workers. Remediation and architecture gates
+passed. No owner or Product edits, no manual full CI.
+The newest package run remains automatic after publication.
+### D09: integrated #4927 evidence and bounded hotspots streaming — 2026-12-24
+
+[PR #4927](https://github.com/RusTokRs/RusTok/pull/4927) was integrated
+as `15de809e4be403a84745aa3f47249e9046a4f718`. The completed
+[Doctor job 159000115828, run 51451712136](https://github.com/RusTokRs/RusTok/actions/runs/51451712136/job/159000115828)
+checked out `8cfbed36bdb04118549f8a45b7088fee3991c51d`, the merge of
+`ad73f928c9f39f42f13a64c3e1547d649aff572c` into `11898715`.
+Both checkout and integrated commit resolve to the same Git tree
+`f1bf09de9d2fd494d030984fc711401b1cd8b428`; `git diff --exit-code`
+confirmed identical contents. The locked Doctor package suite passed
+637 tests (349 library, 102 CLI, 156 hygiene and 30 logic), zero failed,
+six ignored. The actual-parent strict gate passed with the expected
+nonblocking scalar mutex/condition-variable advisory. This is exact
+integrated Doctor evidence, not a green overall workflow or a test of
+later main, whose Cargo inputs changed.
+
+At input main `579014d00481aed6bfbd9ba6ed7618ddea3e3427`, hotspots' separate
+streaming reader still accumulated each entire physical line (and the
+first 20 lines for lexical generated-file classification). A single large
+line could grow its allocation proportionally to source length; a large
+header could also multiply allocations in the lexical mask. These are
+Doctor input-resource defects, not owner-code findings.
+
+The body now counts physical lines in fixed 8 KiB chunks, retaining only
+the at-most-three-byte incomplete UTF-8 suffix between chunks. All bytes
+are validated, including excluded generated-file bodies; malformed or
+truncated UTF-8 remains an operational failure. Newline accounting is
+checked, counts a nonempty unterminated final line exactly once, and
+preserves CRLF and empty-file behavior. The generated-file decision still
+uses the full lexical first 20 physical lines (or EOF if shorter); its
+retained input is bounded to the existing 2 MiB lexical byte envelope,
+with a one-byte overflow probe. An oversized header fails with exit 2
+and no ranking rather than guessing from a truncated marker. No full-body
+byte/line cap, independent lexer, new dependency, diagnostic ID, or report
+schema change. Staged reads preserve the existing Git framing and cleanup.
+
+Locked Debug standalone replays on the same fixtures (one fresh child
+per measurement, wait4 peak RSS): a 32 MiB body line ending in CRLF
+followed by an unterminated final line returns identical JSON
+(22 physical lines) and exit 0, working tree 40,064→8,832 KiB and staged
+40,320→8,832 KiB. The 16 MiB generated-header fixture now returns exit 2
+without partial stdout (89,208→9,400 KiB). Observed body wall times rose
+from 0.079→0.273 s working tree and 0.089→0.401 s staged in Debug; this
+is a bounded-memory tradeoff, not a general release throughput claim.
+The ordinary Doctor source hotspots JSON remained byte-identical.
+
+Scoped Rust 1.100.1 evidence: locked `cargo check -p rustok-doctor`,
+strict package Clippy, format check, diff remediation/architecture gate,
+two new unit cases and seven filtered hotspots CLI cases passed. The
+strict changed-only-new source delta scanned two Rust files with zero
+findings or parse failures, exit 0 and identical JSON at requested
+workers 1/4 (small selection remains serial). Coverage includes the exact header limit/overflow, split
+four-byte UTF-8 and invalid tails, long body, generated/late markers,
+working-tree/index separation, and existing report bytes. Full workspace
+and package test runs remain with the maintainer/automatic CI. No Product
+or owner edits/scans, no manual full CI, and no broader D09 completion.
+Main refreshed to `3bb797f236197c7b8fa81c0f09e272f36291a243`; Doctor,
+workspace manifests/lock, toolchain, xtask and CI inputs are unchanged.
+
+### D09: integrated #4928 and relocated Git metadata safety — 2026-12-24
+
+[PR #4928](https://github.com/RusTokRs/RusTok/pull/4928) is integrated as
+`e83f4ae82c28481c32df303af861403a5dfa63b5` (final PR head
+`8aacb91a1bc1096492924a84510ba386cdae1519`). The scalar-mutex compiler
+ownership, deep JSON clone and selected-field/array reviews, file-local
+sort/position reviews, and tracked-report protection are retained. The
+preceding direct-main hotspots streaming change is also present. At the
+start of this slice, automatic final-head CI run `51515500428` and
+integrated main CI run `51515543600` were pending. The earlier 644-test
+Doctor job remains prior-head evidence, not a test of this merge.
+
+On the integrated `e83f4ae8` standalone Debug binary, a selected-source
+report with `GIT_INDEX_FILE` set to an existing alternate index outside
+`.git` returned 0 and replaced its Git index bytes with CSV. With
+`GIT_OBJECT_DIRECTORY` pointing to a separate primary object store, a
+writable real loose blob in that store was likewise overwritten by CSV.
+A report to the alternate index's initially absent `.lock` path returned
+0 and created a bogus lock, which can prevent subsequent Git writes.
+These are isolated Git fixture replays, not changes to the real checkout.
+The earlier tracked-file and Git administrative-directory checks were
+insufficient because these paths need not be tracked or under `.git`.
+
+The shared report preflight now additionally resolves the actual index
+and primary object directory through `git rev-parse --path-format=absolute
+--git-path`. Protect the index identity and its `.lock` spelling, including
+missing files and resolved aliases, and all descendants of the actual
+primary object directory. A missing alternate index parent is allowed
+because a destination there cannot pass existing output-parent admission.
+An unrelated untracked report is still writable. This is a read-only
+metadata lookup, not an index/filesystem lock or a survey of other Git
+repositories and external alternate object stores. Existing report schema,
+source producers, catalog and all input selection remain unchanged.
+
+The same three isolated replays now exit 2 before stdout/reports: index
+and blob bytes preserved, no false lock created, original blob readable by
+Git. The ordinary untracked report exports byte-identical JSON, CSV,
+Markdown and patch; on the real Doctor src selection (48 files, 19 total
+findings, zero AST failures) all four formats remain byte-identical.
+The catalog output remains identical (832/218/12/602). Three new
+regressions cover relative/absolute relocated paths, object/index symlink
+aliases, absent locks and indexes, missing index parent, all output modes,
+preflight ordering and normal untracked control. All 13 filtered report
+output CLI tests passed (Rust 1.100.1 locked). Strict package Clippy,
+formatting, diff remediation and architecture checks passed. The
+strict only-new delta on two Rust files returned 0 with three baseline
+matches, no new findings or AST failures and equal JSON at requested
+workers 1/4 (small selection is serial). No new diagnostic IDs, owner or
+Product modifications/scans, nor full test or manual CI dispatch.
+Broader D09 remains open.
+
+### D09: flat recursive expression-token admission — 2026-12-24
+
+Input main `1324891f6f3939b02a3592490b4c5e99a8ff73c7` retains #4928,
+the bounded hotspots reader and relocated Git metadata protection. The
+integrated #4928 automatic CI run `51515543600` was subsequently canceled;
+retain the earlier exact-head 644-test Doctor evidence separately.
+
+The common parser guard bounded physical groups and punctuation, but seven
+balanced source fixtures still aborted the scanner worker with stack
+overflow on the locked Debug baseline (Rust 1.100.1, no core dump):
+
+- 1,024 chained `return` keywords;
+- 512 chained `break` keywords;
+- 1,024 chained `yield` keywords;
+- 1,024 right-associative plain assignments;
+- 1,024 nested `if` conditions without enclosing groups;
+- 8,192 flat `else if` clauses;
+- 8,192 chained `as` casts.
+
+These are reproduced analyzer failures, not owner-code defects or claims
+that the fixtures type-check. Each contains an independent lexical include
+observation; the process previously aborted instead of returning a report.
+The ordinary baseline completed shallower controls (128 for all witnessed
+shapes). Deep boolean/method/angle chains remain covered by the existing
+punctuation guard.
+
+Add a third independent active-expression token budget of 128 to the same
+masked, fixed-frame lexical preflight. It recognizes plain `=` and exact
+`if`, `return`, `break`, `yield` and `as` keywords, not substrings of names,
+raw identifiers, equality, match arrows or compound assignment punctuation
+already covered by the existing guard. Child frames contribute to the
+active total; closing groups, independent statement/brace boundaries and
+sibling commas retire the corresponding costs. `else` and `as` after a
+brace keep the outer chain active. Attached opaque macro token trees,
+comments and literals remain outside the flat token counts. The original
+physical/punctuation budgets and diagnostics are unchanged. This remains a
+conservative syntax admission envelope, not type checking or a guarantee
+against every possible parser/visitor recursion shape.
+
+Hygiene reports the new token-limit error at its original line with lexical
+findings intact; strict gates exit 2. Both selected pagination inputs and
+the optional Cargo highlighted-statement parser reuse the same admission.
+A selected abusive highlight fails before capture acceptance; unselected
+fragments do not consume parser work. No rule, dependency, producer,
+source mutation, or report schema change.
+
+Focused tests on pinned locked Rust: three source guard tests, three
+filtered CLI recursion tests (including 27-file serial/parallel regression
+with all seven formerly fatal sources), and the Cargo highlight regression
+passed. Both source and DTO reject the new shape in pagination review.
+The separate 128-token exact boundary, independent guard statements,
+raw identifier/marker/opaque macro controls, match arrows, and accumulated
+nested-frame cost are covered. Strict package Clippy, formatting, diff
+remediation and architecture checks passed. The strict changed-only-new gate (three Rust files) returned 0, no new/matching
+findings or parse failures; JSON equal at requested workers 1/4 (small
+selection remains serial). The same 1,172 real Rust files across Modules,
+Page Builder, Pages, Blog, Sandbox, Installer and Docs retain 319 total
+findings, seven byte-identical worker-4 reports and zero AST failures.
+No Product scan, owner edit, package-wide test or manual full CI dispatch;
+D09 remains open.
+
+### D09: bounded native finding evidence materialization — 2026-12-24
+
+Input main `9046f0bd0f4c125f6aff77cfc6becbd326ab608d`. The per-version
+source admission and syntax bounds did not bound repeated diagnostic
+payloads: every native occurrence cloned its full physical source line.
+A single admitted line containing 5,000 `include!("local.rs");` occurrences
+(105,001 source bytes with newline) caused an allocation abort even in
+summary-only mode under a 384 MiB process address-space limit (isolated
+Debug standalone, locked Rust 1.100.1). At 1,000 and 2,000 occurrences the
+baseline returned strict exit 1, with 38,532 and 101,936 KiB maximum RSS;
+the 5,000-occurrence process aborted at 383,556 KiB. A separate admitted
+AST fixture containing 2,000 same-line unsafe Send implementation statements
+also emitted 2,000 observations. These are synthetic analyzer amplification
+replays, not new findings in owner code or Rust type-validity claims.
+
+Bound native finding materialization independently to 32 MiB accounted
+bytes per current/staged/baseline source version. Charge the `Finding`
+record slot and actual path/content/message/fix byte lengths before copying
+full source evidence. Lexical and AST findings share the same budget; the
+comment-marker rules charge and preserve their original (unmasked) lines
+without first materializing a different line. No content truncation,
+occurrence deduplication, changed rule IDs, or weakened baseline equality.
+The cap is applied to raw native findings before report selection/filtering.
+
+Exhaustion is a typed scan failure: discard that incomplete native record
+set and fail the CLI operation with exit 2, naming the target, snapshot
+phase and line before writing stdout or any requested report. The existing
+ordered worker failure path handles parallel scans; an exhausted baseline
+cannot silently establish a comparison. The finding-only library entry
+point returns no record set for this rejected version, consistent with its
+existing best-effort source admission behavior. The optional compiler
+capture keeps its independent evidence budget; this cap is neither a
+process-wide RSS bound nor an aggregate report storage limit, and does not
+claim every AST intermediate or preview allocation is bounded.
+
+Same-input Debug replay under the same 384 MiB limit: the 1,000-occurrence
+case remains strict exit 1, with byte-identical summary (38,532→38,688 KiB).
+The 2,000- and 5,000-occurrence cases now return exit 2 before stdout,
+101,936→47,204 KiB and 383,556→51,380 KiB peak RSS respectively. These are
+single wait4 observations, not portable memory or throughput thresholds.
+The ordinary seven-source-selection corpus (1,172 Rust files in Modules,
+Page Builder, Pages, Blog, Sandbox, Installer and Docs) retains 319 findings,
+zero AST failures and byte-identical JSON at four workers.
+
+Two focused unit tests and two CLI tests cover lexical and AST rejection,
+1,000 retained same-line observations with exact full content, comment
+markers, serial/parallel deterministic error, prior report preservation,
+summary-only, and staged/current versus baseline snapshots. Existing
+malformed-source parity and recursive-token CLI controls passed. Strict
+package Clippy, formatting, diff remediation and architecture checks passed.
+Strict changed-only-new delta on four Rust files returned 0 with three
+matching baseline findings, zero new findings or parse failures, and
+identical JSON at requested workers 1/4 (small selection remains serial).
+No new dependency, diagnostic ID, owner or Product edit/scan, or manual
+full CI dispatch. Main refreshed to `ac4f83655d0fab3319e85409e7413b3ca30c91bb`;
+Doctor, pinned build inputs, verification configuration and selected owner
+inputs are unchanged. D09 remains open.
+
+### D09: aggregate retained-report admission — 2026-12-24
+
+Input main `f900fd1adec0a8e9d2a079637952e76089b340d6`. The prior 32 MiB
+native finding budget independently bounded each source version but not the
+completed results retained for a single report. In an isolated Debug replay
+with 21 files of 1,000 same-line include occurrences each (441,021 source
+bytes total), every file fits the native finding envelope individually.
+Under a 384 MiB process address-space cap the baseline still aborted from
+allocation failure with one and four requested workers. The smaller five-
+and twelve-file fixtures completed but retained the full accumulated result.
+This is an analyzer resource defect, not a new owner code finding.
+
+Introduce a 128 MiB shared accounted completed-report budget, separate from
+active source admission and per-version native/optional import bounds. A
+worker first filters scope, cancels matching baseline occurrences and
+applies report filters. Charge retained result slots, full native/imported
+finding record and payload lengths (including compiler evidence-code text),
+current/baseline coverage failure text, and patch source snapshots and path
+keys if retained. Reuse the native finding byte-accounting helper so both
+paths preserve the same full evidence semantics. Atomic reservation either
+admits the entire result or marks the report budget irreversibly exhausted.
+Workers discard retained successes and continue remaining source checks
+without accumulating more report payloads so the same earliest target
+error and Git reader cleanup semantics survive an exhaustion race. An
+otherwise successful scan returns operational exit 2 before any report or
+stdout; no partial aggregate, content shortening, new ID or report schema
+change. Canceled baseline and filtered-out findings do not consume this
+completed-report budget.
+
+Same-input, one-run locked Debug replays with the same 384 MiB virtual
+address-space limit and wait4 peak RSS (KiB):
+
+| Files / requested workers | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 5 / 1 | 1 / 124,656 | 1 / 124,528 |
+| 5 / 4 (serial) | 1 / 124,720 | 1 / 124,584 |
+| 12 / 1 | 1 / 274,920 | 2 / 167,356 |
+| 12 / 4 (serial) | 1 / 274,944 | 2 / 167,032 |
+| 21 / 1 | abort / 383,936 | 2 / 168,640 |
+| 21 / 4 | abort / 312,580 | 2 / 240,852 |
+
+Admitted five-file summaries are byte-identical. Both over-limit workloads
+return the same explicit resource error and no partial report at 1/4
+workers. These observed bounds concern accounted retained results, not a
+portable RSS limit, throughput threshold or guarantee against arbitrary
+process limits. Additional probes at 8/16/32 requested workers under that
+same artificial address-space cap still abort on the 21-file stress case;
+32 requested workers (21 actually used) can also fail on 21 clean files.
+Transient finding/source work, allocator arenas, regex state and thread
+stacks are not controlled by the aggregate retained-result budget. Record
+this unresolved high-concurrency limitation separately; do not claim all
+D09 resource exhaustion resolved. Use lower worker counts for tightly
+constrained environments pending further measured active-work admission.
+
+Two new scoped unit tests verify exact-limit concurrent reservation, sticky
+exhaustion, and accounting of compiler/patch/failure data. Two new CLI tests
+verify real over-limit report rejection and existing report preservation,
+filter/baseline-cancellation controls, and identical earliest source error
+at workers 1/4 despite concurrent accumulation. The two prior per-source
+finding budget controls and weighted source/index/baseline control also
+passed (seven focused tests total). Strict Doctor package Clippy,
+formatting, diff remediation and architecture checks passed. Strict three-file delta returned 0, three baseline matches, zero new
+findings/AST failures, byte-identical worker 1/4 JSON (small scan serial).
+Seven non-Product real selections (1,172 Rust files, 319 findings, 257,960
+JSON bytes) remain byte-identical at workers 4 without AST failures.
+No rule/owner/Product change, manual full CI or package-wide tests. D09 stays
+open; this is a completed retention slice, not overall resource acceptance.
+Main refreshed to `67bb17cfda8e240fd0c94bd3b507f95050bcf8e5`; Doctor,
+pinned build/verification inputs and selected owner inputs are unchanged.
+
+### D09: bound expanded compiler finding evidence — 2026-12-24
+
+Input main `a05051a2f4d30b9619d34bc3fdc6da0c8a3848f6`. The Cargo
+capture's retained observation budget pays for code, source span text and
+record slots, not the repeated selected report path or the rendered lint
+message/fix in each final finding. The prior 128 MiB completed-report
+budget is too late to prevent this per-version amplification. Reproduce
+with a selected 225,000-byte Rust comment-only source, 45,000 unique
+synthetic Clippy observations and a 2,961-byte relative path. The
+144,697,831-byte line-delimited capture fits the individual record and
+retained observation limits. This is a bounded-import stress fixture,
+not a claim that Clippy emits these observations for comments.
+
+Introduce an independent 32 MiB per-source budget on expanded compiler
+findings, before cloning the full path, source content, lint message,
+fix and code. Use the same accounted payload function used by native and
+completed-report admission. Only unique report identities (line, column,
+compiler code) are charged, and only after exact source-span validation.
+After exhaustion, continue validating additional span identities without
+materializing another finding; a stale conflicting span still takes
+precedence over the budget failure. Otherwise return operational exit 2
+before stdout or any report write, independent of report filtering or
+summary mode. Neither the source-verification observation budget nor the
+native materialization budget is changed.
+
+One-run locked Debug stress replay (virtual address-space cap, wait4
+peak RSS in KiB, single worker):
+
+| Address-space cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 192 MiB | abort / 188,860 | 2 / 67,136 |
+| 384 MiB | 2 aggregate budget / 212,944 | 2 import expansion / 67,268 |
+
+The exact-limit unit covers repeated path/code cost, duplicate span
+identities and stale evidence after budget exhaustion; the Linux CLI
+fixture covers an expanded budget violation with all destinations still
+untouched. Two compiler units and seven targeted Cargo-diagnostics CLI
+tests passed. The strict three-file delta has zero new findings, zero
+baseline matches or parse failures and byte-identical worker 1/4 JSON.
+The seven previous non-Product selections still produce identical
+reports (1,172 files, 319 findings, 257,960 JSON bytes). Locked Doctor
+Clippy all-targets with warnings denied passed.
+
+High worker-count active allocation remains open. Under the previous
+384 MiB cap, constraining the test process's glibc arenas externally
+(`MALLOC_ARENA_MAX=2`, not a production requirement) allowed clean
+input at 32 requested workers and the 21-file stress replay at eight,
+but the stress replay still aborted at 16/32. A trial quadratic
+line-length admission weight controlled the stress case at 16/32 with
+the external arena setting, but regressed the existing four-worker
+default-allocator replay. Reject that change rather than trading one
+failure for another. No new diagnostic ID, dependency, owner or Product
+scan/change, manual full CI, or full package/workspace test. D09 remains
+open; this slice bounds a distinct compiler evidence expansion path.
+
+### D09: close ancestor directory descriptors during discovery — 2026-12-24
+
+Input main `4defbe83f0287766d0f45242342957b8d25953bf`. The shared
+filesystem selector recursively called itself while iterating each
+ancestor's `ReadDir`. A valid selection only 128 directories deep
+therefore exhausted the process open-file limit before either hygiene
+or hotspots could read its Rust sources. Reproduce with two Rust files
+(one deep and one at the root), excluded child directories and an
+ancestor directory symlink. Both commands returned operational exit 2
+with `Too many open files` at 32 and 64 available descriptors; both
+succeeded at 1,024. This is a discovery/resource defect independent of
+the earlier per-source, compiler and completed-report budgets.
+
+Replace recursive descent with a depth-first pending path worklist.
+Enumerate one directory at a time; no ancestor `ReadDir`, `DirEntry`
+or recursive stack frame remains while opening the next directory.
+Preserve explicit file selection and skip descendant symlinks and
+`target`, `node_modules`, `.git` directories exactly as before.
+The shared target set still sorts and deduplicates all paths. Propagate
+directory enumeration and entry metadata errors with path context; no
+partial selection is emitted. Git index/diff selection remains separate
+and unchanged. The worklist is not a bound on the number or total bytes
+of selected/pending paths, nor on all process file descriptors.
+
+With the same fixtures and caps (32, 64, 1,024), the locked Debug
+candidate returns exit 0 for both commands, with JSON byte-identical to
+the baseline at 1,024. The Linux CLI regression exercises a 128-deep
+selection with a limit of 32 descriptors, a sibling branch, excluded
+directories, symlink cycle and file alias, explicit file selection, and
+complete hygiene/hotspots report parity against the uncapped invocation.
+The new regression, seven hotspots controls, and two crate-selection
+controls passed (ten focused tests). Locked warnings-denied Doctor
+Clippy all-targets, formatting, strict delta and remediation/architecture
+checks passed. The two-file strict delta returned zero new findings,
+three baseline matches, zero parse failures and identical 1/4-worker JSON.
+Seven previous non-Product selections give identical reports at both
+entry points: 1,172 scanned/ranked files, 319 hygiene findings and
+257,960/165,150 hygiene/hotspots JSON bytes respectively.
+
+No new rule, dependency or owner/Product scan/change, full package or
+workspace test, or manual full CI dispatch. D09 stays open: high worker
+active allocation and total discovery/report input bounds remain
+separate resource questions; the directory-depth descriptor defect is
+resolved.
+
+### D09: bound retained manifest dependency context — 2026-12-24
+
+Input main `a09dbe3ffbc8582cd2ee33c62bb7ace520925fcb`. The previous
+1 MiB manifest input bound limits individual files but not the
+normalised dev-only dependency sets or missing ancestor paths retained
+throughout one source selection. Reproduce with 120 clean Rust files
+in separate directories, each with an admitted 984,019-byte synthetic
+manifest containing 4,800 long, unique dependency keys. Identical
+manifest contents are deliberately reused across the directories; the
+Rust inputs themselves are only 14 bytes each. The baseline aborts at
+a 128 MiB process address-space cap before source analysis; it succeeds
+at 384 MiB while retaining the expanded context. This is a metadata
+retention defect, not a new owner code finding.
+
+Introduce a shared 32 MiB accounted manifest-context budget for current
+and baseline snapshots. Charge retained manifest map record slots, paths,
+normalized dependency-name slots and bytes after bounded per-manifest
+parsing, before retaining the context. Charge each absent lookup path
+and record slot once while its snapshot's negative cache is live; release
+that cache before loading the other snapshot. Positive contexts remain
+charged across both loads because both are needed for baseline comparison.
+A budget violation returns operational exit 2 before workers or any
+report destination is opened, rather than guessing a dev-only context or
+truncating its dependency set. Finish the lazy Git reader on both
+successful and failed loads; preserve the primary error and report any
+cleanup failure. This limits accounted cached metadata, not the transient
+TOML parser, Git selection, allocator capacity, or total process memory.
+
+Same-input locked Debug single-worker replay (virtual address-space cap,
+wait4 peak RSS in KiB):
+
+| Address-space cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 128 MiB | abort / 118,136 | 2 / 50,112 |
+| 384 MiB | 0 / 164,492 | 2 / 50,052 |
+
+The candidate reports the same manifest-context budget exhaustion at
+`crate_031/Cargo.toml` under both caps, with no partial stdout. The unit
+test exercises exact combined snapshot accounting, duplicate context
+lookup and release of missing-path reservations, including negative-cache
+exhaustion. A CLI fixture admits 18 current contexts alone, rejects
+combined current and baseline contexts without altering report files,
+and rejects the staged-only expanded context. One unit and 15 targeted
+manifest-related CLI tests passed, including malformed and oversized
+manifests, staged context, manifest-only scope changes, rename and nested
+boundaries. Locked warnings-denied Doctor Clippy, formatting and
+remediation/architecture checks passed. The strict two-file delta reports
+three baseline matches, no new findings or parse failures, identical
+worker 1/4 JSON. Seven previous non-Product selections preserve all
+1,172 files, 319 findings and 257,960 report bytes. No new diagnostic ID,
+dependency, owner/Product edits or scans, manual full CI dispatch, or
+full package/workspace tests. D09 remains open for active high-worker
+costs and other total selection/metadata input bounds.
+
+### D09: bounded Git metadata command capture — 2026-12-24
+
+Input main `39102818e4d4b0efffa5694b0990293e02a07057`. Non-batch
+Git queries used `Command::output()` and held complete, unbounded stdout
+and stderr before applying Rust path selection. Reproduce with a real
+Git index containing 45,000 long index-only non-Rust paths (one shared
+blob and no working-tree copies). The staged raw metadata stream is
+115,785,000 bytes; the previous Doctor successfully returned an empty
+Rust selection at a 384 MiB virtual address-space limit despite
+collecting all metadata. At a 128 MiB limit Git itself ran out of memory
+loading the index, before Doctor could receive the selection. No owner
+code finding is implied by either stress result.
+
+Replace unbounded capture for the shared non-batch Git command entry
+point with independently admitted 32 MiB stdout and 1 MiB stderr.
+Retain byte-exact output (including native path bytes and NUL records)
+up to the limit, including exact-limit EOF. Drain both pipes concurrently
+with bounded buffers and a two-result channel; a failure on either stream
+terminates and reaps the child before joining the readers. Preserve
+primary errors, including a cleanup failure if present, and reject the
+entire command response rather than interpreting a truncated prefix.
+The root probe distinguishes a capture/operational failure from the
+existing non-Git fallback; missing executable and ordinary nonzero Git
+status still permit standalone filesystem selection. Framed batch blob
+reads retain their existing independent admission and cleanup contracts.
+
+Final same-input locked Debug replay at the 384 MiB cap: baseline exit
+0, sampled Doctor-only /proc VmHWM 121,736 KiB; candidate exit 2 (explicit
+stdout budget error), sampled Doctor-only VmHWM 40,280 KiB, no report
+stdout. Git child memory remains separate: the earlier wait4 maximum
+including child cost was 346,752 KiB for both, and the 128 MiB case still
+returns Git's existing out-of-memory error. These are per-command
+capture guards, not a limit on total Git selection, aggregate expanded
+path/record structures, the Git process's own memory or execution time.
+A previous high-worker stress control at 384 MiB still returned the
+same aggregate-retention exit 2 at one/four workers on 21 finding-heavy
+files; clean input still returned exit 0 at those counts.
+
+Two new discovery units verify exact binary-stream boundaries, admitted
+large output on both pipes, termination/reaping on either overflow, and
+four existing discovery controls pass. Two new Linux CLI regressions
+exercise actual oversized index metadata and root-probe stderr overflow,
+with report destinations unchanged. Six discovery units, 13 focused
+Git CLI tests and the changed/diff selector control passed (20 focused
+tests). Locked warnings-denied Doctor Clippy, formatting, strict delta
+and remediation/architecture checks passed. The strict three-file delta
+has six existing baseline matches, zero new findings or parse failures
+and identical worker 1/4 JSON. Seven previous non-Product real
+selections preserve 1,172 files, 319 findings and 257,960 JSON bytes.
+No new rule, dependency, owner/Product scan/change, manual full CI
+dispatch, or full package/workspace test. D09 remains open on aggregate
+selection and high-worker resource costs.
+
+Main advanced to `9a0cda3c5f89f9bbeed88f28de17553c58596332` during
+integration, changing only Page Builder resource-limit code/documentation.
+Preserve that change and refresh the affected selection: 138 files,
+56 findings, 48,431 JSON bytes, identical baseline/candidate reports
+without AST failures. Doctor, pinned build and verification inputs
+are unchanged; strict three-file delta against the refreshed parent
+still has six baseline matches, no new findings/failures and identical
+1/4-worker JSON.
+
+### D09: remove staged ancestor-path amplification — 2026-12-24
+
+Input main `49b66943fd3b4378ed44075e34586c8d776b9443`. The per-command
+Git capture limit did not bound the ancestor-manifest path set constructed
+by staged discovery. For every selected source, the selector cloned every
+ancestor plus `Cargo.toml`, even when no manifest existed. One path of
+depth d could retain quadratic path bytes; a subsequent snapshot-context
+loader independently cached missing ancestor paths despite having the
+complete immutable manifest map. Reproduce with 120 actual index-only
+Rust paths, each in a distinct branch with 1,000 nested one-character
+directory components, one shared clean source blob and no manifests.
+Git's staged raw response is only 254,400 bytes; the baseline aborts
+at 96/128 MiB virtual address-space limits, and even at 384 MiB returns
+the manifest-context budget error without scanning the valid selection.
+
+Use component-wise sorted borrowed target paths to query strict descendants
+of directories of actual staged manifest records. A binary partition
+lookup finds the first possible descendant; path-component prefix checking
+prevents selecting a similarly named sibling. This retains linear borrowed
+target slots and actual manifest records, rather than copied speculative
+ancestor paths. Immutable staged/baseline manifest maps already establish
+absence via lookup, so omit their redundant negative cache; an empty map
+immediately establishes empty context. Keep the working-tree negative
+cache and shared accounted positive-context admission, nearest-manifest
+boundaries, source ordering, Git errors and exact blob identity unchanged.
+
+Same-input locked Debug single-worker replay (process virtual address-space
+cap, wait4 peak RSS KiB):
+
+| Cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 96 MiB | abort / 86,276 | 0 / 55,860 |
+| 128 MiB | abort / 119,304 | 0 / 55,976 |
+| 384 MiB | 2 / 279,892 | 0 / 16,356 |
+
+The candidate scans all 120 files with zero findings/failures under all
+three caps. With actual root and nearer nested manifests the candidate
+also succeeds (peak 64,892 KiB at 96 MiB); a separate Linux CLI fixture
+uses a dev-only root dependency and a normal dependency in one nested
+manifest, preserving exactly 119 findings and the shielded branch after
+scanning all 120 staged sources. Two focused units cover component-prefix
+and strict-descendant boundaries, and exact positive-only snapshot
+budget including empty-map admission. Sixteen manifest-related CLI
+tests including deep staged coverage and existing malformed, rename,
+baseline, and nested boundary controls passed (18 focused tests total).
+Locked warnings-denied Doctor Clippy, formatting and remediation/
+architecture checks pass. Strict three-file delta has six baseline
+matches, zero new findings or parse failures and identical 1/4-worker
+JSON. Seven previous non-Product selections preserve all 1,172 files,
+319 findings and 257,960 report bytes. No new dependency, rule, owner
+or Product scan/change, full package/workspace tests or manual full
+CI. D09 remains open for other aggregate path/metadata storage and
+high-worker allocation; this removes a measured expansion rather than
+adding an arbitrary depth cap.
+
+### D09: borrow working-tree negative manifest keys — 2026-12-24
+
+Input main `a87eaa72b8797a2531232f05762c4cc6d49ffe2e`. The earlier
+staged/baseline fix removes speculative ancestor path copies for immutable
+Git snapshots. Working-tree discovery still needs an absence cache to
+avoid checking the filesystem repeatedly, but each entry owned a newly
+constructed path to a nonexistent Cargo.toml. Reproduce with 100 clean
+working-tree Rust files in separate branches, each 256 directories deep
+(12-character directory components, path length approximately 3,340
+bytes). No manifests exist and each source is only 14 bytes. The baseline
+rejects this valid selection at the 32 MiB manifest-context cache budget
+without scanning sources.
+
+Retain borrowed directory slices from the already-owned selected target
+paths in the working-tree negative cache. The absent manifest is uniquely
+identified by its containing directory; positive manifest contexts
+continue to use their existing owned manifest path keys. Check known
+absence before constructing another path or touching the filesystem.
+Charge the borrowed reference slot once per missing directory, not copied
+ancestor path bytes; release its reservation on completion of the load.
+The shared manifest budget, positive dependency-set accounting, immutable
+Git snapshot semantics, nearest-manifest boundary and errors remain
+unchanged. This removes quadratic cloned path bytes without dropping the
+cache or imposing an arbitrary depth limit. It does not bound the
+number of selected input paths, the work of checking distinct ancestors,
+or allocator capacity.
+
+Same-input locked Debug one-worker replay (virtual address-space cap,
+wait4 peak RSS KiB):
+
+| Cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 128 MiB | 2 / 74,288 | 0 / 31,788 |
+| 384 MiB | 2 / 74,152 | 0 / 17,112 |
+
+The candidate scans all 100 files with zero findings or parse failures
+under both caps. The Linux CLI regression uses the same depth/branch
+shape and then introduces a real root dev-only dependency context plus
+one nearest nested manifest with a production dependency; the resulting
+99 findings are retained with the shielded branch omitted. The unit
+covers exact borrowed slot accounting and duplicate lookups, positive
+context sharing across snapshots, negative-cache release, and exact
+snapshot admission. One focused unit and 17 manifest-related CLI tests
+passed, including staged, baseline, malformed, oversized and nested
+controls. Locked warnings-denied Doctor Clippy, formatting and
+remediation/architecture checks passed. The strict two-file delta has
+three baseline matches, zero new findings or parse failures and
+identical 1/4-worker JSON. Seven previous non-Product selections still
+preserve all 1,172 files, 319 findings and 257,960 JSON bytes. No new
+rule, dependency, owner/Product scan/change, full package/workspace tests
+or manual full CI dispatch. D09 remains open for aggregate selection
+storage and high-worker active allocation costs.
+
+### D09: bound filesystem selection retention — 2026-12-24
+
+Input main `0e0de3033471bff7dbe75be2a996c1997735334d`. Source and
+completed-report budgets run after filesystem discovery. A wide
+selection of tiny or empty Rust files below a long shared directory
+prefix could consume memory retaining path text before any source
+admission. Reproduce with 15,000 empty Rust files below one directory
+of roughly 3,250 bytes. The old hotspots entry point attempts to retain
+all selected paths and aborts at a 64 MiB virtual address-space cap;
+at larger limits it completes. This is a selection/resource defect,
+not an owner code finding.
+
+Introduce shared 32 MiB filesystem selection accounting across explicit
+paths, default/module, multi-crate and workspace roots. Charge each
+unique selected path and target record slot before retaining it; also
+charge pending/current directory path bytes and slots until enumeration
+finishes. Release directory reservations after enumeration, preserve
+deduplication, sorted output, descendant exclusions and the prior
+single-directory descriptor contract. A rejected admission exits 2
+before source reading or opening any report destination, with no
+partial selection. The accounted payload model does not bound exact
+allocator overhead, temporary conversion, Git selection/metadata or
+process RSS.
+
+Same-input locked Debug hotspots replay (virtual address-space cap and
+wait4 peak RSS KiB):
+
+| Cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 64 MiB | abort / 53,804 | 2 / 41,144 |
+| 96 MiB | 0 / 57,444 | 2 / 41,276 |
+| 128 MiB | 0 / 57,432 | 2 / 41,040 |
+| 384 MiB | 0 / 57,432 | 2 / 40,984 |
+
+The candidate consistently rejects the over-limit selection with an
+explicit budget error and no stdout, even for summary/ranking modes.
+A Linux CLI regression uses 5,400 files each under two roots: one root
+alone fits and ranks successfully, while the combined workspace
+selection rejects on both hygiene and hotspots with existing report
+destinations untouched. A unit test covers exact-limit admission,
+pending-directory accounting and release, deduplication, and multiple
+roots sharing one budget. Those two new tests, seven hotspots controls,
+deep-directory descriptor control and two crate-selection controls
+passed (12 targeted tests). Locked warnings-denied Doctor Clippy,
+formatting, remediation/architecture checks and strict delta pass.
+Three changed Rust files, six baseline matches, zero new findings or
+parse failures, identical 1/4-worker JSON. Seven earlier non-Product
+selections preserve 1,172 scanned/ranked files, 319 hygiene findings,
+and 257,960/165,150 hygiene/hotspots JSON bytes. No new dependency, rule,
+owner/Product scan/change, manual full CI or full package/workspace
+tests. D09 remains open for aggregate Git selection and high-worker
+active costs.
 
 ### Reconciled PR candidate — 2026-12-23
 
@@ -3895,6 +5001,10 @@ that the ASCII split leaves in a token. No application source was changed.
 
 #### Native diagnostics must add signal beyond compiler lints
 
+The December 24 [ecosystem scope decision](#scope-decision-complement-the-ecosystem--2026-12-24)
+extends this rule to all relevant established tools. Independent external
+execution is sufficient; importing an observation into Doctor is optional.
+
 Keep the [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
 and the corresponding catalog rule entry current. The register is the
 first lookup for duplicate shapes; this plan retains the witnesses and
@@ -5038,10 +6148,10 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-LOSSY-JSON-NUMBER` | `L::check_rules` | No direct ID match; review fixtures |
 | `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Cargo diagnostic adapter: rustc E0631 with map_err/String notes | `cli::string_map_err_reports_only_compiler_confirmed_mismatches` |
 | `P-MIGRATION-PANIC` | `L::add`, `L::scan_crate_source_with_status` | No direct ID match; review fixtures |
-| `P-RUST-ALLOCATING-SORT-KEY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ALLOCATING-SORT-KEY` | `R::visit_expr_method_call`, `sort_keys::scan` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `examples::file_local_sort_key_helpers_and_optional_position_maps_keep_boundaries`; typed replay |
 | `P-RUST-BOOLEAN-PARAMETER-TRAP` | `R::check_boolean_arguments` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-CLONE-BEFORE-FILTER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-CLONE-BEFORE-FILTER` | `R::visit_item_fn/visit_impl_item_fn`, `json_option_clone_before_shape_filter` | `examples::borrowed_json_decode_and_shape_filter_review_only_bounded_shapes`; typed replay; default Clippy owns iterator-only shape |
 | `P-RUST-CLONE-BEFORE-SEARCH` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-CONSTANT-ASYNC-FUNCTION` | `R::visit_item_fn` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-CONSTANT-VALIDATION` | `R::check_input_independent_contract` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
@@ -5072,13 +6182,13 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-RUST-IGNORED-ARGUMENT-SUCCESS` | `R::report_ignored_argument_success` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; +1 named references |
 | `P-RUST-IMMEDIATE-CONSTANT-ASYNC` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-INTEGER-DIVISION-BEFORE-FLOAT` | `R::visit_expr_cast` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-INTERMEDIATE-COLLECT` | `R::report_intermediate_collect` | `examples::ast_rust_engineering_reviews_explicit_temporary_vec_collects`; `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates` |
+| `P-RUST-INTERMEDIATE-COLLECT` | `R::report_intermediate_collect`, `json_copy::cloned_array_projection` | `examples::ast_rust_engineering_reviews_explicit_temporary_vec_collects`; `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `examples::json_copy_projection_reviews_selected_decode_and_collected_arrays` |
 | `P-RUST-JSON-ROUND-TRIP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-LARGE-STACK-ALLOCATION` | `R::visit_local` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-LINEAR-MEMBERSHIP-FILTER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-LINKEDLIST-LOCALITY` | `R::visit_expr_call`, `R::visit_type_path` | `examples::ast_rust_engineering_reports_redundant_collection_indirection_and_linked_lists` |
 | `P-RUST-LITERAL-OVERFLOW-POLICY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-LOCK-FOR-ATOMIC` | `R::visit_type_path` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation`; JSON 2 |
+| `P-RUST-LOCK-FOR-ATOMIC` | Cargo diagnostic adapter: clippy::mutex_atomic, clippy::mutex_integer | `cli::scalar_mutex_diagnostics_are_imported_without_type_only_warning`; typed fixture and real synchronization controls |
 | `P-RUST-NAN-COMPARISON` | `R::visit_expr_binary` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-OVERALIGNMENT` | `R::check_alignment` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-OVERGENERALIZED-GENERICS` | `R::visit_generics` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
@@ -5097,7 +6207,7 @@ Current lexical/AST evidence is shape-based, not type or whole-program proof. Pr
 | `P-RUST-UNNECESSARY-NESTED-INDIRECTION` | `R::visit_type_path` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
 | `P-RUST-UNNECESSARY-OWNED-CONVERSION` | `R::check_borrowed_conversion` | `examples::ast_rust_engineering_reports_borrowed_clone_and_owned_conversion_candidates` |
 | `P-RUST-UNNECESSARY-TASK-SPAWN` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
-| `P-RUST-ZERO-COPY-OPPORTUNITY` | `R::check_zero_copy_deserialization` | `examples::ast_rust_engineering_reports_owned_deserialization_with_borrowed_input` |
+| `P-RUST-ZERO-COPY-OPPORTUNITY` | `R::check_zero_copy_deserialization`, `R::visit_expr_method_call`, `json_copy::adjacent_selected_decode` | `examples::ast_rust_engineering_reports_owned_deserialization_with_borrowed_input`; `examples::borrowed_json_decode_and_shape_filter_review_only_bounded_shapes`; `examples::json_copy_projection_reviews_selected_decode_and_collected_arrays`; typed replays |
 | `P-SHADOW-MACRO-HIJACK` | `L::check_rules` | `examples::include_scan_preserves_all_occurrences_on_the_same_line`; `examples::include_scan_preserves_multiline_positions_and_ignores_literal_text` |
 | `P-SLOP-COMMENT` | `L::scan_crate_source_with_status` | `examples::identifies_slop_comments_while_allowing_rationale_and_docs` |
 | `P-SPLIT-INHERENT-IMPL-HACK` | `A::check_split_inherent_impl` | `examples::detects_multiple_rust_includes_in_one_inherent_impl` |
@@ -5135,6 +6245,10 @@ when the project checkout/toolchain is available. D00.4 can proceed independentl
 without claiming those measurements.
 
 ### D00.4 — Internal data-flow contract (approved target, not shipped behavior)
+
+The December 24 complementary-scope decision above restricts this historical
+design to justified Doctor-owned residual analysis. It does not authorize
+a general-purpose flow engine or duplicate external capabilities.
 
 Source review revision: `0e5f59db2b40bdac4b2d0c8deb0b5ba185e825cb`. The core is private to
 Doctor; start with binding resolution in D01 and introduce the graph and
@@ -5280,6 +6394,14 @@ permits D01 implementation and focused tests while that independent evidence
 is blocked, but not verified cutover.
 
 ## Ordered work breakdown
+
+The December 24 [scope decision](#scope-decision-complement-the-ecosystem--2026-12-24)
+governs this original checklist. D00 records baseline/inventory and D09
+stabilizes the shipped Doctor. D01–D08 are conditional proposals: evaluate
+external tools first, mark overlapping tasks delegated or superseded with
+evidence, and pursue only uncovered platform-specific work. A checkbox
+remaining open is not by itself authorization to implement a duplicate
+analyzer or demand an external-result adapter.
 
 ### D00 — Verified baseline and migration inventory
 
@@ -6043,6 +7165,11 @@ useful diagnostics preserved, verified defects fixed, no unnecessary new layers.
 
 ### D06 — Code Security classification and reporting
 
+Deferred pending the ecosystem comparison above. Classification of existing
+Doctor-owned evidence may be useful; a separate Doctor security mode and
+report adapters are optional candidates, not a requirement to reproduce
+or consolidate external scanner output.
+
 - [ ] D06.1 — Inventory existing source/compiler/owner-review security rules;
   classify them in the canonical executable catalog without renumbering IDs
   or duplicating rule definitions. Keep category orthogonal to severity,
@@ -6073,6 +7200,10 @@ Exit: independently selectable security category, one diagnostic pipeline,
 stable rule IDs, verified compatibility and catalog completeness.
 
 ### D07 — Security rules and coverage matrix
+
+Inventory coverage from the ecosystem before considering native rules.
+Use separately run established security tools for covered families; native
+work is conditional on a concrete uncovered RusToK-specific contract.
 
 For each family below: inventory existing rules, map their IDs and coverage,
 identify actual missing checks, add bounded evidence-backed rules only where
@@ -6117,6 +7248,12 @@ verified tests; uncovered semantics remain visible, not falsely marked safe.
 
 ### D08 — Bounded local taint analysis and security evidence
 
+Deferred pending evaluation of existing Rust data-flow and taint engines
+(e.g. CodeQL). Use external queries or models when they adequately cover
+the witness; do not build a competing generic taint engine. Existing
+bounded local analysis remains an option only for an evidenced residual
+Doctor-owned gap.
+
 - [ ] D08.1 — Introduce rule-owned source/sink/sanitizer models over D03's
   shared facts: explicit untrusted request/argument/input boundaries, sinks
   for SQL/process/path/network/template operations, contextual validation
@@ -6158,8 +7295,9 @@ auditable evidence, negative fixtures, and no whole-program proof claims.
   mixed feature cfg, and many findings. Check bounded failure/unknown handling
   and no panics on supported inputs.
 - [ ] D09.4 — Re-run CLI/library/xtask parity, all report and baseline formats,
-  security-only and inclusive hygiene results, all Git selectors and
-  deterministic output across worker counts. Review report redaction and
+  security-only results only if a Doctor security mode is actually shipped,
+  inclusive hygiene results, all Git selectors and deterministic output
+  across worker counts. Review report redaction and
   input/output safety. Verify optional compiler/external evidence semantics.
 - [ ] D09.5 — Run scoped verification, catalog coverage and remediation gate.
   Resolve all known in-scope defects, record actual verification gaps rather

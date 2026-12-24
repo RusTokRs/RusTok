@@ -2475,10 +2475,9 @@ mod tests {
             .unwrap()
             .into_parts();
         parts.extensions.insert(HttpUserAdmission::Anonymous);
-        let error = resolve_browser_current_user(&runtime, tenant_id, &mut parts)
-            .await
-            .err()
-            .expect("injected bearer must be refused before any owner access");
+        let Err(error) = resolve_browser_current_user(&runtime, tenant_id, &mut parts).await else {
+            panic!("injected bearer must be refused before any owner access");
+        };
         assert_eq!(error.0, StatusCode::UNAUTHORIZED);
 
         // A malformed explicit bearer is not an invitation to use a cookie.

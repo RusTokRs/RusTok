@@ -89,7 +89,34 @@ independently of embedded or standalone Leptos results.
   deep-links to it).
 - Keep the same GraphQL operations and permission model across clients.
   Add new shared operations to the module's GraphQL first. Never add
-  an admin-private business endpoint. Digital Keys also uses existing
+  an admin-private business endpoint. Protected module-management operations
+  share the GraphQL read/manage preflight plus credential/tenant/RBAC checks;
+  exact static settings reads use the same host adapter in native and GraphQL
+  profiles. Active platform build and build history require host read
+  authority in both native and GraphQL paths; tenant Modules permissions
+  do not grant global build access. This is an authorization contract,
+  not a new UI parity claim.
+  Next Admin keeps tenant registry confirmation independent from global
+  build observation: a denied host read cannot disable otherwise admitted
+  tenant lifecycle commands. Platform commands still require confirmed
+  composition and an idle build; unsuccessful build/history reads are
+  displayed as unavailable rather than confirmed empty results.
+  Leptos likewise clears failed host build/history reads, loads lifecycle
+  recovery plans at entry and refuses commands based on failed recovery reads.
+  Its paired registry/tenant-settings refresh must reach acknowledged
+  lifecycle revisions before admitting another write.
+  Next Admin serializes lifecycle commands across its child dialogs and
+  transition controls until owner reconciliation settles. Exact settings and
+  recovery replay keys survive child remount within the admitted workspace;
+  parent scope replacement invalidates them. Registry governance remains a
+  separate owner-contract surface, now sharing the Next workspace dispatch
+  lease. Its exact detail/status reads fence UI confirmation and receipt
+  publication. Both hosts now pass the reviewed revision and matching
+  idempotency key for reject, request-changes, hold and resume; the owner
+  evaluates live owner-binding authority, replay and CAS under lock.
+  Validation enqueue, final approval and release/owner reviewed-evidence
+  fencing remain separate outstanding work.
+  Digital Keys also uses existing
   owner HTTP operations. Its Leptos journal still needs native parity
   before [dual-path acceptance](../UI/module-package-architecture.md).
 - Host shells (`apps/admin`, `apps/next-admin` app routes) only compose module

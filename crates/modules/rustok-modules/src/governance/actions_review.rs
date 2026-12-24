@@ -1,6 +1,8 @@
 //! Governance transitions for publish request rejection, change requests, holds, and resumes.
 
-use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, TransactionTrait, Value};
+
+use super::mapping::principal_matches_governance_actor;
 
 use super::helpers::*;
 use super::receipts_reviews::*;
@@ -37,6 +39,14 @@ impl SeaOrmModuleGovernanceService {
             reason_code: &command.reason_code,
         };
         lock_publish_request(&tx, backend, &command.request_id).await?;
+        authorize_publish_request_review(
+            &tx,
+            backend,
+            &command.request_id,
+            &command.actor_principal,
+            command.actor_can_manage_modules,
+        )
+        .await?;
         if publish_request_review_replay(&tx, backend, &receipt).await? {
             tx.commit().await.map_err(store_error)?;
             return Ok(());
@@ -209,6 +219,14 @@ impl SeaOrmModuleGovernanceService {
             reason_code: &command.reason_code,
         };
         lock_publish_request(&tx, backend, &command.request_id).await?;
+        authorize_publish_request_review(
+            &tx,
+            backend,
+            &command.request_id,
+            &command.actor_principal,
+            command.actor_can_manage_modules,
+        )
+        .await?;
         if publish_request_review_replay(&tx, backend, &receipt).await? {
             tx.commit().await.map_err(store_error)?;
             return Ok(());
@@ -363,6 +381,14 @@ impl SeaOrmModuleGovernanceService {
             reason_code: &command.reason_code,
         };
         lock_publish_request(&tx, backend, &command.request_id).await?;
+        authorize_publish_request_review(
+            &tx,
+            backend,
+            &command.request_id,
+            &command.actor_principal,
+            command.actor_can_manage_modules,
+        )
+        .await?;
         if publish_request_review_replay(&tx, backend, &receipt).await? {
             tx.commit().await.map_err(store_error)?;
             return Ok(());
@@ -521,6 +547,14 @@ impl SeaOrmModuleGovernanceService {
             reason_code: &command.reason_code,
         };
         lock_publish_request(&tx, backend, &command.request_id).await?;
+        authorize_publish_request_review(
+            &tx,
+            backend,
+            &command.request_id,
+            &command.actor_principal,
+            command.actor_can_manage_modules,
+        )
+        .await?;
         if publish_request_review_replay(&tx, backend, &receipt).await? {
             tx.commit().await.map_err(store_error)?;
             return Ok(());
@@ -613,4 +647,37 @@ impl SeaOrmModuleGovernanceService {
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         Ok(())
     }
+}
+
+/// Check the authority against its current persisted owner binding while
+/// holding the exact request lock. A transferred owner cannot finish or replay
+/// a review based only on an earlier host authorization snapshot.
+async fn authorize_publish_request_review(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    request_id: &str,
+    actor: &serde_json::Value,
+    actor_can_manage_modules: bool,
+) -> Result<(), ModuleGovernanceError> {
+    if actor_can_manage_modules {
+        return Ok(());
+    }
+    let request = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT slug FROM registry_publish_requests WHERE id = {}",
+                backend.placeholder(1)
+            ),
+            vec![request_id.to_string().into()],
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
+    let slug: String = required_column(&request, "slug")?;
+    let owner = governance_owner_principal_for_slug(tx, backend, &slug, true).await?;
+    if !principal_matches_governance_actor(owner.as_ref(), actor) {
+        return Err(ModuleGovernanceError::PublishRequestReviewUnauthorized);
+    }
+    Ok(())
 }

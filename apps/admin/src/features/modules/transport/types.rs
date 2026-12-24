@@ -6,6 +6,18 @@ pub use crate::entities::module::{RegistryMutationResult, RegistryPublishStatus}
 use rustok_api::module_registry_contract::ModuleInventoryPage;
 use serde::{Deserialize, Serialize};
 
+/// Exact operator-reviewed registry command. Reuse the key only for the same
+/// request, revision, action and semantic payload.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RegistryPublishReviewInput {
+    pub request_id: String,
+    pub expected_revision: i64,
+    pub reason: String,
+    pub reason_code: String,
+    pub dry_run: bool,
+    pub idempotency_key: String,
+}
+
 pub const MODULE_NAVIGATION_SLUGS_QUERY: &str = "query ModuleNavigation($pagination: PaginationInput!, $snapshot: String) { moduleNavigation(pagination: $pagination, snapshot: $snapshot) { enabledSlugs snapshot pageInfo { totalCount hasNextPage } } }";
 
 pub const MODULE_REGISTRY_QUERY: &str = "query ModuleRegistry($offset: Int!, $limit: Int!, $snapshot: String) { moduleRegistry(offset: $offset, limit: $limit, snapshot: $snapshot) { snapshot totalCount rows { moduleSlug name description version kind dependencies enabled lifecycleRevision ownership trustLevel hasAdminUi hasStorefrontUi uiClassification recommendedAdminSurfaces showcaseAdminSurfaces } } }";

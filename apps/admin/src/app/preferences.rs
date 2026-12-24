@@ -27,10 +27,9 @@ fn unique_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         for pair in header.to_str().ok()?.split(';') {
             if let Some((key, value)) = pair.trim().split_once('=')
                 && key == name
+                && found.replace(value).is_some()
             {
-                if found.replace(value).is_some() {
-                    return None;
-                }
+                return None;
             }
         }
     }

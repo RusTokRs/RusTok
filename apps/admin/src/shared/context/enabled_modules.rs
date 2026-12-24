@@ -29,6 +29,10 @@ type PolicyResult = (u64, u64, Result<Vec<String>, String>);
 pub(crate) struct InitialDocumentPolicy(std::sync::Arc<std::sync::Mutex<Option<Vec<String>>>>);
 
 impl InitialDocumentPolicy {
+    #[cfg(any(
+        feature = "embedded-hydration",
+        all(feature = "hydrate", target_arch = "wasm32")
+    ))]
     pub(crate) fn new(policy: &rustok_api::module_policy::ModuleDocumentPolicyProjection) -> Self {
         Self(std::sync::Arc::new(std::sync::Mutex::new(Some(
             policy.enabled_module_slugs().to_vec(),

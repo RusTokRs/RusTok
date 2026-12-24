@@ -721,7 +721,10 @@ mod tests {
             let (send, receive) = mpsc::channel();
             let reader = std::thread::spawn(move || {
                 let result = read_bounded_keyring_file(path.to_str().unwrap());
-                let _ = send.send(result);
+                assert!(
+                    send.send(result).is_ok(),
+                    "keyring test receiver must remain live"
+                );
             });
             let result = receive
                 .recv_timeout(Duration::from_secs(2))

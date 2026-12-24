@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs';
 import test, { before } from 'node:test';
 import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
+import {
+  createWorkspaceCommandGate,
+  type BeginWorkspaceWrite
+} from '../../src/features/modules/components/workspace-command';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'http://localhost/'
@@ -55,6 +59,46 @@ before(async () => {
 });
 const messages = readFileSync('messages/en.ftl', 'utf8');
 
+function testCoordinator() {
+  const scope = {};
+  const gate = createWorkspaceCommandGate<object>();
+  const keys = new Map<string, string>();
+  const acknowledged: Array<[string, number]> = [];
+  let finishCount = 0;
+  const beginWrite: BeginWorkspaceWrite = () => {
+    const command = gate.acquire(scope, scope);
+    if (!command) return null;
+    return {
+      keyFor(identity) {
+        const key = keys.get(identity) ?? crypto.randomUUID();
+        keys.set(identity, key);
+        return key;
+      },
+      confirmKey(identity) {
+        keys.delete(identity);
+      },
+      acknowledge(slug, revision) {
+        acknowledged.push([slug, revision]);
+      },
+      async finish() {
+        finishCount++;
+        gate.release(command);
+      }
+    };
+  };
+  return {
+    beginWrite,
+    gate,
+    scope,
+    keys,
+    acknowledged,
+    get finishCount() {
+      return finishCount;
+    }
+  };
+}
+const beginTestWrite = testCoordinator().beginWrite;
+
 function setInputValue(
   input: HTMLInputElement | HTMLTextAreaElement,
   value: string
@@ -89,6 +133,7 @@ function content(moduleSlug: 'forum' | 'blog', initialSettings: string) {
   return (
     <FluentProvider locale='en' messages={messages}>
       <ModuleSettingsDialog
+        beginWrite={beginTestWrite}
         moduleSlug={moduleSlug}
         initialSettings={initialSettings}
         expectedRevision={1}
@@ -322,6 +367,7 @@ test('settings save suppresses rapid duplicate submits and dialog dismissal whil
       root.render(
         <FluentProvider locale='en' messages={messages}>
           <ModuleSettingsDialog
+            beginWrite={beginTestWrite}
             moduleSlug='blog'
             initialSettings='{"ok":true}'
             expectedRevision={1}
@@ -379,6 +425,7 @@ test('settings write errors visibly report an unconfirmed outcome', async () => 
       root.render(
         <FluentProvider locale='en' messages={messages}>
           <ModuleSettingsDialog
+            beginWrite={beginTestWrite}
             moduleSlug='blog'
             initialSettings='{}'
             expectedRevision={1}
@@ -431,6 +478,7 @@ test('a late settings response after dialog replacement cannot notify the new di
   const dialog = (slug: string) => (
     <FluentProvider locale='en' messages={messages}>
       <ModuleSettingsDialog
+        beginWrite={beginTestWrite}
         key={slug}
         moduleSlug={slug}
         initialSettings='{}'
@@ -482,14 +530,19 @@ test('a changed settings scope cannot retry or receive the previous operation', 
         }
       } as never;
     };
-  const dialog = (tenantSlug: string) => (
+  const dialog = (sessionId: string) => (
     <FluentProvider locale='en' messages={messages}>
       <ModuleSettingsDialog
+        beginWrite={beginTestWrite}
         moduleSlug='blog'
         initialSettings='{}'
         expectedRevision={1}
         open={true}
-        apiOpts={{ graphql, tenantSlug }}
+        apiOpts={{
+          graphql,
+          tenantSlug: 'tenant',
+          expectedSessionId: sessionId
+        }}
         onOpenChange={() => events.push('close')}
         onSaved={() => events.push('saved')}
       />
@@ -512,6 +565,64 @@ test('a changed settings scope cannot retry or receive the previous operation', 
     assert.equal(calls.length, 1);
   } finally {
     release();
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
+test('workspace lease blocks settings dispatch and retains exact key across dialog remount', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const coordinator = testCoordinator();
+  const calls: Array<{ idempotencyKey: string }> = [];
+  const graphql: import('../../src/shared/api/graphql').AdminGraphqlExecutor =
+    async (...args) => {
+      const variables = args[1] as { idempotencyKey: string };
+      calls.push(variables);
+      if (calls.length === 1) throw new Error('response lost');
+      return {
+        updateModuleSettings: {
+          moduleSlug: 'blog',
+          settings: '{}',
+          enabled: true,
+          revision: 2
+        }
+      } as never;
+    };
+  const dialog = (key: number) => (
+    <FluentProvider locale='en' messages={messages}>
+      <ModuleSettingsDialog
+        key={key}
+        beginWrite={coordinator.beginWrite}
+        moduleSlug='blog'
+        initialSettings='{}'
+        expectedRevision={1}
+        open={true}
+        apiOpts={{ graphql, tenantSlug: 'tenant' }}
+        onOpenChange={() => {}}
+      />
+    </FluentProvider>
+  );
+  const external = coordinator.gate.acquire(
+    coordinator.scope,
+    coordinator.scope
+  )!;
+  try {
+    await act(async () => root.render(dialog(1)));
+    await act(async () => button('Save Settings').click());
+    assert.equal(calls.length, 0, 'another workspace command owns dispatch');
+    coordinator.gate.release(external);
+    await act(async () => button('Save Settings').click());
+    assert.equal(calls.length, 1);
+    assert.equal(coordinator.finishCount, 1, 'uncertain writes reconcile');
+    await act(async () => root.render(dialog(2)));
+    await act(async () => button('Save Settings').click());
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].idempotencyKey, calls[1].idempotencyKey);
+    assert.deepEqual(coordinator.acknowledged, [['blog', 2]]);
+    assert.equal(coordinator.finishCount, 2);
+  } finally {
     await act(async () => root.unmount());
     mount.remove();
   }

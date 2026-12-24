@@ -638,6 +638,7 @@ fn supported_remote_runner_stages_include_manual_review_only_when_enabled() {
 fn publish_status_action_available_matches_governance_actions_case_insensitively() {
     let status = RegistryPublishStatusHttpResponse {
         request_id: "rpr_case".to_string(),
+        revision: 1,
         slug: "catalog".to_string(),
         version: "1.0.0".to_string(),
         status: "approved".to_string(),
@@ -704,6 +705,26 @@ fn module_hold_command_live_requires_reason_code() {
             .to_string()
             .contains("Live module hold requires --reason-code")
     );
+}
+
+#[test]
+fn module_review_live_requires_reviewed_revision_and_replay_key() {
+    let mut args = vec![
+        "rpr_123".to_string(),
+        "--registry-url".to_string(),
+        "http://localhost:5150".to_string(),
+        "--auth-token".to_string(),
+        "token".to_string(),
+        "--reason".to_string(),
+        "incident".to_string(),
+        "--reason-code".to_string(),
+        "release_window".to_string(),
+    ];
+    let err = module_hold_command(&args).expect_err("missing revision");
+    assert!(err.to_string().contains("--expected-revision"));
+    args.extend(["--expected-revision".to_string(), "7".to_string()]);
+    let err = module_hold_command(&args).expect_err("missing key");
+    assert!(err.to_string().contains("--idempotency-key"));
 }
 
 #[test]

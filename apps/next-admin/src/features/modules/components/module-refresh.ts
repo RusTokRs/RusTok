@@ -30,6 +30,42 @@ export async function readModuleOrchestration<
   return { build, history, modules };
 }
 
+/** Tenant module decisions and host-global build evidence have distinct authority.
+ * Only platform composition commands need both observations. */
+export function moduleOrchestrationAvailability({
+  build,
+  history,
+  modules
+}: {
+  build: PromiseSettledResult<unknown>;
+  history: PromiseSettledResult<unknown>;
+  modules: PromiseSettledResult<unknown>;
+}) {
+  return {
+    tenantStateKnown: modules.status === 'fulfilled',
+    activeBuildKnown: build.status === 'fulfilled',
+    buildHistoryKnown: history.status === 'fulfilled'
+  };
+}
+
+export interface ModuleCommandObservation {
+  tenantKnown: boolean;
+  buildKnown: boolean;
+  active: boolean;
+}
+
+/** A tenant change is fenced by the tenant lifecycle revision; a platform
+ * change additionally requires a confirmed absence of an active build. */
+export function admitsModuleCommand(
+  observation: ModuleCommandObservation,
+  kind: 'tenant' | 'platform'
+): boolean {
+  return (
+    observation.tenantKnown &&
+    (kind === 'tenant' || (observation.buildKnown && !observation.active))
+  );
+}
+
 export function moduleOrchestrationErrors({
   build,
   history,
@@ -72,13 +108,31 @@ export function reconcileModuleRegistry<
   });
 }
 
-/** A write receipt confirms intent/revision, not effective policy. Do not
- * publish a present registry row that predates an acknowledged write. */
+/** A write receipt confirms intent/revision, not effective policy. Its floor
+ * stays for the mounted scope; a missing row requires confirmed removal. */
 export function requireAcknowledgedModuleRevisions<
   T extends { moduleSlug: string; lifecycleRevision: number }
->(modules: T[], acknowledged: ReadonlyMap<string, number>): T[] {
-  for (const module of modules) {
-    if (module.lifecycleRevision < (acknowledged.get(module.moduleSlug) ?? 0)) {
+>(
+  modules: T[],
+  installed: readonly { slug: string }[],
+  acknowledged: ReadonlyMap<string, number>
+): T[] {
+  if (
+    modules.some(
+      (row) =>
+        !Number.isSafeInteger(row.lifecycleRevision) ||
+        row.lifecycleRevision < 0
+    )
+  ) {
+    throw new Error('Module registry has an invalid lifecycle revision');
+  }
+  const revisions = new Map(
+    modules.map((row) => [row.moduleSlug, row.lifecycleRevision])
+  );
+  const installedSlugs = new Set(installed.map((row) => row.slug));
+  for (const [slug, floor] of acknowledged) {
+    const revision = revisions.get(slug);
+    if (revision === undefined ? installedSlugs.has(slug) : revision < floor) {
       throw new Error('Module registry is behind an acknowledged write');
     }
   }

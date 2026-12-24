@@ -221,7 +221,7 @@ mod tests {
         let (stop, _) = StopHandle::new();
         let (release, wait) = tokio::sync::oneshot::channel::<()>();
         let mut tasks = vec![tokio::spawn(async move {
-            let _ = wait.await;
+            wait.await.expect("test listener release signal");
         })];
 
         let mut replacement = Box::pin(super::join_retiring_listener_tasks(

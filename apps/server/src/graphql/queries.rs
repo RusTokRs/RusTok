@@ -262,32 +262,11 @@ fn map_module_operation_recovery_error(error: ModuleOperationRecoveryError) -> F
 }
 
 pub(crate) async fn ensure_modules_read_permission(ctx: &Context<'_>) -> Result<()> {
-    let auth = ctx
-        .data::<AuthContext>()
-        .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-    let db = ctx.data::<DatabaseConnection>()?;
-    let tenant = ctx.data::<TenantContext>()?;
-
-    let can_read_modules = RbacService::has_any_permission(
-        db,
-        &tenant.id,
-        &auth.user_id,
-        &[
-            Permission::MODULES_READ,
-            Permission::MODULES_LIST,
-            Permission::MODULES_MANAGE,
-        ],
+    super::module_security::require_module_authority(
+        ctx,
+        super::module_security::ModuleAuthority::Read,
     )
     .await
-    .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
-
-    if !can_read_modules {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Permission denied: modules:read, modules:list, or modules:manage required",
-        ));
-    }
-
-    Ok(())
 }
 
 fn inventory_request(
@@ -439,23 +418,11 @@ fn map_artifact_ui_action_audit_error(error: ServerError) -> FieldError {
 }
 
 async fn ensure_modules_manage_permission(ctx: &Context<'_>) -> Result<()> {
-    let auth = ctx
-        .data::<AuthContext>()
-        .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-    let db = ctx.data::<DatabaseConnection>()?;
-    let tenant = ctx.data::<TenantContext>()?;
-    let can_manage_modules =
-        RbacService::has_permission(db, &tenant.id, &auth.user_id, &Permission::MODULES_MANAGE)
-            .await
-            .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
-
-    if !can_manage_modules {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Permission denied: modules:manage required",
-        ));
-    }
-
-    Ok(())
+    super::module_security::require_module_authority(
+        ctx,
+        super::module_security::ModuleAuthority::Manage,
+    )
+    .await
 }
 
 #[derive(Default)]
@@ -511,6 +478,7 @@ impl RootQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let request = ctx.data::<RequestContext>()?;
         if !tenant.is_active
+            || tenant.id.is_nil()
             || tenant.id != request.tenant_id
             || ctx
                 .data_opt::<AuthContext>()
@@ -521,9 +489,17 @@ impl RootQuery {
             ));
         }
 
-        let enabled = effective_module_policy_view(ctx)
-            .await?
-            .enabled_module_slugs();
+        let enabled = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            effective_module_policy_view(ctx),
+        )
+        .await
+        .map_err(|_| {
+            <FieldError as GraphQLError>::internal_error(
+                "Storefront module policy verification timed out",
+            )
+        })??
+        .enabled_module_slugs();
         let requested_limit = requested_collection_limit(limit);
         let limit = clamp_collection_limit(limit);
         use rustok_api::{PortActor, PortContext};

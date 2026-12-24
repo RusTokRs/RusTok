@@ -10,6 +10,7 @@ const evidence = JSON.parse(read("crates/modules/rustok-pages/contracts/evidence
 const port = read("apps/server/src/services/pages_cache_invalidation.rs");
 const gate = read("apps/server/src/services/tenant_generation_delivery_gate.rs");
 const factory = read("apps/server/src/services/event_transport_factory.rs");
+const eventsPreparation = read("crates/modules/rustok-events-module/src/runtime_preparation.rs");
 const dispatcher = read("apps/server/src/services/module_event_dispatcher.rs");
 // The `RusToKModule` implementation lives in `module.rs`; `lib.rs` keeps the exports.
 const pagesModule = read("crates/modules/rustok-pages/src/module.rs");
@@ -108,7 +109,7 @@ for (const marker of [
 ordered(gate, [
   "handler.handles(&envelope.event)",
   "handler.handle(&envelope).await?",
-  "self.ensure_listener_ready().await?",
+  "self.ensure_listener_ready(&ctx).await?",
   "self.inner.publish(envelope).await"
 ], "delivery gate ordering");
 
@@ -116,8 +117,13 @@ const transportUses = factory.match(/with_delivery_effects\(/g)?.length ?? 0;
 if (transportUses < 2) failures.push(`event factory: expected one call plus definition, found ${transportUses}`);
 for (const marker of [
   "EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy",
-  "TenantGenerationDeliveryGate::new"
-]) need(factory, marker, "event factory");
+  "historical_local_drain: legacy",
+]) need(eventsPreparation, marker, "Events-owned preparation");
+ordered(factory, [
+  "TenantGenerationDeliveryGate::with_runtime_link",
+  "if _historical_local_drain",
+  "gate.with_pages_drain()",
+], "host delivery effect composition");
 
 for (const marker of [
   "ServerPagesCachePort::new(&cache)",

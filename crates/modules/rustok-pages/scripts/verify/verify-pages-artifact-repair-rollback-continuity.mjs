@@ -171,9 +171,11 @@ requireOrdered(
 requireOrdered(
   sources.rollback,
   [
-    "if operation.artifact_set_hash == current_artifact_set_hash",
-    "continue;",
-    "let manifest = load_publish_manifest_in_tx(txn, &operation).await?;",
+    "if operation.artifact_set_hash != current_artifact_set_hash",
+    "selected_operation = Some(operation);",
+    "break;",
+    "let target = selected_operation.ok_or_else",
+    "let manifest = load_publish_manifest_in_tx(txn, &target).await?;",
   ],
   "historical target must differ before manifest load",
 );

@@ -1,12 +1,21 @@
 # RusToK Doctor contract
 
-`rustok-doctor` owns the native hygiene scanner and its finding model. It
-provides a reusable library and a standalone binary. `xtask` delegates its
-`doctor` command to the same library.
+`rustok-doctor` owns complementary RusToK-specific hygiene diagnostics
+and their finding model. It provides a reusable library and a standalone
+binary. `xtask` delegates its `doctor` command to the same library.
+Doctor supplements the Rust analysis ecosystem; it is not a replacement
+compiler, general-purpose static analyzer, or exhaustive security
+verification tool. Established tools (rustc, Clippy, dependency checkers,
+security scanners and verifiers) can run independently; importing their
+reports is optional and not a requirement for Doctor operation.
 
-The [implementation plan](implementation-plan.md) owns the redesign sequence,
-current checkpoint and remaining verification. This contract describes shipped
-behavior only; planned data-flow and security capabilities are not yet active.
+The [implementation plan](implementation-plan.md) owns the conditional
+work sequence, current checkpoint and remaining verification. Its
+[ecosystem scope decision](implementation-plan.md#scope-decision-complement-the-ecosystem--2026-12-24)
+requires demonstrated gaps in relevant existing tools before native
+extensions. This contract describes shipped behavior only; proposed
+broader data-flow and security capabilities or external integrations
+are not yet active.
 
 ## Checking catalog coverage
 
@@ -20,7 +29,9 @@ require the evidence applicable to their actual scope.
 
 The [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
 records which source shapes Clippy or rustc already check and links to the
-RusToK replays. Check it before adding or expanding a native rule.
+RusToK replays. Check it and relevant independent tools before adding or
+expanding a native rule. Do not duplicate a finding already owned by
+another tool.
 
 ## Selecting files
 
@@ -29,7 +40,21 @@ Run commands from the repository root. With no target option, Doctor inspects
 Select a single Rust file or directory with `--path`, one
 or more comma-separated crate names with `--crate`, all modules with
 `--all-modules`, or `crates/`, `apps/`, `ops/`, and `xtask/` with `--all`.
-Unknown and ambiguous crate names return exit code 2.
+Unknown and ambiguous crate names return exit code 2. Filesystem discovery
+shared by hygiene and hotspots walks pending directory paths iteratively,
+closing each directory before opening the next. It does not follow
+descendant symlinks or descend into `target`, `node_modules` or `.git`.
+Explicitly selected roots keep their existing semantics. Results are
+deduplicated and sorted by path; directory and entry errors are operational
+failures with path context, not omissions. Directory depth no longer
+multiplies open directory handles or recursive call frames. A shared
+32 MiB filesystem selection budget charges each unique selected relative
+(or explicitly absolute) path and target record, as well as each pending
+directory path and slot until enumeration finishes. The budget spans every
+root of `--all` and multi-crate scans. Over-limit selections return exit 2
+before source reading or report writes, not an incomplete selection.
+These are accounted path/slot sizes rather than exact allocator overhead;
+Git selection and expanded Git metadata have separate admission concerns.
 Hygiene workers dynamically claim the next file when idle, using a lazy Git
 batch reader per worker and thread-local cloned regex handles that share
 compiled read-only patterns but avoid contended search state. Reports preserve the selected target order, and
@@ -55,20 +80,32 @@ index Rust sources whose nearest manifest context may have changed through a
 staged Cargo.toml addition, removal or dev-only dependency change. An unchanged
 nested manifest shields its sources; version-only dependency edits do not
 expand the scan. Staged hotspots still ranks only changed Rust files. Git
-selectors require Git. All Git
-selectors reject unresolved index stages for Rust sources and Cargo manifests
+selectors require Git. Each non-batch Git metadata command admits up to
+32 MiB of stdout and 1 MiB of stderr, including NUL-delimited path records.
+Capture both streams concurrently to avoid pipe backpressure deadlocks;
+overflow stops and reaps the command, returning an operational error
+without parsing a partial response. A root probe can fall back to the
+working directory when Git is unavailable or returns a nonzero status,
+but not when its output capture failed. The Git process's own memory,
+aggregate selection storage and expanded metadata structures are separate
+costs; Git blob reads retain their existing independent framed limits.
+All Git selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
 
 Before recursive Rust parsing, a common input guard caps physical
-delimiter nesting and active recursive punctuation at 128 each outside
-masked comments and literals. The second budget covers visible nested
-angle candidates, operator and method chains; it conservatively counts
-ambiguous angle tokens without resolving Rust types. Independent statement
-and operand boundaries reset their respective counters, while unmatched
-angles persist across commas. Attached identifier! macro token trees
-remain subject to the physical depth limit, not the flat expression
-punctuation count. Ordinary hygiene retains lexical observations
+delimiter nesting, active recursive punctuation and active recursive
+expression tokens at 128 each outside masked comments and literals. The
+second budget covers visible nested angle candidates, operator and method
+chains; it conservatively counts ambiguous angle tokens without resolving
+Rust types. The third covers plain `=` assignments and exact `if`, `return`,
+`break`, `yield` and `as` keywords, including flat else-if and cast chains.
+Compound assignments are already accounted for by punctuation; equality,
+match arrows and raw identifiers are not plain assignment/keyword tokens.
+Independent statement and operand boundaries reset their respective
+counters, while unmatched angles persist across commas. Attached identifier!
+macro token trees remain subject to the physical depth limit, not the flat
+expression punctuation or keyword count. Ordinary hygiene retains lexical observations
 and reports the file as incomplete; strict/threshold gates return exit 2.
 The selected pagination review applies the same guard to both source and DTO
 files and rejects an over-limit review with exit 2. This does not prove all
@@ -87,7 +124,55 @@ remain operational failures. Required Cargo manifests use a 1 MiB read
 limit and cannot establish dependency context when over limit. A malformed
 or over-limit historical manifest in a current-only comparison still
 selects affected sources for review. Hotspots uses its separate streaming
-source reader without the hygiene full-source cap.
+source reader without the hygiene full-source cap; only the retained
+generated-file header is byte-bounded.
+
+The required manifest context cache admits at most 32 MiB of accounted
+records and owned text across current and baseline loading. Charge each
+manifest path, dependency-set slot and normalized dependency name only once
+per snapshot; charge borrowed directory-reference slots for missing
+working-tree ancestors while the negative cache is live. The ancestor
+path bytes already belong to the selected targets and are not cloned
+into the cache. Release its reservations before loading the other
+snapshot. Staged manifest discovery checks actual Git manifest records
+against sorted borrowed target paths, using component-wise descendant ranges
+rather than expanding an owned ancestor path for each source. The staged
+and baseline maps already establish absence without extra filesystem I/O,
+so they do not retain negative entries. An empty snapshot immediately
+establishes empty dependency context.
+A context that cannot fit is an operational error before worker startup or
+report output, not a guessed or truncated dependency set. The independent
+1 MiB per-manifest input bound remains in force.
+
+The shipped native lexical and AST producers independently admit at most
+32 MiB of accounted finding records per selected source version. Account
+record slots plus path, full content, message and fix lengths before
+materializing the source evidence, prior to any report or baseline filters.
+This prevents one long source line with many occurrences from multiplying
+its allocation without a bound. If a record does not fit, the entire native
+finding set for that version is rejected; the CLI returns operational exit 2
+with the target, current/baseline phase and offending line, before writing
+stdout or any requested report. There is no truncated content or silently
+successful partial report. The finding-only library API returns no findings
+for a rejected version, just as with source admission; it does not establish
+complete coverage. Compiler import has separate record, retained observation
+and expanded finding limits.
+
+The CLI also admits completed hygiene results against a shared 128 MiB
+accounted report retention budget, after scope selection, baseline matching
+and all report filters. Charge result slots, native and imported finding
+records (including compiler evidence codes), coverage-failure text, and
+selected patch source/path bytes before retaining a result. An exhausted
+budget is sticky across workers; successful result records are discarded,
+and remaining source checks establish the same earliest target-specific
+failure independent of worker completion order. If source processing
+otherwise succeeds, exhaustion returns exit 2 before any stdout or report
+write, including summary-only mode. No partial report is emitted. Neither
+this nor the per-version budget accounts for total process RSS, allocator
+caches, transient current/baseline scans, thread stacks or serialized report
+size. In a memory-constrained environment use smaller requested worker
+counts; the aggregate bound does not guarantee arbitrary address-space
+limits are sufficient.
 
 For parsed Rust, line-oriented checks use the bounds of test-only modules,
 functions, and methods. A `test` or `tests` module without conditional
@@ -367,8 +452,23 @@ imported diagnostics file. Report destinations named Cargo.toml, Cargo.lock,
 or ending in `.rs` (including aliases resolving to those paths) are refused,
 even if the file does not yet exist or is outside the selected scan. Paths
 within Git metadata are also refused, including the worktree's administrative
-directory, shared Git directory, and the .git pointer file. These conflicts
-return exit code 2 before any report is written.
+directory, shared Git directory, and the .git pointer file. Resolve the
+active index and primary object directory using Git's path lookup, including
+`GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` and filesystem aliases. The resolved
+index and its `.lock` path are protected even before either file exists;
+the primary object directory and its descendants are protected even when
+outside both administrative directories. An alternate index whose parent
+has not yet been created does not prevent a report in an existing, unrelated
+location. This guard is not a census of every other repository or external
+alternate object store. In a Git checkout, report destinations and resolved
+aliases tracked by its current
+index are also refused, including staged additions and missing tracked
+files. This protects non-Rust code, configuration and uncommitted
+documentation changes. Write reports to an untracked destination (existing
+untracked reports can still be updated) or outside the checkout, then
+review and explicitly copy any report intended for version control.
+These conflicts return exit code 2 before any report is written. The
+preflight is not a lock against concurrent filesystem or index changes.
 Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and line breaks in source paths and content, while machine-readable reports retain the original values.
 Markdown includes the diagnostic message separately from its recommendation,
 with prose escaped for literal display. Text reports escape control characters
@@ -430,6 +530,13 @@ For temporary formatting before appending to a String, enable
 duplicates either push_str(&format!(...)) or String += &format!(...).
 Review the actual formatting semantics before replacing either form.
 
+For scalar mutex review, enable `-W clippy::mutex_atomic -W clippy::mutex_integer`
+in the scoped capture. Doctor imports `P-RUST-LOCK-FOR-ATOMIC` as a
+heuristic advisory. Type-only source matching is retired: do not
+replace a mutex that coordinates waiting, check-and-act operations,
+or multiple state transitions. Async/custom lock types and other
+shapes outside the lint's coverage remain owner-review decisions.
+
 For error-discard review, enable `-W clippy::map_err_ignore` in the
 scoped capture. Doctor reports it as `P-RUST-ERROR-CAUSE-DISCARDED`.
 Review deliberate redaction in context; discarding the internal error
@@ -453,9 +560,16 @@ messages do not multiply memory. Conflicting text/ranges are still retained
 and checked. The retained evidence budget is 100,000 observations and 32 MiB
 of accounted observation/text storage; alias caching is bounded to 4,096
 paths and 1 MiB of path bytes, with uncached resolution still available.
+Each selected source also admits at most 32 MiB of expanded compiler finding
+records using the same accounted payload model as native findings, plus the
+compiler code bytes. Repeating a long selected path or adding rendered lint
+text cannot bypass the observation budget. Charge only unique verified report
+locations before cloning; validate even duplicate or over-budget span identities
+so stale capture evidence is still rejected. Exhaustion returns exit 2 with the
+selected path before writing any report, regardless of report filtering.
 The optional highlighted-statement import uses the shared syntax admission
 guard on selected fragments before its AST parse. A budget violation returns
-exit 2 with a capture line and does not write a partial report. These are
+exit 2 with a capture line for capture admission failures and does not write a partial report. These are
 admission/accounting limits, not an exact process-memory guarantee.
 Normal profile selection determines whether tests, examples, build scripts, or
 feature-gated code were compiled. Keep Cargo's stderr for its full error messages.
@@ -488,8 +602,14 @@ first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
 not hide the comment. Text in a string literal, a trailing comment after
 code, or a marker after line 20 does not count. The check uses the selected
-snapshot, including index blobs for `--staged`. Staged reads share one Git
-batch; a read failure stops the command before it emits a ranking.
+snapshot, including index blobs for `--staged`. Classification requires the
+complete first 20 physical lines (or EOF if shorter) within 2 MiB. An
+over-limit header is an operational exit 2, not a guessed classification.
+The body is streamed in fixed 8 KiB chunks, carrying at most three pending
+UTF-8 bytes across chunks, and has no full-source byte or line cap. Physical
+line counts include a nonempty unterminated last line, and invalid UTF-8
+anywhere, including a generated file body, remains an error. Staged reads
+share one Git batch; a read failure stops the command before it emits a ranking.
 JSON reports include the
 selected and ranked file counts, exclusion
 counts, and each returned file's path, line count, and source or test label.

@@ -128,11 +128,17 @@ for (const marker of [
   "require_request_context(",
   "extract::<rustok_api::TenantContext>()",
   "extract::<rustok_api::OptionalAuthContext>()",
+  "!tenant.is_active",
+  "auth.tenant_id != tenant.id",
   "admit_product_buyer_request(&host, tenant.id, &request, deadline)",
   "Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>>",
   "tokio::time::timeout_at(",
 ])
   requireText(scope, marker, "shared trusted context admission");
+if (scope.indexOf("!tenant.is_active") > scope.indexOf("admit_product_buyer_request(")
+  || scope.indexOf("auth.tenant_id != tenant.id") > scope.indexOf("admit_product_buyer_request(")) {
+  throw new Error("Product native entry must deny inactive or cross-tenant identity before owner admission");
+}
 for (const marker of [".ok();", ".unwrap_or_default()", "Err(_) => None"])
   forbidText(scope, marker, "rejected context must not become optional");
 requireText(

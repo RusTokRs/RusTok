@@ -1,7 +1,10 @@
 # rustok-doctor
 
-`rustok-doctor` owns reusable repository hygiene diagnostics. The workspace
-`xtask` command and the standalone binary call the same library.
+`rustok-doctor` is a complementary repository hygiene and code-quality
+tool for RusToK. It focuses on actionable violations of stable
+platform-specific engineering contracts and agent-generated anti-patterns
+not adequately covered by established Rust tools. The workspace `xtask` command and the standalone binary call the
+same library.
 
 ```text
 cargo xtask doctor coverage
@@ -13,9 +16,28 @@ cargo xtask doctor hygiene --staged --strict
 cargo xtask doctor hotspots --all --top 20
 ```
 
-The live [implementation plan](docs/implementation-plan.md) tracks the approved
-shared data-flow and code-security redesign, verification checkpoints and next
-work. The behavior below describes the current implementation.
+The live [implementation plan](docs/implementation-plan.md) tracks
+verification, stabilization and evidence-backed extensions. The behavior
+below describes the current implementation.
+
+## Relationship to the Rust ecosystem
+
+Doctor is a supplement, not a replacement for the Rust compiler, Clippy,
+Cargo Audit/Cargo Deny, CodeQL or other established analyzers and
+verification tools. They may run independently; Doctor does not require
+their output to be consolidated into its reports. It retains optional
+compiler diagnostic imports where they add useful context. It is not a
+general-purpose type checker, borrow checker, static analysis or security
+engine.
+
+Before adding a native check or analysis mechanism, demonstrate a concrete
+RusToK witness and compare relevant existing tools on that witness and
+negative controls. If a tool already provides the signal, use that tool
+and avoid a competing rule or analysis engine. Keep Doctor-specific
+checks narrow, verifiable and distinct from owner tests/audits.
+The [ecosystem scope decision](docs/implementation-plan.md#scope-decision-complement-the-ecosystem--2026-12-24)
+governs future work; candidate external tools are not claimed as shipped
+integrations.
 
 ## Current scope: code quality, not business contracts
 
@@ -25,16 +47,21 @@ the source, compiler evidence, or an established language or library
 contract. Examples include unreachable or duplicated code, ignored errors
 with evidence of an unused result, unnecessary work, and locally provable
 arithmetic or resource-handling mistakes. Doctor explains the evidence;
-it does not edit scanned code.
+it does not edit scanned code. Report exports refuse destinations tracked
+by the current Git index, including non-Rust files and resolved aliases.
+The active Git index, its lock and the primary object directory remain
+protected when relocated outside the administrative directories, including
+through Git environment variables. Use an untracked report path or a
+location outside the checkout and its Git metadata.
 
 Do not infer what a feature should do from a name, a familiar-looking
 query, or a historical fix. Behavior that depends on a product policy,
 permission, business state, or an evolving owner contract belongs in
 owner review or owner tests, not in new Doctor diagnostics or gates.
 New or broadened native checks also need a concrete RusToK witness and a
-comparison with the pinned compiler and Clippy. Do not reimplement a
-supplied lint or formatting check; preserve useful external observations
-through optional diagnostic imports instead. See the
+comparison with the pinned compiler, Clippy and relevant established
+tools. Do not reimplement supplied analysis or lints. External tools can
+run separately; imports are optional where useful. See the
 [verified compiler overlap register](../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
 for exact lint names, tested cases, and what Doctor still owns.
 The ordinary `hygiene` report and its CI thresholds include only
@@ -62,12 +89,15 @@ macros, or follow interprocedural data flow. The CLI reports incomplete AST
 coverage when parsing fails; strict and threshold gates fail closed in that
 case, while lexical findings remain available. Before recursive Rust parsing,
 the syntax view (with literals and comments masked) bounds physical delimiter
-nesting and active recursive punctuation to 128 each, including long
-operator/method chains and nested angle-bracket candidates. The punctuation
-budget resets at independent statement/operand boundaries; unmatched angle
-candidates are retained across commas because generic arguments may nest.
+nesting, active recursive punctuation, and active recursive expression tokens
+to 128 each. These cover long operator/method chains, nested angle-bracket
+candidates, plain assignments and recursive `if`, `return`, `break`, `yield`
+and `as` forms. Expression budgets reset at independent statement/operand
+boundaries; unmatched angle candidates are retained across commas because
+generic arguments may nest. Whole keywords are distinguished from raw
+identifiers, and compound assignment punctuation is already budgeted.
 Attached macro token-tree contents retain the physical-group limit without
-counting their flat punctuation as Rust expression chains.
+counting their flat punctuation or keywords as Rust expression chains.
 Over-limit inputs report incomplete AST coverage instead of running the
 recursive parser. These are conservative lexical limits, not a general
 recursion, type-resolution or Rust-validity guarantee. Full-source hygiene
@@ -79,7 +109,31 @@ supplied Cargo capture also returns exit 2 if current source admission
 prevents span verification, even without a gate. Relevant
 Cargo manifests are limited to 1 MiB; an oversized required current or
 baseline manifest is an operational error rather than a guessed context.
-Hotspots retains its independent streaming reader. Findings include both potential
+A separate 32 MiB accounted manifest-context budget covers retained
+normalized dependency names, record slots and paths, including temporary
+working-tree negative ancestor lookups. Current and baseline contexts share
+this budget; the temporary working-tree negative cache borrows ancestor
+paths directly from the selected source paths, charges only its reference
+slots, and is released when that load completes. Git snapshot manifests are selected by component-wise
+directory membership against borrowed, sorted target paths. They do not
+materialize speculative ancestor-manifest paths or cache absent entries. Exhaustion
+returns exit 2 before scanning or report output, not a partial dependency
+context. This is not an allocator or RSS ceiling.
+Native lexical/AST findings also have an independent 32 MiB accounted
+materialization budget per source version, covering record slots and retained
+path, content, message and fix bytes before copying full source lines. The
+CLI rejects an exhausted version with exit 2 before writing any report,
+including non-gated and summary-only runs, rather than truncating findings
+or baseline identity. The optional Cargo import has separate observation
+and expanded finding budgets. After scope, baseline cancellation and report filters, completed
+hygiene results also share a 128 MiB accounted retention budget across
+workers, including native/imported findings, coverage failures and selected
+patch source snapshots. Exhaustion yields an operational exit 2 without
+partial stdout or report files; source failures retain their original
+selection-order priority. Neither budget is a hard process-memory or
+serialized report-size ceiling.
+Hotspots retains its independent streaming reader, with a bounded generated-file
+header and fixed-size UTF-8-validated body chunks. Findings include both potential
 impact and confidence, along with their evidence source. Only high-confidence
 findings meet a failure threshold.
 The worker pool claims the next selected file when idle instead of assigning
@@ -94,8 +148,26 @@ reserves the whole budget). At parallel worker counts, source versions at
 least 256 KiB use one persistent heavy AST lane; the requesting worker waits,
 so it does not add another simultaneous scan. This reduces repeated large
 thread-local allocations without changing source admission, rule output or
-report ordering. The budget is not an RSS cap: waiting bounded source buffers,
-regex caches, retained findings and optional patches have separate costs.
+report ordering. Waiting source buffers, regex caches, active finding
+materialization and retained result records have separate costs; even with
+the aggregate retention guard this is not an RSS/address-space cap.
+Filesystem discovery for hygiene and hotspots uses an iterative directory
+walk, retaining pending paths rather than an open directory handle per
+ancestor. Descendant symlinks and `target`, `node_modules`, and `.git`
+directories are not traversed; selected Rust paths remain sorted. Discovery
+errors stop the command instead of emitting a partial selection.
+Filesystem selection shares a 32 MiB accounted budget across all selected
+roots, covering unique selected target records and their owned path bytes
+plus pending/current directory paths. Directory reservations are released
+after enumeration. Exhaustion fails before scanning or report output;
+duplicates do not consume additional target budget. This is separate
+from Git selection and is not a process-memory ceiling.
+Git metadata queries admit up to 32 MiB of stdout and 1 MiB of stderr
+per command. Both pipes are captured concurrently; an overflow terminates
+and reaps the command and returns exit 2 without a partial selection or
+report. A failed root-probe capture is not interpreted as a non-Git
+directory. These are Doctor-side capture limits, not bounds on Git's own
+memory or the expanded selected-path set.
 The scanner selects full files in Git modes and
 reads staged content from Git index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
 when their manifest's development-only dependency context changes; hotspots
@@ -171,7 +243,11 @@ parts when the checked branch or predicate then reads the parts. The adapter rul
 also detects exact empty-token filters or standard trimming that a
 whitespace split already makes redundant. These are local
 candidates; iterator effects, tie ordering, conversion validation and actual
-costs must be preserved. A separate string rule reports several consecutive
+costs must be preserved. Sorting review also follows one exact private
+file-local String-producing key helper from direct sort statements. Repeated
+lookup review recognizes a mapped optional ID resolved with a captured
+collection's position search; preserve first matching index and missing keys
+when considering an index. A separate string rule reports several consecutive
 literal replacements with distinct outputs, without suggesting that their
 order or cascading behavior can be changed. The filter-normalization rule reports
 captured option text trimmed and lowercased anew for each row in a direct
@@ -180,6 +256,14 @@ are not reported by that rule. JSON clone-for-status review is limited to
 qualified deserialization of an explicit clone where the result is
 immediately reduced to `is_ok()` or `is_err()`. It does not assume that
 borrowing is always cheaper or that custom visitors behave identically.
+JSON clone review also covers qualified from_value(clone) followed by
+map_err/ok when a decoded result is consumed, direct or adjacent named
+cloning of a selected JSON field with a same-owner fallback, and a
+leading typed Option<&serde_json::Value> clone before a pure JSON kind
+filter. Cloned JSON arrays immediately collected into strings or
+per-element decode results are intermediate-buffer review candidates. The
+iterator-only eager-cloning shape remains with default Clippy; moving or
+borrowing a JSON value is a review decision, not an automatic fix.
 
 Native memory review also recognizes directly discarded Box/Rc/Arc into_raw results, immediately forgotten fresh owners, immediate raw ownership and ManuallyDrop round trips, repeated literal byte-array zero fills, and empty or literal-only unsafe blocks. The MaybeUninit proof rule distinguishes immediate uninit/assume_init from other initialization audit candidates. These checks do not resolve allocator contracts, pointer provenance, aliasing, type validity or arbitrary ownership flow.
 
@@ -226,7 +310,12 @@ catalog with its source, compiler, or owner review status.
 Cargo capture admission bounds individual JSON records (4 MiB), retained
 unique source-verification observations (100,000 and a 32 MiB evidence
 budget), and cached alias paths. Exact duplicate witnesses are coalesced
-before retention; conflicting source spans still fail verification.
+before retention; conflicting source spans still fail verification. Expanded
+compiler findings have a separate 32 MiB accounted budget per selected source,
+including repeated report paths, full source content, messages, fixes and
+compiler codes. Duplicate report locations are charged only once, after span
+verification. Exhaustion rejects the entire report before output, including
+summary-only and filtered runs.
 Selected highlighted Rust fragments use the same bounded syntax admission
 before parsing. Over-limit or malformed capture input returns exit 2,
 without writing a partial report.
@@ -235,11 +324,17 @@ Pass `--cargo-diagnostics FILE` to include selected rustc and Clippy findings
 from a Cargo JSON capture of the working tree. Selecting any compiler rule
 with `--rule` requires that file. Doctor reads the capture without running
 a build. Temporary format! appends are compiler-owned via the opt-in
-`clippy::format_push_string` diagnostic. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
+`clippy::format_push_string` diagnostic. Scalar mutex review imports opt-in
+`clippy::mutex_atomic` and `clippy::mutex_integer`; type-only declarations
+are not a synchronization defect. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
 
 `hotspots` ranks Rust files by line count and labels test files. Generated
 and vendored files are counted separately in the exclusions. Use `--json`
-for a machine-readable ranking. File size is a review signal.
+for a machine-readable ranking. File size is a review signal. Only the first
+20 physical lines are retained for generated-file classification, with a
+2 MiB byte limit. An oversized header returns exit 2 without a partial
+ranking. The remaining body has no full-source byte or line limit; its
+UTF-8 is checked through EOF in fixed-size chunks, even for generated files.
 
 The library exposes `scan_source`, `Finding`, `Severity`, `Confidence`, `Evidence`,
 and the CLI entry point `run`. See [the local contract](docs/README.md) for
@@ -274,6 +369,13 @@ proof of a safe offset. The command does not apply fixes, support patch
 output or establish database range or endpoint reachability.
 
 ## Known Limitations / Pending Implementation
+
+- Active worker, allocator and thread-stack costs remain outside the
+  completed-report retention budget. The isolated 384 MiB address-space
+  stress replay is controlled at one/four workers, but higher worker counts
+  can still exhaust a tight address-space limit, even on clean input at the
+  maximum requested count. Use lower `--threads` values in constrained
+  environments; aggregate retention is not a hard process-memory quota.
 
 Imported findings cover the selected files and the build's active targets,
 features, and enabled lints. The input provides the lines of emitted diagnostics

@@ -103,6 +103,14 @@ shared digest for commands whose top-level context/reason fields follow this
 contract; owners with a narrower identity define an explicit fingerprint
 instead of hashing arbitrary nested payload conventions.
 
+For live request review (reject, request-changes, hold, resume), transport
+supplies the reviewed request revision and external operation key without
+substituting a newer authorization snapshot. The owner checks the authenticated
+platform capability or locks and matches the current owner binding before
+receipt replay, then compares the original revision before any new mutation.
+A former owner cannot use a previous successful review receipt to bypass
+current authority. No new persistence schema is required.
+
 Registry publication now persists the exact reviewed `expected_revision` with
 its operation receipt and verifies it, the actor, semantic evidence, and the
 same request–release–artifact identity on replay. Migration 000338 preserves

@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 
 use serde::{Serialize, Serializer};
@@ -52,20 +52,77 @@ fn generated_header(source: &str) -> bool {
 }
 
 fn measure_source(reader: &mut dyn BufRead) -> io::Result<(usize, bool)> {
-    let mut header = String::new();
-    let mut lines = 0;
-    while lines < GENERATED_HEADER_LINES && reader.read_line(&mut header)? != 0 {
-        lines += 1;
+    // The generated-file decision needs the complete lexical header, not
+    // a truncated prefix. Bound only this retained portion of the source.
+    let limit = crate::source::MAX_RUST_SOURCE_BYTES;
+    let mut header = Vec::new();
+    let mut lines = 0usize;
+    {
+        let mut bounded = (&mut *reader).take(limit + 1);
+        while lines < GENERATED_HEADER_LINES && bounded.read_until(b'\n', &mut header)? != 0 {
+            if header.len() as u64 > limit {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("hotspots generated header exceeds {limit} byte limit"),
+                ));
+            }
+            lines += 1;
+        }
     }
+    let header = std::str::from_utf8(&header).map_err(invalid_utf8)?;
+    let generated = generated_header(header);
+    // Validate the entire body even for generated files. An individual
+    // physical line can be arbitrarily large, so read fixed-size chunks.
+    let body_lines = count_body_lines(reader)?;
+    Ok((add_lines(lines, body_lines)?, generated))
+}
 
-    // Validate UTF-8 through EOF, including generated files, without keeping
-    // the body in memory. Reuse the same allocation for every remaining line.
-    let mut line = String::new();
-    while reader.read_line(&mut line)? != 0 {
-        lines += 1;
-        line.clear();
+fn invalid_utf8(error: std::str::Utf8Error) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+fn add_lines(lines: usize, additional: usize) -> io::Result<usize> {
+    lines
+        .checked_add(additional)
+        .ok_or_else(|| io::Error::other("hotspots line count exceeds platform capacity"))
+}
+
+fn count_body_lines(reader: &mut dyn BufRead) -> io::Result<usize> {
+    let mut buffer = [0u8; 8192];
+    let mut carried = 0;
+    let mut lines = 0;
+    let mut unterminated = false;
+    loop {
+        let read = match reader.read(&mut buffer[carried..]) {
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        if read == 0 {
+            if carried != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "incomplete UTF-8 sequence at end of hotspots source",
+                ));
+            }
+            return add_lines(lines, usize::from(unterminated));
+        }
+        let end = carried + read;
+        let fresh = &buffer[carried..end];
+        lines = add_lines(lines, fresh.iter().filter(|&&byte| byte == b'\n').count())?;
+        unterminated = !fresh.ends_with(b"\n");
+        carried = match std::str::from_utf8(&buffer[..end]) {
+            Ok(_) => 0,
+            Err(error) if error.error_len().is_none() => {
+                // UTF-8 permits at most three pending bytes of an incomplete
+                // code point. Revalidate them together with the next chunk.
+                let start = error.valid_up_to();
+                buffer.copy_within(start..end, 0);
+                end - start
+            }
+            Err(error) => return Err(invalid_utf8(error)),
+        };
     }
-    Ok((lines, generated_header(&header)))
 }
 
 type RankedFile = (Reverse<usize>, String, bool);
@@ -205,4 +262,52 @@ pub(crate) fn run(
         }
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{count_body_lines, measure_source};
+    use std::io::{Cursor, ErrorKind};
+
+    #[test]
+    fn body_count_validates_utf8_across_chunk_boundaries() {
+        for prefix in [8190, 8191, 8192] {
+            for suffix in ["", "\n", "\r\n", "\na"] {
+                let body = format!("{}🦀{suffix}", "x".repeat(prefix));
+                let expected = body.lines().count();
+                assert_eq!(
+                    count_body_lines(&mut Cursor::new(body.as_bytes())).unwrap(),
+                    expected
+                );
+            }
+        }
+        assert_eq!(count_body_lines(&mut Cursor::new(b"")).unwrap(), 0);
+        for tail in [&[0xf0, 0x9f][..], &[0xf0, 0x9f, b'\n'][..], &[0xff][..]] {
+            let mut body = vec![b'x'; 8191];
+            body.extend_from_slice(tail);
+            assert_eq!(
+                count_body_lines(&mut Cursor::new(body)).unwrap_err().kind(),
+                ErrorKind::InvalidData
+            );
+        }
+    }
+
+    #[test]
+    fn complete_generated_header_is_required_within_byte_limit() {
+        let limit = crate::source::MAX_RUST_SOURCE_BYTES as usize;
+        let marker = "// @generated";
+        let mut exact = format!("{}{marker}", " ".repeat(limit - marker.len()));
+        assert_eq!(
+            measure_source(&mut Cursor::new(exact.as_bytes())).unwrap(),
+            (1, true)
+        );
+        exact.push(' ');
+        let error = measure_source(&mut Cursor::new(exact.as_bytes())).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert!(
+            error
+                .to_string()
+                .contains("hotspots generated header exceeds")
+        );
+    }
 }

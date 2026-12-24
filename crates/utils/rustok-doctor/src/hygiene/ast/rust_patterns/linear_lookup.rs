@@ -185,6 +185,94 @@ pub(super) fn mapping(mapping: &ExprMethodCall) -> Option<usize> {
     search(&init.expr, outer, &[], Scope::Mapping)
 }
 
+// A direct struct projection with a leading optional-key field. Scope is
+// exact: the outer item supplies the Option, its unshadowed callback key
+// is compared with the inner item's field in a captured collection.
+pub(super) fn mapping_optional_position(mapping: &ExprMethodCall) -> Option<usize> {
+    if !mapping.attrs.is_empty()
+        || mapping.turbofish.is_some()
+        || mapping.args.len() != 1
+        || !matches!(strip_parens(&mapping.receiver), Expr::MethodCall(iter)
+            if (iter.method == "iter" || iter.method == "into_iter")
+                && iter.attrs.is_empty() && iter.args.is_empty() && iter.turbofish.is_none())
+    {
+        return None;
+    }
+    let (outer, body) = unary_closure(mapping.args.first()?)?;
+    let Expr::Struct(projected) = strip_parens(body) else {
+        return None;
+    };
+    let field = projected.fields.first()?;
+    if !projected.attrs.is_empty() || !field.attrs.is_empty() || projected.rest.is_some() {
+        return None;
+    }
+    let Expr::MethodCall(option) = strip_parens(&field.expr) else {
+        return None;
+    };
+    let Expr::Field(key_field) = strip_parens(&option.receiver) else {
+        return None;
+    };
+    if option.method != "and_then"
+        || !option.attrs.is_empty()
+        || option.turbofish.is_some()
+        || option.args.len() != 1
+        || !key_field.attrs.is_empty()
+        || !matches!(key_field.member, Member::Named(_))
+        || local_path_name(&key_field.base) != Some(outer)
+    {
+        return None;
+    }
+    let (key, body) = unary_closure(option.args.first()?)?;
+    if key == outer {
+        return None;
+    }
+    let body = match strip_parens(body) {
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+            let [Stmt::Expr(tail, None)] = block.block.stmts.as_slice() else {
+                return None;
+            };
+            tail
+        }
+        body => body,
+    };
+    let Expr::MethodCall(position) = strip_parens(body) else {
+        return None;
+    };
+    let Expr::MethodCall(iter) = strip_parens(&position.receiver) else {
+        return None;
+    };
+    if position.method != "position"
+        || !position.attrs.is_empty()
+        || position.turbofish.is_some()
+        || position.args.len() != 1
+        || iter.method != "iter"
+        || !iter.attrs.is_empty()
+        || iter.turbofish.is_some()
+        || !iter.args.is_empty()
+    {
+        return None;
+    }
+    let captured = captured_root(&iter.receiver, Scope::For)?;
+    let (inner, predicate) = unary_closure(position.args.first()?)?;
+    if captured == outer || captured == key || captured == inner || inner == outer || inner == key {
+        return None;
+    }
+    let Expr::Binary(equal) = strip_parens(predicate) else {
+        return None;
+    };
+    if !equal.attrs.is_empty() || !matches!(equal.op, BinOp::Eq(_)) {
+        return None;
+    }
+    let is_inner_field = |expr: &Expr| {
+        matches!(strip_parens(expr), Expr::Field(field)
+        if field.attrs.is_empty() && matches!(field.member, Member::Named(_))
+            && local_path_name(&field.base) == Some(inner))
+    };
+    ((is_inner_field(&equal.left) && local_path_name(&equal.right) == Some(key))
+        || (is_inner_field(&equal.right) && local_path_name(&equal.left) == Some(key)))
+    .then(|| position.method.span().start().line)
+}
+
 // A leading existential membership test in an iterator filter. Unlike an
 // Option::filter, an iterator repeats the predicate for each outer element.
 // Reject arbitrary boolean trees, effects before the search and row-local
