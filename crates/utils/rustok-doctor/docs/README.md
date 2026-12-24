@@ -155,6 +155,14 @@ An immutable adjacent code binding and the same error identity are
 required. Dynamic code selection, additional transformations, unrelated
 constructors and generic Storage or other owner Display policies are not
 inferred by this whole-error selector.
+At the canonical AI query, mutation and subscription owner roots, the
+same ID also recognizes direct awaited `crate::AiManagementService`
+calls to the reviewed AiResult-returning methods, with their visible
+argument counts, immediately mapped to an error message from the raw
+bound failure. AiError can retain database, runtime, provider and
+transport diagnostics. The structured policy PortError code, explicit
+bounded messages, unrelated validation calls and deferred closures
+remain distinct; no general call-target or local-result flow is inferred.
 
 The `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` advisory applies the same
 public-message distinction to the canonical `rustok_web::HttpError`

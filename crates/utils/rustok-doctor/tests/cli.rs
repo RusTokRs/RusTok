@@ -9114,3 +9114,46 @@ fn setup_credential_file_security_projection_reuses_existing_rule() {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "resource_safety");
 }
+
+#[test]
+fn ai_graphql_owner_error_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-ai/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use async_graphql::{Error, Object, Result};
+#[Object]
+impl AiQuery {
+    async fn ai_query(&self) -> Result<()> {
+        let value = crate::AiManagementService::list_provider_profiles(db, tenant).await.map_err(|e| Error::new(e.to_string()))?; let marker = "SYNTHETIC_AI_ERROR_SENTINEL";
+        Ok(())
+    }
+}
+"#,
+    ).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_AI_ERROR_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_AI_ERROR_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}

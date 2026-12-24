@@ -9980,3 +9980,62 @@ fn setup_credential_dotenv_file_byte_budget_precedes_parse() {
     std::fs::write(&path, [0xff]).unwrap();
     assert!(limited(&path).is_err());
 }
+
+#[test]
+fn graphql_ai_owner_error_disclosure_requires_direct_typed_service_contract() {
+    let path = "crates/modules/rustok-ai/src/graphql/query.rs";
+    let source = r#"use async_graphql::{Context, Error, Object, Result};
+#[Object]
+impl AiQuery {
+    async fn ai_query(&self, ctx: &Context<'_>) -> Result<()> {
+        let raw = crate::AiManagementService::list_provider_profiles(db, tenant).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let read = crate::AiManagementService::chat_session_detail(db, tenant, id).await.map_err(|e| Error::new(e.to_string()))?;
+        let safe = crate::AiManagementService::list_provider_profiles(db, tenant).await.map_err(|_| Error::new("unavailable"))?;
+        let code = crate::AiManagementService::list_structured_budget_policies(db, operator).await.map_err(|e| Error::new(e.code))?;
+        let unknown = crate::OtherService::list_provider_profiles(db, tenant).await.map_err(|e| Error::new(e.to_string()))?;
+        let validation = crate::ProviderTargetId::new(id).map_err(|e| Error::new(e.to_string()))?;
+        let arity = crate::AiManagementService::list_provider_profiles(db).await.map_err(|e| Error::new(e.to_string()))?;
+        let deferred = || async { crate::AiManagementService::list_provider_profiles(db, tenant).await.map_err(|e| Error::new(e.to_string())) };
+        Ok(())
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [5, 6]);
+    assert!(selected("src/graphql/query.rs", source).is_empty());
+    assert!(selected(path, &source.replace("impl AiQuery", "impl OtherQuery")).is_empty());
+    assert!(selected(path, &source.replace("#[Object]", "#[Other]")).is_empty());
+    assert!(
+        selected(
+            path,
+            &source.replace("async fn ai_query", "#[cfg(test)] async fn ai_query")
+        )
+        .is_empty()
+    );
+    assert!(selected(path, &format!("mod async_graphql {{}}\n{source}")).is_empty());
+
+    let mutation = source.replace("AiQuery", "AiMutation");
+    assert_eq!(
+        selected(
+            "crates/modules/rustok-ai/src/graphql/mutation.rs",
+            &mutation
+        ),
+        [5, 6]
+    );
+    let subscription = source
+        .replace("AiQuery", "AiSubscription")
+        .replace("Object", "Subscription");
+    assert_eq!(
+        selected(
+            "crates/modules/rustok-ai/src/graphql/subscription.rs",
+            &subscription
+        ),
+        [5, 6]
+    );
+}

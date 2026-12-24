@@ -2870,6 +2870,63 @@ No owner code, dependency pins, or CI/gate changes; full package
 and runtime suites remain with the maintainer. D07 families remain
 open for residual evidence; D08 remains conditional on Rust CodeQL.
 
+### D07.8: AI service errors forwarded to GraphQL — 2026-12-24
+
+Input main `a699e6aa3deaf4adb1b9d2fc00ed6943bff766df`.
+The AI owner publishes its GraphQL query, mutation and subscription
+roots. Its AiResult is Result<T, AiError>; AiError::Runtime,
+Provider, Serialization and Transport retain internal diagnostic
+details. In particular, service/helpers.rs::db_err maps the actual
+backend Display string into AiError::Runtime, whose Display embeds
+that string. On input main, 29 direct calls to reviewed
+AiManagementService methods return AiResult and immediately map the
+whole error's to_string into the standard GraphQL message (19
+mutation, nine query and one subscription sites). The previous
+Doctor did not select those sites. This is evidence of a public
+message projection, not proof that every error is sensitive or
+that a real response contains a secret.
+
+Extend the existing `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE`
+contract-review ID, without classifying arbitrary service names or
+introducing local/interprocedural taint. Require the exact owner
+file, inherent AiQuery/AiMutation/AiSubscription implementation
+with explicit async-graphql Object/Subscription import and
+attribute, async method, direct awaited crate-qualified
+AiManagementService call to an explicitly reviewed AiResult method
+with the current argument count, and immediate raw bound error
+mapping through the existing identified GraphQL sink. Unknown
+methods/owners, unreturned deferred closures, local result aliases,
+structured policy PortError.code projections, ordinary typed
+input validation, static/redacted messages and explicit namespace
+shadowing are excluded. The query's assigned match result for
+model assignments remains outside this direct-source selector;
+no generic assignment provenance is claimed. Existing GraphQL
+database and explicit internal-message checks remain independent.
+
+**Independent evidence:** pinned thiserror 2.0.21 fixture replicates
+the actual AiError Runtime Display and db_err mapping using a
+synthetic backend marker. A raw Display preserves that marker;
+explicit Runtime redaction removes it while ordinary Validation
+retains its message. Fixture and strict Clippy pass. This confirms
+the owner projection; the prior pinned async-graphql 7.2.1 schema
+fixture (GraphQL classification checkpoint above) already verified
+that the same Error::new message reaches a schema response. No
+deployed request, actual backend error, or provider credential was
+accessed. General sensitive-data queries remain independent CodeQL
+coverage; no new actual CodeQL result is claimed.
+
+**Verification:** three focused GraphQL hygiene tests, 31 security
+CLI tests (including strict nonblocking/redacted projection), one
+isolated owner Display test, scoped Clippy and formatter passed.
+Across 39 selected scopes at input main, 4,637 Rust files, all
+1,687 prior complete findings preserved, exactly 29 new AI
+GraphQL review candidates, zero AST parse failures. Security
+coverage JSON is identical (56 IDs). Documentation passed.
+No owner source, dependency pins, workflows or gate rules changed.
+Full workspace/package and actual runtime integration tests remain
+with the maintainer. D07.8 remains open for residual evidence;
+D08 remains conditional on managed Rust CodeQL.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

@@ -297,6 +297,98 @@ impl Symbols {
     }
 }
 
+// The canonical AI GraphQL roots call a concrete, crate-qualified owner.
+// These exact methods return AiResult (AiError), whose Runtime, Provider,
+// Serialization and Transport variants retain internal diagnostics.
+// The structured-policy PortError.code and infallible snapshot APIs are
+// intentionally excluded; no other service name is inferred.
+fn ai_management_result(expr: &Expr) -> bool {
+    let Some(Expr::Await(wait)) = direct(expr) else {
+        return false;
+    };
+    let Some(Expr::Call(call)) = direct(&wait.base) else {
+        return false;
+    };
+    let Some(Expr::Path(path)) = direct(&call.func) else {
+        return false;
+    };
+    if path.qself.is_some()
+        || path.path.segments.len() != 3
+        || path
+            .path
+            .segments
+            .iter()
+            .any(|segment| !segment.arguments.is_empty())
+        || path.path.segments[0].ident != "crate"
+        || path.path.segments[1].ident != "AiManagementService"
+    {
+        return false;
+    }
+    let arity = match path.path.segments[2].ident.to_string().as_str() {
+        "list_agent_principals"
+        | "list_tenant_agent_model_assignments"
+        | "list_provider_profiles"
+        | "list_tool_profiles"
+        | "list_task_profiles"
+        | "list_chat_sessions" => 2,
+        "list_agent_model_assignments"
+        | "list_recent_runs"
+        | "get_provider_profile"
+        | "chat_session_detail"
+        | "create_agent_model_assignment"
+        | "create_agent_workflow_run"
+        | "deactivate_provider_profile"
+        | "create_tool_profile"
+        | "create_task_profile"
+        | "start_chat_session"
+        | "run_task_job"
+        | "cancel_run" => 3,
+        "create_agent_principal"
+        | "update_agent_model_assignment"
+        | "list_tool_traces"
+        | "update_tool_profile"
+        | "update_task_profile"
+        | "send_chat_message"
+        | "resume_approval"
+        | "resolve_agent_workflow_stage_approval" => 4,
+        "update_agent_principal" => 5,
+        "create_provider_profile" | "test_provider_profile" => 6,
+        "update_provider_profile" => 7,
+        _ => return false,
+    };
+    call.args.len() == arity
+}
+
+fn ai_graphql_owner(
+    path: &std::path::Path,
+    file: &syn::File,
+) -> Option<(&'static str, &'static str)> {
+    let owner = if path.ends_with("crates/modules/rustok-ai/src/graphql/query.rs") {
+        ("AiQuery", "Object")
+    } else if path.ends_with("crates/modules/rustok-ai/src/graphql/mutation.rs") {
+        ("AiMutation", "Object")
+    } else if path.ends_with("crates/modules/rustok-ai/src/graphql/subscription.rs") {
+        ("AiSubscription", "Subscription")
+    } else {
+        return None;
+    };
+    let imported = file.items.iter().any(|item| {
+        matches!(item, Item::Use(item) if !conditional_attributes(&item.attrs)
+            && imports(&item.tree, &["async_graphql", owner.1]))
+    });
+    let shadowed = file.items.iter().any(|item| match item {
+        Item::Mod(module) => module.ident == "async_graphql",
+        Item::Use(item) => names_graphql_module(&item.tree),
+        Item::ExternCrate(item) => item
+            .rename
+            .as_ref()
+            .is_some_and(|(_, name)| name == "async_graphql"),
+        Item::Type(item) => item.ident == "async_graphql",
+        _ => false,
+    });
+    (imported && !shadowed).then_some(owner)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sink {
     Internal,
@@ -363,6 +455,7 @@ fn raw_argument(expr: &Expr, target: &syn::Ident) -> bool {
 
 struct Scope<'a> {
     symbols: &'a Symbols,
+    ai_management: bool,
     lines: Vec<usize>,
     ambiguous: bool,
 }
@@ -405,10 +498,23 @@ impl<'ast> Visit<'ast> for Scope<'_> {
     fn visit_item(&mut self, _: &'ast Item) {
         self.ambiguous = true;
     }
+    fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
+        // A deferred closure is not the selected resolver's direct owner call.
+        let previous = self.ai_management;
+        self.ai_management = false;
+        visit::visit_expr_closure(self, closure);
+        self.ai_management = previous;
+    }
+    fn visit_expr_async(&mut self, block: &'ast syn::ExprAsync) {
+        let previous = self.ai_management;
+        self.ai_management = false;
+        visit::visit_expr_async(self, block);
+        self.ai_management = previous;
+    }
     fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
         self.ambiguous |= matches!(
             pat.ident.to_string().as_str(),
-            "FieldError" | "Error" | "GraphQLError" | "EntityTrait"
+            "FieldError" | "Error" | "GraphQLError" | "EntityTrait" | "async_graphql"
         );
         visit::visit_pat_ident(self, pat);
     }
@@ -424,7 +530,8 @@ impl<'ast> Visit<'ast> for Scope<'_> {
             self.direct_sink(
                 &closure.body,
                 error,
-                self.symbols.database_query(&call.receiver),
+                self.symbols.database_query(&call.receiver)
+                    || (self.ai_management && ai_management_result(&call.receiver)),
             );
         }
         visit::visit_expr_method_call(self, call);
@@ -445,30 +552,41 @@ impl<'ast> Visit<'ast> for Scope<'_> {
 fn shadowing_generics(generics: &syn::Generics) -> bool {
     generics.params.iter().any(|param| {
         matches!(param, syn::GenericParam::Type(ty)
-            if matches!(ty.ident.to_string().as_str(), "FieldError" | "Error" | "GraphQLError" | "EntityTrait"))
+            if matches!(ty.ident.to_string().as_str(), "FieldError" | "Error" | "GraphQLError" | "EntityTrait" | "async_graphql"))
     })
 }
 
-pub(super) fn scan(file: &syn::File) -> Vec<AstFinding> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScanContext {
+    FreeFunction,
+    OtherMethod,
+    AiMethod,
+}
+
+pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> {
     let symbols = Symbols::from_file(file);
+    let ai_owner = ai_graphql_owner(path, file);
     let mut findings = Vec::new();
     let mut scan = |sig: &syn::Signature,
                     block: &syn::Block,
                     attrs: &[syn::Attribute],
-                    free_function: bool| {
+                    context: ScanContext| {
         if is_test_item(attrs) || conditional_attributes(attrs) || shadowing_generics(&sig.generics)
         {
             return;
         }
         let mut scope = Scope {
             symbols: &symbols,
+            ai_management: context == ScanContext::AiMethod,
             lines: Vec::new(),
             ambiguous: false,
         };
         scope.visit_signature(sig);
         scope.visit_block(block);
         if !scope.ambiguous {
-            if free_function && let Some(line) = symbols.classified_database_adapter(sig, block) {
+            if context == ScanContext::FreeFunction
+                && let Some(line) = symbols.classified_database_adapter(sig, block)
+            {
                 findings.push(AstFinding {
                     line,
                     pattern_id: RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE,
@@ -490,14 +608,38 @@ pub(super) fn scan(file: &syn::File) -> Vec<AstFinding> {
     };
     for item in &file.items {
         match item {
-            Item::Fn(function) => scan(&function.sig, &function.block, &function.attrs, true),
+            Item::Fn(function) => scan(
+                &function.sig,
+                &function.block,
+                &function.attrs,
+                ScanContext::FreeFunction,
+            ),
             Item::Impl(implementation)
                 if !conditional_attributes(&implementation.attrs)
                     && !shadowing_generics(&implementation.generics) =>
             {
+                let ai_management = ai_owner.is_some_and(|(name, attribute)| {
+                    implementation.trait_.is_none()
+                        && implementation.generics.params.is_empty()
+                        && matches!(implementation.self_ty.as_ref(), syn::Type::Path(ty)
+                            if ty.qself.is_none() && ty.path.is_ident(name))
+                        && implementation
+                            .attrs
+                            .iter()
+                            .any(|attr| attr.path().is_ident(attribute))
+                });
                 for item in &implementation.items {
                     if let syn::ImplItem::Fn(method) = item {
-                        scan(&method.sig, &method.block, &method.attrs, false);
+                        scan(
+                            &method.sig,
+                            &method.block,
+                            &method.attrs,
+                            if ai_management && method.sig.asyncness.is_some() {
+                                ScanContext::AiMethod
+                            } else {
+                                ScanContext::OtherMethod
+                            },
+                        );
                     }
                 }
             }

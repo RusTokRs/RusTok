@@ -208,7 +208,11 @@ impl<'ast> Visit<'ast> for RateCheck<'_> {
     fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
 }
 
-pub(in crate::hygiene) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding> {
+pub(in crate::hygiene) fn scan(
+    path: &std::path::Path,
+    file: &syn::File,
+    source: &str,
+) -> Vec<AstFinding> {
     let extension = graphql_import(file, "Extension");
     let next_execute = graphql_import(file, "NextExecute");
     // The recognized identifiers must occur verbatim in the source. Avoid
@@ -231,7 +235,7 @@ pub(in crate::hygiene) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding
     if (source.contains("GraphQLError") || source.contains("async_graphql"))
         && (source.contains("internal_error") || source.contains("new"))
     {
-        findings.extend(graphql_public_error::scan(file));
+        findings.extend(graphql_public_error::scan(path, file));
     }
     if (source.contains("rustok_web")
         && source.contains("HttpError")
