@@ -1738,7 +1738,7 @@ fn failed(error: impl std::fmt::Display) -> CliCoreError {
 }
 #[cfg(test)]
 mod tests {
-    use super::{RuntimeComposition, command_provider};
+    use super::{RuntimeComposition, SeedProfile, command_provider, parse_install_seed_intent};
     use rustok_cli_core::CommandRequest;
 
     fn signed_base_distribution_receipt(
