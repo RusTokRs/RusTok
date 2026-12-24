@@ -309,6 +309,31 @@ Content server/CLI, provisions disposable controller/agent TLS identities and
 PostgreSQL targets, and retains only bounded fixture evidence. It does not
 declare production release admission.
 
+### On-demand module control-plane evidence
+
+[Module Control Plane Evidence](../../.github/workflows/module-control-plane-evidence.yml)
+is an explicit scoped workflow, not the full CI aggregate or a new branch
+protection requirement. Run it on main from Actions; committing a change to
+that workflow itself triggers one run. Other main pushes do not trigger or
+cancel it. Each job checks out the exact run SHA and uses Rust 1.100.1.
+
+- Dynamic build worker regressions, the real pinned Cargo sparse-cache
+  corpus and local launcher fixture, source/publication/dispatcher/transport
+  library tests, strict worker Clippy and eight architecture guards.
+- Owner library tests including normally ignored PostgreSQL tests, serially
+  against a disposable PostgreSQL 17 service with schema/role/database
+  fixture privileges. The workflow requires specific fence, governance and
+  node-lease tests to actually execute.
+- Static distribution worker library regressions and compilation of its
+  worker, fixed launcher and publisher binaries.
+
+Real Cargo runs against a job-private Cargo home; the parity test requires
+all four named real-Cargo/launcher/corpus tests rather than accepting a
+zero-test selection. No external registry publication credentials, production
+database or deployment secrets are used. These jobs do **not** substitute
+for hardened gVisor/Kata job-mount, provider-side quiescence, signed release
+rollout, or live operator Recovery evidence.
+
 ### Owner evidence scheduling
 
 Owner-specific compilation, PostgreSQL, multi-replica, Redis, Windows and
