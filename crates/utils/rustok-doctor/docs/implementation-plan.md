@@ -1784,6 +1784,64 @@ findings, seven byte-identical worker-4 reports and zero AST failures.
 No Product scan, owner edit, package-wide test or manual full CI dispatch;
 D09 remains open.
 
+### D09: bounded native finding evidence materialization — 2026-12-24
+
+Input main `9046f0bd0f4c125f6aff77cfc6becbd326ab608d`. The per-version
+source admission and syntax bounds did not bound repeated diagnostic
+payloads: every native occurrence cloned its full physical source line.
+A single admitted line containing 5,000 `include!("local.rs");` occurrences
+(105,001 source bytes with newline) caused an allocation abort even in
+summary-only mode under a 384 MiB process address-space limit (isolated
+Debug standalone, locked Rust 1.100.1). At 1,000 and 2,000 occurrences the
+baseline returned strict exit 1, with 38,532 and 101,936 KiB maximum RSS;
+the 5,000-occurrence process aborted at 383,556 KiB. A separate admitted
+AST fixture containing 2,000 same-line unsafe Send implementation statements
+also emitted 2,000 observations. These are synthetic analyzer amplification
+replays, not new findings in owner code or Rust type-validity claims.
+
+Bound native finding materialization independently to 32 MiB accounted
+bytes per current/staged/baseline source version. Charge the `Finding`
+record slot and actual path/content/message/fix byte lengths before copying
+full source evidence. Lexical and AST findings share the same budget; the
+comment-marker rules charge and preserve their original (unmasked) lines
+without first materializing a different line. No content truncation,
+occurrence deduplication, changed rule IDs, or weakened baseline equality.
+The cap is applied to raw native findings before report selection/filtering.
+
+Exhaustion is a typed scan failure: discard that incomplete native record
+set and fail the CLI operation with exit 2, naming the target, snapshot
+phase and line before writing stdout or any requested report. The existing
+ordered worker failure path handles parallel scans; an exhausted baseline
+cannot silently establish a comparison. The finding-only library entry
+point returns no record set for this rejected version, consistent with its
+existing best-effort source admission behavior. The optional compiler
+capture keeps its independent evidence budget; this cap is neither a
+process-wide RSS bound nor an aggregate report storage limit, and does not
+claim every AST intermediate or preview allocation is bounded.
+
+Same-input Debug replay under the same 384 MiB limit: the 1,000-occurrence
+case remains strict exit 1, with byte-identical summary (38,532→38,688 KiB).
+The 2,000- and 5,000-occurrence cases now return exit 2 before stdout,
+101,936→47,204 KiB and 383,556→51,380 KiB peak RSS respectively. These are
+single wait4 observations, not portable memory or throughput thresholds.
+The ordinary seven-source-selection corpus (1,172 Rust files in Modules,
+Page Builder, Pages, Blog, Sandbox, Installer and Docs) retains 319 findings,
+zero AST failures and byte-identical JSON at four workers.
+
+Two focused unit tests and two CLI tests cover lexical and AST rejection,
+1,000 retained same-line observations with exact full content, comment
+markers, serial/parallel deterministic error, prior report preservation,
+summary-only, and staged/current versus baseline snapshots. Existing
+malformed-source parity and recursive-token CLI controls passed. Strict
+package Clippy, formatting, diff remediation and architecture checks passed.
+Strict changed-only-new delta on four Rust files returned 0 with three
+matching baseline findings, zero new findings or parse failures, and
+identical JSON at requested workers 1/4 (small selection remains serial).
+No new dependency, diagnostic ID, owner or Product edit/scan, or manual
+full CI dispatch. Main refreshed to `ac4f83655d0fab3319e85409e7413b3ca30c91bb`;
+Doctor, pinned build inputs, verification configuration and selected owner
+inputs are unchanged. D09 remains open.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

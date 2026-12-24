@@ -87,6 +87,13 @@ supplied Cargo capture also returns exit 2 if current source admission
 prevents span verification, even without a gate. Relevant
 Cargo manifests are limited to 1 MiB; an oversized required current or
 baseline manifest is an operational error rather than a guessed context.
+Native lexical/AST findings also have an independent 32 MiB accounted
+materialization budget per source version, covering record slots and retained
+path, content, message and fix bytes before copying full source lines. The
+CLI rejects an exhausted version with exit 2 before writing any report,
+including non-gated and summary-only runs, rather than truncating findings
+or baseline identity. This is not a total process/report memory ceiling;
+the optional Cargo import retains its own evidence budget.
 Hotspots retains its independent streaming reader, with a bounded generated-file
 header and fixed-size UTF-8-validated body chunks. Findings include both potential
 impact and confidence, along with their evidence source. Only high-confidence

@@ -7,8 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, mpsc};
 
 use crate::{
-    Confidence, Finding, Severity, compiler::CargoDiagnostics, discovery,
-    hygiene::scan_crate_source_with_status, parse_dev_only_crates, report,
+    Confidence, Finding, Severity,
+    compiler::CargoDiagnostics,
+    discovery,
+    hygiene::{ScanFailure, scan_crate_source_with_status},
+    parse_dev_only_crates, report,
 };
 
 #[derive(Default)]
@@ -468,13 +471,17 @@ fn scan_admitted_source(
     cargo_diagnostics: Option<&CargoDiagnostics>,
 ) -> Result<ScannedSource, String> {
     let (mut findings, error) = scan_crate_source_with_status(&target.path, &source, dev_only);
+    if let Some(error @ ScanFailure::FindingEvidenceLimit { .. }) = &error {
+        let phase = if baseline { "baseline" } else { "current" };
+        return Err(format!("{} ({phase}): {error}", target.path.display()));
+    }
     if let Some(diagnostics) = cargo_diagnostics {
         findings.extend(diagnostics.findings(&target.path, &source)?);
     }
     Ok(ScannedSource {
         findings,
         source: Some(source),
-        failure: error.map(|message| source_failure(target, baseline, message, false)),
+        failure: error.map(|error| source_failure(target, baseline, error.to_string(), false)),
     })
 }
 

@@ -189,12 +189,38 @@ mod flow_diagnostics {
     }
 }
 
+// Full diagnostic lines are part of the public evidence and the baseline
+// identity. Bound their materialization without truncating either identity.
+// Like the independently bounded Cargo import, this is accounted storage,
+// not a guarantee of the analyzer's total heap or aggregate report size.
+const MAX_NATIVE_FINDING_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ScanFailure {
+    Incomplete(String),
+    FindingEvidenceLimit { line: usize },
+}
+
+impl std::fmt::Display for ScanFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Incomplete(message) => f.write_str(message),
+            Self::FindingEvidenceLimit { line } => write!(
+                f,
+                "line {line}: native finding evidence exceeds {MAX_NATIVE_FINDING_BYTES} byte budget"
+            ),
+        }
+    }
+}
+
 struct Scan<'a> {
     file: String,
     lines: &'a [source::SourceLine<'a>],
     code: &'a str,
     syntax: &'a str,
     findings: Vec<Finding>,
+    remaining_finding_bytes: usize,
+    finding_limit_line: Option<usize>,
     test_file: bool,
     build_file: bool,
     migration: bool,
@@ -230,6 +256,36 @@ impl<'a> Scan<'a> {
         &self.code[self.window_range(index, count)]
     }
 
+    fn reserve_finding(
+        &mut self,
+        line: usize,
+        content: &str,
+        message: &str,
+        fix: &str,
+    ) -> Result<(), ScanFailure> {
+        if let Some(failure) = self.finding_failure() {
+            return Err(failure);
+        }
+        // Charge retained payload and record slots before cloning the source
+        // line or file name. Saturating arithmetic fails closed on overflow.
+        let cost = std::mem::size_of::<Finding>()
+            .saturating_add(self.file.len())
+            .saturating_add(content.len())
+            .saturating_add(message.len())
+            .saturating_add(fix.len());
+        let Some(remaining) = self.remaining_finding_bytes.checked_sub(cost) else {
+            self.finding_limit_line = Some(line);
+            return Err(ScanFailure::FindingEvidenceLimit { line });
+        };
+        self.remaining_finding_bytes = remaining;
+        Ok(())
+    }
+
+    fn finding_failure(&self) -> Option<ScanFailure> {
+        self.finding_limit_line
+            .map(|line| ScanFailure::FindingEvidenceLimit { line })
+    }
+
     fn add(
         &mut self,
         line: usize,
@@ -239,6 +295,22 @@ impl<'a> Scan<'a> {
         message: impl Into<String>,
         fix: impl Into<String>,
     ) {
+        if self.finding_limit_line.is_some() {
+            return;
+        }
+        let message = message.into();
+        let fix = fix.into();
+        let source_line = &self.lines[line - 1];
+        // Comment-marker observations have always exposed the original line
+        // (including comments); all other native observations use masked code.
+        let content = if pattern_id == UNFINISHED_CODE || pattern_id == SLOP_COMMENT {
+            source_line.original.trim()
+        } else {
+            source_line.code.trim()
+        };
+        if self.reserve_finding(line, content, &message, &fix).is_err() {
+            return;
+        }
         self.findings.push(Finding {
             pattern_id: pattern_id.id(),
             rule_name,
@@ -253,9 +325,9 @@ impl<'a> Scan<'a> {
             },
             file: self.file.clone(),
             line,
-            content: self.lines[line - 1].code.trim().to_owned(),
-            message: message.into(),
-            suggested_fix: Some(fix.into()),
+            content: content.to_owned(),
+            message,
+            suggested_fix: Some(fix),
             evidence: Evidence::Lexical,
         });
     }
@@ -642,7 +714,7 @@ pub(crate) fn scan_crate_source_with_status(
     path: &Path,
     content: &str,
     dev_only_crates: &BTreeSet<String>,
-) -> (Vec<Finding>, Option<String>) {
+) -> (Vec<Finding>, Option<ScanFailure>) {
     // Empty until each rule has explicit recorded corpus and runtime approval.
     // No CLI/environment switch can bypass that policy.
     const APPROVED_DATAFLOW_RULES: &[&str] = &[];
@@ -654,7 +726,7 @@ fn scan_with_approved_dataflow(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
     approved: &[&str],
-) -> (Vec<Finding>, Option<String>) {
+) -> (Vec<Finding>, Option<ScanFailure>) {
     if approved.is_empty() {
         return scan_crate_source_observed(
             path,
@@ -682,9 +754,9 @@ fn scan_crate_source_observed(
         Option<usize>,
         Option<(std::ops::Range<usize>, std::ops::Range<usize>)>,
     ),
-) -> (Vec<Finding>, Option<String>) {
+) -> (Vec<Finding>, Option<ScanFailure>) {
     if let Some(reason) = source::rust_input_limit(content) {
-        return (Vec::new(), Some(reason));
+        return (Vec::new(), Some(ScanFailure::Incomplete(reason)));
     }
     let file = source::report_path(path);
     let name = path
@@ -698,7 +770,10 @@ fn scan_crate_source_observed(
         .collect();
     let views = source::lex(content);
     let parsed = views.parse_rust();
-    let ast_error = parsed.as_ref().err().map(ToString::to_string);
+    let ast_error = parsed
+        .as_ref()
+        .err()
+        .map(|error| ScanFailure::Incomplete(error.to_string()));
     let parsed = parsed.ok();
     let file_test_attribute = parsed
         .as_ref()
@@ -741,6 +816,8 @@ fn scan_crate_source_observed(
         code: views.code.as_str(),
         syntax: views.syntax.as_str(),
         findings: Vec::new(),
+        remaining_finding_bytes: MAX_NATIVE_FINDING_BYTES,
+        finding_limit_line: None,
         test_file,
         build_file: name == "build.rs" || parts.iter().any(|part| part == "examples"),
         migration: name.starts_with("m202") || parts.iter().any(|part| part.contains("migration")),
@@ -850,6 +927,9 @@ fn scan_crate_source_observed(
     let mut sql_bindings = BTreeMap::new();
 
     for (index, line) in lines.iter().enumerate() {
+        if let Some(failure) = scan.finding_failure() {
+            return (Vec::new(), Some(failure));
+        }
         let line_number = index + 1;
         let syntax_line = line.syntax;
         let comment = line.comment;
@@ -914,9 +994,6 @@ fn scan_crate_source_observed(
                     ),
                     "Implement required behavior and track agreed follow-up in the owner plan.",
                 );
-                // INVARIANT: finding was just added via scan.add above.
-                scan.findings.last_mut().expect("finding exists").content =
-                    scan.lines[index].original.trim().to_owned();
             }
             if !scan.migration
                 && re!(r"(?i)^//\s*(?:create a new|initialize the|return the result|helper function to|function to get|construct a new)\b")
@@ -930,9 +1007,6 @@ fn scan_crate_source_observed(
                     "Comment mechanically restates the adjacent code without explaining domain invariants or rationale.",
                     "Remove the redundant comment or explain the non-obvious invariant.",
                 );
-                // INVARIANT: finding was just added via scan.add above.
-                scan.findings.last_mut().expect("finding exists").content =
-                    scan.lines[index].original.trim().to_owned();
             }
         }
         if code_part.is_empty() {
@@ -1205,6 +1279,9 @@ fn scan_crate_source_observed(
             static_depth = None;
         }
     }
+    if let Some(failure) = scan.finding_failure() {
+        return (Vec::new(), Some(failure));
+    }
     if !scan.vendored
         && let Some(parsed) = parsed
     {
@@ -1235,6 +1312,15 @@ fn scan_crate_source_observed(
             if finding.line == 0 || finding.line > scan.lines.len() {
                 continue;
             }
+            let content = scan.lines[finding.line - 1].code.trim();
+            if let Err(failure) = scan.reserve_finding(
+                finding.line,
+                content,
+                &finding.message,
+                &finding.suggested_fix,
+            ) {
+                return (Vec::new(), Some(failure));
+            }
             scan.findings.push(Finding {
                 pattern_id: finding.pattern_id.id(),
                 rule_name: finding.rule_name,
@@ -1242,7 +1328,7 @@ fn scan_crate_source_observed(
                 confidence: Confidence::Heuristic,
                 file: scan.file.clone(),
                 line: finding.line,
-                content: scan.lines[finding.line - 1].code.trim().to_owned(),
+                content: content.to_owned(),
                 message: finding.message,
                 suggested_fix: Some(finding.suggested_fix),
                 evidence: Evidence::Ast,
@@ -1321,6 +1407,9 @@ fn check_rules(
         let start = lines[index].start;
         let end = start + lines[index].syntax.len() + 1;
         for (_, (matched, included)) in includes.range(start..end) {
+            if scan.finding_limit_line.is_some() {
+                return;
+            }
             let suggestion = Path::new(included)
                 .file_stem()
                 .and_then(|value| value.to_str())
@@ -2171,5 +2260,44 @@ mod regex_cache_tests {
         .join()
         .unwrap();
         assert_ne!(std::rc::Rc::as_ptr(&first) as usize, other);
+    }
+}
+
+#[cfg(test)]
+mod finding_budget_tests {
+    use super::*;
+
+    #[test]
+    fn native_evidence_limit_discards_incomplete_lexical_and_ast_records() {
+        let path = Path::new("src/owner.rs");
+        let includes = format!("{}\n", "include!(\"local.rs\");".repeat(2000));
+        let unsafe_impls = format!("{}\n", "unsafe impl Send for Owner {} ".repeat(2000));
+        for source in [includes, unsafe_impls] {
+            assert!(source::rust_input_limit(&source).is_none());
+            let (findings, failure) =
+                scan_crate_source_with_status(path, &source, &BTreeSet::new());
+            assert!(findings.is_empty());
+            assert_eq!(failure, Some(ScanFailure::FindingEvidenceLimit { line: 1 }));
+        }
+    }
+
+    #[test]
+    fn native_evidence_budget_preserves_occurrence_count_and_full_line_content() {
+        let path = Path::new("src/owner.rs");
+        let includes = "include!(\"local.rs\");".repeat(1000);
+        let source = format!("{includes}\n// TODO: preserve owner evidence\n");
+        let (findings, failure) = scan_crate_source_with_status(path, &source, &BTreeSet::new());
+        assert!(failure.is_none(), "{failure:?}");
+        let duplicates: Vec<_> = findings
+            .iter()
+            .filter(|item| item.pattern_id == ZERO_INCLUDE.id())
+            .collect();
+        assert_eq!(duplicates.len(), 1000);
+        assert!(duplicates.iter().all(|item| item.content == includes));
+        let marker = findings
+            .iter()
+            .find(|item| item.pattern_id == UNFINISHED_CODE.id())
+            .unwrap();
+        assert_eq!(marker.content, "// TODO: preserve owner evidence");
     }
 }

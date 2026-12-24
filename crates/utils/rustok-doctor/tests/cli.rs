@@ -5048,6 +5048,93 @@ fn pagination_review_rejects_flat_recursive_source_and_dto() {
 }
 
 #[test]
+fn native_evidence_budget_rejects_overflow_before_any_partial_report() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = root.join("amplified.rs");
+    fs::write(
+        &source,
+        format!("{}\n", "include!(\"local.rs\");".repeat(2000)),
+    )
+    .unwrap();
+    for index in 0..20 {
+        fs::write(root.join(format!("clean_{index}.rs")), "fn clean() {}\n").unwrap();
+    }
+    fs::write(root.join("report.csv"), "preserve previous report\n").unwrap();
+    let args = [
+        "--path",
+        ".",
+        "--json",
+        "--csv",
+        "report.csv",
+        "--markdown-report",
+        "report.md",
+        "--patch",
+        "report.patch",
+    ];
+    let serial = doctor(root, &[&args[..], &["--threads", "1"]].concat());
+    let parallel = doctor(root, &[&args[..], &["--threads", "4", "--strict"]].concat());
+    for output in [&serial, &parallel] {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("amplified.rs (current): line 1: native finding evidence exceeds 33554432 byte budget"), "{output:?}");
+    }
+    assert_eq!(serial.stderr, parallel.stderr);
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "preserve previous report\n"
+    );
+    for output in ["report.md", "report.patch"] {
+        assert!(!root.join(output).exists());
+    }
+    let summary = doctor(root, &["--path", "amplified.rs", "--summary-only"]);
+    assert_eq!(summary.status.code(), Some(2), "{summary:?}");
+    assert!(summary.stdout.is_empty(), "{summary:?}");
+}
+
+#[test]
+fn native_evidence_budget_rejects_staged_and_baseline_snapshots() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let path = root.join("source.rs");
+    fs::write(
+        &path,
+        format!("{}\n", "include!(\"local.rs\");".repeat(2000)),
+    )
+    .unwrap();
+    git(root, &["add", "--", "source.rs"]);
+    fs::write(&path, "fn clean() {}\n").unwrap();
+    let staged = doctor(root, &["--staged", "--json"]);
+    assert_eq!(staged.status.code(), Some(2), "{staged:?}");
+    assert!(staged.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&staged.stderr)
+            .contains("source.rs (current): line 1: native finding evidence exceeds")
+    );
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    let baseline = doctor(root, &["--changed", "--only-new", "--json"]);
+    assert_eq!(baseline.status.code(), Some(2), "{baseline:?}");
+    assert!(baseline.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&baseline.stderr)
+            .contains("source.rs (baseline): line 1: native finding evidence exceeds")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "fn clean() {}\n");
+}
+
+#[test]
 fn oversized_inputs_preserve_other_findings_and_mark_lexical_skip() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

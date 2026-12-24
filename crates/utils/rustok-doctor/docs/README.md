@@ -94,6 +94,21 @@ selects affected sources for review. Hotspots uses its separate streaming
 source reader without the hygiene full-source cap; only the retained
 generated-file header is byte-bounded.
 
+The shipped native lexical and AST producers independently admit at most
+32 MiB of accounted finding records per selected source version. Account
+record slots plus path, full content, message and fix lengths before
+materializing the source evidence, prior to any report or baseline filters.
+This prevents one long source line with many occurrences from multiplying
+its allocation without a bound. If a record does not fit, the entire native
+finding set for that version is rejected; the CLI returns operational exit 2
+with the target, current/baseline phase and offending line, before writing
+stdout or any requested report. There is no truncated content or silently
+successful partial report. The finding-only library API returns no findings
+for a rejected version, just as with source admission; it does not establish
+complete coverage. This is per-version accounted storage, not a total
+process RSS or aggregate report size cap. Compiler import has its separate
+record and retained-evidence limits.
+
 For parsed Rust, line-oriented checks use the bounds of test-only modules,
 functions, and methods. A `test` or `tests` module without conditional
 attributes retains its conventional test treatment. With `cfg` or `cfg_attr`,

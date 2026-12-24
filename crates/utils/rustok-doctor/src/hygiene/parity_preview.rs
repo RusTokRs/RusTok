@@ -7,7 +7,7 @@ use std::{
 
 use crate::catalog::rule::RAW_SQL_INTERP;
 
-use super::{Finding, sql::flow_preview, validation_preview};
+use super::{Finding, ScanFailure, sql::flow_preview, validation_preview};
 
 pub(super) type Key = (&'static str, usize);
 type LegacyOccurrence = (Option<usize>, Option<(Range<usize>, Range<usize>)>);
@@ -108,7 +108,7 @@ impl Observed {
         path: &Path,
         original: &str,
         dev_only_crates: &BTreeSet<String>,
-    ) -> (Self, Vec<Finding>, Option<String>) {
+    ) -> (Self, Vec<Finding>, Option<ScanFailure>) {
         let mut result = Self {
             legacy: BTreeSet::new(),
             legacy_multiple: BTreeMap::new(),
@@ -571,7 +571,7 @@ pub(super) fn scan_with_approval(
     original: &str,
     dev_only_crates: &BTreeSet<String>,
     approved: &[&str],
-) -> (Vec<Finding>, Option<String>) {
+) -> (Vec<Finding>, Option<ScanFailure>) {
     let (observed, findings, status) = Observed::scan_with_status(path, original, dev_only_crates);
     if observed.parse_failed {
         return (findings, status);
