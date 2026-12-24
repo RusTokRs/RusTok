@@ -202,8 +202,10 @@ every ordinary subprocess as a security failure.
 
 The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
 settings/database/JWT, Cache deployment settings, Iggy runtime and connector
-settings, Storage configuration, and Auth GraphQL/bootstrap/REST credential
-types (including historical owner shapes for baseline scans). It detects
+settings, Storage configuration, Auth GraphQL/bootstrap/REST credential
+types, and Security policy domain, update input and persistence model
+CAPTCHA secret fields (including historical owner shapes for baseline scans).
+The public CAPTCHA site key is not selected. It detects
 direct Debug derives on recognized raw fields and direct raw forwarding in
 the single-expression formatter builder chain. The connector's opaque
 acknowledgement enum also checks its historical consumer ID/current

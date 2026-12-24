@@ -80,6 +80,9 @@ const AUTH_GRAPHQL: Owners = &[
     ("ChangePasswordInput", &["current_password", "new_password"]),
     ("AcceptInviteInput", &["token", "password", "name"]),
 ];
+const SECURITY_POLICY: Owners = &[("SecurityPolicy", &["captcha_secret_key"])];
+const SECURITY_POLICY_INPUT: Owners = &[("UpdateSecurityPolicyInput", &["captcha_secret_key"])];
+const SECURITY_POLICY_MODEL: Owners = &[("Model", &["captcha_secret_key"])];
 const AUTH_BOOTSTRAP: Owners = &[("AuthUserBootstrapRequest", &["email", "name", "password"])];
 const AUTH_REST: Owners = &[
     ("AuthResponse", &["access_token", "refresh_token"]),
@@ -432,6 +435,12 @@ pub(in crate::hygiene) fn scan(path: &Path, file: &syn::File) -> Vec<AstFinding>
         AUTH_BOOTSTRAP
     } else if path.ends_with("crates/modules/rustok-auth/src/rest.rs") {
         AUTH_REST
+    } else if path.ends_with("crates/modules/rustok-security/src/domain/mod.rs") {
+        SECURITY_POLICY
+    } else if path.ends_with("crates/modules/rustok-security/src/dto/mod.rs") {
+        SECURITY_POLICY_INPUT
+    } else if path.ends_with("crates/modules/rustok-security/src/entities/policy.rs") {
+        SECURITY_POLICY_MODEL
     } else {
         return Vec::new();
     };

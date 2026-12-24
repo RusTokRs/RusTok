@@ -7772,6 +7772,59 @@ impl std::fmt::Debug for ConnectorAckToken {
 }
 
 #[test]
+fn secret_debug_security_policy_projection_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-security/src/entities/policy.rs";
+    fs::create_dir_all(root.join("crates/modules/rustok-security/src/entities")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"struct Model { captcha_secret_key: Option<String> }
+impl std::fmt::Debug for Model {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Model")
+            .field("SYNTHETIC_CAPTCHA_DEBUG_SENTINEL", &self.captcha_secret_key)
+            .finish()
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(
+        String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_CAPTCHA_DEBUG_SENTINEL")
+    );
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_CAPTCHA_DEBUG_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-DEBUG-CONFIG-SECRET-REDACTION";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "potential_vulnerability"
+    );
+}
+
+#[test]
 fn auth_crypto_owner_review_is_advisory_and_classified() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

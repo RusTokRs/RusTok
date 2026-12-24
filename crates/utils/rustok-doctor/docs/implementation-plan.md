@@ -2444,6 +2444,51 @@ pass. No owner files, CI triggers, real provider integration or dependency
 versions changed; full workspace/package/runtime tests remain with
 the maintainer.
 
+### D07.5: CAPTCHA policy Debug confidentiality — 2026-12-24
+
+Input main `43973614da94be487028fd1fa92c031dde1d010e`. Reviewed
+Security's CAPTCHA admission/configuration boundaries after the HTTP
+form redirect review. `NoopCaptchaVerifier` is deliberately available,
+but the source search did not establish a production configured-provider
+path substituting that verifier. The persisted provider string fallback
+and actual verifier policy wiring require a separate owner review;
+no generic CAPTCHA bypass rule is justified by the name alone.
+
+Three live raw credential formatting candidates are visible in the
+Security policy domain, update input and persistence model:
+`src/domain/mod.rs:109`, `src/dto/mod.rs:47` and
+`src/entities/policy.rs:15` (all within rustok-security). Each derives
+Debug and contains the same raw optional CAPTCHA secret key. The service
+reads and writes that field through the owner layers. The site key is
+intentionally public and is not selected. Both compact and pretty
+derived Debug expose a synthetic optional string in an isolated Rust
+fixture, whereas a configured-state formatter does not. Rustc and
+Clippy accept both forms. No actual key, log record, runtime endpoint or
+wire leak was accessed or established.
+
+Extended the existing `P-DEBUG-CONFIG-SECRET-REDACTION` selector, not
+the rule inventory: exact three owner paths, exact corresponding
+struct names (including the single policy ORM Model), and the raw
+`captcha_secret_key` field. Existing direct formatter recognition and
+exclusions remain unchanged. Unknown wrappers, conditional fields,
+unrelated Model types, public site keys, configured-state booleans
+and other indirect flows do not form this candidate. The rule does not
+classify Serde serialization or infer any actual reachable log sink.
+The existing CodeQL cleartext-logging comparison still applies: general
+source-to-log-sink analysis is an independent ecosystem responsibility.
+No managed Rust CodeQL coverage is claimed.
+
+**Verification:** three focused source tests, 25 distinct targeted CLI
+tests (including security projection, ordinary strict gate and sentinel
+redaction), one synthetic rustc fixture (29 distinct tests); scoped
+Clippy and fmt passed. The before/after security coverage JSON is
+byte-identical (56 executable security IDs unchanged). Across the same
+32 selected scopes at this input snapshot, 4,365 Rust files parsed,
+all 1,603 existing complete finding records preserved, exactly three new
+advisory candidates and zero parse failures. No owner files, CI triggers,
+dependency versions, strict gate thresholds or generic analyzers changed.
+Full workspace/package/runtime tests remain with the maintainer.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

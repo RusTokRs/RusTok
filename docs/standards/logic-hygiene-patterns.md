@@ -4914,6 +4914,13 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
     redirect, state and code challenge (and consent CSRF), and revocation
     token/client secret. Public metadata that these explicit formatter
     contracts intentionally expose is not treated as a secret by name.
+  - Security: the tenant policy [domain](../../crates/modules/rustok-security/src/domain/mod.rs)
+    `SecurityPolicy`, [update input](../../crates/modules/rustok-security/src/dto/mod.rs)
+    `UpdateSecurityPolicyInput`, and [persistence model](../../crates/modules/rustok-security/src/entities/policy.rs)
+    `Model` each retain raw `captcha_secret_key` and derive Debug. Select
+    that field at those three exact owner paths, not the intentionally public
+    CAPTCHA site key or other same-named ORM models. This does not classify
+    wire serialization or establish a reachable log sink.
   Reports recognize Debug derives and direct raw `self.field` references
   in the single-expression formatter-parameter
   `debug_struct(...).field(...).finish()` chain. The acknowledgement

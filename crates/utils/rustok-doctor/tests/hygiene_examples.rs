@@ -7529,6 +7529,74 @@ impl std::fmt::Debug for TokenRequest {
 }
 
 #[test]
+fn secret_debug_security_policy_checks_each_credential_owner_boundary() {
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-DEBUG-CONFIG-SECRET-REDACTION")
+            .collect::<Vec<_>>()
+    };
+    for (file, owner) in [
+        ("domain/mod.rs", "SecurityPolicy"),
+        ("dto/mod.rs", "UpdateSecurityPolicyInput"),
+        ("entities/policy.rs", "Model"),
+    ] {
+        let path = format!("crates/modules/rustok-security/src/{file}");
+        let derived = format!(
+            "#[derive(Clone, Debug)] struct {owner} {{ captcha_site_key: Option<String>, captcha_secret_key: Option<String> }}"
+        );
+        let findings = selected(&path, &derived);
+        assert_eq!(findings.len(), 1, "{file}");
+        assert_eq!(findings[0].line, 1);
+        assert!(findings[0].rule_name.contains("Derived Debug"));
+        assert!(selected("src/unrelated.rs", &derived).is_empty());
+        let manual = format!(
+            r#"struct {owner} {{ captcha_site_key: Option<String>, captcha_secret_key: Option<String> }}
+impl std::fmt::Debug for {owner} {{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{
+        f.debug_struct("{owner}")
+            .field("captcha_site_key", &self.captcha_site_key)
+            .field("secret_configured", &self.captcha_secret_key)
+            .finish()
+    }}
+}}
+"#
+        );
+        let findings = selected(&path, &manual);
+        assert_eq!(findings.len(), 1, "{file}");
+        assert_eq!(findings[0].line, 6);
+        for clean in [
+            derived.replace(
+                "captcha_secret_key: Option<String>",
+                "captcha_secret_key: SecretString",
+            ),
+            derived.replace(
+                "captcha_secret_key: Option<String>",
+                "secret_configured: bool",
+            ),
+            derived.replace(
+                "captcha_secret_key: Option<String>",
+                "#[cfg(test)] captcha_secret_key: Option<String>",
+            ),
+            derived.replace(owner, "OtherPolicy"),
+            manual.replace(
+                "&self.captcha_secret_key)",
+                "&self.captcha_secret_key.is_some())",
+            ),
+        ] {
+            assert!(selected(&path, &clean).is_empty(), "{file}: {clean}");
+        }
+    }
+    assert!(
+        selected(
+            "crates/modules/rustok-security/src/entities/log.rs",
+            "#[derive(Debug)] struct Model { captcha_secret_key: Option<String> }"
+        )
+        .is_empty()
+    );
+}
+
+#[test]
 fn auth_crypto_owner_review_targets_rehash_dimensions_and_rng_failure() {
     let path = Path::new("crates/modules/rustok-auth/src/credentials.rs");
     let old = r#"pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
