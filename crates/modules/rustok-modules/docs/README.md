@@ -1116,7 +1116,10 @@ incomplete subscription projection is an error before any enqueue or downstream
 publish, rather than silently acknowledging potential lost deliveries. This
 can block unrelated events for the tenant (and an invalid platform winner can
 affect multiple tenants); relay attempts are finite and failed outbox rows need
-operator recovery after repair. A delivery insert conflict is replayable only
+operator recovery after repair. The relay regression publishes its fixture
+through the Outbox transport, preserving database-owned storage time and
+permanent event identity instead of inserting a host-timestamped queue row.
+A delivery insert conflict is replayable only
 when the existing row belongs to the requesting tenant and has the same source
 digest; a global source-ID collision in another tenant fails closed even without
 RLS. The unique identity remains global, so such a collision requires repair

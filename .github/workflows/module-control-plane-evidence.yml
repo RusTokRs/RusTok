@@ -177,26 +177,31 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Owner regression suite including normally ignored PostgreSQL tests
+        id: owner_tests
         shell: bash
         run: |
           set -euo pipefail
           cargo test --locked -p rustok-modules --lib \
             -- --include-ignored --test-threads=1 \
             | tee "$RUNNER_TEMP/modules-owner.log"
-          # A zero-test match or an omitted PostgreSQL suite is not evidence.
+          # A zero-test match or an omitted critical regression is not evidence.
           for test in \
             postgres_settlement_fence_excludes_queue_writers_and_stale_snapshots \
             postgres_attachment_witness_is_sampled_after_request_lock_wait \
             postgres_eligible_remote_heartbeat_sql_cannot_revive_lease_after_row_lock_wait \
             postgres_artifact_heartbeat_rechecks_expiry_after_row_lock_wait \
-            postgres_manual_stage_report_receipt_replays_only_exact_owner_outcome
+            postgres_manual_stage_report_receipt_replays_only_exact_owner_outcome \
+            relay_dead_letters_incomplete_projection_instead_of_dispatching
           do
             grep -Eq "test .*::$test \.\.\. ok$" "$RUNNER_TEMP/modules-owner.log"
           done
           grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;' \
             "$RUNNER_TEMP/modules-owner.log" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # Surface compiler/lint blockers in the same run even if a runtime test
+      # fails, without hiding the failed owner suite or running after cancellation.
       - name: Strict owner Clippy including integration test targets
+        if: ${{ !cancelled() && (steps.owner_tests.outcome == 'success' || steps.owner_tests.outcome == 'failure') }}
         run: cargo clippy --locked -p rustok-modules --all-targets --no-deps -- -D warnings
 
   static-distribution:
