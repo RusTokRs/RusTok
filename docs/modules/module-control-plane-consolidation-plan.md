@@ -627,8 +627,15 @@ Freeze the vocabulary and public seams before moving the remaining write paths.
   immutable job attribution, and only contiguous current build/admission
   evidence successors from that job may advance its reviewed revision. This
   is a database authority fence, not proof that external OCI IO physically
-  stops on expiry. Remaining: artifact-download authority and accumulated
-  Rust runtime/PostgreSQL verification.
+  stops on expiry. Private artifact delivery now requires the live direct
+  session, exact owner binding and committed attachment witness in one owner
+  statement. After bounded verified storage IO the host rechecks credential
+  and attachment; same-content reupload invalidates the buffered witness.
+  Generic runner tokens cannot download and no URL hint is emitted for
+  currently ineligible remote work. Private publish-bundle downloads use
+  forced binary attachments rather than transferable storage redirects; the
+  generic storage signer is unchanged. Remaining: accumulated Rust runtime,
+  mounted server and PostgreSQL verification.
   The origin-selected validation-stage projection now exposes
   `owner_evidence` and non-runnable status for every current publication profile;
   no current gate can be completed by an operator report or local Cargo run.
@@ -3549,10 +3556,11 @@ multi-node reconciliation path consumed by those transports.
   eligibility, effective publisher identity, and latest validation-stage facts,
   so every live operation on an existing request avoids server
   publish-request-model reads after its owner status lookup.
-  The artifact-download adapter uses a separate host-only owner projection for
-  attached storage key and content type, treating missing/unattached artifacts
-  as unavailable without exposing storage topology through the public status
-  contract or reading a server request model.
+  The artifact-download adapter uses a separate authenticated host-only owner
+  projection for the exact attachment revision, storage key, checksum, size
+  and content type in a single request/owner snapshot. It treats unproven and
+  unattached artifacts as unavailable without exposing storage topology through
+  the public status contract or reading a server request model.
   Validation-queue and validation-stage dry-run previews also obtain request
   identity only from the authenticated exact owner status snapshot; their live
   commands remain owner-authorized mutation paths rather than server-local

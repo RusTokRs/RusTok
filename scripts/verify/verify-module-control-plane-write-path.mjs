@@ -1911,6 +1911,34 @@ try {
       "registry publish-status and mutation responses must preserve the owner-issued complete validation-stage snapshot through one strict rustok-api browser contract, without server/Admin-local DTOs or response-version fallbacks",
     );
   }
+  const privateDownloadStart = registryPublishStatusControllerSource.indexOf("async fn download_publish_artifact(");
+  const privateDownloadEnd = registryPublishStatusControllerSource.indexOf("/// POST /v2/catalog/publish/{request_id}/validate", privateDownloadStart);
+  const privateDownloadSource = registryPublishStatusControllerSource.slice(privateDownloadStart, privateDownloadEnd);
+  const registryArtifactMiddlewareSource = read("apps/server/src/middleware/registry_artifact_access.rs");
+  const downloadMiddlewareStart = registryArtifactMiddlewareSource.indexOf("RegistryOperation::ArtifactDownload => {");
+  const downloadMiddlewareEnd = registryArtifactMiddlewareSource.indexOf("RegistryOperation::ManageMutation => {", downloadMiddlewareStart);
+  const downloadMiddlewareSource = registryArtifactMiddlewareSource.slice(downloadMiddlewareStart, downloadMiddlewareEnd);
+  const registryOwnerProjectionSource = read("crates/modules/rustok-modules/src/governance/projections.rs");
+  const ownerDownloadStart = registryOwnerProjectionSource.indexOf("pub async fn publish_artifact_download_snapshot(");
+  const ownerDownloadEnd = registryOwnerProjectionSource.indexOf("pub async fn publish_request_status_snapshot(", ownerDownloadStart);
+  const ownerDownloadSource = registryOwnerProjectionSource.slice(ownerDownloadStart, ownerDownloadEnd);
+  if (
+    !privateDownloadSource.includes("authority_from_auth(") ||
+    (privateDownloadSource.match(/publish_artifact_download_snapshot\(&request_id, &authority\)/g) ?? []).length !== 2 ||
+    !privateDownloadSource.includes("read_verified_publish_artifact(") ||
+    !privateDownloadSource.includes("if current != artifact") ||
+    !privateDownloadSource.includes("ensure_scope_authority(") ||
+    !privateDownloadSource.includes("CONTENT_DISPOSITION") ||
+    /signed_download_url|require_remote_executor_access|VerifiedRegistryRunnerAccess/.test(privateDownloadSource) ||
+    !downloadMiddlewareSource.includes("is_registry_session") ||
+    /runner_token_valid|VerifiedRegistryRunnerAccess/.test(downloadMiddlewareSource) ||
+    !ownerDownloadSource.includes("current_attachment_revision_sql") ||
+    !ownerDownloadSource.includes("governance_actor_can_manage_request_principals") ||
+    !ownerDownloadSource.includes("LEFT JOIN registry_module_owners") ||
+    registryPublishStatusCatalogSource.includes("artifactDownloadUrl")
+  ) {
+    fail("private registry downloads must bind current direct-user authority and exact upload receipt before and after verified storage IO, never a generic runner secret or signed redirect");
+  }
   if (
     !registryGovernanceOwnerSource.includes(
       "pub struct ModuleGovernanceAutomatedCheck",

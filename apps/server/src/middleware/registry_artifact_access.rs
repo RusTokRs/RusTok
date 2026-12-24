@@ -98,15 +98,14 @@ pub async fn enforce(
             next.run(request).await
         }
         RegistryOperation::ArtifactDownload => {
-            if runner_token_valid {
-                request
-                    .extensions_mut()
-                    .insert(VerifiedRegistryRunnerAccess);
-            } else if let Err(response) =
-                authorize_user_access(&ctx, auth.as_ref(), request_id, PublishAccess::Manage).await
-            {
-                return response;
+            let Some(auth) = auth.as_ref() else {
+                return unauthorized("Registry artifact download requires authentication");
+            };
+            if !is_registry_session(&auth.0) {
+                return forbidden("Registry artifact download requires a user session");
             }
+            // Byte delivery authorizes against the exact attachment snapshot
+            // in the controller; the runner token grants no download authority.
             next.run(request).await
         }
         RegistryOperation::ManageMutation => {
@@ -472,27 +471,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn artifact_download_passes_verified_runner_context_without_forwarding_secret() {
+    async fn artifact_download_denies_host_runner_token_without_user_session() {
         use crate::common::settings::RustokSettings;
         use crate::services::server_runtime_context::ServerRuntimeContext;
         use axum::{
-            Extension, Router,
+            Router,
             body::Body,
-            http::{HeaderMap, Request, StatusCode},
+            http::{Request, StatusCode},
             middleware::from_fn_with_state,
             routing::get,
         };
         use sea_orm::DatabaseConnection;
         use tower::ServiceExt;
 
-        async fn assert_verified_runner(
-            Extension(_verified): Extension<VerifiedRegistryRunnerAccess>,
-            headers: HeaderMap,
-        ) -> StatusCode {
-            assert!(!headers.contains_key("x-rustok-runner-token"));
-            StatusCode::OK
+        async fn must_not_dispatch() -> StatusCode {
+            panic!("runner secret cannot authorize artifact delivery");
         }
-
         let mut settings = RustokSettings::default();
         settings.registry.remote_executor.enabled = true;
         settings.registry.remote_executor.shared_token = Some("runner-secret".to_string());
@@ -500,17 +494,23 @@ mod tests {
         let app = Router::new()
             .route(
                 "/v2/catalog/publish/rpr_1/artifact/download",
-                get(assert_verified_runner),
+                get(must_not_dispatch),
             )
             .layer(from_fn_with_state(ctx, enforce));
-        let request = Request::builder()
-            .uri("/v2/catalog/publish/rpr_1/artifact/download")
-            .header("x-rustok-runner-token", "runner-secret")
-            .body(Body::empty())
-            .expect("runner download request");
-
-        let response = app.oneshot(request).await.expect("middleware response");
-        assert_eq!(response.status(), StatusCode::OK);
+        for method in ["GET", "HEAD"] {
+            let request = Request::builder()
+                .method(method)
+                .uri("/v2/catalog/publish/rpr_1/artifact/download")
+                .header("x-rustok-runner-token", "runner-secret")
+                .body(Body::empty())
+                .expect("runner download request");
+            let response = app
+                .clone()
+                .oneshot(request)
+                .await
+                .expect("middleware response");
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
     }
 
     #[tokio::test]

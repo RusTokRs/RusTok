@@ -24,6 +24,10 @@ pub enum ModuleGovernanceError {
     InvalidOwnerBindingQuery,
     #[error("registry publish-artifact download query requires a request ID")]
     InvalidPublishArtifactDownloadQuery,
+    #[error("registry artifact download requires current authorized user authority")]
+    PublishRequestArtifactDownloadUnauthorized,
+    #[error("registry attachment changed during download; retry with the current attachment")]
+    PublishRequestArtifactDownloadChanged,
     #[error("registry publish-request status query requires a request ID")]
     InvalidPublishRequestStatusQuery,
     #[error("registry publish request has an unsupported status '{0}'")]
@@ -401,6 +405,7 @@ impl ModuleGovernanceError {
             | Self::ReleaseYankUnauthorized
             | Self::ReleaseUnyankUnauthorized
             | Self::OwnerTransferUnauthorized
+            | Self::PublishRequestArtifactDownloadUnauthorized
             | Self::PublishRequestArtifactUploadUnauthorized
             | Self::PublishRequestReviewUnauthorized
             | Self::PublishRequestValidationUnauthorized
@@ -435,6 +440,7 @@ impl ModuleGovernanceError {
             | Self::PublishedRequestMissingRelease
             | Self::PublishRequestCannotAttachArtifact(_)
             | Self::PublishRequestArtifactAttachmentUnproven
+            | Self::PublishRequestArtifactDownloadChanged
             | Self::PublishRequestArtifactReplayConflict
             | Self::PublishRequestArtifactIdempotencyConflict
             | Self::AuthorSignatureEvidenceIdempotencyConflict

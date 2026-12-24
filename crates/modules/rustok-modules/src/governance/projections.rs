@@ -338,17 +338,28 @@ impl SeaOrmModuleGovernanceService {
         row.as_ref().map(map_governance_owner_snapshot).transpose()
     }
 
-    /// Loads the exact host-only artifact-delivery facts for one publish
-    /// request. A request without an attached artifact is intentionally
-    /// indistinguishable from an absent request to a download transport.
+    /// Resolve authorization and delivery identity in one DB statement.
+    /// The host must repeat this read after bounded storage IO and before
+    /// disclosing bytes. A preflight status snapshot is not delivery authority.
     pub async fn publish_artifact_download_snapshot(
         &self,
         request_id: &str,
+        actor: &ModuleGovernanceActorContext,
     ) -> Result<Option<ModuleGovernancePublishArtifactDownloadSnapshot>, ModuleGovernanceError>
     {
-        let request_id = request_id.trim();
-        if request_id.is_empty() {
+        if request_id.is_empty()
+            || request_id.trim() != request_id
+            || request_id.len() > MAX_PUBLICATION_REQUEST_ID_BYTES
+        {
             return Err(ModuleGovernanceError::InvalidPublishArtifactDownloadQuery);
+        }
+        // Only a host-authenticated direct user may request this projection.
+        // Local validation workers use their owner-issued work item instead.
+        if !governance_principal_user_id(&actor.principal)
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .is_some_and(|id| !id.is_nil())
+        {
+            return Err(ModuleGovernanceError::PublishRequestArtifactDownloadUnauthorized);
         }
         let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
         let row = self
@@ -356,9 +367,14 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT artifact_storage_key, artifact_content_type, artifact_checksum_sha256, artifact_size \
-                     FROM registry_publish_requests WHERE id = {} LIMIT 1",
-                    backend.placeholder(1)
+                    "SELECT r.artifact_storage_key, r.artifact_content_type, r.artifact_checksum_sha256, r.artifact_size, \
+                     CAST(r.requested_by_principal AS TEXT) AS requested_by_principal, \
+                     CAST(r.publisher_principal AS TEXT) AS publisher_principal, \
+                     o.slug AS owner_slug, CAST(o.owner_principal AS TEXT) AS owner_principal, \
+                     {attachment} AS attachment_revision \
+                     FROM registry_publish_requests r LEFT JOIN registry_module_owners o ON o.slug = r.slug \
+                     WHERE r.id = {} LIMIT 1",
+                    backend.placeholder(1), attachment = super::receipts::current_attachment_revision_sql("r")
                 ),
                 vec![request_id.into()],
             ))
@@ -367,9 +383,25 @@ impl SeaOrmModuleGovernanceService {
         let Some(row) = row else {
             return Ok(None);
         };
-        let Some(storage_key) = optional_column::<String>(&row, "artifact_storage_key")?
-            .filter(|value| !value.trim().is_empty())
-        else {
+        let requested = required_json_text(&row, "requested_by_principal")?;
+        let publisher = optional_json_text(&row, "publisher_principal")?;
+        let owner = optional_json_text(&row, "owner_principal")?;
+        if optional_column::<String>(&row, "owner_slug")?.is_some() && owner.is_none() {
+            return Err(ModuleGovernanceError::PublishRequestArtifactDownloadUnauthorized);
+        }
+        if !governance_actor_can_manage_request_principals(
+            &requested,
+            publisher.as_ref(),
+            owner.as_ref(),
+            &actor.principal,
+            actor.can_manage_modules,
+        ) {
+            return Err(ModuleGovernanceError::PublishRequestArtifactDownloadUnauthorized);
+        }
+        let Some(attachment_revision) = optional_column::<i64>(&row, "attachment_revision")? else {
+            return Ok(None);
+        };
+        let Some(storage_key) = optional_column::<String>(&row, "artifact_storage_key")? else {
             return Ok(None);
         };
         let Some(checksum_sha256) = optional_column::<String>(&row, "artifact_checksum_sha256")?
@@ -378,12 +410,12 @@ impl SeaOrmModuleGovernanceService {
         };
         let Some(size_bytes) = optional_column::<i64>(&row, "artifact_size")?
             .and_then(|size| u64::try_from(size).ok())
-            .filter(|size| *size <= crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64)
+            .filter(|size| *size > 0 && *size <= crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64)
         else {
             return Ok(None);
         };
-        // A stored locator is not authority to read an arbitrary object
-        // in the shared storage runtime. Require the exact digest-derived key.
+        // A database locator cannot authorize an arbitrary object in the
+        // shared storage runtime. Require the exact digest-derived key.
         if registry_publish_artifact_storage_key(&checksum_sha256)
             .ok()
             .as_deref()
@@ -391,10 +423,15 @@ impl SeaOrmModuleGovernanceService {
         {
             return Ok(None);
         }
-        let content_type = optional_column::<String>(&row, "artifact_content_type")?
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| "application/octet-stream".to_string());
+        let Some(content_type) =
+            optional_column::<String>(&row, "artifact_content_type")?.filter(|value| {
+                !value.trim().is_empty() && value.len() <= MAX_PLATFORM_ADMISSION_MEDIA_TYPE_BYTES
+            })
+        else {
+            return Ok(None);
+        };
         Ok(Some(ModuleGovernancePublishArtifactDownloadSnapshot {
+            attachment_revision,
             storage_key,
             content_type,
             checksum_sha256,

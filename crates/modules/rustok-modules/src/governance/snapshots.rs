@@ -209,6 +209,8 @@ pub struct ModuleGovernancePublishRequestStatusSnapshot {
 /// storage topology never becomes a status transport field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleGovernancePublishArtifactDownloadSnapshot {
+    /// Exact committed upload generation, even when reuploaded bytes match.
+    pub attachment_revision: i64,
     pub storage_key: String,
     pub content_type: String,
     pub checksum_sha256: String,

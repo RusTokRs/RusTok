@@ -83,10 +83,11 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
                  ) VALUES (\
                     'request-alloy-validation', 'sample_module', '1.0.0', 3, 'sample_module', 'first_party', \
                     'sandboxed', 'MIT', NULL, 'alloy_authored', '{}', '{\"admin\":null,\"storefront\":null}', '[]', \
-                    'validating', 'registry-publish-artifact/sha256/a', ?, 128, ?, 'en-US', datetime('now'), '[]', datetime('now')\
+                    'validating', ?, ?, 128, ?, 'en-US', datetime('now'), '[]', datetime('now')\
                  )"
                     .to_string(),
                 vec![
+                    super::super::helpers::registry_publish_artifact_storage_key(&"a".repeat(64)).unwrap().into(),
                     "a".repeat(64).into(),
                     rustok_sandbox::RHAI_WORKSPACE_MEDIA_TYPE.into(),
                 ],
