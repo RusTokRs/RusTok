@@ -115,12 +115,21 @@ requireCount(
   1,
 );
 requireMarkers("crates/workers/rustok-verification-worker/src/main.rs", [
+  "CosignExecutionEnvironment::from_deployment()?",
   "WorkerAdmission::from_listener(&listener)",
   "VerificationGrpcService::new(worker, admission)",
   ".serve_with_shutdown(listener.address, shutdown_signal())",
 ]);
 forbidMarkers("crates/workers/rustok-verification-worker/src/main.rs", [
   ".serve(listener.address)",
+]);
+requireMarkers("crates/workers/rustok-verification-worker/src/cosign_environment.rs", [
+  ".env_clear()",
+  ".envs(&self.values)",
+  '.env("HOME", home)',
+  '.env("TUF_ROOT", home.join(".sigstore/root"))',
+  ".current_dir(home)",
+  'std::env::var("RUSTOK_COSIGN_ENV_NAMES_JSON")',
 ]);
 
 requireMarkers("crates/workers/rustok-module-build-transport/src/server.rs", [
@@ -188,6 +197,10 @@ for (const [file, markers] of [
     "MAX_SIGNATURE_OUTPUT_BYTES",
     "MAX_ATTESTATION_OUTPUT_BYTES",
     "validate_signature(&signature, &request.reference.digest)",
+    "tokio::time::timeout_at(window.deadline, self.trust_home.lock())",
+    "cache.take()",
+    "self.environment.configure(&mut command, trust_home.path())",
+    "*cache = Some(trust_home)",
     "VerificationAttemptError::Unavailable",
   ]],
 ]) {

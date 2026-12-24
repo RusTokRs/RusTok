@@ -1799,8 +1799,14 @@ of an admitted blob.
   result admission. Signature JSON must bind the exact OCI manifest; nested
   CycloneDX components and malformed vulnerability collections cannot bypass
   policy. Transport distinguishes explicit rejection from infrastructure
-  unavailability. Escaped descendants, deployment environment isolation and
-  live registry/KMS outcomes remain separate work. Its same
+  unavailability. The verifier now clears ambient child environment, imports
+  explicitly selected scoped registry/provider and trust inputs at startup,
+  and executes with an exclusive private 0700 HOME/TUF cache generation.
+  Cache admission shares the original deadline; only timely successful
+  settlement permits reuse. Policy revisions are positive and key sources
+  explicit. Escaped descendants, provider identity and file containment,
+  air-gapped TUF bootstrap and live registry/KMS outcomes remain separate
+  work. Its same
   mTLS-protected listener exposes a readiness RPC only
   after fail-closed startup validation, so deployment supervision uses the
   authenticated transport rather than a plaintext health port. The transport

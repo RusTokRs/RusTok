@@ -234,6 +234,7 @@ fn cosign_verifier_debug_formatting() {
         program,
         format!("sha256:{}", hex::encode(Sha256::digest(bytes))),
         std::time::Duration::from_secs(5),
+        crate::CosignExecutionEnvironment::default(),
     )
     .unwrap();
     let debug_output = format!("{verifier:?}");

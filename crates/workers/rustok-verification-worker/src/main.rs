@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use rustok_verification_transport::proto::verification_service_server::VerificationServiceServer;
 use rustok_verification_worker::{
-    CosignTrustVerifier, MutualTlsListenerConfig, VerificationGrpcService, VerificationPolicy,
-    VerificationWorker,
+    CosignExecutionEnvironment, CosignTrustVerifier, MutualTlsListenerConfig,
+    VerificationGrpcService, VerificationPolicy, VerificationWorker,
 };
 use rustok_worker_transport::{WorkerAdmission, shutdown_signal};
 #[tokio::main]
@@ -21,6 +21,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::path::PathBuf::from(std::env::var("RUSTOK_COSIGN_PROGRAM")?),
             std::env::var("RUSTOK_COSIGN_PROGRAM_DIGEST")?,
             listener.request_timeout,
+            CosignExecutionEnvironment::from_deployment()?,
         )?,
         policy,
     ));

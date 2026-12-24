@@ -26,18 +26,21 @@ original process group through exit observation and final reap; cancellation
 requests forced cleanup. One monotonic deadline covers all signer/root
 alternatives, signature and attestation commands. Retiring roots must be
 live at result admission, even when their signer identity overlaps the
-active root.
+active root. The child receives only explicitly selected deployment inputs
+plus a private 0700 home/TUF generation. Cache admission uses the same
+deadline; uncertain or failed commands abandon the old generation.
 
 ## Known Limitations / Pending Implementation
 
 Trusted verification command execution requires Linux. The deployment must
 provide an absolute Cosign executable and its SHA-256 digest, plus protected
-worker-local provider/registry credentials and trust environment. The
-cooperative Linux process-group check is not whole-tree sandboxing: escaped
-descendants, host loss and external registry/KMS effects remain separate
-proofs. The verifier uses the image/worker-owned registry/provider
-environment; this is not the separate publication broker lease or private
-signing-cache contract. End-to-end registry/Sigstore/KMS deployment evidence
+worker-local read-only provider/registry credentials explicitly selected
+through the [deployment contract](./docs/README.md#cosign-child-environment-and-trust-material).
+The cooperative Linux process-group check is not whole-tree sandboxing:
+escaped descendants, host loss, mounted provider files, metadata identity
+and external registry/KMS effects remain separate proofs. The verifier does
+not have a publication broker lease or signing authority. Cold-cache
+Sigstore initialization, air-gapped bootstrap, real registry/KMS deployments
 and stronger OS containment remain outstanding.
 
 ## Entry points

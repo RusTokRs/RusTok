@@ -1,6 +1,7 @@
 //! Isolated execution boundary for artifact trust verification.
 
 pub mod cosign;
+mod cosign_environment;
 pub mod policy;
 pub mod service;
 
@@ -8,6 +9,7 @@ pub mod service;
 mod contract_tests;
 
 pub use cosign::CosignTrustVerifier;
+pub use cosign_environment::CosignExecutionEnvironment;
 pub use policy::{
     VerificationPolicy, VerificationRetiringTrustRoot, VerificationTrustRoot,
     VerificationTrustRoots,

@@ -5142,7 +5142,14 @@ Reference: [Serde field attributes](https://serde.rs/field-attrs.html).
   original request deadline, check the exact root through evidence admission,
   and stop fallback on operational failure. Bound raw output and require
   structured signature evidence of the same OCI manifest after observed
-  process settlement.
+  process settlement. Do not forward the worker's ambient environment,
+  including listener secrets and CLI policy overrides: clear it and import
+  only supported, explicitly selected deployment credential/trust inputs.
+  Isolate the updater in a create-private (0700) cache directory, take it
+  out of the reusable slot before launch, and restore only after timely
+  successful process settlement. The original deadline includes lock wait.
+  This is not whole-tree or provider isolation. Detect with
+  `rg -n 'env_clear|TUF_ROOT|cache.take|trust_home.lock' crates/workers/rustok-verification-worker/src`.
   [Verification regressions](../../crates/workers/rustok-verification-worker/src/cosign.rs).
 - **Detection:** Inspect `JoinSet::drop`, `JoinHandle::abort`, `kill_on_drop`, lost lease and `Child::wait` branches where callers publish a stop receipt or release launch authority.
 - **Linux native group settlement:** A zero exit of the group leader is insufficient when adopted descendants still execute. Keep the original positive leader PID waitable using non-reaping status reads, validate its own group before signaling and inspect members before leader reap. Reject clean settlement on observed executing members; force cleanup only the verified group, never reuse a numeric PGID after reaping. A cancellation Drop can signal but cannot confirm completion. Cooperative process-group inspection is not proof of escaped descendants or Windows job containment.

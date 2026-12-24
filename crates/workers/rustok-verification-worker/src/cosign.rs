@@ -14,11 +14,15 @@ use rustok_modules::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use tokio::sync::Mutex;
 use tokio::time::Instant;
 #[cfg(target_os = "linux")]
 use tokio::time::timeout_at;
 
-use crate::{VerificationPolicy, VerificationTrustRoot, policy::vulnerability_severity_rank};
+use crate::{
+    CosignExecutionEnvironment, VerificationPolicy, VerificationTrustRoot,
+    policy::vulnerability_severity_rank,
+};
 
 const REQUIRED_ATTESTATION_TYPES: [&str; 2] = [
     "https://slsa.dev/provenance/v1",
@@ -103,6 +107,8 @@ pub struct CosignTrustVerifier {
     program_digest: String,
     policy: VerificationPolicy,
     timeout: Duration,
+    environment: CosignExecutionEnvironment,
+    trust_home: Mutex<Option<tempfile::TempDir>>,
 }
 
 impl std::fmt::Debug for CosignTrustVerifier {
@@ -122,6 +128,7 @@ impl CosignTrustVerifier {
         program: PathBuf,
         program_digest: String,
         timeout: Duration,
+        environment: CosignExecutionEnvironment,
     ) -> Result<Self, String> {
         policy.validate()?;
         if !cfg!(target_os = "linux") {
@@ -137,11 +144,14 @@ impl CosignTrustVerifier {
             );
         }
         validate_program(&program, &program_digest)?;
+        let trust_home = new_trust_home()?;
         Ok(Self {
             program,
             program_digest,
             policy,
             timeout,
+            environment,
+            trust_home: Mutex::new(Some(trust_home)),
         })
     }
 
@@ -152,19 +162,36 @@ impl CosignTrustVerifier {
         output_limit: usize,
     ) -> Result<Vec<u8>, VerificationAttemptError> {
         window.ensure_live()?;
+        let mut cache = tokio::time::timeout_at(window.deadline, self.trust_home.lock())
+            .await
+            .map_err(|_| {
+                VerificationAttemptError::Unavailable(
+                    "Cosign trust cache admission timed out".into(),
+                )
+            })?;
+        window.ensure_live()?;
+        // Never return an interrupted child updater's generation to the
+        // shared slot. Even if cancellation releases the lock before the
+        // original group settles, the next command receives a new path.
+        let trust_home = match cache.take() {
+            Some(home) if trust_home_is_usable(home.path()) => home,
+            _ => new_trust_home().map_err(VerificationAttemptError::Unavailable)?,
+        };
         validate_program(&self.program, &self.program_digest).map_err(|_| {
             VerificationAttemptError::Unavailable("Cosign deployment identity changed".into())
         })?;
-        window.ensure_live()?;
         let mut command = Command::new(&self.program);
-        // Verification uses deployment-owned registry/provider credentials.
-        // No request may select the executable, environment, or trust flags.
+        self.environment.configure(&mut command, trust_home.path());
         command
             .args(arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        run_owned_verifier(&mut command, window, output_limit).await
+        window.ensure_live()?;
+        let output = run_owned_verifier(&mut command, window, output_limit).await?;
+        window.ensure_live()?;
+        *cache = Some(trust_home);
+        Ok(output)
     }
 
     async fn run_signature_verify(
@@ -357,6 +384,40 @@ impl CosignTrustVerifier {
         Err(VerificationAttemptError::Rejected(
             "no active or unexpired retiring Cosign trust root verified the artifact".into(),
         ))
+    }
+}
+
+fn new_trust_home() -> Result<tempfile::TempDir, String> {
+    // Do not consume ambient TMPDIR or rely on mkdir's default mode.
+    // Set the mode on creation, not after exposing a directory to peers.
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("rustok-verification-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let home = builder
+        .tempdir_in("/tmp")
+        .map_err(|_| "could not create private Cosign trust cache".to_string())?;
+    if !trust_home_is_usable(home.path()) {
+        return Err("Cosign trust cache permissions are not private and usable".into());
+    }
+    Ok(home)
+}
+
+fn trust_home_is_usable(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+            metadata.is_dir() && metadata.permissions().mode() & 0o777 == 0o700
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _path = path;
+        false
     }
 }
 
@@ -1025,6 +1086,8 @@ mod tests {
                 let script = format!(
                     r#"#!/bin/sh
 printf '%s\n' "$*" >> '{root}/calls'
+printf '%s\n' "$HOME" >> '{root}/homes'
+[ "$PWD" = "$HOME" ] && [ "$TUF_ROOT" = "$HOME/.sigstore/root" ] || exit 9
 {prefix}
 case "$1" in
 verify) /bin/cat '{root}/signature.json';;
@@ -1063,6 +1126,7 @@ esac
                     program.clone(),
                     format!("sha256:{}", hex::encode(Sha256::digest(script.as_bytes()))),
                     budget,
+                    crate::CosignExecutionEnvironment::default(),
                 )
                 .unwrap();
                 Self {
@@ -1088,6 +1152,12 @@ esac
             assert!(decision.admitted_for(&request()));
             let calls = fixture.calls();
             assert_eq!(calls.lines().count(), 4);
+            let homes = fs::read_to_string(fixture.dir.path().join("homes")).unwrap();
+            let homes: Vec<_> = homes.lines().collect();
+            assert_eq!(homes.len(), 4);
+            assert_ne!(homes[0], homes[1]);
+            assert_eq!(homes[1], homes[2]);
+            assert_eq!(homes[2], homes[3]);
             assert_eq!(
                 calls
                     .lines()
@@ -1107,6 +1177,57 @@ esac
                     .lines()
                     .all(|line| line.contains(" -- registry.example/modules/sample@sha256:"))
             );
+        }
+
+        #[tokio::test]
+        async fn clean_commands_reuse_private_home_and_cancelled_generation_is_abandoned() {
+            let fixture = Fixture::new(
+                policy(),
+                Duration::from_secs(5),
+                r#"if [ ! -e "${0%/*}/started" ]; then
+                    /bin/touch "${0%/*}/started"
+                    /bin/sleep 20
+                fi"#,
+            );
+            let mut pending = Box::pin(fixture.verifier.verify(request()));
+            tokio::select! {
+                result = &mut pending => panic!("fixture exited before cancellation: {result:?}"),
+                result = tokio::time::timeout(Duration::from_secs(3), async {
+                    while !fixture.dir.path().join("started").exists() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }) => result.unwrap(),
+            }
+            let first = fs::read_to_string(fixture.dir.path().join("homes")).unwrap();
+            let first = first.trim();
+            assert_eq!(
+                fs::metadata(first).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            drop(pending);
+            assert!(
+                fixture
+                    .verifier
+                    .verify(request())
+                    .await
+                    .unwrap()
+                    .admitted_for(&request())
+            );
+            let homes = fs::read_to_string(fixture.dir.path().join("homes")).unwrap();
+            let homes: Vec<_> = homes.lines().collect();
+            assert_eq!(homes.len(), 4);
+            assert_ne!(homes[0], homes[1]);
+            assert_eq!(homes[1], homes[2]);
+            assert_eq!(homes[2], homes[3]);
+        }
+
+        #[tokio::test]
+        async fn cache_queue_respects_original_deadline_without_launching() {
+            let fixture = Fixture::new(policy(), Duration::from_millis(200), "");
+            let guard = fixture.verifier.trust_home.lock().await;
+            assert!(fixture.verifier.verify(request()).await.is_err());
+            assert!(fixture.calls().is_empty());
+            drop(guard);
         }
 
         #[tokio::test]
