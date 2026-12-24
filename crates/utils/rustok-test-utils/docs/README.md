@@ -58,7 +58,9 @@ The supervisor never promises to enumerate or kill unknown grandchildren.
 Use `require_external_completion` before opaque owner-managed runtime work;
 only verified owner drain/shutdown permits confirmation, otherwise databases
 are retained with a typed cleanup failure.
-Bound captured streams using `wait_with_output_bounded`. For a test using multiple databases or
+Bound captured streams using `wait_with_output_bounded`. Interactive tests
+can take the configured stdin/stdout with `take_piped_io` without taking
+ownership of the process. For a test using multiple databases or
 processes across independent database owners, use `with_postgres_databases` with
 a fixed array of distinct names, rather than nesting independent supervisors.
 One worker and shared child registry prevent early deletion of a sibling database.

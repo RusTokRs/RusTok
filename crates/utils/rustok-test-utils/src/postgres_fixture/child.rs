@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
-    process::{Child, Command},
+    process::{Child, ChildStdin, ChildStdout, Command},
     sync::Mutex as AsyncMutex,
 };
 
@@ -30,6 +30,22 @@ pub struct PostgresChild {
 }
 
 impl PostgresChild {
+    /// Take the interactive stdin/stdout pipes without transferring process
+    /// ownership. Both must be configured up front. A dropped pipe or client
+    /// does not unregister the child; the supervisor still reaps it.
+    pub async fn take_piped_io(&self) -> io::Result<(ChildStdin, ChildStdout)> {
+        let mut child = self.child.lock().await;
+        if child.stdin.is_none() || child.stdout.is_none() {
+            return Err(io::Error::other(
+                "fixture child requires piped stdin and stdout",
+            ));
+        }
+        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+            return Err(io::Error::other("fixture child pipes unavailable"));
+        };
+        Ok((input, output))
+    }
+
     /// Wait for exit and reap the process. The caller may bound this wait
     /// with a timeout; the supervisor still owns the child.
     pub async fn wait(&self) -> io::Result<ExitStatus> {
@@ -361,6 +377,34 @@ mod tests {
         ));
         registry.require_external_completion().confirm();
         assert!(registry.reap_all().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn interactive_pipes_do_not_transfer_child_ownership() {
+        use tokio::io::AsyncWriteExt;
+        let registry = ChildRegistry::default();
+        let child = registry
+            .spawn(
+                Command::new("sh")
+                    .args(["-c", "read line; printf '%s' \"$line\""])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped()),
+            )
+            .unwrap();
+        let process = Arc::clone(&child.child);
+        let (mut input, mut output) = child.take_piped_io().await.unwrap();
+        assert!(child.take_piped_io().await.is_err());
+        input.write_all(b"fixture\n").await.unwrap();
+        drop(input);
+        let mut bytes = Vec::new();
+        tokio::time::timeout(REAP_TIMEOUT, output.read_to_end(&mut bytes))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(bytes, b"fixture");
+        drop(child);
+        assert!(registry.reap_all().await.is_empty());
+        assert!(process.lock().await.id().is_none());
     }
 
     #[tokio::test]

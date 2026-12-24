@@ -698,6 +698,33 @@ completion and real group retention regressions extend the supervisor
 contract; the existing scoped workflow has a separate compile-only
 Installer target, not live native/TLS/backup/restore evidence.
 
+Exact [Product Flex owner workflow 51620816507](https://github.com/RusTokRs/RusTok/actions/runs/51620816507)
+on `9dc3f3a23bc0d6696055d87eced3e03d6c98c36b` passed 334 unit tests
+(two explicit ignores), one SQLite and one actual standalone PostgreSQL
+service case (zero ignored, one filtered). The [disposable PostgreSQL job
+51620816301](https://github.com/RusTokRs/RusTok/actions/runs/51620816301)
+passed all seven real ownership tests including retained group evidence,
+actual migration writer retry, Taxonomy, Channel and Region cases plus
+Pricing type-check. Optional mounted host/browser remains manual.
+
+The remaining server-owned direct database scopes now use exclusive
+supervision: Product Search pilot host and recovery-email acceptance.
+The host registers its interactive Next browser child before exposing
+its stdin/stdout, checks successful browser and HTTP-listener completion,
+and requires runtime drain confirmation. Recovery email preserves the
+externally prepared database branch as borrowed (no migration/drop);
+the owned branch registers primary/reader pools, direct SMTP loss child
+and opaque runtime completion. A cancellation or failed drain cannot
+authorize deleting the owned DB. These sources are not claimed server
+compile/runtime evidence; heavy server and SMTP/Next verification remain
+maintainer-owned (server can compile the host integration target with
+`cargo check --locked -p rustok-server --features mod-commerce,embed-storefront --test product_search_pilot_host_postgres`; the SMTP cases are server library acceptance tests). A new interactive child regression covers pipe ownership.
+All remaining raw `drop_postgres_database_if_exists` calls in Rust are
+the shared helper/supervisor and deliberate exact-confirmed synthetic
+retention cleanup. The i18n key inventory flagged two stale legacy
+Channel admin interpolation entries already removed by the owner; only
+those obsolete baseline entries are removed.
+
 
 ## Verification
 

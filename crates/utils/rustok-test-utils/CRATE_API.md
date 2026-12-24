@@ -44,6 +44,8 @@
   operations; confirm only after verified drain/shutdown.
   `wait_with_output_bounded(limit)` drains
   both pipes with a per-stream byte limit; overflow leaves cleanup owned.
+  `take_piped_io().await` transfers configured stdin/stdout handles to an
+  interactive test without transferring registered process ownership.
   If a child cannot be confirmed reaped, `CleanupFailure::ReapChild` retains
   the owned database for operator recovery rather than racing the process. Work errors, panics, and cleanup errors are retained separately.
   Default Display/Debug identify the fixture, stage and cleanup count without

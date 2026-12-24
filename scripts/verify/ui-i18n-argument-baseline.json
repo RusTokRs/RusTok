@@ -5,8 +5,6 @@
     "rustok-ai/admin ai.feedback.orderOpsAssistantCompleted",
     "rustok-blog/admin blog.form.editingBanner",
     "rustok-blog/admin blog.table.total",
-    "rustok-channel/admin channel.feedback.moduleSaved",
-    "rustok-channel/admin channel.feedback.moduleUpdated",
     "rustok-channel/admin channel.feedback.oauthSaved",
     "rustok-channel/admin channel.feedback.oauthUpdated",
     "rustok-channel/admin channel.feedback.targetAdded",
