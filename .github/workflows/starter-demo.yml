@@ -1,0 +1,51 @@
+name: Starter Demo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/utils/rustok-starter/**"
+      - "crates/utils/rustok-installer-cli/**"
+      - "crates/utils/rustok-installer-persistence/**"
+      - "crates/modules/rustok-distribution/src/forum_taxonomy_port.rs"
+      - "apps/server/src/graphql/starter.rs"
+      - ".github/workflows/starter-demo.yml"
+  pull_request:
+    paths:
+      - "crates/utils/rustok-starter/**"
+      - "crates/utils/rustok-installer-cli/**"
+      - "crates/utils/rustok-installer-persistence/**"
+      - "crates/modules/rustok-distribution/src/forum_taxonomy_port.rs"
+      - "apps/server/src/graphql/starter.rs"
+      - ".github/workflows/starter-demo.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  starter-owner-integration:
+    name: Starter owner integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: starter-demo
+      - name: Verify default blueprint and public homepage, Blog, and Forum
+        run: cargo test --locked -p rustok-starter --all-features --lib --test starter_import_integration
+      - name: Verify demo CLI default and opt-out
+        run: cargo test --locked -p rustok-installer-cli --no-default-features --features content --lib demo_seed_selects_default_starter_only_in_demo_dev_profile
