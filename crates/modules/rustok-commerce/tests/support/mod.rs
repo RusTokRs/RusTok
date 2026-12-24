@@ -74,7 +74,10 @@ pub async fn ensure_commerce_schema(db: &DatabaseConnection) {
 
     rustok_outbox::migration::create_owner_operation_receipts_table(&SchemaManager::new(db))
         .await
-        .ok();
+        .expect("install owner receipt table in Commerce fixture");
+    rustok_outbox::migration::create_outbox_temporal_clock(&SchemaManager::new(db))
+        .await
+        .expect("install owner receipt clock in Commerce fixture");
 
     create_entity_table(
         db,

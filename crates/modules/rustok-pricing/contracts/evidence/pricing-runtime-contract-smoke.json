@@ -88,8 +88,8 @@
         "context.require_write_semantics()?",
         "context.require_policy(PortCallPolicy::write())?",
         "let tenant_id = parse_port_tenant_id(&context, owner_operation)?",
-        "self.upsert_admin_variant_price_with_channel(",
-        "pricing_error_to_port_error"
+        "self.execute_receipted_write(",
+        ".upsert_receipted_price_in_tx("
       ]
     },
     {
@@ -98,8 +98,8 @@
         "context.require_write_semantics()?",
         "context.require_policy(PortCallPolicy::write())?",
         "let tenant_id = parse_port_tenant_id(&context, owner_operation)?",
-        ".set_price_list_scope(",
-        "pricing_error_to_port_error"
+        "self.execute_receipted_write(",
+        ".set_price_list_scope_in_tx("
       ]
     },
     {
@@ -108,8 +108,8 @@
         "context.require_write_semantics()?",
         "context.require_policy(PortCallPolicy::write())?",
         "let tenant_id = parse_port_tenant_id(&context, owner_operation)?",
-        "let result = if let Some(price_list_id)",
-        "pricing_error_to_port_error"
+        "self.execute_receipted_write(",
+        ".apply_receipted_discount_in_tx("
       ]
     },
     {
@@ -118,8 +118,8 @@
         "context.require_write_semantics()?",
         "context.require_policy(PortCallPolicy::write())?",
         "let tenant_id = parse_port_tenant_id(&context, owner_operation)?",
-        "self.set_price_list_percentage_rule_projection(",
-        "pricing_error_to_port_error"
+        "self.execute_receipted_write(",
+        ".set_price_list_percentage_rule_projection_in_tx("
       ]
     }
   ],

@@ -10,7 +10,11 @@ use rustok_commerce_foundation::dto::PriceInput;
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
 use rustok_core::events::ValidateEvent;
 use rustok_core::{generate_id, money};
-use rustok_events::DomainEvent;
+use rustok_events::{DomainEvent, PriceListPolicyEvent};
+use rustok_pricing_ports::{
+    ApplyVariantDiscountRequest, ExpectedPriceListState, ExpectedPriceState,
+    UpsertVariantPriceRequest,
+};
 use rustok_product_ports::{ProductCatalogPriceRevision, ProductPricingFailure};
 
 use super::PricingService;
@@ -99,6 +103,53 @@ fn admit_batch_price_identity(
     Ok(())
 }
 
+fn state_conflict() -> CommerceError {
+    rustok_core::error::RichError::new(
+        rustok_core::error::ErrorKind::Conflict,
+        "Pricing command expected state differs from the locked owner state",
+    )
+    .with_error_code("PRICING_EXPECTED_STATE_CONFLICT")
+    .into()
+}
+
+fn verify_expected_price(
+    existing: Option<&entities::price::Model>,
+    expected: Option<&ExpectedPriceState>,
+) -> CommerceResult<()> {
+    let matches = match expected {
+        None => true,
+        Some(ExpectedPriceState::Absent) => existing.is_none(),
+        Some(ExpectedPriceState::Present {
+            amount,
+            compare_at_amount,
+        }) => existing.is_some_and(|price| {
+            price.amount == *amount && price.compare_at_amount == *compare_at_amount
+        }),
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(state_conflict())
+    }
+}
+
+fn verify_expected_list(
+    current: &entities::price_list::Model,
+    expected: Option<&ExpectedPriceListState>,
+) -> CommerceResult<()> {
+    if expected.is_none_or(|expected| {
+        current.r#type == expected.list_type
+            && current.channel_id == expected.channel_id
+            && current.channel_slug == expected.channel_slug
+            && current.rule_kind == expected.rule_kind
+            && current.adjustment_percent == expected.adjustment_percent
+    }) {
+        Ok(())
+    } else {
+        Err(state_conflict())
+    }
+}
+
 #[derive(Clone, Copy)]
 enum PriceWriteIntent {
     Fixed {
@@ -109,6 +160,24 @@ enum PriceWriteIntent {
 }
 
 impl PricingService {
+    async fn publish_price_list_policy(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        event: PriceListPolicyEvent,
+    ) -> CommerceResult<()> {
+        self.event_bus
+            .publish_contract_in_tx(txn, tenant_id, Some(actor_id), event)
+            .await
+            .map_err(|_| {
+                tracing::warn!("Pricing policy event publication unavailable");
+                CommerceError::Core(rustok_core::error::Error::External(
+                    "Pricing policy publisher is unavailable".into(),
+                ))
+            })
+    }
+
     #[instrument(skip(self))]
     pub async fn set_price_list_percentage_rule(
         &self,
@@ -118,25 +187,29 @@ impl PricingService {
         adjustment_percent: Option<Decimal>,
     ) -> CommerceResult<Option<PriceListRule>> {
         let txn = self.db.begin().await?;
-        let price_list = Self::write_price_list_percentage_rule_in_tx(
-            &txn,
-            tenant_id,
-            _actor_id,
-            price_list_id,
-            adjustment_percent,
-        )
-        .await?;
+        let price_list = self
+            .write_price_list_percentage_rule_in_tx(
+                &txn,
+                tenant_id,
+                _actor_id,
+                price_list_id,
+                adjustment_percent,
+                None,
+            )
+            .await?;
         let rule = resolution::stored_rule(&price_list).map_err(ResolutionError::into_commerce)?;
         txn.commit().await?;
         Ok(rule)
     }
 
     async fn write_price_list_percentage_rule_in_tx(
+        &self,
         txn: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
         actor_id: Uuid,
         price_list_id: Uuid,
         adjustment_percent: Option<Decimal>,
+        expected: Option<&ExpectedPriceListState>,
     ) -> CommerceResult<entities::price_list::Model> {
         if tenant_id.is_nil() || actor_id.is_nil() || price_list_id.is_nil() {
             return Err(CommerceError::Validation(
@@ -147,8 +220,17 @@ impl PricingService {
             validate_price_list_percentage(percent)?;
         }
         let price_list = resolve_active_price_list_tx(txn, tenant_id, price_list_id).await?;
+        verify_expected_list(&price_list, expected)?;
+        let desired_kind = adjustment_percent.map(|_| "percentage_discount".to_string());
+        if price_list.rule_kind == desired_kind
+            && price_list.adjustment_percent == adjustment_percent
+        {
+            resolution::stored_rule(&price_list).map_err(ResolutionError::into_commerce)?;
+            return Ok(price_list);
+        }
         let mut active: entities::price_list::ActiveModel = price_list.into();
-        active.rule_kind = Set(adjustment_percent.map(|_| "percentage_discount".to_string()));
+        active.rule_kind = Set(desired_kind);
+        active.updated_at = Set(chrono::Utc::now().into());
         active.adjustment_percent = Set(adjustment_percent);
         let saved = active.update(txn).await?;
         // Never commit a value that the owner cannot subsequently resolve.
@@ -159,6 +241,13 @@ impl PricingService {
             )
             .into_commerce());
         }
+        self.publish_price_list_policy(
+            txn,
+            tenant_id,
+            actor_id,
+            PriceListPolicyEvent::RuleChanged { price_list_id },
+        )
+        .await?;
         Ok(saved)
     }
 
@@ -173,17 +262,47 @@ impl PricingService {
         fallback_locale: Option<&str>,
     ) -> CommerceResult<ActivePriceListOption> {
         let txn = self.db.begin().await?;
-        let saved = Self::write_price_list_percentage_rule_in_tx(
-            &txn,
-            tenant_id,
-            actor_id,
-            price_list_id,
-            adjustment_percent,
-        )
-        .await?;
+        let result = self
+            .set_price_list_percentage_rule_projection_in_tx(
+                &txn,
+                tenant_id,
+                actor_id,
+                price_list_id,
+                adjustment_percent,
+                locale,
+                fallback_locale,
+                None,
+            )
+            .await?;
+        txn.commit().await?;
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn set_price_list_percentage_rule_projection_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        price_list_id: Uuid,
+        adjustment_percent: Option<Decimal>,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        expected: Option<&ExpectedPriceListState>,
+    ) -> CommerceResult<ActivePriceListOption> {
+        let saved = self
+            .write_price_list_percentage_rule_in_tx(
+                txn,
+                tenant_id,
+                actor_id,
+                price_list_id,
+                adjustment_percent,
+                expected,
+            )
+            .await?;
         let translations = entities::price_list_translation::Entity::find()
             .filter(entities::price_list_translation::Column::PriceListId.eq(saved.id))
-            .all(&txn)
+            .all(txn)
             .await?;
         let name = Self::resolve_price_list_name(
             &translations,
@@ -199,7 +318,6 @@ impl PricingService {
             rule_kind: saved.rule_kind,
             adjustment_percent: saved.adjustment_percent,
         };
-        txn.commit().await?;
         Ok(projection)
     }
 
@@ -207,21 +325,48 @@ impl PricingService {
     pub async fn set_price_list_scope(
         &self,
         tenant_id: Uuid,
-        _actor_id: Uuid,
+        actor_id: Uuid,
         price_list_id: Uuid,
         channel_id: Option<Uuid>,
         channel_slug: Option<String>,
     ) -> CommerceResult<ActivePriceListOption> {
-        if tenant_id.is_nil() || _actor_id.is_nil() || price_list_id.is_nil() {
+        let txn = self.db.begin().await?;
+        let result = self
+            .set_price_list_scope_in_tx(
+                &txn,
+                tenant_id,
+                actor_id,
+                price_list_id,
+                channel_id,
+                channel_slug,
+                None,
+            )
+            .await?;
+        txn.commit().await?;
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn set_price_list_scope_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        price_list_id: Uuid,
+        channel_id: Option<Uuid>,
+        channel_slug: Option<String>,
+        expected: Option<&ExpectedPriceListState>,
+    ) -> CommerceResult<ActivePriceListOption> {
+        if tenant_id.is_nil() || actor_id.is_nil() || price_list_id.is_nil() {
             return Err(CommerceError::Validation(
                 "tenant_id, actor_id, and price_list_id must not be nil UUIDs".to_string(),
             ));
         }
-        let txn = self.db.begin().await?;
-        let price_list = resolve_active_price_list_tx(&txn, tenant_id, price_list_id).await?;
+        let price_list = resolve_active_price_list_tx(txn, tenant_id, price_list_id).await?;
+        verify_expected_list(&price_list, expected)?;
         let (channel_id, channel_slug) = match resolve_channel_scope_in_tx(
             self.channel_write_reference.as_deref(),
-            &txn,
+            txn,
             tenant_id,
             channel_id,
             channel_slug.as_deref(),
@@ -231,32 +376,91 @@ impl PricingService {
             Some((id, slug)) => (Some(id), Some(slug)),
             None => (None, None),
         };
-
-        let mut active_price_list: entities::price_list::ActiveModel = price_list.clone().into();
-        active_price_list.channel_id = Set(channel_id);
-        active_price_list.channel_slug = Set(channel_slug.clone());
-        let updated_price_list = active_price_list.update(&txn).await?;
-
         let prices = entities::price::Entity::find()
             .filter(entities::price::Column::PriceListId.eq(price_list_id))
-            .all(&txn)
+            .all(txn)
             .await?;
-
-        for price in prices {
-            let mut active_price: entities::price::ActiveModel = price.into();
-            active_price.channel_id = Set(channel_id);
-            active_price.channel_slug = Set(channel_slug.clone());
-            active_price.update(&txn).await?;
+        // This list lock is already held. A nonlocking Product reference
+        // batch proves every child without reversing the SKU -> list lock order.
+        let mut variant_ids: Vec<_> = prices.iter().map(|price| price.variant_id).collect();
+        variant_ids.sort_unstable();
+        variant_ids.dedup();
+        if !variant_ids.is_empty() {
+            let owner = self
+                .product_catalog_read_runtime
+                .variant_pricing_reference_port()
+                .ok_or_else(product_reference_unavailable)?;
+            for batch in variant_ids.chunks(rustok_product_ports::MAX_STOREFRONT_BASE_PRICE_SKUS) {
+                let proof = owner
+                    .read_variant_parents_in_tx(txn, tenant_id, batch)
+                    .await?;
+                let expected_ids: HashSet<_> = batch.iter().copied().collect();
+                let mut observed = HashSet::new();
+                if proof.len() != batch.len()
+                    || proof.iter().any(|row| {
+                        row.tenant_id != tenant_id
+                            || row.product_id.is_nil()
+                            || !expected_ids.contains(&row.variant_id)
+                            || !observed.insert(row.variant_id)
+                    })
+                {
+                    return Err(state_conflict());
+                }
+            }
         }
-
+        let mutated = price_list.channel_id != channel_id
+            || price_list.channel_slug != channel_slug
+            || prices
+                .iter()
+                .any(|price| price.channel_id != channel_id || price.channel_slug != channel_slug);
+        let updated_price_list = if mutated {
+            let mut active_price_list: entities::price_list::ActiveModel = price_list.into();
+            active_price_list.channel_id = Set(channel_id);
+            active_price_list.channel_slug = Set(channel_slug.clone());
+            active_price_list.updated_at = Set(chrono::Utc::now().into());
+            let updated = active_price_list.update(txn).await?;
+            if updated.id != price_list_id
+                || updated.tenant_id != tenant_id
+                || updated.channel_id != channel_id
+                || updated.channel_slug != channel_slug
+            {
+                return Err(state_conflict());
+            }
+            for price in prices {
+                if price.channel_id == channel_id && price.channel_slug == channel_slug {
+                    continue;
+                }
+                let row_id = price.id;
+                let variant_id = price.variant_id;
+                let mut active_price: entities::price::ActiveModel = price.into();
+                active_price.channel_id = Set(channel_id);
+                active_price.channel_slug = Set(channel_slug.clone());
+                let saved = active_price.update(txn).await?;
+                if saved.id != row_id
+                    || saved.variant_id != variant_id
+                    || saved.price_list_id != Some(price_list_id)
+                    || saved.channel_id != channel_id
+                    || saved.channel_slug != channel_slug
+                {
+                    return Err(state_conflict());
+                }
+            }
+            self.publish_price_list_policy(
+                txn,
+                tenant_id,
+                actor_id,
+                PriceListPolicyEvent::ScopeChanged { price_list_id },
+            )
+            .await?;
+            updated
+        } else {
+            price_list
+        };
         let translations = entities::price_list_translation::Entity::find()
             .filter(entities::price_list_translation::Column::PriceListId.eq(price_list_id))
-            .all(&txn)
+            .all(txn)
             .await?;
         let name = Self::resolve_price_list_name(&translations, None, None);
-
-        txn.commit().await?;
-
         Ok(ActivePriceListOption {
             id: updated_price_list.id,
             name,
@@ -389,6 +593,7 @@ impl PricingService {
                 price_list_id,
                 channel_id,
                 channel_slug,
+                None,
                 None,
                 None,
             )
@@ -617,10 +822,71 @@ impl PricingService {
                 channel_slug,
                 min_quantity,
                 max_quantity,
+                None,
             )
             .await?;
         txn.commit().await?;
         Ok(saved)
+    }
+
+    pub(crate) async fn upsert_receipted_price_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        request: UpsertVariantPriceRequest,
+    ) -> CommerceResult<AdminPricingPrice> {
+        let (saved, _) = self
+            .write_scoped_price_tier_in_tx(
+                txn,
+                tenant_id,
+                actor_id,
+                request.variant_id,
+                &request.currency_code,
+                PriceWriteIntent::Fixed {
+                    amount: request.amount,
+                    compare_at_amount: request.compare_at_amount,
+                },
+                request.price_list_id,
+                request.channel_id,
+                request.channel_slug,
+                request.min_quantity,
+                request.max_quantity,
+                request.expected_price.as_ref(),
+            )
+            .await?;
+        Ok(super::projections::admin_pricing_price_from_model(saved))
+    }
+
+    pub(crate) async fn apply_receipted_discount_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        request: ApplyVariantDiscountRequest,
+    ) -> CommerceResult<PriceAdjustmentPreview> {
+        validate_discount_percent(request.discount_percent)?;
+        let (_, preview) = self
+            .write_scoped_price_tier_in_tx(
+                txn,
+                tenant_id,
+                actor_id,
+                request.variant_id,
+                &request.currency_code,
+                PriceWriteIntent::PercentageDiscount(request.discount_percent),
+                request.price_list_id,
+                request.channel_id,
+                request.channel_slug,
+                None,
+                None,
+                request.expected_price.as_ref(),
+            )
+            .await?;
+        preview.ok_or_else(|| {
+            CommerceError::Core(rustok_core::error::Error::Internal(
+                "Discount write returned no adjustment".into(),
+            ))
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -637,6 +903,7 @@ impl PricingService {
         channel_slug: Option<String>,
         min_quantity: Option<i32>,
         max_quantity: Option<i32>,
+        expected: Option<&ExpectedPriceState>,
     ) -> CommerceResult<(entities::price::Model, Option<PriceAdjustmentPreview>)> {
         self.require_product_write_service_capabilities()?;
         if tenant_id.is_nil() || actor_id.is_nil() || variant_id.is_nil() {
@@ -743,6 +1010,7 @@ impl PricingService {
             .all(txn)
             .await?;
         let existing = unique_existing_price(existing_rows)?;
+        verify_expected_price(existing.as_ref(), expected)?;
         let preview = match intent {
             PriceWriteIntent::Fixed { .. } => None,
             PriceWriteIntent::PercentageDiscount(percent) => {

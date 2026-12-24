@@ -285,15 +285,14 @@ Rule authoring validates the saved row before commit and the projection
 mutation captures that row and its localized name within the same transaction.
 It no longer re-lists unscoped active price lists after commit, which could
 hide a successfully updated channel-scoped list or return a concurrent edit.
-Source regressions are authored, not executed; this is not a durable receipt.
+That historical projection-only slice did not implement durable receipts; the current selected write commands now use shared owner receipts.
 
 Admin SKU price upserts return the exact persisted row captured in the owner
 transaction, after successful commit, rather than searching the variant's
 prices again. Regional rows and concurrent later writes cannot substitute
 the saved response. Price-list scope inheritance and validation occur under
 the transaction's list lock, not from an earlier unlocked list snapshot.
-This is not a durable command receipt or an expected-price CAS protocol;
-the focused regression is authored but has not been executed.
+The later selected native command slice adds receipt and optional expected-state CAS around this same owner transaction; evidence is in the active implementation plan.
 
 - price-related service logic;
 - pricing migrations;

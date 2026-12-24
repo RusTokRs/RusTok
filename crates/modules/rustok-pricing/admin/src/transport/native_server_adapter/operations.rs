@@ -113,6 +113,7 @@ pub(crate) async fn update_variant_price_native_with_context(
     let saved = pricing_admin_write_call(port.upsert_variant_price(
         context,
         UpsertVariantPriceRequest {
+            expected_price: None,
             variant_id,
             price_list_id,
             currency_code: currency_code.clone(),
@@ -213,6 +214,7 @@ pub(crate) async fn apply_variant_discount_native_with_context(
     let preview = pricing_admin_write_call(port.apply_variant_discount(
         context,
         ApplyVariantDiscountRequest {
+            expected_price: None,
             variant_id,
             price_list_id,
             currency_code: currency_code.clone(),
@@ -383,6 +385,7 @@ pub(crate) async fn update_price_list_rule_native_with_context(
     let option = pricing_admin_write_call(port.set_price_list_percentage_rule(
         context,
         SetPriceListPercentageRuleRequest {
+            expected_list: None,
             price_list_id,
             adjustment_percent,
             fallback_locale: Some(tenant.default_locale.clone()),
@@ -427,6 +430,7 @@ pub(crate) async fn update_price_list_scope_native_with_context(
     let option = pricing_admin_write_call(port.set_price_list_scope(
         context,
         SetPriceListScopeRequest {
+            expected_list: None,
             price_list_id,
             channel_id,
             channel_slug: channel_slug.clone(),

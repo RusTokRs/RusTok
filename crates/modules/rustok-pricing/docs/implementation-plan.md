@@ -1,5 +1,60 @@
 # Implementation Plan for `rustok-pricing`
 
+## Selected native Pricing command guarantees (2026-12-24)
+
+Four published write operations share the existing tenant-scoped owner receipt
+store and the exact Pricing transaction. Receipt admission precedes live
+authorization of Product references; completed historical responses replay
+without reviving an unavailable provider or a deleted Price List. A new
+unadmitted Product command remains refused. A known rollback releases a
+retryable receipt; failed rollback, deadline or uncertain commit cannot overwrite
+the lease. Request fingerprint binds actor and request payload, including
+context/locale relevant to the saved projection.
+
+An optional expected price state (absent or exact amount/compare-at) and expected
+Price List policy state are compared within the existing SKU/list locks. All four
+commands preserve unconditional compatibility when no precondition is supplied;
+this is state CAS, not monotonic revision or ABA protection. GraphQL now accepts
+an optional caller `idempotencyKey`; the previous deterministic aggregate key
+would conflict with later legitimate writes. Legacy GraphQL and native Admin
+calls generate fresh invocation keys, and keyless uncertain GraphQL outcomes do
+not advertise automatic retry. No FFA UI behavior, generated frontend client or
+remote Pricing write server is being introduced.
+
+Rule/scope mutation emits a typed Price List policy fact only on actual change,
+updates operational timestamp, and preserves the separate localized-copy
+revision. List scope verifies all child SKU tenants through the selected
+nonlocking Product reference in bounded batches, retaining list -> nonlocking
+proof order rather than taking an inverse SKU lock. The current Index base-price
+projection excludes list rows; no synthetic SKU PriceUpdated or base revision
+event is emitted. Contextual quotes re-read the active owner policy. The sealed
+policy facts are durable invalidation inputs for a future contextual cache, not
+evidence that a cache or remote consumer exists. Unmounted Price List lifecycle
+CRUD, including status/window/delete event completeness, stays separate.
+
+Source guard, 18 source mutation checks, generated sealed event digest,
+Product lifecycle collaboration and locked contract table are verified.
+The exact shipped base-price revision trigger was executed on disposable
+PostgreSQL 16.13: list scope/rule updates retain revision 1, a base amount
+update advances to 2, and base no-op/rollback preserve revision 2. This is
+trigger evidence, not a fully mounted PostgreSQL Pricing command test.
+Existing broad source failures (retired Channel diagnostic string, Inventory
+trace drift, storefront media markers) reproduce identically against
+`ad32108e03`. Executed 377 scoped Rust tests: 95 Events unit + 17 canonical event
+contracts, 99 Pricing owner, three portable ports, 105 Commerce Pricing
+integration tests, 31 Pricing GraphQL parity and 27 Commerce Pricing unit
+tests. Actual SQLite Outbox-backed tests prove replay despite absent Product
+authority, payload and stale-state conflict, actor-bearing contextual policy
+events, known rollback and immediate same-key retry, legacy foreign SKU
+refusal, GraphQL keyless distinct commands and explicit-key replay. Full
+PostgreSQL command concurrency/replay and native UI/browser execution remain
+unverified; the PostgreSQL evidence above is the real shipped trigger.
+Locked offline default server/SSR check passed (13m53s), including
+Pricing Admin native adapter compilation. Pure base and gRPC-client Pricing
+ports graphs exclude owner runtime/Core/ORM. The strict owner lint still
+identifies the existing service-only Channel runtime import, not a normal
+server write-port dependency. No native UI execution or remote write claim.
+
 ## Pricing Admin full selected capability cutover (2026-12-24)
 
 - The remaining administrative catalog list is a ninth portable
@@ -19,9 +74,10 @@
 - Price List response identity and command scope/value are checked before
   display/success. Public errors use the safe Pricing error policy, not private
   owner text. A timed-out command may have committed: no automatic retry or
-  durable replay claim. Durable write receipts/CAS for the four Pricing
-  commands, and list invalidation/event completeness, remain explicit open
-  work under the uniform guarantee pass.
+  durable replay claim at that historical stage. The current selected native
+  command section above now supplies receipt/CAS and operational list
+  policy facts; client key retention, unmounted lifecycle and remote delivery
+  remain separate.
 - Existing `PriceListOwnerPort` create/update/delete and their DTOs now have
   one portable declaration in Pricing ports with identity-preserving owner
   re-exports; its existing native owner and localized Translation journal
@@ -447,7 +503,7 @@ The GraphQL discount preview uses the typed read port with an authenticated acto
 `PricingWritePort` owns the GraphQL admin mutations for variant-price upsert,
 percentage-discount application, active price-list percentage rules, and price-list
 channel scope. The write provider checks deadline/idempotency-key admission before it
-invokes the pricing owner service (it does not implement durable receipts/CAS), returns the saved owner projection, and preserves
+invoked the pricing owner service (at that historical stage without durable receipts/CAS), returned the saved owner projection, and preserves
 the effective locale plus fallback locale for rule updates. This is static boundary
 evidence only; no live provider-consumer transport execution has been recorded.
 

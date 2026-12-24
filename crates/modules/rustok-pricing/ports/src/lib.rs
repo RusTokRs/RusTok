@@ -57,3 +57,6 @@ pub trait StorefrontCardPriceReadPort: Send + Sync {
 
 #[cfg(any(feature = "grpc-client", feature = "grpc-server"))]
 pub mod grpc;
+
+mod key;
+pub use key::scoped_caller_idempotency_key;

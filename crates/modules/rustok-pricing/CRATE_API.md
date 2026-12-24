@@ -40,7 +40,7 @@
   all its read and write operations; no local Pricing or Product
   runtime import in its SSR graph. The four writes carry the original admitted
   tenant/actor/request context plus one command identity and bounded wait.
-  Neither a generated key nor a timeout is proof of durable receipt/replay.
+  The native owner now persists receipts. The legacy UI uses a fresh key per invocation, so a timed-out keyless caller must refresh before issuing a new command.
 - `rustok-pricing-ports::StorefrontCardPriceReadPort` is the separately scoped
   storefront display-price read. It accepts 1–48 Product IDs from a delegated
   catalog caller, checks the active tenant Channel and all SKU identities, and
@@ -177,9 +177,20 @@
 
 - Price writes publish existing `PriceUpdated` events transactionally with price rows.
 - Reads publish no mutation events and introduce no quote cache.
-- **No durable Pricing mutation receipt/CAS guarantee is implemented by the four write-port
-  methods.** Required idempotency-key presence is admission metadata, not durable replay
-  proof. List rule/scope event and invalidation completeness remains pending.
+- The four native selected write-port operations admit a durable owner receipt
+  before live writes, commit the response in the same transaction, and replay
+  completed success/failure by exact tenant, actor, operation, key and request.
+  Known rollback releases retryable failures; a timeout/unknown commit retains
+  its receipt fence. The exact optional expected price/list state is compared
+  under the native owner lock before mutation. No ABA/monotonic revision claim.
+- Price List operational scope and percentage rule changes emit sealed
+  `pricing.price_list.scope_changed` / `pricing.price_list.rule_changed` facts in
+  the same transaction. Scope mutation proves the tenant of every affected SKU
+  through the selected nonlocking Product native reference, without taking the
+  inverse SKU lock. These facts do not fabricate base-price revision changes:
+  the current Index base-price fence excludes Price List rows, and contextual
+  quotes read the current Pricing owner. No separate contextual quote cache or
+  unmounted list-lifecycle consumer is claimed.
 
 ### Errors / Failure Codes
 
@@ -206,9 +217,11 @@
 
 ## Known Limitations / Pending Implementation
 
-Source-only continuation; Rust compilation, database isolation/concurrency, mounted native /
-GraphQL execution and browser verification are not certified. Durable write receipts/CAS,
-list-change event completeness, installed-state diagnosis/repair, customer-group eligibility,
-tax-inclusive quote policy and general promotions/stacking are not implemented by this slice.
+The native command receipt/CAS and operational Price List event slice is
+implemented; see the current plan for executed evidence and limits. Remote
+write transport, monotonic revision/ABA checks, unmounted Price List lifecycle
+CRUD events, contextual cache delivery, installed-state diagnosis/repair,
+customer-group eligibility, tax-inclusive quote policy and general promotions/
+stacking remain separate.
 Product's sparse-tuple storefront selection, route/context hardening, live quantity refresh
 and cart-context handoff remain in the Product implementation plan.
