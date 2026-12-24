@@ -1225,6 +1225,62 @@ tests remain with the maintainer. Continue D07.6 against other concrete URL
 owners (credential-bearing endpoints, callback policy) before broadening
 filesystem or resource/concurrency review. No new generic URL analyzer.
 
+### D07.6: OAuth current callback policy and secret URL construction — 2026-12-24
+
+Two owner-scoped advisory IDs extend the network/filesystem family:
+
+- `P-OAUTH-REGISTERED-CALLBACK-POLICY`: recognizes the old direct negated
+  `redirect_uris_list().contains(...)` rejection at the authorize controller,
+  locked code issuance, exchange admission, and locked exchange settlement.
+  Exact registration is necessary but not sufficient when a persisted callback
+  predates the current app-type/manifest policy. The current owner shares
+  `registered_redirect_is_allowed` across the four boundaries. A direct
+  matching current-policy guard alongside membership is not the witnessed
+  regression; arbitrary control flow, helper correctness, callback bindings
+  and transaction effects remain owner review.
+- `P-REMOTE-SECRET-URL-CONSTRUCTION`: recognizes the three direct historical
+  `self.client.get/post(format!(...))` owner templates for Vault Kubernetes
+  login, Vault KV reads and Kubernetes Secrets reads. Their original raw
+  path/mount/namespace/name interpolation is replaced by validated segments
+  and the shared `append_url_path` helper. Unknown templates, aliases,
+  injected clients, custom URL construction and endpoint-policy completeness
+  are not inferred. This is not a general path-injection or SSRF analyzer.
+
+**Actual evidence:** `5b4086949a2e6811a0524f3883331d4e7ad4216c` corrected the
+four OAuth admission guards. The candidate reports the parent at controller
+line 1182, app-service line 992 and token-service lines 640/2120; zero new
+rule findings on its fixed version and current source.
+`e4969ac86c0f1b69986ccf4dc699bf2e3a77cae2` corrected the three remote
+request templates (parent lines 91/138/227); the exact historical
+`crates/rustok-secrets/src/remote.rs` is placed at its current canonical
+path in the fixture because the crate moved. Candidate reports all three
+before, zero on the corrected and current source. Seven restored legacy
+expressions/guards in copies of the four current owner files report all
+seven; unrelated previously present findings remain unchanged.
+
+**Independent control:** a local standalone fixture with url 2.5.9 and
+the current owner validator/path-helper bodies (synthetic app and error
+types, no networking or credentials) checks five registered callback
+values: valid HTTPS with unrelated query is admitted, four policy-invalid
+registered values are rejected. Three unsafe path inputs are parsed by the
+old formatted URL but rejected by the segment validator, and the admitted
+multi-segment input yields the intended path. Strict Clippy and all nine
+controls passed. No standalone CodeQL owner scan or full owner/runtime
+acceptance is claimed.
+
+**Verification:** five focused source regressions and five security CLI
+regressions, scoped Clippy and fmt passed. Previous versus candidate
+inclusive reports byte-match for server (410 files / 129 findings) and
+Secrets (4 files / 2 findings), with zero AST parse failures. Security
+inventory now contains 40 explicitly selected IDs (39 source, one compiler).
+Default hygiene gates are unchanged. Full package/xtask and owner
+integration tests remain with the maintainer. Continue endpoint-policy
+completeness and credential-bearing client redirect evidence where unique
+owner contracts justify it, then D07.7: the existing
+`P-RUST-HTTP-FULL-BODY-BUFFER` already flags the remote resolver's response
+body materialization before size rejection; verify the actual streaming
+cap without creating a duplicate diagnosis.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

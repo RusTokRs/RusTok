@@ -7836,3 +7836,59 @@ fn restricted_http_client_builder(timeout: Duration) -> reqwest::ClientBuilder {
         "potential_vulnerability"
     );
 }
+
+#[test]
+fn url_owner_security_reviews_are_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let pairs = [
+        (
+            "apps/server/src/controllers/oauth.rs",
+            "P-OAUTH-REGISTERED-CALLBACK-POLICY",
+            r#"async fn validate_authorize_request() -> Result<()> {
+    if !app.redirect_uris_list().contains(&redirect_uri) { return Err(SYNTHETIC_URL_SENTINEL); }
+    Ok(())
+}"#,
+        ),
+        (
+            "crates/utils/rustok-secrets/src/remote.rs",
+            "P-REMOTE-SECRET-URL-CONSTRUCTION",
+            r#"impl SecretResolver for KubernetesSecretResolver {
+    async fn resolve(&self, key: &str) {
+        let SYNTHETIC_URL_SENTINEL = self.client.get(format!("{}/api/v1/namespaces/{}/secrets/{}", self.api_server, self.namespace, name));
+    }
+}"#,
+        ),
+    ];
+    for (path, id, source) in pairs {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), source).unwrap();
+        let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+        assert!(normal.status.success(), "{normal:?}");
+        let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+        assert_eq!(report["total_findings"], 0);
+        let inclusive = doctor(
+            root,
+            &[
+                "hygiene",
+                "--path",
+                path,
+                "--include-contract-review",
+                "--json",
+            ],
+        );
+        assert!(inclusive.status.success(), "{inclusive:?}");
+        assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_URL_SENTINEL"));
+        let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+        assert!(security.status.success(), "{security:?}");
+        assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_URL_SENTINEL"));
+        let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["findings"][0]["pattern_id"], id);
+        assert_eq!(report["security_rules"][id]["family"], "network_filesystem");
+        assert_eq!(
+            report["security_rules"][id]["evidence_level"],
+            "potential_vulnerability"
+        );
+    }
+}
