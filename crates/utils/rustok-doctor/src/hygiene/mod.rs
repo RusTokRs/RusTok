@@ -1336,6 +1336,9 @@ fn scan_crate_source_observed(
         {
             ast_findings.extend(ast::channel_auth::scan(&parsed));
         }
+        if !scan.test_file && !scan.build_file {
+            ast_findings.extend(ast::secret_debug::scan(path, &parsed));
+        }
         let map = map_ast_evidence
             .then(|| crate::dataflow::SourceMap::new(content, &parsed))
             .flatten();

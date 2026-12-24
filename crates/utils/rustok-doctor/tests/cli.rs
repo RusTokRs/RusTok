@@ -7585,3 +7585,52 @@ fn security_coverage_lists_only_explicit_executable_categories() {
         report["source_rules"].as_u64().unwrap() + report["compiler_rules"].as_u64().unwrap()
     );
 }
+
+#[test]
+fn secret_debug_owner_review_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/common/settings.rs";
+    fs::create_dir_all(root.join("apps/server/src/common")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"struct SmtpSettings { password: String }
+impl std::fmt::Debug for SmtpSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmtpSettings")
+            .field("SYNTHETIC_DEBUG_SECRET_SENTINEL", &self.password)
+            .finish()
+    }
+}
+"#,
+    )
+    .unwrap();
+    let hygiene = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(hygiene.status.success(), "{hygiene:?}");
+    let report: Value = serde_json::from_slice(&hygiene.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_DEBUG_SECRET_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_DEBUG_SECRET_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-DEBUG-CONFIG-SECRET-REDACTION"
+    );
+    let profile = &report["security_rules"]["P-DEBUG-CONFIG-SECRET-REDACTION"];
+    assert_eq!(profile["family"], "information_exposure");
+    assert_eq!(profile["evidence_level"], "potential_vulnerability");
+}

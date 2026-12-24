@@ -979,6 +979,53 @@ requires individual proof and is deliberately not emitted. D06.1 broader
 inventory, D06.4 further safe adapters, and D06.5 broader acceptance remain
 open; do not infer security coverage or defect status from the labels.
 
+### D07.5: configuration-owner Debug confidentiality review — 2026-12-24
+
+Promoted the existing catalog ID `P-DEBUG-CONFIG-SECRET-REDACTION` from
+owner-review inventory to a narrowly executable, nonblocking AST contract
+review, with the `information_exposure` / `potential_vulnerability`
+security profile. It checks recognized raw fields of the documented
+host configuration, settings and Cache deployment owner declarations.
+The historical CacheSettings location stays supported for Git baselines.
+It reports an explicit Debug derive or direct raw field forwarding in
+the canonical Debug formatter builder chain, even under a misleading
+configured-state label. It does not infer arbitrary types from names,
+redacted wrappers, conditional items, separate builder aliases, formatting
+macros or reachable diagnostic sinks. No broad secret scanner is added.
+
+**Actual defect evidence:** `b98bfcb8a21fa96aa2b9499ef7fa09059752c6b3`
+removed five derived Debug configurations in server settings; its
+parent had five matching native candidates. Host correction
+`4122fe5722d6f44d70b900d7dadb2c8bbe6e43d4` removed two more, with two
+matches on its parent. The previous Doctor returned zero for this ID;
+the new rule matches all seven historical declarations, none in either
+corrected file. The current server and Cache owner have no new matches.
+Two deliberate current-source regressions (raw SMTP field in the
+configured-state formatter and reinstated derived Debug of Cache
+deployment settings) each yield exactly one candidate.
+
+**Ecosystem boundary:** CodeQL's
+[cleartext logging query](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-logging/)
+checks sensitive data reaching logging sinks. This owner contract concerns
+what a config type's Debug implementation exposes before any particular
+logging call exists. A standalone synthetic Rust control demonstrated
+the derived implementation exposes sentinel data in compact and pretty
+Debug while the allowlisted implementation does not; rustc and strict
+standard Clippy accepted both. CodeQL was not run on RusToK in this
+checkpoint; no statement about its actual alert count is made.
+Existing external security scanners remain separate.
+
+**Verification:** two focused new tests, three security CLI regressions,
+scoped Clippy/fmt and docs passed. Existing strict hygiene scope is
+unchanged; real 410-file server inclusive JSON remains byte-identical
+(129 findings, no parse failures). Inventory at the refreshed input was
+221 native / 12 compiler / 602 owner-review; after promotion it is
+222 / 12 / 601. The security inventory is 34 executable IDs; the new
+rule is advisory, including under security strict. Raw values remain
+omitted from security output. Full tests/xtask acceptance are deferred
+to maintainer. D07.5 still needs the remaining Iggy/Storage/connector/Auth
+owner cases and external evidence; no general confidentiality proof.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

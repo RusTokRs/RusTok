@@ -4874,6 +4874,21 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
   ```
 
 - **Auth transport evidence:** Derived or incomplete custom `Debug` also exposed GraphQL credential inputs (including password-reset email), the installer bootstrap password, and OAuth browser confirmation and token-exchange redirect evidence. The Auth owner now uses explicit redacted implementations for these inputs; both compact and pretty formatting have sentinel regressions. See [GraphQL Auth inputs](../../crates/modules/rustok-auth/src/graphql/auth_types.rs), [bootstrap](../../crates/modules/rustok-auth/src/bootstrap.rs), and [REST OAuth DTOs](../../crates/modules/rustok-auth/src/rest.rs). Wire serialization remains unchanged; regressions are unrun.
+- **Doctor coverage (source, contract-review only):** The initial executable
+  subset recognizes top-level, unconditional raw `String`, `Option<String>`
+  and `serde_json::Value` fields at the canonical settings owners:
+  `RegistryRemoteExecutorSettings.shared_token`, historical
+  `CacheSettings.redis_url` and current `CacheDeploymentSettings.redis_url`,
+  `EmailSettings.{from,reset_base_url}`, `SmtpSettings.{username,password}`,
+  `SearchSettings.{url,api_key}`, `DatabaseConfig.uri`, `HostConfig.settings`
+  and `JwtConfig.mac_root`. It reports recognized Debug derives and direct
+  raw `self.field` references in the formatter-parameter
+  `debug_struct(...).field(...).finish()` chain, even when a field is
+  misleadingly labelled as configured. This is a heuristic review
+  before a reachable log sink is established; conditional declarations,
+  arbitrary type names, wrappers, aliases, formatting macros and indirect
+  or nested formatting are not inferred. The remaining Iggy, storage,
+  connector, GraphQL and other owner surfaces retain manual review.
 - **Regression:** Populate each nested secret-bearing field with a unique sentinel (including URL user-info/query tokens, bundled arguments/environment values, raw host settings and opaque ack tokens), format the outermost runtime configuration with `Debug`, and assert that every sentinel is absent. Add focused tests for independently formatted nested types.
 - **Fast detection:** `rg -n 'derive\\(.*Debug|password|secret|token|api_key|redis_url|endpoint_url|environment|arguments|uri' apps/server/src crates/modules/rustok-iggy/src crates/modules/rustok-iggy-connector/src crates/utils/rustok-storage/src`; manually inspect every match where a derived Debug type contains a credential, URL or opaque token.
 - **Evidence:** [Server settings](../../apps/server/src/common/settings.rs), [Host config](../../apps/server/src/host.rs), [Iggy config](../../crates/modules/rustok-iggy/src/config.rs), [Iggy connector](../../crates/modules/rustok-iggy-connector/src/lib.rs), [Storage config](../../crates/utils/rustok-storage/src/runtime.rs). Source regressions authored; compilation and execution remain maintainer verification.
