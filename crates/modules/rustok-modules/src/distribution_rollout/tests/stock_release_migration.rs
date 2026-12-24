@@ -151,32 +151,39 @@ async fn login_and_read(port: u16, account: &Account) {
 pub(super) async fn rehearse_before_maintenance(
     db: &DatabaseConnection,
     fixture: &SuccessorBootFixture,
+    rehearsal: &rustok_test_utils::postgres_fixture::PostgresDatabase,
     predecessor: &Path,
     backup: &Path,
 ) -> (Value, String, String, bool) {
     assert!(fixture.endpoint.path().starts_with("/native_boot_test_"));
-    let database = format!(
-        "native_boot_test_rehearsal_{}",
-        uuid::Uuid::new_v4().simple()
+    let endpoint = url::Url::parse(rehearsal.url()).unwrap();
+    assert!(endpoint.path().starts_with("/native_boot_test_rehearsal_"));
+    assert!(
+        fixture.endpoint != endpoint,
+        "rehearsal must not target the source database"
     );
-    db.execute_unprepared(&format!("CREATE DATABASE {database}"))
-        .await
-        .unwrap();
-    let mut endpoint = fixture.endpoint.clone();
-    endpoint.set_path(&format!("/{database}"));
     let pg_dump = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_STOCK_TEST_PG_DUMP").unwrap());
-    let restore = Command::new(pg_dump.with_file_name("pg_restore"))
+    let mut command = Command::new(pg_dump.with_file_name("pg_restore"));
+    command
         .env_clear()
         .args(["--exit-on-error", "--dbname", endpoint.as_str()])
         .arg(backup)
-        .output()
-        .await
-        .unwrap();
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let restore = rehearsal.spawn_child(&mut command).unwrap();
+    let restore = tokio::time::timeout(
+        Duration::from_secs(180),
+        restore.wait_with_output_bounded(1024 * 1024),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert!(
         restore.status.success(),
         "isolated rehearsal restore failed"
     );
-    let clone = sea_orm::Database::connect(endpoint.as_str()).await.unwrap();
+    let clone = rehearsal.connection();
     let target = clone.query_one_raw(Statement::from_string(
         DbBackend::Postgres,
         "SELECT c.system_identifier::text, d.oid::bigint AS database_oid, d.datname::text AS database_name,
@@ -239,10 +246,9 @@ pub(super) async fn rehearse_before_maintenance(
         journal,
         "the old build must not edit the journal"
     );
-    clone.close().await.unwrap();
-    db.execute_unprepared(&format!("DROP DATABASE {database} WITH (FORCE)"))
-        .await
-        .unwrap();
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    // The group keeps both stores until native owner settlement, not just
+    // until this rehearsal's host has exited.
     let evidence = digest(&rustok_api::manifest_hash::canonical_json_bytes(&read_write).unwrap());
     (target, journal_digest, evidence, compatible)
 }

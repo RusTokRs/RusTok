@@ -57,7 +57,7 @@ pub(super) const SCHEMA_EVIDENCE: &[u8] = b"fixture schema verification, not dep
 pub(super) const RECOVERY_EVIDENCE: &[u8] = b"fixture recovery evidence, not a restorable backup";
 
 pub(super) struct StockActivation {
-    _controller: Child,
+    controller: rustok_test_utils::postgres_fixture::PostgresChild,
     cli: PathBuf,
     tls: PathBuf,
     root: PathBuf,
@@ -212,7 +212,7 @@ impl StockActivation {
                 "invalid-ambient-dsn",
             );
         }
-        let mut child = command
+        command
             .env(
                 "RUSTOK_ARTIFACT_NODE_CONTROLLER_INSTALLER_IDENTITY_JSON",
                 identity.to_string(),
@@ -235,13 +235,12 @@ impl StockActivation {
             )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
+            .kill_on_drop(true);
+        let child = fixture.database.spawn_child(&mut command).unwrap();
         tokio::time::timeout(Duration::from_secs(8), async {
             loop {
                 assert!(
-                    child.try_wait().unwrap().is_none(),
+                    child.try_wait().await.unwrap().is_none(),
                     "controller exited before binding"
                 );
                 if TcpStream::connect(address).await.is_ok() {
@@ -260,7 +259,7 @@ impl StockActivation {
         .await
         .unwrap();
         Some(Self {
-            _controller: child,
+            controller: child,
             cli,
             tls,
             root,
@@ -318,6 +317,10 @@ impl StockActivation {
             .await
             .unwrap()
             .unwrap()
+    }
+
+    pub(super) async fn stop_controller(&self) {
+        self.controller.terminate().await.unwrap();
     }
 
     pub(super) async fn verify_agent_update(

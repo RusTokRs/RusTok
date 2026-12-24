@@ -860,6 +860,37 @@ The separate navigation fence remains unchanged. No owner UI/runtime
 semantics were modified; rerun the existing Consumer integration test.
 
 
+### Native stock boot / rehearsal ownership group
+
+PR #4943 was integrated into main. Its exact 09bdf9c scoped run
+[51639268995](https://github.com/RusTokRs/RusTok/actions/runs/51639268995)
+completed all eight jobs, including the actual migration observation using
+PostgreSQL 16.16, the two native drain database-only cases and strict/opt-in
+event fallback profiles. Forum WASM and UI I18n also passed; the published
+migration rollback refusal is a distinct protected owner contract.
+
+The opt-in stock successor fixture now acquires the primary database plus
+only the required update rehearsal, and a distinct recovery rehearsal when
+Recovery CLI is enabled, as a single exclusive ownership group. All acquired
+stores precede native launch; the owner continues to exercise its actual
+maintenance, incompatible journal denial, recovery and account assertions.
+The backup and restore client processes and controller are registered with
+the group; explicit controller termination preserves the previous lifetime.
+Native managed processes retain their owner-specific drain and wait evidence,
+with an opaque completion obligation before the first native launch; failure
+or cancellation before that settlement retains the group rather than deleting
+a database underneath a potentially live native process. No raw database
+CREATE/DROP remains in these two stock paths. The rehearsal stores remain
+separate and are deleted together only after the owner completes.
+
+The targeted Modules job builds one strict no-default-features library test
+artifact, then executes exactly the existing DB-only owner contract and the
+new 1/2/3-store isolation and cleanup contract directly from that artifact.
+The real stock binaries, TLS/controller, predecessor version mismatch and
+Recovery/SMTP runtime remain maintainer-owned acceptance evidence. Do not
+treat the synthetic group cases or compilation alone as proof of those flows.
+
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

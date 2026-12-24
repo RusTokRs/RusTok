@@ -186,14 +186,23 @@ pub(in super::super) async fn run_real_predecessor_drain(
 
     let backup = successor.config.path().join("predecessor.dump");
     let dump = std::env::var_os("RUSTOK_NATIVE_STOCK_TEST_PG_DUMP").unwrap();
-    let output = Command::new(dump)
+    let mut dump_command = Command::new(dump);
+    dump_command
         .env_clear()
         .args(["--format=custom", "--dbname", successor.endpoint.as_str()])
         .arg("--file")
         .arg(&backup)
-        .output()
-        .await
-        .unwrap();
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let dump = successor.database.spawn_child(&mut dump_command).unwrap();
+    let output = tokio::time::timeout(
+        Duration::from_secs(180),
+        dump.wait_with_output_bounded(1024 * 1024),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert!(
         output.status.success(),
         "fixture backup: {}",
@@ -204,7 +213,17 @@ pub(in super::super) async fn run_real_predecessor_drain(
     let signer = SigningKey::from_bytes(&[87; 32]);
     let rollback_signer = SigningKey::from_bytes(&[88; 32]);
     let (test_target, expanded_journal_digest, read_write_evidence_digest, compatible) =
-        release_migration::rehearse_before_maintenance(db, successor, predecessor, &backup).await;
+        release_migration::rehearse_before_maintenance(
+            db,
+            successor,
+            successor
+                .update_rehearsal
+                .as_ref()
+                .expect("owned update_rehearsal"),
+            predecessor,
+            &backup,
+        )
+        .await;
     let checked_at = Utc::now();
     let rehearsal_payload = json!({
         "contract": "rustok.core_update_rollback_rehearsal",
@@ -300,6 +319,7 @@ pub(in super::super) async fn run_real_predecessor_drain(
         emit_stock_evidence(format_args!(
             "PASS: incompatible predecessor rejected before maintenance authorization"
         ));
+        host.stop_controller().await;
         return None;
     }
     assert!(
@@ -327,6 +347,7 @@ pub(in super::super) async fn run_real_predecessor_drain(
         row.try_get::<i64>("", "predecessor_pid").unwrap(),
         i64::from(pid)
     );
+    host.stop_controller().await;
     Some(stopped)
 }
 
@@ -363,14 +384,24 @@ pub(super) async fn verify_recovery_cli(
 
     // Fresh archive from the updated primary, not the pre-update archive.
     let backup = host.target.join("recovery-source.dump");
-    let output = Command::new(std::env::var_os("RUSTOK_NATIVE_STOCK_TEST_PG_DUMP").unwrap())
+    let mut dump_command =
+        Command::new(std::env::var_os("RUSTOK_NATIVE_STOCK_TEST_PG_DUMP").unwrap());
+    dump_command
         .env_clear()
         .args(["--format=custom", "--dbname", fixture.endpoint.as_str()])
         .arg("--file")
         .arg(&backup)
-        .output()
-        .await
-        .unwrap();
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let dump = fixture.database.spawn_child(&mut dump_command).unwrap();
+    let output = tokio::time::timeout(
+        Duration::from_secs(180),
+        dump.wait_with_output_bounded(1024 * 1024),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert!(
         output.status.success(),
         "recovery backup: {}",
@@ -378,7 +409,17 @@ pub(super) async fn verify_recovery_cli(
     );
     let backup_digest = file_digest(&backup);
     let (test_target, journal_digest, read_write_digest, compatible) =
-        release_migration::rehearse_before_maintenance(db, fixture, predecessor, &backup).await;
+        release_migration::rehearse_before_maintenance(
+            db,
+            fixture,
+            fixture
+                .recovery_rehearsal
+                .as_ref()
+                .expect("owned recovery_rehearsal"),
+            predecessor,
+            &backup,
+        )
+        .await;
     assert!(compatible);
 
     let state = load_rollout_state(db, false).await.unwrap();

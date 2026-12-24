@@ -4802,12 +4802,6 @@ mod tests {
     #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE and schema privileges"]
     async fn postgres_native_drain_requires_an_exact_maintenance_decision() {
         let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").expect("test database URL");
-        let mut options = sea_orm::ConnectOptions::new(url.clone());
-        options
-            .max_connections(1)
-            .min_connections(1)
-            .sqlx_logging(false);
-        let db = Database::connect(options).await.unwrap();
         let scenarios = [
             "update-stage",
             "maintenance-window",
@@ -4871,35 +4865,158 @@ mod tests {
                     | "stock-agent-paused"
             ) && let Some(binary) = std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_BOOT_TEST_BINARY")
             {
-                let database = format!("native_boot_test_{}", Uuid::new_v4().simple());
-                db.execute_unprepared(&format!("CREATE DATABASE {database}"))
-                    .await
-                    .unwrap();
-                let mut endpoint = url::Url::parse(&url).unwrap();
-                endpoint.set_path(&format!("/{database}"));
-                let child_db = Database::connect(endpoint.as_str()).await.unwrap();
-                let boot = SuccessorBootFixture::new(std::path::PathBuf::from(binary), endpoint);
-                if scenario != "unapproved-pipe" {
-                    boot.prepare_existing_runtime().await;
-                } else {
-                    child_db
-                        .execute_unprepared(
-                            "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
-                         CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
-                        )
-                        .await
-                        .unwrap();
-                }
-                verify_native_drain_gate(&child_db, scenario, Some(&boot)).await;
-                drop(child_db);
-                db.execute_unprepared(&format!("DROP DATABASE {database} WITH (FORCE)"))
-                    .await
-                    .unwrap();
+                let update_rehearsal = scenario == "stock-agent-paused"
+                    && stock_activation::predecessor_binary().is_some();
+                let recovery_rehearsal = update_rehearsal && stock_activation::with_recovery_cli();
+                with_owned_native_boot_databases(
+                    &url,
+                    update_rehearsal,
+                    recovery_rehearsal,
+                    move |database, update, recovery| async move {
+                        let child_db = database.connection();
+                        let boot = SuccessorBootFixture::new(
+                            std::path::PathBuf::from(binary),
+                            database,
+                            update,
+                            recovery,
+                        );
+                        // The native owner internally owns processes and tasks
+                        // that are not direct children of this test. Retain
+                        // the entire group if their existing drain protocol
+                        // does not reach its successful terminal assertions.
+                        let completion = boot.database.require_external_completion();
+                        if scenario != "unapproved-pipe" {
+                            boot.prepare_existing_runtime().await;
+                        } else {
+                            child_db
+                                .execute_unprepared(
+                                    "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
+                                 CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
+                                )
+                                .await?;
+                        }
+                        verify_native_drain_gate(&child_db, scenario, Some(&boot)).await;
+                        assert!(
+                            tokio::net::TcpStream::connect(("127.0.0.1", boot.port))
+                                .await
+                                .is_err(),
+                            "native successor listener remained after owner completion"
+                        );
+                        completion.confirm();
+                        Ok(())
+                    },
+                )
+                .await;
                 continue;
             }
             verify_owned_native_drain_database_only(&url, scenario).await;
         }
-        db.close().await.unwrap();
+    }
+
+    // The update and recovery rehearsal each restore a distinct fresh
+    // database. Acquire the exact complete group before launching any native
+    // process; never allow one cleanup to race another store's owner.
+    async fn with_owned_native_boot_databases<F, Fut, R>(
+        admin_url: &str,
+        update_rehearsal: bool,
+        recovery_rehearsal: bool,
+        run: F,
+    ) -> R
+    where
+        F: FnOnce(
+                rustok_test_utils::postgres_fixture::PostgresDatabase,
+                Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+                Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+            ) -> Fut
+            + Send
+            + 'static,
+        Fut: std::future::Future<Output = Result<R, sea_orm::DbErr>> + Send + 'static,
+        R: Send + 'static,
+    {
+        use rustok_test_utils::{
+            postgres_fixture::{with_postgres_database, with_postgres_databases},
+            unique_postgres_database_name,
+        };
+        assert!(!recovery_rehearsal || update_rehearsal);
+        let primary = unique_postgres_database_name("native_boot_test");
+        match (update_rehearsal, recovery_rehearsal) {
+            (false, false) => {
+                with_postgres_database(admin_url, &primary, move |db| run(db, None, None))
+                    .await
+                    .unwrap()
+            }
+            (true, false) => {
+                let update = unique_postgres_database_name("native_boot_test_rehearsal");
+                with_postgres_databases(admin_url, [&primary, &update], move |[db, update]| {
+                    run(db, Some(update), None)
+                })
+                .await
+                .unwrap()
+            }
+            (true, true) => {
+                let update = unique_postgres_database_name("native_boot_test_rehearsal");
+                let recovery = unique_postgres_database_name("native_boot_test_rehearsal");
+                with_postgres_databases(
+                    admin_url,
+                    [&primary, &update, &recovery],
+                    move |[db, update, recovery]| run(db, Some(update), Some(recovery)),
+                )
+                .await
+                .unwrap()
+            }
+            (false, true) => unreachable!("recovery requires an update rehearsal"),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires explicit disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE"]
+    async fn postgres_native_boot_database_group_ownership() {
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").expect("disposable URL");
+        let admin = Database::connect(url.as_str()).await.unwrap();
+        for (update, recovery, count) in [(false, false, 1), (true, false, 2), (true, true, 3)] {
+            let names = with_owned_native_boot_databases(
+                &url,
+                update,
+                recovery,
+                move |primary, update, recovery| async move {
+                    let mut names = Vec::new();
+                    for store in std::iter::once(primary).chain(update).chain(recovery) {
+                        let db = store.connection();
+                        let row = db
+                            .query_one_raw(Statement::from_string(
+                                DbBackend::Postgres,
+                                "SELECT current_database() AS name",
+                            ))
+                            .await?
+                            .unwrap();
+                        let name: String = row.try_get("", "name")?;
+                        assert!(!names.contains(&name));
+                        names.push(name);
+                        // Creating the same table in each store proves isolation.
+                        db.execute_unprepared(
+                            "CREATE TABLE fixture_native_group (id INT PRIMARY KEY)",
+                        )
+                        .await?;
+                    }
+                    assert_eq!(names.len(), count);
+                    Ok(names)
+                },
+            )
+            .await;
+            for name in names {
+                let row = admin
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1) AS present",
+                        [name.into()],
+                    ))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(!row.try_get::<bool>("", "present").unwrap());
+            }
+        }
+        admin.close().await.unwrap();
     }
 
     // All database-only scenarios use an exclusively acquired physical database.
@@ -5845,11 +5962,13 @@ mod tests {
         };
         if scenario == "stock-agent-paused" {
             let (fixture, proof) = (boot.unwrap(), signed_boot.as_ref().unwrap());
-            stock_activation::StockActivation::start(db, fixture, proof)
+            let stock = stock_activation::StockActivation::start(db, fixture, proof)
                 .await
-                .unwrap()
+                .unwrap();
+            stock
                 .verify_agent_update(db, fixture, proof, &launch, drain_receipt, operator)
                 .await;
+            stock.stop_controller().await;
             return;
         }
         let mut command = ModuleStaticNativeLaunchAuthorizationCommand {
@@ -8119,6 +8238,9 @@ mod tests {
     }
 
     struct SuccessorBootFixture {
+        database: rustok_test_utils::postgres_fixture::PostgresDatabase,
+        update_rehearsal: Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+        recovery_rehearsal: Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
         binary: std::path::PathBuf,
         endpoint: url::Url,
         artifact_digest: String,
@@ -8136,7 +8258,13 @@ mod tests {
     }
 
     impl SuccessorBootFixture {
-        fn new(binary: std::path::PathBuf, endpoint: url::Url) -> Self {
+        fn new(
+            binary: std::path::PathBuf,
+            database: rustok_test_utils::postgres_fixture::PostgresDatabase,
+            update_rehearsal: Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+            recovery_rehearsal: Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+        ) -> Self {
+            let endpoint = url::Url::parse(database.url()).unwrap();
             use sha2::{Digest, Sha256};
             use std::io::Read;
             let binary = std::fs::canonicalize(binary).unwrap();
@@ -8151,6 +8279,9 @@ mod tests {
                 hash.update(&buffer[..n]);
             }
             Self {
+                database,
+                update_rehearsal,
+                recovery_rehearsal,
                 binary,
                 endpoint,
                 artifact_digest: format!("sha256:{}", hex::encode(hash.finalize())),
@@ -8803,6 +8934,9 @@ mod tests {
                     String::from_utf8_lossy(&failed.stderr)
                         .contains("no current matching worker admission")
                 );
+            }
+            if let Some(stock) = stock {
+                stock.stop_controller().await;
             }
         }
         async fn assert_serving_handoff(
@@ -10043,7 +10177,7 @@ mod tests {
     async fn postgres_concurrent_rollout_request_replays_under_owner_fence() {
         use sea_orm::ConnectOptions;
         let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
-        let admin = Database::connect(&url).await.unwrap();
+        let admin = Database::connect(url.as_str()).await.unwrap();
         let schema = format!("rollout_request_{}", Uuid::new_v4().simple());
         admin
             .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
