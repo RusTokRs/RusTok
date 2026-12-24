@@ -16,7 +16,6 @@ use rustok_api::Permission;
 use rustok_api::{
     AuthContext, RequestContext, TenantContext, graphql::GraphQLError, has_any_effective_permission,
 };
-use sea_orm::DatabaseConnection;
 
 use crate::storefront_channel::public_channel_identity_available;
 

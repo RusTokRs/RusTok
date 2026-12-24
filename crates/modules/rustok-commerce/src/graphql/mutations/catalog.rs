@@ -497,32 +497,111 @@ fn bundle_write_mismatch(operation: &'static str) -> async_graphql::Error {
     )
 }
 
-fn brand_logo_write_service(
-    ctx: &Context<'_>,
-    db: sea_orm::DatabaseConnection,
-    actor_id: Uuid,
-) -> Result<rustok_brand::BrandService> {
-    let provider = ctx
-        .data_opt::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
-        .and_then(|extensions| extensions.get::<rustok_media_ports::MediaPublicImageProvider>())
-        .cloned();
-    let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-    Ok(rustok_brand::BrandService::new(db)
-        .with_logo_provider(provider)
-        .with_event_bus(event_bus.clone(), Some(actor_id)))
-}
-
-fn brand_write_error(error: rustok_brand::BrandError) -> async_graphql::Error {
-    use rustok_brand::BrandError;
-    let code = match &error {
-        BrandError::InvalidLogo => "BRAND_LOGO_INVALID",
-        BrandError::LogoUnavailable => "BRAND_LOGO_UNAVAILABLE",
-        _ => return async_graphql::Error::new(error.to_string()),
+fn brand_write_error(error: PortError, replayable: bool) -> async_graphql::Error {
+    let (code, message, logo) = match error.code.as_str() {
+        "brand.logo_invalid" => (
+            "BRAND_LOGO_INVALID",
+            "Choose an available public image from Media in this store for the brand logo",
+            true,
+        ),
+        "brand.logo_unavailable" => (
+            "BRAND_LOGO_UNAVAILABLE",
+            "The brand logo could not be checked. Try again when Media is available",
+            true,
+        ),
+        _ => match error.kind {
+            PortErrorKind::Validation => ("BRAND_VALIDATION", "Invalid Brand request", false),
+            PortErrorKind::NotFound => ("BRAND_NOT_FOUND", "Brand was not found", false),
+            PortErrorKind::Conflict => (
+                "BRAND_CONFLICT",
+                "Brand command conflicts with an existing operation",
+                false,
+            ),
+            PortErrorKind::Forbidden => (
+                "BRAND_ACCESS_DENIED",
+                "Brand operation is not permitted",
+                false,
+            ),
+            PortErrorKind::InvariantViolation => (
+                "BRAND_OPERATION_FAILED",
+                "Brand command result could not be verified",
+                false,
+            ),
+            _ if !replayable => (
+                "BRAND_TEMPORARILY_UNAVAILABLE",
+                "Brand command could not be confirmed; refresh before trying again",
+                false,
+            ),
+            _ => (
+                "BRAND_TEMPORARILY_UNAVAILABLE",
+                "Brand command could not be confirmed; retry with the same identity",
+                false,
+            ),
+        },
     };
-    async_graphql::Error::new(error.to_string()).extend_with(|_, extensions| {
+    async_graphql::Error::new(message).extend_with(|_, extensions| {
         extensions.set("code", code);
-        extensions.set("field", "logoMediaId");
+        extensions.set("retryable", replayable && error.retryable);
+        if logo {
+            extensions.set("field", "logoMediaId");
+        }
     })
+}
+fn brand_write_port(
+    ctx: &Context<'_>,
+    replayable: bool,
+) -> Result<std::sync::Arc<dyn rustok_brand_ports::BrandCatalogWritePort>> {
+    crate::graphql_runtime::selected_brand_write_port(ctx).ok_or_else(|| {
+        brand_write_error(
+            PortError::unavailable(
+                "brand.write_provider_missing",
+                "Brand write provider is unavailable",
+            ),
+            replayable,
+        )
+    })
+}
+fn brand_write_context(
+    ctx: &Context<'_>,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    operation: &'static str,
+    subject: Option<Uuid>,
+    caller_key: Option<String>,
+) -> Result<PortContext> {
+    let key = match caller_key {
+        Some(key) => validate_scoped_idempotency_key(&key, "Brand")?.to_owned(),
+        None => Uuid::new_v4().to_string(),
+    };
+    let key = rustok_brand_ports::scoped_caller_idempotency_key(
+        tenant_id, user_id, operation, subject, &key,
+    );
+    let mut context = relation_write_context(ctx, tenant_id, user_id, key);
+    context.claims = vec![Permission::PRODUCTS_MANAGE.to_string()];
+    Ok(context)
+}
+async fn selected_brand_write<T>(
+    future: impl std::future::Future<Output = std::result::Result<T, PortError>>,
+    replayable: bool,
+) -> Result<T> {
+    tokio::time::timeout(Duration::from_secs(5), future)
+        .await
+        .map_err(|_| {
+            brand_write_error(
+                PortError::timeout("brand.command_timeout", "Brand command outcome is unknown"),
+                replayable,
+            )
+        })?
+        .map_err(|error| brand_write_error(error, replayable))
+}
+fn brand_write_mismatch(replayable: bool) -> async_graphql::Error {
+    brand_write_error(
+        PortError::invariant_violation(
+            "brand.response_mismatch",
+            "Brand command result could not be verified",
+        ),
+        replayable,
+    )
 }
 
 #[Object]
@@ -1177,6 +1256,7 @@ impl CommerceCatalogMutation {
         &self,
         ctx: &Context<'_>,
         input: super::super::types::CreateBrandInputGql,
+        idempotency_key: Option<String>,
     ) -> Result<super::super::types::GqlBrand> {
         require_module_enabled(ctx, "brand").await?;
         require_commerce_permission(
@@ -1185,28 +1265,42 @@ impl CommerceCatalogMutation {
             "Permission denied: products:manage required",
         )?;
         let (tenant_id, actor_id) = product_mutation_actor(ctx)?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = brand_logo_write_service(ctx, db.clone(), actor_id)?;
-        use rustok_brand::BrandPort;
-        let created = service
-            .create_brand(
-                tenant_id,
-                rustok_brand::dto::CreateBrandInput {
+        let replayable = idempotency_key.is_some();
+        let service = brand_write_port(ctx, replayable)?;
+        let context = brand_write_context(
+            ctx,
+            tenant_id,
+            actor_id,
+            "create_brand",
+            None,
+            idempotency_key,
+        )?;
+        let expected_slug = input.slug.trim().to_lowercase();
+        let created = selected_brand_write(
+            service.create_brand(
+                context,
+                rustok_brand_ports::CreateBrandInput {
                     slug: input.slug,
                     logo_media_id: input.logo_media_id,
                     banner_media_id: input.banner_media_id,
                     website_url: input.website_url,
                     is_active: input.is_active,
                     metadata: input.metadata.map(|m| m.0),
-                    translations: vec![rustok_brand::dto::BrandTranslationInput {
+                    translations: vec![rustok_brand_ports::BrandTranslationInput {
                         locale: "en".to_string(),
                         name: input.name,
                         description: input.description,
                     }],
                 },
-            )
-            .await
-            .map_err(brand_write_error)?;
+            ),
+            replayable,
+        )
+        .await?;
+        if !super::super::product_catalog::valid_brand_scope(&created, tenant_id)
+            || created.slug != expected_slug
+        {
+            return Err(brand_write_mismatch(replayable));
+        }
         Ok(created.into())
     }
 
@@ -1215,6 +1309,7 @@ impl CommerceCatalogMutation {
         ctx: &Context<'_>,
         id: Uuid,
         input: super::super::types::UpdateBrandInputGql,
+        idempotency_key: Option<String>,
     ) -> Result<super::super::types::GqlBrand> {
         require_module_enabled(ctx, "brand").await?;
         require_commerce_permission(
@@ -1223,21 +1318,35 @@ impl CommerceCatalogMutation {
             "Permission denied: products:manage required",
         )?;
         let (tenant_id, actor_id) = product_mutation_actor(ctx)?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = brand_logo_write_service(ctx, db.clone(), actor_id)?;
-        use rustok_brand::BrandPort;
+        let replayable = idempotency_key.is_some();
+        let service = brand_write_port(ctx, replayable)?;
+        let context = brand_write_context(
+            ctx,
+            tenant_id,
+            actor_id,
+            "update_brand",
+            Some(id),
+            idempotency_key,
+        )?;
         let translations = input.name.map(|name| {
-            vec![rustok_brand::dto::BrandTranslationInput {
+            vec![rustok_brand_ports::BrandTranslationInput {
                 locale: "en".to_string(),
                 name,
                 description: input.description.clone(),
             }]
         });
-        let updated = service
-            .update_brand(
-                tenant_id,
+        let expected_slug = input.slug.as_deref().map(|slug| slug.trim().to_lowercase());
+        let expected_active = input.is_active;
+        let expected_logo = match &input.logo_media_id {
+            MaybeUndefined::Undefined => None,
+            MaybeUndefined::Null => Some(None),
+            MaybeUndefined::Value(id) => Some(Some(*id)),
+        };
+        let updated = selected_brand_write(
+            service.update_brand(
+                context,
                 id,
-                rustok_brand::dto::UpdateBrandInput {
+                rustok_brand_ports::UpdateBrandInput {
                     slug: input.slug,
                     logo_media_id: match input.logo_media_id {
                         MaybeUndefined::Undefined => None,
@@ -1250,13 +1359,27 @@ impl CommerceCatalogMutation {
                     metadata: input.metadata.map(|m| m.0),
                     translations,
                 },
-            )
-            .await
-            .map_err(brand_write_error)?;
+            ),
+            replayable,
+        )
+        .await?;
+        if !super::super::product_catalog::valid_brand_scope(&updated, tenant_id)
+            || updated.id != id
+            || expected_slug.is_some_and(|slug| updated.slug != slug)
+            || expected_active.is_some_and(|active| updated.is_active != active)
+            || expected_logo.is_some_and(|logo| updated.logo_media_id != logo)
+        {
+            return Err(brand_write_mismatch(replayable));
+        }
         Ok(updated.into())
     }
 
-    async fn delete_brand(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
+    async fn delete_brand(
+        &self,
+        ctx: &Context<'_>,
+        id: Uuid,
+        idempotency_key: Option<String>,
+    ) -> Result<bool> {
         require_module_enabled(ctx, "brand").await?;
         require_commerce_permission(
             ctx,
@@ -1264,13 +1387,17 @@ impl CommerceCatalogMutation {
             "Permission denied: products:manage required",
         )?;
         let (tenant_id, actor_id) = product_mutation_actor(ctx)?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let service = brand_logo_write_service(ctx, db.clone(), actor_id)?;
-        use rustok_brand::BrandPort;
-        service
-            .delete_brand(tenant_id, id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let replayable = idempotency_key.is_some();
+        let service = brand_write_port(ctx, replayable)?;
+        let context = brand_write_context(
+            ctx,
+            tenant_id,
+            actor_id,
+            "delete_brand",
+            Some(id),
+            idempotency_key,
+        )?;
+        selected_brand_write(service.delete_brand(context, id), replayable).await?;
         Ok(true)
     }
 

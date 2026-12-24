@@ -3590,8 +3590,8 @@ pub struct GqlBrand {
     pub updated_at: String,
 }
 
-impl From<rustok_brand::dto::BrandDto> for GqlBrand {
-    fn from(b: rustok_brand::dto::BrandDto) -> Self {
+impl From<rustok_brand_ports::dto::BrandDto> for GqlBrand {
+    fn from(b: rustok_brand_ports::dto::BrandDto) -> Self {
         Self {
             id: b.id,
             tenant_id: b.tenant_id,

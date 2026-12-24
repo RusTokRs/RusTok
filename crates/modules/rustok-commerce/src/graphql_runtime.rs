@@ -482,7 +482,38 @@ pub(crate) fn selected_bundles_write_port(ctx: &Context<'_>) -> Option<BundlesWr
     ctx.data_opt::<BundlesWrite>().cloned()
 }
 
+type BrandRead = Arc<dyn rustok_brand_ports::BrandCatalogReadPort>;
+type BrandWrite = Arc<dyn rustok_brand_ports::BrandCatalogWritePort>;
+
+fn selected_brand_read_from_host(host: &rustok_api::HostRuntimeContext) -> Option<BrandRead> {
+    host.shared_get::<Option<BrandRead>>()
+        .unwrap_or_else(|| host.shared_get::<BrandRead>())
+}
+fn selected_brand_write_from_host(host: &rustok_api::HostRuntimeContext) -> Option<BrandWrite> {
+    host.shared_get::<Option<BrandWrite>>()
+        .unwrap_or_else(|| host.shared_get::<BrandWrite>())
+}
+pub(crate) fn selected_brand_read_port(ctx: &Context<'_>) -> Option<BrandRead> {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.brand_read_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_brand_read_from_host(inputs.host());
+    }
+    ctx.data_opt::<BrandRead>().cloned()
+}
+pub(crate) fn selected_brand_write_port(ctx: &Context<'_>) -> Option<BrandWrite> {
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.brand_write_port.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_brand_write_from_host(inputs.host());
+    }
+    ctx.data_opt::<BrandWrite>().cloned()
+}
+
 fn detached_product_command_runtime(
+    ctx: &Context<'_>,
     db: DatabaseConnection,
     event_bus: rustok_core::events::TransactionalEventBus,
 ) -> ProductCatalogCommandRuntime {
@@ -503,7 +534,7 @@ fn detached_product_command_runtime(
         Some(inventory),
         None,
     )
-    .with_brand_reference_port(Some(rustok_brand::in_process_brand_reference_port()))
+    .with_brand_reference_port(ctx.data_opt::<Arc<dyn rustok_brand_ports::BrandReferenceReadPort<sea_orm::DatabaseTransaction>>>().cloned())
     .expect("detached Product runtime retains its native owner");
     runtime
                 .clone()
@@ -597,7 +628,7 @@ pub(crate) fn selected_product_command_port(
     if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
         return selected_product_command_from_host(inputs.host());
     }
-    Some(detached_product_command_runtime(db, event_bus).command_port())
+    Some(detached_product_command_runtime(ctx, db, event_bus).command_port())
 }
 
 pub(crate) fn selected_product_schema_write_port(
@@ -611,7 +642,7 @@ pub(crate) fn selected_product_schema_write_port(
     if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
         return selected_product_schema_write_from_host(inputs.host());
     }
-    detached_product_command_runtime(db, event_bus).schema_write_port()
+    detached_product_command_runtime(ctx, db, event_bus).schema_write_port()
 }
 
 pub(crate) fn selected_product_detail_from_host(
@@ -750,6 +781,8 @@ pub struct CommerceGraphqlRuntimeData {
     order_read_runtime: CommerceOrderReadRuntime,
     order_admin_command_runtime: OrderAdminCommandRuntime,
     order_post_order_command_runtime: OrderPostOrderCommandRuntime,
+    brand_read_port: Option<BrandRead>,
+    brand_write_port: Option<BrandWrite>,
     bundles_read_port: Option<BundlesRead>,
     bundles_write_port: Option<BundlesWrite>,
     relations_read_port: Option<RelationsRead>,
@@ -918,6 +951,8 @@ pub fn attach_schema_data(
             ))?,
         relations_read_port: selected_relations_read_from_host(inputs.host()),
         relations_write_port: selected_relations_write_from_host(inputs.host()),
+        brand_read_port: selected_brand_read_from_host(inputs.host()),
+        brand_write_port: selected_brand_write_from_host(inputs.host()),
         bundles_read_port: selected_bundles_read_from_host(inputs.host()),
         bundles_write_port: selected_bundles_write_from_host(inputs.host()),
         pricing_write_port: selected_pricing_write_from_host(inputs.host()),

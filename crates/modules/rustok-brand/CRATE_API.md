@@ -10,7 +10,7 @@ Canonical public contract and domain architecture specification for `rustok-bran
 - `migrations`: SeaORM migration chain for brand schemas.
 - `module`: Lifecycle descriptor `BrandModule` implementing `RusToKModule`.
 - `ports`: Runtime owner CRUD and directory/read traits `BrandPort` and `BrandReadPort`.
-- [`rustok-brand-ports`](ports/README.md): Published storage-neutral `BrandReferenceReadPort<Tx>` for native transaction-bound Brand association admission; Brand runtime implements the binding.
+- [`rustok-brand-ports`](ports/README.md): Published storage-neutral `BrandReferenceReadPort<Tx>`, `BrandCatalogReadPort`, `BrandCatalogWritePort`, canonical DTOs, scoped key and logo validation; Brand runtime implements the bindings.
 - `services`: Domain service layer (`BrandService`).
 
 ## Platform Capability Bindings
@@ -36,7 +36,7 @@ Canonical public contract and domain architecture specification for `rustok-bran
   - `rustok-core`: Common module lifecycle traits (`RusToKModule`, `MigrationSource`, `ModuleKind`, `ModuleHealth`).
   - `rustok-api`: Standard permission definitions (`Permission`).
 - **Downstream Consumers:**
-  - `rustok-product`: Native association writes consume selected `BrandReferenceReadPort<Tx>` from the pure ports package. It returns only active tenant-scoped IDs, with the native mutation fence held until transaction completion. The existing runtime read trait remains for directory/metadata consumers.
+  - `rustok-product`: Native association writes consume selected `BrandReferenceReadPort<Tx>` from the pure ports package. It returns only active tenant-scoped IDs, with the native mutation fence held until transaction completion. Commerce consumes selected public catalog reads and receipt-bound commands; the existing runtime read trait remains as owner-local/legacy compatibility.
   - `rustok-commerce`: Exposes brand queries and mutations via GraphQL.
 - **Persistence Layer:**
   - SeaORM entities: `brand`, `brand_translation`, `brand_category`.
@@ -128,3 +128,4 @@ before requesting this selector projection.
 - `BrandError::LogoUnavailable`: Media could not confirm an assignment; no write was made.
 - `BrandError::Database(DbErr)`: Database query or transaction failure.
 - `BrandError::Outbox(String)`: Outbox dispatch or publishing failure.
+- `BrandError::Receipt(PortError)`: Shared owner-operation receipt failure, mapped to the portable typed error.

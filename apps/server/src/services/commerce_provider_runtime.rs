@@ -873,6 +873,73 @@ pub fn attach_commerce_provider_registries(
         host.with_shared_value(read).with_shared_value(write)
     };
 
+    #[cfg(feature = "mod-brand")]
+    let host = {
+        use rustok_brand_ports::{BrandCatalogReadPort, BrandCatalogWritePort};
+        type Read = Arc<dyn BrandCatalogReadPort>;
+        type Write = Arc<dyn BrandCatalogWritePort>;
+        type Reference = Arc<rustok_product::NativeBrandReferenceReadPort>;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_some_and(|registry| registry.contains("brand") && registry.contains("product"));
+        // An explicit slot (including None) wins. Selecting either half
+        // suppresses implicit native composition of the other half.
+        let read_override = host
+            .shared_get::<Option<Read>>()
+            .or_else(|| host.shared_get::<Read>().map(Some))
+            .or_else(|| server.shared_get::<Option<Read>>())
+            .or_else(|| server.shared_get::<Read>().map(Some));
+        let write_override = host
+            .shared_get::<Option<Write>>()
+            .or_else(|| host.shared_get::<Write>().map(Some))
+            .or_else(|| server.shared_get::<Option<Write>>())
+            .or_else(|| server.shared_get::<Write>().map(Some));
+        let custom = read_override.is_some() || write_override.is_some();
+        let reference_override = host
+            .shared_get::<Option<Reference>>()
+            .or_else(|| host.shared_get::<Reference>().map(Some))
+            .or_else(|| server.shared_get::<Option<Reference>>())
+            .or_else(|| server.shared_get::<Reference>().map(Some));
+        // A custom catalog may live elsewhere; borrowing a native local
+        // reference transaction is allowed only with an explicit binding.
+        let reference = if !enabled {
+            None
+        } else {
+            reference_override.unwrap_or_else(|| {
+                if custom {
+                    None
+                } else {
+                    Some(rustok_brand::in_process_brand_reference_port())
+                }
+            })
+        };
+        let (read, write) = if !enabled {
+            (None, None)
+        } else if custom {
+            (read_override.flatten(), write_override.flatten())
+        } else {
+            let logo = host
+                .shared_get::<rustok_media_ports::MediaPublicImageProvider>()
+                .or_else(|| server.shared_get::<rustok_media_ports::MediaPublicImageProvider>());
+            let events = host
+                .shared_get::<rustok_core::events::TransactionalEventBus>()
+                .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>());
+            let read = Some(Arc::new(rustok_brand::BrandService::new(server.db_clone())) as Read);
+            let write = events.map(|events| {
+                Arc::new(
+                    rustok_brand::BrandService::new(server.db_clone())
+                        .with_logo_provider(logo)
+                        .with_event_bus(events, None),
+                ) as Write
+            });
+            (read, write)
+        };
+        host.with_shared_value(read)
+            .with_shared_value(write)
+            .with_shared_value(reference)
+    };
+
     #[cfg(feature = "mod-product_bundles")]
     let host = {
         use rustok_product_bundles_ports::{ProductBundlesReadPort, ProductBundlesWritePort};
@@ -948,14 +1015,12 @@ pub fn attach_commerce_provider_registries(
                         .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
                         .is_some_and(|registry| registry.contains("brand"))
                     {
-                        let port = host
-                            .shared_get::<BrandReference>()
-                            .or_else(|| server.shared_get::<BrandReference>())
-                            .or_else(|| runtime.brand_reference_port());
-                        #[cfg(feature = "mod-brand")]
-                        let port =
-                            port.or_else(|| Some(rustok_brand::in_process_brand_reference_port()));
-                        port
+                        host.shared_get::<Option<BrandReference>>()
+                            .unwrap_or_else(|| {
+                                host.shared_get::<BrandReference>()
+                                    .or_else(|| server.shared_get::<BrandReference>())
+                                    .or_else(|| runtime.brand_reference_port())
+                            })
                     } else {
                         None
                     };
@@ -1410,6 +1475,44 @@ mod product_catalog_read_port_tests {
             &selected,
             &runtime.brand_reference_port().unwrap()
         ));
+
+        // An explicitly selected catalog capability does not imply that a
+        // native Product command may consult the local Brand tables.
+        type Read = Arc<dyn rustok_brand_ports::BrandCatalogReadPort>;
+        type Write = Arc<dyn rustok_brand_ports::BrandCatalogWritePort>;
+        let read: Read = Arc::new(rustok_brand::BrandService::new(db.clone()));
+        let registry = ModuleRegistry::new()
+            .register(rustok_product::ProductModule)
+            .register(rustok_brand::BrandModule);
+        let custom = attach_commerce_provider_registries(
+            rustok_api::HostRuntimeContext::new(db.clone())
+                .with_shared_value(registry)
+                .with_shared_value(Some(read.clone()))
+                .with_shared_value(None::<Write>),
+            &server,
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(
+            &read,
+            &custom.shared_get::<Option<Read>>().flatten().unwrap()
+        ));
+        assert!(
+            custom
+                .shared_get::<Option<Write>>()
+                .is_some_and(|slot| slot.is_none())
+        );
+        assert!(
+            custom
+                .shared_get::<Option<BrandReference>>()
+                .is_some_and(|slot| slot.is_none())
+        );
+        assert!(
+            custom
+                .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
+                .unwrap()
+                .brand_reference_port()
+                .is_none()
+        );
 
         // A cached Product runtime must not retain a Brand capability after deselection.
         let registry = ModuleRegistry::new().register(rustok_product::ProductModule);

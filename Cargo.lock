@@ -13462,7 +13462,14 @@ name = "rustok-brand-ports"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
+ "hex",
  "rustok-api",
+ "rustok-media-ports",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "url",
  "uuid",
 ]
 
@@ -14025,6 +14032,7 @@ dependencies = [
  "rust_decimal_macros",
  "rustok-api",
  "rustok-brand",
+ "rustok-brand-ports",
  "rustok-cart",
  "rustok-cart-ports",
  "rustok-channel",
@@ -17795,6 +17803,7 @@ dependencies = [
  "rustok-billing",
  "rustok-blog",
  "rustok-brand",
+ "rustok-brand-ports",
  "rustok-build",
  "rustok-cache",
  "rustok-cache-ports",

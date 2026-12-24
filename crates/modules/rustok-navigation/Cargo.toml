@@ -17,6 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = ["server"]
 migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 server = [
+    "dep:tokio",
     "migrations",
     "dep:async-graphql",
     "dep:axum",
@@ -35,6 +36,7 @@ server = [
 ]
 
 [dependencies]
+tokio = { workspace = true, optional = true }
 async-graphql = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }

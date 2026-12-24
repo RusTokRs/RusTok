@@ -1,4 +1,5 @@
 mod commands;
+mod public_ports;
 mod queries;
 mod repository;
 

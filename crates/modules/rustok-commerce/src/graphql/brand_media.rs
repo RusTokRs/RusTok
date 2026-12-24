@@ -74,7 +74,7 @@ fn public_brand_logo(
     media_id: Uuid,
     image: MediaPublicImageAsset,
 ) -> Option<GqlBrandLogoImage> {
-    let url = rustok_brand::brand_logo_public_url(tenant_id, media_id, &image)?;
+    let url = rustok_brand_ports::brand_logo_public_url(tenant_id, media_id, &image)?;
     Some(GqlBrandLogoImage {
         url: url.to_owned(),
     })

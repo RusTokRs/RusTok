@@ -39,7 +39,7 @@ server = [
     "dep:rustok-product",
     "dep:rustok-product-ports",
     "dep:rustok-product-relations-ports",
-    "dep:rustok-brand",
+    "dep:rustok-brand-ports",
     "dep:rustok-media-ports",
     "dep:rustok-product-bundles-ports",
     "dep:rustok-region",
@@ -100,7 +100,7 @@ rustok-cart-ports = { workspace = true, optional = true }
 rustok-product = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
 rustok-product-relations-ports = { workspace = true, optional = true }
-rustok-brand = { workspace = true, optional = true }
+rustok-brand-ports = { workspace = true, optional = true }
 rustok-media-ports = { workspace = true, optional = true }
 rustok-product-bundles-ports = { workspace = true, optional = true }
 rustok-region = { workspace = true, optional = true }
@@ -143,6 +143,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-brand.workspace = true
 rustok-customer.workspace = true
 rustok-distribution = { workspace = true, features = ["mod-product"] }
 flex-ports.workspace = true
@@ -286,4 +287,9 @@ required-features = ["server"]
 [[test]]
 name = "bundles_public_contract_test"
 path = "tests/bundles_public_contract_test.rs"
+required-features = ["server"]
+
+[[test]]
+name = "brand_public_contract_test"
+path = "tests/brand_public_contract_test.rs"
 required-features = ["server"]

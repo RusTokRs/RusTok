@@ -10,7 +10,6 @@ use rustok_product::{
     StorefrontCatalogFacetValue, StorefrontCatalogFacetsRequest, StorefrontPriceFilter,
     StorefrontProductListQuery, StorefrontProductListQueryExt,
 };
-use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use super::{
@@ -176,6 +175,93 @@ async fn admit_storefront_price_filter(
     Ok(())
 }
 
+fn brand_query_error(error: PortError) -> async_graphql::Error {
+    let (code, message) = match error.kind {
+        PortErrorKind::NotFound => ("BRAND_NOT_FOUND", "Brand was not found"),
+        PortErrorKind::Validation => ("BRAND_VALIDATION", "Invalid Brand request"),
+        PortErrorKind::Forbidden => ("BRAND_ACCESS_DENIED", "Brand access is not permitted"),
+        PortErrorKind::Conflict | PortErrorKind::InvariantViolation => {
+            ("BRAND_OPERATION_FAILED", "Brand data could not be verified")
+        }
+        _ => (
+            "BRAND_TEMPORARILY_UNAVAILABLE",
+            "Brand data is temporarily unavailable",
+        ),
+    };
+    async_graphql::Error::new(message).extend_with(|_, e| {
+        e.set("code", code);
+        e.set("retryable", error.retryable);
+    })
+}
+fn missing_brand_provider() -> PortError {
+    PortError::unavailable(
+        "brand.read_provider_missing",
+        "Brand read provider is unavailable",
+    )
+}
+fn brand_read_port(
+    ctx: &Context<'_>,
+) -> Result<std::sync::Arc<dyn rustok_brand_ports::BrandCatalogReadPort>> {
+    crate::graphql_runtime::selected_brand_read_port(ctx)
+        .ok_or_else(|| brand_query_error(missing_brand_provider()))
+}
+fn brand_read_context(
+    ctx: &Context<'_>,
+    tenant: &TenantContext,
+    locale: Option<&str>,
+) -> PortContext {
+    let request = ctx.data_opt::<RequestContext>();
+    let actor = ctx
+        .data_opt::<rustok_api::AuthContext>()
+        .map(|auth| PortActor::user(auth.user_id.to_string()))
+        .unwrap_or_else(|| PortActor::service("commerce-graphql-brand"));
+    let mut context = PortContext::new(
+        tenant.id.to_string(),
+        actor,
+        locale
+            .or_else(|| request.map(|r| r.locale.as_str()))
+            .unwrap_or(&tenant.default_locale),
+        product_catalog_correlation_id(request),
+    )
+    .with_deadline(std::time::Duration::from_secs(2));
+    context.channel = request.and_then(|r| r.channel_slug.clone());
+    context
+}
+async fn selected_brand_read<T>(
+    future: impl std::future::Future<Output = std::result::Result<T, PortError>>,
+) -> std::result::Result<T, PortError> {
+    tokio::time::timeout(std::time::Duration::from_secs(2), future)
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "brand.read_timeout",
+                "Brand data is temporarily unavailable",
+            )
+        })?
+}
+pub(crate) fn valid_brand_scope(brand: &rustok_brand_ports::BrandDto, tenant: Uuid) -> bool {
+    brand.tenant_id == tenant
+        && !brand.id.is_nil()
+        && !brand.slug.trim().is_empty()
+        && !brand.name.trim().is_empty()
+}
+fn brand_read_mismatch() -> PortError {
+    PortError::invariant_violation(
+        "brand.response_mismatch",
+        "Brand data could not be verified",
+    )
+}
+fn valid_brand_batch(
+    brands: &[rustok_brand_ports::BrandDto],
+    tenant: Uuid,
+    predicate: impl Fn(&rustok_brand_ports::BrandDto) -> bool,
+) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    brands
+        .iter()
+        .all(|brand| valid_brand_scope(brand, tenant) && seen.insert(brand.id) && predicate(brand))
+}
+
 /// Membership remains the selected Product catalog provider's responsibility.
 async fn admit_storefront_catalog_brand(
     ctx: &Context<'_>,
@@ -184,11 +270,8 @@ async fn admit_storefront_catalog_brand(
     brand_id: Uuid,
     port_context: &PortContext,
 ) -> Result<()> {
-    use rustok_brand::{BrandReadPort, BrandService};
-
     const OPERATION: &str = "storefront_product_catalog_brand";
     admit_storefront_brand_scope(ctx, tenant, request, port_context, OPERATION).await?;
-    let db = ctx.data::<DatabaseConnection>()?;
     if brand_id.is_nil() {
         return Err(product_catalog_port_error(
             port_context,
@@ -197,20 +280,26 @@ async fn admit_storefront_catalog_brand(
         ));
     }
 
-    let active =
-        BrandReadPort::validate_brand_ids(&BrandService::new(db.clone()), tenant.id, &[brand_id])
-            .await
-            .map_err(|_| {
-                product_catalog_port_error(
-                    port_context,
-                    PortError::unavailable(
-                        "product.brand_unavailable",
-                        "Brand catalog is unavailable",
-                    ),
-                    OPERATION,
-                )
-            })?;
-    if active.as_slice() != &[brand_id] {
+    let owner = crate::graphql_runtime::selected_brand_read_port(ctx).ok_or_else(|| {
+        product_catalog_port_error(port_context, missing_brand_provider(), OPERATION)
+    })?;
+    let mut context = port_context
+        .clone()
+        .with_deadline(std::time::Duration::from_secs(2));
+    context.channel = request.and_then(|r| r.channel_slug.clone());
+    let active = selected_brand_read(owner.validate_brand_ids(context, vec![brand_id]))
+        .await
+        .map_err(|error| product_catalog_port_error(port_context, error, OPERATION))?;
+    if active.tenant_id != tenant.id
+        || (!active.brand_ids.is_empty() && active.brand_ids.as_slice() != &[brand_id])
+    {
+        return Err(product_catalog_port_error(
+            port_context,
+            brand_read_mismatch(),
+            OPERATION,
+        ));
+    }
+    if active.brand_ids.is_empty() {
         return Err(
             async_graphql::Error::new("Brand is not available in this storefront")
                 .extend_with(|_, ext| ext.set("code", "BRAND_NOT_FOUND")),
@@ -232,23 +321,24 @@ impl GqlProduct {
         }
         let tenant = ctx.data_opt::<TenantContext>()?;
         let request = ctx.data_opt::<RequestContext>();
-        let db = ctx.data_opt::<DatabaseConnection>()?;
         const OPERATION: &str = "storefront_product_primary_brand";
-        let port_context = PortContext::new(
+        let mut port_context = PortContext::new(
             tenant.id.to_string(),
             PortActor::service("commerce-storefront-graphql"),
             locale,
             product_catalog_correlation_id(request),
-        );
+        )
+        .with_deadline(std::time::Duration::from_secs(2));
+        port_context.channel = request.and_then(|r| r.channel_slug.clone());
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             admit_storefront_brand_scope(ctx, tenant, request, &port_context, OPERATION)
                 .await
                 .ok()?;
-            let owner = rustok_brand::BrandService::new(db.clone());
-            let brand =
-                rustok_brand::BrandReadPort::get_brand(&owner, tenant.id, brand_id, Some(locale))
-                    .await
-                    .ok()??;
+            let owner = crate::graphql_runtime::selected_brand_read_port(ctx)?;
+            let brand = owner
+                .get_brand(port_context.clone(), brand_id, Some(locale.to_owned()))
+                .await
+                .ok()??;
             let name = brand.name.trim();
             if brand.id != brand_id
                 || brand.tenant_id != tenant.id
@@ -807,19 +897,18 @@ impl ProductCatalogQuery {
         locale: Option<String>,
         search: Option<String>,
     ) -> Result<Option<GqlStorefrontCatalogBrandDirectory>> {
-        use rustok_brand::{BrandReadPort, BrandService};
-
         const OPERATION: &str = "storefront_catalog_brands";
         let tenant = ctx.data::<TenantContext>()?;
         let request = ctx.data_opt::<RequestContext>();
         let locale = storefront_catalog_locale(ctx, locale.as_deref(), tenant);
-        let context = PortContext::new(
+        let mut context = PortContext::new(
             tenant.id.to_string(),
             PortActor::service("commerce-storefront-graphql"),
             &locale,
             product_catalog_correlation_id(request),
-        );
-        let db = ctx.data::<DatabaseConnection>()?;
+        )
+        .with_deadline(std::time::Duration::from_secs(2));
+        context.channel = request.and_then(|r| r.channel_slug.clone());
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             let admitted = async {
                 require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
@@ -838,23 +927,29 @@ impl ProductCatalogQuery {
                 return Err(error);
             }
 
-            let owner = BrandService::new(db.clone());
-            let directory =
-                BrandReadPort::storefront_directory(&owner, tenant.id, &locale, search.as_deref())
-                    .await
-                    .map_err(|error| {
-                        let public = match error {
-                            rustok_brand::BrandError::InvalidInput(_) => PortError::validation(
-                                "brand.directory_search_invalid",
-                                "Invalid Brand directory search",
-                            ),
-                            _ => PortError::unavailable(
-                                "brand.directory_unavailable",
-                                "Brand directory is unavailable",
-                            ),
-                        };
-                        product_catalog_port_error(&context, public, OPERATION)
-                    })?;
+            let owner = crate::graphql_runtime::selected_brand_read_port(ctx).ok_or_else(|| {
+                product_catalog_port_error(&context, missing_brand_provider(), OPERATION)
+            })?;
+            let snapshot = owner
+                .storefront_directory(context.clone(), search)
+                .await
+                .map_err(|error| product_catalog_port_error(&context, error, OPERATION))?;
+            let directory = snapshot.directory;
+            let mut seen = std::collections::HashSet::new();
+            let limit = rustok_brand_ports::STOREFRONT_BRAND_DIRECTORY_LIMIT;
+            if snapshot.tenant_id != tenant.id
+                || directory.entries.len() > limit
+                || (directory.has_more && directory.entries.len() != limit)
+                || directory.entries.iter().any(|entry| {
+                    entry.id.is_nil() || entry.name.trim().is_empty() || !seen.insert(entry.id)
+                })
+            {
+                return Err(product_catalog_port_error(
+                    &context,
+                    brand_read_mismatch(),
+                    OPERATION,
+                ));
+            }
             Ok(Some(GqlStorefrontCatalogBrandDirectory {
                 entries: directory
                     .entries
@@ -1546,13 +1641,20 @@ impl ProductCatalogQuery {
     ) -> Result<Option<super::GqlBrand>> {
         require_module_enabled(ctx, "brand").await?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let service = rustok_brand::BrandService::new(db.clone());
-        use rustok_brand::BrandPort;
-        let brand = service
-            .get_brand(tenant.id, id, locale.as_deref())
+        let service = brand_read_port(ctx)?;
+        let context = brand_read_context(ctx, tenant, locale.as_deref());
+        let brand = selected_brand_read(service.get_brand(context, id, locale))
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(brand_query_error)?
+            .ok_or_else(|| {
+                brand_query_error(PortError::not_found(
+                    "brand.not_found",
+                    "Brand was not found",
+                ))
+            })?;
+        if !valid_brand_scope(&brand, tenant.id) || brand.id != id {
+            return Err(brand_query_error(brand_read_mismatch()));
+        }
         Ok(Some(brand.into()))
     }
 
@@ -1564,17 +1666,19 @@ impl ProductCatalogQuery {
     ) -> Result<Option<super::GqlBrand>> {
         require_module_enabled(ctx, "brand").await?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let service = rustok_brand::BrandService::new(db.clone());
-        use rustok_brand::BrandPort;
-        match service
-            .get_brand_by_slug(tenant.id, &slug, locale.as_deref())
+        let service = brand_read_port(ctx)?;
+        let context = brand_read_context(ctx, tenant, locale.as_deref());
+        let expected = slug.trim().to_lowercase();
+        let brand = selected_brand_read(service.get_brand_by_slug(context, slug, locale))
             .await
+            .map_err(brand_query_error)?;
+        if brand
+            .as_ref()
+            .is_some_and(|brand| !valid_brand_scope(brand, tenant.id) || brand.slug != expected)
         {
-            Ok(brand) => Ok(Some(brand.into())),
-            Err(rustok_brand::BrandError::SlugNotFound(_)) => Ok(None),
-            Err(_) => Err(async_graphql::Error::new("Brand could not be loaded")),
+            return Err(brand_query_error(brand_read_mismatch()));
         }
+        Ok(brand.map(Into::into))
     }
 
     async fn brands(
@@ -1587,25 +1691,40 @@ impl ProductCatalogQuery {
     ) -> Result<super::GqlBrandListResponse> {
         require_module_enabled(ctx, "brand").await?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let service = rustok_brand::BrandService::new(db.clone());
+        let service = brand_read_port(ctx)?;
+        let context = brand_read_context(ctx, tenant, locale.as_deref());
         let f = filter.unwrap_or_default();
-        use rustok_brand::BrandPort;
-        let response = service
-            .list_brands(
-                tenant.id,
-                rustok_brand::dto::BrandFilter {
-                    search: f.search,
-                    is_active: f.is_active,
-                    category_id: f.category_id,
-                },
-                page.unwrap_or(1),
-                per_page.unwrap_or(20),
-                locale.as_deref(),
-            )
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-
+        let active = f.is_active;
+        let page = page.unwrap_or(1).max(1);
+        let per_page = match per_page.unwrap_or(20) {
+            0 => 20,
+            value => value.min(100),
+        };
+        let response = selected_brand_read(service.list_brands(
+            context,
+            rustok_brand_ports::BrandFilter {
+                search: f.search,
+                is_active: active,
+                category_id: f.category_id,
+            },
+            page,
+            per_page,
+            locale,
+        ))
+        .await
+        .map_err(brand_query_error)?;
+        let remaining = response
+            .total
+            .saturating_sub(page.saturating_sub(1).saturating_mul(per_page));
+        if response.page != page
+            || response.per_page != per_page
+            || response.items.len() as u64 > remaining.min(per_page)
+            || !valid_brand_batch(&response.items, tenant.id, |brand| {
+                active.is_none_or(|active| brand.is_active == active)
+            })
+        {
+            return Err(brand_query_error(brand_read_mismatch()));
+        }
         Ok(super::GqlBrandListResponse {
             items: response.items.into_iter().map(Into::into).collect(),
             total: response.total,
@@ -1622,23 +1741,25 @@ impl ProductCatalogQuery {
     ) -> Result<Option<super::GqlBrand>> {
         require_module_enabled(ctx, "brand").await?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-
-        let primary_brand_link =
-            read_product_brand_links(ctx, tenant, product_id, locale.as_deref())
-                .await?
-                .into_iter()
-                .find(|link| link.is_primary);
-
-        let Some(link) = primary_brand_link else {
+        let links = read_product_brand_links(ctx, tenant, product_id, locale.as_deref()).await?;
+        let mut primary = links.iter().filter(|link| link.is_primary);
+        let Some(link) = primary.next() else {
             return Ok(None);
         };
-
-        let service = rustok_brand::BrandService::new(db.clone());
-        use rustok_brand::BrandReadPort;
-        let brand = BrandReadPort::get_brand(&service, tenant.id, link.brand_id, locale.as_deref())
+        if link.brand_id.is_nil() || primary.next().is_some() {
+            return Err(brand_query_error(brand_read_mismatch()));
+        }
+        let service = brand_read_port(ctx)?;
+        let context = brand_read_context(ctx, tenant, locale.as_deref());
+        let brand = selected_brand_read(service.get_brand(context, link.brand_id, locale))
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(brand_query_error)?;
+        if brand
+            .as_ref()
+            .is_some_and(|brand| !valid_brand_scope(brand, tenant.id) || brand.id != link.brand_id)
+        {
+            return Err(brand_query_error(brand_read_mismatch()));
+        }
         Ok(brand.map(Into::into))
     }
 
@@ -1650,38 +1771,35 @@ impl ProductCatalogQuery {
     ) -> Result<Vec<super::GqlProductBrand>> {
         require_module_enabled(ctx, "brand").await?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-
         let links = read_product_brand_links(ctx, tenant, product_id, locale.as_deref()).await?;
-
         if links.is_empty() {
             return Ok(Vec::new());
         }
-
-        let brand_ids: Vec<Uuid> = links.iter().map(|l| l.brand_id).collect();
-        let service = rustok_brand::BrandService::new(db.clone());
-        use rustok_brand::BrandReadPort;
-        let brands_list = service
-            .get_brands_batch(tenant.id, &brand_ids, locale.as_deref())
+        let brand_ids: Vec<Uuid> = links.iter().map(|link| link.brand_id).collect();
+        let scope: std::collections::HashSet<_> = brand_ids.iter().copied().collect();
+        if scope.len() != brand_ids.len() || scope.contains(&Uuid::nil()) {
+            return Err(brand_query_error(brand_read_mismatch()));
+        }
+        let service = brand_read_port(ctx)?;
+        let context = brand_read_context(ctx, tenant, locale.as_deref());
+        let brands = selected_brand_read(service.get_brands_batch(context, brand_ids, locale))
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        let brands_map: std::collections::HashMap<Uuid, rustok_brand::dto::BrandDto> =
-            brands_list.into_iter().map(|b| (b.id, b)).collect();
-
-        let result = links
+            .map_err(brand_query_error)?;
+        if !valid_brand_batch(&brands, tenant.id, |brand| scope.contains(&brand.id)) {
+            return Err(brand_query_error(brand_read_mismatch()));
+        }
+        let mut brands_map: std::collections::HashMap<_, _> =
+            brands.into_iter().map(|brand| (brand.id, brand)).collect();
+        Ok(links
             .into_iter()
-            .map(|link| {
-                let brand_dto = brands_map.get(&link.brand_id).cloned();
-                super::GqlProductBrand {
-                    brand_id: link.brand_id,
-                    is_primary: link.is_primary,
-                    role: link.role,
-                    position: link.position,
-                    brand: brand_dto.map(Into::into),
-                }
+            .map(|link| super::GqlProductBrand {
+                brand_id: link.brand_id,
+                is_primary: link.is_primary,
+                role: link.role,
+                position: link.position,
+                brand: brands_map.remove(&link.brand_id).map(Into::into),
             })
-            .collect();
-        Ok(result)
+            .collect())
     }
 
     async fn category_brands(
@@ -1692,13 +1810,15 @@ impl ProductCatalogQuery {
     ) -> Result<Vec<super::GqlBrand>> {
         require_module_enabled(ctx, "brand").await?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let service = rustok_brand::BrandService::new(db.clone());
-        use rustok_brand::BrandReadPort;
-        let brands = service
-            .list_brands_for_category(tenant.id, category_id, locale.as_deref())
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let service = brand_read_port(ctx)?;
+        let context = brand_read_context(ctx, tenant, locale.as_deref());
+        let brands =
+            selected_brand_read(service.list_brands_for_category(context, category_id, locale))
+                .await
+                .map_err(brand_query_error)?;
+        if !valid_brand_batch(&brands, tenant.id, |brand| brand.is_active) {
+            return Err(brand_query_error(brand_read_mismatch()));
+        }
         Ok(brands.into_iter().map(Into::into).collect())
     }
 
