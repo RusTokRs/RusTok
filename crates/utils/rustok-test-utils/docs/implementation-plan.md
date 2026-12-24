@@ -477,6 +477,41 @@ acquisition with a surviving foreign sentinel, ordered group success, and group
 cancellation with real registered children. Product/Channel owner adoption and runtime evidence remain
 pending.
 
+## Integrated verification and remaining owner gates (2026-12-24)
+
+All fourteen original PRs have been resolved: eleven superseded tips remain
+ancestors of the three integrated PRs. No pre-migration baseline or broad
+workspace pass is claimed.
+
+| Integration | Exact verified head | Executed scoped evidence |
+| --- | --- | --- |
+| [#4941](https://github.com/RusTokRs/RusTok/pull/4941), merge `fa22995bc11a` | `7ceecc7d31e0cf4e3eef9811cda773687677bd54` | [Run 51571257443](https://github.com/RusTokRs/RusTok/actions/runs/51571257443): 51 default, 19 serial repeat, 26 doc, 26 JWT, seven Axum, nine Blog (two PostgreSQL-only skips), one Digital Keys, seven Outbox plus one exact rejection, six real disposable PostgreSQL tests. |
+| [#4942](https://github.com/RusTokRs/RusTok/pull/4942), merge `330014c7e843` | `fa9ffbc2de515f78d969c7c3d46d6e12c57da21e` | [Test utilities 51578048581](https://github.com/RusTokRs/RusTok/actions/runs/51578048581): all six jobs, including two real Blog owner PostgreSQL tests; [Product PG 51578048562](https://github.com/RusTokRs/RusTok/actions/runs/51578048562): 15 actual cases (one observation, seven facet, seven migration; million-row scale excluded), standalone Channel convergence type-check; [Product attached 51578048588](https://github.com/RusTokRs/RusTok/actions/runs/51578048588): five SQLite, two real PostgreSQL tests. RBAC source contract passed, heavy runtime intentionally skipped. |
+| [#4939](https://github.com/RusTokRs/RusTok/pull/4939), maintainer merge `a6f7e2c7946e` | `871df28cf0bf1613dfef13ee9efb38730ac5285b` | [CAT-34 51583771077](https://github.com/RusTokRs/RusTok/actions/runs/51583771077): one actual PostgreSQL test, no skips, including foreign sentinel SQLSTATE 42P04, migration up/down/up, retained SQL cycle rejection and rollback, Product formatting and compilation. CAT-32's stale source guard and unrelated workspace formatting remained separate failures. |
+
+The original 25 remaining direct pre-drop server sites were migrated in
+#4942; #4939 additionally protected the CAT-34 named lifecycle. The six
+shared PostgreSQL regressions include collision/partial acquisition, panic
+and cancellation, group success and registered subprocess cleanup. Remaining
+heavy owner suites (server, Redis, Iggy, million-row scale and external
+adapters) stay with the maintainer, including any unexecuted owner-specific
+equivalence gates. Historical baseline execution was expressly deferred;
+source comparison and negative controls are not a substitute for execution.
+
+A fresh inventory on main `0b657bdfffbc0dbf39856fc7090169451639b1b5` found a
+direct pre-drop in the CLI RBAC live-repair harness beyond the original
+server scope. The follow-up replaces its implicit localhost fallback and
+pre-drop with explicit disposable admission and the shared supervisor,
+including direct observer/CLI process registration. The source guard now
+requires these ownership paths. The live RBAC runtime command remains
+maintainer evidence. Other manual lifecycle paths remain candidates for
+owner-coordinated review; notably Outbox's external Iggy relay fixture
+has unconditional cleanup even if exclusive creation fails. It must not
+depend on test-utils directly: test-utils already depends on Outbox with
+the test transport fallback, and adding the inverse would contaminate the
+independent no-fallback proof. Treat that as a separate owner boundary
+rather than claiming a global ownership audit.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed
