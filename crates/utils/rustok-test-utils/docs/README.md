@@ -46,7 +46,9 @@ name, URL, create, force-drop, and information-schema assertion helpers for
 module migration tests. Prefer `postgres_fixture::with_postgres_database` for
 an explicit disposable server: it reaps registered direct children, closes
 registered replica pools and drops only an exclusively created database,
-including on failure or cancellation. Spawn subprocesses with
+including on failure or cancellation. For lock observations needing
+a single physical session, use `PostgresDatabase::connect_single_session().await`
+so even a retained pool clone is closed during supervised cleanup. Spawn subprocesses with
 `PostgresDatabase::spawn_child`; use `PostgresChild::try_wait().await` for a
 readiness-loop exit probe without relinquishing ownership. A failed reap retains the database and
 reports a typed cleanup error. Detached descendants are not supported. For a test using multiple databases or

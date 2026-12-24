@@ -462,20 +462,16 @@ async fn idle_cursor_pruning_preserves_global_and_busy_tenant() {
 #[tokio::test]
 #[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
 async fn postgres_cursor_cas_between_worker_connections() {
-    use rustok_test_utils::db::{
-        connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-        postgres_database_url, unique_postgres_database_name,
+    use rustok_test_utils::{
+        postgres_fixture::with_postgres_database, unique_postgres_database_name,
     };
     let url = std::env::var("RUSTOK_BLOG_TEST_DATABASE_URL").unwrap();
-    let control = connect_postgres(&url).await.unwrap();
     let name = unique_postgres_database_name("blog_cursor_cas");
-    create_postgres_database(&control, &name).await.unwrap();
-    let isolated = postgres_database_url(&url, &name);
-    let result = tokio::spawn(async move {
-        let db = connect_postgres(&isolated).await.unwrap();
+    with_postgres_database(&url, &name, |fixture| async move {
+        let db = fixture.connection();
         setup_scheduled_publish_cursor_schema(&db).await;
         let left = PublishCursorStore::new(db);
-        let right = PublishCursorStore::new(connect_postgres(&isolated).await.unwrap());
+        let right = PublishCursorStore::new(fixture.connect().await.unwrap());
 
         let tenant = Uuid::new_v4();
         let (a, b) = tokio::join!(left.load(tenant), right.load(tenant));
@@ -510,12 +506,8 @@ async fn postgres_cursor_cas_between_worker_connections() {
             right.advance(&global_b, None, Some(Uuid::new_v4())),
         );
         assert_ne!(won_a.unwrap(), won_b.unwrap());
+        Ok::<(), std::convert::Infallible>(())
     })
-    .await;
-    drop_postgres_database_if_exists(&control, &name)
-        .await
-        .unwrap();
-    if let Err(error) = result {
-        std::panic::resume_unwind(error.into_panic());
-    }
+    .await
+    .unwrap();
 }

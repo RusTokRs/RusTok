@@ -1,7 +1,7 @@
 //! Independently owned first-install ingress for single-host loopback installs.
 
-use super::super::NativePlannedDrain;
 use super::super::ingress::LocalIngress;
+use super::super::{NativePlannedDrain, publish_local_deadline};
 use super::*;
 use crate::native_readiness::serving_report;
 use rustok_modules::ModuleStaticNativePredecessorDrainReceipt;
@@ -309,18 +309,6 @@ impl ManagedFirstInstall {
             status,
         }
     }
-}
-
-fn publish_local_deadline(
-    ingress: &LocalIngress,
-    control: &ControlPipe,
-    deadline: Instant,
-) -> Result<(), String> {
-    if let Err(error) = ingress.replace_live_deadline(deadline) {
-        control.withdraw();
-        return Err(error);
-    }
-    control.replace_live_deadline(deadline)
 }
 
 /// The new Active claim changes only observation state/claim identity, not
@@ -954,7 +942,12 @@ fi
                     expired.expires_unix_ms = chrono::Utc::now().timestamp_millis();
                     assert!(config.validate_handoff(&receipt, &expired).is_err());
                     let boot = observer
-                        .start_managed_successor(offer, &layout, config)
+                        .start_managed_successor(
+                            offer,
+                            &layout,
+                            config,
+                            Instant::now() + Duration::from_secs(30),
+                        )
                         .await
                         .unwrap();
                     assert_ne!(boot.receipt().process_id, pid);

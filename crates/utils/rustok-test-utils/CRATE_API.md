@@ -24,6 +24,10 @@
   exclusive creation grants ownership. The callback receives `PostgresDatabase`,
   whose registered direct child processes are terminated and reaped before
   primary and replica pools close and the owned database is dropped.
+  Use `PostgresDatabase::connect_single_session().await` for a registered
+  one-connection pool with bounded connect/acquire timeouts when a lock
+  witness needs connection-local identity; `connect().await` remains the
+  general independent replica-pool API.
   Use `PostgresDatabase::spawn_child(&mut tokio::process::Command)` rather than
   spawning detached children. The returned `PostgresChild` supports cancellable
   `wait`, non-exit-blocking `try_wait` status probes, explicit bounded

@@ -7684,3 +7684,130 @@ fn mounted_secret_read_boundary_owner_review_checks_path_and_byte_limits() {
     let unknown_bound = current.replace("MAX_MOUNTED_SECRET_BYTES + 1", "owner_read_budget");
     assert!(selected(path, &unknown_bound).is_empty());
 }
+
+#[test]
+fn artifact_http_direct_client_owner_review_checks_both_policy_dimensions() {
+    let path = "crates/modules/rustok-modules/src/capability_http.rs";
+    let legacy = r#"use reqwest::{Client, Method};
+impl ArtifactHttpCapabilityBroker {
+    fn with_timeout_and_limit(timeout: Duration, limit: usize) -> SandboxResult<Self> {
+        let client = Client::builder().timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none()).build().map_err(error)?;
+        Ok(Self { client })
+    }
+}
+impl CapabilityBroker for ArtifactHttpCapabilityBroker {
+    async fn invoke(&self) -> SandboxResult<()> {
+        let client = match resolve_public_target().await? {
+            Some((host, addr)) => Client::builder().timeout(self.timeout)
+                .redirect(reqwest::redirect::Policy::none()).resolve(&host, addr).build().map_err(error)?,
+            None => self.client.clone(),
+        };
+        Ok(())
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-ARTIFACT-HTTP-DIRECT-CLIENT")
+            .collect::<Vec<_>>()
+    };
+    let hits = selected(path, legacy);
+    assert_eq!(hits.iter().map(|f| f.line).collect::<Vec<_>>(), [4, 12]);
+    assert!(
+        hits.iter()
+            .all(|f| f.rule_name == "Artifact HTTP Client Allows Proxies"
+                && f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+    assert!(selected("src/capability_http.rs", legacy).is_empty());
+    assert!(
+        selected(
+            path,
+            &legacy.replace("ArtifactHttpCapabilityBroker", "OtherBroker")
+        )
+        .is_empty()
+    );
+    assert!(
+        selected(
+            path,
+            &legacy.replace("reqwest::{Client, Method}", "other::{Client, Method}")
+        )
+        .is_empty()
+    );
+    let helper = r#"use reqwest::Client;
+fn restricted_http_client_builder(timeout: Duration) -> reqwest::ClientBuilder {
+    Client::builder().timeout(timeout).redirect(reqwest::redirect::Policy::none()).no_proxy()
+}
+"#;
+    assert!(selected(path, helper).is_empty());
+    let missing_proxy = selected(path, &helper.replace(".no_proxy()", ""));
+    assert_eq!(missing_proxy.len(), 1);
+    assert!(missing_proxy[0].rule_name.ends_with("Allows Proxies"));
+    let missing_redirect = selected(
+        path,
+        &helper.replace(".redirect(reqwest::redirect::Policy::none())", ""),
+    );
+    assert_eq!(missing_redirect.len(), 1);
+    assert!(missing_redirect[0].rule_name.ends_with("Allows Redirects"));
+    let both = selected(
+        path,
+        &helper.replace(
+            ".redirect(reqwest::redirect::Policy::none()).no_proxy()",
+            "",
+        ),
+    );
+    assert_eq!(both.len(), 1);
+    assert!(both[0].rule_name.ends_with("Allows Proxies And Redirects"));
+    assert_eq!(
+        selected(
+            path,
+            &helper.replace("Policy::none()", "Policy::limited(2)")
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        selected(
+            path,
+            &helper.replace(".no_proxy()", ".no_proxy().proxy(proxy)")
+        )
+        .len(),
+        1
+    );
+    assert!(
+        selected(
+            path,
+            &helper.replace(".no_proxy()", ".proxy(proxy).no_proxy()")
+        )
+        .is_empty()
+    );
+    for unknown in [
+        helper.replace("Policy::none()", "Policy::custom(policy)"),
+        helper.replace("Policy::none()", "Policy::limited(0)"),
+        helper.replace(".no_proxy()", ".other_builder_policy()"),
+        helper.replace("Client::builder()", "alternate_builder()"),
+        helper.replace(
+            "    Client::builder()",
+            "    #[cfg(unix)] Client::builder()",
+        ),
+    ] {
+        assert!(selected(path, &unknown).is_empty(), "{unknown}");
+    }
+    let override_consumer = legacy.replace(
+        "Client::builder().timeout(self.timeout)",
+        "restricted_http_client_builder(self.timeout).proxy(proxy)",
+    );
+    assert_eq!(
+        selected(
+            path,
+            &format!(
+                "{helper}{}",
+                override_consumer.replace("use reqwest::{Client, Method};", "")
+            )
+        )
+        .len(),
+        2
+    );
+}

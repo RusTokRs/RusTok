@@ -170,7 +170,13 @@ impl ManagedSuccessorBoot {
                 }
             }
         }.await;
-        bridge.close().await?;
+        if result.is_err() {
+            self.control.withdraw();
+        }
+        if let Err(error) = bridge.close().await {
+            self.control.withdraw();
+            return Err(error);
+        }
         self.ingress_cleanup_uncertain = false;
         result
     }

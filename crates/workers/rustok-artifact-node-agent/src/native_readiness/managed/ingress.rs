@@ -147,7 +147,7 @@ impl LocalIngress {
         self.task.as_ref().is_none_or(JoinHandle::is_finished) || !self.window.borrow().live()
     }
 
-    fn withdraw(&self) {
+    pub(super) fn withdraw(&self) {
         self.window
             .send_modify(|window| *window = IngressWindow::Withdrawn);
     }

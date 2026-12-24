@@ -1342,6 +1342,10 @@ fn scan_crate_source_observed(
                 ast_findings.extend(ast::auth_crypto::scan(&parsed));
             } else if path.ends_with(Path::new("crates/utils/rustok-secrets/src/lib.rs")) {
                 ast_findings.extend(ast::mounted_secret::scan(&parsed));
+            } else if path.ends_with(Path::new(
+                "crates/modules/rustok-modules/src/capability_http.rs",
+            )) {
+                ast_findings.extend(ast::artifact_http::scan(&parsed));
             }
         }
         let map = map_ast_evidence

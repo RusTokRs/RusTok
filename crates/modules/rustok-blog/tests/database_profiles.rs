@@ -15,13 +15,13 @@ use rustok_content_orchestration::in_process_blog_taxonomy_port;
 use rustok_core::{SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::{TaxonomyService, TaxonomyTermKind};
-use rustok_test_utils::db::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
+use rustok_test_utils::{
+    postgres_fixture::{PostgresDatabase, with_postgres_database as supervised_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
-    Statement, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
+    TransactionTrait,
     sea_query::{Alias, Expr, Query},
 };
 use uuid::Uuid;
@@ -259,24 +259,17 @@ async fn postgres_embedded_blog_taxonomy_lifecycle() {
 
 async fn with_postgres_database<F, Fut>(prefix: &str, scenario: F)
 where
-    F: FnOnce(DatabaseConnection, String) -> Fut + Send + 'static,
+    F: FnOnce(DatabaseConnection, PostgresDatabase) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
     let url = postgres_support::postgres_database_url().unwrap();
-    let control = connect_postgres(&url).await.unwrap();
     let name = unique_postgres_database_name(prefix);
-    create_postgres_database(&control, &name).await.unwrap();
-    let url = postgres_database_url(&url, &name);
-    let result = tokio::spawn(async move {
-        scenario(connect_postgres(&url).await.unwrap(), url).await;
+    supervised_postgres_database(&url, &name, |fixture| async move {
+        scenario(fixture.connection(), fixture).await;
+        Ok::<(), std::convert::Infallible>(())
     })
-    .await;
-    drop_postgres_database_if_exists(&control, &name)
-        .await
-        .unwrap();
-    if let Err(error) = result {
-        std::panic::resume_unwind(error.into_panic());
-    }
+    .await
+    .unwrap();
 }
 
 struct RejectAttachedCleanup;
@@ -442,7 +435,7 @@ async fn postgres_concurrent_tag_removals_keep_the_usage_projection_current() {
     with_postgres_database("blog_tag_usage", concurrent_tag_removals).await;
 }
 
-async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
+async fn concurrent_tag_removals(db: DatabaseConnection, fixture: PostgresDatabase) {
     support::apply_blog_schema(&db).await.unwrap();
     let tenant = insert_tenant(&db).await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
@@ -486,17 +479,12 @@ async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
     .unwrap()
     .expect("attached tag has a usage projection row");
 
-    let mut writers = Vec::new();
+    let mut writers = tokio::task::JoinSet::new();
     for (post, name) in post_ids
         .into_iter()
         .zip(["blog_tag_writer_a", "blog_tag_writer_b"])
     {
-        let mut options = ConnectOptions::new(url.clone());
-        options
-            .max_connections(1)
-            .min_connections(1)
-            .sqlx_logging(false);
-        let worker = Database::connect(options).await.unwrap();
+        let worker = fixture.connect_single_session().await.unwrap();
         worker
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -507,7 +495,7 @@ async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
             .unwrap();
         let service = tag_aware_posts(worker);
         let actor = admin.clone();
-        writers.push(tokio::spawn(async move {
+        writers.spawn(async move {
             service
                 .update_post(
                     tenant,
@@ -532,7 +520,7 @@ async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
                     },
                 )
                 .await
-        }));
+        });
     }
     let wait = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -548,8 +536,8 @@ async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
         }
     }).await;
     hold.commit().await.unwrap();
-    for writer in writers {
-        writer.await.unwrap().unwrap();
+    while let Some(writer) = writers.join_next().await {
+        writer.unwrap().unwrap();
     }
     wait.expect("both writers should reach contention while the usage row is held");
     let tag = tags.get_tag(tenant, admin, tag_id, "en").await.unwrap();

@@ -171,8 +171,14 @@ below wherever they differ.
   window. Expiry or uncertain admission withdraws the writer (host EOF
   requests ordinary worker shutdown), independently of supervisor awaits.
   Only a live explicit EOF and proved exit authorize planned stop. Update
-  and Recovery worker-control watchdogs and autonomous hard-stop
-  enforcement remain outstanding. Linux native launches
+  and Recovery now use the same independent sole-writer task, from launch
+  through the original bounded diagnostic hold. Update narrows to temporary
+  traffic/ingress and can extend only with the exact serving adoption or
+  next-generation renewal inside the incumbent window. Recovery has no
+  serving extension; its temporary ingress expires separately from its
+  diagnostic hold. Uncertain multi-byte frame/host acknowledgement closes
+  the writer. Watchdog EOF never certifies clean stop. Autonomous hard-stop
+  enforcement remains outstanding. Linux native launches
   additionally isolate cooperating roles in their own group and defer
   leader reaping until group settlement. An observed executing member
   after leader exit forces bounded group cleanup and prevents a clean stop

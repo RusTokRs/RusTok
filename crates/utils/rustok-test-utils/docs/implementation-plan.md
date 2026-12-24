@@ -579,6 +579,17 @@ PostgreSQL cases (historical rollback, consumer write fence, translation),
 plus the SQLite translation case and standalone compile-only check. Full
 combined lifecycle and live service evidence remain manual. Fresh CI pending.
 
+Blog's remaining seven manual database-cleanup calls across six files are replaced by
+supervised ownership (thirteen actual owner scenarios across integration and
+library tests). Registered `connect_single_session` supports connection-local
+application-name/PID lock witnesses with one physical session and bounded
+timeouts, without an arbitrary database URL. Its real fixture tests check
+session identity and retained pool closure after cancellation. Blog lock
+contenders use abort-on-drop JoinSets; competing edits retain each writer's
+identity regardless of join order. The existing CI runs the eleven ignored
+integration cases and two exact library cases, with strict count assertions.
+New revision CI pending.
+
 
 ## Verification
 

@@ -250,6 +250,15 @@ so the source leaves the absolute article URL empty and omits relative images.
 
 ## Verification
 
+The PostgreSQL profile, storage-identity, create/edit concurrency, localized
+filter and scheduled-cursor tests use the shared exclusive disposable database
+supervisor. Explicit `RUSTOK_BLOG_TEST_DATABASE_URL` remains mandatory; no
+runtime URL fallback. Lock witnesses use registered one-session pools, and
+each spawned contender is owned by an abort-on-drop JoinSet. The existing
+scoped CI runs eleven integration cases and two exact library cases on a
+job-local PostgreSQL server; this is separate from external/full-host evidence.
+
+
 Current focused contracts cover, among other Blog behavior:
 
 - post lifecycle and locale resolution;

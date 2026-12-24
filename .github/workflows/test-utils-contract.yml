@@ -8,6 +8,8 @@ on:
       - "Cargo.lock"
       - "crates/utils/rustok-test-utils/**"
       - "crates/modules/rustok-blog/tests/**"
+      - "crates/modules/rustok-blog/src/services/post/tests/admin_list_filters.rs"
+      - "crates/modules/rustok-blog/src/services/scheduler/scheduled_publish_worker_tests.rs"
       - "crates/modules/rustok-blog/Cargo.toml"
       - "crates/modules/rustok-digital-key/src/controllers/tests.rs"
       - "crates/modules/rustok-digital-key/src/controllers/tests/**"
@@ -268,3 +270,23 @@ jobs:
           cargo test --locked -p rustok-blog --test widgets postgres_widget_owner_preview_contract -- --ignored --exact | tee blog-widgets-postgres.log
           grep -Eq '^running 1 test$' blog-widgets-postgres.log
           grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' blog-widgets-postgres.log
+
+      - name: Verify remaining supervised Blog PostgreSQL owner scenarios
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-blog --test post_edit_postgres postgres_execution_requires_explicit_test_database_configuration -- --exact | tee blog-explicit-admission.log
+          grep -Eq '^running 1 test$' blog-explicit-admission.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' blog-explicit-admission.log
+          for target_count in database_profiles:5 storage_identity_profiles:3 post_creation_postgres:2 post_edit_postgres:1; do
+            target="${target_count%:*}"
+            count="${target_count##*:}"
+            cargo test --locked -p rustok-blog --test "$target" -- --ignored --test-threads=1 | tee "blog-$target.log"
+            grep -Eq "^running $count tests?$" "blog-$target.log"
+            grep -Eq "test result: ok\. $count passed; 0 failed; 0 ignored" "blog-$target.log"
+          done
+          for scenario in services::post::tests::admin_list_filters::postgres_title_filter_and_locale_storage_contract services::scheduler::scheduled_publish_worker_tests::postgres_cursor_cas_between_worker_connections; do
+            cargo test --locked -p rustok-blog --lib "$scenario" -- --ignored --exact | tee blog-owner-lib.log
+            grep -Eq '^running 1 test$' blog-owner-lib.log
+            grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' blog-owner-lib.log
+          done

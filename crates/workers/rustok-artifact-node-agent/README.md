@@ -43,7 +43,15 @@ termination.
 This is not a hard real-time guarantee during runtime/host freeze, or a
 guarantee about escaped descendants, Windows process-tree containment,
 worker cessation after agent death, provider effects or sustained Recovery.
-Update/Recovery worker-control lifetime still needs this independent guard.
+The same sole-writer guard now covers stock Update and Recovery. Boot
+uses the earlier launch and local hold deadlines; only the exact boot
+receipt transfers it to the original bounded hold. The Update worker hold
+narrows to the temporary traffic and ingress budgets, then renews only
+with exact serving adoption or next-generation owner evidence. Recovery
+has a non-renewable diagnostic hold and a separately bounded temporary
+traffic/ingress subwindow. Partial frames, missing host acknowledgement,
+lost owner authority and watchdog EOF cannot certify clean stop.
+Autonomous kernel/host hard-stop enforcement remains outstanding.
 Linux process-group inspection is bounded observational evidence and assumes
 trusted roles remain in that group and the supervisor can inspect their
 process table; it is not a kernel cgroup containment guarantee.

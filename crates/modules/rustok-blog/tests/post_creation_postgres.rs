@@ -8,14 +8,8 @@ use rustok_api::{Permission, RichTextDocument};
 use rustok_blog::{BlogError, BlogPublicError, CreatePostInput, PostService};
 use rustok_core::{SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
-use rustok_test_utils::db::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
-};
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
-    TransactionTrait,
-};
+use rustok_test_utils::{postgres_fixture::with_postgres_database, unique_postgres_database_name};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use uuid::Uuid;
 
 fn service(db: DatabaseConnection) -> PostService {
@@ -65,12 +59,9 @@ async fn cardinalities(db: &DatabaseConnection) -> (i64, i64) {
 #[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
 async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
     let control_url = postgres_support::postgres_database_url().unwrap();
-    let control = connect_postgres(&control_url).await.unwrap();
     let name = unique_postgres_database_name("blog_create_replay");
-    create_postgres_database(&control, &name).await.unwrap();
-    let url = postgres_database_url(&control_url, &name);
-    let result = tokio::spawn(async move {
-        let db = connect_postgres(&url).await.unwrap();
+    with_postgres_database(&control_url, &name, |fixture| async move {
+        let db = fixture.connection();
         support::apply_blog_schema(&db).await.unwrap();
         let tenant = Uuid::new_v4();
         let actor = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
@@ -83,14 +74,7 @@ async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
             .await
             .unwrap();
         let application = format!("blog_create_{}", Uuid::new_v4().simple());
-        let mut options = ConnectOptions::new(url.clone());
-        options
-            .max_connections(1)
-            .min_connections(1)
-            .connect_timeout(Duration::from_secs(5))
-            .acquire_timeout(Duration::from_secs(5))
-            .sqlx_logging(false);
-        let worker = Database::connect(options).await.unwrap();
+        let worker = fixture.connect_single_session().await.unwrap();
         worker
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -101,7 +85,8 @@ async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
             .unwrap();
         let worker_actor = actor.clone();
         let worker_command = command.clone();
-        let first = tokio::spawn(async move {
+        let mut first = tokio::task::JoinSet::new();
+        first.spawn(async move {
             service(worker)
                 .create_post(tenant, worker_actor, worker_command)
                 .await
@@ -140,8 +125,9 @@ async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
         assert_eq!(BlogPublicError::from(duplicate).status, 503);
         assert_eq!(cardinalities(&db).await, (0, 0));
         lock.commit().await.unwrap();
-        let id = tokio::time::timeout(Duration::from_secs(10), first)
+        let id = tokio::time::timeout(Duration::from_secs(10), first.join_next())
             .await
+            .unwrap()
             .unwrap()
             .unwrap()
             .unwrap();
@@ -149,7 +135,7 @@ async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
 
         // Reconstruct the service and pool to prove durable response replay,
         // with Create-only authority and no surviving command-local memory.
-        let restarted = service(connect_postgres(&url).await.unwrap());
+        let restarted = service(fixture.connect().await.unwrap());
         let creator = SecurityContext::from_permissions(
             UserRole::Admin,
             actor.user_id,
@@ -171,26 +157,19 @@ async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
             .unwrap_err();
         assert_eq!(BlogPublicError::from(error).status, 409);
         assert_eq!(cardinalities(&db).await, (1, 1));
+        Ok::<(), std::convert::Infallible>(())
     })
-    .await;
-    drop_postgres_database_if_exists(&control, &name)
-        .await
-        .unwrap();
-    if let Err(error) = result {
-        std::panic::resume_unwind(error.into_panic());
-    }
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
 async fn creation_outbox_failure_rolls_back_and_allows_the_same_command() {
     let control_url = postgres_support::postgres_database_url().unwrap();
-    let control = connect_postgres(&control_url).await.unwrap();
     let name = unique_postgres_database_name("blog_create_rollback");
-    create_postgres_database(&control, &name).await.unwrap();
-    let url = postgres_database_url(&control_url, &name);
-    let result = tokio::spawn(async move {
-        let db = connect_postgres(&url).await.unwrap();
+    with_postgres_database(&control_url, &name, |fixture| async move {
+        let db = fixture.connection();
         support::apply_blog_schema(&db).await.unwrap();
         db.execute_unprepared(
             "CREATE FUNCTION reject_creation_event() RETURNS trigger LANGUAGE plpgsql AS $$ \
@@ -219,12 +198,8 @@ async fn creation_outbox_failure_rolls_back_and_allows_the_same_command() {
             .unwrap();
         assert_eq!(posts.create_post(tenant, actor, command).await.unwrap(), id);
         assert_eq!(cardinalities(&db).await, (1, 1));
+        Ok::<(), std::convert::Infallible>(())
     })
-    .await;
-    drop_postgres_database_if_exists(&control, &name)
-        .await
-        .unwrap();
-    if let Err(error) = result {
-        std::panic::resume_unwind(error.into_panic());
-    }
+    .await
+    .unwrap();
 }

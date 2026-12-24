@@ -396,7 +396,7 @@ pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::
         }
     };
     let boot = observer
-        .start_managed_successor(grant, &layout, boot_config)
+        .start_managed_successor(grant, &layout, boot_config, deadline)
         .await?;
     if let Err(error) = publish_local_record(&config.boot_receipt_file, boot.receipt()).await {
         boot.drain().await?;
@@ -713,7 +713,7 @@ async fn run_paused_successor(
     let boot = tokio::select! {
         biased;
         _ = &mut shutdown => return Ok(()),
-        result = observer.start_managed_successor(grant, layout, config.boot_config(key)) => result?,
+        result = observer.start_managed_successor(grant, layout, config.boot_config(key), Instant::now() + PAUSED_LIMIT) => result?,
     };
     tracing::info!(rollout_id = %boot.receipt().rollout_id, pid = boot.receipt().process_id,
         "successor boot recorded; workers and traffic have not been admitted");

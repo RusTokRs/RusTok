@@ -198,19 +198,16 @@ async fn assert_final_title_filter_locale(db: DatabaseConnection) {
 #[tokio::test]
 #[ignore = "requires RUSTOK_BLOG_TEST_DATABASE_URL and permission to create a disposable database"]
 async fn postgres_title_filter_and_locale_storage_contract() {
-    use rustok_test_utils::db::{
-        assert_postgres_url, connect_postgres, create_postgres_database,
-        drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    use rustok_test_utils::{
+        assert_postgres_url, postgres_fixture::with_postgres_database,
+        unique_postgres_database_name,
     };
     let url = std::env::var("RUSTOK_BLOG_TEST_DATABASE_URL")
         .expect("set RUSTOK_BLOG_TEST_DATABASE_URL to a PostgreSQL test instance");
     assert_postgres_url(&url);
-    let control = connect_postgres(&url).await.unwrap();
     let name = unique_postgres_database_name("blog_title_filter");
-    create_postgres_database(&control, &name).await.unwrap();
-    let url = postgres_database_url(&url, &name);
-    let result = tokio::spawn(async move {
-        let db = connect_postgres(&url).await.unwrap();
+    with_postgres_database(&url, &name, |fixture| async move {
+        let db = fixture.connection();
         schema::apply_blog_schema(&db, crate::migrations::migrations())
             .await
             .unwrap();
@@ -257,7 +254,7 @@ async fn postgres_title_filter_and_locale_storage_contract() {
         // restarted application would, rather than reusing pre-DDL plans.
         drop(service);
         db.close().await.unwrap();
-        let db = connect_postgres(&url).await.unwrap();
+        let db = fixture.connect().await.unwrap();
         let service = PostService::new(
             db.clone(),
             TransactionalEventBus::new(Arc::new(OutboxTransport::new(db))),
@@ -269,14 +266,10 @@ async fn postgres_title_filter_and_locale_storage_contract() {
         assert_eq!(post.effective_locale, "sl-Latn-SI-biske-rozaj");
         assert_eq!(post.available_locales, ["sl-Latn-SI-biske-rozaj"]);
         assert_eq!(post.title, "Long locale");
+        Ok::<(), std::convert::Infallible>(())
     })
-    .await;
-    drop_postgres_database_if_exists(&control, &name)
-        .await
-        .unwrap();
-    if let Err(error) = result {
-        std::panic::resume_unwind(error.into_panic());
-    }
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

@@ -48,11 +48,15 @@ The agent operates under strict architectural isolation boundaries:
   starts the actual rehashed server in its paused update mode, under the
   shared local launch fence. Runtime configuration and the diagnostic port
   are explicit, not inherited from the agent. It checks the private,
-  owner-bound PID receipt.
+  owner-bound PID receipt before transferring the independently held sole
+  writer from the launch deadline to the caller's original, at most
+  five-minute monotonic local hold. Recovery uses its signed launch bound.
   `ManagedSuccessorBoot::confirm_worker_admission` sends one already-authorized
   decision to that exact PID and requires its acknowledgement. It never retries
-  an uncertain delivery or opens ingress. A clean drain releases the fence;
-  an uncertain exit leaves it quarantined.
+  an uncertain delivery or opens ingress. A partial frame, cancelled host
+  acknowledgement or expired hold closes the sole writer even if the
+  supervisor is awaiting IO. Only an acknowledged explicit EOF while live
+  plus verified clean exit releases the fence; failure/expiry retains it.
   `ManagedSuccessorBoot::observe_readiness` can measure only after that
   acknowledgement and verifies the same owned listener before and after
   the bounded HTTP request. A ready response is evidence, not permission.
@@ -69,10 +73,14 @@ The agent operates under strict architectural isolation boundaries:
   same application PID once. `supervise_renewable_ingress_bridge` accepts
   an explicit serving key after the ingress receipt, verifies it over the
   execution mTLS connection and changes the existing listener's deadline
-  only after the exact child acknowledges it. It checks owner state and
-  renews with fresh business and readiness measurements through that same
+  and the writer's deadline only after the exact child acknowledges it
+  within the incumbent window. It checks owner state and renews with fresh business and readiness measurements through that same
   listener. An expired, revoked, or otherwise unverified bridge closes
-  without rebinding. Stock orchestration still does not drive this handoff.
+  without rebinding and withdraws the writer. Update can extend its window
+  only on exact serving adoption or next-generation renewal. Recovery
+  retains a separate finite diagnostic hold, not renewable serving.
+  The stock opted-in orchestrator drives this handoff; public routing,
+  Active promotion and autonomous OS hard-stop remain separate.
 - `NativeCandidatePreflight` (Linux and Windows): A point-in-time result for the verified diagnostic child, returned only after cleanup and a final lease renewal. It is separate from serving readiness and never changes slot, worker, or owner state.
 - `NodeWatchdog`: Active health monitor observing candidate execution windows and triggering recovery on failure.
 - `WatchdogConfig`, `WatchdogStatus`, `WatchdogRecoveryReceipt`: Configuration and outcome receipts for watchdog monitoring.

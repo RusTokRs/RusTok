@@ -131,12 +131,16 @@ where
 
 /// Connects to a PostgreSQL database with bounded test-friendly timeouts.
 pub async fn connect_postgres(url: &str) -> Result<DatabaseConnection, sea_orm::DbErr> {
+    Database::connect(postgres_connect_options(url)).await
+}
+
+pub(crate) fn postgres_connect_options(url: &str) -> ConnectOptions {
     let mut options = ConnectOptions::new(url.to_owned());
     options
         .connect_timeout(Duration::from_secs(5))
         .acquire_timeout(Duration::from_secs(5))
         .sqlx_logging(false);
-    Database::connect(options).await
+    options
 }
 
 /// Creates an isolated PostgreSQL database after validating its identifier.

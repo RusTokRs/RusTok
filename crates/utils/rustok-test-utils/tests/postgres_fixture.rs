@@ -54,7 +54,36 @@ async fn exclusive_create_never_drops_preexisting_sentinel() {
         assert!(matches!(failure.primary, Some(FixtureFailure::Create(_))));
         assert!(failure.cleanup.is_empty());
 
-        let replica = database.connect().await?;
+        let replica = database.connect_single_session().await?;
+        replica
+            .execute_unprepared("SET application_name = 'fixture_single_session'")
+            .await?;
+        let witness = replica
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT current_setting('application_name') AS name, pg_backend_pid() AS pid",
+            ))
+            .await?
+            .unwrap();
+        let same = replica
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT current_setting('application_name') AS name, pg_backend_pid() AS pid",
+            ))
+            .await?
+            .unwrap();
+        assert_eq!(
+            witness.try_get::<String>("", "name")?,
+            "fixture_single_session"
+        );
+        assert_eq!(
+            same.try_get::<String>("", "name")?,
+            "fixture_single_session"
+        );
+        assert_eq!(
+            witness.try_get::<i32>("", "pid")?,
+            same.try_get::<i32>("", "pid")?
+        );
         let row = replica
             .query_one_raw(Statement::from_string(
                 DbBackend::Postgres,
@@ -114,19 +143,22 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
     let (started, wait) = tokio::sync::oneshot::channel();
     let caller = tokio::spawn(async move {
         with_postgres_database(&url, &worker_name, move |database| async move {
-            let _replica = database.connect().await?;
+            let replica = database.connect_single_session().await?;
             #[cfg(unix)]
             let child = database
                 .spawn_child(tokio::process::Command::new("sleep").arg("60"))
                 .unwrap();
             #[cfg(not(unix))]
             let child = ();
-            assert!(started.send(child).is_ok(), "caller should be alive");
+            assert!(
+                started.send((child, replica)).is_ok(),
+                "caller should be alive"
+            );
             std::future::pending::<Result<(), DbErr>>().await
         })
         .await
     });
-    let child = tokio::time::timeout(Duration::from_secs(15), wait)
+    let (child, replica) = tokio::time::timeout(Duration::from_secs(15), wait)
         .await
         .unwrap()
         .unwrap();
@@ -151,6 +183,10 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
     );
     #[cfg(not(unix))]
     let () = child;
+    assert!(
+        replica.ping().await.is_err(),
+        "retained single-session handle must be closed"
+    );
     admin.close().await.unwrap();
 }
 

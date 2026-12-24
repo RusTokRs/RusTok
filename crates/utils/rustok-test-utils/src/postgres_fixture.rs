@@ -5,9 +5,9 @@
 
 use crate::db::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url,
+    postgres_connect_options, postgres_database_url,
 };
-use sea_orm::{DatabaseConnection, DbErr};
+use sea_orm::{Database, DatabaseConnection, DbErr};
 use std::{
     fmt,
     future::Future,
@@ -226,6 +226,17 @@ impl PostgresDatabase {
     /// Opens and registers a separate pool for multi-replica tests.
     pub async fn connect(&self) -> Result<DatabaseConnection, DbErr> {
         let db = connect_postgres(&self.url).await?;
+        self.pools.lock().unwrap().push(db.clone());
+        Ok(db)
+    }
+
+    /// Opens a registered one-session pool for PostgreSQL lock witnesses.
+    /// Its connection-local state (such as application_name) is not shared
+    /// with the primary pool or other worker sessions.
+    pub async fn connect_single_session(&self) -> Result<DatabaseConnection, DbErr> {
+        let mut options = postgres_connect_options(&self.url);
+        options.max_connections(1).min_connections(1);
+        let db = Database::connect(options).await?;
         self.pools.lock().unwrap().push(db.clone());
         Ok(db)
     }

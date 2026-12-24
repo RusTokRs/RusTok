@@ -135,6 +135,9 @@ pub(crate) mod rule {
 
     rules! {
         ANTI_SWALLOW = "P-ANTI-SWALLOW" => Source, CodeQuality,
+        ARTIFACT_HTTP_DIRECT_CLIENT = "P-ARTIFACT-HTTP-DIRECT-CLIENT" => Source, ContractReview; NetworkFilesystem, PotentialVulnerability,
+            "The recognized artifact HTTP broker client builder leaves proxies or redirects enabled, or explicitly overrides the restricted policy.",
+            "Use the canonical restricted client policy for both shared and DNS-pinned destinations; disable process/system proxies and redirects before dispatch.",
         ATOMIC_BACKPRESSURE = "P-ATOMIC-BACKPRESSURE" => Source, CodeQuality,
         AUTH_PHC_REHASH_DIMENSIONS = "P-AUTH-PHC-REHASH-DIMENSIONS" => Source, ContractReview; Cryptography, PotentialVulnerability,
             "The recognized Auth password rehash decision checks Argon2 costs but omits one or both credential-strength dimensions.",
