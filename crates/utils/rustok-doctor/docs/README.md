@@ -206,7 +206,10 @@ The shipped native lexical and AST producers independently admit at most
 record slots plus path, full content, message and fix lengths before
 materializing the source evidence, prior to any report or baseline filters.
 This prevents one long source line with many occurrences from multiplying
-its allocation without a bound. If a record does not fit, the entire native
+its allocation without a bound. The ordinary native AST scan does not
+retain the pre-deduplication occurrence buffer used by explicit migration
+parity comparisons; public finding order and per-rule/line identity are
+unchanged. If a record does not fit, the entire native
 finding set for that version is rejected; the CLI returns operational exit 2
 with the target, current/baseline phase and offending line, before writing
 stdout or any requested report. There is no truncated content or silently

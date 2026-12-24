@@ -764,7 +764,7 @@ fn scan_with_approved_dataflow(
 }
 
 // Observe the existing eligibility and occurrences in the same legacy pass.
-// The default path does not build the AST byte-position map.
+// The default path does not collect AST occurrence records or build the byte-position map.
 fn scan_crate_source_observed(
     path: &Path,
     content: &str,
@@ -1318,6 +1318,7 @@ fn scan_crate_source_observed(
                 && name == "build.rs"
                 && !parts.iter().any(|part| part == "examples"),
             !scan.migration,
+            map_ast_evidence,
         );
         let map = map_ast_evidence
             .then(|| crate::dataflow::SourceMap::new(content, &parsed))
@@ -2289,6 +2290,41 @@ mod regex_cache_tests {
 #[cfg(test)]
 mod finding_budget_tests {
     use super::*;
+
+    #[test]
+    fn ordinary_ast_scan_does_not_retain_parity_occurrence_records() {
+        let source = "fn run() { pair(true, false); pair(true, false); }";
+        let views = source::lex(source);
+        let file = views.parse_rust().unwrap_or_else(|error| panic!("{error}"));
+        let lines = views.lines();
+        let (plain, unused) = ast::scan_observed(&file, &lines, false, true, false, true, false);
+        let (observed, occurrences) =
+            ast::scan_observed(&file, &lines, false, true, false, true, true);
+        assert!(unused.is_empty());
+        assert_eq!(plain.len(), observed.len());
+        for (left, right) in plain.iter().zip(&observed) {
+            assert_eq!(left.line, right.line);
+            assert_eq!(left.pattern_id.id(), right.pattern_id.id());
+            assert_eq!(left.rule_name, right.rule_name);
+            assert_eq!(left.severity, right.severity);
+            assert_eq!(left.message, right.message);
+            assert_eq!(left.suggested_fix, right.suggested_fix);
+        }
+        assert_eq!(
+            plain
+                .iter()
+                .filter(|finding| finding.pattern_id == RUST_BOOLEAN_PARAMETER_TRAP)
+                .count(),
+            1
+        );
+        assert_eq!(
+            occurrences
+                .iter()
+                .filter(|(_, rule, _)| *rule == RUST_BOOLEAN_PARAMETER_TRAP.id())
+                .count(),
+            2
+        );
+    }
 
     #[test]
     fn native_evidence_limit_discards_incomplete_lexical_and_ast_records() {

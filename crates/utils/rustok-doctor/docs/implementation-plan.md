@@ -2973,6 +2973,104 @@ redesign/security workloads remain conditioned by the ecosystem scope
 decision. D09.1/D09.5 final reconciliation and fresh package evidence
 for this change remain distinct from the earlier green run.
 
+### D09: index repeated native lookup and avoid unused parity records — 2026-12-24
+
+Input main `e6e9f70096e9f9999d6fec8bfae33559bceb3248`. Final
+call-site reconciliation of the shipped quality scanner found two
+quadratic loops even when no finding is produced:
+
+- `check_logic_struct` searched every remaining field for the inverse
+  of each explicitly renamed mapping. Index the last eligible
+  position by borrowed (source identifier, destination, source field)
+  identity. An inverse is a match only if its last position is later
+  than the current field; report in original forward order. Do not
+  iterate the hash table or conflate different source objects,
+  attributes, same-name mappings or raw identifier identity.
+- `visit_generics` rescanned all declared parameters for each simple
+  where-clause type predicate. Index the already inspected type names
+  once (only when a where clause exists); keep the existing bound
+  comparison, exclusions, occurrence ordering and messages.
+
+Also avoid collecting the auxiliary, pre-deduplication AST occurrence
+vector on the ordinary finding-only path. Only the explicit parity
+consumer requests it together with AST byte-position mapping. The
+normal finding set, line deduplication, witness messages and preview
+multiplicity/anchors remain unchanged. This removes avoidable storage
+and work, not an external API or diagnostic ID.
+
+Paired same-machine locked Release fixtures containing 2,000 through
+32,000 independent renamed fields without reciprocal partners, and
+2,000 through 32,000 declared generic types with one unique where
+bound each. Both fit the existing source limits and report zero
+findings/parse failures. Every old/new inclusive report matches
+byte-for-byte. Initial index-only 32,000-case timings were 5.485 →
+0.306 s (fields) and 7.348 → 0.419 s (generics), about 18x in those
+observations. Final candidate replay below includes removal of unused
+occurrence records; single paired observations, no concurrent build.
+
+| Fixture | Count | Old / new wall s | Old / new peak KiB |
+| --- | ---: | ---: | ---: |
+| Fields | 2,000 | 0.097 / 0.041 | 13,436 / 13,796 |
+| Fields | 4,000 | 0.153 / 0.064 | 15,644 / 15,980 |
+| Fields | 8,000 | 0.305 / 0.094 | 19,620 / 20,692 |
+| Fields | 16,000 | 1.031 / 0.156 | 29,568 / 29,556 |
+| Fields | 32,000 | 4.699 / 0.735 | 54,252 / 54,536 |
+| Generics | 2,000 | 0.088 / 0.044 | 15,128 / 15,612 |
+| Generics | 4,000 | 0.132 / 0.070 | 19,172 / 19,836 |
+| Generics | 8,000 | 0.359 / 0.078 | 27,284 / 28,236 |
+| Generics | 16,000 | 1.096 / 0.560 | 43,388 / 44,952 |
+| Generics | 32,000 | 5.944 / 0.451 | 75,592 / 78,528 |
+
+The measured index allocation modestly increases generic peak RSS
+at the largest count; the final largest paired wall reductions are
+about 6.4x and 13.2x, rather than claiming the earlier 18x result
+is universal. No timing threshold or new rejection is introduced.
+Separate 8,000/32,000/64,000 repeated boolean-call occurrences on
+one line retain one identical finding per source; final 64,000
+peak RSS 193,568 → 193,596 KiB and wall 0.773 → 1.243 s. The
+ordinary scan no longer retains that extra occurrence vector, but
+there is **no measured total RSS gain** on the largest fixture and
+the timing sample is worse. Retain the simple no-consumer storage
+elimination because it is an exact ownership correction, not on a
+claim of reduced whole-process RSS. Explicit observation retains
+both pre-dedup records for a two-occurrence unit control.
+
+The prior D09 slices cover the other concrete shipped resource
+paths: borrowed lexical windows and shared regex compilation,
+bounded recursive groups/flat operators/keywords, source/line and
+manifest admission, report/expanded compiler evidence, compact
+baseline matching, staged/working/tree selection, descriptor and
+Git command cleanup, worker/source-buffer admission and Git delta
+cache. CFG traversal, reachability and local facts retain their
+separate explicit work/entry/nesting limits and fail-closed
+incomplete states; final stress fixtures exercised those limits.
+This is targeted inspection and remediation of the executable
+quality path, not proof of arbitrary parser recursion or every
+possible quadratic semantic query in future preview redesigns.
+Do not raise the measured worker ceiling or add generic analyzer
+machinery on this basis.
+
+Nine focused tests (the two wide lookup controls, prior mapping and
+generic-bound controls, ordinary/observed AST parity and two migration
+parity fixtures) passed. All nine real source selections at four workers
+return byte-identical old/new quality and inclusive JSON: **1,470**
+files, 377 quality and 434 inclusive findings, zero AST failures.
+Strict delta of six Rust files matches at requested 1/4 workers:
+four existing observations, zero new and zero AST failures. Catalog:
+833 total, 218 source (70 contract review), 12 compiler, 603 owner
+review. Locked scoped Clippy, Rustfmt, remediation/architecture and
+documentation checks passed. Manual source and caller review used
+because graph index unavailable. Refreshed main
+`660b2b9a992c0bcff1c37fd5c2492c6c5fd5ab27` contains unrelated owner
+changes, no Doctor/root manifest/lock changes. The three changed
+owner selections replay at 675 files, 195 quality and 214 inclusive
+findings, zero AST failures, all report bytes identical. Refreshed
+strict delta still has zero new findings. No new rule, dependency
+or owner change. D09.1 is accepted for current quality scope; D09.5 must still
+reconcile the fresh full Doctor CI suite on this revision before the
+maintainer's release decision. The earlier green run certifies only
+its tested SHA.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -3782,7 +3880,7 @@ Product scans or manually dispatched full CI.
 | D04 | SQL/validation previews and comparisons exist; recorded corpus found no confirmed new defect. Park the migrations rather than replaying the same inputs or switching producers without evidence. |
 | D05 | Existing source-quality checks maintained in production; broader semantic migration and event/cache/authority experiments deferred pending real owner evidence and stabilized contracts. |
 | D06–D08 | Separate Code Security classification, family coverage and taint analysis initiative; not enabled as a new production scanner. |
-| D09 | D09.2/D09.3/D09.4 quality scope accepted; full package and corpus passed at `b6dd566`. Four additional parser failures were fixed after the green run. Final D09.1/D09.5 reconciliation, fresh package evidence and release decision remain. Broader future-redesign stress/security checks are distinct. |
+| D09 | D09.1–D09.4 quality scope accepted; full package and corpus passed at `b6dd566`. Four parser failures and two quadratic searches were fixed after that run. D09.5 fresh package evidence and maintainer release decision remain. Broader future-redesign stress/security checks are distinct. |
 
 ### Next actions, in order
 
@@ -7914,10 +8012,12 @@ auditable evidence, negative fixtures, and no whole-program proof claims.
 
 ### D09 — Performance, robustness and release stabilization
 
-- [ ] D09.1 — Audit actual call sites for repeated AST walks, quadratic suffix
+- [x] D09.1 — Audit actual call sites for repeated AST walks, quadratic suffix
   scans, duplicate source/graph buffers, excessive fact clones, pathological
   regular expressions, unbounded recursion and resource exhaustion. Fix
   concrete defects; preserve precision when removing redundant work.
+  [Final quality-scope reconciliation](#d09-index-repeated-native-lookup-and-avoid-unused-parity-records--2026-12-24)
+  records the actual paths and measured controls.
 - [x] D09.2 — Measure synthetic and real-repository release workloads against
   D00 with the same inputs, build profile and machine. Record one/two/four
   workers (and meaningful additional counts), throughput, wall time and peak
