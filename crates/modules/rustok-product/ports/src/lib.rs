@@ -28,6 +28,7 @@ pub mod structural_reference;
 pub mod taxonomy;
 pub mod types;
 pub mod variant_identity;
+pub mod variant_publication;
 pub mod variant_replay;
 
 #[cfg(any(feature = "grpc-client", feature = "grpc-server"))]
@@ -56,4 +57,5 @@ pub use structural_reference::*;
 pub use taxonomy::*;
 pub use types::*;
 pub use variant_identity::*;
+pub use variant_publication::*;
 pub use variant_replay::*;

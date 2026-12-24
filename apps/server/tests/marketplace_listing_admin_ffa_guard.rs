@@ -181,6 +181,8 @@ fn marketplace_listing_admin_ffa_is_module_owned_and_transport_explicit() {
         "MarketplaceSellerRuntime",
         "shared_read_port",
         "variant_identity_read_port()",
+        "variant_publication_read_port()",
+        "with_product_publication_reader(product_publication_reader)",
         "MarketplaceListingRuntime::new(ports)",
     ] {
         assert!(

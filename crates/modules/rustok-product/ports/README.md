@@ -12,7 +12,14 @@ Publishes:
 - `ProductStorefrontHttpReadPort`: Published catalog list used by Commerce REST, selected by an explicit optional host binding.
 - [`ProductStorefrontDetailReadPort`, `ProductStorefrontCatalogListPort`](src/storefront_catalog.rs): selected buyer detail including the owner's stock hydration policy, and filtered public catalog list. The list binding checks exact tag and price scope even on empty pages; it is a pure Arc wrapper, not an ORM/runtime service. The Product owner implements detail with the existing deadline, channel, tenant/SKU and stock hydration rules. Native Product Storefront and Commerce use the same optional host capabilities. `ProductStorefrontStockHydrator` is the existing portable collaboration declaration; native Inventory/Distribution select its implementation.
 - `ProductStorefrontAttributeFilterReadPort`: Storefront attribute terms for Index comparison.
-- `ProductVariantIdentityReadPort`: Tenant-scoped variant identity lookup and enumeration. Marketplace Listing uses the exact response validator on create/publish/reactivate.
+- `ProductVariantIdentityReadPort`: Tenant-scoped variant identity lookup and enumeration. Marketplace Listing uses the exact response validator on draft creation.
+- [`ProductVariantPublicationReadPort`](src/variant_publication.rs): optional
+  exact Product/SKU editorial publication observation for one named Channel.
+  Listing uses it for fresh publish/reactivate and current eligibility, not
+  historic receipt replay. The embedded Product owner reads one snapshot;
+  external profiles must explicitly select a publication provider. No stock,
+  price, active Channel identity, translation, remote transaction or gRPC
+  endpoint is implied.
 - [`ProductStructuralReferencePort`](src/structural_reference.rs): Generic borrowed native transaction proof for Bundle owner/parts/SKU and Relations source/target. Nonlocking proofs preserve composite FK admission; separate source lock retains NO KEY UPDATE compatibility with reciprocal target checks. No ORM or remote transaction claim.
 - `ProductVariantInventoryReferenceReadPort`: Bounded nonlocking backorder policy observation.
 - `ProductVariantInventoryTransactionPort` and `ProductInventoryPort`: Native

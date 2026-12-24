@@ -53,6 +53,7 @@
         "result_snapshot": "normalized_listing_response_json",
         "atomic_with_owner_write": true,
         "atomic_with_external_contract_event": true,
+        "lifecycle_and_terms_serialize_on_owner_listing_row": true,
         "replay_publishes_duplicate_event": false,
         "conflicting_payload": "marketplace_listing.idempotency_conflict",
         "provider_preflight_replay": [
@@ -77,11 +78,24 @@
     },
     {
       "module": "product",
-      "port": "ProductCatalogReadPort",
+      "port": "ProductVariantIdentityReadPort",
       "usage": [
-        "resolve_master_product_from_variant"
+        "resolve_master_product_from_variant_for_draft"
       ],
       "foreign_entities_imported": false
+    },
+    {
+      "module": "product",
+      "port": "ProductVariantPublicationReadPort",
+      "usage": [
+        "require_current_exact_publication_for_publish",
+        "require_current_exact_publication_for_reactivate",
+        "explain_current_eligibility"
+      ],
+      "foreign_entities_imported": false,
+      "observation_not_reservation": true,
+      "unavailable_fails_closed": true,
+      "retained_listing_merchant_state_is_independent": true
     },
     {
       "module": "outbox",

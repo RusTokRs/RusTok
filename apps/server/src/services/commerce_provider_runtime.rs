@@ -1265,44 +1265,51 @@ pub fn attach_commerce_provider_registries(
         feature = "mod-product"
     ))]
     let host = {
-        let runtime = match server
-            .shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>()
-        {
-            Some(runtime) => runtime,
-            None => {
-                let event_bus = require_shared::<rustok_core::events::TransactionalEventBus>(
-                    server,
-                    "TransactionalEventBus",
-                    "MarketplaceListingRuntime",
-                )?;
-                let seller_reader =
-                    require_shared::<rustok_marketplace_seller::MarketplaceSellerRuntime>(
+        let runtime =
+            match server.shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>() {
+                Some(runtime) => runtime,
+                None => {
+                    let event_bus = require_shared::<rustok_core::events::TransactionalEventBus>(
                         server,
-                        "MarketplaceSellerRuntime",
+                        "TransactionalEventBus",
                         "MarketplaceListingRuntime",
-                    )?
-                    .shared_read_port();
-                let product_reader = if host
-                    .shared_get::<rustok_core::ModuleRegistry>()
-                    .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
-                    .is_some_and(|registry| !registry.contains("product"))
-                {
-                    None
-                } else {
-                    host.shared_get::<rustok_product::ProductCatalogReadRuntime>()
-                        .and_then(|runtime| runtime.variant_identity_read_port())
-                };
-                let ports = Arc::new(rustok_marketplace_listing::MarketplaceListingService::new(
-                    server.db_clone(),
-                    event_bus,
-                    seller_reader,
-                    product_reader,
-                ));
-                // The synthesized adapter captures selected owner capabilities;
-                // do not cache it as an explicit server-wide owner override.
-                rustok_marketplace_listing::MarketplaceListingRuntime::new(ports)
-            }
-        };
+                    )?;
+                    let seller_reader =
+                        require_shared::<rustok_marketplace_seller::MarketplaceSellerRuntime>(
+                            server,
+                            "MarketplaceSellerRuntime",
+                            "MarketplaceListingRuntime",
+                        )?
+                        .shared_read_port();
+                    let product_runtime = if host
+                        .shared_get::<rustok_core::ModuleRegistry>()
+                        .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+                        .is_some_and(|registry| !registry.contains("product"))
+                    {
+                        None
+                    } else {
+                        host.shared_get::<rustok_product::ProductCatalogReadRuntime>()
+                    };
+                    let product_reader = product_runtime
+                        .as_ref()
+                        .and_then(|runtime| runtime.variant_identity_read_port());
+                    let product_publication_reader = product_runtime
+                        .as_ref()
+                        .and_then(|runtime| runtime.variant_publication_read_port());
+                    let ports = Arc::new(
+                        rustok_marketplace_listing::MarketplaceListingService::new(
+                            server.db_clone(),
+                            event_bus,
+                            seller_reader,
+                            product_reader,
+                        )
+                        .with_product_publication_reader(product_publication_reader),
+                    );
+                    // The synthesized adapter captures selected owner capabilities;
+                    // do not cache it as an explicit server-wide owner override.
+                    rustok_marketplace_listing::MarketplaceListingRuntime::new(ports)
+                }
+            };
         host.with_shared_value(runtime)
     };
 

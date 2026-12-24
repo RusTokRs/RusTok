@@ -2,6 +2,10 @@
 //! Real FK cascades, owner receipts and the transactional Outbox share the
 //! database; no invented cross-database atomicity or derived owner event.
 use super::*;
+#[cfg(feature = "mod-marketplace_listing")]
+#[path = "marketplace_listing_lifecycle.rs"]
+mod marketplace_listing_lifecycle;
+
 use rustok_api::{PortActor, PortContext};
 use rustok_commerce::collection_membership::{
     COLLECTION_MEMBERSHIP_READ_CLAIM, read_collection_membership,
@@ -135,14 +139,14 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         Some(taxonomy.clone()),
     )
     .command_port();
-    let catalog = ProductCatalogReadRuntime::in_process_with_collaborators(
+    let catalog_runtime = ProductCatalogReadRuntime::in_process_with_collaborators(
         database.query.clone(),
         events.clone(),
         Some(pricing),
         Some(inventory),
         Some(taxonomy),
-    )
-    .read_port();
+    );
+    let catalog = catalog_runtime.read_port();
     let reference = rustok_product::in_process_product_structural_reference_port();
     let bundles =
         BundleService::new(db.clone()).with_product_reference_port(Some(reference.clone()));
@@ -285,6 +289,15 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         vec![PRODUCT_A_ID, third]
     );
 
+    #[cfg(feature = "mod-marketplace_listing")]
+    let marketplace = marketplace_listing_lifecycle::ListingLifecycle::setup(
+        database,
+        &catalog_runtime,
+        events.clone(),
+        actor,
+    )
+    .await?;
+
     // Product visibility changes do not remove merchandising ownership.
     let withdraw = ctx().with_idempotency_key("unpublish-a");
     for _ in 0..2 {
@@ -315,6 +328,9 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         member(collection, &candidates).await?.members(),
         &candidates
     );
+
+    #[cfg(feature = "mod-marketplace_listing")]
+    marketplace.after_unpublish().await?;
 
     let revision: i64 = db
         .query_one_raw(Statement::from_sql_and_values(
@@ -347,6 +363,9 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     );
 
     assert_eq!(scalar_count(variant_tombstone, EXTRA_VARIANT_ID).await?, 1);
+
+    #[cfg(feature = "mod-marketplace_listing")]
+    marketplace.after_sku_delete().await?;
 
     // Inject failure at the final Product event, AFTER FK cleanup. The outbox,
     // dependent rows, Inventory and receipts must all roll back together.
@@ -424,6 +443,9 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
             .delete_product(delete_product.clone(), PRODUCT_A_ID)
             .await?;
     }
+    #[cfg(feature = "mod-marketplace_listing")]
+    marketplace.after_product_delete().await?;
+
     let current = bundles.get_bundle(TENANT_ID, surviving.id, None).await?;
     assert_eq!(
         current

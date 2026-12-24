@@ -18,7 +18,7 @@ use crate::error::{MarketplaceListingError, MarketplaceListingResult};
 use crate::listing_events::{
     AppendListingEventParams, append_listing_event, normalize_listing_event_locale,
 };
-use crate::service::{find_listing, load_response_for_model, map_listing};
+use crate::service::{find_listing_for_update, load_response_for_model, map_listing};
 
 impl MarketplaceListingService {
     pub async fn update_terms_evented(
@@ -212,7 +212,8 @@ async fn update_terms_in_transaction(
     receipt: &NewListingCommandReceipt,
     params: UpdateTermsTransactionParams<'_>,
 ) -> MarketplaceListingResult<MarketplaceListingResponse> {
-    let current = find_listing(&receipt.transaction, params.tenant_id, params.listing_id).await?;
+    let current =
+        find_listing_for_update(&receipt.transaction, params.tenant_id, params.listing_id).await?;
     if current.status == MarketplaceListingStatus::Archived.as_str() {
         return Err(MarketplaceListingError::InvalidTransition {
             from: current.status,
@@ -278,7 +279,8 @@ async fn transition_in_transaction(
     receipt: &NewListingCommandReceipt,
     params: TransitionTransactionParams<'_>,
 ) -> MarketplaceListingResult<MarketplaceListingResponse> {
-    let current = find_listing(&receipt.transaction, params.tenant_id, params.listing_id).await?;
+    let current =
+        find_listing_for_update(&receipt.transaction, params.tenant_id, params.listing_id).await?;
     if current.status != MarketplaceListingStatus::Draft.as_str()
         || ![
             MarketplaceListingApprovalStatus::Draft.as_str(),
@@ -324,7 +326,7 @@ async fn archive_in_transaction(
     locale: &str,
     listing_id: Uuid,
 ) -> MarketplaceListingResult<MarketplaceListingResponse> {
-    let current = find_listing(&receipt.transaction, tenant_id, listing_id).await?;
+    let current = find_listing_for_update(&receipt.transaction, tenant_id, listing_id).await?;
     if current.status == MarketplaceListingStatus::Archived.as_str() {
         return Err(MarketplaceListingError::InvalidTransition {
             from: current.status,

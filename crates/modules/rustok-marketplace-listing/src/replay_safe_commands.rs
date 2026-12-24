@@ -24,9 +24,9 @@ use crate::listing_events::{
     AppendListingEventParams, append_listing_event, normalize_listing_event_locale,
 };
 use crate::service::{
-    ensure_listing_identity_available, find_listing, listing_reason_codes_without_lifecycle,
-    load_response_for_model, map_listing, map_listing_insert_error, map_product_port_error,
-    map_seller_port_error,
+    ensure_listing_identity_available, find_listing_for_update,
+    listing_reason_codes_without_lifecycle, load_response_for_model, map_listing,
+    map_listing_insert_error, map_product_port_error, map_seller_port_error,
 };
 
 impl MarketplaceListingService {
@@ -244,16 +244,23 @@ impl MarketplaceListingService {
                 reasons.join(",")
             )));
         }
-        // A fresh activation must still refer to the exact admitted master SKU
-        // and parent. Replay of a committed command remains independent of
-        // owner availability. Buyer visibility remains Product's responsibility.
-        resolve_master_product_id(
-            self.product_reader(),
-            &context,
-            current.master_variant_id,
-            Some(current.master_product_id),
-        )
-        .await?;
+        // Fresh activation requires the same master identity and current
+        // editorial publication in the Listing's own Channel. Creation of a
+        // draft still uses identity only. Replay never performs this owner read.
+        let publication = self
+            .observe_master_publication(&context, current.master_variant_id, &current.channel_slug)
+            .await?
+            .ok_or_else(|| {
+                MarketplaceListingError::Validation(
+                    "master variant no longer exists in the current tenant".into(),
+                )
+            })?;
+        if publication.product_id != current.master_product_id || !publication.published_in_channel
+        {
+            return Err(MarketplaceListingError::Validation(
+                "master variant is not published for the listing Product and channel".into(),
+            ));
+        }
 
         match admit(
             self.database(),
@@ -275,7 +282,7 @@ impl MarketplaceListingService {
                     tenant_id,
                     actor_id,
                     locale.as_str(),
-                    listing_id,
+                    &current,
                     expected_status,
                     event_kind,
                 )
@@ -378,11 +385,23 @@ async fn activate_in_transaction(
     tenant_id: Uuid,
     actor_id: Uuid,
     locale: &str,
-    listing_id: Uuid,
+    admitted: &MarketplaceListingResponse,
     expected_status: MarketplaceListingStatus,
     event_kind: MarketplaceListingEventKind,
 ) -> MarketplaceListingResult<MarketplaceListingResponse> {
-    let current = find_listing(&receipt.transaction, tenant_id, listing_id).await?;
+    let listing_id = admitted.id;
+    let current = find_listing_for_update(&receipt.transaction, tenant_id, listing_id).await?;
+    // Do not apply a previously observed owner scope to a substituted listing.
+    if current.seller_id != admitted.seller_id
+        || current.master_product_id != admitted.master_product_id
+        || current.master_variant_id != admitted.master_variant_id
+        || current.market_slug != admitted.market_slug
+        || current.channel_slug != admitted.channel_slug
+    {
+        return Err(MarketplaceListingError::Validation(
+            "listing identity changed during activation".into(),
+        ));
+    }
     if current.status != expected_status.as_str() {
         return Err(MarketplaceListingError::InvalidTransition {
             from: current.status,
