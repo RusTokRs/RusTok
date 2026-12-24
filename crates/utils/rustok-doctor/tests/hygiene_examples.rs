@@ -10824,3 +10824,54 @@ fn apply_module_package_manifest_inner(slug: &str, spec: &ManifestModuleSpec, re
         [8, 13]
     );
 }
+
+#[test]
+fn file_type_regular_file_guard_does_not_bound_whole_file_read() {
+    let source = r#"use std::fs;
+fn read_retained_packet(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if !metadata.file_type().is_file() || metadata.file_type().is_symlink()
+        || metadata.len() == 0 || metadata.len() > MAX_ACCEPTANCE_PACKET_BYTES {
+        return Err(Error::Invalid);
+    }
+    let bytes = fs::read(path).map_err(error)?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_ACCEPTANCE_PACKET_BYTES { return Err(Error::Invalid); }
+    Ok(bytes)
+}
+"#;
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/provider_health_binding.rs"), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(source), [8]);
+    assert_eq!(selected(&source.replace("fs::", "std::fs::")), [8]);
+    let async_source = source
+        .replace("fn read_retained_packet", "async fn read_retained_packet")
+        .replace(
+            "fs::symlink_metadata(path).map_err",
+            "tokio::fs::symlink_metadata(path).await.map_err",
+        )
+        .replace(
+            "fs::read(path).map_err",
+            "tokio::fs::read(path).await.map_err",
+        );
+    assert_eq!(selected(&async_source), [8]);
+
+    for clean in [
+        source.replace("!metadata.file_type().is_file()", "!other.file_type().is_file()"),
+        source.replace("!metadata.file_type().is_file()", "!metadata.file_type().is_dir()"),
+        source.replace("!metadata.file_type().is_file()", "!check(metadata.file_type())"),
+        source.replace(" || metadata.len() > MAX_ACCEPTANCE_PACKET_BYTES", ""),
+        source.replace("fs::read(path)", "fs::read(other)"),
+        source.replace("let bytes = fs::read", "use custom::fs; let bytes = fs::read"),
+        source.replace("use std::fs", "use custom::fs"),
+        source.replace("fs::read(path).map_err(error)?", "read_bounded(path, MAX_ACCEPTANCE_PACKET_BYTES)?"),
+        source.replace("let bytes = fs::read(path).map_err(error)?;",
+            "let file = fs::File::open(path).map_err(error)?; let mut bytes = Vec::new(); file.take(MAX_ACCEPTANCE_PACKET_BYTES + 1).read_to_end(&mut bytes).map_err(error)?;"),
+    ] {
+        assert!(selected(&clean).is_empty(), "{clean}");
+    }
+}

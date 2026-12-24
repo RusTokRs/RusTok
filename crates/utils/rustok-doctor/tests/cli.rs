@@ -9473,3 +9473,35 @@ fn module_manifest_security_projection_reuses_resource_rule() {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "resource_safety");
 }
+
+#[test]
+fn file_type_preflight_security_projection_preserves_resource_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/provider_health_binding.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use std::fs;
+fn read_retained_packet(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if !metadata.file_type().is_file() || metadata.len() > LIMIT { return Err(Error::Invalid); }
+    let bytes = fs::read(path).map_err(|e| wrap(e, "SYNTHETIC_RETAINED_PACKET"))?;
+    if bytes.len() as u64 > LIMIT { return Err(Error::Invalid); }
+    Ok(bytes)
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_RETAINED_PACKET"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_RETAINED_PACKET"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-FULL-STREAM-BUFFER";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+}

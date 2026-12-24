@@ -3350,6 +3350,51 @@ and gate policy are unchanged. Full package/runtime tests remain
 with maintainer. D07.7 remains open for demonstrated owner gaps;
 D08 remains conditional on managed Rust CodeQL evidence.
 
+### D07.7: FileType preflight before Pages retained packet reads — 2026-12-25
+
+Input main `fa63e7d2c944e18d45f1666f86461209733e1541`.
+The Pages provider-health authority loads a retained owner-acceptance
+packet from an operator-selected path when its current snapshot is
+requested. In `crates/modules/rustok-pages/src/provider_health_binding.rs:251`
+the existing two-MiB metadata preflight checks
+`!metadata.file_type().is_file()`, symlink, nonempty and maximum
+length, then uses fs::read. Its actual-length guard follows materialization.
+This is a review candidate for file growth or replacement between
+preflight and read, not evidence of a tenant-controlled file or a
+deployed oversized packet. File type and file length are independent
+facts. The earlier rule already reports Modules CLI reads at
+lib.rs:1351/1368 and worker TLS reads at worker-transport lib.rs:485;
+do not duplicate them. The Installer base-distribution receipt reader
+uses a maximum-plus-one take adapter and remains a clean control.
+
+Extend only the existing P-RUST-FULL-STREAM-BUFFER metadata predicate:
+the same visible metadata binding's negated, argument-free
+file_type().is_file() is admitted as a type guard (not an upper
+size bound). Preserve the adjacent returning upper-limit requirement,
+known standard/Tokio filesystem paths/imports, bounded predicate
+walk and other existing exclusions. A different metadata binding,
+unknown method/guard, alternate input path, no size guard or bounded
+take/helper is not a match. No new rule ID, arbitrary data flow,
+path attack assertion or owner runtime modification.
+
+**Independent evidence:** Rust 1.100.1 synthetic regular-file fixture
+checks a 4 KiB illustrative metadata limit, then deterministically
+appends bytes before the whole-file helper. The returned Vec holds
+12 KiB before the late length test; take(cap+1) reads only 4,097 bytes
+for oversized-input rejection. Clippy with warnings denied and the
+fixture test pass; Clippy emits no diagnostic for this contract.
+No real packet, credentials, server or endpoint was accessed.
+
+**Verification:** 46 distinct targeted tests (five metadata/HTTP
+preflight hygiene, 40 security CLI, one independent fixture).
+Strict Clippy and formatting pass. At input main across 42 owner
+scopes, 4,772 Rust files, all 1,801 previous complete findings
+preserved, exactly one new Pages candidate at line 251 and no
+AST parse failures. Security coverage JSON unchanged (56 executable
+IDs). Documentation and strict new-hygiene delta passed. Full
+package/runtime tests remain with maintainer. D07.7 remains open
+for demonstrated gaps; D08 is conditional on managed Rust CodeQL.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
