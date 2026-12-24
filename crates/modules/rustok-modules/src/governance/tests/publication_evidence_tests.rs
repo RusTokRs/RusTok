@@ -39,6 +39,7 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                attachment_revision INTEGER NULL,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, authority TEXT NOT NULL,\
                 subject_digest_sha256 TEXT NOT NULL, evidence_reference TEXT NOT NULL,\
                 issuer_identity TEXT NOT NULL, policy_revision TEXT NOT NULL,\
@@ -107,9 +108,10 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
             ))
             .await
             .expect("publish request fixture");
+    seed_attachment_generation_fixture(&database, "request-1", 2, 2).await;
     let command = ModuleAuthorSignatureEvidenceCommand {
         request_id: "request-1".to_string(),
-        expected_revision: 1,
+        expected_revision: 2,
         context: ModuleCommandContext {
             actor_id,
             tenant_id: None,
@@ -159,7 +161,7 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
         Err(ModuleGovernanceError::AuthorSignatureEvidenceIdempotencyConflict)
     ));
     let repeated = service
-        .record_author_signature_evidence(command)
+        .record_author_signature_evidence(command.clone())
         .await
         .expect("repeat evidence");
     let author_signature_receipt = database
@@ -334,17 +336,17 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
     assert!(first.recorded);
     assert!(!repeated.recorded);
     assert_eq!(first.evidence_id, repeated.evidence_id);
-    assert_eq!(first.request_revision, 2);
-    assert_eq!(repeated.request_revision, 2);
+    assert_eq!(first.request_revision, 3);
+    assert_eq!(repeated.request_revision, 3);
     assert!(build.recorded);
     assert_ne!(first.evidence_id, build.evidence_id);
-    assert_eq!(build.request_revision, 3);
+    assert_eq!(build.request_revision, 4);
     assert!(admission.recorded);
     assert!(!repeated_admission.recorded);
     assert_eq!(admission.evidence_id, repeated_admission.evidence_id);
     assert_ne!(build.evidence_id, admission.evidence_id);
-    assert_eq!(admission.request_revision, 4);
-    assert_eq!(repeated_admission.request_revision, 4);
+    assert_eq!(admission.request_revision, 5);
+    assert_eq!(repeated_admission.request_revision, 5);
     let request_revision = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
@@ -357,7 +359,7 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
         request_revision
             .try_get::<i64>("", "revision")
             .expect("publish request revision"),
-        4
+        5
     );
     let evidence = database
         .query_all_raw(Statement::from_string(
@@ -382,4 +384,23 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
             "a".repeat(64)
         );
     }
+    // Reattaching identical bytes must not permit replay of the old
+    // operation, and identical signature facts must be recordable again.
+    seed_attachment_generation_fixture(&database, "request-1", 6, 6).await;
+    assert_eq!(
+        service
+            .record_author_signature_evidence(command.clone())
+            .await,
+        Err(ModuleGovernanceError::AuthorSignatureEvidenceIdempotencyConflict)
+    );
+    let mut fresh = command;
+    fresh.expected_revision = 6;
+    fresh.context.idempotency_key = Uuid::new_v4();
+    let renewed = service
+        .record_author_signature_evidence(fresh)
+        .await
+        .unwrap();
+    assert!(renewed.recorded);
+    assert_ne!(renewed.evidence_id, first.evidence_id);
+    assert_eq!(renewed.request_revision, 7);
 }

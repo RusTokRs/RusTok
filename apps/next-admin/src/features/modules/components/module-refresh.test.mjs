@@ -267,6 +267,7 @@ const governanceCommand = {
 const governanceStatus = {
   request_id: 'request',
   revision: 7,
+  attachmentRevision: 1,
   slug: 'forum',
   version: '2.0.0',
   status: 'validated',
@@ -274,6 +275,7 @@ const governanceStatus = {
   warnings: [],
   errors: [],
   approvalOverrideRequired: false,
+  approvalPublisherId: null,
   approvalOverrideReasonCodes: [],
   governanceActions: [governancePolicy]
 };
@@ -291,6 +293,30 @@ const governanceReceipt = {
 
 test('governance replay identity binds the reviewed revision and excludes unrelated fields', () => {
   const validate = { ...governanceCommand, action: 'validate' };
+  assert.notEqual(
+    governanceCommandIdentity({
+      ...validate,
+      expectedRequestRevision: 7,
+      retryRejected: false
+    }),
+    governanceCommandIdentity({
+      ...validate,
+      expectedRequestRevision: 7,
+      retryRejected: true
+    })
+  );
+  assert.notEqual(
+    governanceCommandIdentity({
+      ...validate,
+      expectedRequestRevision: 7,
+      retryRejected: true
+    }),
+    governanceCommandIdentity({
+      ...validate,
+      expectedRequestRevision: 8,
+      retryRejected: true
+    })
+  );
   assert.notEqual(
     governanceCommandIdentity({
       ...governanceCommand,
@@ -396,7 +422,8 @@ test('only an exact owner receipt settles a governance command', () => {
         ...governanceReceipt,
         action: 'owner_transfer',
         request_id: null,
-        version: ''
+        version: '',
+        status: 'owner_transferred'
       },
       transfer
     ).version,
@@ -404,8 +431,10 @@ test('only an exact owner receipt settles a governance command', () => {
   );
   const yank = { ...governanceCommand, action: 'yank', requestId: null };
   assert.equal(
-    requireGovernanceReceipt({ ...governanceReceipt, action: 'yank' }, yank)
-      .version,
+    requireGovernanceReceipt(
+      { ...governanceReceipt, action: 'yank', status: 'yanked' },
+      yank
+    ).version,
     '2.0.0'
   );
 });
@@ -413,8 +442,9 @@ test('only an exact owner receipt settles a governance command', () => {
 test('owner transfer and release review bind exact catalog lifecycle facts', () => {
   const reviewed = {
     registryLifecycle: {
-      ownerBinding: { owner: 'old-owner', updatedAt: 'original' },
+      ownerBinding: { revision: 7, owner: 'old-owner', updatedAt: 'original' },
       latestRelease: {
+        revision: 7,
         version: '1.0.0',
         status: 'published',
         publishedAt: 'created',
@@ -424,7 +454,7 @@ test('owner transfer and release review bind exact catalog lifecycle facts', () 
   };
   const changed = {
     registryLifecycle: {
-      ownerBinding: { owner: 'new-owner', updatedAt: 'changed' },
+      ownerBinding: { revision: 7, owner: 'new-owner', updatedAt: 'changed' },
       latestRelease: {
         ...reviewed.registryLifecycle.latestRelease,
         status: 'yanked',
@@ -432,6 +462,17 @@ test('owner transfer and release review bind exact catalog lifecycle facts', () 
       }
     }
   };
+  const aba = structuredClone(reviewed);
+  aba.registryLifecycle.ownerBinding.revision = 9;
+  aba.registryLifecycle.latestRelease.revision = 9;
+  assert.notEqual(
+    governanceDetailEvidence(reviewed, 'owner_transfer'),
+    governanceDetailEvidence(aba, 'owner_transfer')
+  );
+  assert.notEqual(
+    governanceDetailEvidence(reviewed, 'yank'),
+    governanceDetailEvidence(aba, 'yank')
+  );
   assert.notEqual(
     governanceDetailEvidence(reviewed, 'owner_transfer'),
     governanceDetailEvidence(changed, 'owner_transfer')
@@ -448,7 +489,7 @@ test('owner transfer and release review bind exact catalog lifecycle facts', () 
     governanceDetailEvidence(
       {
         registryLifecycle: {
-          latestRelease: { version: '1.0.0', status: 'published' }
+          latestRelease: { revision: 7, version: '1.0.0', status: 'published' }
         }
       },
       'yank'

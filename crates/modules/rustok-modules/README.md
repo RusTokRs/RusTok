@@ -199,6 +199,8 @@ digests and cannot change the active composition or an existing intake record.
 
 ## Known Limitations / Pending Implementation
 
+- Registry validation gates require exact stage-owned pass events; stale generic remote attempts are retired under the request revision fence. Existing historical pass rows without that proof are not accepted as proof. The upload boundary exposes the exact current attachment generation from the immutable receipt, including same-digest reuploads (migration 000345). All three staging owners and their publication, validation, admission and promotion readers now require the latest committed stage of that exact generation. Author-signature evidence now binds its immutable fingerprint and replay receipt to the exact attachment generation (migration 000346); historical signatures without a generation cannot satisfy current validation, publication or contract assembly. Build-service attestation, platform admission and marketplace approval still require exact stage/generation binding; owner-stage pass events also require a current source witness. This gap does not grant remote runners evidence authority.
+
 - An exact direct-predecessor native Recovery can be prepared without
   interrupting the currently observed process's renewable serving lease.
   Preparation alone cannot stop the incumbent or activate the retained

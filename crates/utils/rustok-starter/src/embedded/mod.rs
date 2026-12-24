@@ -182,6 +182,35 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "mod-pages")]
+    fn embedded_landing_and_partial_selection_pass_static_publish_policy() {
+        // Validate the exact authored documents, including the variant after
+        // removing links for disabled owners. This is the same sanitizer
+        // invoked by reviewed Pages publication, not a schema-only check.
+        let partial = ["pages", "page_builder", "navigation"].map(str::to_owned);
+        for blueprint in [
+            default_starter(),
+            default_starter_for_enabled_modules(&partial),
+        ] {
+            let pages = blueprint.content.pages.expect("starter page");
+            for page in pages {
+                for (locale, body) in std::iter::once((blueprint.locale.as_str(), &page.body))
+                    .chain(
+                        page.translations
+                            .iter()
+                            .map(|(locale, translation)| (locale.as_str(), &translation.body)),
+                    )
+                {
+                    rustok_page_builder::sanitize_static_landing_project(&body.document)
+                        .unwrap_or_else(|error| {
+                            panic!("starter page {} ({locale}): {error:?}", page.slug)
+                        });
+                }
+            }
+        }
+    }
+
+    #[test]
     fn parses_embedded_default_starter() {
         let blueprint = default_starter();
         assert_eq!(blueprint.id, "default-starter");

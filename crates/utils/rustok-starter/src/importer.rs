@@ -86,6 +86,20 @@ impl StarterEngine {
         engine
     }
 
+    pub async fn import_enabled_defaults(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        enabled: &[String],
+    ) -> StarterResult<(Vec<String>, StarterExecutionReport)> {
+        let blueprint = crate::default_starter_for_enabled_modules(enabled);
+        let eligible = blueprint.demo_owner_modules();
+        let report = self
+            .import_blueprint(tenant_id, security, &blueprint)
+            .await?;
+        Ok((eligible, report))
+    }
+
     /// Imports a declarative blueprint in topological dependency order.
     pub async fn import_blueprint(
         &self,
@@ -150,6 +164,22 @@ impl StarterEngine {
                             "Starter page translation locale must be canonical and distinct from the primary locale".into(),
                         ));
                     }
+                }
+            }
+        }
+
+        // A malformed authored landing must be refused before even taxonomy
+        // writes. The owner repeats its complete runtime publication gate later.
+        #[cfg(feature = "mod-pages")]
+        if let Some(pages) = &blueprint.content.pages {
+            for page in pages.iter().filter(|page| page.publish) {
+                rustok_pages::services::PageService::validate_static_publish_source(
+                    &page.body.document,
+                )?;
+                for translation in page.translations.values() {
+                    rustok_pages::services::PageService::validate_static_publish_source(
+                        &translation.body.document,
+                    )?;
                 }
             }
         }

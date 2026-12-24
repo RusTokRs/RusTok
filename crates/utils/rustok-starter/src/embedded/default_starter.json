@@ -90,7 +90,14 @@
                               "classes": [
                                 "demo-eyebrow"
                               ],
-                              "content": "RUST + TOKIO  /  CONTRACT-FIRST"
+                              "content": "RUST + TOKIO  /  CONTRACT-FIRST",
+                              "style": {
+                                "color": "#d1f4e7",
+                                "font-size": "13px",
+                                "font-weight": "700",
+                                "letter-spacing": "2px",
+                                "margin": "0 0 24px"
+                              }
                             },
                             {
                               "id": "hero-title",
@@ -99,7 +106,14 @@
                               "classes": [
                                 "demo-title"
                               ],
-                              "content": "Одна платформа. Множество решений."
+                              "content": "Одна платформа. Множество решений.",
+                              "style": {
+                                "font-size": "clamp(36px, 6vw, 72px)",
+                                "font-weight": "800",
+                                "line-height": "1.1",
+                                "max-width": "840px",
+                                "margin": "0 0 24px"
+                              }
                             },
                             {
                               "id": "hero-subtitle",
@@ -108,7 +122,14 @@
                               "classes": [
                                 "demo-lead"
                               ],
-                              "content": "RusToK — универсальная модульная платформа для сайтов, сообществ, электронной коммерции и бизнес-приложений. Эта главная собрана в самом Fly Page Builder."
+                              "content": "RusToK — универсальная модульная платформа для сайтов, сообществ, электронной коммерции и бизнес-приложений. Эта главная собрана в самом Fly Page Builder.",
+                              "style": {
+                                "font-size": "20px",
+                                "max-width": "760px",
+                                "line-height": "1.6",
+                                "color": "#e1eaf1",
+                                "margin": "0 0 32px"
+                              }
                             },
                             {
                               "id": "hero-cta-group",
@@ -129,6 +150,15 @@
                                   "content": "Читать блог",
                                   "attributes": {
                                     "href": "/modules/blog"
+                                  },
+                                  "style": {
+                                    "display": "inline-block",
+                                    "padding": "12px 22px",
+                                    "border-radius": "8px",
+                                    "font-weight": "700",
+                                    "text-decoration": "none",
+                                    "background-color": "#91e4c4",
+                                    "color": "#102434"
                                   }
                                 },
                                 {
@@ -142,6 +172,15 @@
                                   "content": "Обсудить на форуме",
                                   "attributes": {
                                     "href": "/modules/forum"
+                                  },
+                                  "style": {
+                                    "display": "inline-block",
+                                    "padding": "12px 22px",
+                                    "border-radius": "8px",
+                                    "font-weight": "700",
+                                    "text-decoration": "none",
+                                    "border": "1px solid #b0c4d1",
+                                    "color": "#ffffff"
                                   }
                                 },
                                 {
@@ -155,13 +194,36 @@
                                   "content": "Исходный код",
                                   "attributes": {
                                     "href": "https://github.com/RusTokRs/RusTok"
+                                  },
+                                  "style": {
+                                    "display": "inline-block",
+                                    "padding": "12px 22px",
+                                    "border-radius": "8px",
+                                    "font-weight": "700",
+                                    "text-decoration": "none",
+                                    "border": "1px solid #b0c4d1",
+                                    "color": "#ffffff"
                                   }
                                 }
-                              ]
+                              ],
+                              "style": {
+                                "display": "flex",
+                                "gap": "12px",
+                                "flex-wrap": "wrap"
+                              }
                             }
-                          ]
+                          ],
+                          "style": {
+                            "max-width": "1120px",
+                            "margin": "0 auto"
+                          }
                         }
-                      ]
+                      ],
+                      "style": {
+                        "background-color": "#102434",
+                        "color": "#ffffff",
+                        "padding": "88px 24px 72px"
+                      }
                     },
                     {
                       "id": "features-section",
@@ -186,7 +248,14 @@
                               "classes": [
                                 "demo-kicker"
                               ],
-                              "content": "01 / ВОЗМОЖНОСТИ"
+                              "content": "01 / ВОЗМОЖНОСТИ",
+                              "style": {
+                                "font-size": "13px",
+                                "letter-spacing": "2px",
+                                "font-weight": "700",
+                                "color": "#246651",
+                                "margin": "0 0 8px"
+                              }
                             },
                             {
                               "id": "features-title",
@@ -195,7 +264,13 @@
                               "classes": [
                                 "demo-section-title"
                               ],
-                              "content": "Соберите нужное приложение"
+                              "content": "Соберите нужное приложение",
+                              "style": {
+                                "font-size": "clamp(28px, 4vw, 44px)",
+                                "line-height": "1.2",
+                                "margin": "0 0 16px",
+                                "font-weight": "750"
+                              }
                             },
                             {
                               "id": "features-intro",
@@ -204,7 +279,13 @@
                               "classes": [
                                 "demo-copy"
                               ],
-                              "content": "Подключайте предметные модули и возможности платформы по требованиям проекта. Доступность зависит от сборки, настроек и полномочий."
+                              "content": "Подключайте предметные модули и возможности платформы по требованиям проекта. Доступность зависит от сборки, настроек и полномочий.",
+                              "style": {
+                                "font-size": "17px",
+                                "color": "#405665",
+                                "margin": "0 0 20px",
+                                "line-height": "1.6"
+                              }
                             },
                             {
                               "id": "features-grid",
@@ -229,7 +310,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "Контент и сайты"
+                                      "content": "Контент и сайты",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "feature-content-copy",
@@ -238,9 +325,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Fly Page Builder, страницы, медиа, категории, навигация и локализация."
+                                      "content": "Fly Page Builder, страницы, медиа, категории, навигация и локализация.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "feature-community",
@@ -257,7 +356,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "Сообщества"
+                                      "content": "Сообщества",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "feature-community-copy",
@@ -266,9 +371,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Блог, форум, обсуждения, модерация и ответы."
+                                      "content": "Блог, форум, обсуждения, модерация и ответы.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "feature-commerce",
@@ -285,7 +402,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "Commerce"
+                                      "content": "Commerce",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "feature-commerce-copy",
@@ -294,9 +417,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Каталог, корзина, заказы, цены, платежи и склад — модули для выбранного сценария."
+                                      "content": "Каталог, корзина, заказы, цены, платежи и склад — модули для выбранного сценария.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "feature-flex",
@@ -313,7 +448,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "Расширяемые данные"
+                                      "content": "Расширяемые данные",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "feature-flex-copy",
@@ -322,9 +463,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Flex: типизированные настраиваемые поля и контракты расширения."
+                                      "content": "Flex: типизированные настраиваемые поля и контракты расширения.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "feature-automation",
@@ -341,7 +494,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "Автоматизация"
+                                      "content": "Автоматизация",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "feature-automation-copy",
@@ -350,9 +509,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Workflow и Alloy: процессы, сценарии и интеграции с внешними системами."
+                                      "content": "Workflow и Alloy: процессы, сценарии и интеграции с внешними системами.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "feature-ai",
@@ -369,7 +540,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "AI и MCP"
+                                      "content": "AI и MCP",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "feature-ai-copy",
@@ -378,9 +555,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Адаптеры моделей, инструменты и агенты в рамках выданных полномочий."
+                                      "content": "Адаптеры моделей, инструменты и агенты в рамках выданных полномочий.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "feature-discovery",
@@ -397,7 +586,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "Поиск и SEO"
+                                      "content": "Поиск и SEO",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "feature-discovery-copy",
@@ -406,9 +601,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Поисковый индекс, таксономия, канонические маршруты и метаданные."
+                                      "content": "Поисковый индекс, таксономия, канонические маршруты и метаданные.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "feature-platform",
@@ -425,7 +632,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "Управление платформой"
+                                      "content": "Управление платформой",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "feature-platform-copy",
@@ -434,9 +647,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Арендаторы, роли, каналы, локали и выбор модулей."
+                                      "content": "Арендаторы, роли, каналы, локали и выбор модулей.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "feature-delivery",
@@ -453,7 +678,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "Надёжная доставка"
+                                      "content": "Надёжная доставка",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "feature-delivery-copy",
@@ -462,15 +693,41 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Транзакционный outbox, производные проекции, кеширование и наблюдаемость."
+                                      "content": "Транзакционный outbox, производные проекции, кеширование и наблюдаемость.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 }
-                              ]
+                              ],
+                              "style": {
+                                "display": "grid",
+                                "grid-template-columns": "repeat(auto-fit,minmax(220px,1fr))",
+                                "gap": "18px",
+                                "margin": "32px 0 0"
+                              }
                             }
-                          ]
+                          ],
+                          "style": {
+                            "max-width": "1120px",
+                            "margin": "0 auto"
+                          }
                         }
-                      ]
+                      ],
+                      "style": {
+                        "padding": "72px 24px",
+                        "background-color": "#f5f8fa"
+                      }
                     },
                     {
                       "id": "architecture-section",
@@ -495,7 +752,14 @@
                               "classes": [
                                 "demo-kicker"
                               ],
-                              "content": "02 / АРХИТЕКТУРА"
+                              "content": "02 / АРХИТЕКТУРА",
+                              "style": {
+                                "font-size": "13px",
+                                "letter-spacing": "2px",
+                                "font-weight": "700",
+                                "color": "#246651",
+                                "margin": "0 0 8px"
+                              }
                             },
                             {
                               "id": "architecture-title",
@@ -504,7 +768,13 @@
                               "classes": [
                                 "demo-section-title"
                               ],
-                              "content": "Contract-first Fluid Architecture"
+                              "content": "Contract-first Fluid Architecture",
+                              "style": {
+                                "font-size": "clamp(28px, 4vw, 44px)",
+                                "line-height": "1.2",
+                                "margin": "0 0 16px",
+                                "font-weight": "750"
+                              }
                             },
                             {
                               "id": "architecture-intro",
@@ -513,7 +783,13 @@
                               "classes": [
                                 "demo-copy"
                               ],
-                              "content": "Начните с модульного монолита; для поддерживаемых операций выбирайте независимого поставщика или другой транспорт без изменения бизнес-контракта."
+                              "content": "Начните с модульного монолита; для поддерживаемых операций выбирайте независимого поставщика или другой транспорт без изменения бизнес-контракта.",
+                              "style": {
+                                "font-size": "17px",
+                                "color": "#405665",
+                                "margin": "0 0 20px",
+                                "line-height": "1.6"
+                              }
                             },
                             {
                               "id": "architecture-grid",
@@ -538,7 +814,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "Rust и Tokio"
+                                      "content": "Rust и Tokio",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "arch-core-copy",
@@ -547,9 +829,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Типизированные контракты и асинхронное выполнение."
+                                      "content": "Типизированные контракты и асинхронное выполнение.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "arch-fba",
@@ -566,7 +860,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "Fluid Backend Architecture"
+                                      "content": "Fluid Backend Architecture",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "arch-fba-copy",
@@ -575,9 +875,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Владельцы данных, явные операции и сменяемые поставщики."
+                                      "content": "Владельцы данных, явные операции и сменяемые поставщики.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "arch-ffa",
@@ -594,7 +906,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "Fluid Frontend Architecture"
+                                      "content": "Fluid Frontend Architecture",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "arch-ffa-copy",
@@ -603,15 +921,41 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Согласованные модули UI, Leptos и Next.js, отделённые от транспортных адаптеров."
+                                      "content": "Согласованные модули UI, Leptos и Next.js, отделённые от транспортных адаптеров.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 }
-                              ]
+                              ],
+                              "style": {
+                                "display": "grid",
+                                "grid-template-columns": "repeat(auto-fit,minmax(220px,1fr))",
+                                "gap": "18px",
+                                "margin": "32px 0 0"
+                              }
                             }
-                          ]
+                          ],
+                          "style": {
+                            "max-width": "1120px",
+                            "margin": "0 auto"
+                          }
                         }
-                      ]
+                      ],
+                      "style": {
+                        "padding": "72px 24px",
+                        "background-color": "#e7f0f3"
+                      }
                     },
                     {
                       "id": "demo-section",
@@ -636,7 +980,14 @@
                               "classes": [
                                 "demo-kicker"
                               ],
-                              "content": "03 / ПОПРОБУЙТЕ"
+                              "content": "03 / ПОПРОБУЙТЕ",
+                              "style": {
+                                "font-size": "13px",
+                                "letter-spacing": "2px",
+                                "font-weight": "700",
+                                "color": "#246651",
+                                "margin": "0 0 8px"
+                              }
                             },
                             {
                               "id": "demo-title",
@@ -645,7 +996,13 @@
                               "classes": [
                                 "demo-section-title"
                               ],
-                              "content": "Эта витрина — пример работы платформы"
+                              "content": "Эта витрина — пример работы платформы",
+                              "style": {
+                                "font-size": "clamp(28px, 4vw, 44px)",
+                                "line-height": "1.2",
+                                "margin": "0 0 16px",
+                                "font-weight": "750"
+                              }
                             },
                             {
                               "id": "demo-intro",
@@ -654,7 +1011,13 @@
                               "classes": [
                                 "demo-copy"
                               ],
-                              "content": "Визуальные блоки этой страницы можно редактировать в Page Builder, затем просмотреть и опубликовать. В блоге — статьи о RusToK, на форуме — разделы и демонстрационные обсуждения."
+                              "content": "Визуальные блоки этой страницы можно редактировать в Page Builder, затем просмотреть и опубликовать. В блоге — статьи о RusToK, на форуме — разделы и демонстрационные обсуждения.",
+                              "style": {
+                                "font-size": "17px",
+                                "color": "#405665",
+                                "margin": "0 0 20px",
+                                "line-height": "1.6"
+                              }
                             },
                             {
                               "id": "demo-steps",
@@ -679,7 +1042,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "01. Редактируйте"
+                                      "content": "01. Редактируйте",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "demo-step-edit-copy",
@@ -688,9 +1057,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Откройте страницу в визуальном редакторе и измените её компоненты."
+                                      "content": "Откройте страницу в визуальном редакторе и измените её компоненты.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "demo-step-review",
@@ -707,7 +1088,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "02. Проверьте"
+                                      "content": "02. Проверьте",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "demo-step-review-copy",
@@ -716,9 +1103,21 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Предпросмотр и проверка документа до публикации."
+                                      "content": "Предпросмотр и проверка документа до публикации.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 },
                                 {
                                   "id": "demo-step-publish",
@@ -735,7 +1134,13 @@
                                       "classes": [
                                         "demo-card-title"
                                       ],
-                                      "content": "03. Публикуйте"
+                                      "content": "03. Публикуйте",
+                                      "style": {
+                                        "font-size": "21px",
+                                        "line-height": "1.3",
+                                        "margin": "0 0 10px",
+                                        "font-weight": "700"
+                                      }
                                     },
                                     {
                                       "id": "demo-step-publish-copy",
@@ -744,267 +1149,53 @@
                                       "classes": [
                                         "demo-copy"
                                       ],
-                                      "content": "Посетители получают опубликованный артефакт, а не черновик."
+                                      "content": "Посетители получают опубликованный артефакт, а не черновик.",
+                                      "style": {
+                                        "font-size": "17px",
+                                        "color": "#405665",
+                                        "margin": "0 0 20px",
+                                        "line-height": "1.6"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "border": "1px solid #d4e2e8",
+                                    "border-radius": "14px",
+                                    "padding": "24px",
+                                    "background-color": "#ffffff"
+                                  }
                                 }
-                              ]
+                              ],
+                              "style": {
+                                "display": "grid",
+                                "grid-template-columns": "repeat(auto-fit,minmax(220px,1fr))",
+                                "gap": "18px",
+                                "margin": "32px 0 0"
+                              }
                             }
-                          ]
+                          ],
+                          "style": {
+                            "max-width": "1120px",
+                            "margin": "0 auto"
+                          }
                         }
-                      ]
+                      ],
+                      "style": {
+                        "padding": "72px 24px",
+                        "background-color": "#f5f8fa"
+                      }
                     }
-                  ]
+                  ],
+                  "style": {
+                    "font-family": "system-ui, sans-serif",
+                    "color": "#102434",
+                    "background-color": "#f5f8fa",
+                    "line-height": "1.6"
+                  }
                 }
               }
             ],
-            "styles": [
-              {
-                "selectors": [
-                  {
-                    "name": "demo-root",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "font-family": "system-ui, sans-serif",
-                  "color": "#102434",
-                  "background-color": "#f5f8fa",
-                  "line-height": "1.6"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-container",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "max-width": "1120px",
-                  "margin": "0 auto"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-hero",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "background-color": "#102434",
-                  "color": "#ffffff",
-                  "padding": "88px 24px 72px"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-eyebrow",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "color": "#d1f4e7",
-                  "font-size": "13px",
-                  "font-weight": "700",
-                  "letter-spacing": "2px",
-                  "margin": "0 0 24px"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-title",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "font-size": "clamp(36px, 6vw, 72px)",
-                  "font-weight": "800",
-                  "line-height": "1.1",
-                  "max-width": "840px",
-                  "margin": "0 0 24px"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-lead",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "font-size": "20px",
-                  "max-width": "760px",
-                  "line-height": "1.6",
-                  "color": "#e1eaf1",
-                  "margin": "0 0 32px"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-actions",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "display": "flex",
-                  "gap": "12px",
-                  "flex-wrap": "wrap"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-link",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "display": "inline-block",
-                  "padding": "12px 22px",
-                  "border-radius": "8px",
-                  "font-weight": "700",
-                  "text-decoration": "none"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-primary",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "background-color": "#91e4c4",
-                  "color": "#102434"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-secondary",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "border": "1px solid #b0c4d1",
-                  "color": "#ffffff"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-section",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "padding": "72px 24px",
-                  "background-color": "#f5f8fa"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-architecture",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "padding": "72px 24px",
-                  "background-color": "#e7f0f3"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-kicker",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "font-size": "13px",
-                  "letter-spacing": "2px",
-                  "font-weight": "700",
-                  "color": "#246651",
-                  "margin": "0 0 8px"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-section-title",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "font-size": "clamp(28px, 4vw, 44px)",
-                  "line-height": "1.2",
-                  "margin": "0 0 16px",
-                  "font-weight": "750"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-copy",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "font-size": "17px",
-                  "color": "#405665",
-                  "margin": "0 0 20px",
-                  "line-height": "1.6"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-grid",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "display": "grid",
-                  "grid-template-columns": "repeat(auto-fit,minmax(220px,1fr))",
-                  "gap": "18px",
-                  "margin": "32px 0 0"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-card",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "border": "1px solid #d4e2e8",
-                  "border-radius": "14px",
-                  "padding": "24px",
-                  "background-color": "#ffffff"
-                }
-              },
-              {
-                "selectors": [
-                  {
-                    "name": "demo-card-title",
-                    "type": 2
-                  }
-                ],
-                "style": {
-                  "font-size": "21px",
-                  "line-height": "1.3",
-                  "margin": "0 0 10px",
-                  "font-weight": "700"
-                }
-              }
-            ],
+            "styles": [],
             "assets": []
           }
         },
@@ -1064,7 +1255,14 @@
                                   "classes": [
                                     "demo-eyebrow"
                                   ],
-                                  "content": "RUST + TOKIO / CONTRACT-FIRST"
+                                  "content": "RUST + TOKIO / CONTRACT-FIRST",
+                                  "style": {
+                                    "color": "#d1f4e7",
+                                    "font-size": "13px",
+                                    "font-weight": "700",
+                                    "letter-spacing": "2px",
+                                    "margin": "0 0 24px"
+                                  }
                                 },
                                 {
                                   "id": "hero-title",
@@ -1073,7 +1271,14 @@
                                   "classes": [
                                     "demo-title"
                                   ],
-                                  "content": "One platform. Many solutions."
+                                  "content": "One platform. Many solutions.",
+                                  "style": {
+                                    "font-size": "clamp(36px, 6vw, 72px)",
+                                    "font-weight": "800",
+                                    "line-height": "1.1",
+                                    "max-width": "840px",
+                                    "margin": "0 0 24px"
+                                  }
                                 },
                                 {
                                   "id": "hero-subtitle",
@@ -1082,7 +1287,14 @@
                                   "classes": [
                                     "demo-lead"
                                   ],
-                                  "content": "RusToK is a universal modular platform for websites, communities, commerce and business applications. This homepage was built with Fly Page Builder."
+                                  "content": "RusToK is a universal modular platform for websites, communities, commerce and business applications. This homepage was built with Fly Page Builder.",
+                                  "style": {
+                                    "font-size": "20px",
+                                    "max-width": "760px",
+                                    "line-height": "1.6",
+                                    "color": "#e1eaf1",
+                                    "margin": "0 0 32px"
+                                  }
                                 },
                                 {
                                   "id": "hero-cta-group",
@@ -1103,6 +1315,15 @@
                                       "content": "Read the blog",
                                       "attributes": {
                                         "href": "/modules/blog"
+                                      },
+                                      "style": {
+                                        "display": "inline-block",
+                                        "padding": "12px 22px",
+                                        "border-radius": "8px",
+                                        "font-weight": "700",
+                                        "text-decoration": "none",
+                                        "background-color": "#91e4c4",
+                                        "color": "#102434"
                                       }
                                     },
                                     {
@@ -1116,6 +1337,15 @@
                                       "content": "Visit the forum",
                                       "attributes": {
                                         "href": "/modules/forum"
+                                      },
+                                      "style": {
+                                        "display": "inline-block",
+                                        "padding": "12px 22px",
+                                        "border-radius": "8px",
+                                        "font-weight": "700",
+                                        "text-decoration": "none",
+                                        "border": "1px solid #b0c4d1",
+                                        "color": "#ffffff"
                                       }
                                     },
                                     {
@@ -1129,13 +1359,36 @@
                                       "content": "Source code",
                                       "attributes": {
                                         "href": "https://github.com/RusTokRs/RusTok"
+                                      },
+                                      "style": {
+                                        "display": "inline-block",
+                                        "padding": "12px 22px",
+                                        "border-radius": "8px",
+                                        "font-weight": "700",
+                                        "text-decoration": "none",
+                                        "border": "1px solid #b0c4d1",
+                                        "color": "#ffffff"
                                       }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "display": "flex",
+                                    "gap": "12px",
+                                    "flex-wrap": "wrap"
+                                  }
                                 }
-                              ]
+                              ],
+                              "style": {
+                                "max-width": "1120px",
+                                "margin": "0 auto"
+                              }
                             }
-                          ]
+                          ],
+                          "style": {
+                            "background-color": "#102434",
+                            "color": "#ffffff",
+                            "padding": "88px 24px 72px"
+                          }
                         },
                         {
                           "id": "features-section",
@@ -1160,7 +1413,14 @@
                                   "classes": [
                                     "demo-kicker"
                                   ],
-                                  "content": "01 / CAPABILITIES"
+                                  "content": "01 / CAPABILITIES",
+                                  "style": {
+                                    "font-size": "13px",
+                                    "letter-spacing": "2px",
+                                    "font-weight": "700",
+                                    "color": "#246651",
+                                    "margin": "0 0 8px"
+                                  }
                                 },
                                 {
                                   "id": "features-title",
@@ -1169,7 +1429,13 @@
                                   "classes": [
                                     "demo-section-title"
                                   ],
-                                  "content": "Compose the application you need"
+                                  "content": "Compose the application you need",
+                                  "style": {
+                                    "font-size": "clamp(28px, 4vw, 44px)",
+                                    "line-height": "1.2",
+                                    "margin": "0 0 16px",
+                                    "font-weight": "750"
+                                  }
                                 },
                                 {
                                   "id": "features-intro",
@@ -1178,7 +1444,13 @@
                                   "classes": [
                                     "demo-copy"
                                   ],
-                                  "content": "Select domain modules for your requirements. Availability depends on the build, tenant settings and authority."
+                                  "content": "Select domain modules for your requirements. Availability depends on the build, tenant settings and authority.",
+                                  "style": {
+                                    "font-size": "17px",
+                                    "color": "#405665",
+                                    "margin": "0 0 20px",
+                                    "line-height": "1.6"
+                                  }
                                 },
                                 {
                                   "id": "features-grid",
@@ -1203,7 +1475,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "Content and websites"
+                                          "content": "Content and websites",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "feature-content-copy",
@@ -1212,9 +1490,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Fly Page Builder, pages, media, categories, navigation and localization."
+                                          "content": "Fly Page Builder, pages, media, categories, navigation and localization.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "feature-community",
@@ -1231,7 +1521,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "Communities"
+                                          "content": "Communities",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "feature-community-copy",
@@ -1240,9 +1536,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Blog, forum, discussions, moderation and replies."
+                                          "content": "Blog, forum, discussions, moderation and replies.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "feature-commerce",
@@ -1259,7 +1567,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "Commerce"
+                                          "content": "Commerce",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "feature-commerce-copy",
@@ -1268,9 +1582,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Catalog, cart, orders, pricing, payments and inventory for selected profiles."
+                                          "content": "Catalog, cart, orders, pricing, payments and inventory for selected profiles.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "feature-flex",
@@ -1287,7 +1613,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "Extensible data"
+                                          "content": "Extensible data",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "feature-flex-copy",
@@ -1296,9 +1628,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Flex: typed custom fields and extension contracts."
+                                          "content": "Flex: typed custom fields and extension contracts.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "feature-automation",
@@ -1315,7 +1659,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "Automation"
+                                          "content": "Automation",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "feature-automation-copy",
@@ -1324,9 +1674,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Workflow and Alloy: processes, scripts and integrations."
+                                          "content": "Workflow and Alloy: processes, scripts and integrations.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "feature-ai",
@@ -1343,7 +1705,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "AI and MCP"
+                                          "content": "AI and MCP",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "feature-ai-copy",
@@ -1352,9 +1720,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Model adapters, tools and agents within granted authority."
+                                          "content": "Model adapters, tools and agents within granted authority.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "feature-discovery",
@@ -1371,7 +1751,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "Search and SEO"
+                                          "content": "Search and SEO",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "feature-discovery-copy",
@@ -1380,9 +1766,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Search index, taxonomy, canonical routes and metadata."
+                                          "content": "Search index, taxonomy, canonical routes and metadata.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "feature-platform",
@@ -1399,7 +1797,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "Platform management"
+                                          "content": "Platform management",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "feature-platform-copy",
@@ -1408,9 +1812,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Tenants, roles, channels, locales and module selection."
+                                          "content": "Tenants, roles, channels, locales and module selection.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "feature-delivery",
@@ -1427,7 +1843,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "Reliable delivery"
+                                          "content": "Reliable delivery",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "feature-delivery-copy",
@@ -1436,15 +1858,41 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Transactional outbox, derived projections, caching and observability."
+                                          "content": "Transactional outbox, derived projections, caching and observability.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "display": "grid",
+                                    "grid-template-columns": "repeat(auto-fit,minmax(220px,1fr))",
+                                    "gap": "18px",
+                                    "margin": "32px 0 0"
+                                  }
                                 }
-                              ]
+                              ],
+                              "style": {
+                                "max-width": "1120px",
+                                "margin": "0 auto"
+                              }
                             }
-                          ]
+                          ],
+                          "style": {
+                            "padding": "72px 24px",
+                            "background-color": "#f5f8fa"
+                          }
                         },
                         {
                           "id": "architecture-section",
@@ -1469,7 +1917,14 @@
                                   "classes": [
                                     "demo-kicker"
                                   ],
-                                  "content": "02 / ARCHITECTURE"
+                                  "content": "02 / ARCHITECTURE",
+                                  "style": {
+                                    "font-size": "13px",
+                                    "letter-spacing": "2px",
+                                    "font-weight": "700",
+                                    "color": "#246651",
+                                    "margin": "0 0 8px"
+                                  }
                                 },
                                 {
                                   "id": "architecture-title",
@@ -1478,7 +1933,13 @@
                                   "classes": [
                                     "demo-section-title"
                                   ],
-                                  "content": "Contract-first Fluid Architecture"
+                                  "content": "Contract-first Fluid Architecture",
+                                  "style": {
+                                    "font-size": "clamp(28px, 4vw, 44px)",
+                                    "line-height": "1.2",
+                                    "margin": "0 0 16px",
+                                    "font-weight": "750"
+                                  }
                                 },
                                 {
                                   "id": "architecture-intro",
@@ -1487,7 +1948,13 @@
                                   "classes": [
                                     "demo-copy"
                                   ],
-                                  "content": "Start with the modular monolith and select independent providers or transports for supported operations without changing the business contract."
+                                  "content": "Start with the modular monolith and select independent providers or transports for supported operations without changing the business contract.",
+                                  "style": {
+                                    "font-size": "17px",
+                                    "color": "#405665",
+                                    "margin": "0 0 20px",
+                                    "line-height": "1.6"
+                                  }
                                 },
                                 {
                                   "id": "architecture-grid",
@@ -1512,7 +1979,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "Rust and Tokio"
+                                          "content": "Rust and Tokio",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "arch-core-copy",
@@ -1521,9 +1994,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Typed contracts and asynchronous execution."
+                                          "content": "Typed contracts and asynchronous execution.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "arch-fba",
@@ -1540,7 +2025,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "Fluid Backend Architecture"
+                                          "content": "Fluid Backend Architecture",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "arch-fba-copy",
@@ -1549,9 +2040,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Data owners, explicit operations and replaceable providers."
+                                          "content": "Data owners, explicit operations and replaceable providers.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "arch-ffa",
@@ -1568,7 +2071,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "Fluid Frontend Architecture"
+                                          "content": "Fluid Frontend Architecture",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "arch-ffa-copy",
@@ -1577,15 +2086,41 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Consistent UI capabilities, Leptos and Next.js, separate from transport adapters."
+                                          "content": "Consistent UI capabilities, Leptos and Next.js, separate from transport adapters.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "display": "grid",
+                                    "grid-template-columns": "repeat(auto-fit,minmax(220px,1fr))",
+                                    "gap": "18px",
+                                    "margin": "32px 0 0"
+                                  }
                                 }
-                              ]
+                              ],
+                              "style": {
+                                "max-width": "1120px",
+                                "margin": "0 auto"
+                              }
                             }
-                          ]
+                          ],
+                          "style": {
+                            "padding": "72px 24px",
+                            "background-color": "#e7f0f3"
+                          }
                         },
                         {
                           "id": "demo-section",
@@ -1610,7 +2145,14 @@
                                   "classes": [
                                     "demo-kicker"
                                   ],
-                                  "content": "03 / TRY IT"
+                                  "content": "03 / TRY IT",
+                                  "style": {
+                                    "font-size": "13px",
+                                    "letter-spacing": "2px",
+                                    "font-weight": "700",
+                                    "color": "#246651",
+                                    "margin": "0 0 8px"
+                                  }
                                 },
                                 {
                                   "id": "demo-title",
@@ -1619,7 +2161,13 @@
                                   "classes": [
                                     "demo-section-title"
                                   ],
-                                  "content": "This storefront is the demonstration"
+                                  "content": "This storefront is the demonstration",
+                                  "style": {
+                                    "font-size": "clamp(28px, 4vw, 44px)",
+                                    "line-height": "1.2",
+                                    "margin": "0 0 16px",
+                                    "font-weight": "750"
+                                  }
                                 },
                                 {
                                   "id": "demo-intro",
@@ -1628,7 +2176,13 @@
                                   "classes": [
                                     "demo-copy"
                                   ],
-                                  "content": "Edit this page in Page Builder, preview your changes and publish. Explore articles about RusToK in the blog and sample discussions in the forum."
+                                  "content": "Edit this page in Page Builder, preview your changes and publish. Explore articles about RusToK in the blog and sample discussions in the forum.",
+                                  "style": {
+                                    "font-size": "17px",
+                                    "color": "#405665",
+                                    "margin": "0 0 20px",
+                                    "line-height": "1.6"
+                                  }
                                 },
                                 {
                                   "id": "demo-steps",
@@ -1653,7 +2207,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "01. Edit"
+                                          "content": "01. Edit",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "demo-step-edit-copy",
@@ -1662,9 +2222,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Open the page in the visual editor and modify its components."
+                                          "content": "Open the page in the visual editor and modify its components.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "demo-step-review",
@@ -1681,7 +2253,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "02. Review"
+                                          "content": "02. Review",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "demo-step-review-copy",
@@ -1690,9 +2268,21 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Preview and validate the document before publication."
+                                          "content": "Preview and validate the document before publication.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     },
                                     {
                                       "id": "demo-step-publish",
@@ -1709,7 +2299,13 @@
                                           "classes": [
                                             "demo-card-title"
                                           ],
-                                          "content": "03. Publish"
+                                          "content": "03. Publish",
+                                          "style": {
+                                            "font-size": "21px",
+                                            "line-height": "1.3",
+                                            "margin": "0 0 10px",
+                                            "font-weight": "700"
+                                          }
                                         },
                                         {
                                           "id": "demo-step-publish-copy",
@@ -1718,267 +2314,53 @@
                                           "classes": [
                                             "demo-copy"
                                           ],
-                                          "content": "Visitors receive the published artifact, not the draft."
+                                          "content": "Visitors receive the published artifact, not the draft.",
+                                          "style": {
+                                            "font-size": "17px",
+                                            "color": "#405665",
+                                            "margin": "0 0 20px",
+                                            "line-height": "1.6"
+                                          }
                                         }
-                                      ]
+                                      ],
+                                      "style": {
+                                        "border": "1px solid #d4e2e8",
+                                        "border-radius": "14px",
+                                        "padding": "24px",
+                                        "background-color": "#ffffff"
+                                      }
                                     }
-                                  ]
+                                  ],
+                                  "style": {
+                                    "display": "grid",
+                                    "grid-template-columns": "repeat(auto-fit,minmax(220px,1fr))",
+                                    "gap": "18px",
+                                    "margin": "32px 0 0"
+                                  }
                                 }
-                              ]
+                              ],
+                              "style": {
+                                "max-width": "1120px",
+                                "margin": "0 auto"
+                              }
                             }
-                          ]
+                          ],
+                          "style": {
+                            "padding": "72px 24px",
+                            "background-color": "#f5f8fa"
+                          }
                         }
-                      ]
+                      ],
+                      "style": {
+                        "font-family": "system-ui, sans-serif",
+                        "color": "#102434",
+                        "background-color": "#f5f8fa",
+                        "line-height": "1.6"
+                      }
                     }
                   }
                 ],
-                "styles": [
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-root",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "font-family": "system-ui, sans-serif",
-                      "color": "#102434",
-                      "background-color": "#f5f8fa",
-                      "line-height": "1.6"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-container",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "max-width": "1120px",
-                      "margin": "0 auto"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-hero",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "background-color": "#102434",
-                      "color": "#ffffff",
-                      "padding": "88px 24px 72px"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-eyebrow",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "color": "#d1f4e7",
-                      "font-size": "13px",
-                      "font-weight": "700",
-                      "letter-spacing": "2px",
-                      "margin": "0 0 24px"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-title",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "font-size": "clamp(36px, 6vw, 72px)",
-                      "font-weight": "800",
-                      "line-height": "1.1",
-                      "max-width": "840px",
-                      "margin": "0 0 24px"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-lead",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "font-size": "20px",
-                      "max-width": "760px",
-                      "line-height": "1.6",
-                      "color": "#e1eaf1",
-                      "margin": "0 0 32px"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-actions",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "display": "flex",
-                      "gap": "12px",
-                      "flex-wrap": "wrap"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-link",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "display": "inline-block",
-                      "padding": "12px 22px",
-                      "border-radius": "8px",
-                      "font-weight": "700",
-                      "text-decoration": "none"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-primary",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "background-color": "#91e4c4",
-                      "color": "#102434"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-secondary",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "border": "1px solid #b0c4d1",
-                      "color": "#ffffff"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-section",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "padding": "72px 24px",
-                      "background-color": "#f5f8fa"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-architecture",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "padding": "72px 24px",
-                      "background-color": "#e7f0f3"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-kicker",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "font-size": "13px",
-                      "letter-spacing": "2px",
-                      "font-weight": "700",
-                      "color": "#246651",
-                      "margin": "0 0 8px"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-section-title",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "font-size": "clamp(28px, 4vw, 44px)",
-                      "line-height": "1.2",
-                      "margin": "0 0 16px",
-                      "font-weight": "750"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-copy",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "font-size": "17px",
-                      "color": "#405665",
-                      "margin": "0 0 20px",
-                      "line-height": "1.6"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-grid",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "display": "grid",
-                      "grid-template-columns": "repeat(auto-fit,minmax(220px,1fr))",
-                      "gap": "18px",
-                      "margin": "32px 0 0"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-card",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "border": "1px solid #d4e2e8",
-                      "border-radius": "14px",
-                      "padding": "24px",
-                      "background-color": "#ffffff"
-                    }
-                  },
-                  {
-                    "selectors": [
-                      {
-                        "name": "demo-card-title",
-                        "type": 2
-                      }
-                    ],
-                    "style": {
-                      "font-size": "21px",
-                      "line-height": "1.3",
-                      "margin": "0 0 10px",
-                      "font-weight": "700"
-                    }
-                  }
-                ],
+                "styles": [],
                 "assets": []
               }
             }

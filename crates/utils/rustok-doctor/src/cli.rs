@@ -322,7 +322,7 @@ fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, St
             format!("git diff against {reference}"),
         ));
     }
-    let mut files = discovery::FilesystemSelection::default();
+    let mut files = discovery::PathSelection::default();
     let description;
     if let Some(names) = &options.crate_names {
         for path in discovery::crates(root, names)? {

@@ -1,31 +1,15 @@
 ﻿name: Navigation Translation Target PostgreSQL Evidence
 
 on:
-  pull_request:
-    paths:
-      - "crates/modules/rustok-navigation/**"
-      - "crates/modules/rustok-translation-targets/**"
-      - "crates/modules/rustok-outbox/**"
-      - "docs/modules/translation-implementation-plan.md"
-      - "crates/modules/rustok-translation/docs/implementation-plan.md"
-      - ".github/workflows/navigation-translation-target-postgres.yml"
-  push:
-    branches:
-      - main
-    paths:
-      - "crates/modules/rustok-navigation/**"
-      - "crates/modules/rustok-translation-targets/**"
-      - "crates/modules/rustok-outbox/**"
-      - "docs/modules/translation-implementation-plan.md"
-      - "crates/modules/rustok-translation/docs/implementation-plan.md"
-      - ".github/workflows/navigation-translation-target-postgres.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 11 * * 4"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:

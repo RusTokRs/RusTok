@@ -1,7 +1,6 @@
 use anyhow::{Context, anyhow};
 use rustok_modules::{
-    ModuleControlPlane, ModuleGovernancePublishRequestStatusSnapshot,
-    ModuleGovernanceValidationStageSnapshot, SeaOrmModuleGovernanceService,
+    ModuleControlPlane, ModuleGovernancePublishRequestStatusSnapshot, SeaOrmModuleGovernanceService,
 };
 use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
@@ -97,6 +96,7 @@ pub struct RegistryArtifactUpload {
 /// authenticated authority rather than accepting them from the payload.
 #[derive(Debug, Clone)]
 pub struct RegistryExternalPrebuiltStageInput {
+    pub expected_revision: i64,
     pub context: rustok_modules::ModuleCommandContext,
     pub artifact_digest: String,
     pub source_evidence: rustok_modules::ModuleExternalSourceEvidence,
@@ -113,6 +113,7 @@ pub struct RegistryExternalPrebuiltStageInput {
 /// this cross-owner promotion point.
 #[derive(Debug, Clone)]
 pub struct RegistryPlatformBuildStageInput {
+    pub expected_revision: i64,
     pub context: rustok_modules::ModuleCommandContext,
     pub build_request_id: Uuid,
 }
@@ -122,6 +123,7 @@ pub struct RegistryPlatformBuildStageInput {
 /// derives it under the publish-request lock before creating immutable evidence.
 #[derive(Debug, Clone)]
 pub struct RegistryAuthorSignatureEvidenceInput {
+    pub expected_revision: i64,
     pub context: rustok_modules::ModuleCommandContext,
     pub evidence_reference: String,
     pub signature_digest_sha256: String,
@@ -145,7 +147,7 @@ pub struct RegistryValidationQueueResult {
 #[derive(Debug, Clone)]
 pub struct RegistryValidationStageReportResult {
     pub status: ModuleGovernancePublishRequestStatusSnapshot,
-    pub stage: ModuleGovernanceValidationStageSnapshot,
+    pub stage_status: String,
 }
 
 #[derive(Debug, Clone)]

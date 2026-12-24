@@ -57,10 +57,10 @@ rustok-cli starter import --tenant-slug demo --starter default --email admin@dem
 
 ### 3.2 CLI Tenant Provisioning (`rustok-cli seed apply`)
 
-The `demo` environment with `dev` profile selects the default blueprint automatically. Use `--starter none` to opt out. Local and test environments remain opt-in; production seed is prohibited:
+The `demo` environment with `dev` profile selects the default blueprint automatically. Use `--starter none` to opt out. Local and test environments remain opt-in; the standalone production Dev seed is prohibited. A first-install plan can explicitly request owner content using `install apply --import-demo-data true` under Minimal, without development principals:
 
 ```bash
-rustok-cli seed apply --environment demo --tenant-slug demo --profile dev
+rustok-cli seed apply --environment demo --tenant-slug demo --profile dev --enable-modules pages,page_builder,blog,forum,taxonomy,navigation
 ```
 
 ### 3.3 Web Installer & Admin GraphQL Mutation (`importStarter`)
@@ -223,3 +223,19 @@ Before concluding any task involving starter blueprints or demo data:
 | **Header navigation empty on Storefront** | Menu was created in database but not bound to channel location slot. | Call `MenuBindingService::bind(tenant_id, channel_id, location, menu_id)`. |
 | **`BlogError::AuthorRequired` during CLI import** | CLI run has `security.user_id = None`. | Supply the actual active tenant administrator to the importer. |
 | **Foreign key error on category** | Topic or post created before category. | Respect topological order: categories and taxonomy terms are always created first. |
+
+
+### Reviewed homepage publication and repeat import
+
+Published Starter landings are prevalidated by the Pages owner's canonical
+static sanitizer before other Starter owners write. Actual publication still
+requires the full reviewed-runtime gate and the durable Page publish receipt.
+A freshly created and verified Starter page may assign its homepage. A repeat
+import never recreates an absent Channel slot: a non-legacy clear and an
+interrupted assignment are indistinguishable. A current matching publication
+receipt identifies a safe replay; missing assignments require explicit operator
+reconciliation. An explicitly assigned or cleared Channel slot is never
+overwritten. A same-slug draft or separately changed publication without
+current receipt is preserved and reported for reconciliation; Starter will not
+take ownership of it, overwrite the source, or silently publish it. This is not general cross-owner rollback
+or cleanup of deleted examples.

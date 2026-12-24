@@ -232,6 +232,181 @@ retains the exact scope and limits. The canonical documentation gate was also at
 on wider ADR-registry/topology/missing-link drift outside this context slice; the 336 scoped local
 links and 24 new source-heading references resolve. Neither global governance gate is called passed.
 
+## Independent Rust, dependency and workflow checks
+
+RusToK uses established tools independently; Doctor supplements them with
+repository-specific checks rather than replacing their analyses. The central
+[CI workflow](../../.github/workflows/ci.yml) preserves separate formatting,
+Clippy, compile, documentation, test/coverage, dependency, workflow and
+Doctor jobs. The full aggregate `CI Success` still requires every job,
+including formatting and workflow quality through reusable workflows; a
+successful quick run is not full CI evidence. Full CI runs by manual
+dispatch and twice daily on the current default-branch snapshot (04:37 and
+16:37 UTC), not automatically on direct push or PR. Independent quick
+workflows run on relevant main-branch and PR file changes or manual dispatch:
+
+- [Rust Formatting](../../.github/workflows/rust-format.yml): workspace
+  manifest parsing and rustfmt for Rust, Cargo and toolchain/format config changes.
+- [Workflow Quality](../../.github/workflows/workflow-quality.yml): action pins,
+  verifier unit tests and actionlint when workflows, verifier or root package
+  scripts change.
+
+The same jobs run within full CI through `workflow_call`, without duplicating
+their commands. Doctor's observation-only selected repository corpus runs on
+scheduled or manually dispatched main CI. Its focused
+[Doctor PR Hygiene](../../.github/workflows/doctor-pr.yml) gate is separate
+from full CI and only evaluates new findings on relevant Rust/manifest PRs;
+the full Doctor test suite is not repeated on the PR gate.
+[Repository Hardening](../../.github/workflows/hardening-gates.yml),
+[Ecommerce Hardening](../../.github/workflows/ecommerce-hardening.yml),
+[Browser E2E](../../.github/workflows/browser-e2e.yml) and
+[Rust-hosted Browser Smoke](../../.github/workflows/rust-host-browser-smoke.yml)
+run only by manual dispatch or on staggered daily UTC schedules (04:57,
+05:07, 05:17 and 05:37 respectively). Browser E2E also has a `demo_only`
+manual input for the independent Next production home/Blog/Forum fixture smoke;
+it does not run the broad matrix or admit deployed runtime evidence.
+[Tenant Isolation Smoke](../../.github/workflows/tenant-isolation-smoke.yml)
+uses the existing Rust-host reusable suite manually or at 06:07 UTC. Required
+repository ruleset and migration-approval evaluators are unchanged.
+Dependency-specific checks on manifest/lockfile changes, release workflows,
+and required repository approval evaluators retain their own triggers.
+
+### Owner evidence scheduling
+
+Owner-specific compilation, PostgreSQL, multi-replica, Redis, Windows and
+WASM evidence is costly and should not automatically compete with agents'
+focused dispatches. The first owner workflow batch uses staggered weekly
+slots (07:11–13:11 UTC across the seven days) and manual dispatch:
+
+- 34 whole runtime suites: cache feature/memory, cache and worker/Redis
+  hardening, event runtime/journal, field-definition and locale cache,
+  marketplace cache/listing/seller, Groups moderation and Forum ACL
+  runtime, registered Translation targets and policy/retention PostgreSQL,
+  Translation composition, tenant background, scaffolding, Windows native
+  deployment, and Leptos cart boundaries.
+- 11 mixed suites: Forum locale/read-model/binding/backfill; Groups
+  moderation adapter; Taxonomy Flex donor and PostgreSQL; Index contract,
+  storage smoke and Product current-schema promotion; RBAC runtime.
+  Their existing path-triggered source-contract jobs remain automatic.
+  Compilation, database/runtime jobs and full evidence gates execute only on
+  weekly schedule or manual dispatch. Skipped runtime/gate jobs on a source
+  check do not constitute runtime success.
+
+Every existing test, source verifier, toolchain, artifact and runtime gate
+condition is retained; no automatic source-only job can publish a full
+runtime-gate success. Manual runs at different revisions are isolated in
+concurrency groups where the workflow has concurrency control. Dispatch
+from a ref pointing to the revision under review and verify the checked-out
+SHA and evidence metadata, for example:
+
+```sh
+gh workflow run groups-moderation-subject-postgres.yml --ref <branch-or-tag>
+gh workflow run taxonomy-postgres-evidence.yml --ref <branch-or-tag>
+```
+
+A weekly snapshot is not exact evidence for an arbitrary earlier revision.
+A change to a fingerprinted runtime input still requires a fresh successful
+run for that revision. Existing historical run IDs and evidence receipts
+are not rewritten. Workflows with strict push-only exact-main receipt
+contracts (notably Pages artifact recovery), PR-diff-specific admission
+checks, release/migration authority checks and the remaining owner-specific
+suites are unchanged pending separate contract-aware review.
+
+These are reproducible local commands with the pinned workspace toolchain:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+cargo clippy --locked --workspace --all-targets --all-features --no-deps -- -D warnings
+# Additional diagnostic review; not an additional blanket lint gate.
+bash scripts/ci/clippy-review.sh
+cargo check --locked --workspace --all-targets --all-features
+cargo doc --locked --workspace --all-features --no-deps
+cargo audit
+cargo deny --locked --all-features check
+rustup toolchain install nightly-2026-11-28 --profile minimal --no-self-update
+cargo +nightly-2026-11-28 udeps --workspace --all-targets --all-features --locked
+node --test scripts/verify/verify-workflow-action-pins.test.mjs
+npm run verify:workflow-action-pins
+actionlint -shellcheck='' -pyflakes=''
+```
+
+Use cargo-audit 0.22.2, cargo-deny 0.22.2, cargo-udeps 0.1.61,
+actionlint 1.7.12, Typos 1.53.0, cargo-nextest 0.9.154 and cargo-llvm-cov
+0.9.4 for matching CI tool versions. Rustfmt uses the workspace Rust 1.100.1
+toolchain and standard formatting; it has no custom formatting config.
+Nextest runs all workspace targets with all features, no fail-fast, and
+PostgreSQL; rustdoc tests are separate. LLVM line coverage is checked against
+the existing 75% minimum in `scripts/ci/coverage-threshold.env`.
+The spell checker uses only the canonical `typos.toml` config.
+
+### Clippy strict baseline and extended review
+
+Clippy's default `all` set (correctness, suspicious, complexity, performance
+and style) remains strict through `-D warnings`. The workspace adds nine deny
+lints for debugging, incomplete implementation, output, float handling and
+discarded must-use results. Locked workspace metadata confirms all 273 root
+members inherit this policy at the configuration checkpoint. Strict CI
+independently checks default and all features; neither profile proves the entire feature powerset or standalone
+excluded/vendored packages. Existing owner-level minimal-feature and WASM
+checks are not replaced.
+
+The [extended review workflow](../../.github/workflows/clippy-review.yml) runs
+daily at 06:37 UTC and on manual dispatch. The distinct
+[review configuration](../../scripts/ci/clippy-review/clippy.toml) exercises
+12 arguments, a 512-byte error, 5 enum names, type complexity 500 and a
+1024-byte enum variant size (strict compatibility thresholds are 32, 4096,
+16, 1000 and 4096 respectively). It also requests targeted diagnostics for
+potentially lossy casts, fallible `From`, oversized futures, forgotten
+destructors and undocumented unsafe blocks. These selected warnings are
+visible in the uploaded compiler log; unrelated compiler/strict lint failures
+still fail the review run. There is no broad lint cap, auto-fix or
+`continue-on-error`. The strict profile is not weakened. Promote diagnostics
+to errors individually after triaging representative results; do not enable
+all of pedantic, nursery or restriction. See the official
+[Clippy lint groups](https://doc.rust-lang.org/clippy/lints.html).
+
+ The pinned GitHub action
+references remain checked even for subdirectory actions. The structural
+actionlint gate does not yet imply complete shell/Python script lint
+coverage. The scheduled [dependency workflow](../../.github/workflows/dependencies.yml)
+runs RustSec, dependency-policy checks, the exception-expiry verifier and
+outdated dependency reporting independently. Do not suppress advisory
+reports without documented evidence in the existing
+[exception register](../security/advisory-exceptions.md).
+
+The [npm Dependency Audit workflow](../../.github/workflows/npm-dependencies.yml)
+discovers tracked package-lock.json roots, then audits each without
+installation or package lifecycle scripts. It runs when manifests or
+lockfiles change and on a weekly schedule. Locally, run in each lockfile
+directory:
+
+```bash
+npm audit --package-lock-only --ignore-scripts --include=dev --audit-level=high
+```
+
+The audit reports all severity levels; high or critical findings make the
+job fail. It does not run automatic dependency fixes. Results are distinct
+from application compile/test or exploitability evidence.
+
+The [CodeQL Advanced workflow](../../.github/workflows/codeql.yml) is the
+independent SAST entry point. It analyzes Actions, Rust, JavaScript/TypeScript
+and Python with `build-mode: none`, pinned actions, scheduled runs at 03:17
+and 15:17 UTC, and manual dispatch. Managed Default Setup must remain disabled
+to avoid blocking advanced SARIF uploads. Consult GitHub's
+[advanced setup instructions](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configuring-advanced-setup-for-code-scanning).
+Check actual language jobs and scanned-file coverage in Code scanning Tool
+status, not just a green workflow or the configured matrix. The
+[quality verification plan](platform-quality-operations-verification-plan.md)
+distinguishes configured coverage from executed evidence.
+
+The following are not established by enabling a scanner: coverage of all
+feature combinations, clean advisory results, proof of unsafe-code
+correctness, or complete security coverage. Keep owner-specific test
+evidence and prospective Miri/Kani or additional scanner work separate
+from the shipped baseline, and select additional tools only for
+demonstrated coverage gaps.
+
 ## Documentation & ADR Governance Verification
 
 Platform documentation currency, links, metadata, and ADR governance are checked with:

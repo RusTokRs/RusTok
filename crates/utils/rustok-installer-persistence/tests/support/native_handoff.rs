@@ -466,6 +466,73 @@ impl Fixture {
         Ok(())
     }
 
+    /// Inspect actual public owner projections through the active fixture ingress,
+    /// without the administrator token. Both modes must admit the same owners.
+    pub(super) async fn verify_installed_content_demo(
+        port: u16,
+        import_demo: bool,
+    ) -> Result<(), Box<dyn Error>> {
+        let data = Self::install_fixture_json(
+            port,
+            "/api/graphql",
+            None,
+            serde_json::json!({
+                "query": "{ storefrontEnabledModules(limit: 100) }"
+            }),
+        )
+        .await?;
+        assert!(data["errors"].is_null(), "public module admission failed");
+        let modules = data["data"]["storefrontEnabledModules"]
+            .as_array()
+            .ok_or("missing effective modules")?;
+        for module in ["pages", "page_builder", "blog", "forum", "taxonomy", "navigation"] {
+            assert!(modules.iter().any(|item| item.as_str() == Some(module)), "{module} not enabled");
+        }
+
+        for (locale, headline) in [
+            ("en", "One platform. Many solutions."),
+            ("ru", "Одна платформа. Множество решений."),
+        ] {
+            let response = Self::install_fixture_json(
+                port,
+                "/api/graphql",
+                None,
+                serde_json::json!({
+                    "query": "query DemoPublic($locale: String!) { storefrontHomePage(locale: $locale) { title landing { locale html css artifactHash } } publicBlogPosts(filter: {locale: $locale, perPage: 20}) { items { slug effectiveLocale } nextCursor } forumStorefrontAudienceTopics(locale: $locale, perPage: 20) { items { slug } nextCursor } }",
+                    "variables": {"locale": locale}
+                }),
+            )
+            .await?;
+            assert!(response["errors"].is_null(), "public demo projection failed for {locale}");
+            let data = &response["data"];
+            let home = &data["storefrontHomePage"];
+            let blog = &data["publicBlogPosts"];
+            let forum = &data["forumStorefrontAudienceTopics"];
+            let posts = blog["items"].as_array().ok_or("missing public Blog items")?;
+            let topics = forum["items"].as_array().ok_or("missing public Forum items")?;
+            assert!(blog["nextCursor"].is_null());
+            assert!(forum["nextCursor"].is_null());
+            if import_demo {
+                let landing = &home["landing"];
+                assert_eq!(landing["locale"], locale);
+                let html = landing["html"].as_str().ok_or("missing published homepage markup")?;
+                assert!(html.contains(headline));
+                assert!(html.contains("/modules/blog") && html.contains("/modules/forum"));
+                assert!(landing["css"].as_str().is_some_and(|css| css.contains("background-color:#102434")));
+                assert!(landing["artifactHash"].as_str().is_some_and(|hash| !hash.is_empty()));
+                assert_eq!(posts.len(), 5);
+                assert!(posts.iter().any(|post| post["slug"] == "welcome-to-rustok" && post["effectiveLocale"] == locale));
+                assert_eq!(topics.len(), 4);
+                assert!(topics.iter().any(|topic| topic["slug"] == "welcome-to-forum"));
+            } else {
+                assert!(home.is_null(), "demo-off installation assigned a homepage");
+                assert!(posts.is_empty(), "demo-off installation published Blog posts");
+                assert!(topics.is_empty(), "demo-off installation published Forum topics");
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn verify_installed_login(
         port: u16,
         password: &str,
@@ -510,11 +577,11 @@ impl Fixture {
         let mut response = String::new();
         timeout(
             Duration::from_secs(8),
-            conn.take(32768).read_to_string(&mut response),
+            conn.take(262144).read_to_string(&mut response),
         )
         .await??;
         if !response.starts_with("HTTP/1.1 200 ") {
-            return Err("installed administrator HTTP verification failed".into());
+            return Err("installed HTTP verification failed".into());
         }
         let (_, body) = response
             .split_once("\r\n\r\n")

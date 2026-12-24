@@ -3,6 +3,7 @@
 use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
 
 use super::helpers::*;
+use super::mapping::governance_actor_can_manage_request_principals;
 use super::receipts::*;
 use super::validation_evidence::*;
 use super::validation_work_items::*;
@@ -56,6 +57,27 @@ impl SeaOrmModuleGovernanceService {
         let current_revision: i64 = request
             .try_get("", "revision")
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+        if !command.actor_can_manage_modules {
+            // Request row is already locked. Recheck the live owner binding,
+            // even when the command is an exact receipt replay.
+            let principals = tx.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT CAST(requested_by_principal AS TEXT) AS requested_by_principal, CAST(publisher_principal AS TEXT) AS publisher_principal FROM registry_publish_requests WHERE id = {}", mark(1)),
+                vec![request_id.clone().into()],
+            )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
+            let requested = required_json_text(&principals, "requested_by_principal")?;
+            let publisher = optional_json_text(&principals, "publisher_principal")?;
+            let owner = governance_owner_principal_for_slug(&tx, backend, &slug, true).await?;
+            if !governance_actor_can_manage_request_principals(
+                &requested,
+                publisher.as_ref(),
+                owner.as_ref(),
+                &command.actor_principal,
+                false,
+            ) {
+                return Err(ModuleGovernanceError::PublishRequestValidationUnauthorized);
+            }
+        }
         if let Some(result) = validation_job_enqueue_replay(&tx, backend, &command).await? {
             tx.commit().await.map_err(store_error)?;
             return Ok(result);
@@ -75,7 +97,10 @@ impl SeaOrmModuleGovernanceService {
         if matches!(
             status.as_str(),
             "draft" | "changes_requested" | "on_hold" | "approved" | "published"
-        ) || (status == "rejected" && !command.allow_rejected_retry)
+        ) || (status == "rejected"
+            && (!command.allow_rejected_retry
+                || !rejected_request_retry_allowed(&tx, backend, &request_id).await?))
+            || (status != "rejected" && command.allow_rejected_retry)
         {
             return Err(ModuleGovernanceError::PublishRequestCannotQueueValidation(
                 status,

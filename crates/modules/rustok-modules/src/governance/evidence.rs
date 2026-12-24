@@ -1,14 +1,14 @@
 //! Author signature evidence, build attestations, and platform admission recording.
 
-use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, Value};
 
 use super::admissions::*;
 use super::helpers::*;
 use super::mapping::*;
 use super::receipts::*;
+use super::receipts_reviews::lock_publish_request;
 use super::staging_alloy::*;
 use super::staging_external::*;
-use super::validation_evidence::*;
 use super::validation_work_items::*;
 use super::*;
 
@@ -35,33 +35,6 @@ impl SeaOrmModuleGovernanceService {
             },
             None,
             Some(&command),
-            None,
-        )
-        .await
-    }
-
-    /// Records an independent platform marketplace-approval decision for the
-    /// exact artifact currently attached to an approved publish request.
-    pub async fn record_marketplace_approval_evidence(
-        &self,
-        command: ModuleMarketplaceApprovalEvidenceCommand,
-    ) -> Result<ModulePublicationEvidenceResult, ModuleGovernanceError> {
-        command.validate()?;
-        self.record_publication_evidence_inner(
-            ModulePublicationEvidenceCommand {
-                request_id: command.request_id.clone(),
-                expected_revision: command.expected_revision,
-                authority: ModulePublicationEvidenceAuthority::MarketplaceApproval,
-                subject_digest_sha256: "0".repeat(64),
-                evidence_reference: String::new(),
-                issuer_identity: String::new(),
-                policy_revision: MARKETPLACE_APPROVAL_POLICY_REVISION.to_string(),
-                signature_digest_sha256: None,
-                actor_principal: command.actor_principal.clone(),
-            },
-            None,
-            None,
-            Some(&command),
         )
         .await
     }
@@ -73,7 +46,7 @@ impl SeaOrmModuleGovernanceService {
         command: ModuleBuildServiceAttestationCommand,
     ) -> Result<ModulePublicationEvidenceResult, ModuleGovernanceError> {
         command.validate()?;
-        self.record_publication_evidence_inner(command.publication_evidence()?, None, None, None)
+        self.record_publication_evidence_inner(command.publication_evidence()?, None, None)
             .await
     }
 
@@ -104,7 +77,7 @@ impl SeaOrmModuleGovernanceService {
         let artifact_origin = ModulePublicationArtifactOrigin::parse(&artifact_origin)
             .ok_or(ModuleGovernanceError::PublishRequestArtifactOriginUnclassified)?;
         let evidence = command.publication_evidence(artifact_origin)?;
-        self.record_publication_evidence_inner(evidence, Some(&command), None, None)
+        self.record_publication_evidence_inner(evidence, Some(&command), None)
             .await
     }
 
@@ -113,29 +86,27 @@ impl SeaOrmModuleGovernanceService {
         mut command: ModulePublicationEvidenceCommand,
         platform_admission: Option<&ModulePlatformAdmissionCommand>,
         author_signature: Option<&ModuleAuthorSignatureEvidenceCommand>,
-        marketplace_approval: Option<&ModuleMarketplaceApprovalEvidenceCommand>,
     ) -> Result<ModulePublicationEvidenceResult, ModuleGovernanceError> {
-        let tx = self.db.begin().await.map_err(store_error)?;
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&tx)
             .await
             .map_err(store_error)?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
         let now = backend.now_sql();
-        let request_lock = if backend == SupportedBackend::Postgres {
-            " FOR UPDATE"
-        } else {
-            ""
-        };
+        lock_publish_request(&tx, backend, &command.request_id).await?;
         let request = tx
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
                     "SELECT slug, version, revision, status, artifact_origin, artifact_checksum_sha256, \
                             CAST(requested_by_principal AS TEXT) AS requested_by_principal, \
-                            CAST(publisher_principal AS TEXT) AS publisher_principal \
-                     FROM registry_publish_requests WHERE id = {}{request_lock}",
-                    mark(1),
+                            CAST(publisher_principal AS TEXT) AS publisher_principal, \
+                            {attachment} AS attachment_revision \
+                     FROM registry_publish_requests r WHERE r.id = {}",
+                    mark(1), attachment = current_attachment_revision_sql("r"),
                 ),
                 vec![command.request_id.clone().into()],
             ))
@@ -167,33 +138,16 @@ impl SeaOrmModuleGovernanceService {
                 return Err(ModuleGovernanceError::PublishRequestAuthorSignatureUnauthorized);
             }
         }
-        if let Some(marketplace_approval) = marketplace_approval {
-            let requested_by_principal = required_json_text(&request, "requested_by_principal")?;
-            let publisher_principal = optional_json_text(&request, "publisher_principal")?;
-            if !marketplace_approval.actor_can_manage_modules
-                || marketplace_approval.actor_principal == requested_by_principal
-                || publisher_principal
-                    .as_ref()
-                    .is_some_and(|publisher| publisher == &marketplace_approval.actor_principal)
-            {
-                return Err(ModuleGovernanceError::PublishRequestMarketplaceApprovalUnauthorized);
-            }
-            if status != "approved" {
-                return Err(
-                    ModuleGovernanceError::PublishRequestCannotRecordPublicationEvidence(status),
-                );
-            }
-            let subject_digest_sha256: Option<String> = request
-                .try_get("", "artifact_checksum_sha256")
-                .map_err(store_error)?;
-            let subject_digest_sha256 = subject_digest_sha256
-                .filter(|digest| is_sha256_hex(digest))
-                .ok_or(ModuleGovernanceError::PublishRequestMissingArtifactChecksum)?;
-            command = marketplace_approval.publication_evidence(
-                subject_digest_sha256,
-                validation_stage_actor_label(&marketplace_approval.actor_principal)?,
-            );
-        }
+        let attachment_revision = if author_signature.is_some() {
+            Some(
+                request
+                    .try_get::<Option<i64>>("", "attachment_revision")
+                    .map_err(store_error)?
+                    .ok_or(ModuleGovernanceError::PublishRequestArtifactAttachmentUnproven)?,
+            )
+        } else {
+            None
+        };
         let author_signature_receipt = if let Some(author_signature) = author_signature {
             let subject_digest_sha256: Option<String> = request
                 .try_get("", "artifact_checksum_sha256")
@@ -205,6 +159,8 @@ impl SeaOrmModuleGovernanceService {
             let receipt = AuthorSignatureEvidenceReceipt {
                 command: author_signature,
                 subject_digest_sha256,
+                attachment_revision: attachment_revision
+                    .ok_or(ModuleGovernanceError::PublishRequestArtifactAttachmentUnproven)?,
             };
             if let Some(result) = author_signature_evidence_replay(&tx, backend, &receipt).await? {
                 tx.commit().await.map_err(store_error)?;
@@ -214,7 +170,19 @@ impl SeaOrmModuleGovernanceService {
         } else {
             None
         };
-        if status == "rejected" {
+        if author_signature.is_some() && command.expected_revision != request_revision {
+            return Err(publish_request_revision_conflict(
+                &tx,
+                backend,
+                &command.request_id,
+                command.expected_revision,
+            )
+            .await?);
+        }
+        if status == "rejected"
+            || (author_signature.is_some()
+                && !matches!(status.as_str(), "submitted" | "validating" | "approved"))
+        {
             return Err(
                 ModuleGovernanceError::PublishRequestCannotRecordPublicationEvidence(status),
             );
@@ -272,17 +240,34 @@ impl SeaOrmModuleGovernanceService {
         }
 
         let authority = command.authority.as_str();
-        let evidence_digest_sha256 = publication_evidence_digest_sha256(&command);
+        let evidence_digest_sha256 = match attachment_revision {
+            Some(generation) => author_signature_evidence_digest_sha256(&command, generation),
+            None => publication_evidence_digest_sha256(&command),
+        };
         let evidence_id = self.infrastructure.prefixed_id("rpe");
-        let inserted = tx
+        // The author evidence table rejects replacement of existing immutable
+        // facts even on SQLite INSERT OR REPLACE. Deduplicate under the request lock.
+        let existing_author = if attachment_revision.is_some() {
+            tx.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT id FROM registry_publication_evidence WHERE request_id = {} AND evidence_digest_sha256 = {}", mark(1), mark(2)),
+                vec![command.request_id.clone().into(), evidence_digest_sha256.clone().into()],
+            )).await.map_err(store_error)?.is_some()
+        } else {
+            false
+        };
+        let inserted = if existing_author {
+            false
+        } else {
+            tx
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
                     "INSERT INTO registry_publication_evidence \
                  (id, request_id, authority, subject_digest_sha256, evidence_reference, \
                   issuer_identity, policy_revision, signature_digest_sha256, evidence_digest_sha256, \
-                  recorded_by_principal, created_at) \
-                 VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now}) \
+                  recorded_by_principal, attachment_revision, created_at) \
+                 VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now}) \
                  ON CONFLICT (request_id, evidence_digest_sha256) DO NOTHING",
                     mark(1),
                     mark(2),
@@ -293,7 +278,7 @@ impl SeaOrmModuleGovernanceService {
                     mark(7),
                     mark(8),
                     mark(9),
-                    mark(10),
+                    mark(10), mark(11),
                 ),
                 vec![
                     evidence_id.clone().into(),
@@ -306,10 +291,12 @@ impl SeaOrmModuleGovernanceService {
                     command.signature_digest_sha256.clone().into(),
                     evidence_digest_sha256.clone().into(),
                     Value::Json(Some(Box::new(command.actor_principal.clone()))),
+                    attachment_revision.into(),
                 ],
             ))
             .await
-            .map_err(store_error)?;
+            .map_err(store_error)?.rows_affected() == 1
+        };
         if let Some(platform_admission) = platform_admission {
             if platform_admission.descriptor.slug != slug
                 || platform_admission.descriptor.version != version
@@ -325,7 +312,7 @@ impl SeaOrmModuleGovernanceService {
             )
             .await?;
         }
-        if inserted.rows_affected() == 0 {
+        if !inserted {
             let existing = tx
                 .query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
@@ -349,28 +336,12 @@ impl SeaOrmModuleGovernanceService {
                     )
                 })?;
             let evidence_id: String = existing.try_get("", "id").map_err(store_error)?;
-            if artifact_origin == ModulePublicationArtifactOrigin::ExternalPrebuilt.as_str() {
-                reconcile_external_prebuilt_security_stage(
-                    &self.infrastructure,
-                    &tx,
-                    backend,
-                    &command.request_id,
-                    &command.actor_principal,
-                )
-                .await?;
-            } else if artifact_origin == ModulePublicationArtifactOrigin::AlloyAuthored.as_str() {
-                reconcile_alloy_authored_security_stage(
-                    &self.infrastructure,
-                    &tx,
-                    backend,
-                    &command.request_id,
-                    &command.actor_principal,
-                )
-                .await?;
-            }
+            // A duplicate immutable fact is read-only. Reconciliation of
+            // an obsolete stage requires a new revisioned owner transaction.
             let result = ModulePublicationEvidenceResult {
                 evidence_id,
                 recorded: false,
+                attachment_revision,
                 request_revision,
             };
             if let Some(receipt) = author_signature_receipt.as_ref() {
@@ -430,18 +401,14 @@ impl SeaOrmModuleGovernanceService {
                 self.infrastructure.prefixed_id("rge").into(),
                 slug.into(),
                 command.request_id.clone().into(),
-                if marketplace_approval.is_some() {
-                    "marketplace_approval_recorded"
-                } else {
-                    "publication_evidence_recorded"
-                }
-                .into(),
+                "publication_evidence_recorded".into(),
                 Value::Json(Some(Box::new(command.actor_principal.clone()))),
                 Value::Json(Some(Box::new(serde_json::json!({
                     "evidence_id": evidence_id.clone(),
                     "authority": authority,
                     "subject_digest_sha256": command.subject_digest_sha256.clone(),
                     "policy_revision": command.policy_revision.clone(),
+                    "attachment_revision": attachment_revision,
                 })))),
             ],
         ))
@@ -469,6 +436,7 @@ impl SeaOrmModuleGovernanceService {
         let result = ModulePublicationEvidenceResult {
             evidence_id,
             recorded: true,
+            attachment_revision,
             request_revision: request_revision + 1,
         };
         if let Some(receipt) = author_signature_receipt.as_ref() {
@@ -495,13 +463,15 @@ pub(crate) async fn load_publication_evidence_contract(
     subject_digest_sha256: &str,
 ) -> Result<(String, String), ModuleGovernanceError> {
     let mark = |position| backend.placeholder(position);
+    let current_author = current_author_signature_exists_sql("e");
     let row = transaction
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
                 "SELECT evidence_reference, evidence_digest_sha256 \
-                 FROM registry_publication_evidence \
+                 FROM registry_publication_evidence e \
                  WHERE request_id = {} AND authority = {} AND subject_digest_sha256 = {} \
+                   AND (e.authority <> 'author_signature' OR ({current_author})) \
                  ORDER BY created_at DESC, id DESC LIMIT 1",
                 mark(1),
                 mark(2),

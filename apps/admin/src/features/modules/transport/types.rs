@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 /// request, revision, action and semantic payload.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RegistryPublishReviewInput {
+    pub expected_publisher_id: Option<String>,
     pub request_id: String,
     pub expected_revision: i64,
     pub reason: String,
@@ -41,7 +42,7 @@ pub const TENANT_MODULES_QUERY: &str = "query TenantModules($offset: Int!, $limi
 
 pub const MARKETPLACE_QUERY: &str = "query Marketplace($search: String, $category: String, $tag: String, $source: String, $trustLevel: String, $onlyCompatible: Boolean, $installedOnly: Boolean) { marketplace(search: $search, category: $category, tag: $tag, source: $source, trustLevel: $trustLevel, onlyCompatible: $onlyCompatible, installedOnly: $installedOnly) { slug name latestVersion description source kind category tags iconUrl bannerUrl screenshots crateName dependencies ownership trustLevel rustokMinVersion rustokMaxVersion publisher checksumSha256 signaturePresent versions { version changelog yanked publishedAt checksumSha256 signaturePresent } hasAdminUi hasStorefrontUi uiClassification compatible recommendedAdminSurfaces showcaseAdminSurfaces settingsSchema { key type required requiredModules defaultValue description min max options objectKeys itemType shape } installed installedVersion updateAvailable } }";
 
-pub const MARKETPLACE_MODULE_QUERY: &str = "query MarketplaceModule($slug: String!) { marketplaceModule(slug: $slug) { slug name latestVersion description source kind category tags iconUrl bannerUrl screenshots crateName dependencies ownership trustLevel rustokMinVersion rustokMaxVersion publisher checksumSha256 signaturePresent versions { version changelog yanked publishedAt checksumSha256 signaturePresent } hasAdminUi hasStorefrontUi uiClassification registryLifecycle { ownerBinding { owner boundBy boundAt updatedAt } latestRequest { id revision status requestedBy publisher approvedBy rejectedBy rejectionReason changesRequestedBy changesRequestedReason changesRequestedReasonCode changesRequestedAt heldBy heldReason heldReasonCode heldAt heldFromStatus warnings errors createdAt updatedAt publishedAt } latestRelease { version status publisher checksumSha256 publishedAt yankedReason yankedBy yankedAt } recentEvents { id eventType actor publisher payload { reason reasonCode detail version stageKey attemptNumber warnings errors mode automatedChecks { key status detail } ownerTransition { previousOwner newOwner boundBy } } createdAt } followUpGates { key status detail updatedAt } validationStages { key status detail attemptNumber updatedAt startedAt finishedAt executionMode runnable requiresManualConfirmation allowedTerminalReasonCodes suggestedPassReasonCode suggestedFailureReasonCode suggestedBlockedReasonCode } governanceActions { key reasonRequired reasonCodeRequired reasonCodes destructive } } compatible recommendedAdminSurfaces showcaseAdminSurfaces settingsSchema { key type required requiredModules defaultValue description min max options objectKeys itemType shape } installed installedVersion updateAvailable } }";
+pub const MARKETPLACE_MODULE_QUERY: &str = "query MarketplaceModule($slug: String!) { marketplaceModule(slug: $slug) { slug name latestVersion description source kind category tags iconUrl bannerUrl screenshots crateName dependencies ownership trustLevel rustokMinVersion rustokMaxVersion publisher checksumSha256 signaturePresent versions { version changelog yanked publishedAt checksumSha256 signaturePresent } hasAdminUi hasStorefrontUi uiClassification registryLifecycle { ownerBinding { revision owner boundBy boundAt updatedAt } latestRequest { id revision status requestedBy publisher approvedBy rejectedBy rejectionReason changesRequestedBy changesRequestedReason changesRequestedReasonCode changesRequestedAt heldBy heldReason heldReasonCode heldAt heldFromStatus warnings errors createdAt updatedAt publishedAt } latestRelease { revision version status publisher checksumSha256 publishedAt yankedReason yankedBy yankedAt } recentEvents { id eventType actor publisher payload { reason reasonCode detail version stageKey attemptNumber warnings errors mode automatedChecks { key status detail } ownerTransition { previousOwner newOwner boundBy } } createdAt } followUpGates { key status detail updatedAt } validationStages { key status detail attemptNumber updatedAt startedAt finishedAt executionMode runnable requiresManualConfirmation allowedTerminalReasonCodes suggestedPassReasonCode suggestedFailureReasonCode suggestedBlockedReasonCode } governanceActions { key reasonRequired reasonCodeRequired reasonCodes destructive } } compatible recommendedAdminSurfaces showcaseAdminSurfaces settingsSchema { key type required requiredModules defaultValue description min max options objectKeys itemType shape } installed installedVersion updateAvailable } }";
 
 pub const MARKETPLACE_REGISTRY_FRESHNESS_QUERY: &str = "query MarketplaceRegistryFreshness { marketplaceRegistryFreshness { registryId status lastSuccessUnixMs consecutiveFailures } }";
 
@@ -405,4 +406,36 @@ pub struct RollbackTenantArtifactResponse {
 pub struct RollbackModuleTransitionResponse {
     #[serde(rename = "rollbackModuleTransition")]
     pub rollback: rustok_api::ArtifactRollbackView,
+}
+
+/// Validation admission binds the reviewed revision and explicit retry intent.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RegistryPublishValidationInput {
+    pub request_id: String,
+    pub expected_revision: i64,
+    pub retry_rejected: bool,
+    pub dry_run: bool,
+    pub idempotency_key: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RegistryReleaseReviewInput {
+    pub slug: String,
+    pub version: String,
+    pub expected_revision: i64,
+    pub reason: String,
+    pub reason_code: String,
+    pub dry_run: bool,
+    pub idempotency_key: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RegistryOwnerReviewInput {
+    pub slug: String,
+    pub new_owner_user_id: String,
+    pub expected_revision: i64,
+    pub reason: String,
+    pub reason_code: String,
+    pub dry_run: bool,
+    pub idempotency_key: String,
 }

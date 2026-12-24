@@ -1,0 +1,50 @@
+name: Rust Formatting
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - '**/rustfmt.toml'
+      - '**/.rustfmt.toml'
+      - '**/rust-toolchain'
+      - '**/rust-toolchain.toml'
+      - '.cargo/**'
+      - '.github/workflows/rust-format.yml'
+  pull_request:
+    paths:
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - '**/rustfmt.toml'
+      - '**/.rustfmt.toml'
+      - '**/rust-toolchain'
+      - '**/rust-toolchain.toml'
+      - '.cargo/**'
+      - '.github/workflows/rust-format.yml'
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-format-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fmt:
+    name: Formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - name: Parse locked workspace manifests
+        run: cargo metadata --locked --no-deps --format-version 1 > /dev/null
+      - run: cargo fmt --all -- --check

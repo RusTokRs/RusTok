@@ -5,6 +5,24 @@ on:
     branches: [main]
     paths:
       - "crates/utils/rustok-starter/**"
+      - "crates/utils/rustok-installer/**"
+      - "apps/admin/src/pages/installer.rs"
+      - "apps/admin/src/features/installer/**"
+      - "apps/server/src/controllers/installer.rs"
+      - "apps/server/src/modules/manifest/**"
+      - "modules.content.toml"
+      - "modules.digital-case.toml"
+      - "modules.browser-smoke.toml"
+      - "crates/libs/rustok-manifest/**"
+      - "crates/utils/rustok-cli/src/main.rs"
+      - "crates/utils/rustok-cli-registry/**"
+      - "scripts/build/prepare-installer-build.py"
+      - "scripts/verify/verify-digital-keys-pilot.py"
+      - "scripts/tests/test_digital_keys_pilot.py"
+      - "crates/modules/rustok-forum/Cargo.toml"
+      - "crates/modules/rustok-forum/storefront/Cargo.toml"
+      - "crates/modules/rustok-navigation/Cargo.toml"
+      - "apps/server/src/installer_execution.rs"
       - "crates/utils/rustok-installer-cli/**"
       - "crates/utils/rustok-installer-persistence/**"
       - "crates/modules/rustok-distribution/src/forum_taxonomy_port.rs"
@@ -13,6 +31,24 @@ on:
   pull_request:
     paths:
       - "crates/utils/rustok-starter/**"
+      - "crates/utils/rustok-installer/**"
+      - "apps/admin/src/pages/installer.rs"
+      - "apps/admin/src/features/installer/**"
+      - "apps/server/src/controllers/installer.rs"
+      - "apps/server/src/modules/manifest/**"
+      - "modules.content.toml"
+      - "modules.digital-case.toml"
+      - "modules.browser-smoke.toml"
+      - "crates/libs/rustok-manifest/**"
+      - "crates/utils/rustok-cli/src/main.rs"
+      - "crates/utils/rustok-cli-registry/**"
+      - "scripts/build/prepare-installer-build.py"
+      - "scripts/verify/verify-digital-keys-pilot.py"
+      - "scripts/tests/test_digital_keys_pilot.py"
+      - "crates/modules/rustok-forum/Cargo.toml"
+      - "crates/modules/rustok-forum/storefront/Cargo.toml"
+      - "crates/modules/rustok-navigation/Cargo.toml"
+      - "apps/server/src/installer_execution.rs"
       - "crates/utils/rustok-installer-cli/**"
       - "crates/utils/rustok-installer-persistence/**"
       - "crates/modules/rustok-distribution/src/forum_taxonomy_port.rs"
@@ -49,3 +85,87 @@ jobs:
         run: cargo test --locked -p rustok-starter --all-features --lib --test starter_import_integration
       - name: Verify demo CLI default and opt-out
         run: cargo test --locked -p rustok-installer-cli --no-default-features --features content --lib demo_seed_selects_default_starter_only_in_demo_dev_profile
+
+  installer-demo-contract:
+    name: Installer selection and demo receipt
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: installer-demo-contract
+      - name: Verify selected modules and exact demo receipt
+        run: |
+          cargo test --locked -p rustok-installer --lib admitted_module_selection_rejects_unavailable_duplicate_and_core_disables
+          cargo test --locked -p rustok-installer --lib production_demo_content_requires_opt_in_not_dev_seed
+          cargo test --locked -p rustok-installer --test base_bundle_install_tests demo_import_is_explicit_and_runs_after_verified_identity
+          cargo test --locked -p rustok-installer-cli --no-default-features --features content --lib install_demo_intent_is_independent_of_modules
+      - name: Check installer server demo adapter and named distribution inputs
+        run: |
+          cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation named_install_profiles_follow_checked_in_build_inputs
+          cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation initial_preset_preview_resolves_combined_roots_and_dependencies
+
+  installer-browser-contract:
+    name: Leptos installer client type check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: installer-demo-client
+      - name: Check installer in its browser build
+        run: cargo check --locked -p rustok-admin --lib --no-default-features --features csr --target wasm32-unknown-unknown
+
+  installer-build-input:
+    name: Native installer preparation input
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: installer-build-input
+      - name: Verify stock Content demo comparison runner contract
+        run: python3 -m unittest discover -s scripts/tests -p test_digital_keys_pilot.py
+      - name: Resolve exact Core, Content, Digital Case and combined build input
+        run: cargo test --locked -p rustok-manifest --bin rustok-release-composition installer_build_plan_requires_exact_named_cli_profiles
+      - name: Stage and validate exact manifest bytes without linking
+        run: |
+          digest=$(sha256sum modules.content.toml | cut -d' ' -f1)
+          python3 scripts/build/prepare-installer-build.py --manifest modules.content.toml --manifest-sha256 "$digest" --output-dir "$RUNNER_TEMP/installer-plan" --plan-only
+          test -s "$RUNNER_TEMP/installer-plan/preparation-plan.json"
+          if python3 scripts/build/prepare-installer-build.py --manifest modules.content.toml --manifest-sha256 "$(printf '%064d' 0)" --output-dir "$RUNNER_TEMP/rejected" --plan-only; then
+            echo "Mismatched digest was incorrectly accepted" >&2
+            exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/rejected"
+      - name: Compile independent installer CLI identity probe
+        run: cargo check --locked -p rustok-cli --bin rustok-cli --no-default-features --features content,digital-case
+      - name: Compile signed PostgreSQL native install fixture without executing it
+        if: github.event_name == 'workflow_dispatch'
+        run: cargo check --locked -p rustok-installer-persistence --test postgres_base_distribution_import --no-default-features

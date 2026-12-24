@@ -2346,6 +2346,193 @@ owner/Product scan/change, manual full CI or full package/workspace
 tests. D09 remains open for aggregate Git selection and high-worker
 active costs.
 
+### D09: bound combined working-tree Git selection — 2026-12-24
+
+Input main `798076858abc98a733f61a5354352a9888e5dfd7`. The previous
+32 MiB per-command Git capture budget did not bound combined working
+selection. Hotspots concatenated tracked and untracked byte streams
+before decoding; hygiene retained unique paths and baseline pairs
+without aggregate admission. Reproduce on a local Git worktree with
+8,000 modified tracked and 8,000 untracked small Rust files under a long
+shared directory prefix: tracked name-only output 17,848,000 bytes and
+untracked output 17,864,000 bytes. Disable Git index preload and use
+one index thread in this fixture to isolate Doctor-side allocation
+from Git's threaded lstat resource requirements. The individual
+responses fit, but the old hotspots command aborts under 96/128 MiB.
+
+Reuse the filesystem path-set accounting with a separately instantiated
+32 MiB Git working-selection budget and distinct error label. Charge
+unique selected targets once; both working selectors process separate
+Git responses, releasing the first raw capture before the second.
+Hygiene also charges changed manifest paths and owned current/base
+path-pair slots and bytes before retaining them; keep their charge
+through baseline mapping and charge additional selected targets and
+baseline pairs during manifest expansion. Preserve sorting, dedup,
+rename association, the untracked/removed-index control and stage
+ownership. Reject exhaustion before any source scan or report output.
+This is not yet a bound on all expanded baseline tree/maps, staged
+index metadata, or total RSS. Prior Git capture and filesystem
+selection admission remain independent.
+
+Same-input locked Debug hotspots stress replay (virtual address-space
+limit and wait4 peak KiB):
+
+| Cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 96 MiB | abort / 57,600 | 2 / 58,276 |
+| 128 MiB | abort / 57,600 | 2 / 58,488 |
+| 384 MiB | 0 / 79,240 | 2 / 58,496 |
+
+Candidate emits the same explicit Git selection error and no partial
+stdout at each cap. A Linux CLI regression proves that the tracked-only
+ranking is admitted, combined tracked/untracked selection fails closed
+in both hygiene and hotspots, and the tracked-only baseline pair
+expansion also rejects without changing requested report files.
+Two new focused tests (unit exact deduplicated accounting and actual
+Git CLI stress), changed/diff selector control, 17 manifest related CLI
+controls and filesystem selection unit pass (21 focused tests).
+Locked warnings-denied Doctor Clippy passed. Seven non-Product
+selections on the input main produce byte-identical 1,172/319 reports
+and 257,960 JSON bytes with zero AST failures. Three modified Rust
+files: strict comparison has six old matches, no new findings or
+parse failures and identical requested 1/4-worker JSON.
+
+Verification boundary: current workspace Cargo loading fails on
+duplicate identical `tokio` dependency keys in `rustok-forum` and
+`rustok-navigation` manifests. An isolated local omission of one
+duplicate exposes the next; restore the unmodified owner manifest and
+do not include owner changes. Build and test both Doctor revisions
+in a separate valid pinned workspace at `448e6101938a2ce71f2127746c8ffa9d68929212`,
+with the exact same Doctor inputs and relevant dependency versions
+(the intervening workspace/lock changes add only other owner
+members/dependencies). The candidate Doctor and tests are copied
+there for scoped verification; no main-wide package run or claim is
+made. Main refreshed to `540b974a67a5ee86ad3fb6871121e789890229a9`;
+retained unrelated Modules and Installer changes. Replayed both changed
+owner selections, preserving 435/102 and 12/1 findings respectively,
+and strict delta against the refreshed main. Diff/style/docs checks
+on main and remediation/architecture checks in the valid isolated
+workspace are separate evidence; the exact main Cargo verification
+remains blocked by the unrelated manifests. No new rule, dependency,
+owner/Product scan/change or manual full CI. D09 remains open for
+expanded baseline/staged metadata and high-worker allocation.
+
+### D09: bound staged index selection and manifest expansion — 2026-12-24
+
+Input main `afb32556ccd1513ed0903ff11bc146c0dcbf5f03`. The earlier
+per-command Git capture cap and working-tree selection budgets did not
+bound staged target retention. The staged raw diff materialized a record
+vector, then retained each source path twice as a sorted map key and target.
+Manifest expansion further retained candidates before learning which nested
+manifest boundaries shielded them. Reproduce with 8,000 index-only Rust
+files below a 2,213-byte shared prefix. The raw staged diff is 18,616,000
+bytes, and the index listing is 18,224,000 bytes: both individual streams
+fit the established 32 MiB capture cap.
+
+Refactor the selection budget accounting into a shared payload/slot
+budget. Staged map keys become the final target paths; positional metadata
+is consumed without a record vector, and the raw diff is dropped before
+index expansion. Charge unique current target slots/paths/blob IDs,
+affected directories and actual manifest boundaries before retaining
+them. Read the staged index once, enumerate manifest boundaries before
+source admission and admit only unshielded targets in the second pass.
+Charge staged manifest lookup's live target vector, borrowed sort slots
+and map key/target/blob records independently. Keep the 32 MiB selection
+limit, distinct operational failure messages, Git blob/metadata limits,
+existing mode/stage rejection, ordering and staged versus working-tree
+ownership. UTF-8 metadata errors retain Git index context.
+
+Same-input locked Debug hotspots replay; virtual address-space caps:
+
+| Cap | Baseline exit / observed peak KiB | Candidate exit / observed peak KiB |
+| --- | ---: | ---: |
+| 64 MiB | abort / 57,472 | abort / 57,472 |
+| 72 MiB | abort / 57,472 | 0 / 57,472 |
+| 80 MiB | abort / 57,472 | 0 / 57,472 |
+| 96 MiB | 0 / 63,404 | 0 / 57,472 |
+| 128 MiB | 0 / 63,380 | 0 / 57,472 |
+| 384 MiB | 0 / 63,780 | 0 / 57,472 |
+
+Successful reports are byte-identical (2,452 JSON bytes); observed peak
+RSS has a common measurement floor, not a universal allocation claim.
+The 64 MiB cap still aborts and is not a supported process-memory limit.
+A Linux CLI fixture also expands to 14,600 indexed Rust files under a
+nested manifest. The shielded root-manifest change scans zero sources;
+removing the nested manifest rejects the expanded selection with exit 2
+before report writes, leaving the existing CSV unchanged. Manifest-only
+hotspots still selects zero Rust files. Exact-slot unit tests prove
+pre-insertion failure, deduplicated boundaries and manifest-map charging.
+
+The two new focused tests, seven staged/working Git selector controls
+and two shared-path budget controls passed, as did locked warnings-denied
+Doctor Clippy. The final candidate replay at 72 and 96 MiB retained exact
+JSON. Formatting, documentation governance, remediation/architecture
+checks (Cargo verified separately) and strict delta against input main
+passed: three Rust files, three matching baseline findings, zero new
+findings/AST failures, byte-identical requested 1/4-worker JSON.
+No new rule, external tool, owner/Product scan, dependency
+or full package/workspace test execution. This slice does not yet bound
+expanded comparison-tree maps or high-worker aggregate active memory.
+Continue D09 with that specific residual, not general-purpose analysis.
+
+### D09: bound expanded Git baseline selection — 2026-12-24
+
+Input main `cad05867e34919479c178862bd0d5a8c983bf918`. Any changed
+Cargo.toml previously forced a full baseline tree listing before the
+dependency-context comparison. Even a root version-only edit failed
+with exit 2 and no report on 15,000 Rust files below a long shared path:
+34,217,342-byte tree output exceeded the 32 MiB capture limit, although
+the exact changed manifest response was 64 bytes.
+
+Use the existing bounded exact pathspec for changed manifests as well as
+old source paths/ancestors. Compare the old/current dev-only context
+before deciding whether a broad listing is required. If expansion is
+needed, release the narrow capture and its accounted manifest entries
+before the full query. Retain actual manifests, explicitly requested old
+source blobs and unshielded affected targets only; no full map duplicates
+every Rust path as both key and target. Borrow the requested old paths and
+nested boundaries; charge their slots, map/target/blob bytes and affected
+directories against the shared 32 MiB working selection budget. Move old
+blobs to previous targets in original pair order, preserving the
+rename/reintroduced-path case. Keep the existing raw capture and exact
+pathspec limits, git mode/symlink checks and malformed manifest policy.
+A necessary wider response can still exceed the existing raw capture
+limit; this is bounded admission, not a guarantee for unlimited trees.
+
+The 15,000-file version-only fixture now returns exit 0, a 164-byte JSON
+report with zero scanned files (old: exit 2/no stdout). An 8,000-file
+real working tree with an unchanged nested manifest and a changed root
+dev dependency produces 18,250,342 raw tree bytes. Both binaries on
+successful runs emit byte-identical 341-byte strict baseline JSON:
+
+| Virtual cap | Baseline exit / observed peak KiB | Candidate exit / observed peak KiB |
+| --- | ---: | ---: |
+| 64 MiB | abort / 39,220 | 0 / 38,168 |
+| 72 MiB | abort / 47,132 | 0 / 38,168 |
+| 80 MiB | abort / 55,456 | 0 / 38,168 |
+| 96 MiB | 0 / 62,384 | 0 / 38,168 |
+| 128 MiB | 0 / 62,388 | 0 / 38,168 |
+| 384 MiB | 0 / 62,632 | 0 / 38,168 |
+
+The measured peak is about 39% smaller at the 384 MiB cap for this
+shielded workload, not a general hard process-memory bound. A real Git
+CLI regression proves version-only admission, nested shielding, explicit
+aggregate budget rejection on removing that boundary without writing
+partial reports, and unchanged manifest-only hotspots behavior. An
+exact-slot unit test covers retained manifests, release and narrow
+path filtering. Both new tests and 13 targeted regression controls passed
+(rename, removed/reintroduced sources, nested/replaced directories,
+changed/diff selection, baseline/report parity, staged and prior budgets,
+bounded pathspecs). Locked Doctor Clippy with warnings denied,
+formatting, remediation/architecture checks, documentation and strict
+delta passed: three Rust files, two matching old findings, zero new
+findings or AST failures, identical requested 1/4-worker JSON.
+
+No new rule/dependency, owner/Product scan/change, package-wide or
+workspace-wide test run. D09 still requires measuring and bounding the
+aggregate active source/worker cost and final acceptance; do not
+generalize this selection budget into an RSS guarantee.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

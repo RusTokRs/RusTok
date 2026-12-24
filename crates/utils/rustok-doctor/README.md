@@ -167,7 +167,13 @@ per command. Both pipes are captured concurrently; an overflow terminates
 and reaps the command and returns exit 2 without a partial selection or
 report. A failed root-probe capture is not interpreted as a non-Git
 directory. These are Doctor-side capture limits, not bounds on Git's own
-memory or the expanded selected-path set.
+memory or the expanded selected-path set. Working-tree Git selection
+also shares a 32 MiB accounted path/record budget across tracked and
+untracked responses, initially changed manifest paths, baseline path
+pairs and selected targets from manifest expansion. Metadata streams
+are consumed separately rather than concatenated. Over-limit selection
+returns exit 2 before scanning or reports. Other expanded Git tree and
+staged metadata allocations remain separate resource costs.
 The scanner selects full files in Git modes and
 reads staged content from Git index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
 when their manifest's development-only dependency context changes; hotspots

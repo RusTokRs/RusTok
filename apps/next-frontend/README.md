@@ -56,7 +56,12 @@ Cart controls, Product handoff and confirmation, and back navigation in Chromium
 local API. Install Playwright's Chromium first, or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to a
 compatible browser. The host check rebuilds `.next`; do not run it concurrently with another build
 or dev server. It uses ports 3311 and 3301 by default; override them with `FLY_HOST_API_PORT` and
-`FLY_HOST_NEXT_PORT` if needed. It does not test the real backend, deployment, or CSP.
+`FLY_HOST_NEXT_PORT` if needed. The scheduled or manually dispatched Browser E2E workflow runs the demo home,
+Blog archive and Forum feed independently of the broad smoke matrix; choose
+`demo_only` for just that job. It checks the authored links, the locale-specific
+published home, and fixture-backed owner listings, with explicit typecheck and
+production build diagnostics. It does not test the real backend, deployment, or
+deployed CSP.
 
 The workspace JSX type bridge in `src/types/react-jsx-runtime.d.ts` exposes the installed React
 types to packages outside this app's `node_modules`. Keep `react/jsx-runtime` itself unaliased in

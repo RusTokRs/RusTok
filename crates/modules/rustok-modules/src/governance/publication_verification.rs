@@ -3,6 +3,10 @@
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement};
 
 use super::helpers::*;
+use super::receipts::{current_author_signature_exists_sql, current_publication_stage_exists_sql};
+use super::validation_evidence::{
+    effective_validation_stage_status, owner_evidence_pass_exists_sql,
+};
 use super::*;
 
 #[derive(Clone, Debug)]
@@ -165,12 +169,9 @@ pub(crate) async fn verify_publish_request_prerequisites(
                         format!(
                             "SELECT artifact_manifest_digest FROM registry_publish_build_staging AS stage \
                              WHERE stage.request_id = {} \
-                               AND stage.staged_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = stage.request_id \
-                               ) \
-                             ORDER BY stage.staged_at DESC, stage.id DESC LIMIT 1",
-                            mark(1),
+                               AND ({current_stage}) \
+                             ORDER BY stage.expected_revision DESC, stage.id DESC LIMIT 1",
+                            mark(1), current_stage = current_publication_stage_exists_sql(ModulePublicationArtifactOrigin::PlatformBuilt, "stage"),
                         ),
                         vec![command.request_id.clone().into()],
                     ))
@@ -188,28 +189,29 @@ pub(crate) async fn verify_publish_request_prerequisites(
         }
         ModulePublicationArtifactOrigin::ExternalPrebuilt => {
             let external_prebuilt_staged = tx
-                    .query_one_raw(Statement::from_sql_and_values(
-                        backend.db_backend(),
-                        format!(
-                            "SELECT 1 FROM registry_publish_external_staging AS stage \
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT 1 FROM registry_publish_external_staging AS stage \
                              WHERE stage.request_id = {} \
                                AND stage.artifact_digest = {} \
-                               AND stage.staged_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = stage.request_id \
-                               ) \
+                               AND ({current_stage}) \
                              LIMIT 1",
-                            mark(1),
-                            mark(2),
+                        mark(1),
+                        mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                            "stage"
                         ),
-                        vec![
-                            command.request_id.clone().into(),
-                            format!("sha256:{checksum_sha256}").into(),
-                        ],
-                    ))
-                    .await
-                    .map_err(store_error)?
-                    .is_some();
+                    ),
+                    vec![
+                        command.request_id.clone().into(),
+                        format!("sha256:{checksum_sha256}").into(),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?
+                .is_some();
             if !external_prebuilt_staged {
                 return Err(ModuleGovernanceError::PublishRequestMissingExternalPrebuiltStage);
             }
@@ -217,28 +219,29 @@ pub(crate) async fn verify_publish_request_prerequisites(
         }
         ModulePublicationArtifactOrigin::AlloyAuthored => {
             let alloy_authored_staged = tx
-                    .query_one_raw(Statement::from_sql_and_values(
-                        backend.db_backend(),
-                        format!(
-                            "SELECT 1 FROM registry_publish_alloy_staging AS stage \
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT 1 FROM registry_publish_alloy_staging AS stage \
                              WHERE stage.request_id = {} \
                                AND stage.artifact_digest = {} \
-                               AND stage.staged_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = stage.request_id \
-                               ) \
+                               AND ({current_stage}) \
                              LIMIT 1",
-                            mark(1),
-                            mark(2),
+                        mark(1),
+                        mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::AlloyAuthored,
+                            "stage"
                         ),
-                        vec![
-                            command.request_id.clone().into(),
-                            format!("sha256:{checksum_sha256}").into(),
-                        ],
-                    ))
-                    .await
-                    .map_err(store_error)?
-                    .is_some();
+                    ),
+                    vec![
+                        command.request_id.clone().into(),
+                        format!("sha256:{checksum_sha256}").into(),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?
+                .is_some();
             if !alloy_authored_staged {
                 return Err(ModuleGovernanceError::PublishRequestMissingAlloyAuthoredStage);
             }
@@ -254,13 +257,11 @@ pub(crate) async fn verify_publish_request_prerequisites(
                      WHERE author.request_id = {} AND author.authority = 'author_signature' \
                      AND author.subject_digest_sha256 = {} \
                      AND author.signature_digest_sha256 IS NOT NULL \
-                     AND author.created_at >= ( \
-                         SELECT request.submitted_at FROM registry_publish_requests AS request \
-                         WHERE request.id = author.request_id \
-                     ) \
+                     AND ({current_author}) \
                      LIMIT 1",
                 mark(1),
                 mark(2),
+                current_author = current_author_signature_exists_sql("author"),
             ),
             vec![
                 command.request_id.clone().into(),
@@ -273,46 +274,7 @@ pub(crate) async fn verify_publish_request_prerequisites(
     if !author_signature_recorded {
         return Err(ModuleGovernanceError::PublishRequestMissingAuthorSignature);
     }
-    // Marketplace approval was checked for independence from the requester
-    // and the then-stored publisher when it was recorded, but publication
-    // binds the release to the host-supplied `command.publisher_principal`.
-    // Re-check independence against that final publisher here: an approval
-    // recorded by the principal that will own the release is not a valid
-    // independent approval, even if the stored publisher differed earlier.
-    let marketplace_approval_recorders = tx
-        .query_all_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT CAST(approval.recorded_by_principal AS TEXT) AS recorded_by_principal \
-                     FROM registry_publication_evidence AS approval \
-                     WHERE approval.request_id = {} AND approval.authority = 'marketplace_approval' \
-                     AND approval.subject_digest_sha256 = {} \
-                     AND approval.policy_revision = {} \
-                     AND approval.created_at >= ( \
-                         SELECT request.submitted_at FROM registry_publish_requests AS request \
-                         WHERE request.id = approval.request_id \
-                     )",
-                mark(1),
-                mark(2),
-                mark(3),
-            ),
-            vec![
-                command.request_id.clone().into(),
-                checksum_sha256.clone().into(),
-                MARKETPLACE_APPROVAL_POLICY_REVISION.into(),
-            ],
-        ))
-        .await
-        .map_err(store_error)?
-        .iter()
-        .map(|row| required_json_text(row, "recorded_by_principal"))
-        .collect::<Result<Vec<_>, _>>()?;
-    if !marketplace_approval_recorders
-        .iter()
-        .any(|recorded_by| recorded_by != &command.publisher_principal)
-    {
-        return Err(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval);
-    }
+
     match artifact_origin {
         ModulePublicationArtifactOrigin::PlatformBuilt => {
             let platform_build_manifest = platform_build_manifest
@@ -395,8 +357,6 @@ pub(crate) async fn verify_publish_request_prerequisites(
         }
     }
 
-    verify_approval_override_gate(tx, backend, command, artifact_origin).await?;
-
     let translations = tx
         .query_all_raw(Statement::from_sql_and_values(
             backend.db_backend(),
@@ -451,87 +411,78 @@ pub(crate) async fn verify_publish_request_prerequisites(
     })
 }
 
-async fn verify_approval_override_gate(
+pub(crate) async fn resolve_approval_override(
     tx: &DatabaseTransaction,
     backend: SupportedBackend,
     command: &ModulePublishRequestPublicationCommand,
     artifact_origin: ModulePublicationArtifactOrigin,
-) -> Result<(), ModuleGovernanceError> {
+) -> Result<Option<ModulePublishApprovalOverride>, ModuleGovernanceError> {
     let mark = |n| backend.placeholder(n);
     let rows = tx
         .query_all_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT stage_key, status, attempt_number \
-                     FROM registry_validation_stages WHERE request_id = {} \
-                     ORDER BY attempt_number DESC, created_at DESC, id DESC",
+                "SELECT s.stage_key, s.status, s.attempt_number, {proof} AS owner_pass_proven \
+                     FROM registry_validation_stages s WHERE s.request_id = {} \
+                     ORDER BY s.attempt_number DESC, s.created_at DESC, s.id DESC",
                 mark(1),
+                proof = owner_evidence_pass_exists_sql(backend),
             ),
             vec![command.request_id.clone().into()],
         ))
         .await
         .map_err(store_error)?;
-    let mut latest_by_key = std::collections::HashMap::<String, (String, i64)>::new();
+    let mut latest_by_key = std::collections::HashMap::<String, (String, i64, bool)>::new();
     for row in rows {
         let stage_key: String = row.try_get("", "stage_key").map_err(store_error)?;
         let status: String = row.try_get("", "status").map_err(store_error)?;
         let attempt_number: i32 = row.try_get("", "attempt_number").map_err(store_error)?;
-        latest_by_key
-            .entry(stage_key.to_ascii_lowercase())
-            .or_insert((status.to_ascii_lowercase(), i64::from(attempt_number)));
+        latest_by_key.entry(stage_key).or_insert((
+            status,
+            i64::from(attempt_number),
+            row.try_get("", "owner_pass_proven").map_err(store_error)?,
+        ));
     }
 
     let mut incomplete = Vec::new();
     for required_stage in publication_follow_up_stages(artifact_origin) {
-        let (status, attempt_number) = latest_by_key
+        let (recorded_status, attempt_number, proven) = latest_by_key
             .get(required_stage.key)
             .cloned()
-            .unwrap_or_else(|| ("queued".to_string(), 0));
+            .unwrap_or_else(|| ("queued".to_string(), 0, false));
+        let status = effective_validation_stage_status(*required_stage, &recorded_status, proven);
         if status != "passed" {
-            incomplete.push((required_stage.key.to_string(), status, attempt_number));
+            incomplete.push((
+                required_stage.key.to_string(),
+                status.to_string(),
+                attempt_number,
+            ));
         }
     }
 
     if incomplete.is_empty() {
-        if command.approval_override.is_some() {
+        if command.reason.is_some() || command.reason_code.is_some() {
             return Err(ModuleGovernanceError::InvalidPublishApprovalOverride);
         }
-        return Ok(());
+        return Ok(None);
     }
-    let Some(approval_override) = &command.approval_override else {
+    let (Some(reason), Some(reason_code)) = (&command.reason, &command.reason_code) else {
         return Err(ModuleGovernanceError::PublishRequestApprovalOverrideRequired);
     };
-    let Some(override_stages) = approval_override.validation_stages.as_array() else {
-        return Err(ModuleGovernanceError::InvalidPublishApprovalOverride);
-    };
-    let mut recorded = Vec::with_capacity(override_stages.len());
-    for stage in override_stages {
-        let Some(stage_key) = stage
-            .get("stage_key")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_ascii_lowercase)
-        else {
-            return Err(ModuleGovernanceError::PublishApprovalOverrideStageMismatch);
-        };
-        let Some(status) = stage
-            .get("status")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_ascii_lowercase)
-        else {
-            return Err(ModuleGovernanceError::PublishApprovalOverrideStageMismatch);
-        };
-        let Some(attempt_number) = stage
-            .get("attempt_number")
-            .and_then(serde_json::Value::as_i64)
-        else {
-            return Err(ModuleGovernanceError::PublishApprovalOverrideStageMismatch);
-        };
-        recorded.push((stage_key, status, attempt_number));
-    }
-    incomplete.sort();
-    recorded.sort();
-    if recorded != incomplete {
-        return Err(ModuleGovernanceError::PublishApprovalOverrideStageMismatch);
-    }
-    Ok(())
+    Ok(Some(ModulePublishApprovalOverride {
+        reason: reason.clone(),
+        reason_code: reason_code.clone(),
+        validation_stages: serde_json::Value::Array(
+            incomplete
+                .into_iter()
+                .map(|(key, status, attempt)| {
+                    serde_json::json!({
+                        "stage_key": key,
+                        "status": status,
+                        "attempt_number": attempt,
+                    })
+                })
+                .collect(),
+        ),
+    }))
 }

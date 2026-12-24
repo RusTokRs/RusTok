@@ -111,9 +111,14 @@ pub fn GovernanceForm(
                         }
                         if let Some(status) = governance_status_contract.get() {
                             return format!(
-                                "{}: {}{}",
+                                "{}: {} · {} {}{}{}",
                                 tr(locale, "Authenticated request contract", "Аутентифицированный контракт запроса"),
                                 humanize_token(&status.status),
+                                tr(locale, "revision", "ревизия"),
+                                status.revision,
+                                status.approval_publisher_id.as_ref()
+                                    .map(|id| format!(" · {} {id}", tr(locale, "Reviewed publisher", "Проверенный издатель")))
+                                    .unwrap_or_default(),
                                 status
                                     .next_step
                                     .as_ref()

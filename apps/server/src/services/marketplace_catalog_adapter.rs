@@ -277,6 +277,7 @@ fn map_registry_lifecycle(
             .owner_binding
             .map(|owner| {
                 Ok::<_, ModuleMarketplaceError>(RegistryOwnerLifecycle {
+                    revision: owner.revision,
                     owner: principal_label(&owner.owner_principal)?,
                     bound_by: principal_label(&owner.bound_by_principal)?,
                     bound_at: owner.bound_at,
@@ -319,6 +320,7 @@ fn map_registry_lifecycle(
             .latest_release
             .map(|release| {
                 Ok::<_, ModuleMarketplaceError>(RegistryReleaseLifecycle {
+                    revision: release.revision,
                     version: release.version,
                     status: release.status,
                     publisher: principal_label(&release.publisher_principal)?,

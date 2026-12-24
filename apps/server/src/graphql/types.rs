@@ -1102,6 +1102,7 @@ pub struct RegistryPublishRequestLifecycle {
 
 #[derive(SimpleObject, Clone)]
 pub struct RegistryReleaseLifecycle {
+    pub revision: i64,
     pub version: String,
     pub status: String,
     pub publisher: String,
@@ -1114,6 +1115,7 @@ pub struct RegistryReleaseLifecycle {
 
 #[derive(SimpleObject, Clone)]
 pub struct RegistryOwnerLifecycle {
+    pub revision: i64,
     pub owner: String,
     pub bound_by: String,
     pub bound_at: String,
@@ -1395,6 +1397,7 @@ impl From<rustok_api::RegistryModerationPolicyLifecycle> for RegistryModerationP
 impl From<rustok_api::RegistryOwnerLifecycle> for RegistryOwnerLifecycle {
     fn from(value: rustok_api::RegistryOwnerLifecycle) -> Self {
         Self {
+            revision: value.revision,
             owner: value.owner,
             bound_by: value.bound_by,
             bound_at: value.bound_at,
@@ -1435,6 +1438,7 @@ impl From<rustok_api::RegistryPublishRequestLifecycle> for RegistryPublishReques
 impl From<rustok_api::RegistryReleaseLifecycle> for RegistryReleaseLifecycle {
     fn from(value: rustok_api::RegistryReleaseLifecycle) -> Self {
         Self {
+            revision: value.revision,
             version: value.version,
             status: value.status,
             publisher: value.publisher,

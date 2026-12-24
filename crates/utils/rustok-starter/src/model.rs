@@ -14,6 +14,28 @@ pub struct StarterBlueprint {
     pub content: StarterContent,
 }
 
+impl StarterBlueprint {
+    /// Owners represented by this specific pack, not by the compiled build.
+    pub fn demo_owner_modules(&self) -> Vec<String> {
+        let content = &self.content;
+        [
+            (
+                "pages",
+                content
+                    .pages
+                    .as_ref()
+                    .is_some_and(|pages| !pages.is_empty()),
+            ),
+            ("blog", content.blog.is_some() || content.taxonomy.is_some()),
+            ("forum", content.forum.is_some()),
+            ("navigation", content.navigation.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(slug, included)| included.then(|| slug.to_owned()))
+        .collect()
+    }
+}
+
 fn default_locale() -> String {
     "ru".to_string()
 }

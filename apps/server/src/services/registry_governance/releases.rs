@@ -66,18 +66,19 @@ impl RegistryGovernanceService {
         &self,
         slug: &str,
         version: &str,
-        reason: &str,
-        reason_code: &str,
+        expected_revision: i64,
+        reason_input: (&str, &str),
         authority: &RegistryAuthority,
         context: ModuleCommandContext,
     ) -> anyhow::Result<ModuleReleaseYankResult> {
-        let normalized_reason = normalize_required_reason(reason, "Registry yank")?;
+        let normalized_reason = normalize_required_reason(reason_input.0, "Registry yank")?;
         let normalized_reason_code =
-            normalize_reason_code(reason_code, REGISTRY_YANK_REASON_CODES, "Registry yank")?;
+            normalize_reason_code(reason_input.1, REGISTRY_YANK_REASON_CODES, "Registry yank")?;
 
         self.release_service()
             .yank_release(ModuleReleaseYankCommand {
                 slug: slug.to_string(),
+                expected_revision,
                 version: version.to_string(),
                 reason: normalized_reason,
                 reason_code: normalized_reason_code,
@@ -93,14 +94,14 @@ impl RegistryGovernanceService {
         &self,
         slug: &str,
         version: &str,
-        reason: &str,
-        reason_code: &str,
+        expected_revision: i64,
+        reason_input: (&str, &str),
         authority: &RegistryAuthority,
         context: ModuleCommandContext,
     ) -> anyhow::Result<ModuleReleaseUnyankResult> {
-        let normalized_reason = normalize_required_reason(reason, "Registry un-yank")?;
+        let normalized_reason = normalize_required_reason(reason_input.0, "Registry un-yank")?;
         let normalized_reason_code = normalize_reason_code(
-            reason_code,
+            reason_input.1,
             REGISTRY_UNYANK_REASON_CODES,
             "Registry un-yank",
         )?;
@@ -108,6 +109,7 @@ impl RegistryGovernanceService {
         self.release_service()
             .unyank_release(ModuleReleaseUnyankCommand {
                 slug: slug.to_string(),
+                expected_revision,
                 version: version.to_string(),
                 reason: normalized_reason,
                 reason_code: normalized_reason_code,
@@ -123,8 +125,8 @@ impl RegistryGovernanceService {
         &self,
         slug: &str,
         new_owner: &RegistryPrincipalRef,
-        reason: &str,
-        reason_code: &str,
+        expected_revision: i64,
+        reason_input: (&str, &str),
         authority: &RegistryAuthority,
         context: ModuleCommandContext,
     ) -> anyhow::Result<()> {
@@ -134,9 +136,10 @@ impl RegistryGovernanceService {
                 slug
             )));
         }
-        let normalized_reason = normalize_required_reason(reason, "Registry owner transfer")?;
+        let normalized_reason =
+            normalize_required_reason(reason_input.0, "Registry owner transfer")?;
         let normalized_reason_code = normalize_reason_code(
-            reason_code,
+            reason_input.1,
             REGISTRY_OWNER_TRANSFER_REASON_CODES,
             "Registry owner transfer",
         )?;
@@ -144,6 +147,7 @@ impl RegistryGovernanceService {
         self.release_service()
             .transfer_owner(ModuleOwnerTransferCommand {
                 slug: slug.to_string(),
+                expected_revision,
                 new_owner_principal: new_owner.to_json_value(),
                 context,
                 actor_principal: authority.principal().to_json_value(),

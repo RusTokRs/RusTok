@@ -4,6 +4,7 @@ use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
 
 use super::helpers::*;
 use super::mapping::*;
+use super::receipts::current_publication_stage_sql;
 use super::staging_alloy::*;
 use super::staging_external::*;
 use super::validation_evidence::*;
@@ -139,8 +140,8 @@ impl SeaOrmModuleGovernanceService {
                     .query_one_raw(Statement::from_sql_and_values(
                         backend.db_backend(),
                         format!(
-                            "SELECT 1 FROM registry_publish_build_staging WHERE request_id = {} LIMIT 1",
-                            mark(1)
+                            "SELECT 1 FROM registry_publish_build_staging stage JOIN registry_publish_requests request ON request.id = stage.request_id WHERE stage.request_id = {} AND ({current_stage}) LIMIT 1",
+                            mark(1), current_stage = current_publication_stage_sql(ModulePublicationArtifactOrigin::PlatformBuilt, "stage", "request")
                         ),
                         vec![request_id.clone().into()],
                     ))
@@ -159,24 +160,16 @@ impl SeaOrmModuleGovernanceService {
                     .is_some();
             for stage in publication_follow_up_stages(artifact_origin) {
                 let stage_key = stage.key;
-                let active_stage = tx.query_one_raw(Statement::from_sql_and_values(
+                let latest_stage = tx.query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
-                    format!("SELECT id FROM registry_validation_stages WHERE request_id = {} AND stage_key = {} AND status IN ('queued', 'running') LIMIT 1", mark(1), mark(2)),
+                    format!("SELECT status FROM registry_validation_stages WHERE request_id = {} AND stage_key = {} ORDER BY attempt_number DESC, created_at DESC, id DESC LIMIT 1", mark(1), mark(2)),
                     vec![request_id.clone().into(), stage_key.into()],
-                )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-                if active_stage.is_some() {
-                    continue;
-                }
-                let prior_attempt = tx.query_one_raw(Statement::from_sql_and_values(
-                    backend.db_backend(),
-                    format!("SELECT COALESCE(MAX(attempt_number), 0) AS attempt_number FROM registry_validation_stages WHERE request_id = {} AND stage_key = {}", mark(1), mark(2)),
-                    vec![request_id.clone().into(), stage_key.into()],
-                )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?.ok_or_else(|| ModuleGovernanceError::Store("missing validation stage attempt aggregate".to_string()))?;
-                let attempt_number = prior_attempt
-                    .try_get::<i64>("", "attempt_number")
-                    .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-                let attempt_number = next_attempt_number(attempt_number)?;
-                let stage_id = self.infrastructure.prefixed_id("rvs");
+                )).await.map_err(store_error)?;
+                let latest_status = latest_stage
+                    .as_ref()
+                    .map(|row| row.try_get::<String>("", "status"))
+                    .transpose()
+                    .map_err(store_error)?;
                 let initially_passed = stage.runner_kind == "owner_evidence"
                     && (platform_build_staged
                         || external_supply_chain_evidence_current
@@ -190,23 +183,56 @@ impl SeaOrmModuleGovernanceService {
                         format!(
                             "Platform build evidence satisfied validation stage '{stage_key}'."
                         ),
-                        Some("platform_build_evidence_passed"),
+                        Some(artifact_origin.owner_evidence_pass_reason_code()),
                     ),
                     (ModulePublicationArtifactOrigin::ExternalPrebuilt, true) => (
                         "External provenance, quarantine, author-signature, and admitted signature/SBOM/SLSA/vulnerability evidence satisfied the security policy stage."
                             .to_string(),
-                        Some("external_supply_chain_evidence_passed"),
+                        Some(artifact_origin.owner_evidence_pass_reason_code()),
                     ),
                     (ModulePublicationArtifactOrigin::AlloyAuthored, true) => (
                         "Reviewed Alloy source, capability-free production sandbox smoke, author-signature, and exact platform-admission evidence satisfied the security policy stage."
                             .to_string(),
-                        Some("alloy_sandbox_evidence_passed"),
+                        Some(artifact_origin.owner_evidence_pass_reason_code()),
                     ),
                     _ => (
                         follow_up_validation_stage_detail(stage_key).to_string(),
                         None,
                     ),
                 };
+                if latest_status
+                    .as_deref()
+                    .is_some_and(|status| matches!(status, "queued" | "running"))
+                {
+                    if let Some(reason_code) = pass_reason_code {
+                        pass_owner_evidence_validation_stage(
+                            &self.infrastructure,
+                            &tx,
+                            backend,
+                            OwnerEvidenceStage {
+                                request_id: &request_id,
+                                slug: &slug,
+                                version: &version,
+                                stage_key,
+                                actor_principal: &command.actor_principal,
+                                detail: &detail,
+                                reason_code,
+                            },
+                        )
+                        .await?;
+                    }
+                    continue;
+                }
+                let prior_attempt = tx.query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!("SELECT COALESCE(MAX(attempt_number), 0) AS attempt_number FROM registry_validation_stages WHERE request_id = {} AND stage_key = {}", mark(1), mark(2)),
+                    vec![request_id.clone().into(), stage_key.into()],
+                )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?.ok_or_else(|| ModuleGovernanceError::Store("missing validation stage attempt aggregate".to_string()))?;
+                let attempt_number = prior_attempt
+                    .try_get::<i64>("", "attempt_number")
+                    .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+                let attempt_number = next_attempt_number(attempt_number)?;
+                let stage_id = self.infrastructure.prefixed_id("rvs");
                 let started_at = if initially_passed { now } else { "NULL" };
                 let finished_at = if initially_passed { now } else { "NULL" };
                 let runner_kind = if initially_passed {

@@ -4,14 +4,15 @@ use rustok_events_module::{
 };
 use rustok_installer::{
     DatabaseEngine, InstallAdminOutcome, InstallAdminPort, InstallApplyOptions,
-    InstallBootstrapPort, InstallDatabasePort, InstallDatabaseReady, InstallDeploymentPort,
-    InstallDistributionDeployment, InstallDistributionDeploymentRequest,
-    InstallDistributionPreparation, InstallDistributionPreparationRequest, InstallEventDelivery,
-    InstallExecutionError, InstallPersistencePort, InstallPlan, InstallReceipt,
-    InstallReceiptRecord, InstallSchemaPort, InstallSeedOutcome, InstallSeedPort,
-    InstallSessionRecord, InstallState, InstallVerificationOutcome, InstallVerificationPort,
-    SeedExecutionError, SeedExecutionRequest, SeedModulePort, SeedPrincipalPort, SeedProfile,
-    SeedTenant, SeedTenantPort, SeedTenantRequest, SeedUser, SeedUserRequest,
+    InstallBootstrapPort, InstallDatabasePort, InstallDatabaseReady, InstallDemoOutcome,
+    InstallDemoPort, InstallDeploymentPort, InstallDistributionDeployment,
+    InstallDistributionDeploymentRequest, InstallDistributionPreparation,
+    InstallDistributionPreparationRequest, InstallEventDelivery, InstallExecutionError,
+    InstallPersistencePort, InstallPlan, InstallReceipt, InstallReceiptRecord, InstallSchemaPort,
+    InstallSeedOutcome, InstallSeedPort, InstallSessionRecord, InstallState,
+    InstallVerificationOutcome, InstallVerificationPort, SeedExecutionError, SeedExecutionRequest,
+    SeedModulePort, SeedPrincipalPort, SeedProfile, SeedTenant, SeedTenantPort, SeedTenantRequest,
+    SeedUser, SeedUserRequest,
 };
 use rustok_modules::{
     ModuleCommandContext, ModuleControlPlane, ModuleLifecycleDbWriterError,
@@ -123,6 +124,7 @@ impl SeaOrmInstallerPorts {
 pub struct SeaOrmInstallerApplyPorts<'a> {
     registry: &'a rustok_core::ModuleRegistry,
     deployment: InstallerDeployment,
+    demo_importer: Option<&'a dyn InstallDemoPort<DatabaseConnection>>,
 }
 
 impl<'a> SeaOrmInstallerApplyPorts<'a> {
@@ -130,11 +132,19 @@ impl<'a> SeaOrmInstallerApplyPorts<'a> {
         Self {
             registry,
             deployment: InstallerDeployment::default(),
+            demo_importer: None,
         }
     }
 
     pub fn with_deployment(mut self, deployment: InstallerDeployment) -> Self {
         self.deployment = deployment;
+        self
+    }
+    pub fn with_demo_importer(
+        mut self,
+        importer: &'a dyn InstallDemoPort<DatabaseConnection>,
+    ) -> Self {
+        self.demo_importer = Some(importer);
         self
     }
 }
@@ -267,7 +277,7 @@ impl InstallSeedPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'_> {
         SeaOrmInstallerBootstrapPorts::new(
             runtime.clone(),
             self.registry,
-            plan.seed_profile.default_enabled_modules(),
+            plan.modules.enable.clone(),
         )
         .apply_seed_profile(plan, "rustok-cli install apply")
         .await
@@ -286,10 +296,29 @@ impl InstallAdminPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'_> {
         SeaOrmInstallerBootstrapPorts::new(
             runtime.clone(),
             self.registry,
-            plan.seed_profile.default_enabled_modules(),
+            plan.modules.enable.clone(),
         )
         .provision_admin(plan, tenant_id, password)
         .await
+    }
+}
+
+#[async_trait::async_trait]
+impl InstallDemoPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'_> {
+    fn supports_demo_import(&self) -> bool {
+        self.demo_importer
+            .is_some_and(|port| port.supports_demo_import())
+    }
+
+    async fn import_demo(
+        &self,
+        runtime: &DatabaseConnection,
+        verified: &InstallVerificationOutcome,
+    ) -> Result<InstallDemoOutcome, InstallExecutionError> {
+        let importer = self
+            .demo_importer
+            .ok_or_else(|| InstallExecutionError::new("demo importer is unavailable"))?;
+        importer.import_demo(runtime, verified).await
     }
 }
 
@@ -363,6 +392,21 @@ impl<'a> SeaOrmInstallerBootstrapPorts<'a> {
         }
     }
 
+    pub async fn enabled_modules(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<String>, InstallExecutionError> {
+        let mut modules = ModuleControlPlane::new(self.db.clone())
+            .effective_policy(self.registry, self.defaults.clone())
+            .resolve_enabled(tenant_id)
+            .await
+            .map_err(execution_error)?
+            .into_iter()
+            .collect::<Vec<_>>();
+        modules.sort();
+        Ok(modules)
+    }
+
     pub async fn apply_seed_profile(
         &self,
         plan: &InstallPlan,
@@ -377,11 +421,14 @@ impl<'a> SeaOrmInstallerBootstrapPorts<'a> {
         verify_installation_publisher_profile(&self.db, requested_event_profile(plan))
             .await
             .map_err(execution_error)?;
-        let mut enabled_modules = plan.seed_profile.default_enabled_modules();
-        enabled_modules.extend(plan.modules.enable.iter().cloned());
+        let enabled_modules = plan.modules.enable.clone();
         let outcome = rustok_installer::execute_seed_profile(
             SeedExecutionRequest {
-                profile: plan.seed_profile,
+                profile: if plan.seed_profile.imports_demo_data() {
+                    SeedProfile::Minimal
+                } else {
+                    plan.seed_profile
+                },
                 tenant: SeedTenantRequest {
                     name: plan.tenant.name.clone(),
                     slug: plan.tenant.slug.clone(),
@@ -390,8 +437,7 @@ impl<'a> SeaOrmInstallerBootstrapPorts<'a> {
                 enabled_modules,
                 disabled_modules: plan.modules.disable.clone(),
                 admin: None,
-                demo_customer_password: (plan.seed_profile == SeedProfile::Dev)
-                    .then(|| "dev-password-123".to_string()),
+                demo_customer_password: None,
                 actor: actor.to_string(),
                 seed_data_path: None,
                 continue_on_content_error: false,
@@ -818,7 +864,7 @@ async fn verify_standalone_installation(
 ) -> Result<InstallVerificationOutcome, InstallExecutionError> {
     let (tenant, admin_user_id) = verify_installer_identity(db, plan, tenant_id).await?;
     let mut enabled_modules = ModuleControlPlane::new(db.clone())
-        .effective_policy(registry, plan.seed_profile.default_enabled_modules())
+        .effective_policy(registry, plan.modules.enable.clone())
         .resolve_enabled(tenant.id)
         .await
         .map_err(execution_error)?

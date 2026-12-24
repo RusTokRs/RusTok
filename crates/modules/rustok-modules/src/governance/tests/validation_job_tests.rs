@@ -40,6 +40,7 @@ fn validation_job_enqueue_requires_request_and_structured_actor() {
                 idempotency_key: Uuid::new_v4(),
             },
             actor_principal: serde_json::json!({ "kind": "user", "id": "operator" }),
+            actor_can_manage_modules: true,
             allow_rejected_retry: false,
         }
         .validate(),
@@ -57,6 +58,7 @@ fn validation_job_enqueue_requires_request_and_structured_actor() {
                 idempotency_key: Uuid::new_v4(),
             },
             actor_principal: serde_json::json!("operator"),
+            actor_can_manage_modules: true,
             allow_rejected_retry: false,
         }
         .validate(),
@@ -75,6 +77,7 @@ fn validation_job_enqueue_requires_request_and_structured_actor() {
                 idempotency_key: Uuid::new_v4(),
             },
             actor_principal: serde_json::json!({ "kind": "user", "id": actor_id }),
+            actor_can_manage_modules: true,
             allow_rejected_retry: false,
         }
         .validate(),
@@ -193,9 +196,11 @@ async fn validation_job_enqueue_replays_only_the_exact_command_context() {
         "CREATE TABLE registry_publish_requests (\
                 id TEXT PRIMARY KEY, revision INTEGER NOT NULL, slug TEXT NOT NULL, version TEXT NOT NULL,\
                 status TEXT NOT NULL, artifact_origin TEXT NOT NULL, validation_errors TEXT NOT NULL,\
+                requested_by_principal TEXT NOT NULL DEFAULT '{}', publisher_principal TEXT NULL,\
                 rejected_by_principal TEXT NULL, rejection_reason TEXT NULL, validated_at TEXT NULL,\
                 updated_at TEXT NOT NULL\
              )",
+        "CREATE TABLE registry_module_owners (slug TEXT PRIMARY KEY, owner_principal TEXT NOT NULL)",
         "CREATE TABLE registry_validation_jobs (\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, slug TEXT NOT NULL, version TEXT NOT NULL,\
                 status TEXT NOT NULL, triggered_by TEXT NOT NULL, queue_reason TEXT NOT NULL,\
@@ -243,6 +248,7 @@ async fn validation_job_enqueue_replays_only_the_exact_command_context() {
             idempotency_key: Uuid::new_v4(),
         },
         actor_principal: serde_json::json!({ "kind": "user", "id": actor_id }),
+        actor_can_manage_modules: true,
         allow_rejected_retry: false,
     };
 
@@ -256,8 +262,21 @@ async fn validation_job_enqueue_replays_only_the_exact_command_context() {
             Err(ModuleGovernanceError::InvalidValidationJobEnqueueCommand)
         );
     }
+    let mut requester_command = command.clone();
+    requester_command.actor_can_manage_modules = false;
+    assert_eq!(
+        service
+            .enqueue_validation_job(requester_command.clone())
+            .await,
+        Err(ModuleGovernanceError::PublishRequestValidationUnauthorized)
+    );
+    database.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE registry_publish_requests SET requested_by_principal = ? WHERE id = 'request-1'",
+        [command.actor_principal.to_string().into()],
+    )).await.unwrap();
     let queued = service
-        .enqueue_validation_job(command.clone())
+        .enqueue_validation_job(requester_command.clone())
         .await
         .expect("initial enqueue");
     assert!(queued.queued);
@@ -271,6 +290,15 @@ async fn validation_job_enqueue_replays_only_the_exact_command_context() {
         queued
     );
 
+    database.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO registry_module_owners (slug, owner_principal) VALUES ('sample_module', ?)",
+        [serde_json::json!({"kind":"user", "user_id":Uuid::new_v4()}).to_string().into()],
+    )).await.unwrap();
+    assert_eq!(
+        service.enqueue_validation_job(requester_command).await,
+        Err(ModuleGovernanceError::PublishRequestValidationUnauthorized)
+    );
     let mut changed_context = command;
     changed_context.context.trace_id = "test:changed-validation-job-enqueue-replay".to_string();
     changed_context.context.correlation_id = Uuid::new_v4();
@@ -315,22 +343,43 @@ async fn validation_job_enqueue_replays_only_the_exact_command_context() {
             .unwrap()
             .is_none()
     );
-    let retry = service
-        .enqueue_validation_job(ModuleValidationJobEnqueueCommand {
-            request_id: "request-1".into(),
-            expected_revision: 3,
-            context: ModuleCommandContext {
-                actor_id,
-                tenant_id: None,
-                trace_id: "test:retry-rejected".into(),
-                correlation_id: Uuid::new_v4(),
-                idempotency_key: Uuid::new_v4(),
-            },
-            actor_principal: serde_json::json!({ "kind": "user", "id": actor_id }),
-            allow_rejected_retry: true,
-        })
+    database.execute_unprepared("INSERT INTO registry_governance_events (id, slug, request_id, event_type, actor_principal, details, created_at) VALUES ('failure', 'sample_module', 'request-1', 'validation_failed', '{}', '{}', datetime('now'))").await.unwrap();
+    let retry_command = ModuleValidationJobEnqueueCommand {
+        request_id: "request-1".into(),
+        expected_revision: 3,
+        context: ModuleCommandContext {
+            actor_id,
+            tenant_id: None,
+            trace_id: "test:retry-rejected".into(),
+            correlation_id: Uuid::new_v4(),
+            idempotency_key: Uuid::new_v4(),
+        },
+        actor_principal: serde_json::json!({ "kind": "user", "id": actor_id }),
+        actor_can_manage_modules: true,
+        allow_rejected_retry: true,
+    };
+    // A manual terminal rejection cannot be turned into a worker retry by
+    // either caller input or an earlier failure event with the same timestamp.
+    database.execute_unprepared("INSERT INTO registry_governance_events (id, slug, request_id, event_type, actor_principal, details, created_at) VALUES ('manual-reject', 'sample_module', 'request-1', 'request_rejected', '{}', '{}', datetime('now'))").await.unwrap();
+    assert_eq!(
+        service.enqueue_validation_job(retry_command.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestCannotQueueValidation(
+            "rejected".into()
+        ))
+    );
+    // Isolate the genuine worker-failure case in this synthetic test.
+    database
+        .execute_unprepared("DELETE FROM registry_governance_events WHERE id = 'manual-reject'")
         .await
         .unwrap();
+    let retry = service
+        .enqueue_validation_job(retry_command.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        service.enqueue_validation_job(retry_command).await.unwrap(),
+        retry
+    );
     assert!(retry.queued);
     assert_eq!(retry.request_status, "validating");
     assert_ne!(retry.validation_job_id, queued.validation_job_id);

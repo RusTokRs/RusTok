@@ -2460,24 +2460,24 @@ async fn remote_executor_reaper_loop(
 
         let Some(result) = run_remote_executor_reaper_pass(
             &mut stop_rx,
-            governance.requeue_expired_remote_validation_claims(),
+            governance.reconcile_remote_validation_claims(),
         )
         .await
         else {
             tracing::info!(
-                "Remote executor reaper stopped during an active pass; committed requeues remain durable"
+                "Remote executor reaper stopped during an active pass; committed reconciliations remain durable"
             );
             return;
         };
         match result {
-            Ok(requeued) if requeued > 0 => tracing::info!(
-                requeued,
-                "Remote executor reaper requeued expired validation stage claims"
+            Ok(reconciled) if reconciled > 0 => tracing::info!(
+                reconciled,
+                "Remote executor reaper reconciled expired or obsolete validation stage claims"
             ),
             Ok(_) => {}
             Err(_error) => tracing::error!(
                 error_code = "remote_executor_reaper_failed",
-                "Remote executor reaper failed to process expired validation stage claims"
+                "Remote executor reaper failed to process expired or obsolete validation stage claims"
             ),
         }
 

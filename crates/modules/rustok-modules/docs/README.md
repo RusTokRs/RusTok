@@ -111,6 +111,33 @@ receipt replay, then compares the original revision before any new mutation.
 A former owner cannot use a previous successful review receipt to bypass
 current authority. No new persistence schema is required.
 
+Validation enqueue similarly receives the caller-reviewed revision and
+explicit rejected-retry intent. It validates current management authority
+under the request lock before replay. Both status projection and enqueue
+derive retry eligibility from durable failure evidence and the absence of
+a manual rejection event, not the newest timestamp or the rejection reason.
+A manually rejected or unproven historical request is terminal; the host
+must create a new request rather than retrying it.
+
+The live final approval command is now the only writer of marketplace
+approval evidence. It requires independent platform authority, a caller-reviewed
+revision, effective publisher ID and (only when incomplete required stages remain) explicit override
+reason/code. Under the request and owner-binding locks the owner derives the
+actual publisher and stage evidence, rejects stable-identity self-approval,
+and commits the approval, exact artifact evidence reference, release, receipt
+and final revision together. A failed release write cannot leave a new approval.
+Exact replay does not use mutable current validation stages or publisher data.
+
+Registry release yank/unyank now consume the exact reviewed permanent
+authority-witness revision, verify current release authority before replay,
+and require the triggered witness to advance exactly one step. Owner transfer
+uses a monotonic owner-binding revision (including A→B→A), and exact receipt
+replay never reacquires or changes ownership. Migration 000344 fences owner
+binding revision changes and stores reviewed revisions in all three receipt
+ledgers, preserving old audit rows with unknown reviewed revision instead of
+fabricating a replay identity. The release witness remains the single source
+of release authority revision; no second counter is introduced.
+
 Registry publication now persists the exact reviewed `expected_revision` with
 its operation receipt and verifies it, the actor, semantic evidence, and the
 same request–release–artifact identity on replay. Migration 000338 preserves
@@ -1930,6 +1957,50 @@ authenticated principal and privilege fact, while the owner locks the current
 binding and permits either `modules.manage` or that bound owner before writing
 the immutable audit fact. No server owner/release SeaORM model remains in the
 production path.
+A stage status of `passed` is not sufficient evidence. The projection and
+publication override calculation share a correlated durable proof check: the
+owner pass event must match the exact request, stage ID, key, attempt number,
+terminal status, runner kind and origin-specific reason code. Historical
+manual/remote passes without this proof project as blocked; audit events alone
+cannot resurrect removed stage rows after reupload. Fresh trusted owner
+evidence can supersede an unproven terminal attempt without rewriting it.
+Generic remote claims, heartbeats and terminal results check the origin-selected
+execution policy rather than trusting child-row runner kind. The reaper retires
+obsolete queued and running remote attempts immediately and queues a successor
+only for the latest still-required stage in its canonical owner mode. Both the
+retirement and any successor are revisioned and audited together. Identical
+publication evidence replay does not mutate later stage state.
+Artifact upload uses a single owner byte-delivery entrypoint: it validates
+platform-scoped command context, bounds, checksum and content type, verifies
+the physical content-addressed object, then locks the request and current
+owner binding before replay or CAS. The caller supplies the reviewed request
+revision; the host does not substitute its own newer observation. Migration
+`m20261224_000345_registry_attachment_receipt_witness` makes attachment receipts
+permanent and binds new insertions to the settled request under its lock.
+The generation is the latest unique matching receipt's expected revision
+plus one. Same-byte reuploads get a different generation; old receipts can
+no longer confirm the current object. Current exact replays cannot recreate
+missing bytes. Status exposes the witness and the upload response confirms
+the exact submitted revision, checksum, size and content type. Staging producers and consumers now require the exact current attachment
+generation, including same-byte reuploads. The existing stage command
+expected revision is the ordering witness: it must be at least the attachment
+revision and strictly below the committed request revision. Only the unique
+latest stage for the origin may be used by validation, admission, publication,
+source loading or promotion. An older stage cannot win by its timestamp or
+matching digest, and an older exact stage retry cannot confirm newer staging.
+The owner reads correlated receipt proof in a separate statement after locking
+the request, avoiding a stale PostgreSQL snapshot after a lock wait. REST stage
+commands require the caller-reviewed revision and return attachment, exact
+stage and current request revisions. Publication evidence and platform
+admission receipts still require generation/stage binding instead of timestamp
+freshness; that boundary is explicitly unfinished.
+All current origin-selected validation gates are `owner_evidence`: their
+projection is non-runnable and does not advertise manual or remote reason codes.
+Manual report previews and fresh writes cannot complete them. The live manual
+report envelope requires the caller-reviewed revision and non-nil idempotency
+key; the owner locks the request and checks current review authority before
+replaying historical exact receipts. The response reports the committed status,
+not a newer stage attempt. Local CLI diagnostics never become publication evidence.
 Validation enqueue, manual validation-stage reporting, and every live decision
 (approve, reject, request changes, hold, resume) likewise return that exact
 owner status projection after their command. HTTP no longer reconstructs

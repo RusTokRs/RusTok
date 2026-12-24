@@ -66,18 +66,22 @@ pub async fn import_pages(
 
         if let Some(existing) = existing {
             if let Some(channel) = &homepage_channel {
-                // Repair a missed assignment after publication, without overwriting
-                // a page body or replacing an operator's homepage decision.
+                // A missing slot may be an intentional operator clear. A retry
+                // never recreates it based on a same-slug page alone.
                 for language in
                     std::iter::once(locale).chain(page.translations.keys().map(String::as_str))
                 {
                     assign_homepage(
                         db,
                         &channels,
+                        &service,
+                        security,
                         tenant_id,
                         channel,
                         language,
                         existing.page_id,
+                        &page.slug,
+                        false,
                     )
                     .await?;
                 }
@@ -173,7 +177,7 @@ pub async fn import_pages(
             )
             .map_err(|e| crate::error::StarterError::Validation(e.to_string()))?;
 
-            let idempotency_key = format!("starter-publish-{}-{}", page.slug, created_page.id);
+            let idempotency_key = starter_publish_key(&page.slug, created_page.id);
 
             let publish_input = PublishPageInput {
                 expected_version: version,
@@ -196,8 +200,19 @@ pub async fn import_pages(
             for language in
                 std::iter::once(locale).chain(page.translations.keys().map(String::as_str))
             {
-                assign_homepage(db, &channels, tenant_id, channel, language, created_page.id)
-                    .await?;
+                assign_homepage(
+                    db,
+                    &channels,
+                    &service,
+                    security,
+                    tenant_id,
+                    channel,
+                    language,
+                    created_page.id,
+                    &page.slug,
+                    true,
+                )
+                .await?;
             }
         }
         created += 1;
@@ -208,13 +223,22 @@ pub async fn import_pages(
 
 /// The Channel owner controls the root assignment, not the literal page slug.
 /// Never overwrite an explicit (including cleared) slot or a migrated assignment.
+fn starter_publish_key(slug: &str, page_id: Uuid) -> String {
+    format!("starter-publish-{slug}-{page_id}")
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn assign_homepage(
     db: &DatabaseConnection,
     channels: &ChannelService,
+    pages: &PageService,
+    security: &SecurityContext,
     tenant_id: Uuid,
     channel: &ChannelResponse,
     locale: &str,
     page_id: Uuid,
+    slug: &str,
+    newly_created: bool,
 ) -> StarterResult<()> {
     let current = channels
         .get_channel_for_tenant(tenant_id, channel.id)
@@ -226,6 +250,28 @@ async fn assign_homepage(
         .is_some_and(|row| row.contains_key("site"))
         || profile.legacy.contains_key("site")
     {
+        return Ok(());
+    }
+    // A same-slug draft or a separately edited/re-published page is not a
+    // receipt for this starter. Preserve it and require an explicit operator
+    // decision rather than publishing/adopting someone else's source.
+    if !pages
+        .current_reviewed_publish_receipt(
+            tenant_id,
+            security,
+            page_id,
+            &starter_publish_key(slug, page_id),
+        )
+        .await?
+    {
+        return Err(StarterError::Validation(format!(
+            "Starter homepage '{slug}' already exists without a current starter publication receipt; preserve it and reconcile the homepage assignment before retry"
+        )));
+    }
+    if !newly_created {
+        // Channel removes a cleared non-legacy slot. Its absence cannot prove
+        // that the starter never assigned it. Only a fresh creation may assign.
+        tracing::info!(%page_id, %locale, "Preserving missing homepage assignment on starter replay");
         return Ok(());
     }
     let artifact = PageBuilderArtifactService::new(db.clone())

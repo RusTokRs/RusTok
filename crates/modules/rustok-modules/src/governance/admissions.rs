@@ -5,6 +5,7 @@ use semver::Version;
 
 use super::evidence::*;
 use super::helpers::*;
+use super::receipts::current_publication_stage_exists_sql;
 use super::staging_alloy::*;
 use super::*;
 
@@ -15,7 +16,7 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
     slug: &str,
     version: &str,
     artifact_origin: ModulePublicationArtifactOrigin,
-    checksum_sha256: &str,
+    subject: (&str, &str),
 ) -> Result<
     (
         crate::ModuleMarketplaceArtifactRelease,
@@ -24,6 +25,7 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
     ),
     ModuleGovernanceError,
 > {
+    let (checksum_sha256, approval_evidence_digest) = subject;
     let mark = |position| backend.placeholder(position);
     let admitted = transaction
         .query_one_raw(Statement::from_sql_and_values(
@@ -88,17 +90,18 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
                     format!(
                         "SELECT source_reference, source_digest, \
                                 parent_release_slug, parent_release_version, parent_release_digest \
-                         FROM registry_publish_build_staging \
+                         FROM registry_publish_build_staging stage \
                          WHERE request_id = {} AND component_digest = {} \
                            AND artifact_manifest_digest = {} \
-                           AND staged_at >= ( \
-                               SELECT submitted_at FROM registry_publish_requests \
-                               WHERE id = registry_publish_build_staging.request_id \
-                           ) \
-                         ORDER BY staged_at DESC, id DESC LIMIT 1",
+                           AND ({current_stage}) \
+                         ORDER BY expected_revision DESC, id DESC LIMIT 1",
                         mark(1),
                         mark(2),
                         mark(3),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::PlatformBuilt,
+                            "stage"
+                        ),
                     ),
                     vec![
                         request_id.to_string().into(),
@@ -127,12 +130,16 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
                     backend.db_backend(),
                     format!(
                         "SELECT source_reference, source_digest \
-                         FROM registry_publish_external_staging \
+                         FROM registry_publish_external_staging stage \
                          WHERE request_id = {} AND artifact_digest = {} \
-                           AND source_evidence_kind = 'reproducible' \
-                         ORDER BY staged_at DESC, id DESC LIMIT 1",
+                           AND source_evidence_kind = 'reproducible' AND ({current_stage}) \
+                         ORDER BY expected_revision DESC, id DESC LIMIT 1",
                         mark(1),
                         mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                            "stage"
+                        ),
                     ),
                     vec![request_id.to_string().into(), payload_digest.clone().into()],
                 ))
@@ -162,11 +169,15 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
                          source_revision, source_digest, \
                          CAST(descriptor AS TEXT) AS descriptor, descriptor_digest, \
                          parent_release_slug, parent_release_version, parent_release_digest \
-                         FROM registry_publish_alloy_staging \
-                         WHERE request_id = {} AND artifact_digest = {} \
-                         ORDER BY staged_at DESC, id DESC LIMIT 1",
+                         FROM registry_publish_alloy_staging stage \
+                         WHERE request_id = {} AND artifact_digest = {} AND ({current_stage}) \
+                         ORDER BY expected_revision DESC, id DESC LIMIT 1",
                         mark(1),
                         mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::AlloyAuthored,
+                            "stage"
+                        ),
                     ),
                     vec![request_id.to_string().into(), payload_digest.clone().into()],
                 ))
@@ -230,14 +241,16 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
         checksum_sha256,
     )
     .await?;
-    let (approval_reference, approval_digest) = load_publication_evidence_contract(
-        transaction,
-        backend,
-        request_id,
-        ModulePublicationEvidenceAuthority::MarketplaceApproval,
-        checksum_sha256,
-    )
-    .await?;
+    let approval = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT evidence_reference FROM registry_publication_evidence WHERE request_id = {} AND authority = 'marketplace_approval' AND subject_digest_sha256 = {} AND evidence_digest_sha256 = {}", mark(1), mark(2), mark(3)),
+        vec![request_id.to_string().into(), checksum_sha256.to_string().into(), approval_evidence_digest.to_string().into()],
+    )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval)?;
+    if !is_sha256_hex(approval_evidence_digest) {
+        return Err(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval);
+    }
+    let approval_reference: String = required_column(&approval, "evidence_reference")?;
+    let approval_digest = format!("sha256:{approval_evidence_digest}");
     let mut evidence = vec![
         crate::ModuleMarketplaceEvidenceReference {
             kind: crate::ModuleMarketplaceEvidenceKind::AuthorSignature,

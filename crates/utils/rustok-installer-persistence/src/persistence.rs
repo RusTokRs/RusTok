@@ -881,6 +881,8 @@ mod tests {
             admin_receipt_checksum: "f".to_string(),
             verify_receipt_id: Uuid::new_v4(),
             verify_receipt_checksum: "g".to_string(),
+            demo_receipt_id: None,
+            demo_receipt_checksum: None,
             finalize_receipt_id: Uuid::new_v4(),
             finalize_receipt_checksum: "h".to_string(),
             deployment_receipt: InstallDistributionDeploymentReceipt {

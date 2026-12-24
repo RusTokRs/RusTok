@@ -52,6 +52,7 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
                 request_id TEXT NOT NULL, locale TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publish_alloy_staging (\
+                expected_revision INTEGER NOT NULL DEFAULT 2, \
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, source_digest TEXT NOT NULL, \
                 descriptor JSON NOT NULL, descriptor_digest TEXT NOT NULL, staged_at TEXT NOT NULL\
              )",
@@ -132,6 +133,7 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
             .await
             .expect("Alloy stage fixture");
 
+    seed_attachment_generation_fixture(&database, "request-alloy-validation", 2, 3).await;
     let service = SeaOrmModuleGovernanceService::new(database.clone());
     database.execute_unprepared("UPDATE registry_publish_requests SET status = 'rejected' WHERE id = 'request-alloy-validation'").await.unwrap();
     let stale = service
@@ -210,6 +212,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                 descriptor JSON NULL, lineage JSON NULL, created_at TEXT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                attachment_revision INTEGER NULL,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, authority TEXT NOT NULL, subject_digest_sha256 TEXT NOT NULL,\
                 evidence_reference TEXT NOT NULL, signature_digest_sha256 TEXT NULL, evidence_digest_sha256 TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
@@ -267,11 +270,12 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
     };
     let alloy_tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
+    seed_attachment_generation_fixture(&database, "request-fork", 2, 2).await;
     let service = SeaOrmModuleGovernanceService::new(database.clone());
     service
         .stage_alloy_authored(ModuleAlloyAuthoredStageCommand {
             request_id: "request-fork".to_string(),
-            expected_revision: 1,
+            expected_revision: 2,
             context: ModuleCommandContext {
                 actor_id,
                 tenant_id: Some(alloy_tenant_id),
@@ -358,9 +362,9 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                     DbBackend::Sqlite,
                     "INSERT INTO registry_publication_evidence \
                      (id, request_id, authority, subject_digest_sha256, evidence_reference, \
-                      signature_digest_sha256, evidence_digest_sha256, created_at) \
+                      signature_digest_sha256, evidence_digest_sha256, created_at, attachment_revision) \
                      VALUES (?, 'request-fork', ?, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
-                             'evidence://publication', CASE WHEN ? = 'author_signature' THEN ? ELSE NULL END, ?, datetime('now'))"
+                             'evidence://publication', CASE WHEN ? = 'author_signature' THEN ? ELSE NULL END, ?, datetime('now'), CASE WHEN ? = 'author_signature' THEN 2 ELSE NULL END)"
                         .to_string(),
                     vec![
                         format!("evidence-{authority}").into(),
@@ -368,6 +372,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                         authority.into(),
                         "f".repeat(64).into(),
                         marker.to_string().repeat(64).into(),
+                        authority.into(),
                     ],
                 ))
                 .await
@@ -391,7 +396,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
             "tax_rule",
             "1.1.0",
             ModulePublicationArtifactOrigin::AlloyAuthored,
-            &"b".repeat(64),
+            (&"b".repeat(64), &"6".repeat(64)),
         )
         .await,
         Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract)
@@ -417,7 +422,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
         "tax_rule",
         "1.1.0",
         ModulePublicationArtifactOrigin::AlloyAuthored,
-        &"b".repeat(64),
+        (&"b".repeat(64), &"6".repeat(64)),
     )
     .await
     .expect("canonical fork contract");

@@ -563,13 +563,13 @@ pub(crate) async fn load_platform_build_evidence<C: ConnectionTrait>(
                 "SELECT tenant_id, build_request_id, source_reference, source_digest, component_digest,
                         artifact_manifest_digest, signature_manifest_digest,
                         parent_release_slug, parent_release_version, parent_release_digest
-                 FROM registry_publish_build_staging
+                 FROM registry_publish_build_staging stage
                  WHERE request_id = {} AND component_digest = {} AND artifact_manifest_digest = {}
-                   AND staged_at >= (SELECT submitted_at FROM registry_publish_requests WHERE id = registry_publish_build_staging.request_id)
-                 ORDER BY staged_at DESC, id DESC LIMIT 1{lock}",
+                   AND ({current_stage})
+                 ORDER BY expected_revision DESC, id DESC LIMIT 1{lock}",
                 backend.placeholder(1),
                 backend.placeholder(2),
-                backend.placeholder(3),
+                backend.placeholder(3), current_stage = crate::governance::receipts::current_publication_stage_exists_sql(crate::ModulePublicationArtifactOrigin::PlatformBuilt, "stage"),
             ),
             vec![
                 publish_request_id.clone().into(),

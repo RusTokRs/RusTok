@@ -1,24 +1,15 @@
 ﻿name: Locale cache hardening
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "apps/server/src/middleware/locale.rs"
-      - "apps/server/tests/locale_cache_architecture_guard.rs"
-      - ".github/workflows/locale-cache-hardening.yml"
-  pull_request:
-    paths:
-      - "apps/server/src/middleware/locale.rs"
-      - "apps/server/tests/locale_cache_architecture_guard.rs"
-      - ".github/workflows/locale-cache-hardening.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 10 * * 4"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:

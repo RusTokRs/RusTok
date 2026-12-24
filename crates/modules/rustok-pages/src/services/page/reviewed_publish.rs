@@ -91,6 +91,43 @@ struct PrecompiledReviewedPublish {
 }
 
 impl PageService {
+    /// Read-only check for a caller preparing a direct static landing source.
+    /// This is not publication or proof of a runtime/materialized artifact.
+    /// The actual reviewed publish still repeats all admission gates.
+    pub fn validate_static_publish_source(document: &serde_json::Value) -> PagesResult<()> {
+        sanitize_static_landing_project(document)
+            .map(|_| ())
+            .map_err(sanitization_error)
+    }
+
+    /// Read-only proof that an exact owner publication receipt still describes
+    /// the current page. A collision, a draft, an unpublish, or a subsequent
+    /// edit is not evidence; this does not grant authority to assign a homepage.
+    pub async fn current_reviewed_publish_receipt(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        page_id: Uuid,
+        idempotency_key: &str,
+    ) -> PagesResult<bool> {
+        let page = self.find_page(tenant_id, page_id).await?;
+        enforce_owned_scope(security, Resource::Pages, Action::Publish, page.author_id)?;
+        let key = normalize_idempotency_key(idempotency_key)?;
+        let operation = page_publish_operation::Entity::find()
+            .filter(page_publish_operation::Column::TenantId.eq(tenant_id))
+            .filter(page_publish_operation::Column::PageId.eq(page_id))
+            .filter(page_publish_operation::Column::IdempotencyKey.eq(key))
+            .one(&self.db)
+            .await?;
+        let Some(operation) = operation else {
+            return Ok(false);
+        };
+        verify_publish_operation(&operation)?;
+        Ok(page.status == "published"
+            && page.version == operation.result_version
+            && page.published_at == Some(operation.published_at))
+    }
+
     /// Publishes the exact reviewed Page Builder/runtime snapshot as one idempotent transaction.
     ///
     /// The transaction owns page/body locks, feature and promoted-scenario gates, sanitization,

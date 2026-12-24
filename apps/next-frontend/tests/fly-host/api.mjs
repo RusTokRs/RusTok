@@ -88,12 +88,15 @@ createServer(async (req, res) => {
   const op = /\b(?:query|mutation)\s+(\w+)/.exec(payload.query ?? '')?.[1] ?? 'unknown';
   requests.push({ op, variables: payload.variables ?? null, tenant: req.headers['x-tenant-slug'] ?? null });
   if (op === 'EnabledModules') {
-    return send(res, 200, { data: { storefrontEnabledModules: ['pages', 'cart', 'product', 'commerce', 'blog'] } });
+    return send(res, 200, { data: { storefrontEnabledModules: ['pages', 'cart', 'product', 'commerce', 'blog', 'forum'] } });
   }
   if (op === 'StorefrontHomepageWebRoutes') {
     return send(res, 200, { data: { storefrontHomepageWebRoutes: {
       defaultBlogSegment: 'blog', defaultForumSegment: 'forum',
-      routes: [{ locale: 'en', blogSegment: 'blog', forumSegment: null }],
+      routes: [
+        { locale: 'en', blogSegment: 'blog', forumSegment: 'forum' },
+        { locale: 'ru', blogSegment: 'blog', forumSegment: 'forum' },
+      ],
     } } });
   }
   if (op === 'StorefrontHomePage') {
@@ -121,7 +124,36 @@ createServer(async (req, res) => {
   }
   if (op === 'BlogCategories') return send(res, 200, { data: { blogCategories: { items: [], total: 0 } } });
   if (op === 'BlogTags') return send(res, 200, { data: { blogTags: { items: [], total: 0 } } });
-  if (op === 'PublishedPosts') return send(res, 200, { data: { posts: { items: [], nextCursor: null } } });
+  if (op === 'PublishedPosts') {
+    const items = payload.variables?.filter?.locale === 'en' ? [{
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+      effectiveLocale: 'en', title: 'Smoke platform article', slug: 'smoke-platform-article',
+      excerpt: 'A published demonstration article', featuredImageUrl: null,
+      authorId: null, authorProfile: null, categoryId: null, categoryName: null,
+      tags: [], publishedAt: '2026-11-13T10:00:00Z',
+    }] : [];
+    return send(res, 200, { data: { posts: { items, nextCursor: null } } });
+  }
+  if (op === 'StorefrontForumCategories') {
+    const items = [{
+      id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1', effectiveLocale: 'en',
+      name: 'Smoke community', slug: 'smoke-community', description: null,
+      icon: null, color: null, imageUrl: null, coverUrl: null, parentId: null,
+      topicCount: 1, replyCount: 0,
+    }];
+    return send(res, 200, { data: { forumStorefrontCategories: { items, pageInfo: { totalCount: 1 } } } });
+  }
+  if (op === 'StorefrontForumAudienceTopics') {
+    const items = [{
+      id: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1', effectiveLocale: 'en',
+      categoryId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1', authorId: null,
+      title: 'Smoke community discussion', slug: 'smoke-community-discussion',
+      status: 'published', tagTerms: [], isPinned: false, isLocked: false,
+      replyCount: 0, createdAt: '2026-11-13T10:00:00Z', solutionReplyId: null,
+      voteScore: 0, coverUrl: null,
+    }];
+    return send(res, 200, { data: { forumStorefrontAudienceTopics: { items, nextCursor: null } } });
+  }
   if (op === 'StorefrontPage') {
     return send(res, 200, { data: { selectedPage: {
       id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', version: 1, status: 'published', effectiveLocale: 'en',

@@ -32,9 +32,9 @@ pub(crate) fn executable_validation_stage_success_detail(stage: &str, slug: &str
         "targeted_tests" => {
             format!("Local targeted tests completed successfully for module '{slug}'.")
         }
-        "security_policy_review" => format!(
-            "Local security/policy preflight completed and manual review was confirmed for module '{slug}'."
-        ),
+        "security_policy_review" => {
+            format!("Local security/policy preflight completed for module '{slug}'.")
+        }
         _ => format!("Local validation stage '{stage}' completed successfully for '{slug}'."),
     }
 }

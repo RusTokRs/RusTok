@@ -3,6 +3,7 @@
 use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult, Statement, Value};
 
 use super::helpers::*;
+use super::receipts::current_publication_stage_exists_sql;
 use super::*;
 
 /// Loads the one immutable descriptor bound to the exact Alloy source stage
@@ -22,16 +23,17 @@ pub(crate) async fn alloy_descriptor_for_validation_work_item(
             backend.db_backend(),
             format!(
                 "SELECT CAST(descriptor AS TEXT) AS descriptor, descriptor_digest \
-                 FROM registry_publish_alloy_staging \
+                 FROM registry_publish_alloy_staging stage \
                  WHERE request_id = {} AND artifact_digest = {} \
                    AND source_digest = artifact_digest \
-                   AND staged_at >= ( \
-                       SELECT submitted_at FROM registry_publish_requests \
-                       WHERE id = registry_publish_alloy_staging.request_id \
-                   ) \
-                 ORDER BY staged_at DESC, id DESC LIMIT 1",
+                   AND ({current_stage}) \
+                 ORDER BY expected_revision DESC, id DESC LIMIT 1",
                 mark(1),
                 mark(2),
+                current_stage = current_publication_stage_exists_sql(
+                    ModulePublicationArtifactOrigin::AlloyAuthored,
+                    "stage"
+                ),
             ),
             vec![
                 request_id.to_string().into(),

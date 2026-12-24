@@ -1,10 +1,12 @@
 //! Validation stage reporting and remote stage completion.
 
-use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, Statement, Value};
 
+use super::actions_review::authorize_publish_request_review;
 use super::helpers::*;
 use super::receipts::*;
 use super::receipts_reviews::*;
+use super::remote_runners::remote_validation_stage_allowed;
 use super::validation_evidence::*;
 use super::*;
 
@@ -16,9 +18,7 @@ impl SeaOrmModuleGovernanceService {
         command: ModuleValidationStageReportCommand,
     ) -> Result<(), ModuleGovernanceError> {
         let command = command.normalized()?;
-        let tx = self
-            .db
-            .begin()
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         crate::backend::set_platform_scope(&tx)
@@ -38,6 +38,14 @@ impl SeaOrmModuleGovernanceService {
             requeue: command.requeue,
         };
         lock_publish_request(&tx, backend, &command.request_id).await?;
+        authorize_publish_request_review(
+            &tx,
+            backend,
+            &command.request_id,
+            &command.actor_principal,
+            command.actor_can_manage_modules,
+        )
+        .await?;
         if validation_stage_report_replay(&tx, backend, &receipt).await? {
             tx.commit().await.map_err(store_error)?;
             return Ok(());
@@ -392,7 +400,7 @@ impl SeaOrmModuleGovernanceService {
         .ok_or(ModuleGovernanceError::RemoteValidationLeaseNotFound)?;
         let stage_lock = validation_child_lock(backend, ValidationRequestLocator::ClaimId);
         let row = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(), format!(
-            "SELECT s.id, s.stage_key, s.status, s.claimed_by, s.runner_kind, s.attempt_number, s.queue_reason, r.id AS request_id, r.revision AS request_revision, r.slug, r.version, r.status AS request_status \
+            "SELECT s.id, s.stage_key, s.status, s.claimed_by, s.runner_kind, s.attempt_number, s.queue_reason, r.id AS request_id, r.revision AS request_revision, r.slug, r.version, r.artifact_origin, r.status AS request_status \
              FROM registry_validation_stages s JOIN registry_publish_requests r ON r.id = s.request_id WHERE s.claim_id = {} AND r.id = {}{stage_lock}", mark(1), mark(2)), vec![command.claim_id.clone().into(), fenced_request.into()]))
             .await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?
             .ok_or(ModuleGovernanceError::RemoteValidationLeaseNotFound)?;
@@ -442,6 +450,12 @@ impl SeaOrmModuleGovernanceService {
         let request_status: String = row
             .try_get("", "request_status")
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+        let origin: String = row.try_get("", "artifact_origin").map_err(store_error)?;
+        if !remote_validation_stage_allowed(&origin, &stage_key)
+            || !matches!(request_status.as_str(), "approved" | "published")
+        {
+            return Err(ModuleGovernanceError::RemoteValidationLeaseRunnerMismatch);
+        }
         let attempt_number: i32 = row
             .try_get("", "attempt_number")
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;

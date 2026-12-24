@@ -89,6 +89,41 @@ working directory when Git is unavailable or returns a nonzero status,
 but not when its output capture failed. The Git process's own memory,
 aggregate selection storage and expanded metadata structures are separate
 costs; Git blob reads retain their existing independent framed limits.
+Working-tree `--changed` and `--diff` selections admit up to 32 MiB
+of accounted paths and records across tracked and untracked observations.
+The hygiene comparison also charges initially changed manifest paths,
+baseline current/previous path pairs and additional selected targets
+during manifest expansion. Unique target paths are charged once, and
+the initial pair charges remain through baseline mapping. Both working
+selectors release the first raw response before requesting untracked
+paths; no concatenated Git output is retained. Exhaustion returns exit 2
+before source scanning or report writes. Small baseline selections first query the exact old source paths, their
+manifest ancestors and changed manifests (up to the existing 128-path/8 KiB
+pathspec bound). A version-only manifest edit does not trigger a full-tree
+lookup. A broader listing is needed when dependency context changes or
+the pathspec bound is exceeded; the narrow capture and retained manifest
+records are released before the wider query. Within a listing, retain
+actual baseline manifest records, explicitly requested old source blobs and
+unshielded expanded sources only, rather than building a full duplicate Rust
+path/target map. The same working selection budget charges those records,
+affected directories, borrowed requested/boundary slots and additional
+baseline pair/map allocations before retention. The per-command raw Git
+capture limit still applies to a necessary broad listing; it is not a
+promise that arbitrarily large Git trees are admissible.
+Staged selection uses the same 32 MiB
+accounting limit for unique final target slots, paths, blob identities,
+affected directories and actual manifest boundaries. It retains each source
+path only once while sorting and deduplicating; the path key becomes the
+final target. Raw staged diff records are consumed without an intermediate
+record vector and released before independent index enumeration. For staged
+manifest expansion, enumerate the actual boundaries first and admit only
+unshielded source targets during a second pass over the same captured index.
+There is no retained vector of shielded source candidates. The staged
+manifest-context lookup separately accounts the live target vector, borrowed
+sort slots and retained manifest-key/target records. Exhaustion is an
+operational error (exit 2) before source scanning or report writes, not a
+partial selection. These limits account payload and record sizes rather than
+all allocator overhead, Git subprocess or process RSS.
 All Git selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
@@ -272,7 +307,7 @@ omitted before severity and ignore filters. Ordinary diff mode lists the full
 findings for the selected files.
 
 Strict mode gates newly reported high-confidence findings. Heuristic findings
-remain visible for review. The CI job verifies its default synthetic merge checkout
+remain visible for review. The focused [Doctor PR Hygiene workflow](../../../../.github/workflows/doctor-pr.yml) verifies its default synthetic merge checkout
 and the event PR head, then compares against the actual first parent of that
 merge, not the potentially stale webhook base SHA. Both parents must be
 available; unexpected or insufficient checkouts fail closed. Cargo diagnostic

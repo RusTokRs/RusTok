@@ -2212,7 +2212,7 @@ try {
     !registryPublicationMigration.includes(
       "CREATE TABLE registry_validation_stage_report_operations",
     ) ||
-    !/report_validation_stage\([\s\S]*?request\.requeue,\s*command_context,/s.test(
+    !/report_validation_stage\(\s*&request_id,\s*&authority,\s*request,\s*command_context,\s*expected_revision,?\s*\)/s.test(
       registryHttpController,
     )
   ) {
@@ -2231,7 +2231,7 @@ try {
     !registryPublicationMigration.includes(
       "CREATE TABLE registry_validation_job_enqueue_operations",
     ) ||
-    !/\.validate_publish_request\(\s*&request_id,\s*&authority,\s*command_context,?\s*\)/s.test(
+    !/\.validate_publish_request\(\s*&request_id,\s*&authority,\s*command_context,\s*expected_revision,\s*request\.retry_rejected,?\s*\)/s.test(
       registryHttpController,
     )
   ) {
@@ -2247,7 +2247,7 @@ try {
       "CREATE TABLE registry_release_yank_operations",
     ) ||
     !registryPublicationMigration.includes("resulting_status = 'yanked'") ||
-    !/\.yank_release\(\s*&request\.slug,\s*&request\.version,\s*reason,\s*reason_code,\s*&authority,\s*command_context,/s.test(
+    !/\.yank_release\(\s*&request\.slug,\s*&request\.version,\s*expected_revision,\s*\(reason,\s*reason_code\),\s*&authority,\s*command_context,/s.test(
       registryHttpController,
     )
   ) {
@@ -2264,7 +2264,7 @@ try {
     !registryPublicationMigration.includes(
       "CREATE TABLE registry_owner_transfer_operations",
     ) ||
-    !/\.transfer_registry_slug_owner\(\s*&request\.slug,[\s\S]*?&authority,\s*command_context,/s.test(
+    !/\.transfer_registry_slug_owner\(\s*&request\.slug,\s*&new_owner,\s*expected_revision,\s*\(reason,\s*reason_code\),\s*&authority,\s*command_context,/s.test(
       registryHttpController,
     )
   ) {
@@ -2291,10 +2291,13 @@ try {
     !alloyOwnerSource.includes("PublishArtifactReceipt") ||
     !alloyOwnerSource.includes("publish_artifact_replay") ||
     !alloyOwnerSource.includes("PublishRequestArtifactIdempotencyConflict") ||
+    !alloyOwnerSource.includes("current_attachment_revision_sql") ||
+    !alloyOwnerSource.includes("locked_publish_artifact_request") ||
+    !registryHttpController.includes("required_upload_revision_header(&headers)") ||
     !registryPublicationMigration.includes(
       "CREATE TABLE registry_publish_artifact_operations",
     ) ||
-    !/\.upload_publish_artifact\(\s*&request_id,\s*&authority,\s*command_context,/s.test(
+    !/\.upload_publish_artifact\(\s*&request_id,\s*&authority,\s*command_context,\s*RegistryArtifactUpload\s*\{[^}]*\},\s*expected_revision,?\s*\)/s.test(
       registryHttpController,
     )
   ) {
@@ -2303,9 +2306,22 @@ try {
     );
   }
   if (
+    !alloyOwnerSource.includes("current_publication_stage_sql") ||
+    !alloyOwnerSource.includes("require_current_attachment_for_stage") ||
+    !alloyOwnerSource.includes("require_current_publication_stage") ||
+    alloyOwnerSource.includes("stage.staged_at >= request.submitted_at") ||
+    !/RegistryExternalPrebuiltStageInput\s*\{\s*expected_revision:\s*required_registry_expected_revision\(\s*request\.expected_request_revision,?\s*\)\?/s.test(registryHttpController) ||
+    !/RegistryPlatformBuildStageInput\s*\{\s*expected_revision:\s*required_registry_expected_revision\(\s*request\.expected_request_revision,?\s*\)\?/s.test(registryHttpController)
+  ) {
+    fail("registry publication staging must use the latest stage of the exact attachment generation and the caller-reviewed revision");
+  }
+  if (
     !alloyOwnerSource.includes("ModuleAuthorSignatureEvidenceCommand") ||
     !alloyOwnerSource.includes("record_author_signature_evidence") ||
     !alloyOwnerSource.includes("author_signature_evidence_replay") ||
+    !alloyOwnerSource.includes("current_author_signature_sql") ||
+    alloyOwnerSource.includes("author.created_at >= request.submitted_at") ||
+    !/RegistryAuthorSignatureEvidenceInput\s*\{\s*expected_revision:\s*required_registry_expected_revision\(\s*request\.expected_request_revision,?\s*\)\?/s.test(registryHttpController) ||
     !alloyOwnerSource.includes("record_author_signature_evidence_receipt") ||
     !alloyOwnerSource.includes("PublishRequestAuthorSignatureUnauthorized") ||
     !alloyOwnerSource.includes("author_signature.actor_can_manage_modules") ||

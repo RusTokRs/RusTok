@@ -538,16 +538,18 @@ Category presentation storage guards/CAS, Category hierarchy concurrency, route-
 and Translation CAS/cursor behavior.
 
 Checked-in evidence snapshots are retained provenance, but runtime-input changes intentionally make
-them stale. Staleness must trigger a fresh PostgreSQL run; it must not prevent the runtime job from
-starting. The compatibility source wrapper may bridge only known superseded historical plan
+them stale. Staleness requires a fresh successful PostgreSQL run for the intended revision,
+manually dispatched or from the scheduled weekly snapshot; it must not prevent the runtime job
+from starting. The compatibility source wrapper may bridge only known superseded historical plan
 assertions and stale runtime fingerprints while validating the current Category plan markers. Any
-structural verifier failure remains fatal. The workflow gate remains closed unless the current-head
-PostgreSQL runtime job succeeds.
+structural verifier failure remains fatal. The full workflow gate runs only on schedule or manual dispatch and remains closed unless the
+current-head PostgreSQL runtime job succeeds. Automatic push/PR source checks do not run the
+runtime job or full gate and do not certify PostgreSQL evidence.
 
 The runtime job must continue to:
 
-- check out the exact PR head/push SHA;
-- assert Rust `1.96.0`;
+- check out and verify the exact scheduled/manual run SHA;
+- assert Rust `1.100.1`;
 - apply the canonical server Migrator to PostgreSQL 16;
 - execute Category presentation storage-guard and same-revision CAS evidence;
 - execute Category hierarchy contention evidence;
@@ -581,7 +583,9 @@ Recorded runtime evidence:
   upload and the final gate all succeeded. Artifact `9768688596`, named
   `taxonomy-postgres-evidence-33420044854-0ebb3f53aaa2b9ef62be7fea56cb462dcebbdcf6`, has digest
   `sha256:bed3651b428a2e779cec8faca0bef804b079655608982ddb3de922549f195303`.
-- Result 4 is complete for the current runtime input fingerprints.
+- The historical record “Result 4 is complete for the current runtime input fingerprints.”
+  describes that recorded post-merge snapshot only. The current workflow/input fingerprints
+  need fresh successful evidence; the schedule conversion is not runtime proof.
 
 The evidence runtime input fingerprints record the exact git object SHAs validated by the successful
 post-merge main run. Later changes to any fingerprinted runtime input require fresh PostgreSQL

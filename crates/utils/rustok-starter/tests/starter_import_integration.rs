@@ -4,7 +4,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use rustok_api::HostRuntimeContext;
 use rustok_blog::{BlogPostStatus, PostService};
-use rustok_channel::homepage_assignments::{ChannelHomepages, in_process_homepage_read_port};
+use rustok_channel::homepage_assignments::{ChannelHomepages, HomepageEdit, in_process_homepage_read_port};
 use rustok_channel::{ChannelModule, ChannelService};
 use rustok_content::entities::node::ContentStatus;
 use rustok_core::{MigrationSource, SecurityContext};
@@ -13,6 +13,7 @@ use rustok_forum::dto::ListTopicsFilter;
 use rustok_navigation::services::MenuBindingService;
 use rustok_navigation::{MenuLocation, NavigationModule};
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
+use rustok_pages::dto::{CreatePageInput, PageTranslationInput};
 use rustok_pages::services::PageService;
 use rustok_pages::{ChannelHomepageSelection, PagesModule};
 use rustok_starter::{StarterEngine, default_starter};
@@ -40,12 +41,23 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
     // 1. Core tenant tables expected by platform checks
     db.execute_raw(Statement::from_string(
         DbBackend::Sqlite,
-        "CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL)".to_string(),
+        "CREATE TABLE tenants (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            slug TEXT NOT NULL UNIQUE,
+            domain TEXT NULL UNIQUE,
+            settings TEXT NOT NULL DEFAULT '{}',
+            default_locale TEXT NOT NULL DEFAULT 'en',
+            is_active BOOLEAN NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )"
+        .to_string(),
     ))
     .await?;
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
-        "INSERT INTO tenants (id) VALUES (?)",
+        "INSERT INTO tenants (id, name, slug) VALUES (?, 'Demo', 'demo')",
         [tenant_id.into()],
     ))
     .await?;
@@ -167,6 +179,17 @@ async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visi
     .await?;
     let mut security = SecurityContext::system();
     security.user_id = Some(author_id);
+    // Unpublishable source must fail before categories or a draft are
+    // written. The subsequent valid import proves no earlier owner writes.
+    let mut invalid = blueprint.clone();
+    invalid.content.pages.as_mut().unwrap()[0].body.document["styles"] = serde_json::json!([
+        {"selectors":[{"name":"demo-unbound","type":2}],"style":{"color":"red"}}
+    ]);
+    assert!(matches!(
+        engine.import_blueprint(tenant_id, &security, &invalid).await,
+        Err(rustok_starter::StarterError::Pages(_))
+    ));
+
     let report = engine
         .import_blueprint(tenant_id, &security, &blueprint)
         .await?;
@@ -222,7 +245,9 @@ async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visi
         assert!(root.landing.body_html.contains(expected));
         assert!(root.landing.body_html.contains("/modules/blog"));
         assert!(root.landing.body_html.contains("/modules/forum"));
-        assert!(root.landing.css.contains("demo-hero"));
+        assert!(root.landing.body_html.contains("demo-hero"));
+        assert!(root.landing.css.contains("[data-fly-style-id=\"hero-section\"]"));
+        assert!(root.landing.css.contains("background-color:#102434"));
     }
 
     // 2. Verify Blog Posts are published and accessible
@@ -308,5 +333,75 @@ async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visi
         ChannelHomepages::from_channel_settings(&channel_after.settings)?
     );
 
+    // Channel removes a cleared non-legacy slot. Repeated demo import must
+    // preserve that absence rather than resurrecting the site homepage.
+    let channel_service = ChannelService::new(db.clone());
+    channel_service.set_homepage_assignment(
+        tenant_id,
+        channel_id,
+        HomepageEdit {
+            target_id: None,
+            expected_revision: profile.revision,
+            locale: "ru".into(),
+            section: "site".into(),
+            page_id: None,
+        },
+    ).await?;
+    let cleared = ChannelHomepages::from_channel_settings(
+        &channel_service.get_channel_for_tenant(tenant_id, channel_id).await?.settings,
+    )?;
+    assert!(!cleared.shared.get("ru").is_some_and(|row| row.contains_key("site")));
+    engine.import_blueprint(tenant_id, &security, &blueprint).await?;
+    let after = ChannelHomepages::from_channel_settings(
+        &channel_service.get_channel_for_tenant(tenant_id, channel_id).await?.settings,
+    )?;
+    assert_eq!(cleared, after);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn starter_never_adopts_unrelated_unpublished_homepage() -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let (db, channel_id) = setup_db(tenant_id).await?;
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let author_id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
+        [author_id.into(), tenant_id.into()],
+    )).await?;
+    let mut security = SecurityContext::system();
+    security.user_id = Some(author_id);
+    let pages = PageService::new(db.clone(), event_bus.clone());
+    let draft = pages.create(tenant_id, security.clone(), CreatePageInput {
+        template: Some("default".into()),
+        publish: false,
+        translations: vec![PageTranslationInput {
+            locale: "ru".into(),
+            title: "Operator's draft".into(),
+            slug: Some("home".into()),
+            meta_title: None,
+            meta_description: None,
+        }],
+        body: None,
+        channel_slugs: None,
+    }).await?;
+    let engine = StarterEngine::new(db.clone(), event_bus);
+    let enabled = ["pages", "page_builder"].map(str::to_owned);
+    let error = engine
+        .import_enabled_defaults(tenant_id, &security, &enabled)
+        .await
+        .expect_err("a same-slug draft is not a starter publication receipt");
+    assert!(error.to_string().contains("without a current starter publication receipt"));
+    let unchanged = pages.get_with_locale_fallback(
+        tenant_id, security, draft.id, "ru", None,
+    ).await?;
+    assert_eq!(unchanged.status, ContentStatus::Draft);
+    assert_eq!(unchanged.version, draft.version);
+    let channel = ChannelService::new(db)
+        .get_channel_for_tenant(tenant_id, channel_id).await?;
+    let homepages = ChannelHomepages::from_channel_settings(&channel.settings)?;
+    assert!(!homepages.shared.get("ru").is_some_and(|row| row.contains_key("site")));
     Ok(())
 }

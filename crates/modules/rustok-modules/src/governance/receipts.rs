@@ -14,6 +14,7 @@ use crate::ModuleCommandContext;
 pub(crate) struct ReleaseYankReceipt<'a> {
     pub(crate) release_id: &'a str,
     pub(crate) context: &'a ModuleCommandContext,
+    pub(crate) expected_revision: i64,
     pub(crate) actor_principal: &'a serde_json::Value,
     pub(crate) actor_can_manage_modules: bool,
     pub(crate) reason: &'a str,
@@ -30,7 +31,7 @@ pub(crate) async fn release_yank_replay(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT CAST(actor_id AS TEXT) AS actor_id, trace_id, \
+                "SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, trace_id, \
                  CAST(correlation_id AS TEXT) AS correlation_id, \
                  CAST(actor_principal AS TEXT) AS actor_principal, actor_can_manage_modules, \
                  reason, reason_code FROM registry_release_yank_operations \
@@ -55,12 +56,16 @@ pub(crate) async fn release_yank_replay(
     )
     .map_err(store_error)?;
     if existing
-        .try_get::<String>("", "actor_id")
+        .try_get::<Option<i64>>("", "expected_revision")
         .map_err(store_error)?
-        != receipt.context.actor_id.to_string()
-        || stored_actor != *receipt.actor_principal
+        != Some(receipt.expected_revision)
         || existing
-            .try_get::<bool>("", "actor_can_manage_modules")
+            .try_get::<String>("", "actor_id")
+            .map_err(store_error)?
+            != receipt.context.actor_id.to_string()
+        || stored_actor != *receipt.actor_principal
+        || backend
+            .bool_from_row(&existing, "actor_can_manage_modules")
             .map_err(store_error)?
             != receipt.actor_can_manage_modules
         || existing
@@ -85,10 +90,10 @@ pub(crate) async fn record_release_yank_receipt(
         backend.db_backend(),
         format!(
             "INSERT INTO registry_release_yank_operations \
-             (operation_id, release_id, idempotency_key, actor_id, trace_id, correlation_id, \
+             (operation_id, expected_revision, release_id, idempotency_key, actor_id, trace_id, correlation_id, \
               actor_principal, actor_can_manage_modules, reason, reason_code, resulting_status, \
               committed_at) \
-             VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 'yanked', {now})",
+             VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 'yanked', {now})",
             mark(1),
             mark(2),
             mark(3),
@@ -99,16 +104,18 @@ pub(crate) async fn record_release_yank_receipt(
             mark(8),
             mark(9),
             mark(10),
+            mark(11),
         ),
         vec![
             backend.uuid_value(infrastructure.new_id()),
+            receipt.expected_revision.into(),
             receipt.release_id.to_string().into(),
             backend.uuid_value(receipt.context.idempotency_key),
             backend.uuid_value(receipt.context.actor_id),
             receipt.context.trace_id.clone().into(),
             backend.uuid_value(receipt.context.correlation_id),
             Value::Json(Some(Box::new(receipt.actor_principal.clone()))),
-            receipt.actor_can_manage_modules.into(),
+            backend.bool_value(receipt.actor_can_manage_modules),
             receipt.reason.to_string().into(),
             receipt.reason_code.to_string().into(),
         ],
@@ -121,6 +128,7 @@ pub(crate) async fn record_release_yank_receipt(
 pub(crate) struct ReleaseUnyankReceipt<'a> {
     pub(crate) release_id: &'a str,
     pub(crate) context: &'a ModuleCommandContext,
+    pub(crate) expected_revision: i64,
     pub(crate) actor_principal: &'a serde_json::Value,
     pub(crate) actor_can_manage_modules: bool,
     pub(crate) reason: &'a str,
@@ -137,7 +145,7 @@ pub(crate) async fn release_unyank_replay(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT CAST(actor_id AS TEXT) AS actor_id, \
+                "SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, \
                  CAST(actor_principal AS TEXT) AS actor_principal, actor_can_manage_modules, \
                  reason, reason_code FROM registry_release_unyank_operations \
                  WHERE release_id = {} AND idempotency_key = {}",
@@ -161,9 +169,13 @@ pub(crate) async fn release_unyank_replay(
     )
     .map_err(store_error)?;
     if existing
-        .try_get::<String>("", "actor_id")
+        .try_get::<Option<i64>>("", "expected_revision")
         .map_err(store_error)?
-        != receipt.context.actor_id.to_string()
+        != Some(receipt.expected_revision)
+        || existing
+            .try_get::<String>("", "actor_id")
+            .map_err(store_error)?
+            != receipt.context.actor_id.to_string()
         || stored_actor != *receipt.actor_principal
         || backend
             .bool_from_row(&existing, "actor_can_manage_modules")
@@ -191,10 +203,10 @@ pub(crate) async fn record_release_unyank_receipt(
         backend.db_backend(),
         format!(
             "INSERT INTO registry_release_unyank_operations \
-             (operation_id, release_id, idempotency_key, actor_id, trace_id, correlation_id, \
+             (operation_id, expected_revision, release_id, idempotency_key, actor_id, trace_id, correlation_id, \
               actor_principal, actor_can_manage_modules, reason, reason_code, resulting_status, \
               committed_at) \
-             VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 'active', {now})",
+             VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 'active', {now})",
             mark(1),
             mark(2),
             mark(3),
@@ -205,9 +217,11 @@ pub(crate) async fn record_release_unyank_receipt(
             mark(8),
             mark(9),
             mark(10),
+            mark(11),
         ),
         vec![
             backend.uuid_value(infrastructure.new_id()),
+            receipt.expected_revision.into(),
             receipt.release_id.to_string().into(),
             backend.uuid_value(receipt.context.idempotency_key),
             backend.uuid_value(receipt.context.actor_id),
@@ -227,6 +241,7 @@ pub(crate) async fn record_release_unyank_receipt(
 pub(crate) struct OwnerTransferReceipt<'a> {
     pub(crate) slug: &'a str,
     pub(crate) context: &'a ModuleCommandContext,
+    pub(crate) expected_revision: i64,
     pub(crate) previous_owner_principal: &'a serde_json::Value,
     pub(crate) new_owner_principal: &'a serde_json::Value,
     pub(crate) actor_principal: &'a serde_json::Value,
@@ -243,7 +258,7 @@ pub(crate) async fn owner_transfer_replay(
     let mark = |n| backend.placeholder(n);
     let existing = tx.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("SELECT CAST(actor_id AS TEXT) AS actor_id, trace_id, CAST(correlation_id AS TEXT) AS correlation_id, CAST(previous_owner_principal AS TEXT) AS previous_owner_principal, CAST(new_owner_principal AS TEXT) AS new_owner_principal, CAST(actor_principal AS TEXT) AS actor_principal, actor_can_manage_modules, reason, reason_code FROM registry_owner_transfer_operations WHERE slug = {} AND idempotency_key = {}", mark(1), mark(2)),
+        format!("SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, trace_id, CAST(correlation_id AS TEXT) AS correlation_id, CAST(previous_owner_principal AS TEXT) AS previous_owner_principal, CAST(new_owner_principal AS TEXT) AS new_owner_principal, CAST(actor_principal AS TEXT) AS actor_principal, actor_can_manage_modules, reason, reason_code FROM registry_owner_transfer_operations WHERE slug = {} AND idempotency_key = {}", mark(1), mark(2)),
         vec![receipt.slug.to_string().into(), backend.uuid_value(receipt.context.idempotency_key)],
     )).await.map_err(store_error)?;
     let Some(existing) = existing else {
@@ -254,13 +269,17 @@ pub(crate) async fn owner_transfer_replay(
             .map_err(store_error)
     };
     if existing
-        .try_get::<String>("", "actor_id")
+        .try_get::<Option<i64>>("", "expected_revision")
         .map_err(store_error)?
-        != receipt.context.actor_id.to_string()
+        != Some(receipt.expected_revision)
+        || existing
+            .try_get::<String>("", "actor_id")
+            .map_err(store_error)?
+            != receipt.context.actor_id.to_string()
         || json("new_owner_principal")? != *receipt.new_owner_principal
         || json("actor_principal")? != *receipt.actor_principal
-        || existing
-            .try_get::<bool>("", "actor_can_manage_modules")
+        || backend
+            .bool_from_row(&existing, "actor_can_manage_modules")
             .map_err(store_error)?
             != receipt.actor_can_manage_modules
         || existing
@@ -281,13 +300,14 @@ pub(crate) async fn record_owner_transfer_receipt(
     receipt: &OwnerTransferReceipt<'_>,
 ) -> Result<(), ModuleGovernanceError> {
     let mark = |n| backend.placeholder(n);
-    tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(), format!("INSERT INTO registry_owner_transfer_operations (operation_id, slug, idempotency_key, actor_id, trace_id, correlation_id, previous_owner_principal, new_owner_principal, actor_principal, actor_can_manage_modules, reason, reason_code, committed_at) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6), mark(7), mark(8), mark(9), mark(10), mark(11), mark(12)), vec![backend.uuid_value(infrastructure.new_id()), receipt.slug.to_string().into(), backend.uuid_value(receipt.context.idempotency_key), backend.uuid_value(receipt.context.actor_id), receipt.context.trace_id.clone().into(), backend.uuid_value(receipt.context.correlation_id), Value::Json(Some(Box::new(receipt.previous_owner_principal.clone()))), Value::Json(Some(Box::new(receipt.new_owner_principal.clone()))), Value::Json(Some(Box::new(receipt.actor_principal.clone()))), receipt.actor_can_manage_modules.into(), receipt.reason.to_string().into(), receipt.reason_code.to_string().into()])).await.map_err(store_error)?;
+    tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(), format!("INSERT INTO registry_owner_transfer_operations (operation_id, expected_revision, slug, idempotency_key, actor_id, trace_id, correlation_id, previous_owner_principal, new_owner_principal, actor_principal, actor_can_manage_modules, reason, reason_code, committed_at) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6), mark(7), mark(8), mark(9), mark(10), mark(11), mark(12), mark(13)), vec![backend.uuid_value(infrastructure.new_id()), receipt.expected_revision.into(), receipt.slug.to_string().into(), backend.uuid_value(receipt.context.idempotency_key), backend.uuid_value(receipt.context.actor_id), receipt.context.trace_id.clone().into(), backend.uuid_value(receipt.context.correlation_id), Value::Json(Some(Box::new(receipt.previous_owner_principal.clone()))), Value::Json(Some(Box::new(receipt.new_owner_principal.clone()))), Value::Json(Some(Box::new(receipt.actor_principal.clone()))), backend.bool_value(receipt.actor_can_manage_modules), receipt.reason.to_string().into(), receipt.reason_code.to_string().into()])).await.map_err(store_error)?;
     Ok(())
 }
 
 pub(crate) struct AuthorSignatureEvidenceReceipt<'a> {
     pub(crate) command: &'a ModuleAuthorSignatureEvidenceCommand,
     pub(crate) subject_digest_sha256: String,
+    pub(crate) attachment_revision: i64,
 }
 
 pub(crate) async fn author_signature_evidence_replay(
@@ -303,8 +323,13 @@ pub(crate) async fn author_signature_evidence_replay(
                 "SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, trace_id, \
                  CAST(correlation_id AS TEXT) AS correlation_id, CAST(actor_principal AS TEXT) AS actor_principal, \
                  subject_digest_sha256, evidence_reference, signature_digest_sha256, signer_identity, \
-                 policy_revision, evidence_id, resulting_revision, recorded \
-                 FROM registry_author_signature_evidence_operations \
+                 policy_revision, evidence_id, resulting_revision, recorded, \
+                 (SELECT e.attachment_revision FROM registry_publication_evidence e
+                    WHERE e.id = operation.evidence_id AND e.request_id = operation.request_id
+                      AND e.authority = 'author_signature' AND e.subject_digest_sha256 = operation.subject_digest_sha256
+                      AND e.evidence_reference = operation.evidence_reference AND e.signature_digest_sha256 = operation.signature_digest_sha256
+                      AND e.issuer_identity = operation.signer_identity AND e.policy_revision = operation.policy_revision) AS attachment_revision \
+                 FROM registry_author_signature_evidence_operations operation \
                  WHERE request_id = {} AND idempotency_key = {}",
                 mark(1),
                 mark(2),
@@ -326,9 +351,13 @@ pub(crate) async fn author_signature_evidence_replay(
     )
     .map_err(store_error)?;
     if existing
-        .try_get::<i64>("", "expected_revision")
+        .try_get::<Option<i64>>("", "attachment_revision")
         .map_err(store_error)?
-        != receipt.command.expected_revision
+        != Some(receipt.attachment_revision)
+        || existing
+            .try_get::<i64>("", "expected_revision")
+            .map_err(store_error)?
+            != receipt.command.expected_revision
         || existing
             .try_get::<String>("", "actor_id")
             .map_err(store_error)?
@@ -362,6 +391,7 @@ pub(crate) async fn author_signature_evidence_replay(
         // A receipt replay never creates another immutable evidence fact,
         // even when the original delivery was the one that recorded it.
         recorded: false,
+        attachment_revision: Some(receipt.attachment_revision),
         request_revision: existing
             .try_get("", "resulting_revision")
             .map_err(store_error)?,
@@ -424,6 +454,122 @@ pub(crate) async fn record_author_signature_evidence_receipt(
     ))
     .await
     .map_err(store_error)?;
+    Ok(())
+}
+
+/// The current attachment generation is the successful upload command's
+/// resulting aggregate revision, not a new counter or a wall-clock timestamp.
+/// The latest receipt must uniquely match every current attachment fact. A
+/// missing, ambiguous or inconsistent historical receipt is not proof.
+pub(crate) fn current_attachment_revision_sql(request_alias: &str) -> String {
+    format!(
+        "(SELECT receipt.expected_revision + 1 FROM registry_publish_artifact_operations receipt
+          WHERE receipt.request_id = {request_alias}.id
+            AND receipt.expected_revision > 0 AND receipt.expected_revision < {request_alias}.revision
+            AND receipt.expected_revision = (SELECT MAX(latest.expected_revision) FROM registry_publish_artifact_operations latest WHERE latest.request_id = {request_alias}.id)
+            AND (SELECT COUNT(*) FROM registry_publish_artifact_operations same_revision WHERE same_revision.request_id = receipt.request_id AND same_revision.expected_revision = receipt.expected_revision) = 1
+            AND receipt.artifact_storage_key = {request_alias}.artifact_storage_key
+            AND receipt.checksum_sha256 = {request_alias}.artifact_checksum_sha256
+            AND receipt.artifact_size = {request_alias}.artifact_size
+            AND receipt.content_type = {request_alias}.artifact_content_type)"
+    )
+}
+
+/// Author evidence is valid for the exact current attachment occurrence.
+pub(crate) fn current_author_signature_sql(evidence: &str, request: &str) -> String {
+    format!(
+        "{evidence}.attachment_revision = {} AND {evidence}.request_id = {request}.id AND {evidence}.subject_digest_sha256 = {request}.artifact_checksum_sha256 AND {evidence}.authority = 'author_signature' AND {evidence}.signature_digest_sha256 IS NOT NULL",
+        current_attachment_revision_sql(request)
+    )
+}
+
+pub(crate) fn current_author_signature_exists_sql(evidence: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM registry_publish_requests request WHERE {})",
+        current_author_signature_sql(evidence, "request")
+    )
+}
+
+fn publication_stage_table(origin: ModulePublicationArtifactOrigin) -> &'static str {
+    match origin {
+        ModulePublicationArtifactOrigin::PlatformBuilt => "registry_publish_build_staging",
+        ModulePublicationArtifactOrigin::ExternalPrebuilt => "registry_publish_external_staging",
+        ModulePublicationArtifactOrigin::AlloyAuthored => "registry_publish_alloy_staging",
+    }
+}
+
+/// Exact latest committed stage for the current attachment. The existing
+/// stage command revision is its durable ordering witness: an attachment
+/// increments the aggregate first, and a successful stage increments it
+/// again. No timestamp or digest equality can bridge a reupload.
+pub(crate) fn current_publication_stage_sql(
+    origin: ModulePublicationArtifactOrigin,
+    stage: &str,
+    request: &str,
+) -> String {
+    let table = publication_stage_table(origin);
+    let generation = current_attachment_revision_sql(request);
+    format!(
+        "{request}.artifact_origin = '{origin}' AND {stage}.request_id = {request}.id
+         AND {stage}.expected_revision >= {generation}
+         AND {stage}.expected_revision < {request}.revision
+         AND {stage}.expected_revision = (SELECT MAX(latest.expected_revision) FROM {table} latest WHERE latest.request_id = {request}.id)
+         AND (SELECT COUNT(*) FROM {table} same_revision WHERE same_revision.request_id = {request}.id AND same_revision.expected_revision = {stage}.expected_revision) = 1",
+         origin = origin.as_str(),
+    )
+}
+
+/// Where a reader already selects a stage but does not join the aggregate,
+/// correlate it to the exact latest stage using the same owner predicate.
+pub(crate) fn current_publication_stage_exists_sql(
+    origin: ModulePublicationArtifactOrigin,
+    stage: &str,
+) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM registry_publish_requests r WHERE {})",
+        current_publication_stage_sql(origin, stage, "r")
+    )
+}
+
+/// Fresh staging and a stage retry must both belong to the current
+/// attachment generation, including identical-byte resubmissions.
+pub(crate) fn require_current_attachment_for_stage(
+    request: &sea_orm::QueryResult,
+    expected_revision: i64,
+    current_revision: i64,
+) -> Result<i64, ModuleGovernanceError> {
+    let generation = optional_column::<i64>(request, "attachment_revision")?
+        .ok_or(ModuleGovernanceError::PublishRequestArtifactAttachmentUnproven)?;
+    if expected_revision < generation || expected_revision > current_revision {
+        return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: expected_revision,
+            current: current_revision,
+        });
+    }
+    Ok(generation)
+}
+
+pub(crate) async fn require_current_publication_stage(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    origin: ModulePublicationArtifactOrigin,
+    stage_id: &str,
+    expected_revision: i64,
+    current_revision: i64,
+) -> Result<(), ModuleGovernanceError> {
+    let table = publication_stage_table(origin);
+    let predicate = current_publication_stage_sql(origin, "stage", "r");
+    let current = tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT 1 FROM {table} stage JOIN registry_publish_requests r ON r.id = stage.request_id WHERE stage.id = {} AND ({predicate})", backend.placeholder(1)),
+        vec![stage_id.to_string().into()],
+    )).await.map_err(store_error)?.is_some();
+    if !current {
+        return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: expected_revision,
+            current: current_revision,
+        });
+    }
     Ok(())
 }
 
@@ -497,6 +643,7 @@ pub(crate) async fn publish_artifact_replay(
     }
     Ok(Some(ModulePublishArtifactAttachResult {
         request_id: receipt.command.request_id.clone(),
+        attachment_revision: receipt.command.expected_revision + 1,
         artifact_storage_key: existing
             .try_get("", "artifact_storage_key")
             .map_err(store_error)?,

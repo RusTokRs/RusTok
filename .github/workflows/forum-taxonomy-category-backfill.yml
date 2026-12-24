@@ -26,12 +26,14 @@ on:
       - "scripts/verify/verify-forum-taxonomy-category-backfill.mjs"
       - ".github/workflows/forum-taxonomy-category-backfill.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 9 * * 0"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -59,6 +61,7 @@ jobs:
         run: node scripts/verify/verify-forum-taxonomy-category-backfill.mjs
 
   rust-contract:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     name: Forum Taxonomy Category backfill Rust contract
     runs-on: ubuntu-latest
     timeout-minutes: 35

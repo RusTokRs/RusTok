@@ -72,6 +72,8 @@ pub(crate) fn put_registry_bytes_parsed<U>(
     payload: &[u8],
     content_type: &str,
     auth_token: Option<&str>,
+    idempotency_key: &str,
+    expected_revision: i64,
 ) -> Result<U>
 where
     U: DeserializeOwned,
@@ -79,7 +81,12 @@ where
     let client = build_registry_http_client(endpoint)?;
     let mut request = client
         .put(endpoint)
+        .header(
+            "X-RusTok-Expected-Request-Revision",
+            expected_revision.to_string(),
+        )
         .header("content-type", content_type)
+        .header("Idempotency-Key", idempotency_key)
         .body(payload.to_vec());
     if let Some(auth_token) = auth_token {
         request = request.bearer_auth(auth_token);

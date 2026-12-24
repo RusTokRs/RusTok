@@ -197,9 +197,10 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
             .expect("Rhai parent fixture");
     }
 
+    seed_attachment_generation_fixture(&database, "request-1", 2, 2).await;
     let command = ModulePublishPlatformBuildStageCommand {
         request_id: "request-1".to_string(),
-        expected_revision: 1,
+        expected_revision: 2,
         context: ModuleCommandContext {
             actor_id,
             tenant_id: Some(tenant_id),
@@ -419,4 +420,60 @@ fn platform_build_keeps_payload_and_oci_manifest_digests_distinct() {
         "sha256:not-a-digest",
         &receipt
     ));
+}
+
+#[tokio::test]
+#[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
+async fn postgres_attachment_witness_is_sampled_after_request_lock_wait() {
+    let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+    let single = |url: String| async move {
+        let mut options = sea_orm::ConnectOptions::new(url);
+        options.max_connections(1).min_connections(1);
+        Database::connect(options).await.unwrap()
+    };
+    let owner = single(url.clone()).await;
+    let reader = single(url).await;
+    let schema = format!("attachment_lock_{}", Uuid::new_v4().simple());
+    owner.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET search_path TO {schema};
+        CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY, revision BIGINT NOT NULL, artifact_storage_key TEXT, artifact_checksum_sha256 TEXT, artifact_size BIGINT, artifact_content_type TEXT);
+        CREATE TABLE registry_publish_artifact_operations (request_id TEXT NOT NULL, expected_revision BIGINT NOT NULL, artifact_storage_key TEXT, checksum_sha256 TEXT, artifact_size BIGINT, content_type TEXT);
+        INSERT INTO registry_publish_requests VALUES ('r',2,'key','hash',4,'type');
+        INSERT INTO registry_publish_artifact_operations VALUES ('r',1,'key','hash',4,'type')")).await.unwrap();
+    reader
+        .execute_unprepared(&format!("SET search_path TO {schema}"))
+        .await
+        .unwrap();
+    let tx = owner.begin().await.unwrap();
+    lock_publish_request(&tx, SupportedBackend::Postgres, "r")
+        .await
+        .unwrap();
+    tx.execute_unprepared("UPDATE registry_publish_requests SET revision=4 WHERE id='r'; INSERT INTO registry_publish_artifact_operations VALUES ('r',3,'key','hash',4,'type')").await.unwrap();
+    let task = tokio::spawn(async move {
+        let tx = reader.begin().await.unwrap();
+        // This separate lock statement must finish before sampling the proof.
+        lock_publish_request(&tx, SupportedBackend::Postgres, "r")
+            .await
+            .unwrap();
+        let proof = current_attachment_revision_sql("r");
+        let row = tx.query_one_raw(Statement::from_string(DbBackend::Postgres,
+            format!("SELECT {proof} AS attachment_revision FROM registry_publish_requests r WHERE r.id='r'"))).await.unwrap().unwrap();
+        let revision = row.try_get::<i64>("", "attachment_revision").unwrap();
+        tx.commit().await.unwrap();
+        revision
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        !task.is_finished(),
+        "receipt observation must wait for the request lock"
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        task.await.unwrap(),
+        4,
+        "same-byte reupload changes the attachment generation"
+    );
+    owner
+        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
 }

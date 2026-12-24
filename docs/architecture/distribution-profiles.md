@@ -338,6 +338,16 @@ The runner fails unless the fixture reports that it exercised the rejection.
 It probes the other server offline, signs a test receipt for the distinct
 composition, and checks that `install apply` rejects it without creating the
 instance root, migration journal, installer session table, or users table.
+For a demo comparison, add `--content-demo` to the matching
+`--content-install-binary` stock pilot with the Content CLI, controller, agent,
+compiled test binary and disposable TLS fixture. It provisions two independent
+PostgreSQL clusters, enables the same explicit Content owners and dependencies,
+and signs each exact plan, first without and then with demo import. Via the
+Active process's anonymous GraphQL ingress it checks the absence/presence of
+the published locale-specific homepage, five Blog articles and four Forum
+topics, plus the presence/absence of the durable demo receipt. This is native
+fixture evidence, not a production signing service or mounted browser check.
+
 The same run then exercises the matching receipt. It checks that the returned
 deployment receipt matches the signed fixture bundle, the selected binary's
 digest and the Active role's health evidence, and that the deployment receipt

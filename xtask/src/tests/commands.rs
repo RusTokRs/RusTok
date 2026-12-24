@@ -220,6 +220,25 @@ fn module_publish_command_live_requires_auth_token() {
 }
 
 #[test]
+fn live_auto_approval_requires_an_independent_reviewer_token() {
+    let args = [
+        "sample",
+        "--registry-url",
+        "http://localhost:5150",
+        "--auth-token",
+        "publisher",
+        "--auto-approve",
+        "--approve-auth-token",
+        "",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect::<Vec<_>>();
+    let err = module_publish_command(&args).expect_err("empty reviewer credential");
+    assert!(err.to_string().contains("independent reviewer"));
+}
+
+#[test]
 fn module_publish_command_rejects_unknown_slug() {
     let _cwd_guard = WorkspaceRootGuard::enter();
     let args = vec!["missing-module".to_string(), "--dry-run".to_string()];
@@ -345,12 +364,7 @@ fn build_validation_stage_registry_request_serializes_requeue_contract() {
             .and_then(serde_json::Value::as_bool),
         Some(true)
     );
-    assert_eq!(
-        request_body
-            .get("detail")
-            .and_then(serde_json::Value::as_str),
-        Some("Waiting for external rerun.")
-    );
+    assert!(request_body.get("detail").is_none());
     assert_eq!(
         request_body
             .get("dry_run")
@@ -371,9 +385,12 @@ fn build_live_validation_stage_registry_request_turns_off_dry_run() {
         requeue: false,
     };
 
-    let request_body = serde_json::to_value(build_live_validation_stage_registry_request(&preview))
-        .expect("live stage request should serialize");
+    let request_body =
+        serde_json::to_value(build_live_validation_stage_registry_request(&preview, 7))
+            .expect("live stage request should serialize");
 
+    assert_eq!(request_body["expectedRequestRevision"], 7);
+    assert!(request_body.get("detail").is_none());
     assert_eq!(
         request_body
             .get("dry_run")
@@ -389,7 +406,7 @@ fn build_live_validation_stage_registry_request_turns_off_dry_run() {
 }
 
 #[test]
-fn build_validation_stage_registry_request_preserves_null_detail() {
+fn build_validation_stage_registry_request_omits_removed_detail_and_revision() {
     let preview = ModuleValidationStageDryRunPreview {
         action: "validation_stage".to_string(),
         request_id: "rpr_null".to_string(),
@@ -403,16 +420,8 @@ fn build_validation_stage_registry_request_preserves_null_detail() {
     let request_body = serde_json::to_value(build_validation_stage_registry_request(&preview))
         .expect("stage request should serialize");
 
-    assert!(
-        request_body.get("detail").is_some(),
-        "stage request keeps explicit detail field for API contract stability"
-    );
-    assert!(
-        request_body
-            .get("detail")
-            .is_some_and(serde_json::Value::is_null),
-        "detail should serialize as null when operator omitted it"
-    );
+    assert!(request_body.get("detail").is_none());
+    assert!(request_body.get("expectedRequestRevision").is_none());
 }
 
 #[test]
@@ -540,7 +549,7 @@ fn module_stage_command_live_requires_auth_token() {
 }
 
 #[test]
-fn module_stage_run_command_live_requires_auth_token() {
+fn module_stage_run_command_rejects_registry_delivery() {
     let _cwd_guard = WorkspaceRootGuard::enter();
     let args = vec![
         "blog".to_string(),
@@ -551,12 +560,12 @@ fn module_stage_run_command_live_requires_auth_token() {
     ];
 
     let error = module_stage_run_command(&args)
-        .expect_err("live stage-run should require auth token before any network call");
+        .expect_err("local diagnostic must reject registry delivery");
 
     assert!(
         error
             .to_string()
-            .contains("Live module stage-run requires --auth-token <token>")
+            .contains("module stage-run is a local diagnostic only")
     );
 }
 
@@ -639,6 +648,7 @@ fn publish_status_action_available_matches_governance_actions_case_insensitively
     let status = RegistryPublishStatusHttpResponse {
         request_id: "rpr_case".to_string(),
         revision: 1,
+        attachment_revision: None,
         slug: "catalog".to_string(),
         version: "1.0.0".to_string(),
         status: "approved".to_string(),
@@ -648,6 +658,7 @@ fn publish_status_action_available_matches_governance_actions_case_insensitively
         follow_up_gates: Vec::new(),
         validation_stages: Vec::new(),
         approval_override_required: false,
+        approval_publisher_id: None,
         approval_override_reason_codes: Vec::new(),
         governance_actions: vec![RegistryGovernanceActionHttpResponse {
             key: "request_changes".to_string(),
@@ -1094,8 +1105,10 @@ fn build_live_yank_registry_request_turns_off_dry_run_and_keeps_reason_code() {
         &preview,
         Some("Security takedown".to_string()),
         Some("security".to_string()),
+        7,
     ))
     .expect("live yank request should serialize");
+    assert_eq!(request_body["expectedRevision"], 7);
 
     assert_eq!(request_body["dry_run"], false);
     assert_eq!(request_body["reason_code"], "security");
@@ -1154,8 +1167,10 @@ fn build_live_owner_transfer_registry_request_turns_off_dry_run() {
         &preview,
         preview.reason.clone(),
         preview.reason_code.clone(),
+        7,
     ))
     .expect("live owner transfer request should serialize");
+    assert_eq!(request_body["expectedRevision"], 7);
 
     assert_eq!(request_body["dry_run"], false);
     assert_eq!(
@@ -1322,4 +1337,49 @@ fn test_to_pascal_case_handles_hyphens_and_underscores() {
     assert_eq!(to_pascal_case("digital-wallet-v2"), "DigitalWalletV2");
     assert_eq!(to_pascal_case("digital_wallet_v2"), "DigitalWalletV2");
     assert_eq!(to_pascal_case("marketplace_seller"), "MarketplaceSeller");
+}
+
+#[test]
+fn upload_receipt_binds_bytes_and_reviewed_attachment_generation() {
+    use sha2::{Digest, Sha256};
+    let mut status: RegistryPublishStatusHttpResponse = serde_json::from_value(serde_json::json!({
+        "request_id":"r", "revision": 3, "attachmentRevision": 2, "slug":"catalog", "version":"1.0.0", "status":"changes_requested", "accepted":true
+    })).unwrap();
+    let bytes = b"same artifact";
+    let mut receipt = RegistryArtifactUploadHttpResponse {
+        request_id: "r".into(),
+        slug: "catalog".into(),
+        version: "1.0.0".into(),
+        status: "submitted".into(),
+        accepted: true,
+        attachment_revision: 4,
+        checksum_sha256: hex::encode(Sha256::digest(bytes)),
+        artifact_size: bytes.len() as i64,
+        content_type: "application/json".into(),
+        reuploaded_after_changes_requested: true,
+    };
+    assert!(
+        verify_registry_artifact_upload_receipt(&receipt, &status, bytes, "application/json")
+            .is_ok()
+    );
+    receipt.attachment_revision = 2;
+    assert!(
+        verify_registry_artifact_upload_receipt(&receipt, &status, bytes, "application/json")
+            .is_err()
+    );
+    receipt.attachment_revision = 4;
+    assert!(
+        verify_registry_artifact_upload_receipt(
+            &receipt,
+            &status,
+            b"different bytes",
+            "application/json"
+        )
+        .is_err()
+    );
+    status.attachment_revision = Some(4);
+    status.revision = 6;
+    assert!(verify_registry_attachment_status(&status, &receipt).is_ok());
+    status.attachment_revision = Some(5);
+    assert!(verify_registry_attachment_status(&status, &receipt).is_err());
 }

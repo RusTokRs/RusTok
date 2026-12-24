@@ -8,9 +8,11 @@ on:
       - "scripts/verify/verify-forum-admin-locale-switch.mjs"
       - ".github/workflows/forum-admin-locale-switch-contract.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 8 * * 5"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -25,6 +27,7 @@ jobs:
         run: node scripts/verify/verify-forum-admin-locale-switch.mjs
 
   rust-contract:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

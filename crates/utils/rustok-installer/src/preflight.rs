@@ -135,6 +135,13 @@ pub fn evaluate_preflight_with_deployment(
         ));
     }
 
+    if plan.environment.is_production() && plan.import_demo_data {
+        issues.push(warning(
+            "demo_content_production",
+            "Explicit sample content will be imported into the verified enabled owners. No demo principals are created.",
+        ));
+    }
+
     for (name, secret) in [
         ("database.url", &plan.database.url),
         ("admin.password", &plan.admin.password),
@@ -255,6 +262,7 @@ mod tests {
             modules: ModuleSelection::default(),
             topology: bound_topology(),
             seed_profile: SeedProfile::Minimal,
+            import_demo_data: false,
             secrets_mode: SecretMode::ExternalSecret,
         }
     }
@@ -340,6 +348,50 @@ mod tests {
                 .iter()
                 .any(|issue| issue.code == "production_database_engine")
         );
+    }
+
+    #[test]
+    fn production_demo_content_requires_opt_in_not_dev_seed() {
+        let mut plan = production_plan(
+            DatabaseEngine::Postgres,
+            SecretValue::Reference {
+                reference: SecretRef {
+                    backend: "vault".to_owned(),
+                    key: "admin".to_owned(),
+                },
+            },
+        );
+        let legacy_json = serde_json::to_value(&plan).unwrap();
+        assert!(legacy_json.get("import_demo_data").is_none());
+        let decoded: InstallPlan = serde_json::from_value(legacy_json).unwrap();
+        assert!(!decoded.requests_demo_data());
+        assert!(!plan.requests_demo_data());
+        assert!(!evaluate_preflight(&plan)
+            .issues
+            .iter()
+            .any(|issue| issue.code == "demo_content_production"));
+        let clean_checksum = crate::checksum_json(&crate::redact_install_plan(&plan)).unwrap();
+
+        plan.import_demo_data = true;
+        assert!(plan.requests_demo_data());
+        assert_eq!(plan.seed_profile, SeedProfile::Minimal);
+        let report = evaluate_preflight(&plan);
+        assert!(report.passed());
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.code == "demo_content_production"));
+        assert_ne!(
+            clean_checksum,
+            crate::checksum_json(&crate::redact_install_plan(&plan)).unwrap()
+        );
+
+        plan.seed_profile = SeedProfile::Dev;
+        assert!(!evaluate_preflight(&plan).passed());
+        assert!(evaluate_preflight(&plan)
+            .issues
+            .iter()
+            .any(|issue| issue.code == "dev_seed_production"));
     }
 
     #[test]
@@ -496,6 +548,7 @@ mod tests {
             modules: ModuleSelection::default(),
             topology: bound_topology(),
             seed_profile: SeedProfile::Dev,
+            import_demo_data: false,
             secrets_mode: SecretMode::DotenvFile,
         };
 
