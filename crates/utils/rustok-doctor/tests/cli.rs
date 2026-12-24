@@ -8121,3 +8121,67 @@ fn exchange_deadline_security_reviews_are_advisory_and_redacted() {
         );
     }
 }
+
+#[test]
+fn storage_probe_security_reviews_are_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/services/storage_health_probe.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"async fn run_owned_storage_probe() -> Result<()> {
+    let guard = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT,
+        await_worker_startup_or_stop(stop, Arc::clone(&state.operation_lock).lock_owned()))
+        .await.map_err(error)?.ok_or_else(error)?;
+    tokio::spawn(async move { operation.await }).await.map_err(SYNTHETIC_STORAGE_SENTINEL)?
+}
+async fn probe_storage_io() -> Result<()> {
+    let cleanup = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT, storage.objects.delete(probe)).await;
+    if !matches!(cleanup, Ok(Ok(()))) { return Err(error()); }
+    round_trip.map_err(str::to_owned)
+}
+"#).unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let normal_report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    let ids = [
+        "P-STORAGE-PROBE-WAITER-CANCELLATION",
+        "P-STORAGE-PROBE-CLEANUP-VERIFICATION",
+    ];
+    assert!(
+        !normal_report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| ids.iter().any(|id| f["pattern_id"] == *id))
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_STORAGE_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_STORAGE_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    for id in ids {
+        let hits = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["pattern_id"] == id)
+            .collect::<Vec<_>>();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+        assert_eq!(
+            report["security_rules"][id]["evidence_level"],
+            "potential_vulnerability"
+        );
+    }
+}

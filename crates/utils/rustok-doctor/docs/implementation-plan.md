@@ -1503,6 +1503,60 @@ witness-based cancellation ownership, e.g. the Storage probe waiter
 or shutdown/admission boundaries, and D07.8 error-security only where
 existing diagnostics do not already cover the behavior.
 
+### D07.7: Storage probe cancellation ownership and verified cleanup — 2026-12-24
+
+Promoted the existing `P-STORAGE-PROBE-WAITER-CANCELLATION` owner review
+and added `P-STORAGE-PROBE-CLEANUP-VERIFICATION` as resource-safety
+source advisories:
+
+- The former recognizes the historical caller-owned lock and direct
+  same-method put/delete awaits in `probe_storage_backend`, and the
+  canonical `run_owned_storage_probe` forms that await inline, spawn
+  without retaining the admitted guard, discard it with a wildcard or
+  explicitly drop it before the operation. Preserve the independently
+  bounded task's guard through operation, cleanup and result observation.
+  Arbitrary closure capture, shutdown composition and worker lifetime
+  are not inferred.
+- The latter recognizes the historical delete-only success guard of
+  `probe_storage_io` and the current cleanup shape if its HEAD
+  existing-object arm is changed to success. Only a NotFound observation
+  within the cleanup budget establishes absence; a successful delete
+  acknowledgement or an existing object must not be enough. Do not
+  claim this proves remote crash-safe deletion or eventual consistency.
+
+**Actual evidence:** `5fee481322fb5f51c89930d46cc8a1ea26b70282` corrected
+the caller-owned storage probe. Previous Doctor missed the parent
+defect, candidate reports line 69 and none on fixed/current owner.
+`35a44459990ba75b84f394c9af7aba8d5a1c73f9` corrected delete acknowledgement
+without absence verification. Previous Doctor missed it, candidate
+reports parent line 113 and zero on fixed/current. Six independent
+current-source copies (worker missing, early-drop or wildcard guard;
+inline awaiting; delete-only acknowledgment; existing-object HEAD
+treated as success) each yield one relevant new advisory.
+
+**Independent control:** actual Tokio 1.54.1 and object_store 0.14.2
+InMemory with a synthetic stable staging key and channel-controlled
+cleanup. Cancel the caller after a real in-memory write: the old inline
+guard becomes available while the object remains. When the guard is
+retained in an independently spawned task, cancellation leaves the slot
+held until cleanup removes the object; readmission follows that release.
+An explicitly injected no-op deletion acknowledgement reports success
+while actual HEAD still sees the object; a real InMemory delete then
+returns NotFound on HEAD. Strict Clippy and all controls passed.
+No actual remote backend, credential or owner integration was used.
+
+**Verification:** thirteen focused source and ten security CLI
+regressions, scoped Clippy and fmt passed. Inclusive previous/candidate
+reports byte-match server (410 files / 129 findings) and Storage
+(4 / 0), with no AST parse failures. Security coverage now selects 48
+IDs (47 source and one compiler); the cancellation promotion reduces
+unclassified owner-review inventory by one. Default gate unchanged.
+No full package, separately rebuilt xtask, owner integration or
+standalone CodeQL scan. D07.7 remains evidence-driven, not exhaustive;
+next D07.8 error-security should distinguish rejected authentication,
+authority/storage failures and proven fail-open decisions from ordinary
+error classification, using existing owner identifiers where appropriate.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
