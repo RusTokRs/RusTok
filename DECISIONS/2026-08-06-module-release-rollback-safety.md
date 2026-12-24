@@ -257,6 +257,21 @@ withdraw the writer, never certify clean stop. The Recovery stop of a
 serving Update incumbent requires an acknowledged EOF within both the
 original stop dispatch and current serving windows after ingress join.
 
+A stock managed writer's actual closure, intentional or unsolicited,
+also arms a separate finite escalation task. It allows a single 15-second
+ordinary-shutdown grace interval from EOF, then signals the original
+retained Linux process group or duplicated Windows direct-process handle
+with bounded retries for three seconds. No supervisor poll is required.
+A shared short ownership lock serializes force intent, synchronous final
+reaping and abandonment, so an old numeric PGID cannot be targeted after
+leader settlement. The stock child owner does not expose raw mutable child
+access. Force intent is sticky before signaling and invalidates clean
+evidence even if the original leader returned zero. The watchdog never
+reaps, publishes an exit receipt, or clears a fence; only the exact owner
+can settle. This is an in-agent task, not independent kernel/host failure
+enforcement, escaped-descendant containment, a Windows process-tree
+guarantee, or proof of external effects stopping.
+
 Terminal local ingress withdrawal must join all
 forwarding tasks before a planned control-pipe EOF. Recheck the original
 non-renewable stop deadline immediately before that irreversible request.

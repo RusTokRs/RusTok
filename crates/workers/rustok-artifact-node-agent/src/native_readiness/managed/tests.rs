@@ -279,7 +279,7 @@ async fn managed_drain_refuses_zero_exit_with_residual_group_member() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let mut child = crate::native_process::OwnedNativeChild::from_spawned(child).unwrap();
+    let mut child = child;
     let deadline = Instant::now() + Duration::from_secs(10);
     let descendant = loop {
         if let Ok(raw) = std::fs::read_to_string(&witness)
@@ -288,7 +288,9 @@ async fn managed_drain_refuses_zero_exit_with_residual_group_member() {
         {
             break pid;
         }
-        assert!(child.is_running().unwrap() && Instant::now() < deadline);
+        assert!(
+            crate::native_process::child_running(&mut child).unwrap() && Instant::now() < deadline
+        );
         sleep(Duration::from_millis(20)).await;
     };
     let mut drain = ManagedNativeDrain::track(&snapshot, &mut child, port)

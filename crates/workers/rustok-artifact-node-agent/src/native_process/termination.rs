@@ -93,12 +93,12 @@ mod tests {
             .spawn()
             .unwrap();
         let mut child = OwnedNativeChild::from_spawned(child).unwrap();
-        drop(child.stdin.take());
+        drop(child.take_stdin());
         let error = confirm_clean_exit(&mut child, Duration::from_millis(20), "fixture")
             .await
             .unwrap_err();
         assert!(error.contains("exit confirmed after failure"), "{error}");
-        assert!(!child.try_wait().unwrap().unwrap().success());
+        assert!(!terminate_owned_child(&mut child).await.unwrap().success());
         assert!(child.id().is_none());
         // A completed child handle records reaping, not merely signalling.
     }
@@ -219,6 +219,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn independent_watchdog_signals_retained_group_without_owner_polling() {
+        let witness = Witness::new();
+        let mut child = background(r#"sleep 60 & echo $! > "$1"; wait"#, &witness);
+        let leader = child.id().unwrap();
+        let descendant = witnessed_pid(&witness).await;
+        let neighbor_witness = Witness::new();
+        let mut neighbor = background(r#"sleep 60 & echo $! > "$1"; wait"#, &neighbor_witness);
+        let neighbor_pid = witnessed_pid(&neighbor_witness).await;
+        let eof = child.stop_handle().watchdog(Duration::from_millis(100));
+        drop(eof);
+        // Owner never polls its process handle or performs cleanup here.
+        assert_not_executing(leader).await;
+        assert_not_executing(descendant).await;
+        assert!(neighbor.is_running().unwrap());
+        assert!(
+            child.wait().await.is_err(),
+            "watchdog force must not become clean evidence"
+        );
+        assert!(!terminate_owned_child(&mut child).await.unwrap().success());
+        assert!(child.id().is_none());
+        terminate_owned_child(&mut neighbor).await.unwrap();
+        assert_not_executing(neighbor_pid).await;
+    }
+
+    #[tokio::test]
+    async fn delayed_watchdog_poll_does_not_restart_the_grace_period() {
+        let raw = Command::new("/bin/sleep")
+            .process_group(0)
+            .arg("60")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut child = OwnedNativeChild::from_spawned(raw).unwrap();
+        let leader = child.id().unwrap();
+        let eof = child.stop_handle().watchdog(Duration::from_secs(1));
+        drop(eof);
+        // Deliberately stall the current-thread test runtime before the
+        // watchdog's first poll; after resuming, the grace has elapsed.
+        std::thread::sleep(Duration::from_millis(1100));
+        timeout(Duration::from_millis(500), assert_not_executing(leader))
+            .await
+            .unwrap();
+        assert!(child.wait().await.is_err());
+        terminate_owned_child(&mut child).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn watchdog_cannot_signal_or_change_clean_status_after_owner_reap() {
+        let raw = Command::new("/bin/sh")
+            .process_group(0)
+            .args(["-c", "exit 0"])
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut child = OwnedNativeChild::from_spawned(raw).unwrap();
+        let eof = child.stop_handle().watchdog(Duration::from_millis(150));
+        let status = child.wait().await.unwrap();
+        assert!(status.success());
+        drop(eof);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(child.wait().await.unwrap().success());
+        assert!(child.id().is_none());
+    }
+
+    #[tokio::test]
+    async fn forced_zero_exit_cannot_become_clean_evidence() {
+        let witness = Witness::new();
+        let mut child = background(r#"sleep 60 & echo $! > "$1"; exit 0"#, &witness);
+        let descendant = witnessed_pid(&witness).await;
+        let leader = child.id().unwrap();
+        assert_not_executing(leader).await;
+        let eof = child.stop_handle().watchdog(Duration::from_millis(50));
+        drop(eof);
+        assert_not_executing(descendant).await;
+        // The leader's exit code is genuinely zero, but the group was forced.
+        assert!(child.wait().await.is_err());
+        assert!(terminate_owned_child(&mut child).await.unwrap().success());
+    }
+
+    #[tokio::test]
     async fn cancellation_signals_own_group_before_leader_reaping() {
         let witness = Witness::new();
         let child = background(r#"sleep 60 & echo $! > "$1"; wait"#, &witness);
@@ -248,9 +328,9 @@ mod tests {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        let mut child = OwnedNativeChild::from_spawned(raw).unwrap();
-        // Test-only simulate a misuse of the exposed raw observation handle.
-        assert!(Child::wait(&mut child).await.unwrap().success());
-        assert!(terminate_owned_child(&mut child).await.is_err());
+        let mut raw = raw;
+        // The raw child cannot become an owned signal capability after reap.
+        assert!(raw.wait().await.unwrap().success());
+        assert!(OwnedNativeChild::from_spawned(raw).is_err());
     }
 }

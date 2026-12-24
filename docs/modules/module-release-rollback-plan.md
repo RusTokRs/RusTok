@@ -1936,7 +1936,16 @@ backend preflight.
   retains diagnostic-only operation until its original hold after temporary
   traffic/ingress closes. Uncertain multi-byte frames or cancelled host
   replies withdraw the writer instead of retrying. Owner loss or expiry
-  preserves the fence even after ordinary exit. Successor launch now has a separate
+  preserves the fence even after ordinary exit. Actual stock writer closure
+  independently starts the finite 15-second graceful-shutdown timer.
+  Without owner settlement it signals the exact original still-pinned Linux
+  group or duplicate Windows direct-process handle, retrying within a
+  three-second bound. The stop guard serializes force, final nonblocking
+  reap and handle abandonment; force intent invalidates clean evidence
+  even if the leader returns zero. The task signals only; the owner still
+  must settle the exact exit and preserve the fence on failure. Whole-agent
+  or host failure, escaped group members, Windows Job Object containment
+  and external effects remain unproved. Successor launch now has a separate
   operator-side Modules decision and a signed `rustok.core_update_launch`
   document binding the exact stop, target executable, PostgreSQL identity,
   instance, schema/recovery evidence and operations tools. The execution-only

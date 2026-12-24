@@ -151,7 +151,7 @@ impl NativeReadinessObserver {
         &mut self,
         work: &ModuleStaticDistributionAssignmentWorkItem,
         snapshot: &NativeRoleProbeSnapshot,
-        child: &mut Child,
+        child: &mut (impl ProbeChild + Send),
         port: u16,
         lease: &mut NativeAssignmentLease,
         publish: impl FnMut(Instant) -> Result<(), String>,
@@ -233,7 +233,7 @@ impl NativeReadinessObserver {
         &mut self,
         work: &ModuleStaticDistributionAssignmentWorkItem,
         snapshot: &NativeRoleProbeSnapshot,
-        child: &mut Child,
+        child: &mut (impl ProbeChild + Send),
         port: u16,
         lease: &mut NativeAssignmentLease,
         mut publish: impl FnMut(Instant) -> Result<(), String>,
@@ -432,21 +432,36 @@ struct ListeningSocket {
     identity: platform::ListenerIdentity,
 }
 
-fn live_pid(child: &mut Child) -> Result<u32, String> {
-    if !matches!(crate::native_process::child_running(child), Ok(true)) {
-        return Err("native candidate is no longer running".into());
+trait ProbeChild {
+    fn live_pid(&mut self) -> Result<u32, String>;
+}
+
+impl ProbeChild for Child {
+    fn live_pid(&mut self) -> Result<u32, String> {
+        if !matches!(crate::native_process::child_running(self), Ok(true)) {
+            return Err("native candidate is no longer running".into());
+        }
+        self.id()
+            .ok_or_else(|| "native candidate has no live process ID".into())
     }
-    child
-        .id()
-        .ok_or_else(|| "native candidate has no live process ID".into())
+}
+
+impl ProbeChild for crate::native_process::OwnedNativeChild {
+    fn live_pid(&mut self) -> Result<u32, String> {
+        if !matches!(self.is_running(), Ok(true)) {
+            return Err("native process or its original group is no longer live".into());
+        }
+        self.id()
+            .ok_or_else(|| "native candidate has no live process ID".into())
+    }
 }
 
 async fn exact_listener(
-    child: &mut Child,
+    child: &mut (impl ProbeChild + Send),
     snapshot: &NativeRoleProbeSnapshot,
     port: u16,
 ) -> Result<ListeningSocket, String> {
-    let pid = live_pid(child)?;
+    let pid = child.live_pid()?;
     let executable = snapshot.executable().to_owned();
     let identity = tokio::time::timeout(
         Duration::from_secs(2),
@@ -456,7 +471,7 @@ async fn exact_listener(
     .map_err(|_| "native listener verification timed out".to_string())?
     .map_err(|_| "native listener verification did not finish".to_string())?
     .map_err(|_| "native candidate does not own the unique loopback listener".to_string())?;
-    if live_pid(child)? != pid {
+    if child.live_pid()? != pid {
         return Err("native process changed while verifying its listener".into());
     }
     Ok(ListeningSocket { pid, identity })
@@ -470,14 +485,7 @@ async fn exact_owned_listener(
     snapshot: &NativeRoleProbeSnapshot,
     port: u16,
 ) -> Result<ListeningSocket, String> {
-    if !matches!(child.is_running(), Ok(true)) {
-        return Err("native process or its original group is no longer live".into());
-    }
-    let listener = exact_listener(child, snapshot, port).await?;
-    if !matches!(child.is_running(), Ok(true)) {
-        return Err("native process group changed while verifying its listener".into());
-    }
-    Ok(listener)
+    exact_listener(child, snapshot, port).await
 }
 
 #[cfg(test)]

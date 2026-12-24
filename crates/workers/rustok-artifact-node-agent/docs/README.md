@@ -161,9 +161,18 @@ from the stale original assignment. Cancellation or expiry during a
 control write closes the pipe without replaying a partial admission.
 The host's existing EOF protocol immediately closes its admission gate
 and requests ordinary worker shutdown, without needing another supervisor
-poll. This is an independent local EOF request, not hard real-time OS
-enforcement or a proof that accepted work has ceased. The stock Update
-and Recovery worker-control sequences use the same independent writer.
+poll. The stock Update and Recovery worker-control sequences use the same
+independent writer. Closing its sole stdin (including explicit EOF, expiry
+or cancelled admission) starts a separate bounded 15-second grace timer.
+If the child owner has not settled the process when it expires, the timer
+signals the exact retained process group on Linux or duplicated direct
+process handle on Windows, even while the supervisor awaits IO. It retries
+signaling for at most another three seconds, but does not reap or report
+exit. A synchronous guard serializes force intent, final nonblocking reap,
+and handle abandonment. Even a zero-status leader cannot acquire clean
+evidence after force intent. Only the owner can certify the observed exit;
+there is no guarantee during whole-runtime/host freeze or of external
+effect quiescence.
 On intentional shutdown it closes ingress, obtains a live explicit EOF
 acknowledgement, drains the exact child, and records the stopped assignment
 under the retained lease. Ingress withdrawal is terminal: the listener is

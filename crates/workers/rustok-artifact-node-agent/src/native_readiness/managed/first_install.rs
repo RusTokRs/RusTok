@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use super::{ManagedNativeExit, control_pipe::ControlPipe};
 use crate::native_lease::{NativeAssignmentLease, REVISION, rpc_error, validate_protocol};
-use crate::native_process::OwnedNativeChild;
+use crate::native_process::{NATIVE_DRAIN_GRACE, OwnedNativeChild};
 use crate::native_readiness::{
     ListeningSocket, NativeReadinessObserver, NativeServingHandoff, NativeServingObservation,
     NativeServingStatus, candidate, exact_owned_listener, loopback_reply, probe,
@@ -33,7 +33,6 @@ mod supervisor;
 pub use supervisor::{ManagedFirstInstallTermination, PlannedDrainOutcome};
 
 const SERVING_PROBE_LIMIT: Duration = Duration::from_secs(35);
-const CLEAN_DRAIN_LIMIT: Duration = Duration::from_secs(15);
 
 /// Owns the verified process, its control pipe and the first-install fence.
 /// It cannot be detached. An unconfirmed exit leaves the fence quarantined.
@@ -252,7 +251,7 @@ impl ManagedFirstInstall {
             self.control.request_eof(stop_deadline).await?;
             crate::native_process::confirm_clean_exit(
                 &mut self.child,
-                CLEAN_DRAIN_LIMIT,
+                NATIVE_DRAIN_GRACE,
                 "managed Core",
             )
             .await?;
@@ -280,7 +279,7 @@ impl ManagedFirstInstall {
         if matches!(joined, Ok(Ok(()))) {
             match crate::native_process::confirm_clean_exit(
                 &mut self.child,
-                CLEAN_DRAIN_LIMIT,
+                NATIVE_DRAIN_GRACE,
                 "managed Core after control withdrawal",
             )
             .await
@@ -458,10 +457,10 @@ impl NativeReadinessObserver {
             .map_err(|_| "could not own the managed first-install process group".to_string())?;
         let ready = async {
             let pipe = child
-                .stdin
-                .take()
+                .take_stdin()
                 .ok_or("managed Core control pipe missing")?;
-            let control = ControlPipe::start(pipe, lease.live_deadline()?)?;
+            let control =
+                ControlPipe::start_owned(pipe, lease.live_deadline()?, child.stop_handle())?;
             lease.renew(&mut self.controller).await?;
             control.replace_live_deadline(lease.live_deadline()?)?;
             lease

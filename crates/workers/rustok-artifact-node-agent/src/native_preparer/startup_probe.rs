@@ -61,7 +61,7 @@ pub(super) async fn run(
         Err(_) => return Ok(Err(StartupProbeError::Spawn)),
     };
     let observe = async {
-        let stdout = child.stdout.take().ok_or(StartupProbeError::Reply)?;
+        let stdout = child.take_stdout().ok_or(StartupProbeError::Reply)?;
         timeout(STARTUP_TIMEOUT, async {
             let mut output = Vec::new();
             stdout
