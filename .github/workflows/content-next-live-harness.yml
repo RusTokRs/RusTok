@@ -1,0 +1,55 @@
+name: Content Next Live Harness Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/content-next-live-harness.yml"
+      - "apps/next-frontend/playwright.content-demo-live.config.ts"
+      - "apps/next-frontend/tests/content-demo-live/**"
+  pull_request:
+    paths:
+      - ".github/workflows/content-next-live-harness.yml"
+      - "apps/next-frontend/playwright.content-demo-live.config.ts"
+      - "apps/next-frontend/tests/content-demo-live/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: content-next-live-harness-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: "true"
+  NEXT_TELEMETRY_DISABLED: "1"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  harness:
+    name: Typecheck and list live-install scenarios (no deployment)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/next-frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/next-frontend/package-lock.json
+      - name: Install locked storefront dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck storefront and browser harness
+        run: npm run typecheck
+      - name: List four live-install scenarios without connecting to any server
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run test:e2e:content-demo-live -- --list | tee "$RUNNER_TEMP/content-next-live-list.log"
+          grep -Fx 'Total: 4 tests in 1 file' "$RUNNER_TEMP/content-next-live-list.log"

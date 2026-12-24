@@ -246,7 +246,11 @@ diagnosis but does not prove the root cause or a serving deployment. The
 fixture evidence itself is not release admission. A separate live Next
 storefront connected to the installed backend remains necessary to claim
 end-to-end Next deployment verification; a fixture-API Playwright run is
-not that proof. Do not close MP-10 based on these narrower checks alone.
+not that proof. The [installed Next browser harness](../../apps/next-frontend/README.md)
+can verify both already-running storefronts without rebuilding the backend;
+use the exact signed installation receipts independently. The harness's CI
+typecheck and scenario list do not constitute live execution. Do not close
+MP-10 based on these narrower checks alone.
 
 ---
 
