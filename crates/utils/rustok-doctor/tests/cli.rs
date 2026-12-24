@@ -1570,6 +1570,51 @@ fn staged_batch_invalid_utf8_fails_without_a_partial_report() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn deep_working_manifest_lookup_does_not_copy_missing_ancestor_paths() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let chain = vec!["d".repeat(12); 256].join("/");
+    for i in 0..100 {
+        let path = root.join(format!("branch_{i:03}")).join(&chain);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("source.rs"), "use helper::Fixture;\n").unwrap();
+    }
+    let args = ["--path", ".", "--threads", "1", "--json"];
+    let output = doctor(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 100);
+    assert_eq!(report["total_findings"], 0);
+
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = \"1\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("branch_001/Cargo.toml"),
+        "[dependencies]\nhelper = \"1\"\n",
+    )
+    .unwrap();
+    let output = doctor(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 100);
+    assert_eq!(report["total_findings"], 99);
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| {
+                finding["pattern_id"] == "P-DEV-DEP-PROD-LEAK"
+                    && !finding["file"].as_str().unwrap().starts_with("branch_001/")
+            })
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn deep_staged_manifest_lookup_retains_only_actual_manifest_contexts() {
     use std::io::{BufWriter, Write};
     use std::process::Stdio;

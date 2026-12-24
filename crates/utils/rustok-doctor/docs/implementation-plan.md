@@ -2183,6 +2183,59 @@ CI. D09 remains open for other aggregate path/metadata storage and
 high-worker allocation; this removes a measured expansion rather than
 adding an arbitrary depth cap.
 
+### D09: borrow working-tree negative manifest keys — 2026-12-24
+
+Input main `a87eaa72b8797a2531232f05762c4cc6d49ffe2e`. The earlier
+staged/baseline fix removes speculative ancestor path copies for immutable
+Git snapshots. Working-tree discovery still needs an absence cache to
+avoid checking the filesystem repeatedly, but each entry owned a newly
+constructed path to a nonexistent Cargo.toml. Reproduce with 100 clean
+working-tree Rust files in separate branches, each 256 directories deep
+(12-character directory components, path length approximately 3,340
+bytes). No manifests exist and each source is only 14 bytes. The baseline
+rejects this valid selection at the 32 MiB manifest-context cache budget
+without scanning sources.
+
+Retain borrowed directory slices from the already-owned selected target
+paths in the working-tree negative cache. The absent manifest is uniquely
+identified by its containing directory; positive manifest contexts
+continue to use their existing owned manifest path keys. Check known
+absence before constructing another path or touching the filesystem.
+Charge the borrowed reference slot once per missing directory, not copied
+ancestor path bytes; release its reservation on completion of the load.
+The shared manifest budget, positive dependency-set accounting, immutable
+Git snapshot semantics, nearest-manifest boundary and errors remain
+unchanged. This removes quadratic cloned path bytes without dropping the
+cache or imposing an arbitrary depth limit. It does not bound the
+number of selected input paths, the work of checking distinct ancestors,
+or allocator capacity.
+
+Same-input locked Debug one-worker replay (virtual address-space cap,
+wait4 peak RSS KiB):
+
+| Cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 128 MiB | 2 / 74,288 | 0 / 31,788 |
+| 384 MiB | 2 / 74,152 | 0 / 17,112 |
+
+The candidate scans all 100 files with zero findings or parse failures
+under both caps. The Linux CLI regression uses the same depth/branch
+shape and then introduces a real root dev-only dependency context plus
+one nearest nested manifest with a production dependency; the resulting
+99 findings are retained with the shielded branch omitted. The unit
+covers exact borrowed slot accounting and duplicate lookups, positive
+context sharing across snapshots, negative-cache release, and exact
+snapshot admission. One focused unit and 17 manifest-related CLI tests
+passed, including staged, baseline, malformed, oversized and nested
+controls. Locked warnings-denied Doctor Clippy, formatting and
+remediation/architecture checks passed. The strict two-file delta has
+three baseline matches, zero new findings or parse failures and
+identical 1/4-worker JSON. Seven previous non-Product selections still
+preserve all 1,172 files, 319 findings and 257,960 JSON bytes. No new
+rule, dependency, owner/Product scan/change, full package/workspace tests
+or manual full CI dispatch. D09 remains open for aggregate selection
+storage and high-worker active allocation costs.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

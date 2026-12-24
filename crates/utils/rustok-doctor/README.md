@@ -90,8 +90,9 @@ baseline manifest is an operational error rather than a guessed context.
 A separate 32 MiB accounted manifest-context budget covers retained
 normalized dependency names, record slots and paths, including temporary
 working-tree negative ancestor lookups. Current and baseline contexts share
-this budget; the temporary working-tree negative cache is released when
-that load completes. Git snapshot manifests are selected by component-wise
+this budget; the temporary working-tree negative cache borrows ancestor
+paths directly from the selected source paths, charges only its reference
+slots, and is released when that load completes. Git snapshot manifests are selected by component-wise
 directory membership against borrowed, sorted target paths. They do not
 materialize speculative ancestor-manifest paths or cache absent entries. Exhaustion
 returns exit 2 before scanning or report output, not a partial dependency

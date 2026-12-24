@@ -112,8 +112,10 @@ generated-file header is byte-bounded.
 The required manifest context cache admits at most 32 MiB of accounted
 records and owned text across current and baseline loading. Charge each
 manifest path, dependency-set slot and normalized dependency name only once
-per snapshot; charge missing working-tree ancestor paths while the negative
-cache is live, then release those reservations before loading the other
+per snapshot; charge borrowed directory-reference slots for missing
+working-tree ancestors while the negative cache is live. The ancestor
+path bytes already belong to the selected targets and are not cloned
+into the cache. Release its reservations before loading the other
 snapshot. Staged manifest discovery checks actual Git manifest records
 against sorted borrowed target paths, using component-wise descendant ranges
 rather than expanding an owned ancestor path for each source. The staged

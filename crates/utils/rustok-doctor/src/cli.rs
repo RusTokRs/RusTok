@@ -424,41 +424,45 @@ fn load_dev_only_crates_by_manifest(
     }
     let mut reader = discovery::SourceReader::new(root);
     let mut manifests = BTreeMap::new();
-    let mut absent = BTreeSet::new();
+    // Every directory is already a slice of an admitted target path. Keep
+    // borrowed keys during loading rather than cloning a Cargo.toml path
+    // for every absent ancestor (quadratic bytes with directory depth).
+    let mut absent = BTreeSet::<&Path>::new();
     let mut absent_bytes = 0;
     let result = (|| -> Result<(), String> {
         for target in targets {
             let mut dir = target.path.parent();
             while let Some(current) = dir {
+                if absent.contains(current) {
+                    dir = current.parent();
+                    continue;
+                }
                 let path = current.join("Cargo.toml");
                 if manifests.contains_key(&path) {
                     break;
                 }
-                if !absent.contains(&path) {
-                    let content = match manifest_blobs {
-                        Some(tree) => tree
-                            .get(&path)
-                            .map(|manifest| reader.read(manifest))
-                            .transpose()?,
-                        None => discovery::read_manifest(root, &path)?,
-                    };
-                    if let Some(content) = content {
-                        let dev_only = parse_dev_only_crates(&content)
-                            .map_err(|error| format!("{}: {error}", path.display()))?;
-                        budget.reserve(&path, manifest_context_bytes(&path, &dev_only))?;
-                        manifests.insert(path, dev_only);
-                        break;
-                    }
-                    // Only working-tree absence costs a filesystem lookup.
-                    // The staged/baseline map already proves absence without
-                    // accumulating cloned ancestor paths per selected file.
-                    if manifest_blobs.is_none() {
-                        let bytes =
-                            std::mem::size_of::<PathBuf>().saturating_add(path.as_os_str().len());
-                        budget.reserve(&path, bytes)?;
-                        absent_bytes += bytes;
-                        absent.insert(path);
-                    }
+                let content = match manifest_blobs {
+                    Some(tree) => tree
+                        .get(&path)
+                        .map(|manifest| reader.read(manifest))
+                        .transpose()?,
+                    None => discovery::read_manifest(root, &path)?,
+                };
+                if let Some(content) = content {
+                    let dev_only = parse_dev_only_crates(&content)
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                    budget.reserve(&path, manifest_context_bytes(&path, &dev_only))?;
+                    manifests.insert(path, dev_only);
+                    break;
+                }
+                // Only working-tree absence costs a filesystem lookup.
+                // The staged/baseline map already proves absence without
+                // accumulating cloned ancestor paths per selected file.
+                if manifest_blobs.is_none() {
+                    let bytes = std::mem::size_of::<&Path>();
+                    budget.reserve(&path, bytes)?;
+                    absent_bytes += bytes;
+                    absent.insert(current);
                 }
                 dir = current.parent();
             }
@@ -1650,12 +1654,16 @@ mod scan_worker_tests {
         let manifest = PathBuf::from("Cargo.toml");
         let expected = BTreeSet::from(["foo_bar".to_owned()]);
         let positive = manifest_context_bytes(&manifest, &expected);
-        let negative =
-            std::mem::size_of::<PathBuf>() + Path::new("src/Cargo.toml").as_os_str().len();
+        let negative = std::mem::size_of::<&Path>();
         let mut budget = ManifestContextBudget::new(positive * 2 + negative);
         let current = load_dev_only_crates_by_manifest(root, &targets, None, &mut budget).unwrap();
         assert_eq!(current[&manifest], expected);
         assert_eq!(budget.remaining, positive + negative);
+        let mut exact_working = ManifestContextBudget::new(positive + negative);
+        let working =
+            load_dev_only_crates_by_manifest(root, &targets, None, &mut exact_working).unwrap();
+        assert_eq!(working, current);
+        assert_eq!(exact_working.remaining, negative);
         let baseline_blobs = BTreeMap::from([(
             manifest.clone(),
             discovery::Target {
