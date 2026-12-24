@@ -244,6 +244,22 @@ pub(super) fn returned_errors(
     expr: &Expr,
     admits: impl Fn(&syn::ExprMethodCall) -> bool,
 ) -> Vec<usize> {
+    matched_errors(expr, admits, false)
+}
+
+// This entry point is restricted to a directly returned match tail.
+pub(super) fn tail_errors(
+    expr: &Expr,
+    admits: impl Fn(&syn::ExprMethodCall) -> bool,
+) -> Vec<usize> {
+    matched_errors(expr, admits, true)
+}
+
+fn matched_errors(
+    expr: &Expr,
+    admits: impl Fn(&syn::ExprMethodCall) -> bool,
+    tail: bool,
+) -> Vec<usize> {
     let Some(Expr::Match(matched)) = direct(expr) else {
         return Vec::new();
     };
@@ -268,15 +284,20 @@ pub(super) fn returned_errors(
                 return None;
             }
             let error = binding(pattern.elems.first()?)?;
-            // An explicit endpoint return, rather than a local Result from the
-            // loop or a closure with a different return boundary.
-            let Expr::Return(ret) = arm.body.as_ref() else {
-                return None;
+            // A value is public only at a directly returned match tail or
+            // through an explicit return at a known endpoint boundary.
+            let value = if tail {
+                arm.body.as_ref()
+            } else {
+                let Expr::Return(ret) = arm.body.as_ref() else {
+                    return None;
+                };
+                if !ret.attrs.is_empty() {
+                    return None;
+                }
+                ret.expr.as_deref()?
             };
-            if !ret.attrs.is_empty() {
-                return None;
-            }
-            let Expr::Call(result) = direct(ret.expr.as_deref()?)? else {
+            let Expr::Call(result) = direct(value)? else {
                 return None;
             };
             if !path(&result.func, &["Err"]) || result.args.len() != 1 {
@@ -291,4 +312,117 @@ pub(super) fn returned_errors(
             .then_some(call.span().start().line)
         })
         .collect()
+}
+
+struct StorefrontBindings<'a> {
+    owners: &'a [(&'a str, &'a str)],
+    local: Option<&'a str>,
+    imports: BTreeSet<String>,
+    local_count: usize,
+    competing: bool,
+}
+
+impl<'ast> Visit<'ast> for StorefrontBindings<'_> {
+    fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
+        if self.local.is_some_and(|local| pat.ident == local) {
+            self.local_count += 1;
+        }
+        self.competing |= pat.ident == "Err"
+            || self
+                .owners
+                .iter()
+                .any(|(root, name)| pat.ident == *root || pat.ident == *name);
+        visit::visit_pat_ident(self, pat);
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        let mut names = BTreeSet::new();
+        if conditional_attributes(&item.attrs)
+            || !imported_names(&item.tree, &mut names)
+            || self.local.is_some_and(|local| names.contains(local))
+            || names.contains("Err")
+            || self.owners.iter().any(|(root, _)| names.contains(*root))
+        {
+            self.competing = true;
+        }
+        for (root, owner) in self.owners {
+            if names.contains(*owner) {
+                self.competing |= !imports(&item.tree, &[root, owner])
+                    || !self.imports.insert((*owner).to_owned());
+            }
+        }
+    }
+}
+
+pub(super) fn constructor(expr: &Expr, name: &str, arity: usize) -> bool {
+    matches!(direct(expr), Some(Expr::Call(call))
+        if path(&call.func, &[name, "new"]) && call.args.len() == arity)
+}
+
+pub(super) fn direct_constructor(
+    call: &syn::ExprMethodCall,
+    owner: &str,
+    ctor_arity: usize,
+    name: &str,
+    arity: usize,
+) -> bool {
+    call.method == name
+        && call.args.len() == arity
+        && constructor(&call.receiver, owner, ctor_arity)
+}
+
+pub(super) fn tenant_lookup(expr: &Expr) -> Vec<usize> {
+    let Some(Expr::If(branch)) = direct(expr) else {
+        return Vec::new();
+    };
+    let Some((_, otherwise)) = &branch.else_branch else {
+        return Vec::new();
+    };
+    let Expr::Block(block) = otherwise.as_ref() else {
+        return Vec::new();
+    };
+    if !block.attrs.is_empty() || block.label.is_some() {
+        return Vec::new();
+    }
+    block
+        .block
+        .stmts
+        .iter()
+        .filter_map(statement_expr)
+        .filter_map(|expr| {
+            raw_mapped(
+                expr,
+                |call| direct_constructor(call, "TenantService", 1, "get_tenant_by_slug", 1),
+                |arg| path(arg, &["ServerFnError", "new"]),
+            )
+        })
+        .collect()
+}
+
+pub(super) fn storefront_scope(
+    function: &syn::ItemFn,
+    block: &syn::Block,
+    owners: &[(&str, &str)],
+    local: Option<&str>,
+) -> bool {
+    if !unshadowed(function, &function.sig.ident, true)
+        || !owners.iter().all(|(root, owner)| {
+            block.stmts.iter().any(|stmt|
+        matches!(stmt, Stmt::Item(Item::Use(item)) if imports(&item.tree, &[root, owner])))
+        })
+    {
+        return false;
+    }
+    let mut scope = StorefrontBindings {
+        owners,
+        local,
+        imports: BTreeSet::new(),
+        local_count: 0,
+        competing: false,
+    };
+    scope.visit_signature(&function.sig);
+    scope.visit_block(block);
+    !scope.competing
+        && scope.imports.len() == owners.len()
+        && local.is_none_or(|_| scope.local_count == 1)
 }

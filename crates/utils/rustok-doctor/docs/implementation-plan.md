@@ -4010,6 +4010,60 @@ No owner runtime code, dependencies or gate changes. Full package/
 workspace/runtime tests remain with maintainer. D07.8 remains
 evidence-led; D08 conditional on managed Rust CodeQL evidence.
 
+### D07.8: Pages data and Navigation active-menu SSR — 2026-12-25
+
+Input main `d85ddfe21d7bc620d09f66677b1187fac9656542`.
+Two public storefront endpoints expose additional database-backed
+owner diagnostic paths. The Pages data adapter
+`crates/modules/rustok-pages/storefront/src/transport/native_server_adapter.rs`
+propagates the TenantService fallback lookup (370), the PageService
+public locale-fallback slug read (438), the cached public artifact
+lookup inside the selected-page Some branch (459), and the public
+visible list read (492) through .await.map_err(ServerFnError::new)?.
+The three Pages methods return PagesResult and perform snapshot/DB
+reads with ?, including the artifact binding transaction. The owner
+Database wrapper retains DbErr. The artifact success-only map to
+published_landing occurs after error propagation.
+
+Navigation's `storefront/src/transport/native_server_adapter.rs`
+propagates the same TenantService fallback at 64. At line 108 its
+default endpoint tail matches the reviewed MenuBindingService::get_active
+NavigationResult, returning Err(ServerFnError::new(error)) from the
+remaining unguarded Err binding. The owner begins a DB snapshot,
+reads the binding and menu, and propagates failures with ?; NavigationError
+Database retains DbErr. TenantService::get_tenant_by_slug forwards DB
+errors as previously verified. The pinned ServerFnError constructor
+and HTTP encoder retain the supplied text, including without explicit
+to_string. Explicit MenuNotFound and locale-not-found concealment,
+bounded channel-admission messages, and request-only homepage
+fallback behavior stay outside this review. No deployed leakage or
+authorization bypass is claimed.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. Factor the existing
+Pages route canonical owner/import/local-binding and fallback lookup
+proof into a shared bounded helper. At the exact two storefront
+owners, require immediate propagation, reviewed method/arity and
+type-preserving constructors/known cache chain. Admit the artifact
+success projection solely inside the selected-page Some branch.
+Navigation's direct returned tail match is distinguished from
+an arbitrary match assigned to or discarded in a local. Preserve
+the existing explicit-return match proof for Pages route/Profiles.
+Reject unknown roots/builders, shadows, guarded or deferred code,
+unmodeled branches, custom codecs and safe messages. Reviewed
+Commerce query shims and the fixed Workflow/Translation/MCP
+conventional internal projections are not treated as raw leakage.
+
+**Verification:** three focused source tests (new two-owner fixture,
+Pages route and Profiles regressions) and 53 security CLI tests passed
+(56 targeted tests). Strict scoped Clippy, formatting, docs,
+remediation gate and strict new-hygiene delta pass. Fresh baseline
+on 46 owner scopes, 5,022 Rust files, all 1,923 previous findings
+preserved with exactly six new candidates and no AST parse failures.
+Security coverage JSON unchanged (56 IDs). No owner runtime code,
+dependencies or default gates changed. Full workspace/runtime
+tests remain with maintainer. D07.8 evidence-led; D08 conditional
+on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

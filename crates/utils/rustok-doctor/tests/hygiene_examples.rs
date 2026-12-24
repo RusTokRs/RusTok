@@ -12015,3 +12015,164 @@ fn map_profile_error(error: ProfileError) -> async_graphql::Error {
         assert!(selected(query, &clean).is_empty(), "{clean}");
     }
 }
+
+#[test]
+fn pages_navigation_storefront_reads_require_reviewed_owner_and_propagation() {
+    let pages_path =
+        "crates/modules/rustok-pages/storefront/src/transport/native_server_adapter.rs";
+    let nav_path =
+        "crates/modules/rustok-navigation/storefront/src/transport/native_server_adapter.rs";
+    let pages = r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "pages/storefront-data")]
+async fn storefront_pages_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_pages::{PageService, PageBuilderArtifactService};
+        use rustok_tenant::TenantService;
+        let tenant = if let Some(tenant) = context {
+            tenant
+        } else {
+            let tenant = TenantService::new(db).get_tenant_by_slug(slug).await.map_err(ServerFnError::new)?;
+            tenant
+        };
+        let service = PageService::new(db, bus);
+        let selected_page = service.get_public_by_slug_with_locale_fallback(tenant, security, locale, slug, fallback, channel).await.map_err(ServerFnError::new)?;
+        let selected_page = match selected_page {
+            Some(page) => {
+                let landing = PageBuilderArtifactService::new(db).with_cache(cache).load_public_bound_artifact_with_fallback(tenant, page.id, locale, fallback, channel).await.map_err(ServerFnError::new)?.map(published_landing);
+                Some(payload(page, landing))
+            }
+            None => None,
+        };
+        let items = service.list_public_visible_with_locale_fallback(tenant, filter, fallback, channel).await.map_err(ServerFnError::new)?;
+        Ok(payload(selected_page, items))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let navigation = r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "navigation/active-menu")]
+async fn active_menu_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_navigation::{MenuBindingService, NavigationError};
+        use rustok_tenant::TenantService;
+        let tenant = if let Some(tenant) = context {
+            tenant
+        } else {
+            let tenant = TenantService::new(db).get_tenant_by_slug(slug).await.map_err(ServerFnError::new)?;
+            tenant
+        };
+        match MenuBindingService::new(db).get_active(tenant, security, channel, location, locale).await {
+            Ok(menu) => Ok(payload(menu)),
+            Err(NavigationError::MenuNotFound(_)) => Ok(not_found()),
+            Err(error) => Err(ServerFnError::new(error)),
+        }
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(pages_path, pages), [11, 15, 18, 23]);
+    assert_eq!(selected(nav_path, navigation), [11, 17]);
+    assert!(selected("src/native_server_adapter.rs", pages).is_empty());
+    assert!(selected(pages_path, navigation).is_empty());
+    for clean in [
+        pages.replace(
+            "map_err(ServerFnError::new)?",
+            "map_err(|_| ServerFnError::new(\"unavailable\"))?",
+        ),
+        pages.replace("use rustok_pages::", "use other::"),
+        pages.replace("use rustok_tenant::", "use other::"),
+        pages.replace("#[server(prefix", "#[server(output = CustomCodec, prefix"),
+        format!("use other as rustok_pages;\n{pages}"),
+    ] {
+        assert!(selected(pages_path, &clean).is_empty(), "{clean}");
+    }
+    for (replacement, expected) in [
+        (
+            pages.replace("with_cache(cache)", "unknown_cache(cache)"),
+            vec![11, 15, 23],
+        ),
+        (
+            pages.replace("map(published_landing)", "map(other)"),
+            vec![11, 15, 23],
+        ),
+        (
+            pages.replace("let service =", "let mut service ="),
+            vec![11],
+        ),
+        (
+            pages.replace(
+                "list_public_visible_with_locale_fallback(tenant, filter, fallback, channel)",
+                "list_public_visible_with_locale_fallback(tenant, filter)",
+            ),
+            vec![11, 15, 18],
+        ),
+        (
+            pages.replace("Some(page) =>", "Some(page) if allowed =>"),
+            vec![11, 15, 23],
+        ),
+        (
+            pages
+                .replace(
+                    "let landing = PageBuilderArtifactService",
+                    "let landing = async { PageBuilderArtifactService",
+                )
+                .replace(
+                    ".map(published_landing);",
+                    ".map(published_landing) }.await;",
+                ),
+            vec![11, 15, 23],
+        ),
+    ] {
+        assert_eq!(
+            selected(pages_path, &replacement),
+            expected,
+            "{replacement}"
+        );
+    }
+    for (replacement, expected) in [
+        (
+            navigation.replace(
+                "ServerFnError::new(error)",
+                "ServerFnError::new(\"unavailable\")",
+            ),
+            vec![11],
+        ),
+        (
+            navigation.replace("MenuBindingService::new", "OtherService::new"),
+            vec![11],
+        ),
+        (
+            navigation.replace("Err(error) =>", "Err(error) if allowed =>"),
+            vec![11],
+        ),
+        (
+            navigation
+                .replace(
+                    "match MenuBindingService",
+                    "let discarded = match MenuBindingService",
+                )
+                .replace(
+                    "Err(error) => Err(ServerFnError::new(error)),\n        }",
+                    "Err(error) => Err(ServerFnError::new(error)),\n        }; Ok(not_found())",
+                ),
+            vec![11],
+        ),
+        (
+            navigation.replace("use rustok_navigation::", "use other::"),
+            vec![],
+        ),
+    ] {
+        assert_eq!(selected(nav_path, &replacement), expected, "{replacement}");
+    }
+}

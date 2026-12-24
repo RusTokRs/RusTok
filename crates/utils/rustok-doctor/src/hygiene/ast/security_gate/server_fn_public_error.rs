@@ -5,6 +5,7 @@ mod local_service;
 mod pages_route;
 mod profiles;
 mod region;
+mod storefront_read;
 use super::http_public_error::{direct, raw_message};
 use super::public_error_common::{ai_management_arity, error_arm};
 use super::{AstFinding, Severity, binding, ident, path_matches};
@@ -584,6 +585,7 @@ enum MapperKind {
     Brand,
     PagesRoute,
     Profiles,
+    StorefrontRead,
 }
 
 pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> {
@@ -604,6 +606,17 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
     let profiles_storefront = path.ends_with(
         "crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs",
     );
+    let storefront_read = if path
+        .ends_with("crates/modules/rustok-pages/storefront/src/transport/native_server_adapter.rs")
+    {
+        Some(storefront_read::Surface::Pages)
+    } else if path.ends_with(
+        "crates/modules/rustok-navigation/storefront/src/transport/native_server_adapter.rs",
+    ) {
+        Some(storefront_read::Surface::Navigation)
+    } else {
+        None
+    };
     let mut imported = BTreeSet::new();
     let mut declarations = BTreeMap::new();
     let mut prelude = false;
@@ -687,6 +700,22 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
     } else {
         Vec::new()
     };
+    let storefront_read_lines = storefront_read
+        .filter(|_| {
+            [
+                "rustok_pages",
+                "rustok_navigation",
+                "rustok_tenant",
+                "PageService",
+                "PageBuilderArtifactService",
+                "MenuBindingService",
+                "TenantService",
+                "Err",
+            ]
+            .iter()
+            .all(|root| !imported.contains(*root) && !declarations.contains_key(*root))
+        })
+        .map_or_else(Vec::new, |surface| storefront_read::lines(file, surface));
     let mut candidates = BTreeMap::new();
     for item in &file.items {
         let Item::Fn(function) = item else { continue };
@@ -727,6 +756,7 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
         && brand_lines.is_empty()
         && pages_route_lines.is_empty()
         && profile_lines.is_empty()
+        && storefront_read_lines.is_empty()
         && !(search_admin && search_roots)
     {
         return Vec::new();
@@ -798,6 +828,7 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
     .chain(brand_lines.into_iter().map(|line| (line, MapperKind::Brand)))
     .chain(pages_route_lines.into_iter().map(|line| (line, MapperKind::PagesRoute)))
     .chain(profile_lines.into_iter().map(|line| (line, MapperKind::Profiles)))
+    .chain(storefront_read_lines.into_iter().map(|line| (line, MapperKind::StorefrontRead)))
     .map(|(line, kind)| AstFinding {
         line,
         pattern_id: RUST_HTTP_INTERNAL_ERROR_DISCLOSURE,
@@ -809,6 +840,8 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
             "The recognized Search storefront Display mapper forwards an entire error to ServerFnError; an admitted audience-search endpoint immediately propagates the reviewed core result."
         } else if kind == MapperKind::AiWhole {
             "The recognized AI admin Display mapper forwards an entire AiError to ServerFnError, and an admitted management endpoint immediately propagates it. Runtime and other internal variants retain the backing diagnostic."
+        } else if kind == MapperKind::StorefrontRead {
+            "The recognized public Pages or Navigation storefront endpoint propagates raw database-backed owner errors via ServerFnError. The owner Database variant retains its backing diagnostic."
         } else if kind == MapperKind::Profiles {
             "The recognized public Profiles presentation endpoint returns the raw error from a reviewed database-backed ProfilePresentationService result. ProfileError::Database transparently retains the underlying diagnostic."
         } else if kind == MapperKind::PagesRoute {

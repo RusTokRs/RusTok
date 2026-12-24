@@ -9937,3 +9937,38 @@ fn map_profile_error(error: ProfileError) -> async_graphql::Error {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn navigation_native_tail_security_projection_reuses_http_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-navigation/storefront/src/transport/native_server_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "navigation/active-menu")]
+async fn active_menu_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_navigation::MenuBindingService;
+        use rustok_tenant::TenantService;
+        let tenant = if let Some(tenant) = context { tenant } else {
+            TenantService::new(db).get_tenant_by_slug(slug).await.map_err(|_| ServerFnError::new("unavailable"))?
+        };
+        match MenuBindingService::new(db).get_active(tenant, security, channel, location, locale).await {
+            Ok(menu) => Ok(payload(menu)),
+            Err(SYNTHETIC_MENU_DB) => Err(ServerFnError::new(SYNTHETIC_MENU_DB)),
+        }
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_MENU_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
