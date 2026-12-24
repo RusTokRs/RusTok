@@ -1,7 +1,8 @@
 # Implementation plan for `rustok-doctor`
 
-Status: `in_progress` — data-flow and code-security redesign approved by the
-maintainer on 2026-12-15. This is the single living implementation plan.
+Status: `in_progress` — repository hygiene and RusToK-specific analysis,
+with ecosystem-complement scope confirmed by the maintainer on 2026-12-24.
+This is the single living implementation plan.
 The [owner contract](README.md) describes shipped behavior; this plan describes
 target work and evidence, not functionality that already exists.
 
@@ -10,8 +11,64 @@ target work and evidence, not functionality that already exists.
 This is the current decision point; older implementation-slice and environment
 blocker records below are historical evidence, not the live stage. There are
 two separate milestones: a production-ready **internal code-quality tool**
-and the full proposed D00–D09 shared-analysis/security redesign. The broad
-redesign is not a prerequisite for shipping the already working quality tool.
+and evidence-backed extensions for RusToK-specific gaps. The original
+D00–D09 shared-analysis/security proposal is a conditional backlog, not
+an obligation to build a general Rust static analyzer.
+
+### Scope decision: complement the ecosystem — 2026-12-24
+
+Maintainer decision: **Doctor complements the Rust analysis ecosystem; it
+does not replace it.** The purpose is to report actionable RusToK-specific
+implementation-quality gaps and violations of stable architecture contracts, including
+agent-generated anti-patterns that established tools do not adequately
+cover. Existing owner-review restrictions, evidence and strict-gate scope
+remain in force; a platform-specific policy is not automatically a native
+lint. This decision supersedes any unconditional general-purpose analyzer
+or security-engine expansion in the older work breakdown and checkpoints.
+
+- Keep `rustc` and Clippy responsible for compiler and type-aware language
+  diagnostics, Cargo Audit/Cargo Deny for their supported dependency and
+  policy checks, and established security/verification tools for their
+  supported analysis. They may run independently in CI or locally;
+  Doctor does not need to invoke, wrap or merge every report. Existing
+  optional compiler evidence imports remain supported, not mandatory.
+- Before implementing or broadening a native diagnostic, shared flow
+  mechanism, or security analysis, record a concrete RusToK witness,
+  applicable contract, negative controls and comparison against the pinned
+  compiler/Clippy and relevant established tools on the same inputs.
+  Check the canonical [compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap).
+  If an external tool already owns the signal, delegate to that tool;
+  do not reimplement the rule or its generic analysis machinery. Record
+  the decision, scope and evidence, not a duplicate executable rule.
+- Evaluate [CodeQL for Rust](https://codeql.github.com/docs/codeql-language-guides/codeql-for-rust/)
+  and its [query coverage](https://codeql.github.com/codeql-query-help/rust/)
+  before investing in generalized CFG, cross-function data flow or taint
+  analysis. CodeQL can model additional libraries and expose path evidence;
+  verify actual workspace compatibility, framework models, positive and
+  negative examples, coverage, time, peak RSS and licensing before adoption.
+  [Semgrep](https://docs.semgrep.dev/semgrep-ce-languages) is another
+  candidate for supported patterns; check edition-specific limitations.
+  [Kani](https://model-checking.github.io/kani/) is a candidate for selective
+  proof harnesses, not a substitute for ordinary linting. These are evaluation
+  candidates, not integrations already shipped or claims of complete coverage.
+- D09 remains the immediate stabilization track for the existing Doctor.
+  D00 retains baseline/inventory evidence; D01–D03 may reuse the existing
+  local core only for measured uncovered Doctor-owned witnesses, without
+  rebuilding general parsing, type resolution, borrowing or interprocedural
+  infrastructure. D04–D05 remain deferred and are not automatic bulk
+  migrations. D06–D08 remain conditional on an external-tool comparison;
+  postpone or retire overlapping work instead of creating a parallel
+  general-purpose security analyzer. Independent external runs are a valid
+  end state. No new external mandatory dependency, report adapter or CI
+  gate is approved by this scope decision.
+- For any remaining gap, choose the smallest adequate implementation:
+  external configuration/model/query first; then a narrow Doctor rule
+  or existing local analysis only when justified by measured distinct
+  value. Confirm deduplication and false-positive controls, and preserve
+  deterministic reports and resource budgets. If no justified native
+  gap remains, stop native development for that family; document external
+  coverage or owner verification instead of counting it as active Doctor
+  coverage.
 
 ### Verified state
 
@@ -4944,6 +5001,10 @@ that the ASCII split leaves in a token. No application source was changed.
 
 #### Native diagnostics must add signal beyond compiler lints
 
+The December 24 [ecosystem scope decision](#scope-decision-complement-the-ecosystem--2026-12-24)
+extends this rule to all relevant established tools. Independent external
+execution is sufficient; importing an observation into Doctor is optional.
+
 Keep the [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
 and the corresponding catalog rule entry current. The register is the
 first lookup for duplicate shapes; this plan retains the witnesses and
@@ -6185,6 +6246,10 @@ without claiming those measurements.
 
 ### D00.4 — Internal data-flow contract (approved target, not shipped behavior)
 
+The December 24 complementary-scope decision above restricts this historical
+design to justified Doctor-owned residual analysis. It does not authorize
+a general-purpose flow engine or duplicate external capabilities.
+
 Source review revision: `0e5f59db2b40bdac4b2d0c8deb0b5ba185e825cb`. The core is private to
 Doctor; start with binding resolution in D01 and introduce the graph and
 solver only when their respective tasks need them. Do not publish a generic
@@ -6329,6 +6394,14 @@ permits D01 implementation and focused tests while that independent evidence
 is blocked, but not verified cutover.
 
 ## Ordered work breakdown
+
+The December 24 [scope decision](#scope-decision-complement-the-ecosystem--2026-12-24)
+governs this original checklist. D00 records baseline/inventory and D09
+stabilizes the shipped Doctor. D01–D08 are conditional proposals: evaluate
+external tools first, mark overlapping tasks delegated or superseded with
+evidence, and pursue only uncovered platform-specific work. A checkbox
+remaining open is not by itself authorization to implement a duplicate
+analyzer or demand an external-result adapter.
 
 ### D00 — Verified baseline and migration inventory
 
@@ -7092,6 +7165,11 @@ useful diagnostics preserved, verified defects fixed, no unnecessary new layers.
 
 ### D06 — Code Security classification and reporting
 
+Deferred pending the ecosystem comparison above. Classification of existing
+Doctor-owned evidence may be useful; a separate Doctor security mode and
+report adapters are optional candidates, not a requirement to reproduce
+or consolidate external scanner output.
+
 - [ ] D06.1 — Inventory existing source/compiler/owner-review security rules;
   classify them in the canonical executable catalog without renumbering IDs
   or duplicating rule definitions. Keep category orthogonal to severity,
@@ -7122,6 +7200,10 @@ Exit: independently selectable security category, one diagnostic pipeline,
 stable rule IDs, verified compatibility and catalog completeness.
 
 ### D07 — Security rules and coverage matrix
+
+Inventory coverage from the ecosystem before considering native rules.
+Use separately run established security tools for covered families; native
+work is conditional on a concrete uncovered RusToK-specific contract.
 
 For each family below: inventory existing rules, map their IDs and coverage,
 identify actual missing checks, add bounded evidence-backed rules only where
@@ -7166,6 +7248,12 @@ verified tests; uncovered semantics remain visible, not falsely marked safe.
 
 ### D08 — Bounded local taint analysis and security evidence
 
+Deferred pending evaluation of existing Rust data-flow and taint engines
+(e.g. CodeQL). Use external queries or models when they adequately cover
+the witness; do not build a competing generic taint engine. Existing
+bounded local analysis remains an option only for an evidenced residual
+Doctor-owned gap.
+
 - [ ] D08.1 — Introduce rule-owned source/sink/sanitizer models over D03's
   shared facts: explicit untrusted request/argument/input boundaries, sinks
   for SQL/process/path/network/template operations, contextual validation
@@ -7207,8 +7295,9 @@ auditable evidence, negative fixtures, and no whole-program proof claims.
   mixed feature cfg, and many findings. Check bounded failure/unknown handling
   and no panics on supported inputs.
 - [ ] D09.4 — Re-run CLI/library/xtask parity, all report and baseline formats,
-  security-only and inclusive hygiene results, all Git selectors and
-  deterministic output across worker counts. Review report redaction and
+  security-only results only if a Doctor security mode is actually shipped,
+  inclusive hygiene results, all Git selectors and deterministic output
+  across worker counts. Review report redaction and
   input/output safety. Verify optional compiler/external evidence semantics.
 - [ ] D09.5 — Run scoped verification, catalog coverage and remediation gate.
   Resolve all known in-scope defects, record actual verification gaps rather

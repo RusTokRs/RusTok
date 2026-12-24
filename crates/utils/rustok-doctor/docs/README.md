@@ -1,12 +1,21 @@
 # RusToK Doctor contract
 
-`rustok-doctor` owns the native hygiene scanner and its finding model. It
-provides a reusable library and a standalone binary. `xtask` delegates its
-`doctor` command to the same library.
+`rustok-doctor` owns complementary RusToK-specific hygiene diagnostics
+and their finding model. It provides a reusable library and a standalone
+binary. `xtask` delegates its `doctor` command to the same library.
+Doctor supplements the Rust analysis ecosystem; it is not a replacement
+compiler, general-purpose static analyzer, or exhaustive security
+verification tool. Established tools (rustc, Clippy, dependency checkers,
+security scanners and verifiers) can run independently; importing their
+reports is optional and not a requirement for Doctor operation.
 
-The [implementation plan](implementation-plan.md) owns the redesign sequence,
-current checkpoint and remaining verification. This contract describes shipped
-behavior only; planned data-flow and security capabilities are not yet active.
+The [implementation plan](implementation-plan.md) owns the conditional
+work sequence, current checkpoint and remaining verification. Its
+[ecosystem scope decision](implementation-plan.md#scope-decision-complement-the-ecosystem--2026-12-24)
+requires demonstrated gaps in relevant existing tools before native
+extensions. This contract describes shipped behavior only; proposed
+broader data-flow and security capabilities or external integrations
+are not yet active.
 
 ## Checking catalog coverage
 
@@ -20,7 +29,9 @@ require the evidence applicable to their actual scope.
 
 The [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
 records which source shapes Clippy or rustc already check and links to the
-RusToK replays. Check it before adding or expanding a native rule.
+RusToK replays. Check it and relevant independent tools before adding or
+expanding a native rule. Do not duplicate a finding already owned by
+another tool.
 
 ## Selecting files
 

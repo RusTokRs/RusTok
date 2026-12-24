@@ -3178,6 +3178,7 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 > [!NOTE]
 > **Автономная периодическая чистка (Offline Periodic Maintenance Utility):**
 > `rustok-doctor` предоставляет вспомогательную утилиту для периодической фоновой санитарной чистки кодовой базы.
+> Doctor complements established Rust compiler, lint, dependency and security tools rather than replacing them. The [Doctor scope and extension policy](../../crates/utils/rustok-doctor/README.md#relationship-to-the-rust-ecosystem) requires evidence of distinct RusToK-specific signal before adding native checks; supported external tooling may run independently.
 > Он **НЕ** входит в обязательный протокол непрерывного аудита (`CONTINUOUS_CODE_REVIEW.md`, `continuous-review-ledger.md`) и **НЕ** заменяет глубокую архитектурную проверку и 6 Universal Logic Dimensions.
 > Агенты, выполняющие директиву `реализуй план аудита`, выполняют проверку крейта по контракту аудита. Doctor предоставляет дополнительные данные для анализа.
 

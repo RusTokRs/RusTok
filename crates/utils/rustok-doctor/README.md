@@ -1,7 +1,10 @@
 # rustok-doctor
 
-`rustok-doctor` owns reusable repository hygiene diagnostics. The workspace
-`xtask` command and the standalone binary call the same library.
+`rustok-doctor` is a complementary repository hygiene and code-quality
+tool for RusToK. It focuses on actionable violations of stable
+platform-specific engineering contracts and agent-generated anti-patterns
+not adequately covered by established Rust tools. The workspace `xtask` command and the standalone binary call the
+same library.
 
 ```text
 cargo xtask doctor coverage
@@ -13,9 +16,28 @@ cargo xtask doctor hygiene --staged --strict
 cargo xtask doctor hotspots --all --top 20
 ```
 
-The live [implementation plan](docs/implementation-plan.md) tracks the approved
-shared data-flow and code-security redesign, verification checkpoints and next
-work. The behavior below describes the current implementation.
+The live [implementation plan](docs/implementation-plan.md) tracks
+verification, stabilization and evidence-backed extensions. The behavior
+below describes the current implementation.
+
+## Relationship to the Rust ecosystem
+
+Doctor is a supplement, not a replacement for the Rust compiler, Clippy,
+Cargo Audit/Cargo Deny, CodeQL or other established analyzers and
+verification tools. They may run independently; Doctor does not require
+their output to be consolidated into its reports. It retains optional
+compiler diagnostic imports where they add useful context. It is not a
+general-purpose type checker, borrow checker, static analysis or security
+engine.
+
+Before adding a native check or analysis mechanism, demonstrate a concrete
+RusToK witness and compare relevant existing tools on that witness and
+negative controls. If a tool already provides the signal, use that tool
+and avoid a competing rule or analysis engine. Keep Doctor-specific
+checks narrow, verifiable and distinct from owner tests/audits.
+The [ecosystem scope decision](docs/implementation-plan.md#scope-decision-complement-the-ecosystem--2026-12-24)
+governs future work; candidate external tools are not claimed as shipped
+integrations.
 
 ## Current scope: code quality, not business contracts
 
@@ -37,9 +59,9 @@ query, or a historical fix. Behavior that depends on a product policy,
 permission, business state, or an evolving owner contract belongs in
 owner review or owner tests, not in new Doctor diagnostics or gates.
 New or broadened native checks also need a concrete RusToK witness and a
-comparison with the pinned compiler and Clippy. Do not reimplement a
-supplied lint or formatting check; preserve useful external observations
-through optional diagnostic imports instead. See the
+comparison with the pinned compiler, Clippy and relevant established
+tools. Do not reimplement supplied analysis or lints. External tools can
+run separately; imports are optional where useful. See the
 [verified compiler overlap register](../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
 for exact lint names, tested cases, and what Doctor still owns.
 The ordinary `hygiene` report and its CI thresholds include only
