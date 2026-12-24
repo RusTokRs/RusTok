@@ -332,6 +332,22 @@ writes and effective-form ancestry reads unchanged. CAT-34 is therefore physical
 PostgreSQL storage retirement only; it does not remove the compatibility seam from
 SQLite/MySQL or change Product navigation projections.
 
+### CAT-34 disposable test fixture
+
+The rehearsal requires an explicit disposable `RUSTOK_MIGRATION_SMOKE_ADMIN_URL`.
+A supplied `RUSTOK_MIGRATION_SMOKE_DB_NAME` is validated but never grants ownership:
+exclusive creation must succeed, and a collision fails without deleting or
+modifying the original database. Normal execution uses the shared supervised
+PostgreSQL fixture (including error, panic and cancellation cleanup).
+`RUSTOK_MIGRATION_SMOKE_KEEP_DB=1` is an explicit retention mode used by the
+job-local CAT-34 workflow for its post-test SQL assertions. Only a successfully
+created database is retained; diagnostics report its name, not its connection
+URL. A retained database must be cleaned up by its owner after inspection.
+The same existing CAT-34 test now first attempts retained creation against a
+separate supervisor-owned sentinel, requires PostgreSQL duplicate-database
+SQLSTATE 42P04, and verifies the original row is intact. The historical
+migration up/down/up and post-test SQL checks are unchanged.
+
 ## Product-owned state retained after CAT-34
 
 Product continues to own:
