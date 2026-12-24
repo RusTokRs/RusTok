@@ -990,6 +990,29 @@ contract run. The selector has no Rust build; source regression tests verify
 routing, mixed owners, workflow changes, shared fallback and concurrent main
 advances. The actual #4945 diff selects only `moderation-postgres`.
 
+The exact `4458f58` [run 51675676227](https://github.com/RusTokRs/RusTok/actions/runs/51675676227)
+confirmed the lightweight selection job and nine real Moderation cases,
+with all five unrelated Rust jobs skipped.
+
+### Forum / Moderation cross-owner receipt replay
+
+The existing Distribution contract deliberately exercises a real Forum
+mutation committed before Moderation finalization. Replace the manual
+schema lifecycle and generic URL fallback with one template0-owned physical
+database and independently registered single-session pools. Preserve the
+canonical owner migrations, real Outbox transport, receipt-first replay,
+exactly-once counters/events and stale revision fence. Provision the minimal
+tenant/user prerequisite tables and identities consumed by current Forum
+migrations. A separate admission negative prevents silent success when
+PostgreSQL is missing. A distinct selected Distribution job builds only
+`mod-forum,mod-moderation` and their dependencies, not the Commerce/Index
+test profiles or stock server. Locked graph inspection found no Product,
+Cart, Checkout, Order, Payment, Fulfillment, Inventory, Pricing,
+Marketplace, Commerce or Digital Key runtime owner. Existing mock-only
+Distribution consumers retain the dev fallback; both actual Outbox writers
+assert transactional capability in this specific test. Exact runtime
+evidence is pending.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

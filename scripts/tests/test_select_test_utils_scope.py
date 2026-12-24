@@ -22,7 +22,7 @@ def manifest(extra=""):
 
 
 def workflow(*, routed, moderation=True, command="cargo test --locked -p rustok-test-utils",
-             global_env="0", paths=("Cargo.lock",)):
+             global_env="0", paths=("Cargo.lock",), forum_moderation=True):
     header = 'on:\n  pull_request:\n    paths:\n' + "".join(
         f'      - "{path}"\n' for path in paths
     ) + f"env:\n  CARGO_INCREMENTAL: {global_env}\njobs:\n"
@@ -31,6 +31,8 @@ def workflow(*, routed, moderation=True, command="cargo test --locked -p rustok-
         jobs.append("  scope:\n    name: route jobs\n")
     for job in scope.ROUTES:
         if job == "moderation-postgres" and not moderation:
+            continue
+        if job == "forum-moderation-postgres" and not forum_moderation:
             continue
         routing = (
             f"    needs: scope\n{scope.route_line(job)}\n" if routed else ""
@@ -71,6 +73,19 @@ class ScopeTests(unittest.TestCase):
         ]
         self.assertEqual(scope.select(paths, before.__getitem__, after.__getitem__),
                          {"moderation-postgres"})
+
+    def test_forum_moderation_does_not_route_commerce_distribution(self):
+        paths = [
+            "crates/modules/rustok-distribution/tests/forum_moderation_lost_response_postgres.rs",
+            "crates/modules/rustok-moderation/docs/forum-lost-response-postgres-contract.md",
+            "scripts/verify/verify-forum-moderation-lost-response-postgres.mjs",
+            "scripts/verify/verify-forum-moderation-lost-response-postgres.test.mjs",
+        ]
+        self.assertEqual(scope.select(paths, None, None), {"forum-moderation-postgres"})
+        self.assertEqual(scope.workflow_scope(workflow(routed=True, forum_moderation=False),
+                         workflow(routed=True)), {"forum-moderation-postgres"})
+        self.assertEqual(scope.select(["crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres.rs"], None, None),
+                         {"distribution-postgres"})
 
     def test_mixed_owner_tests_take_union(self):
         paths = [

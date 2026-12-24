@@ -3,7 +3,7 @@
 use std::{env, error::Error, sync::Arc, time::Duration};
 
 use rustok_api::{HostRuntimeContext, PortActor, PortContext, RichTextDocument};
-use rustok_core::{MigrationSource, SecurityContext, UserRole};
+use rustok_core::{MigrationSource, SecurityContext, UserRole, events::EventTransport};
 use rustok_forum::{
     CreateReplyInput, ForumModerationSubjectAdapterFactory, ForumModule, ReplyService,
 };
@@ -19,9 +19,11 @@ use rustok_moderation::{
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
+use rustok_test_utils::{
+    postgres_fixture::{PostgresDatabase, with_postgres_databases_from_template0},
+    unique_postgres_database_name,
 };
+use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use sea_orm_migration::SchemaManager;
 use serde_json::json;
 use uuid::Uuid;
@@ -34,97 +36,48 @@ const APPLY_OPERATION: &str = "apply_moderation_decision";
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 struct TestDatabase {
-    control: DatabaseConnection,
-    database_url: String,
+    owner: PostgresDatabase,
     db: DatabaseConnection,
-    schema_name: String,
 }
 
 impl TestDatabase {
-    async fn setup() -> TestResult<Option<Self>> {
-        let Some(database_url) = database_url() else {
-            #[allow(clippy::print_stderr)]
-            {
-                eprintln!(
-                    "neither {FORUM_DATABASE_ENV} nor {MODERATION_DATABASE_ENV} is set to a PostgreSQL URL; skipping Forum/Moderation lost-response contract"
-                );
-            }
-            return Ok(None);
-        };
-
-        let control = connect(&database_url).await?;
-        let schema_name = format!(
-            "rustok_forum_moderation_lost_response_{}",
-            Uuid::new_v4().simple()
-        );
-        control
-            .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema_name}""#))
-            .await?;
-        let db = connect(&database_url).await?;
-        set_search_path(&db, &schema_name).await?;
-
+    async fn setup(owner: PostgresDatabase) -> TestResult<Self> {
+        let db = owner.connect_single_session().await?;
+        db.execute_unprepared("SET search_path TO public").await?;
         let manager = SchemaManager::new(&db);
-        let migration_result = async {
-            db.execute_unprepared(
-                r#"
-                CREATE TABLE users (
-                    id UUID NOT NULL PRIMARY KEY,
-                    tenant_id UUID NOT NULL
-                )
-                "#,
+
+        // Same minimal platform identities as the Forum owner PostgreSQL
+        // fixtures; current attachment migrations also reference tenants.
+        db.execute_unprepared(
+            r#"
+            CREATE TABLE tenants (id UUID NOT NULL PRIMARY KEY);
+            CREATE TABLE users (
+                id UUID NOT NULL PRIMARY KEY,
+                tenant_id UUID NOT NULL
             )
-            .await?;
-            for migration in OutboxModule.migrations() {
-                migration.up(&manager).await?;
-            }
-            for migration in TaxonomyModule.migrations() {
-                migration.up(&manager).await?;
-            }
-            flex::cache_generation::create_field_definition_cache_generation_table(&manager)
-                .await?;
-            for migration in ForumModule.migrations() {
-                migration.up(&manager).await?;
-            }
-            for migration in rustok_moderation::ModerationModule.migrations() {
-                migration.up(&manager).await?;
-            }
-            Ok::<(), sea_orm::DbErr>(())
+            "#,
+        )
+        .await?;
+        for migration in OutboxModule.migrations() {
+            migration.up(&manager).await?;
         }
-        .await;
-
-        if let Err(error) = migration_result {
-            drop(
-                control
-                    .execute_unprepared(&format!(
-                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
-                    ))
-                    .await,
-            );
-            return Err(error.into());
+        for migration in TaxonomyModule.migrations() {
+            migration.up(&manager).await?;
         }
-
-        Ok(Some(Self {
-            control,
-            database_url,
-            db,
-            schema_name,
-        }))
+        flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
+        for migration in ForumModule.migrations() {
+            migration.up(&manager).await?;
+        }
+        for migration in rustok_moderation::ModerationModule.migrations() {
+            migration.up(&manager).await?;
+        }
+        Ok(Self { owner, db })
     }
 
     async fn peer(&self) -> TestResult<DatabaseConnection> {
-        let db = connect(&self.database_url).await?;
-        set_search_path(&db, &self.schema_name).await?;
+        let db = self.owner.connect_single_session().await?;
+        db.execute_unprepared("SET search_path TO public").await?;
         Ok(db)
-    }
-
-    async fn cleanup(self) -> TestResult<()> {
-        self.control
-            .execute_unprepared(&format!(
-                r#"DROP SCHEMA IF EXISTS "{}" CASCADE"#,
-                self.schema_name
-            ))
-            .await?;
-        Ok(())
     }
 }
 
@@ -137,16 +90,30 @@ struct ForumSeed {
     reply_id: Uuid,
 }
 
-#[tokio::test]
-async fn forum_receipt_replays_after_lost_response_before_stale_revision_check() -> TestResult<()> {
-    let Some(database) = TestDatabase::setup().await? else {
-        return Ok(());
-    };
+#[test]
+fn postgres_admission_requires_explicit_disposable_url() {
+    assert!(validate_admin_url(None, None).is_err());
+    assert!(validate_admin_url(Some("sqlite::memory:".into()), None).is_err());
+    assert!(validate_admin_url(None, Some("sqlite::memory:".into())).is_err());
+    let url = "postgres://fixture.invalid/postgres";
+    assert_eq!(validate_admin_url(Some(url.into()), None).unwrap(), url);
+    assert_eq!(validate_admin_url(None, Some(url.into())).unwrap(), url);
+}
 
-    let outcome = run_lost_response_contract(&database).await;
-    let cleanup = database.cleanup().await;
-    outcome?;
-    cleanup
+#[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin URL"]
+async fn forum_receipt_replays_after_lost_response_before_stale_revision_check() -> TestResult<()> {
+    let admin_url = validate_admin_url(
+        env::var(FORUM_DATABASE_ENV).ok(),
+        env::var(MODERATION_DATABASE_ENV).ok(),
+    )?;
+    let name = unique_postgres_database_name("rustok_forum_moderation_lost_response");
+    with_postgres_databases_from_template0(&admin_url, [&name], |[owner]| async move {
+        let database = TestDatabase::setup(owner).await?;
+        run_lost_response_contract(&database).await
+    })
+    .await?;
+    Ok(())
 }
 
 async fn run_lost_response_contract(database: &TestDatabase) -> TestResult<()> {
@@ -168,11 +135,8 @@ async fn run_lost_response_contract(database: &TestDatabase) -> TestResult<()> {
 
     let factory = ForumModerationSubjectAdapterFactory::reply();
     let adapter = factory.build(
-        &HostRuntimeContext::new(database.db.clone().clone()).with_shared_value(
-            rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
-                rustok_outbox::OutboxTransport::new(database.db.clone()),
-            )),
-        ),
+        &HostRuntimeContext::new(database.db.clone())
+            .with_shared_value(event_bus(database.db.clone())),
     )?;
 
     // Model a response loss after the producer owner has committed but before Moderation records
@@ -265,6 +229,8 @@ async fn seed_approved_reply(db: &DatabaseConnection) -> TestResult<ForumSeed> {
     };
     db.execute_unprepared(&format!(
         r#"
+        INSERT INTO tenants (id) VALUES ('{}');
+        INSERT INTO users (id, tenant_id) VALUES ('{}', '{}');
         INSERT INTO forum_categories
             (id, tenant_id, position, moderated, topic_count, reply_count)
         VALUES
@@ -274,7 +240,14 @@ async fn seed_approved_reply(db: &DatabaseConnection) -> TestResult<ForumSeed> {
         VALUES
             ('{}', '{}', '{}', 'open', '{{}}', FALSE, FALSE, 0);
         "#,
-        seed.category_id, seed.tenant_id, seed.topic_id, seed.tenant_id, seed.category_id,
+        seed.tenant_id,
+        seed.author_id,
+        seed.tenant_id,
+        seed.category_id,
+        seed.tenant_id,
+        seed.topic_id,
+        seed.tenant_id,
+        seed.category_id,
     ))
     .await?;
 
@@ -421,7 +394,11 @@ fn write_context(tenant_id: Uuid, actor_id: Uuid, key: &str) -> PortContext {
 }
 
 fn event_bus(db: DatabaseConnection) -> TransactionalEventBus {
-    TransactionalEventBus::new(Arc::new(OutboxTransport::new(db)))
+    let transport = OutboxTransport::new(db);
+    // Other Distribution targets use mock fallback. This exact test must
+    // admit a real transactional writer instead of entering that branch.
+    assert!(transport.supports_transactional_writes());
+    TransactionalEventBus::new(Arc::new(transport))
 }
 
 async fn assert_reply_state(
@@ -548,27 +525,15 @@ async fn scalar_string(
     Ok(row.try_get("", "value")?)
 }
 
-fn database_url() -> Option<String> {
-    env::var(FORUM_DATABASE_ENV)
-        .or_else(|_| env::var(MODERATION_DATABASE_ENV))
-        .or_else(|_| env::var("DATABASE_URL"))
-        .ok()
+fn validate_admin_url(forum: Option<String>, moderation: Option<String>) -> TestResult<String> {
+    forum
+        .or(moderation)
         .filter(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
-}
-
-async fn connect(database_url: &str) -> TestResult<DatabaseConnection> {
-    let mut options = ConnectOptions::new(database_url.to_owned());
-    options
-        .max_connections(1)
-        .min_connections(1)
-        .sqlx_logging(false);
-    Ok(Database::connect(options).await?)
-}
-
-async fn set_search_path(db: &DatabaseConnection, schema_name: &str) -> TestResult<()> {
-    db.execute_unprepared(&format!(r#"SET search_path TO "{schema_name}""#))
-        .await?;
-    Ok(())
+        .ok_or_else(|| {
+            test_error(format!(
+                "{FORUM_DATABASE_ENV} or {MODERATION_DATABASE_ENV} must name an explicitly disposable PostgreSQL admin database"
+            ))
+        })
 }
 
 fn test_error(message: impl Into<String>) -> Box<dyn Error + Send + Sync> {

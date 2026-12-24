@@ -20,6 +20,7 @@ PROFILES = ("shared", "blog", "digital-key", "outbox")
 STANDALONE = {
     "disposable-postgres": "disposable_postgres",
     "distribution-postgres": "distribution_postgres",
+    "forum-moderation-postgres": "forum_moderation_postgres",
     "installer-persistence-typecheck": "installer_persistence",
     "blog-postgres": "blog_postgres",
     "moderation-postgres": "moderation_postgres",
@@ -35,7 +36,7 @@ OWNER_SCOPES = {
     "rustok-region": {"disposable-postgres"},
     "rustok-pricing": {"disposable-postgres"},
     "rustok-modules": {"disposable-postgres"},
-    "rustok-distribution": {"distribution-postgres"},
+    "rustok-distribution": {"distribution-postgres", "forum-moderation-postgres"},
     "rustok-installer-persistence": {"installer-persistence-typecheck"},
 }
 MANIFESTS = {
@@ -174,11 +175,20 @@ def path_scope(path, read_before, read_after):
         return fixture_manifest_scope(read_before(path), read_after(path), MANIFESTS[path])
     if path in (SELECTOR, SELECTOR_TEST, "crates/utils/rustok-test-utils/docs/implementation-plan.md"):
         return set()
+    if path in (
+        "crates/modules/rustok-distribution/tests/forum_moderation_lost_response_postgres.rs",
+        "crates/modules/rustok-moderation/docs/forum-lost-response-postgres-contract.md",
+        "scripts/verify/verify-forum-moderation-lost-response-postgres.mjs",
+        "scripts/verify/verify-forum-moderation-lost-response-postgres.test.mjs",
+    ):
+        return {"forum-moderation-postgres"}
     for owner, scopes in OWNER_SCOPES.items():
         base = f"crates/modules/{owner}/"
         if owner == "rustok-installer-persistence":
             base = "crates/utils/rustok-installer-persistence/"
         if path.startswith(base + "tests/"):
+            if owner == "rustok-distribution":
+                return {"distribution-postgres"}
             return set(scopes)
         # Only the already targeted owner-local test sources, not production.
         if owner == "rustok-blog" and path in (

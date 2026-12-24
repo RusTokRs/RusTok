@@ -25,8 +25,18 @@ for (const marker of [
   'ForumModule.migrations()',
   'rustok_moderation::ModerationModule.migrations()',
   'ReplyService::new',
+  'assert!(transport.supports_transactional_writes())',
+  'OutboxTransport::new(db)',
   'ForumModerationSubjectAdapterFactory::reply()',
-  'factory.build(&HostRuntimeContext::new(database.db.clone()))',
+  /factory\.build\(\s*&HostRuntimeContext::new\(database\.db\.clone\(\)\)\s*\.with_shared_value\(event_bus\(database\.db\.clone\(\)\)\)\s*,?\s*\)/,
+  'with_postgres_databases_from_template0(&admin_url, [&name]',
+  'unique_postgres_database_name("rustok_forum_moderation_lost_response")',
+  'owner.connect_single_session().await?',
+  'self.owner.connect_single_session().await?',
+  '#[ignore = "requires an explicitly disposable PostgreSQL admin URL"]',
+  'postgres_admission_requires_explicit_disposable_url',
+  'CREATE TABLE tenants',
+  'INSERT INTO users',
   'ModerationDecisionKind::Hide',
   'ModerationVisibilityState::Hidden',
   'application_context(seed.tenant_id, decision.id, "lost-response-first")',
@@ -43,6 +53,12 @@ for (const marker of [
   /assert_eq!\(\s*reply_revision\(&database\.db, &seed\)\.await\?,\s*revision_after_first\s*,?\s*\)/,
 ]) {
   requireText(test, marker, `Forum/Moderation lost-response PostgreSQL contract is missing ${marker}`);
+}
+
+for (const forbidden of ['CREATE SCHEMA', 'DROP SCHEMA', 'env::var("DATABASE_URL")']) {
+  if (containsMarker(test, forbidden)) {
+    throw new Error(`Forum/Moderation contract bypasses database ownership: ${forbidden}`);
+  }
 }
 
 for (const marker of [

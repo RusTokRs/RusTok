@@ -1,6 +1,6 @@
 # Forum moderation lost-response PostgreSQL contract
 
-Status: **source-ready / maintainer execution pending**
+Status: **supervised / targeted CI evidence pending**
 
 ## Scope
 
@@ -8,7 +8,7 @@ Status: **source-ready / maintainer execution pending**
 
 The target is compiled only with both `rustok-distribution/mod-forum` and `rustok-distribution/mod-moderation`. Those dependencies already exist in the distribution feature graph, so this evidence adds no new crate dependency and no Cargo lockfile change.
 
-It runs the production Outbox, Taxonomy, Forum and Moderation migrations in one isolated PostgreSQL schema. The Forum side uses the real `ReplyService`, real moderation subject revision triggers, real `ForumModerationSubjectAdapterFactory::reply()`, real `owner_operation_receipts`, real Forum counters/events and a real `Hidden` reply mutation. The Moderation side uses the real report/case/decision/application-operation owner and the ordinary one-attempt dispatcher.
+It runs the production Outbox, Taxonomy, Forum and Moderation migrations in one exclusively owned PostgreSQL database. The Forum side uses the real `ReplyService`, real moderation subject revision triggers, real `ForumModerationSubjectAdapterFactory::reply()`, real `owner_operation_receipts`, real Forum counters/events and a real `Hidden` reply mutation. The Moderation side uses the real report/case/decision/application-operation owner and the ordinary one-attempt dispatcher.
 
 ## Lost-response scenario
 
@@ -39,21 +39,36 @@ This is the real producer receipt evidence intentionally left open by the earlie
 
 ## Database isolation
 
-The test reads `RUSTOK_FORUM_TEST_DATABASE_URL`, then `RUSTOK_MODERATION_TEST_DATABASE_URL`, then a PostgreSQL `DATABASE_URL`. Without a PostgreSQL URL it exits successfully with a skip message.
+The test requires an explicitly disposable PostgreSQL admin URL via
+`RUSTOK_FORUM_TEST_DATABASE_URL` or, if absent, `RUSTOK_MODERATION_TEST_DATABASE_URL`.
+It never falls back to the generic database configuration. The real case is
+ignored by default; explicitly selecting it without a valid owner URL fails.
+The ordinary admission test covers missing, invalid and valid explicit URLs.
 
-Each invocation creates `rustok_forum_moderation_lost_response_<uuid>`, sets `search_path`, creates only the minimal platform `users` prerequisite already used by Forum PostgreSQL tests, runs the production owner migrations, and drops the schema with `CASCADE` during cleanup.
+The shared `rustok-test-utils` supervisor creates a unique physical database
+from pristine `template0`, registers both independent single-session pools,
+and closes them before removing the owned database, including on error,
+panic and cancellation. The owner uses only its minimal platform identity
+prerequisites (tenants and users), the Flex cache-generation prerequisite,
+and the actual owner migrations. Both owners intentionally share the same
+isolated database because this contract exercises the existing native
+transaction and producer receipt boundary.
 
-## Maintainer commands
-
-Intentionally not run while preparing this slice:
+## Scoped verification
 
 ```bash
 RUSTOK_FORUM_TEST_DATABASE_URL=postgres://... \
-  cargo test -p rustok-distribution \
+  cargo test --locked -p rustok-distribution --no-default-features \
   --features mod-forum,mod-moderation \
-  --test forum_moderation_lost_response_postgres -- --nocapture
+  --test forum_moderation_lost_response_postgres -- --include-ignored
 
 node scripts/verify/verify-forum-moderation-lost-response-postgres.mjs
+node --test scripts/verify/verify-forum-moderation-lost-response-postgres.test.mjs
 ```
 
-No tests, Cargo commands, Node verifiers, formatting, real database migrations, workflows or CI were executed while preparing this file.
+The separate Forum/Moderation CI job requires both exact passing cases and
+does not select the Distribution Product/Inventory/Marketplace suite or
+link a full stock server. Distribution's existing dev-only mock fallback feature remains available to
+its other tests; the actual Outbox writers in this test assert that
+transactional writes are supported and therefore do not enter that fallback.
+The full runtime evidence remains separate.

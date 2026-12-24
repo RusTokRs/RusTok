@@ -36,6 +36,10 @@ on:
       - "crates/modules/rustok-distribution/src/product_index/storefront_federation_postgres.rs"
       - "crates/modules/rustok-distribution/src/product_index/variant_replay_postgres_tests.rs"
       - "crates/modules/rustok-distribution/src/inventory_index/tests/**"
+      - "crates/modules/rustok-distribution/tests/forum_moderation_lost_response_postgres.rs"
+      - "crates/modules/rustok-moderation/docs/forum-lost-response-postgres-contract.md"
+      - "scripts/verify/verify-forum-moderation-lost-response-postgres.mjs"
+      - "scripts/verify/verify-forum-moderation-lost-response-postgres.test.mjs"
       - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres.rs"
       - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres/federated*.rs"
       - "crates/utils/rustok-migrations/src/execution.rs"
@@ -76,6 +80,7 @@ jobs:
       profiles: ${{ steps.select.outputs.profiles }}
       disposable_postgres: ${{ steps.select.outputs.disposable_postgres }}
       distribution_postgres: ${{ steps.select.outputs.distribution_postgres }}
+      forum_moderation_postgres: ${{ steps.select.outputs.forum_moderation_postgres }}
       installer_persistence: ${{ steps.select.outputs.installer_persistence }}
       blog_postgres: ${{ steps.select.outputs.blog_postgres }}
       moderation_postgres: ${{ steps.select.outputs.moderation_postgres }}
@@ -581,3 +586,62 @@ jobs:
             postgres_scheduler_contract_preserves_multi_host_stop_and_crash_recovery; do
             grep -F "test $contract ... ok" moderation-owner.log
           done
+
+  forum-moderation-postgres:
+    needs: scope
+    if: needs.scope.outputs.forum_moderation_postgres == 'true'
+    name: Forum Moderation receipt replay PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUSTOK_FORUM_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-forum-moderation-postgres
+      - name: Verify cross-owner sources and selected feature graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/verify/verify-forum-moderation-lost-response-postgres.mjs
+          node --test scripts/verify/verify-forum-moderation-lost-response-postgres.test.mjs
+          cargo tree --locked -p rustok-distribution --no-default-features --features mod-forum,mod-moderation --prefix none --format '{p}' > forum-owner-graph.txt
+          grep -E '^rustok-forum v' forum-owner-graph.txt
+          grep -E '^rustok-moderation v' forum-owner-graph.txt
+          if grep -E '^rustok-(product|cart|checkout|order|payment|fulfillment|inventory|pricing|marketplace|commerce|digital-key) v' forum-owner-graph.txt; then
+            echo "::error::Unexpected unrelated domain owner in Forum/Moderation test graph"
+            exit 1
+          fi
+          # Other Distribution tests depend on the mock fallback feature.
+          # The targeted Rust contract asserts both actual Outbox writers
+          # support transactional writes, so this path cannot use it.
+      - name: Execute exact receipt replay and explicit database admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-distribution --no-default-features --features mod-forum,mod-moderation \
+            --test forum_moderation_lost_response_postgres -- --include-ignored --test-threads=1 | tee forum-moderation-owner.log
+          grep -F 'test forum_receipt_replays_after_lost_response_before_stale_revision_check ... ok' forum-moderation-owner.log
+          grep -F 'test postgres_admission_requires_explicit_disposable_url ... ok' forum-moderation-owner.log
+          grep -Eq 'test result: ok\. 2 passed; 0 failed; 0 ignored' forum-moderation-owner.log
