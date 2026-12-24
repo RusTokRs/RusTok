@@ -5,6 +5,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const c = "crates/modules/rustok-commerce/";
 export const files = {
   manifest: c + "Cargo.toml",
+  collection: c + "src/collection_membership.rs",
+  productProjection: "crates/modules/rustok-product/ports/src/postgres_projection.rs",
   compensation: c + "src/services/checkout_inventory_order_cancellation.rs",
   cancellation: c + "src/services/order_cancellation.rs",
   returns: c + "src/services/return_completion_recovery.rs",
@@ -31,6 +33,18 @@ export function verifyCommerceProductNativeBoundary(s) {
   forbid("manifest",manifest,'dep:rustok-product"');
   forbid("manifest",manifest,"rustok-product =");
   need("manifest",manifest,"dep:rustok-product-ports");
+  // A non-serving native comparison still consumes the Product owner's
+  // declared read-only relation in one statement, not its private tables.
+  need("collection",s.collection,"rustok_product_ports::postgres_projection::POSTGRES_COLLECTION_CANDIDATE_FACTS");
+  need("collection",s.collection,"JOIN ({POSTGRES_COLLECTION_CANDIDATE_FACTS}) product");
+  need("collection",s.collection,"product.product_id = candidate.id::uuid AND product.tenant_id = $1");
+  need("collection",s.collection,"membership.tenant_id = collection.tenant_id");
+  need("collection",s.collection,"rows.len() != scope.len()");
+  forbid("collection",s.collection,"JOIN products");
+  forbid("collection",s.collection,"FROM products");
+  need("Product projection",s.productProjection,"SELECT tenant_id, id AS product_id, primary_category_id, product_type");
+  need("Product projection",s.productProjection,"installed.relnamespace = pg_catalog.to_regnamespace(pg_catalog.current_schema())");
+  need("Product projection",s.productProjection,"installed.relkind = 'r' AND installed.relpersistence = 'p'");
   need("dev fixture",s.manifest.split("[dev-dependencies]")[1]??"","rustok-product.workspace = true");
   for(const key of ["compensation","cancellation","returns","returnCore","shipment","fulfillment"]) {
     const prod=s[key].split("#[cfg(test)]")[0];

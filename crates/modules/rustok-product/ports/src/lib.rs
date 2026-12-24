@@ -15,6 +15,7 @@ pub mod media;
 #[cfg(feature = "presentation")]
 pub mod media_presentation;
 pub mod ports;
+pub mod postgres_projection;
 pub mod pricing_lifecycle;
 mod public_error;
 pub mod schema;

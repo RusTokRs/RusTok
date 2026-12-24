@@ -21,10 +21,10 @@ The module boundary strictly owns:
 - Persistence and migrations for `product_relations`.
 - Tenant isolation and tenant-coupled foreign keys to source and target Products.
 - Constraint enforcement: no self-relations, one source/target/type pair, and one position per source/type group.
-- Complete ordering and reordering within a relation type. Valid stored positions are contiguous and non-negative; reorder input must contain the complete group exactly once.
+- Complete ordering and reordering within a relation type. Persisted sort keys are unique and non-negative; native target deletion can leave gaps. Public live ordinals are dense; reorder input must contain the complete group exactly once.
 - Durable owner receipts for create, update, delete, and reorder. The command response is stored in the same local transaction as the relation mutation and replays for the same tenant-scoped caller key.
 
-Product Relation mutations currently complete in the owner transaction with a durable command receipt. Future lifecycle publication requires a registered `rustok-events` contract for a named external consumer.
+Product Relation mutations currently complete in the owner transaction with a durable command receipt. The current recommendation surface reads live Relations candidates and validates each source and target via the selected Product public reader; it does not consume a materialized Relations Index or Search projection. Unpublication hides the card but preserves merchandising configuration. Future lifecycle publication requires a registered `rustok-events` contract for a named external consumer.
 
 ## Integration
 

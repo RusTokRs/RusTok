@@ -19,6 +19,14 @@ use sea_orm::{
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
+#[cfg(all(
+    feature = "mod-commerce",
+    feature = "mod-product_bundles",
+    feature = "mod-product_relations"
+))]
+#[path = "product_linked_target_availability_equivalence_postgres/product_dependent_lifecycle.rs"]
+mod product_dependent_lifecycle;
+
 const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";
 const PRODUCT_SOURCE: &str = "product-postgres-primary";
 const PRODUCT_VARIANT_SOURCE: &str = "product-variant-postgres-primary";

@@ -5,6 +5,12 @@ const sources=readSources();
 test("actual native transaction boundary",()=>assert.deepEqual(verifyCommerceProductNativeBoundary(sources),[]));
 for(const [key,marker,wrong] of [
   ["manifest","dep:rustok-product-ports","dep:rustok-product"],
+  ["collection","JOIN ({POSTGRES_COLLECTION_CANDIDATE_FACTS}) product","JOIN products product"],
+  ["collection","product.product_id = candidate.id::uuid AND product.tenant_id = $1","product.product_id = candidate.id::uuid"],
+  ["collection","membership.tenant_id = collection.tenant_id","TRUE"],
+  ["collection","rows.len() != scope.len()","false"],
+  ["productProjection","installed.relnamespace = pg_catalog.to_regnamespace(pg_catalog.current_schema())","true"],
+  ["productProjection","installed.relkind = 'r' AND installed.relpersistence = 'p'","true"],
   ["compensation","&self.inventory_reference,","&embedded_inventory_transaction_reference(),"],
   ["compensation","!items.is_empty() && !inventory_reference.has_native_reference()","false"],
   ["cancellation","inventory_reference: &self.inventory_reference","inventory_reference: &local_reference()"],

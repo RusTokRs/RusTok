@@ -25,6 +25,11 @@ Publishes:
   `ProductInventoryNativePorts<T, E>` pair lets a composition root pass the
   selected read and transaction capability together without a Product runtime
   dependency in the consuming owner.
+- [Native PostgreSQL Collection candidate facts](src/postgres_projection.rs):
+  the bounded Commerce comparison composes Product identity/category/type and
+  Commerce membership in one statement. The owner relation checks the exact
+  persistent native schema; it does not authorize storefront publication or
+  imply a remote transaction.
 - `ProductVariantReplayPort`: Versioned live variants and deletion identities for Index.
 - `ProductLocaleReplayPort`: Versioned localized Product cards and deletion identities for Index.
 - `ProductCatalogCommandPort`: Mutating lifecycle and catalog commands. The native host publishes an authoritative optional command port, used by Commerce REST and GraphQL and Product Admin native SKU/axes operations.
