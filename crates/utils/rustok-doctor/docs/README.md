@@ -212,6 +212,7 @@ unreturned intermediates, ordinary validation and classified messages
 remain outside the selector. Custom redaction, unmodeled carrier
 projections, ordinary non-500 validation/conflict responses and
 arbitrary strings are not inferred.
+The exact Search admin SSR owner also reviews its whole rustok_core::Error mapper when the default server endpoint immediately propagates a reviewed direct database-backed Search result with ?. Only the canonical local DTO mapping glob and noncompeting explicit context imports are admitted; unknown services, discarded or deferred results and safe mapped messages remain excluded.
 
 The `P-RUST-CREDENTIAL-FORM-REDIRECT` review recognizes a visibly
 configured reqwest client on a file-local typed owner whose fixed HTTPS

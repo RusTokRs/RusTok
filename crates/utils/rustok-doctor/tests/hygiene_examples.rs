@@ -11306,3 +11306,84 @@ async fn published_landing(ctx: &Context<'_>, page: &Page) -> Result<Option<Land
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn search_admin_raw_core_error_requires_propagated_database_read() {
+    let path = "crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+#[path = "native_server_adapter/mapping.rs"]
+mod mapping;
+#[cfg(feature = "ssr")]
+use mapping::*;
+#[cfg(feature = "ssr")]
+fn map_core_error(error: rustok_core::Error) -> ServerFnError {
+    ServerFnError::new(error.to_string())
+}
+#[server(prefix = "/api/fn", endpoint = "search/bootstrap")]
+async fn search_admin_bootstrap_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use leptos::prelude::expect_context;
+        use rustok_api::{AuthContext, TenantContext};
+        let diagnostics = rustok_search::SearchDiagnosticsService::snapshot(db, tenant, extensions).await.map_err(map_core_error)?;
+        Ok(payload(diagnostics))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [9]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("rustok_core::Error", "rustok_core::OtherError"),
+        source.replace("error.to_string()", "\"unavailable\""),
+        source.replace("map_core_error)?", "map_core_error)"),
+        source.replace("snapshot(db, tenant, extensions)", "snapshot(db, tenant)"),
+        source.replace("SearchDiagnosticsService", "OtherService"),
+        source.replace(
+            "rustok_search::SearchDiagnosticsService",
+            "other::SearchDiagnosticsService",
+        ),
+        source.replace("native_server_adapter/mapping.rs", "other_mapping.rs"),
+        source.replace(
+            "#[cfg(feature = \"ssr\")]\nuse mapping::*;",
+            "use mapping::*;",
+        ),
+        source.replace("use leptos::prelude::expect_context;", "use other::*;"),
+        source.replace(
+            "use leptos::prelude::expect_context;",
+            "use other::map_core_error;",
+        ),
+        source.replace(
+            "let diagnostics =",
+            "let map_core_error = bounded_mapper; let diagnostics =",
+        ),
+        source
+            .replace(
+                "let diagnostics = rustok_search",
+                "let diagnostics = async { rustok_search",
+            )
+            .replace(
+                "map_err(map_core_error)?;",
+                "map_err(map_core_error)? }.await;",
+            ),
+        source.replace("#[server(prefix", "#[server(input = CustomCodec, prefix"),
+        format!("use other as rustok_search;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    let tail_unknown = source.replace(
+        "let diagnostics = rustok_search::SearchDiagnosticsService::snapshot(db, tenant, extensions).await.map_err(map_core_error)?;\n        Ok(payload(diagnostics))",
+        "unknown().await.map_err(map_core_error)"
+    );
+    assert!(selected(path, &tail_unknown).is_empty());
+}

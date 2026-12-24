@@ -248,7 +248,7 @@ pub(in crate::hygiene) fn scan(
         && source.contains("leptos::prelude")
         && source.contains("map_err")
     {
-        findings.extend(server_fn_public_error::scan(file));
+        findings.extend(server_fn_public_error::scan(path, file));
     }
     for item in &file.items {
         let Item::Impl(implementation) = item else {

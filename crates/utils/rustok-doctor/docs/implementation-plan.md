@@ -3616,6 +3616,67 @@ package/runtime tests remain with the maintainer. D07.8 remains
 open for demonstrated residual gaps; D08 is conditional on
 managed Rust CodeQL evidence.
 
+### D07.8: Search admin native SSR whole core error — 2026-12-25
+
+Input main `cc1854b10bb479b109a07f527915ca9eec53a6a8`.
+Search's GraphQL map_search_module_error separately classifies
+validation, not-found, forbidden and authentication failures and
+uses the fixed SEARCH_INTERNAL_ERROR_MESSAGE for Database,
+Serialization, Cache, Scripting, Internal and External.
+The selected native SSR admin adapter instead defines
+map_core_error(rustok_core::Error) at
+`crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs:1530`
+as ServerFnError::new(error.to_string()). Core Error::Database
+retains DbErr Display. Actual default HTTP server endpoints for
+bootstrap, preview, lagging documents and analytics propagate
+typed rustok_core::Result database-backed diagnostics/dictionary/
+analytics reads through this mapper with ? at lines 348,415,547,627.
+The response is not merely an intermediate local or discarded
+diagnostic; a failed read exits the SSR branch. One mapper finding
+is sufficient regardless of the number of its callers. The
+unconnected split support.rs copy is not treated as a deployed
+endpoint. The GraphQL sibling's fixed internal message is a
+clean control. No actual leaked data or unauthenticated
+reachability is claimed.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. Restrict whole-error
+mapping to this exact Search admin owner, its unique typed
+map_core_error and default server endpoint contract. Require the
+visible SSR branch and immediate ? propagation through the
+reviewed qualified Search owner read methods and arities.
+The file's explicit SSR mapping module path and DTO conversion
+glob are admitted only at that owner; its exports were checked
+for competing error/macro/owner names. Noncompeting explicit
+local context imports are allowed. Unknown service, owner
+roots, unreturned results, deferred bodies, shadowed bindings,
+custom codecs and bounded public messages remain excluded.
+Existing typed variant mapper and returned-tail checks remain
+unchanged; the whole-error evidence is separately tagged within
+the same rule, not a new transport or general flow analyzer.
+
+**Independent evidence:** thiserror 2.0.21 and Rust 1.100.1
+synthetic CoreError with a backing DB diagnostic demonstrates
+that immediate map_err(mapper)? returns the diagnostic string
+before the success projection. Variant-specific mapping removes
+the synthetic marker while preserving validation and success.
+Fixture and strict Clippy pass. The earlier locked server_fn
+0.8.13/Axum response fixture demonstrated the default encoder
+preserves such a supplied ServerFnError message in the HTTP 500
+body. The new fixture uses synthetic backing errors and no
+real driver, server, account or endpoint.
+
+**Verification:** two targeted source hygiene tests, 45 security
+CLI tests and the independent fixture (48 distinct tests) pass.
+Scoped strict Clippy and formatting pass. Across 44 selected owner
+scopes (including Search's 113 files), 4,914 Rust files, all 1,880
+previous complete findings preserved with exactly one Search
+admin mapper candidate and no AST parse failures. Security coverage
+JSON unchanged (56 executable IDs). Documentation and strict
+new-hygiene delta pass. Owner runtime code, dependencies and
+default gate unchanged. Full package/runtime tests remain with
+maintainer. D07.8 remains open for evidenced gaps, and D08
+conditional on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
