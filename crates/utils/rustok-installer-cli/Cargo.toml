@@ -55,6 +55,7 @@ content = [
 ]
 digital-case = [
     "accounting-schema",
+    "digital-key-schema",
     "media-schema",
     "rustok-distribution/mod-translation",
     "rustok-distribution/mod-accounting",
@@ -73,6 +74,7 @@ full-distribution = [
     "comments-schema",
     "content-schema",
     "customer-schema",
+    "digital-key-schema",
     "forms-schema",
     "forum-schema",
     "marketplace-balance-schema",
@@ -126,6 +128,7 @@ checkout-schema = ["rustok-installer-persistence/checkout-schema"]
 comments-schema = ["rustok-installer-persistence/comments-schema"]
 content-schema = ["rustok-installer-persistence/content-schema"]
 customer-schema = ["rustok-installer-persistence/customer-schema"]
+digital-key-schema = ["rustok-installer-persistence/digital-key-schema"]
 forms-schema = ["rustok-installer-persistence/forms-schema"]
 forum-schema = ["rustok-installer-persistence/forum-schema"]
 marketplace-seller-schema = ["rustok-installer-persistence/marketplace-seller-schema"]

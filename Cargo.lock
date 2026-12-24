@@ -13956,6 +13956,8 @@ dependencies = [
  "rustok-blog-cli",
  "rustok-cli-core",
  "rustok-cli-platform",
+ "rustok-customer",
+ "rustok-customer-ports",
  "rustok-distribution",
  "rustok-installer-cli",
  "rustok-media-cli",
@@ -17273,13 +17275,13 @@ dependencies = [
  "rustok-auth",
  "rustok-cli-core",
  "rustok-core",
- "rustok-customer",
  "rustok-customer-ports",
  "rustok-events-module",
  "rustok-profiles",
  "rustok-runtime",
  "rustok-tenant",
  "serde_json",
+ "tokio",
  "uuid",
 ]
 

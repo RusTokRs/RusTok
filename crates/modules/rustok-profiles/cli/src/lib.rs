@@ -8,7 +8,7 @@
 #[cfg(test)]
 mod contract_tests;
 
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use chrono::Utc;
 use rustok_api::{PortActor, PortContext, PortError};
@@ -19,7 +19,9 @@ use rustok_cli_core::{
     CliCoreError, CliCoreResult, CommandDescriptor, CommandOutcome, CommandProvider, CommandRequest,
 };
 use rustok_core::events::TransactionalEventBus;
-use rustok_customer::CustomerService;
+use rustok_customer_ports::{
+    CustomerProfileEnrichment, CustomerProfileEnrichmentRequest, CustomerReadPort,
+};
 use rustok_events_module::runtime_publisher;
 use rustok_profiles::{
     ProfileBackfillRequest, ProfileBackfillTimer, ProfileError, ProfileMutationService,
@@ -111,26 +113,18 @@ impl ProfilesCommandProvider {
                     error,
                 )
             })?;
-        let customer_service = CustomerService::new(db.clone());
+        let customer = host.shared_get::<Arc<dyn CustomerReadPort>>();
         let user_ids = users.iter().map(|user| user.id).collect::<Vec<_>>();
-        let mut enrichments = HashMap::new();
-        for chunk in user_ids.chunks(500) {
-            let chunk_items = customer_service
-                .list_profile_enrichment(tenant_id, chunk)
-                .await
-                .map_err(|error| {
-                    backfill_failed(
-                        &telemetry,
-                        "enrichment_read",
-                        BACKFILL_ENRICHMENT_READ_ERROR,
-                        true,
-                        error,
-                    )
-                })?;
-            for item in chunk_items {
-                enrichments.insert(item.user_id, item);
-            }
-        }
+        let enrichments = read_profile_enrichments(customer.as_deref(), &context, &user_ids)
+            .await
+            .map_err(|error| {
+                backfill_port_failed(
+                    &telemetry,
+                    "enrichment_read",
+                    BACKFILL_ENRICHMENT_READ_ERROR,
+                    error,
+                )
+            })?;
         let event_bus = if dry_run {
             TransactionalEventBus::read_only()
         } else {
@@ -318,7 +312,34 @@ fn port_context(tenant_id: Uuid) -> PortContext {
     .with_deadline(Duration::from_secs(5))
 }
 
-fn display_name(item: &rustok_customer_ports::CustomerProfileEnrichment) -> Option<String> {
+// Customer is optional in the selected distribution. No provider means
+// Auth/Tenant identity defaults, not a failed query against an absent schema.
+// A selected provider's real error must still fail the whole backfill.
+async fn read_profile_enrichments(
+    customer: Option<&dyn CustomerReadPort>,
+    context: &PortContext,
+    user_ids: &[Uuid],
+) -> Result<HashMap<Uuid, CustomerProfileEnrichment>, PortError> {
+    let mut enrichments = HashMap::new();
+    if let Some(customer) = customer {
+        for chunk in user_ids.chunks(500) {
+            let items = customer
+                .list_profile_enrichment(
+                    context.clone(),
+                    CustomerProfileEnrichmentRequest {
+                        user_ids: chunk.to_vec(),
+                    },
+                )
+                .await?;
+            for item in items {
+                enrichments.insert(item.user_id, item);
+            }
+        }
+    }
+    Ok(enrichments)
+}
+
+fn display_name(item: &CustomerProfileEnrichment) -> Option<String> {
     let first = item
         .first_name
         .as_deref()
@@ -376,7 +397,6 @@ fn command_failed(error: impl std::fmt::Display) -> CliCoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_customer_ports::CustomerProfileEnrichment;
     use serde_json::json;
 
     #[test]
@@ -455,6 +475,102 @@ mod tests {
 
         map.insert("limit".to_string(), json!("not-a-number"));
         assert!(optional_u64(&map, "limit").is_err());
+    }
+
+    struct CustomerEnrichmentFixture {
+        tenant: Uuid,
+        calls: std::sync::Mutex<Vec<usize>>,
+        fail: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl CustomerReadPort for CustomerEnrichmentFixture {
+        async fn read_customer_projection(
+            &self,
+            _: PortContext,
+            _: rustok_customer_ports::CustomerProjectionRequest,
+        ) -> Result<rustok_customer_ports::CustomerResponse, PortError> {
+            unreachable!("backfill may only read enrichments")
+        }
+
+        async fn read_customer_projection_by_user(
+            &self,
+            _: PortContext,
+            _: rustok_customer_ports::CustomerUserProjectionRequest,
+        ) -> Result<rustok_customer_ports::CustomerResponse, PortError> {
+            unreachable!("backfill may only read enrichments")
+        }
+
+        async fn list_customer_projections(
+            &self,
+            _: PortContext,
+            _: rustok_customer_ports::CustomerListProjectionRequest,
+        ) -> Result<rustok_customer_ports::CustomerListProjectionResponse, PortError> {
+            unreachable!("backfill may only read enrichments")
+        }
+
+        async fn list_profile_enrichment(
+            &self,
+            context: PortContext,
+            request: CustomerProfileEnrichmentRequest,
+        ) -> Result<Vec<CustomerProfileEnrichment>, PortError> {
+            assert_eq!(context.tenant_id, self.tenant.to_string());
+            self.calls.lock().unwrap().push(request.user_ids.len());
+            if self.fail {
+                return Err(PortError::unavailable("customer.unavailable", "fixture"));
+            }
+            Ok(request
+                .user_ids
+                .into_iter()
+                .map(|user_id| CustomerProfileEnrichment {
+                    user_id,
+                    first_name: Some("Jane".into()),
+                    last_name: None,
+                    preferred_locale: Some("en".into()),
+                })
+                .collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn optional_customer_enrichment_preserves_scope_chunking_and_errors() {
+        let tenant = Uuid::new_v4();
+        let user_ids = (0..501).map(|_| Uuid::new_v4()).collect::<Vec<_>>();
+        let context = port_context(tenant);
+        // Content without Customer must not touch the absent owner/schema.
+        assert!(
+            read_profile_enrichments(None, &context, &user_ids)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let provider = CustomerEnrichmentFixture {
+            tenant,
+            calls: Default::default(),
+            fail: false,
+        };
+        let items = read_profile_enrichments(Some(&provider), &context, &user_ids)
+            .await
+            .unwrap();
+        assert_eq!(*provider.calls.lock().unwrap(), vec![500, 1]);
+        assert_eq!(items.len(), user_ids.len());
+        assert_eq!(display_name(&items[&user_ids[0]]).as_deref(), Some("Jane"));
+        assert_eq!(
+            items[&user_ids[500]].preferred_locale.as_deref(),
+            Some("en")
+        );
+
+        let unavailable = CustomerEnrichmentFixture {
+            tenant,
+            calls: Default::default(),
+            fail: true,
+        };
+        let error = read_profile_enrichments(Some(&unavailable), &context, &user_ids)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "customer.unavailable");
+        assert_eq!(*unavailable.calls.lock().unwrap(), vec![500]);
     }
 
     #[test]

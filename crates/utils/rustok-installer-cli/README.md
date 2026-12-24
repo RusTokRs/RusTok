@@ -200,6 +200,12 @@ target.
 The stock activation boundary can be tested separately on a disposable
 loopback PostgreSQL cluster. Use the Content server and matching
 Content CLI by default, with the independent artifact node controller.
+The exact Content preparation can be checked without linking via
+`--plan-only --verify-content-boundary`. The scope excludes e-commerce and
+Digital Key owner schemas, while Digital Case retains Digital Key. A database
+created using an older broader Content/Core inventory is deliberately not
+rebound to the narrower journal; use a newly provisioned disposable database
+or a separate approved transfer plan for persistent data.
 Reuse the already-linked pair rather than building every release profile.
 Set `RUSTOK_NATIVE_SUCCESSOR_BOOT_TEST_BINARY`
 to the server. To test a different build, explicitly set

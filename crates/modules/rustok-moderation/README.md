@@ -23,6 +23,14 @@ A domain owner keeps authority over its own object and applies a validated decis
 `ModerationSubjectCommandPort`. The moderation owner never updates another module's tables
 and never treats a decided case as an applied domain mutation.
 
+### Schema composition
+
+The four owner migrations are independent of Checkout tables. The canonical
+migration source supports an explicit historical Checkout-order projection
+for a combined plan that already selects Checkout; a Content-only build uses
+the independent chain without changing any DDL or published migration name.
+
+
 ## Neutral contract
 
 `rustok-moderation-api` owns the cross-domain contract so domain modules do not depend on the

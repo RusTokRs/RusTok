@@ -75,6 +75,19 @@ pub fn selected_distribution_registry(
         .clone()
         .map_host(rustok_distribution::attach_standalone_blog_admission)
         .map_host(rustok_distribution::attach_standalone_profiles_taxonomy);
+    // The full distribution explicitly selects Customer. Content must not
+    // construct its provider, while a supplied host handle keeps precedence.
+    #[cfg(feature = "full-distribution")]
+    let blog_runtime = blog_runtime.map_host(|host| {
+        use rustok_customer_ports::CustomerReadPort;
+        use std::sync::Arc;
+        if host.shared_get::<Arc<dyn CustomerReadPort>>().is_some() {
+            host
+        } else {
+            let customer = rustok_customer::in_process_customer_read_port(host.db_clone());
+            host.with_shared_value(customer)
+        }
+    });
     #[cfg(any(feature = "full-distribution", feature = "content"))]
     let runtime = &blog_runtime;
     SelectedDistributionRegistry::from_providers(generated::generated_providers(runtime))

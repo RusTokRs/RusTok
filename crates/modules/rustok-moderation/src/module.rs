@@ -70,11 +70,11 @@ impl RusToKModule for ModerationModule {
 
 impl MigrationSource for ModerationModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::ModerationMigrationSource.migrations()
+        migrations::migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::ModerationMigrationSource.migration_dependencies()
+        migrations::migration_dependencies()
     }
 }
 
