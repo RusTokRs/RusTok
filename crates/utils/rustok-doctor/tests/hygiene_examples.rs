@@ -9094,3 +9094,95 @@ async fn repeated() -> Result<Record, ServerFnError> {
         assert!(selected(&variant).is_empty(), "{variant}");
     }
 }
+
+#[test]
+fn graphql_internal_error_disclosure_requires_explicit_database_code_and_raw_message() {
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(Path::new("crates/module/src/graphql.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .collect::<Vec<_>>()
+    };
+    let source = r#"use async_graphql::{ErrorExtensions, Error, FieldError};
+fn map_error(error: NavigationError) -> async_graphql::Error {
+    let code = match &error {
+        NavigationError::Database(_) => "INTERNAL_SERVER_ERROR",
+        NavigationError::Validation(_) => "BAD_REQUEST",
+        _ => "OPERATION_FAILED",
+    };
+    async_graphql::Error::new(error.to_string()).extend_with(|_, ext| ext.set("code", code))
+}
+fn map_other(error: crate::OwnerError) -> FieldError {
+    let code = match &error {
+        crate::OwnerError::Database(_) => "INTERNAL_ERROR",
+        _ => "UNAVAILABLE",
+    };
+    FieldError::new(error.to_string()).extend_with(|_, ext| { ext.set("code", code); })
+}
+"#;
+    let hits = selected(source);
+    assert_eq!(
+        hits.iter().map(|hit| hit.line).collect::<Vec<_>>(),
+        [8, 15],
+        "{hits:?}"
+    );
+    assert!(
+        hits.iter()
+            .all(|hit| hit.confidence == rustok_doctor::Confidence::Heuristic)
+    );
+
+    let first = source.split("fn map_other").next().unwrap();
+    for variant in [
+        first.replace("INTERNAL_SERVER_ERROR", "BAD_USER_INPUT"),
+        first.replace(
+            "NavigationError::Database(_)",
+            "NavigationError::Storage(_)",
+        ),
+        first.replace(
+            "NavigationError::Database(_)",
+            "NavigationError::Database(_) if allow()",
+        ),
+        first.replace(
+            "NavigationError::Database(_)",
+            "NavigationError::Database(source)",
+        ),
+        first.replace("match &error", "match &another"),
+        first.replace("let code", "let mut code"),
+        first
+            .replace("let code", "let error")
+            .replace("ext.set(\"code\", code)", "ext.set(\"code\", error)"),
+        first.replace("error.to_string()", "\"Database unavailable\""),
+        first.replace("error.to_string()", "public_message(error)"),
+        first.replace("error.to_string()", "another.to_string()"),
+        first.replace("ext.set(\"code\", code)", "ext.set(\"code\", \"PUBLIC\")"),
+        first.replace("ext.set(\"code\", code)", "ext.set(\"message\", code)"),
+        first
+            .replace("|_, ext|", "|_, code|")
+            .replace("ext.set(\"code\", code)", "code.set(\"code\", code)"),
+        first.replace(
+            "ext.set(\"code\", code)",
+            "{ ext.set(\"code\", code); ext.set(\"additional\", \"value\"); }",
+        ),
+        first.replace(
+            "    async_graphql::Error::new",
+            "    observe();\n    async_graphql::Error::new",
+        ),
+        first.replace(
+            "    async_graphql::Error::new",
+            "    use custom::ErrorExtensions;\n    async_graphql::Error::new",
+        ),
+        first.replace(
+            "use async_graphql::{ErrorExtensions, Error, FieldError};",
+            "use async_graphql::{Error, FieldError}; use custom::ErrorExtensions;",
+        ),
+        first.replace(
+            "use async_graphql::{ErrorExtensions, Error, FieldError};",
+            "use custom as async_graphql; use async_graphql::ErrorExtensions;",
+        ),
+        first.replace("-> async_graphql::Error", "-> custom::Error"),
+        first.replace("NavigationError::Database(_)", "OtherError::Database(_)"),
+        first.replace("fn map_error", "#[cfg(test)]\nfn map_error"),
+    ] {
+        assert!(selected(&variant).is_empty(), "{variant}");
+    }
+}

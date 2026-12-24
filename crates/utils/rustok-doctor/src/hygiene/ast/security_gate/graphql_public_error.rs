@@ -8,11 +8,25 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Expr, Item, Stmt};
 
+fn names_graphql_module(tree: &syn::UseTree) -> bool {
+    match tree {
+        syn::UseTree::Path(path) => {
+            matches!(&*path.tree, syn::UseTree::Name(name) if name.ident == "self" && path.ident == "async_graphql")
+                || names_graphql_module(&path.tree)
+        }
+        syn::UseTree::Name(name) => name.ident == "async_graphql",
+        syn::UseTree::Rename(rename) => rename.rename == "async_graphql",
+        syn::UseTree::Group(group) => group.items.iter().any(names_graphql_module),
+        syn::UseTree::Glob(_) => false,
+    }
+}
+
 struct Symbols {
     error: bool,
     field_error: bool,
     graphql_error: bool,
     entity: bool,
+    error_extensions: bool,
 }
 
 impl Symbols {
@@ -28,6 +42,16 @@ impl Symbols {
             field_error: imported(&["async_graphql", "FieldError"]),
             graphql_error: imported(&["rustok_api", "graphql", "GraphQLError"]),
             entity: imported(&["sea_orm", "EntityTrait"]),
+            error_extensions: imported(&["async_graphql", "ErrorExtensions"])
+                && !file.items.iter().any(|item| match item {
+                    Item::Mod(module) => module.ident == "async_graphql",
+                    Item::Use(item) => names_graphql_module(&item.tree),
+                    Item::ExternCrate(item) => item
+                        .rename
+                        .as_ref()
+                        .is_some_and(|(_, name)| name == "async_graphql"),
+                    _ => false,
+                }),
         }
     }
 
@@ -77,6 +101,146 @@ impl Symbols {
         } else {
             None
         }
+    }
+
+    // A two-statement owner adapter can explicitly classify the database
+    // failure without ever selecting a different public message for it.
+    fn classified_database_adapter(
+        &self,
+        sig: &syn::Signature,
+        block: &syn::Block,
+    ) -> Option<usize> {
+        if !self.error_extensions || !sig.generics.params.is_empty() || sig.inputs.len() != 1 {
+            return None;
+        }
+        let syn::ReturnType::Type(_, output) = &sig.output else {
+            return None;
+        };
+        let syn::Type::Path(output) = output.as_ref() else {
+            return None;
+        };
+        if output.qself.is_some() || !self.graphql_type(&output.path) {
+            return None;
+        }
+        let syn::FnArg::Typed(arg) = sig.inputs.first()? else {
+            return None;
+        };
+        let error = binding(&arg.pat)?;
+        let syn::Type::Path(ty) = arg.ty.as_ref() else {
+            return None;
+        };
+        if ty.qself.is_some()
+            || !ty
+                .path
+                .segments
+                .last()?
+                .ident
+                .to_string()
+                .ends_with("Error")
+        {
+            return None;
+        }
+        let [Stmt::Local(local), Stmt::Expr(tail, semi)] = block.stmts.as_slice() else {
+            return None;
+        };
+        if !local.attrs.is_empty() || (semi.is_some() && !matches!(tail, Expr::Return(_))) {
+            return None;
+        }
+        let code = binding(&local.pat)?;
+        let init = local.init.as_ref()?;
+        if code == error || init.diverge.is_some() {
+            return None;
+        }
+        let Expr::Match(classification) = direct(&init.expr)? else {
+            return None;
+        };
+        let Expr::Reference(subject) = direct(&classification.expr)? else {
+            return None;
+        };
+        if subject.mutability.is_some() || direct(&subject.expr).and_then(ident) != Some(error) {
+            return None;
+        }
+        // Only the explicitly classified, conventional database variant of
+        // this same error type is supported. Storage and other wrappers may
+        // intentionally implement a static Display (e.g. Alloy).
+        let classified = classification.arms.iter().any(|arm| {
+            if !arm.attrs.is_empty() {
+                return false;
+            }
+            let syn::Pat::TupleStruct(pattern) = &arm.pat else {
+                return false;
+            };
+            pattern.qself.is_none()
+                && pattern.attrs.is_empty()
+                && pattern.elems.len() == 1
+                && pattern.path.segments.len() == ty.path.segments.len() + 1
+                && pattern.path.segments.last().is_some_and(|segment| segment.ident == "Database")
+                && ty.path.segments.iter().zip(&pattern.path.segments).all(|(expected, actual)| {
+                    expected.ident == actual.ident && expected.arguments.is_empty() && actual.arguments.is_empty()
+                })
+                && matches!(pattern.elems.first(), Some(syn::Pat::Wild(_)))
+                && matches!(direct(&arm.body), Some(Expr::Lit(lit)) if matches!(&lit.lit, syn::Lit::Str(text)
+                    if matches!(text.value().as_str(), "INTERNAL_ERROR" | "INTERNAL_SERVER_ERROR")))
+        });
+        if !classified {
+            return None;
+        }
+        let Expr::MethodCall(extension) = direct(tail)? else {
+            return None;
+        };
+        if extension.method != "extend_with"
+            || extension.turbofish.is_some()
+            || extension.args.len() != 1
+        {
+            return None;
+        }
+        let Expr::Call(constructor) = direct(&extension.receiver)? else {
+            return None;
+        };
+        if self.sink(constructor) != Some(Sink::Message)
+            || !constructor.args.first().is_some_and(|message| {
+                matches!(direct(message), Some(Expr::MethodCall(_))) && raw_argument(message, error)
+            })
+        {
+            return None;
+        }
+        let Expr::Closure(closure) = direct(extension.args.first()?)? else {
+            return None;
+        };
+        if closure.asyncness.is_some()
+            || closure.inputs.len() != 2
+            || !matches!(closure.inputs.first(), Some(syn::Pat::Wild(_)))
+        {
+            return None;
+        }
+        let extensions = binding(closure.inputs.last()?)?;
+        if extensions == code || extensions == error {
+            return None;
+        }
+        // The extension closure must only publish the matched code; other
+        // effects or transformations are not interpreted.
+        let action = match closure.body.as_ref() {
+            Expr::Block(body) if body.attrs.is_empty() && body.label.is_none() => {
+                match body.block.stmts.as_slice() {
+                    [Stmt::Expr(expr, _)] => direct(expr)?,
+                    _ => return None,
+                }
+            }
+            expr => direct(expr)?,
+        };
+        let Expr::MethodCall(set) = action else {
+            return None;
+        };
+        if set.method != "set"
+            || set.turbofish.is_some()
+            || set.args.len() != 2
+            || direct(&set.receiver).and_then(ident) != Some(extensions)
+            || !matches!(set.args.first().and_then(direct), Some(Expr::Lit(lit)) if matches!(&lit.lit, syn::Lit::Str(text) if text.value() == "code"))
+            || set.args.last().and_then(direct).and_then(ident) != Some(code)
+        {
+            return None;
+        }
+        Some(constructor.span().start().line)
     }
 
     // Restrict inferred database provenance to a conventional SeaORM
@@ -288,7 +452,10 @@ fn shadowing_generics(generics: &syn::Generics) -> bool {
 pub(super) fn scan(file: &syn::File) -> Vec<AstFinding> {
     let symbols = Symbols::from_file(file);
     let mut findings = Vec::new();
-    let mut scan = |sig: &syn::Signature, block: &syn::Block, attrs: &[syn::Attribute]| {
+    let mut scan = |sig: &syn::Signature,
+                    block: &syn::Block,
+                    attrs: &[syn::Attribute],
+                    free_function: bool| {
         if is_test_item(attrs) || conditional_attributes(attrs) || shadowing_generics(&sig.generics)
         {
             return;
@@ -301,6 +468,16 @@ pub(super) fn scan(file: &syn::File) -> Vec<AstFinding> {
         scope.visit_signature(sig);
         scope.visit_block(block);
         if !scope.ambiguous {
+            if free_function && let Some(line) = symbols.classified_database_adapter(sig, block) {
+                findings.push(AstFinding {
+                    line,
+                    pattern_id: RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE,
+                    rule_name: "Internal Diagnostic Forwarded to GraphQL Message",
+                    severity: Severity::High,
+                    message: "The owner explicitly classifies a database error as an internal GraphQL code, but constructs the response message from the whole raw error. Adding the code extension does not redact the message.".to_owned(),
+                    suggested_fix: "Preserve the typed code and map the database variant to an owner-approved bounded public message; keep appropriate internal diagnostics separate.".to_owned(),
+                });
+            }
             findings.extend(scope.lines.into_iter().map(|line| AstFinding {
                 line,
                 pattern_id: RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE,
@@ -313,14 +490,14 @@ pub(super) fn scan(file: &syn::File) -> Vec<AstFinding> {
     };
     for item in &file.items {
         match item {
-            Item::Fn(function) => scan(&function.sig, &function.block, &function.attrs),
+            Item::Fn(function) => scan(&function.sig, &function.block, &function.attrs, true),
             Item::Impl(implementation)
                 if !conditional_attributes(&implementation.attrs)
                     && !shadowing_generics(&implementation.generics) =>
             {
                 for item in &implementation.items {
                     if let syn::ImplItem::Fn(method) = item {
-                        scan(&method.sig, &method.block, &method.attrs);
+                        scan(&method.sig, &method.block, &method.attrs, false);
                     }
                 }
             }

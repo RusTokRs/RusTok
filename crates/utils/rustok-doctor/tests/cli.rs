@@ -8692,3 +8692,46 @@ async fn demo() -> Result<Record, ServerFnError> {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn classified_database_graphql_security_review_preserves_gate_and_redaction() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/graphql.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::ErrorExtensions;
+fn map_error(SYNTHETIC_DB_SENTINEL: OwnerError) -> async_graphql::Error {
+    let code = match &SYNTHETIC_DB_SENTINEL {
+        OwnerError::Database(_) => "INTERNAL_SERVER_ERROR",
+        OwnerError::Validation(_) => "BAD_REQUEST",
+    };
+    async_graphql::Error::new(SYNTHETIC_DB_SENTINEL.to_string()).extend_with(|_, ext| ext.set("code", code))
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_DB_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_DB_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

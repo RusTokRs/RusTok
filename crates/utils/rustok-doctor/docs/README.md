@@ -146,6 +146,15 @@ not a redaction mechanism. A stable user message, a classified
 error adapter or a generic domain error without visible internal
 provenance is not selected by this shape. Review the actual response
 contract rather than assuming that every error string is sensitive.
+The same ID also reviews a two-statement GraphQL adapter that explicitly
+classifies a matching typed `Database(_)` variant as INTERNAL_ERROR or
+INTERNAL_SERVER_ERROR, then returns an identified error constructor
+using the whole original error's `to_string()` and an identified
+`ErrorExtensions::extend_with` closure setting exactly that code.
+An immutable adjacent code binding and the same error identity are
+required. Dynamic code selection, additional transformations, unrelated
+constructors and generic Storage or other owner Display policies are not
+inferred by this whole-error selector.
 
 The `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` advisory applies the same
 public-message distinction to the canonical `rustok_web::HttpError`

@@ -2217,6 +2217,77 @@ with the maintainer. Further native work requires another distinct
 live contract; do not clone generic data-flow checks merely because
 other transports use an error constructor.
 
+### D07.8: GraphQL classification without message redaction — 2026-12-24
+
+Input main `d70e0ae6aa9e76a875eaad59c9e14dc9024527b9`.
+Two Navigation GraphQL adapters (`src/graphql/mutation.rs:166` and
+`src/graphql/query.rs:171`) explicitly classify the
+`NavigationError::Database(_)` arm as INTERNAL_SERVER_ERROR and then
+return `async_graphql::Error::new(error.to_string()).extend_with(...)`.
+The owner error definition at `rustok-navigation/src/error.rs` wraps
+SeaORM DbErr with `Database error: {0}`; the returned code does not
+remove the nested diagnostic. The Navigation HTTP sibling is already
+recognized by the independent HTTP selector. The actual message policy
+and reachability are owner review, not proof that a production payload
+contains a secret.
+
+Extend the existing `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` ID,
+without adding a generic error-string rule. Require a non-generic
+free-function adapter with one typed error parameter and the recognized
+GraphQL error return type. Its two adjacent statements must (1) bind an
+immutable code with a direct match on a borrow of that exact parameter,
+with an unguarded same-type `Database(_)` arm selecting a literal
+INTERNAL_ERROR/INTERNAL_SERVER_ERROR and (2) return a recognized
+GraphQL message constructor fed by that original parameter's direct
+`to_string()`, plus an explicitly imported standard ErrorExtensions
+`extend_with` closure setting exactly the same bound code. No wildcard
+classification, mutable/local reassignment, guard, intermediate effect,
+extra extension behavior, arbitrary Display type, local namespace
+shadow or code-only names inferred. That contract deliberately does not
+promote other internal variants by whole-error formatting. Alloy's
+similar `AlloyCronReviewError::Storage(DbErr)` Display is a fixed
+"storage unavailable" message and only retains the inner error as a
+source: it is a real negative control, not another vulnerability
+candidate. The Pages preview MissingEnvelope has only a fixed unit
+variant and the known MCP authority Internal constructor uses a static
+message, so those superficially similar raw message projections were
+not expanded in this slice. Generic Storage or other wrappers may be
+public-safe; native detection of the underlying raw binding remains
+separate.
+
+**Comparison/evidence:** a standalone fixture using the pinned
+async-graphql 7.2.1, SeaORM 2.0.2, thiserror 2.0.21 and Tokio 1.54.1
+replayed the exact owner Display and code-extension shapes with a
+synthetic `DbErr::Custom` marker. A real schema query returns the
+marker in the Navigation database error message with
+INTERNAL_SERVER_ERROR. A bounded message preserves the code without
+the marker. Public validation and the Alloy static Display control
+also behave as intended. Both tests and pinned Clippy pass. This
+compares the actual library behavior and owner mapping contract, not
+a deployed route or a reconstructed secret. CodeQL's independent
+[cleartext transmission](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-transmission/)
+and [sensitive logging](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-logging/)
+queries remain distinct general sensitive-data analysis; no assertion is
+made about actual CodeQL alerts or lack of capability. No standalone
+CodeQL owner scan or new heavy workflow was launched.
+
+**Verification:** five focused transport source tests, 21 security CLI
+tests, two real schema fixture tests and pinned Clippy pass; fmt,
+documentation and staged remediation gate. The 21-scope inclusive
+comparison scans 3,864 files, preserves every one of 1,406 former
+finding records, adds exactly two Navigation database message review
+candidates and has zero AST parse failures. After preserving concurrent
+PR #4943 (`1fa2ee52`), repeat that comparison on 3,865 files: the
+same 1,406 prior records, two added candidates and no parse failures;
+locked Doctor check, docs and strict new-hygiene delta pass again.
+Security coverage remains
+54 IDs, including one compiler diagnostic. No owner file, CI,
+dependencies or default gate changed. Full package/workspace and
+owner integration tests remain unrun. Reassess remaining security
+families only where another concrete live witness and distinct owner
+contract justify work; do not add broad message matching or general
+taint machinery to fill D07/D08.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

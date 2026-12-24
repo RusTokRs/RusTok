@@ -321,7 +321,7 @@ pub(crate) mod rule {
             "An unclassified lookup, visibility or recognized I/O failure is translated into a missing-entity error.",
             "Classify actual absence, deliberate public concealment and operational failure separately; preserve internal observability without disclosing sensitive failure details.",
         RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE" => Source, ContractReview; InformationExposure, PotentialVulnerability,
-            "A recognized GraphQL public message constructor forwards a raw internal failure or its string representation without a visible redaction boundary.",
+            "A recognized GraphQL public message constructor or explicit database error-code adapter forwards a raw internal failure or its string representation without a visible redaction boundary.",
             "Classify the owner failure and use a bounded non-disclosing public message; preserve safe internal diagnostics separately. Review the actual message policy and source.",
         RUST_HTTP_INTERNAL_ERROR_DISCLOSURE = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE" => Source, ContractReview; InformationExposure, PotentialVulnerability,
             "An identified HTTP 500 constructor, transparent wrapper, file-local carrier with a visible message projection or server-function error mapper forwards the raw failure or its directly formatted diagnostic into the public message.",
