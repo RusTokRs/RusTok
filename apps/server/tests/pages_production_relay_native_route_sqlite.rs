@@ -14,10 +14,10 @@ use leptos::prelude::provide_context;
 use leptos_axum::handle_server_fns_with_context;
 use rustok_api::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
-    TenantContext, TenantContextExtension,
+    ResolvedRequestLocale, TenantContext, TenantContextExtension,
 };
 use rustok_cache::CacheService;
-use rustok_channel::{ChannelResponse, ChannelService, CreateChannelInput};
+use rustok_channel::{ChannelModule, ChannelResponse, ChannelService, CreateChannelInput};
 use rustok_core::{EventTransport, MigrationSource, ReliabilityLevel, SecurityContext};
 use rustok_events::{DomainEvent, EventEnvelope};
 use rustok_outbox::entity::{Column as SysEventColumn, SysEventStatus};
@@ -280,17 +280,17 @@ async fn production_native_storefront_reads_channel_and_unpublish_before_relay()
     let before_published_delivery = call_storefront(&app, &tenant, &channel).await?;
     assert_eq!(before_published_delivery.status, StatusCode::OK);
     assert_published_landing(&before_published_delivery.body, &fixture)?;
-    let before_rotation = read_port.snapshot();
-    assert_eq!(before_rotation.generation_reads, 0);
-    assert_eq!(before_rotation.get_keys.len(), 1);
-    assert_eq!(before_rotation.put_keys.len(), 1);
-    assert_eq!(before_rotation.get_keys[0], before_rotation.put_keys[0]);
+    let before_delivery = read_port.snapshot();
+    assert_eq!(before_delivery.generation_reads, 0);
+    assert_eq!(before_delivery.get_keys.len(), 1);
+    assert_eq!(before_delivery.put_keys.len(), 1);
+    assert_eq!(before_delivery.get_keys[0], before_delivery.put_keys[0]);
     assert_eq!(
-        before_rotation.put_ttls,
+        before_delivery.put_ttls,
         vec![Duration::from_secs(PAGES_STOREFRONT_CACHE_TTL_SECS)]
     );
-    let old_key = before_rotation.put_keys[0].clone();
-    assert!(read_port.raw_get(&old_key).await?.is_some());
+    let artifact_key = before_delivery.put_keys[0].clone();
+    assert!(read_port.raw_get(&artifact_key).await?.is_some());
 
     assert_eq!(relay.process_pending_once(Some(1)).await?, 1);
     assert_eq!(
@@ -307,8 +307,8 @@ async fn production_native_storefront_reads_channel_and_unpublish_before_relay()
     assert_eq!(after_relay.body, before_published_delivery.body);
     let warm = read_port.snapshot();
     assert_eq!(warm.generation_reads, 0);
-    assert_eq!(warm.get_keys, vec![old_key.clone(); 2]);
-    assert_eq!(warm.put_keys, vec![old_key.clone()]);
+    assert_eq!(warm.get_keys, vec![artifact_key.clone(); 2]);
+    assert_eq!(warm.put_keys, vec![artifact_key.clone()]);
 
     let mobile = create_enabled_channel(&channel_service, tenant_id, "mobile", "Mobile").await?;
     let mobile_context = channel_context(&mobile);
@@ -342,11 +342,11 @@ async fn production_native_storefront_reads_channel_and_unpublish_before_relay()
     let unpublished: serde_json::Value = serde_json::from_str(&unpublished.body)?;
     assert!(unpublished["selected_page"].is_null());
     assert_eq!(unpublished["pages"]["total"], json!(0));
-    assert!(read_port.raw_get(&old_key).await?.is_some());
+    assert!(read_port.raw_get(&artifact_key).await?.is_some());
     let final_cache = read_port.snapshot();
     assert_eq!(final_cache.generation_reads, 0);
-    assert_eq!(final_cache.get_keys, vec![old_key.clone(); 3]);
-    assert_eq!(final_cache.put_keys, vec![old_key]);
+    assert_eq!(final_cache.get_keys, vec![artifact_key.clone(); 3]);
+    assert_eq!(final_cache.put_keys, vec![artifact_key]);
 
     let metrics = relay.metrics();
     assert_eq!(metrics.success_total, 3);
@@ -395,6 +395,10 @@ async fn call_storefront(
     request
         .extensions_mut()
         .insert(ChannelContextExtension(channel.clone()));
+    request.extensions_mut().insert(ResolvedRequestLocale {
+        requested_locale: Some("en".to_string()),
+        effective_locale: "en".to_string(),
+    });
 
     let response = app.clone().oneshot(request).await?;
     let status = response.status();
@@ -442,36 +446,16 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         .to_string(),
     ))
     .await?;
-    db.execute_raw(Statement::from_string(
-        DbBackend::Sqlite,
-        "CREATE TABLE channels (\
-            id TEXT PRIMARY KEY NOT NULL, \
-            tenant_id TEXT NOT NULL, \
-            slug TEXT NOT NULL, \
-            is_active INTEGER NOT NULL, \
-            is_default INTEGER NOT NULL, \
-            settings TEXT NOT NULL, \
-            created_at TEXT NOT NULL, \
-            updated_at TEXT NOT NULL\
-        )"
-        .to_string(),
-    ))
-    .await?;
     db.execute_unprepared(
-        "CREATE TABLE channel_translations (tenant_id TEXT, channel_id TEXT, locale TEXT, name TEXT, PRIMARY KEY (tenant_id, channel_id, locale))"
-    ).await?;
-    db.execute_raw(Statement::from_string(
-        DbBackend::Sqlite,
-        "CREATE UNIQUE INDEX uq_channels_tenant_slug ON channels (tenant_id, slug)".to_string(),
-    ))
+        "CREATE TABLE oauth_apps (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL)",
+    )
     .await?;
-    db.execute_raw(Statement::from_string(DbBackend::Sqlite))
-        .await?;
 
     let manager = SchemaManager::new(&db);
     for migration in OutboxModule
         .migrations()
         .into_iter()
+        .chain(ChannelModule.migrations())
         .chain(PagesModule.migrations())
     {
         migration.up(&manager).await?;
@@ -697,9 +681,8 @@ fn relay_config() -> RelayConfig {
         backoff_base: Duration::from_millis(1),
         backoff_max: Duration::from_millis(1),
         max_concurrency: 1,
-        claim_ttl: Duration::from_secs(1),
-        publish_timeout: Duration::from_millis(500),
         worker_id: "pages-production-relay-native-route".to_string(),
+        ..RelayConfig::default()
     }
 }
 

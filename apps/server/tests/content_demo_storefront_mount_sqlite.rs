@@ -343,7 +343,10 @@ async fn mounted_content_demo_off_and_on_render_real_home_blog_and_forum() -> Te
         let clean_home = clean.document(&uri, locale).await?;
         assert!(!clean_home.contains(r#"data-fly-page-body="true""#));
         let page = demo.document(&uri, locale).await?;
-        assert!(page.contains(expected), "published {locale} landing missing");
+        assert!(
+            page.contains(expected),
+            "published {locale} landing missing"
+        );
         assert!(page.contains(r#"data-fly-style-id="hero-section""#));
         assert_eq!(page.matches(r#"data-fly-page-body="true""#).count(), 1);
         assert!(!page.contains("flyPageMeta"));

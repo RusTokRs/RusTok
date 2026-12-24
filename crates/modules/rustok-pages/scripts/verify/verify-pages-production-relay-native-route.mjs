@@ -45,21 +45,23 @@ for (const key of [
   "real_reviewed_publish_used",
   "real_outbox_relay_used",
   "production_tenant_generation_delivery_gate_used",
-  "real_server_pages_cache_port_used_by_gate",
+  "normal_delivery_gate_selected_without_legacy_pages_drain",
   "real_server_pages_cache_port_used_by_route",
   "single_cache_service_owns_generations_and_values",
   "canonical_local_listener_readiness_used",
   "registered_leptos_server_function_used",
   "real_channel_module_admission_used",
   "durable_node_created_delivered_without_pages_rotation",
-  "durable_node_updated_rotates_route_and_page_before_ack",
-  "pre_publish_native_route_misses_and_fills_old_key",
-  "durable_node_published_rotates_all_scopes_before_ack",
-  "asynchronous_pages_listener_same_event_is_duplicate_noop",
-  "old_composite_key_remains_physically_retained",
-  "post_publish_native_route_misses_and_refills_new_key",
-  "post_refill_native_route_hits_without_another_put",
-  "reviewed_published_landing_is_stable_across_rotation"
+  "durable_node_updated_delivered_without_pages_rotation",
+  "before_published_event_delivery_route_fills_current_artifact_key",
+  "durable_node_published_delivered_without_pages_rotation",
+  "public_artifact_reads_do_not_depend_on_generation_snapshot",
+  "immutable_artifact_key_remains_physically_retained",
+  "after_published_event_delivery_route_reuses_same_artifact_key",
+  "warm_artifact_hits_without_another_put",
+  "reviewed_published_landing_is_stable_across_delivery",
+  "channel_visibility_rechecked_before_cache_read",
+  "unpublish_rechecked_before_cache_read"
 ]) {
   if (evidence.source_contract?.[key] !== true) failures.push(`source_contract.${key} must be true`);
 }
@@ -98,6 +100,12 @@ for (const marker of [
   "handle_server_fns_with_context",
   "TenantContextExtension(tenant.clone())",
   "ChannelContextExtension(channel.clone())",
+  "ResolvedRequestLocale",
+  "ChannelModule.migrations()",
+  "before_delivery.generation_reads, 0",
+  "warm.get_keys, vec![artifact_key.clone(); 2]",
+  "warm.put_keys, vec![artifact_key.clone()]",
+  "final_cache.generation_reads, 0",
   "DomainEvent::NodeCreated",
   "DomainEvent::NodeUpdated",
   "DomainEvent::NodePublished",
@@ -114,6 +122,7 @@ ordered(harness, [
   'assert!(unpublished["selected_page"].is_null())',
 ], "production native route owner reads");
 
+need(gate, "pages_handler: None", "normal gate without legacy Pages drain");
 ordered(gate, [
   "handler.handles(&envelope.event)",
   "handler.handle(&envelope).await?",
