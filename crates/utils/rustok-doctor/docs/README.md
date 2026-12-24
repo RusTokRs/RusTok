@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The initial map contains 32 source diagnostics and one optional compiler
+The current map contains 33 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -96,6 +96,17 @@ including the legacy coverage report and its separate contract-review
 gate restrictions. A clean security review does not demonstrate absence
 of vulnerability. Neither security evidence level establishes exploitability,
 regardless of severity or confidence.
+
+The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks the documented host
+settings/database/JWT types and current Cache deployment settings owner
+(with the historical host Cache declaration retained for baseline scans).
+It detects a direct Debug derive on a recognized raw credential/configuration
+field or direct raw field forwarding in the canonical formatter builder
+chain. It is an advisory owner-contract check before any actual log sink,
+not a general diagnostic taint detector. Redacting wrappers, unrelated
+types, conditional declarations, aliases and other formatting flows
+remain outside this narrow source proof. See the canonical catalog
+for owner names, historical evidence and the remaining review surface.
 
 ## Selecting files
 

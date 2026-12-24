@@ -531,6 +531,24 @@ label fallback text with the requested/content locale when Taxonomy resolved ano
 Exactly one stale-revision candidate may commit for a same-snapshot Translation apply; competing
 stale candidates close as conflicts without advancing durable revision/change evidence twice.
 
+### CAT-4 attached Flex fixture boundary
+
+The CAT-4 source guard follows the transaction-bound Category deletion helper:
+Taxonomy locks and records owner evidence, invokes host Flex cleanup with the same
+transaction, deletes the exact tenant/category/revision row, and the owning
+transaction commits. The host cleanup also writes the Flex deletion evidence.
+Serving GraphQL resolves lifecycle-governed write admission; the detached adapter
+is reserved for isolated persistence/port tests.
+
+The manual `taxonomy_category_flex_attached_postgres` host case now acquires a
+fresh exclusive database using `RUSTOK_FLEX_TEST_POSTGRES_URL` with disposable
+database-creation rights and applies the selected server `Migrator` rather
+than constructing missing legacy tables by hand. Both tenant identities are
+seeded inside that fixture. The existing detached-port localization, wrong-kind,
+cross-tenant denial and hard-delete cleanup assertions remain. Source guard and
+fixture changes do not certify a new full host runtime result; that owner test
+remains in the manual/scheduled PostgreSQL contract.
+
 ## PostgreSQL evidence policy
 
 `Taxonomy PostgreSQL Evidence` is the production-like runtime gate for the canonical migration graph,

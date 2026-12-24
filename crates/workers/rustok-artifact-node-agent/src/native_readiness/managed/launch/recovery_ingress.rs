@@ -112,7 +112,7 @@ impl ManagedSuccessorBoot {
             original,
             self.snapshot.executable().to_owned(),
             self.loopback_port,
-            Some(deadline),
+            deadline,
         );
 
         let result = async {

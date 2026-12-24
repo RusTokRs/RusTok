@@ -542,7 +542,21 @@ from the retired UUID cursor and runtime migration adapter to the current
 tenant-position journal and schema-only owner source. The canonical server
 CAS/cursor tests are kept separate; historical runtime evidence fingerprints
 are not rewritten. A focused job-local PostgreSQL invocation is added for
-the isolated late-commit case; execution evidence is pending.
+the isolated late-commit case. Exact-head [run 51598283650](https://github.com/RusTokRs/RusTok/actions/runs/51598283650)
+on `269f261b4bfbf901453f61072943859e7385fc5d` passed all six scoped jobs,
+including the actual Taxonomy late-commit case (one passed, no ignored, two
+filtered) and all six shared disposable PostgreSQL ownership tests.
+Both Taxonomy PostgreSQL source contracts passed; their historical full owner
+runtime fingerprints remain stale until a fresh manual/scheduled run.
+
+The CAT-4 host attached-Flex fixture now uses exclusive supervised ownership
+and the selected canonical server migrator rather than partial table probes
+or handwritten prerequisite storage. Its existing localization, wrong-kind,
+cross-tenant denial and Category hard-delete cleanup assertions are retained.
+The CAT-4 source guard now requires the transaction-bound owner cleanup
+ordering, current governed host admission, and canonical fixture migrations;
+the historical manual/scheduled host runtime remains maintainer evidence.
+
 
 
 ## Verification

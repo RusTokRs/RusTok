@@ -7319,3 +7319,80 @@ fn channel_auth_fact_tenant_binding_checks_both_admission_sources() {
     assert!(findings("src/middleware/channel.rs", &src("", old)).is_empty());
     assert!(findings("tests/apps/server/src/middleware/channel.rs", &src("", old)).is_empty());
 }
+
+#[test]
+fn secret_debug_owner_review_targets_raw_configuration_fields() {
+    let source = r#"#[derive(Clone, Debug)]
+struct SmtpSettings { username: String, password: std::string::String }
+#[derive(Debug)]
+struct SearchSettings { url: String, api_key: Option<String> }
+struct RegistryRemoteExecutorSettings { shared_token: Option<String> }
+impl std::fmt::Debug for RegistryRemoteExecutorSettings {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("RegistryRemoteExecutorSettings")
+            .field("present", &self.shared_token)
+            .finish()
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-DEBUG-CONFIG-SECRET-REDACTION")
+            .collect::<Vec<_>>()
+    };
+    let path = "apps/server/src/common/settings.rs";
+    let findings = selected(path, source);
+    assert_eq!(
+        findings.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [1, 3, 9]
+    );
+    assert!(findings.iter().all(|f| {
+        f.confidence == rustok_doctor::Confidence::Heuristic
+            && f.evidence == rustok_doctor::Evidence::Ast
+    }));
+    assert!(selected("src/settings.rs", source).is_empty());
+
+    for clean in [
+        r#"#[derive(Debug)] struct SmtpSettings { password: SecretString }"#,
+        r#"#[derive(other::Debug)] struct SmtpSettings { password: String }"#,
+        r#"#[derive(Debug)] struct OtherSettings { password: String }"#,
+        r#"mod other { #[derive(Debug)] struct SmtpSettings { password: String } }"#,
+        r#"#[cfg(test)] #[derive(Debug)] struct SmtpSettings { password: String }"#,
+        r#"#[derive(Debug)] struct SmtpSettings { #[cfg(test)] password: String }"#,
+        r#"#[derive(Debug)] struct SmtpSettings { password: bool }"#,
+        r#"struct SmtpSettings { password: String }
+impl std::fmt::Debug for SmtpSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmtpSettings").field("password_configured", &!self.password.is_empty()).finish()
+    }
+}"#,
+        r#"struct SmtpSettings { password: String }
+impl OtherDebug for SmtpSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmtpSettings").field("password", &self.password).finish()
+    }
+}"#,
+        r#"struct SmtpSettings { password: String }
+impl std::fmt::Debug for SmtpSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        other.debug_struct("SmtpSettings").field("password", &self.password).finish()
+    }
+}"#,
+    ] {
+        assert!(selected(path, clean).is_empty(), "{clean}");
+    }
+
+    let host = r#"#[derive(Debug)] struct HostConfig { settings: serde_json::Value }
+#[derive(Debug)] struct DatabaseConfig { uri: String }
+#[derive(Debug)] struct JwtConfig { mac_root: String }
+#[derive(Debug)] struct AuthConfig { jwt: JwtConfig }
+"#;
+    assert_eq!(selected("apps/server/src/host.rs", host).len(), 3);
+    let cache = r#"#[derive(Debug)] struct CacheDeploymentSettings { redis_url: std::option::Option<std::string::String> }"#;
+    assert_eq!(
+        selected("crates/modules/rustok-cache/src/settings.rs", cache).len(),
+        1
+    );
+    assert!(selected(path, cache).is_empty());
+}
