@@ -262,7 +262,10 @@ the full Doctor test suite is not repeated on the PR gate.
 [Browser E2E](../../.github/workflows/browser-e2e.yml) and
 [Rust-hosted Browser Smoke](../../.github/workflows/rust-host-browser-smoke.yml)
 run only by manual dispatch or on staggered daily UTC schedules (04:57,
-05:07, 05:17 and 05:37 respectively). [Tenant Isolation Smoke](../../.github/workflows/tenant-isolation-smoke.yml)
+05:07, 05:17 and 05:37 respectively). Browser E2E also has a `demo_only`
+manual input for the independent Next production home/Blog/Forum fixture smoke;
+it does not run the broad matrix or admit deployed runtime evidence.
+[Tenant Isolation Smoke](../../.github/workflows/tenant-isolation-smoke.yml)
 uses the existing Rust-host reusable suite manually or at 06:07 UTC. Required
 repository ruleset and migration-approval evaluators are unchanged.
 Dependency-specific checks on manifest/lockfile changes, release workflows,

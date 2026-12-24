@@ -88,11 +88,12 @@ export async function resolveSectionIndex(
   }
 
   // An unavailable projection cannot admit an alias. Preserve only the known
-  // legacy owner route after an independent effective module admission check.
-  if (!legacySection || requested !== LEGACY_PATHS[legacySection]) return null;
+  // owner entry routes after an independent effective module admission check.
+  if (!legacySection || (requested !== LEGACY_PATHS[legacySection] &&
+      !(legacySection === "blog" && requested === "modules/blog"))) return null;
   const enabled = await loadIndexModules(tenant).catch(() => null);
   return enabled?.includes(legacySection)
-    ? { section: legacySection, canonical: requested, routes: new Map([[locale, requested]]) }
+    ? { section: legacySection, canonical: LEGACY_PATHS[legacySection], routes: new Map([[locale, LEGACY_PATHS[legacySection]]]) }
     : null;
 }
 
