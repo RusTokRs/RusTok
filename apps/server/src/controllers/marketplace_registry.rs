@@ -1013,35 +1013,25 @@ async fn require_registry_read_scope(
     auth: &AuthContextExtension,
     action: &str,
 ) -> Result<(), Error> {
-    use crate::services::rbac_request_scope::{
-        checked_permissions_for, credential_for, current_direct_user_identity,
-        ensure_scope_authority,
-    };
-    let (tenant, user) = (auth.0.tenant_id, auth.0.user_id);
-    let credential_matches = credential_for(&tenant, &user)
-        .flatten()
-        .is_some_and(|credential| {
-            credential.principal_kind == rustok_api::AuthPrincipalKind::DirectUser
-                && credential.session_id == auth.0.session_id
-                && credential.typed().is_some()
-        });
-    let within_permission_ceiling = checked_permissions_for(&tenant, &user)
-        .ok()
-        .flatten()
-        .is_some_and(|permissions| {
-            auth.0
-                .permissions
-                .iter()
-                .all(|permission| rustok_api::has_effective_permission(&permissions, permission))
-        });
-    if !credential_matches
-        || !within_permission_ceiling
-        || current_direct_user_identity() != Some((tenant, user))
-        || ensure_scope_authority(Some(&ctx.db_clone()), &tenant, &user)
+    let viewer = rustok_modules::ModuleMarketplaceViewer::from_authenticated_facts(
+        auth.0.tenant_id,
+        auth.0.user_id,
+        auth.0.session_id,
+        &auth.0.grant_type,
+        auth.0.client_id,
+        &auth.0.permissions,
+    );
+    let authority = match viewer.as_ref() {
+        Some(viewer) => {
+            crate::services::registry_principal::live_registry_read_authority(
+                &ctx.db_clone(),
+                viewer,
+            )
             .await
-            .is_err()
-        || current_direct_user_identity() != Some((tenant, user))
-    {
+        }
+        None => None,
+    };
+    if authority.is_none() {
         return Err(http_error(HttpError::forbidden(
             "forbidden",
             format!("{action} requires live direct user authority"),

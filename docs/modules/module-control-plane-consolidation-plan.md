@@ -3718,6 +3718,12 @@ multi-node reconciliation path consumed by those transports.
   combine their owner facts within one committed read snapshot. PostgreSQL
   uses the existing read-only repeatable-read transaction; SQLite uses a
   transaction. This does not establish a cross-owner host/provider snapshot.
+  The shared marketplace detail verifies a live direct-user viewer before
+  private owner projection. Request principals without a binding see
+  exact-request history only; former publishers retain release management
+  without access to a later owner's private request history. Admin detail
+  paths discard stale private lifecycle on refresh; metadata queries bind
+  only candidate slugs.
 - [x] Reuse canonical framework-neutral build/release snapshots across
   `SharedBuildControl`, GraphQL, and native admin. `rustok-api` owns the typed
   status/stage/profile contract, `rustok-build` alone maps SeaORM persistence,

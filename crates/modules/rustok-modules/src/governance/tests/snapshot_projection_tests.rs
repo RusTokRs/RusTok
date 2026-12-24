@@ -390,6 +390,180 @@ async fn registry_projections_keep_owner_request_and_stage_on_one_committed_snap
 }
 
 #[tokio::test]
+async fn marketplace_lifecycle_limits_private_request_history_and_release_actions_to_current_authority()
+ {
+    let database = Database::connect("sqlite::memory:").await.unwrap();
+    let owner_id = Uuid::new_v4();
+    let owner = seed_status_projection_fixture(&database, owner_id).await;
+    database.execute_unprepared("CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL, status TEXT NOT NULL, publisher_principal TEXT NOT NULL, checksum_sha256 TEXT, published_at TEXT NOT NULL, yanked_reason TEXT, yanked_by_principal TEXT, yanked_at TEXT); CREATE TABLE registry_release_authority_revisions (slug TEXT NOT NULL, version TEXT NOT NULL, revision INTEGER NOT NULL)").await.unwrap();
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO registry_module_releases (id,slug,version,status,publisher_principal,published_at) VALUES ('release','sample_module','0.9.0','active',?,'2026-08-08T00:00:00Z')",
+        [owner.clone().into()]
+    )).await.unwrap();
+    database
+        .execute_unprepared(
+            "INSERT INTO registry_release_authority_revisions VALUES ('sample_module','0.9.0',1)",
+        )
+        .await
+        .unwrap();
+    for (id, request) in [("event-1", "request-1"), ("event-foreign", "request-other")] {
+        database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            "INSERT INTO registry_governance_events (id,slug,request_id,event_type,actor_principal,details,created_at) VALUES (?,'sample_module',?,'request_created',?,'{}','2026-08-08T00:00:00Z')",
+            [id.into(), request.into(), owner.clone().into()]
+        )).await.unwrap();
+    }
+    let owner_actor = ModuleGovernanceActorContext {
+        principal: serde_json::from_str(&owner).unwrap(),
+        can_manage_modules: false,
+    };
+    let other_id = Uuid::new_v4();
+    let other_actor = ModuleGovernanceActorContext {
+        principal: serde_json::json!({"kind":"user","user_id":other_id,"subject":format!("user:{other_id}"),"display_label":format!("user:{other_id}")}),
+        can_manage_modules: false,
+    };
+    let worker = ModuleGovernanceActorContext {
+        principal: serde_json::json!({"kind":"runner","subject":"remote-runner:test"}),
+        can_manage_modules: true,
+    };
+    let tx = crate::backend::begin_snapshot_transaction(&database)
+        .await
+        .unwrap();
+    assert!(
+        SeaOrmModuleGovernanceService::lifecycle_snapshot_for_actor_on(
+            &tx,
+            "sample_module",
+            &other_actor
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        SeaOrmModuleGovernanceService::lifecycle_snapshot_for_actor_on(
+            &tx,
+            "sample_module",
+            &worker
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    let bound = SeaOrmModuleGovernanceService::lifecycle_snapshot_for_actor_on(
+        &tx,
+        "sample_module",
+        &owner_actor,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(bound.owner_binding.is_some());
+    assert!(bound.latest_request.is_some());
+    assert_eq!(bound.recent_events.len(), 2);
+    assert!(
+        !bound.governance_actions.iter().any(|a| a.key == "approve"),
+        "publisher cannot approve own request"
+    );
+    assert!(
+        bound
+            .governance_actions
+            .iter()
+            .any(|a| a.key == "owner_transfer")
+    );
+    let manager = ModuleGovernanceActorContext {
+        can_manage_modules: true,
+        ..other_actor.clone()
+    };
+    let managed = SeaOrmModuleGovernanceService::lifecycle_snapshot_for_actor_on(
+        &tx,
+        "sample_module",
+        &manager,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        managed
+            .governance_actions
+            .iter()
+            .any(|a| a.key == "approve")
+    );
+    tx.commit().await.unwrap();
+
+    // Former publisher retains exact release management, not request or
+    // namespace history. This must hold even when the requester was the publisher.
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "UPDATE registry_module_owners SET revision=2, owner_principal=? WHERE slug='sample_module'",
+        [other_actor.principal.to_string().into()]
+    )).await.unwrap();
+    let tx = crate::backend::begin_snapshot_transaction(&database)
+        .await
+        .unwrap();
+    let former = SeaOrmModuleGovernanceService::lifecycle_snapshot_for_actor_on(
+        &tx,
+        "sample_module",
+        &owner_actor,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(former.owner_binding.is_none() && former.latest_request.is_none());
+    assert!(
+        former.recent_events.is_empty()
+            && former.validation_stages.is_empty()
+            && former.follow_up_gates.is_empty()
+    );
+    assert_eq!(former.latest_release.unwrap().version, "0.9.0");
+    assert_eq!(
+        former
+            .governance_actions
+            .iter()
+            .map(|a| a.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["yank"]
+    );
+    tx.commit().await.unwrap();
+
+    // Before an owner binding exists, a request principal receives only the
+    // exact admitted request history, not other requests under that slug.
+    database.execute_unprepared("DELETE FROM registry_module_owners; DELETE FROM registry_module_releases; DELETE FROM registry_release_authority_revisions").await.unwrap();
+    let tx = crate::backend::begin_snapshot_transaction(&database)
+        .await
+        .unwrap();
+    let unbound = SeaOrmModuleGovernanceService::lifecycle_snapshot_for_actor_on(
+        &tx,
+        "sample_module",
+        &owner_actor,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(unbound.latest_request.unwrap().id, "request-1");
+    assert_eq!(
+        unbound
+            .recent_events
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["event-1"]
+    );
+    assert!(
+        unbound.governance_actions.is_empty(),
+        "requester cannot self-review or transfer an absent binding"
+    );
+    assert!(
+        SeaOrmModuleGovernanceService::lifecycle_snapshot_for_actor_on(
+            &tx,
+            "sample_module",
+            &other_actor
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
 async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
     let database = Database::connect("sqlite::memory:")
         .await

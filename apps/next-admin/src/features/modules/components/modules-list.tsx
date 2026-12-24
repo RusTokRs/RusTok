@@ -23,6 +23,7 @@ import { toast } from 'sonner';
 import {
   admitsModuleCommand,
   isModuleRefreshCurrent,
+  marketplaceDetailForScope,
   moduleOrchestrationAvailability,
   moduleOrchestrationErrors,
   readModuleOrchestration,
@@ -340,6 +341,9 @@ export function ModulesList({
     useState<MarketplaceModule | null>(null);
   const [moduleDetailLoading, setModuleDetailLoading] = useState(false);
   const [moduleDetailConfirmed, setModuleDetailConfirmed] = useState(false);
+  const [moduleDetailScope, setModuleDetailScope] = useState<GqlOpts | null>(
+    null
+  );
   const detailRequest = useRef(0);
   const detailSelection = useRef<string | null>(null);
   const detailObservation = useRef<{
@@ -621,6 +625,7 @@ export function ModulesList({
         }
         detailObservation.current = { scope: apiOpts, module: detail };
         setSelectedModuleDetail(detail);
+        setModuleDetailScope(apiOpts);
         setModuleDetailConfirmed(true);
       } catch (err) {
         if (current()) {
@@ -1944,13 +1949,20 @@ export function ModulesList({
           module={
             selectedModuleDetail?.slug === selectedModuleSlug &&
             searchParams.get('module') === selectedModuleSlug
-              ? selectedModuleDetail
+              ? marketplaceDetailForScope(
+                  selectedModuleDetail,
+                  moduleDetailScope,
+                  apiOpts,
+                  moduleDetailConfirmed
+                )
               : null
           }
           loading={moduleDetailLoading}
           onClose={handleCloseDetail}
           apiOpts={apiOpts}
-          governanceReady={moduleDetailConfirmed}
+          governanceReady={
+            moduleDetailConfirmed && moduleDetailScope === apiOpts
+          }
           writeBlocked={workspaceBusy}
           beginGovernanceWrite={beginChildWrite}
           onRefresh={() => {

@@ -95,6 +95,9 @@ pub fn is_registry_lifecycle_receipt(
 }
 
 pub fn registry_governance_hint(module: &MarketplaceModule, locale: Locale) -> String {
+    if module.registry_lifecycle.is_none() {
+        return tr(locale, "No registry lifecycle is visible to this session; published catalog metadata remains available.", "Этой сессии не виден жизненный цикл registry; опубликованные данные каталога доступны.").to_string();
+    }
     match (
         module.ownership.as_str(),
         module
@@ -126,8 +129,8 @@ pub fn registry_governance_hint(module: &MarketplaceModule, locale: Locale) -> S
         .to_string(),
         ("first_party", None, _) => tr(
             locale,
-            "First-party modules can create V2 publish requests from a full host or through cargo xtask.",
-            "First-party модули могут создавать V2 publish-запросы с full host или через cargo xtask.",
+            "No publish request is visible here; creating a request requires current namespace authority or MODULES_MANAGE.",
+            "Заявка на публикацию не видна; для её создания нужны права текущего владельца namespace или MODULES_MANAGE.",
         )
         .to_string(),
         _ => tr(
@@ -603,8 +606,8 @@ pub fn lifecycle_detail_lines(
         lines.push(
             tr(
                 locale,
-                "Owner: [No owner bound to this slug yet]",
-                "Владелец: [Владелец для этого slug ещё не привязан]",
+                "Owner: [No visible owner binding]",
+                "Владелец: [Связка владельца не видна]",
             )
             .to_string(),
         );
@@ -627,8 +630,8 @@ pub fn lifecycle_detail_lines(
         lines.push(
             tr(
                 locale,
-                "Release: [No release published yet]",
-                "Релиз: [Релиз ещё не опубликован]",
+                "Release: [No visible registry release state]",
+                "Релиз: [Состояние релиза не видно]",
             )
             .to_string(),
         );
@@ -1038,8 +1041,8 @@ pub fn registry_review_policy_lines(
         lines.push(
             tr(
                 locale,
-                "No persisted owner binding yet; the first publish is still controlled by the authenticated requester or an operator with MODULES_MANAGE.",
-                "Сохранённой привязки владельца пока нет; первый publish всё ещё требует governance/bootstrap-обработки, прежде чем review станет owner-driven.",
+                "No owner binding is visible. Absence is not evidence of an unbound slug or authority to publish.",
+                "Связка владельца не видна. Это не доказывает отсутствие владельца или право на публикацию.",
             )
             .to_string(),
         );
@@ -1211,15 +1214,15 @@ pub fn registry_next_action_lines(
             if let Some(owner) = owner_binding {
                 lines.push(format!(
                     "{}: {}.",
-                    tr(locale, "Review can now be finalized by", "Review теперь может завершить"),
+                    tr(locale, "Current owner (publication still requires an independent MODULES_MANAGE operator)", "Текущий владелец (публикация требует независимого оператора с MODULES_MANAGE)"),
                     owner.owner
                 ));
             } else {
                 lines.push(
                     tr(
                         locale,
-                        "The request is approved, but there is still no persisted owner binding; approval by operators with MODULES_MANAGE remains the safe path.",
-                        "Запрос approved, но сохранённой привязки владельца ещё нет; approval через операторов с MODULES_MANAGE остаётся безопасным путём.",
+                        "The request is approved; publication requires an independent authorized operator with MODULES_MANAGE.",
+                        "Запрос approved; публикация требует независимого уполномоченного оператора с MODULES_MANAGE.",
                     )
                     .to_string(),
                 );
@@ -1394,8 +1397,8 @@ pub fn registry_live_api_action_lines(
         endpoint: format!("GET /v2/catalog/publish/{}", request.id),
         authority: tr(
             locale,
-            "Any operator with registry access",
-            "Любой оператор с доступом к registry",
+            "Live direct user with request management authority",
+            "Активная прямая сессия с правом управления заявкой",
         )
         .to_string(),
         note: Some(
@@ -1407,7 +1410,7 @@ pub fn registry_live_api_action_lines(
             .to_string(),
         ),
         body_hint: None,
-        header_hint: None,
+        header_hint: Some(bearer_header_hint()),
         xtask_hint: None,
         write_path: false,
     }];
@@ -1548,8 +1551,8 @@ pub fn registry_live_api_action_lines(
             endpoint: format!("GET /v2/catalog/publish/{}", request.id),
             authority: tr(
                 locale,
-                "Any operator with registry access",
-                "Любой оператор с доступом к registry",
+                "Live direct user with request management authority",
+                "Активная прямая сессия с правом управления заявкой",
             )
             .to_string(),
             note: Some(
@@ -1561,7 +1564,7 @@ pub fn registry_live_api_action_lines(
                 .to_string(),
             ),
             body_hint: None,
-            header_hint: None,
+            header_hint: Some(bearer_header_hint()),
             xtask_hint: None,
             write_path: false,
         });

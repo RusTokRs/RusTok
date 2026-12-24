@@ -8,7 +8,9 @@ use super::market_projections::*;
 use super::validation_evidence::owner_evidence_pass_exists_sql;
 use super::*;
 use crate::ControlPlaneInfrastructure;
-use crate::marketplace::{ModuleMarketplaceEntry, ModuleMarketplaceVersion};
+use crate::marketplace::{
+    MODULE_MARKETPLACE_MAX_LIMIT, ModuleMarketplaceEntry, ModuleMarketplaceVersion,
+};
 use crate::marketplace_content::ModuleMarketplaceContentProjection;
 
 #[derive(Clone)]
@@ -75,6 +77,7 @@ impl SeaOrmModuleGovernanceService {
         entry: ModuleMarketplaceEntry,
         preferred_locale: Option<&str>,
         fallback_locale: Option<&str>,
+        actor: Option<&ModuleGovernanceActorContext>,
     ) -> Result<ModuleMarketplaceEntry, ModuleGovernanceError> {
         let tx = crate::backend::begin_snapshot_transaction(&self.db)
             .await
@@ -90,7 +93,10 @@ impl SeaOrmModuleGovernanceService {
         .ok_or_else(|| {
             ModuleGovernanceError::Store("missing marketplace detail projection".into())
         })?;
-        entry.registry_lifecycle = Self::lifecycle_snapshot_on(&tx, &entry.slug).await?;
+        entry.registry_lifecycle = match actor {
+            Some(actor) => Self::lifecycle_snapshot_for_actor_on(&tx, &entry.slug, actor).await?,
+            None => None,
+        };
         tx.commit().await.map_err(store_error)?;
         Ok(entry)
     }
@@ -101,17 +107,47 @@ impl SeaOrmModuleGovernanceService {
         preferred_locale: Option<&str>,
         fallback_locale: Option<&str>,
     ) -> Result<Vec<ModuleMarketplaceEntry>, ModuleGovernanceError> {
-        let releases = Self::marketplace_release_projections(connection).await?;
-
+        let mut entries = entries;
+        for entry in &mut entries {
+            entry.registry_lifecycle = None;
+        }
+        let slugs = entries
+            .iter()
+            .map(|entry| entry.slug.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mut releases = Vec::new();
+        let mut artifact_contracts = std::collections::HashMap::new();
+        // Bound parameter pages also keep a large host catalog within SQLite's
+        // variable limit. Every page sees the same committed owner snapshot.
+        for page in slugs.chunks(MODULE_MARKETPLACE_MAX_LIMIT as usize) {
+            let selection = RegistryReleaseSelection::Slugs(page);
+            let page_releases =
+                Self::marketplace_release_projections(connection, &selection).await?;
+            let has_active = page_releases
+                .iter()
+                .any(|release| release.status == "active");
+            releases.extend(page_releases);
+            if !has_active {
+                continue;
+            }
+            for contract in
+                Self::published_artifact_contracts_selected(connection, &selection).await?
+            {
+                if artifact_contracts
+                    .insert(contract.release_id, contract.artifact)
+                    .is_some()
+                {
+                    return Err(
+                        ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract,
+                    );
+                }
+            }
+        }
         if releases.is_empty() {
             return Ok(entries);
         }
-
-        let artifact_contracts = Self::published_artifact_contracts_for(connection, None)
-            .await?
-            .into_iter()
-            .map(|contract| (contract.release_id, contract.artifact))
-            .collect::<std::collections::HashMap<_, _>>();
         if releases.iter().any(|release| {
             release.status == "active" && !artifact_contracts.contains_key(&release.id)
         }) {
@@ -204,6 +240,30 @@ impl SeaOrmModuleGovernanceService {
         connection: &C,
         slug: &str,
     ) -> Result<Option<ModuleGovernanceLifecycleSnapshot>, ModuleGovernanceError> {
+        Self::lifecycle_snapshot_with_actor_on(connection, slug, None).await
+    }
+
+    pub(super) async fn lifecycle_snapshot_for_actor_on<C: ConnectionTrait>(
+        connection: &C,
+        slug: &str,
+        actor: &ModuleGovernanceActorContext,
+    ) -> Result<Option<ModuleGovernanceLifecycleSnapshot>, ModuleGovernanceError> {
+        if !governance_principal_user_id(&actor.principal)
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .is_some_and(|id| !id.is_nil())
+        {
+            return Ok(None);
+        }
+        Self::lifecycle_snapshot_with_actor_on(connection, slug, Some(actor)).await
+    }
+
+    // None is reserved for the trusted owner diagnostic above; the browser
+    // detail entry point never calls this with an absent actor.
+    async fn lifecycle_snapshot_with_actor_on<C: ConnectionTrait>(
+        connection: &C,
+        slug: &str,
+        actor: Option<&ModuleGovernanceActorContext>,
+    ) -> Result<Option<ModuleGovernanceLifecycleSnapshot>, ModuleGovernanceError> {
         let slug = slug.trim();
         if slug.is_empty() {
             return Err(ModuleGovernanceError::InvalidLifecycleQuery);
@@ -226,6 +286,17 @@ impl SeaOrmModuleGovernanceService {
             ))
             .await
             .map_err(store_error)?;
+        let owner_binding = owner_row
+            .as_ref()
+            .map(map_governance_owner_snapshot)
+            .transpose()?;
+        let full_slug_access = actor.is_none_or(|actor| {
+            actor.can_manage_modules
+                || principal_matches_governance_actor(
+                    owner_binding.as_ref().map(|owner| &owner.owner_principal),
+                    &actor.principal,
+                )
+        });
         let request_row = connection
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -252,6 +323,27 @@ impl SeaOrmModuleGovernanceService {
             ))
             .await
             .map_err(store_error)?;
+        let latest_request = match request_row.as_ref() {
+            Some(row) if full_slug_access => Some(map_governance_request_row(row)?),
+            Some(row) if owner_binding.is_none() => {
+                let requested = required_json_text(row, "requested_by_principal")?;
+                let publisher = optional_json_text(row, "publisher_principal")?;
+                if actor.is_some_and(|actor| {
+                    governance_actor_can_manage_request_principals(
+                        &requested,
+                        publisher.as_ref(),
+                        None,
+                        &actor.principal,
+                        actor.can_manage_modules,
+                    )
+                }) {
+                    Some(map_governance_request_row(row)?)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
         let release_row = connection
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -268,35 +360,57 @@ impl SeaOrmModuleGovernanceService {
             ))
             .await
             .map_err(store_error)?;
-        let event_rows = connection
-            .query_all_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "SELECT id, event_type, \
+        let latest_release = match release_row.as_ref() {
+            Some(row) if full_slug_access => Some(map_governance_release_snapshot(row)?),
+            Some(row) => {
+                let publisher = required_json_text(row, "publisher_principal")?;
+                if actor.is_some_and(|actor| {
+                    governance_actor_can_manage_release(
+                        &publisher,
+                        owner_binding.as_ref().map(|owner| &owner.owner_principal),
+                        &actor.principal,
+                        actor.can_manage_modules,
+                    )
+                }) {
+                    Some(map_governance_release_snapshot(row)?)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        // A request-only principal must not see audit history belonging to
+        // another request. A former publisher has release authority only.
+        let event_scope = if full_slug_access {
+            Some((String::new(), vec![slug.into()]))
+        } else {
+            latest_request.as_ref().map(|request| {
+                (
+                    format!(" AND request_id = {}", mark(2)),
+                    vec![slug.into(), request.snapshot.id.clone().into()],
+                )
+            })
+        };
+        let event_rows = if let Some((request_predicate, event_values)) = event_scope {
+            connection
+                .query_all_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT id, event_type, \
                             CAST(actor_principal AS TEXT) AS actor_principal, \
                             CAST(publisher_principal AS TEXT) AS publisher_principal, \
                             CAST(details AS TEXT) AS details, created_at \
-                     FROM registry_governance_events WHERE slug = {} \
+                     FROM registry_governance_events WHERE slug = {}{request_predicate} \
                      ORDER BY created_at DESC, id DESC LIMIT 10",
-                    mark(1)
-                ),
-                vec![slug.into()],
-            ))
-            .await
-            .map_err(store_error)?;
-
-        let owner_binding = owner_row
-            .as_ref()
-            .map(map_governance_owner_snapshot)
-            .transpose()?;
-        let latest_request = request_row
-            .as_ref()
-            .map(map_governance_request_row)
-            .transpose()?;
-        let latest_release = release_row
-            .as_ref()
-            .map(map_governance_release_snapshot)
-            .transpose()?;
+                        mark(1)
+                    ),
+                    event_values,
+                ))
+                .await
+                .map_err(store_error)?
+        } else {
+            Vec::new()
+        };
         let recent_event_rows = event_rows
             .iter()
             .map(map_governance_event_row)
@@ -322,7 +436,7 @@ impl SeaOrmModuleGovernanceService {
             Vec::new()
         };
 
-        if owner_binding.is_none()
+        if (!full_slug_access || owner_binding.is_none())
             && latest_request.is_none()
             && latest_release.is_none()
             && recent_event_rows.is_empty()
@@ -334,12 +448,83 @@ impl SeaOrmModuleGovernanceService {
         let validation_stages =
             derive_governance_validation_stages(latest_request.as_ref(), &stage_rows)?;
         let follow_up_gates = derive_governance_follow_up_gates(&validation_stages);
-        let governance_actions = derive_governance_actions(
-            latest_request.as_ref().map(|request| &request.snapshot),
-            latest_release.as_ref(),
-            owner_binding.as_ref(),
-            &validation_stages,
-        );
+        let governance_actions = if let Some(actor) = actor {
+            let mut actions = Vec::new();
+            if let Some(request) = latest_request.as_ref().map(|request| &request.snapshot) {
+                let authorization = ModuleGovernanceRequestAuthorizationSnapshot {
+                    can_manage: governance_actor_can_manage_request(
+                        request,
+                        owner_binding.as_ref(),
+                        Some(actor),
+                    ),
+                    can_review: governance_actor_can_review_request(
+                        owner_binding.as_ref(),
+                        Some(actor),
+                    ),
+                };
+                let approval_override_required = request.status == "approved"
+                    && validation_stages
+                        .iter()
+                        .any(|stage| !stage.status.eq_ignore_ascii_case("passed"));
+                let rejected_retry_allowed = request.status == "rejected"
+                    && rejected_request_retry_allowed(connection, backend, &request.id).await?;
+                let effective_publisher = owner_binding
+                    .as_ref()
+                    .map(|owner| &owner.owner_principal)
+                    .or(request.publisher_principal.as_ref())
+                    .or(Some(&request.requested_by_principal));
+                let can_approve = governance_actor_can_approve_publication(
+                    &request.requested_by_principal,
+                    request.publisher_principal.as_ref(),
+                    effective_publisher,
+                    &actor.principal,
+                    actor.can_manage_modules,
+                );
+                actions.extend(derive_governance_request_actions(
+                    request,
+                    &authorization,
+                    approval_override_required,
+                    rejected_retry_allowed,
+                    can_approve,
+                ));
+            }
+            if full_slug_access && owner_binding.is_some() {
+                actions.push(governance_action(
+                    "owner_transfer",
+                    true,
+                    true,
+                    REGISTRY_OWNER_TRANSFER_REASON_CODES,
+                    true,
+                ));
+            }
+            if let Some(release) = latest_release.as_ref() {
+                match release.status.as_str() {
+                    "active" => actions.push(governance_action(
+                        "yank",
+                        true,
+                        true,
+                        REGISTRY_YANK_REASON_CODES,
+                        true,
+                    )),
+                    "yanked" => actions.push(governance_action(
+                        "unyank",
+                        true,
+                        true,
+                        REGISTRY_UNYANK_REASON_CODES,
+                        true,
+                    )),
+                    _ => {}
+                }
+            }
+            actions
+        } else {
+            derive_governance_actions(
+                latest_request.as_ref().map(|request| &request.snapshot),
+                latest_release.as_ref(),
+                owner_binding.as_ref(),
+                &validation_stages,
+            )
+        };
 
         Ok(Some(ModuleGovernanceLifecycleSnapshot {
             moderation_policy: ModuleGovernanceModerationPolicy {
@@ -350,7 +535,11 @@ impl SeaOrmModuleGovernanceService {
                 restriction_reason_code: None,
                 restriction_reason: String::new(),
             },
-            owner_binding,
+            owner_binding: if full_slug_access {
+                owner_binding
+            } else {
+                None
+            },
             latest_request: latest_request.map(|request| request.snapshot),
             latest_release,
             recent_events: recent_event_rows,

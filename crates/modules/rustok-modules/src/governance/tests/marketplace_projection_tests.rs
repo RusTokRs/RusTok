@@ -101,7 +101,18 @@ async fn marketplace_projection_reads_yanked_release_versions_in_the_owner() {
     }))
     .expect("marketplace entry");
 
-    let projected = SeaOrmModuleGovernanceService::new(database)
+    // An unrelated broken active release must not poison this candidate's
+    // metadata-only detail or list. No governance lifecycle tables are needed
+    // when no private viewer is admitted.
+    database.execute_unprepared("INSERT INTO registry_module_releases (id,slug,version,status,publisher_principal,default_locale,published_at) VALUES ('foreign','foreign_module','9.0.0','active','not-json','en',datetime('now'))").await.unwrap();
+    let service = SeaOrmModuleGovernanceService::new(database);
+    let detail = service
+        .apply_marketplace_detail_projection(entry.clone(), Some("en-US"), Some("en"), None)
+        .await
+        .unwrap();
+    assert!(detail.registry_lifecycle.is_none());
+    assert_eq!(detail.versions.len(), 1);
+    let projected = service
         .apply_marketplace_projection(vec![entry], Some("en-US"), Some("en"))
         .await
         .expect("owner projection");

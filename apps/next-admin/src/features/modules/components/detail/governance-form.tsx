@@ -561,10 +561,9 @@ export function GovernanceForm({
           {t('governance.no.request')}
         </p>
       )}
-      {module.registryLifecycle?.ownerBinding !== undefined && (
+      {module.registryLifecycle?.ownerBinding && (
         <p className='text-muted-foreground text-xs break-all'>
-          Registry owner:{' '}
-          {module.registryLifecycle.ownerBinding?.owner ?? 'Unbound'}
+          Registry owner: {module.registryLifecycle.ownerBinding.owner}
           {module.registryLifecycle.ownerBinding &&
             ` · revision ${module.registryLifecycle.ownerBinding.revision}`}
         </p>

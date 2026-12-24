@@ -295,6 +295,44 @@ pub enum ModuleMarketplaceError {
     InvalidContract,
 }
 
+/// Credential-limited request facts for a prospective private catalog viewer.
+/// This is not authorization: the host must match the exact live direct
+/// session and permission ceiling before creating governance actor authority.
+#[derive(Clone, Copy, Debug)]
+pub struct ModuleMarketplaceViewer<'a> {
+    pub tenant_id: uuid::Uuid,
+    pub user_id: uuid::Uuid,
+    pub session_id: uuid::Uuid,
+    pub permissions: &'a [rustok_api::Permission],
+}
+
+impl<'a> ModuleMarketplaceViewer<'a> {
+    pub fn from_authenticated_facts(
+        tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        session_id: uuid::Uuid,
+        grant_type: &str,
+        client_id: Option<uuid::Uuid>,
+        permissions: &'a [rustok_api::Permission],
+    ) -> Option<Self> {
+        if tenant_id.is_nil()
+            || user_id.is_nil()
+            || !rustok_api::AuthPrincipalKind::from_authenticated_facts(
+                grant_type, client_id, session_id,
+            )
+            .is_some_and(rustok_api::AuthPrincipalKind::is_direct_user)
+        {
+            return None;
+        }
+        Some(Self {
+            tenant_id,
+            user_id,
+            session_id,
+            permissions,
+        })
+    }
+}
+
 #[async_trait]
 pub trait ModuleMarketplaceCatalog: Send + Sync {
     async fn list(
@@ -302,9 +340,12 @@ pub trait ModuleMarketplaceCatalog: Send + Sync {
         query: ModuleMarketplaceQuery,
     ) -> Result<Vec<MarketplaceModule>, ModuleMarketplaceError>;
 
+    /// Public catalog facts are always separate from private lifecycle. The host
+    /// verifies this authenticated request against its live credential scope.
     async fn get(
         &self,
         slug: &str,
+        viewer: Option<ModuleMarketplaceViewer<'_>>,
         preferred_locale: Option<String>,
         fallback_locale: Option<String>,
     ) -> Result<Option<MarketplaceModule>, ModuleMarketplaceError>;

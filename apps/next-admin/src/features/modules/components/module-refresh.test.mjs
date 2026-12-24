@@ -11,6 +11,7 @@ import {
 import {
   admitsModuleCommand,
   isModuleRefreshCurrent,
+  marketplaceDetailForScope,
   moduleOrchestrationAvailability,
   readModuleOrchestration,
   reconcileModuleRegistry,
@@ -496,4 +497,34 @@ test('owner transfer and release review bind exact catalog lifecycle facts', () 
     ),
     null
   );
+});
+
+test('private marketplace lifecycle is visible only for an exact confirmed detail scope', () => {
+  const scope = { tenantId: 'tenant', expectedSessionId: 'session' };
+  const other = { ...scope };
+  const detail = {
+    slug: 'sample',
+    name: 'Sample',
+    registryLifecycle: {
+      latestRequest: { id: 'private' },
+      governanceActions: []
+    }
+  };
+  assert.equal(marketplaceDetailForScope(detail, scope, scope, true), detail);
+  for (const [observed, confirmed] of [
+    [other, true],
+    [scope, false],
+    [null, true]
+  ]) {
+    const redacted = marketplaceDetailForScope(
+      detail,
+      observed,
+      scope,
+      confirmed
+    );
+    assert.equal(redacted.slug, 'sample');
+    assert.equal(redacted.name, 'Sample');
+    assert.equal(redacted.registryLifecycle, undefined);
+  }
+  assert.equal(detail.registryLifecycle.latestRequest.id, 'private');
 });

@@ -988,7 +988,7 @@ modules-governance-request = Request
 modules-governance-reviewed-publisher = Reviewed publisher
 modules-governance-loading = loading…
 modules-governance-unavailable = unavailable
-modules-governance-no-request = No publish request is available for this module.
+modules-governance-no-request = No publish request is visible to this session.
 
 # RBAC Management
 rbac-title = Roles & Permissions

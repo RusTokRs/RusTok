@@ -500,7 +500,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                             locale,
                         );
                         let review_policy_lines_for_show = review_policy_lines.clone();
-                        let next_action_lines = registry_next_action_lines(
+                        let next_action_lines = if latest_registry_request.is_some() { registry_next_action_lines(
                             &module,
                             latest_registry_request.as_ref(),
                             latest_registry_release.as_ref(),
@@ -511,9 +511,9 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                 .map(|lifecycle| lifecycle.validation_stages.as_slice())
                                 .unwrap_or(&[]),
                             locale,
-                        );
+                        ) } else { Vec::new() };
                         let next_action_lines_for_show = next_action_lines.clone();
-                        let operator_command_lines = registry_operator_command_lines(
+                        let operator_command_lines = if latest_registry_request.is_some() { registry_operator_command_lines(
                             &module,
                             latest_registry_request.as_ref(),
                             latest_registry_release.as_ref(),
@@ -523,7 +523,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                 .as_ref()
                                 .map(|lifecycle| lifecycle.validation_stages.as_slice())
                                 .unwrap_or(&[]),
-                        );
+                        ) } else { Vec::new() };
                         let operator_command_lines_for_show = operator_command_lines.clone();
                         let live_api_action_lines = registry_live_api_action_lines(
                             &module,
@@ -1922,7 +1922,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                         {if latest_registry_request.is_none() && latest_registry_release.is_none() {
                                             view! {
                                                 <span class=registry_request_status_badge_classes("info")>
-                                                    {tr(locale, "No V2 activity yet", "Активности V2 пока нет")}
+                                                    {tr(locale, "No visible V2 activity", "Активность V2 не видна")}
                                                 </span>
                                             }.into_any()
                                         } else {
@@ -1936,7 +1936,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                                 {registry_owner_binding
                                                     .as_ref()
                                                     .map(|owner| owner.owner.clone())
-                                                    .unwrap_or_else(|| tr(locale, "No persisted owner binding", "Нет сохранённой связки владельца").to_string())}
+                                                    .unwrap_or_else(|| tr(locale, "No visible owner binding", "Связка владельца не видна").to_string())}
                                             </dd>
                                         </div>
                                         <div class="flex items-start justify-between gap-3">
@@ -1945,7 +1945,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                                 {registry_owner_binding
                                                     .as_ref()
                                                     .map(|owner| owner.bound_by.clone())
-                                                    .unwrap_or_else(|| tr(locale, "No owner transfer history", "Истории привязки владельца нет").to_string())}
+                                                    .unwrap_or_else(|| tr(locale, "No visible owner transfer history", "История привязки владельца не видна").to_string())}
                                             </dd>
                                         </div>
                                         <div class="flex items-start justify-between gap-3">
@@ -1954,7 +1954,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                                 {registry_owner_binding
                                                     .as_ref()
                                                     .map(|owner| owner.updated_at.clone())
-                                                    .unwrap_or_else(|| tr(locale, "No owner activity", "Активности по владельцу нет").to_string())}
+                                                    .unwrap_or_else(|| tr(locale, "No visible owner activity", "Активность владельца не видна").to_string())}
                                             </dd>
                                         </div>
                                         <div class="flex items-start justify-between gap-3">
@@ -1963,7 +1963,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                                 {latest_registry_request
                                                     .as_ref()
                                                     .map(|request| format!("{} · {}", request.id, humanize_token(&request.status)))
-                                                    .unwrap_or_else(|| tr(locale, "No publish request recorded", "Запросов на публикацию пока нет").to_string())}
+                                                    .unwrap_or_else(|| tr(locale, "No visible publish request", "Заявка на публикацию не видна").to_string())}
                                             </dd>
                                         </div>
                                         <div class="flex items-start justify-between gap-3">
@@ -1990,7 +1990,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                                 {latest_registry_request
                                                     .as_ref()
                                                     .map(|request| request.updated_at.clone())
-                                                    .unwrap_or_else(|| tr(locale, "No request activity", "Активности по запросу нет").to_string())}
+                                                    .unwrap_or_else(|| tr(locale, "No visible request activity", "Активность заявки не видна").to_string())}
                                             </dd>
                                         </div>
                                         <div class="flex items-start justify-between gap-3">
@@ -2012,7 +2012,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                                             format!(" · {}", release.published_at)
                                                         }
                                                     ))
-                                                    .unwrap_or_else(|| tr(locale, "No persisted release state", "Сохранённого состояния релиза нет").to_string())}
+                                                    .unwrap_or_else(|| tr(locale, "No visible release state", "Состояние релиза не видно").to_string())}
                                             </dd>
                                         </div>
                                     </dl>

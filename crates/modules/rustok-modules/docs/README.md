@@ -1909,7 +1909,19 @@ metadata in one owner snapshot; detail uses that same transaction for its
 lifecycle projection. Standalone lifecycle and exact request status also
 combine their owner, request, stage, retry and event facts in one committed
 snapshot. PostgreSQL uses read-only repeatable read; SQLite uses a transaction.
-No provider/storage IO is performed inside those transactions. Snapshot reads
+No provider/storage IO is performed inside those transactions. Registry
+release and artifact reads select only requested candidate slugs in bounded
+parameter pages. Empty candidate lists perform no registry scans; unrelated
+malformed releases cannot block an exact catalog detail. Provider-supplied
+lifecycle is discarded. Marketplace detail receives a prospective direct-user
+viewer at the host boundary; the host verifies the admitted session and
+permission ceiling before issuing an owner actor context. Manager/current
+owner receives slug lifecycle, an unbound request principal receives only its
+exact request history, and an authorized release publisher outside the slug
+authority receives only release-management state. No actor, OAuth, expired or
+unmatched scope, and unrelated users receive catalog metadata without private
+lifecycle. Actor-visible actions follow the same request and release rules
+as status and writes; null/redacted fields do not prove absence. Snapshot reads
 are not mutation authority or a substitute for reviewed CAS revisions.
 The same owner exposes one request-scoped publish-status snapshot for authorized
 status and approval-preview paths. The status projection loads only the

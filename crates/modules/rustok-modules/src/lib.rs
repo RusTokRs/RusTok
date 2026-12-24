@@ -624,7 +624,7 @@ pub use marketplace::{
     ModuleMarketplaceArtifactReleaseError, ModuleMarketplaceCatalog, ModuleMarketplaceEntry,
     ModuleMarketplaceError, ModuleMarketplaceEvidenceKind, ModuleMarketplaceEvidenceReference,
     ModuleMarketplaceQuery, ModuleMarketplaceRuntimeKind, ModuleMarketplaceVersion,
-    SharedModuleMarketplaceCatalog, normalize_module_marketplace_slug,
+    ModuleMarketplaceViewer, SharedModuleMarketplaceCatalog, normalize_module_marketplace_slug,
     normalize_module_registry_id,
 };
 pub use marketplace_content::{

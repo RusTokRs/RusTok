@@ -256,9 +256,101 @@ impl RegistryAuthority {
     }
 }
 
+/// Resolve private registry read authority from the exact admitted direct
+/// session and credential-limited permissions. A grant-only/internal context
+/// or consumer-supplied AuthContext without a matching live scope is not
+/// private read authority. Metadata-only marketplace reads can still proceed.
+pub(crate) async fn live_registry_read_authority(
+    db: &sea_orm::DatabaseConnection,
+    viewer: &rustok_modules::ModuleMarketplaceViewer<'_>,
+) -> Option<RegistryAuthority> {
+    use crate::services::rbac_request_scope::{
+        checked_permissions_for, credential_for, current_direct_user_identity,
+        ensure_scope_authority,
+    };
+    let (tenant, user) = (viewer.tenant_id, viewer.user_id);
+    let credential_matches = credential_for(&tenant, &user)
+        .flatten()
+        .is_some_and(|credential| {
+            credential.principal_kind == rustok_api::AuthPrincipalKind::DirectUser
+                && credential.session_id == viewer.session_id
+                && credential.typed().is_some()
+        });
+    let within_permission_ceiling = checked_permissions_for(&tenant, &user)
+        .ok()
+        .flatten()
+        .is_some_and(|permissions| {
+            viewer
+                .permissions
+                .iter()
+                .all(|permission| rustok_api::has_effective_permission(&permissions, permission))
+        });
+    if !credential_matches
+        || !within_permission_ceiling
+        || current_direct_user_identity() != Some((tenant, user))
+        || ensure_scope_authority(Some(db), &tenant, &user)
+            .await
+            .is_err()
+        || current_direct_user_identity() != Some((tenant, user))
+    {
+        return None;
+    }
+    Some(RegistryAuthority {
+        principal: RegistryPrincipalRef::user(user)?,
+        can_manage_modules: has_effective_permission(
+            viewer.permissions,
+            &Permission::MODULES_MANAGE,
+        ),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn prospective_catalog_viewer_is_not_private_authority_without_admitted_scope() {
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let session = Uuid::new_v4();
+        let permissions = [Permission::MODULES_MANAGE];
+        let viewer = rustok_modules::ModuleMarketplaceViewer::from_authenticated_facts(
+            tenant,
+            user,
+            session,
+            "direct",
+            None,
+            &permissions,
+        )
+        .expect("direct viewer");
+        assert!(
+            live_registry_read_authority(&sea_orm::DatabaseConnection::default(), &viewer)
+                .await
+                .is_none()
+        );
+        assert!(
+            rustok_modules::ModuleMarketplaceViewer::from_authenticated_facts(
+                tenant,
+                user,
+                session,
+                "client_credentials",
+                Some(Uuid::new_v4()),
+                &permissions,
+            )
+            .is_none()
+        );
+        assert!(
+            rustok_modules::ModuleMarketplaceViewer::from_authenticated_facts(
+                tenant,
+                user,
+                Uuid::nil(),
+                "direct",
+                None,
+                &permissions,
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn principal_constructors_reject_nil_or_empty_identities() {

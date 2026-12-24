@@ -1914,6 +1914,8 @@ try {
   const privateDownloadStart = registryPublishStatusControllerSource.indexOf("async fn download_publish_artifact(");
   const privateDownloadEnd = registryPublishStatusControllerSource.indexOf("/// POST /v2/catalog/publish/{request_id}/validate", privateDownloadStart);
   const privateDownloadSource = registryPublishStatusControllerSource.slice(privateDownloadStart, privateDownloadEnd);
+  const registryPrincipalSource = read("apps/server/src/services/registry_principal.rs");
+  const privateReadAuthority = registryPrincipalSource.slice(registryPrincipalSource.indexOf("pub(crate) async fn live_registry_read_authority("));
   const registryArtifactMiddlewareSource = read("apps/server/src/middleware/registry_artifact_access.rs");
   const downloadMiddlewareStart = registryArtifactMiddlewareSource.indexOf("RegistryOperation::ArtifactDownload => {");
   const downloadMiddlewareEnd = registryArtifactMiddlewareSource.indexOf("RegistryOperation::ManageMutation => {", downloadMiddlewareStart);
@@ -1927,7 +1929,9 @@ try {
     (privateDownloadSource.match(/publish_artifact_download_snapshot\(&request_id, &authority\)/g) ?? []).length !== 2 ||
     !privateDownloadSource.includes("read_verified_publish_artifact(") ||
     !privateDownloadSource.includes("if current != artifact") ||
-    !privateDownloadSource.includes("ensure_scope_authority(") ||
+    !privateDownloadSource.includes("live_registry_read_authority(") ||
+    !privateReadAuthority.includes("ensure_scope_authority(") ||
+    !privateReadAuthority.includes("credential.session_id == viewer.session_id") ||
     !privateDownloadSource.includes("CONTENT_DISPOSITION") ||
     /signed_download_url|require_remote_executor_access|VerifiedRegistryRunnerAccess/.test(privateDownloadSource) ||
     !downloadMiddlewareSource.includes("is_registry_session") ||
@@ -1958,8 +1962,15 @@ try {
     !statusProjection.includes("begin_snapshot_transaction(") ||
     !statusProjection.includes("rejected_request_retry_allowed(connection,") ||
     !lifecycleProjection.includes("begin_snapshot_transaction(") ||
-    !registryOwnerProjectionSource.includes("Self::published_artifact_contracts_for(connection, None)") ||
-    !registryOwnerProjectionSource.includes("Self::lifecycle_snapshot_on(&tx, &entry.slug)") ||
+    !registryOwnerProjectionSource.includes("Self::published_artifact_contracts_selected(connection, &selection)") ||
+    !registryOwnerProjectionSource.includes("RegistryReleaseSelection::Slugs(page)") ||
+    !registryOwnerProjectionSource.includes("Self::lifecycle_snapshot_for_actor_on(&tx, &entry.slug, actor)") ||
+    !registryOwnerProjectionSource.includes("entry.registry_lifecycle = None") ||
+    !registryOwnerProjectionSource.includes("governance_actor_can_manage_request_principals(") ||
+    !registryOwnerProjectionSource.includes("AND request_id = {}") ||
+    !catalogAdapterSource.includes("live_registry_read_authority(&self.db, viewer)") ||
+    !catalogAdapterSource.includes("actor.as_ref()") ||
+    !catalogAdapterSource.includes("current_direct_user_identity()") ||
     !catalogAdapterSource.includes(".apply_marketplace_detail_projection(") ||
     catalogAdapterSource.includes(".lifecycle_snapshot(")
   ) {

@@ -48,6 +48,16 @@ At the same time, the platform is still at an early stage, so maintaining runtim
    from one committed database snapshot per projection (PostgreSQL read-only
    repeatable read; SQLite transaction). This is read-point consistency, not
    a write fence; all mutations still require current owner CAS/authority.
+   Marketplace list is metadata-only; detail may expose lifecycle only for an
+   admitted live direct user matching the host credential scope. Module read
+   privilege or an OAuth/grant-only context alone is not governance authority.
+   A manager or currently bound owner sees slug lifecycle; an unbound exact
+   request principal sees only that request's history, and a former publisher
+   with retained release authority sees only that release's management facts,
+   never private request or owner history. Forbidden/absent lifecycle is not
+   proof of an unbound namespace. Actions use the same actor-aware request and
+   release policy as commands. Candidate slugs bound registry catalog queries,
+   so unrelated malformed releases cannot poison an otherwise valid detail.
 6. Remaining `artifact_url` / `artifact_path` outside registry governance are allowed only as part of the build/release subsystem and are not considered registry compatibility obligations.
 
 ## Consequences

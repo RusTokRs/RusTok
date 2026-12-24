@@ -261,7 +261,12 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   transport-neutral marketplace and governance reads. List, detail, lifecycle
   and exact request status each compose registry-owned facts in a committed
   transaction snapshot. The detail projection adds lifecycle on the same
-  connection, not a subsequent standalone read. Status transport must enforce
+  connection, not a subsequent standalone read. The runtime-only
+  `ModuleMarketplaceViewer` carries typed prospective session facts, not
+  authorization. The host verifies live direct scope and passes an owner actor
+  only for private lifecycle; metadata reads stay independent. Registry
+  version/artifact projection binds candidate slugs in bounded SQL pages.
+  Status transport must enforce
   management authority from that snapshot and a live direct user session;
   actor-less status is internal. Snapshots do not authorize later writes.
   `SeaOrmModuleGovernanceService::upload_publish_artifact_bytes` is the shared
