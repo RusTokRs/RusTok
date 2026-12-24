@@ -170,6 +170,8 @@ jobs:
           test ! -e "$RUNNER_TEMP/rejected"
       - name: Compile independent installer CLI identity probe
         run: cargo check --locked -p rustok-cli --bin rustok-cli --no-default-features --features content,digital-case
+      - name: Check Forum native storefront feature boundary
+        run: cargo check --locked -p rustok-forum-storefront --lib --no-default-features --features ssr
       - name: Compile signed PostgreSQL native install fixture without executing it
         if: github.event_name == 'workflow_dispatch'
         run: cargo check --locked -p rustok-installer-persistence --test postgres_base_distribution_import --no-default-features
