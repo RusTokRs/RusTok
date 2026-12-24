@@ -42,3 +42,10 @@ Translation tombstone when prior resource state exists; field clear retains
 the donor and does not emit a hard-delete tombstone. Cleanup works regardless
 of tenant Flex enablement and must fail closed if the selected participant or
 installed storage is unavailable. All operations use the caller transaction.
+
+`FlexGenericSchemaTransactionPort<T>` is the selected generic definition
+authority for Accounting documents and Taxonomy categories. It provides a
+portable active-definition snapshot or a scoped generation lease; the caller
+verifies the scope and keeps the transaction open through the owner write.
+The implementation uses the same bounded owner definition store and generation
+barrier as definition mutations. The schema-only port does not own donor values.

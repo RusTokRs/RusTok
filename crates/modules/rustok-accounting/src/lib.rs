@@ -73,7 +73,9 @@ pub use rustok_accounting_ports::{
     SETTLEMENT_PROVIDER_FEE_RULE,
 };
 #[cfg(feature = "server")]
+pub use services::document_fields::in_process_document_annotations_port;
+#[cfg(feature = "server")]
 pub use services::{
-    AccountingJournalService, document_fields, in_process_accounting_journal_runtime,
+    AccountingJournalService, in_process_accounting_journal_runtime,
     in_process_document_posting_port,
 };

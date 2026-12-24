@@ -2,7 +2,7 @@
 
 ## Public Modules
 
-`controllers`, `document_fields`, `domain`, `dto`, `error`, `events`, `migrations`, `module`,
+`controllers`, `domain`, `dto`, `error`, `events`, `migrations`, `module`,
 and `ports`.
 
 ## Platform Capability Bindings
@@ -199,11 +199,18 @@ means no classified posting; a failed read is not an empty result.
 Use the Flex attached entity type `accounting.document` with the posted
 Accounting journal transaction UUID as `entityId`. This applies to every
 journal document type. Flex owns definitions and validation. Accounting stores
-annotations separately and records the last authenticated editor. GraphQL
+annotations separately and records the last authenticated editor. The portable
+`AccountingDocumentAnnotationsPort<T>` is selected once by the host and uses
+the selected `FlexGenericSchemaTransactionPort<T>` on the same owner-admitted
+transaction. The native participant validates the returned tenant/donor schema
+and locks the Flex generation before touching annotations. The read, update,
+clear and editor proofs bind the exact document, locale and actor as applicable;
+foreign evidence or an unavailable participant fails closed. GraphQL
 `accountingDocumentAnnotationEditor(journalId:)` returns that user's ID to
 direct operators with `accounting:read` and `flex_entries:read` when both modules
 are enabled for the tenant. The query returns null for an unedited document.
-Annotation changes preserve the document date, source ID, journal number and
+Clear does not require an active definition or remove the journal; it retains
+the authenticated editor. Annotation changes preserve the document date, source ID, journal number and
 debit/credit lines.
 
 Use `createFieldDefinition` and other field-definition operations to configure

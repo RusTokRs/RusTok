@@ -147,7 +147,7 @@ mod-marketplace_commission = ["dep:rustok-marketplace-commission", "dep:rustok-m
 mod-marketplace_balance = ["dep:rustok-marketplace-balance", "dep:rustok-marketplace-balance-ports", "mod-marketplace_commission", "mod-accounting", "rustok-distribution/mod-marketplace_balance", "marketplace-balance-schema"]
 mod-marketplace_payout = ["dep:rustok-marketplace-payout", "dep:rustok-marketplace-payout-ports", "mod-marketplace_balance", "rustok-distribution/mod-marketplace_payout", "marketplace-payout-schema"]
 mod-marketplace = ["dep:rustok-marketplace", "dep:rustok-marketplace-ports", "mod-marketplace_seller", "mod-marketplace_listing", "mod-marketplace_allocation", "mod-marketplace_commission", "mod-marketplace_balance", "mod-marketplace_payout", "rustok-distribution/mod-marketplace"]
-mod-accounting = ["dep:rustok-accounting", "rustok-distribution/mod-accounting", "rustok-migrations/accounting-schema"]
+mod-accounting = ["dep:rustok-accounting", "dep:rustok-accounting-ports", "rustok-distribution/mod-accounting", "rustok-migrations/accounting-schema"]
 mod-moderation = ["dep:rustok-moderation", "rustok-distribution/mod-moderation", "rustok-migrations/moderation-schema"]
 mod-content   = ["dep:rustok-content", "rustok-content/graphql", "rustok-content-orchestration/mod-content", "rustok-distribution/mod-content", "rustok-migrations/content-schema"]
 mod-blog      = ["rustok-starter/mod-blog", "dep:rustok-blog", "dep:rustok-content", "mod-content", "mod-taxonomy", "rustok-content-orchestration/mod-blog", "rustok-distribution/mod-blog", "rustok-blog/runtime", "rustok-admin?/ui-blog", "rustok-storefront?/ui-blog", "blog-schema"]
@@ -264,6 +264,7 @@ rustok-marketplace-payout-ports = { workspace = true, optional = true }
 rustok-marketplace = { workspace = true, optional = true }
 rustok-marketplace-ports = { workspace = true, optional = true }
 rustok-accounting = { workspace = true, optional = true }
+rustok-accounting-ports = { workspace = true, optional = true }
 rustok-moderation = { workspace = true, optional = true }
 rustok-blog      = { workspace = true, optional = true }
 rustok-comments  = { workspace = true, optional = true }

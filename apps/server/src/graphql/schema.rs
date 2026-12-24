@@ -244,6 +244,16 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
         )
         .with_donor_values_port(graphql_runtime_inputs.shared_get())
         .with_category_runtime(graphql_runtime_inputs.shared_get());
+        #[cfg(feature = "mod-accounting")]
+        let attached_values = attached_values.with_accounting_annotations(
+            graphql_runtime_inputs
+                .shared_get::<Option<
+                    rustok_accounting_ports::SharedAccountingDocumentAnnotationsPort<
+                        sea_orm::DatabaseTransaction,
+                    >,
+                >>()
+                .unwrap_or_else(|| graphql_runtime_inputs.shared_get()),
+        );
         #[cfg(feature = "mod-product")]
         let attached_values = attached_values.with_product_ports(
             graphql_runtime_inputs

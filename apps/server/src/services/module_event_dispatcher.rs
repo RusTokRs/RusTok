@@ -926,6 +926,45 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     )?;
     let db = runtime_ctx.db_clone();
 
+    #[cfg(all(feature = "mod-flex", feature = "mod-accounting"))]
+    if registry.contains("flex") && registry.contains("accounting") {
+        type Schema =
+            flex_ports::SharedFlexGenericSchemaTransactionPort<sea_orm::DatabaseTransaction>;
+        type Owner = rustok_accounting_ports::SharedAccountingDocumentAnnotationsPort<
+            sea_orm::DatabaseTransaction,
+        >;
+        // An explicit disabled provider is authoritative: do not rebuild a
+        // local service behind it. Bind the selected pair only at composition.
+        let schema = runtime_ctx
+            .shared_get::<Option<Schema>>()
+            .or_else(|| runtime_ctx.shared_get::<Schema>().map(Some))
+            .or_else(|| extensions.get::<Option<Schema>>().cloned())
+            .or_else(|| extensions.get::<Schema>().cloned().map(Some))
+            .unwrap_or_else(|| Some(flex::in_process_generic_schema_transaction_port()));
+        let owner = runtime_ctx
+            .shared_get::<Option<Owner>>()
+            .or_else(|| runtime_ctx.shared_get::<Owner>().map(Some))
+            .or_else(|| extensions.get::<Option<Owner>>().cloned())
+            .or_else(|| extensions.get::<Owner>().cloned().map(Some))
+            .unwrap_or_else(|| {
+                schema
+                    .clone()
+                    .map(rustok_accounting::in_process_document_annotations_port)
+            });
+        runtime_ctx.shared_insert(schema.clone());
+        runtime_ctx.shared_insert(owner.clone());
+        extensions.insert(schema.clone());
+        extensions.insert(owner.clone());
+        if let Some(schema) = schema {
+            runtime_ctx.shared_insert(schema.clone());
+            extensions.insert(schema);
+        }
+        if let Some(owner) = owner {
+            runtime_ctx.shared_insert(owner.clone());
+            extensions.insert(owner);
+        }
+    }
+
     #[cfg(feature = "mod-taxonomy")]
     if registry.contains("taxonomy") {
         use flex_ports::SharedFlexGenericAttachedValuesTransactionPort;

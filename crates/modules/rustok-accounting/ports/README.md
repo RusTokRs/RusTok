@@ -38,3 +38,14 @@ explicit raw posting of the correction can represent its actual amount. The
 latter does not establish an Accounting-linked document refund or automatically
 reconcile the original. No dispatch, new persistence or generalized refund
 routing is introduced by this publication.
+
+## Document annotations
+
+`AccountingDocumentAnnotationsPort<T>` is the selected native read/update/clear
+and last-editor boundary for `accounting.document`. The caller admits the tenant,
+Accounting and Flex and supplies the direct actor and existing transaction.
+Accounting owns value storage and obtains the selected Flex schema within that
+transaction. Verify the exact scope, locale and actor of the returned proof
+before commit. Clear retains the journal and attribution even when definitions
+are inactive. This contract does not import Flex or Accounting runtimes,
+SeaORM or storage entities.

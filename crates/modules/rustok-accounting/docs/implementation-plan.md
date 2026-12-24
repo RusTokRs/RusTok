@@ -59,7 +59,25 @@ find and inspect a journal, reverse a posting and request trial balance.
 The optional Flex integration exposes `accounting.document` through the
 existing field-definition and attached-value operations. Accounting owns
 the value and locale storage by posted journal UUID. Read/write permissions
-apply in both modules. See [Document custom fields](../CRATE_API.md#document-custom-fields).
+apply in both modules. The selected native value/attribution port consumes a
+portable generic Flex schema port, with exact scope, locale and authenticated
+actor evidence, read snapshot, same transaction schema fence and rollback.
+No concrete Flex runtime dependency is added outside isolated tests; posted
+ledger facts remain immutable. CodeGraph identified the host read/update/clear
+and Accounting attribution resolver; source verification now rejects direct
+host owner construction. Explicit missing providers fail closed rather than
+selecting another local participant. Verification: 37 SQLite/unit/GraphQL
+tests and 3 isolated PostgreSQL cases passed, including exact locale and
+tenant, a previously unused `sr-Latn-RS` value with the English row unchanged,
+rejection of `und` and noncanonical tags, schema-generation contention,
+foreign schema and receipt rejection,
+transaction rollback, all-definition deactivation and journal invariance.
+The native arbitrary-locale test does not claim live Tenant registration or
+Channel-specific policy; those remain the common language acceptance gate.
+The locked server library profile `mod-flex,mod-accounting,mod-digital_key`
+compiled; the FBA table/layout, multilingual and standalone source guards,
+documentation and staged architecture gate passed.
+See [Document custom fields](../CRATE_API.md#document-custom-fields).
 
 ## Verification
 

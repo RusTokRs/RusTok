@@ -516,7 +516,7 @@ where
     Ok(CustomFieldsSchema::new(definitions))
 }
 
-async fn read_active_definition_rows<C: ConnectionTrait>(
+pub(crate) async fn read_active_definition_rows<C: ConnectionTrait>(
     connection: &C,
     tenant_id: Uuid,
     entity_type: &str,

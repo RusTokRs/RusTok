@@ -64,6 +64,8 @@ mod product_schema_read;
 pub mod registry;
 #[cfg(feature = "server")]
 pub mod rest;
+#[cfg(feature = "attached")]
+mod schema_transaction;
 #[cfg(feature = "server")]
 pub mod schema_translation;
 #[cfg(feature = "server")]
@@ -102,6 +104,8 @@ pub use module::FlexModule;
 pub use product_schema_read::FlexProductSchemaReadService;
 #[cfg(feature = "attached")]
 pub use rustok_api::impl_field_definition_source;
+#[cfg(feature = "attached")]
+pub use schema_transaction::in_process_generic_schema_transaction_port;
 
 #[cfg(feature = "attached")]
 pub use attached::{

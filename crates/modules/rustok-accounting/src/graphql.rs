@@ -1,18 +1,19 @@
 use std::time::Duration;
 
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
+use rustok_accounting_ports::{AccountingAnnotationScope, SharedAccountingDocumentAnnotationsPort};
 use rustok_api::{
     AuthContext, Permission, PortActor, PortContext, PortErrorKind, TenantContext,
     context::AuthPrincipalContext,
-    graphql::{GraphQLError, require_module_enabled, require_modules_enabled},
+    graphql::{
+        GraphQLError, GraphqlRuntimeInputs, require_module_enabled, require_modules_enabled,
+    },
     has_effective_permission,
 };
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
 
-use crate::{
-    AccountingJournalService, JournalListQuery, JournalSummary, document_fields::AccountingDocument,
-};
+use crate::{AccountingJournalService, JournalListQuery, JournalSummary};
 
 #[derive(Default)]
 pub struct AccountingQuery;
@@ -182,18 +183,40 @@ impl AccountingQuery {
             ));
         }
         require_modules_enabled(ctx, &["accounting", "flex"]).await?;
-        AccountingDocument {
+        let scope = AccountingAnnotationScope {
             tenant_id: tenant.id,
             journal_id,
-        }
-        .last_editor(ctx.data::<DatabaseConnection>()?)
-        .await
-        .map_err(|error| match error {
-            rustok_core::field_schema::FlexError::NotFound(_) => {
-                FieldError::not_found("Accounting document was not found")
-            }
-            _ => FieldError::internal_error("Accounting document attribution is unavailable"),
-        })
+        };
+        let inputs = ctx.data::<GraphqlRuntimeInputs>()?;
+        let provider = inputs
+            .shared_get::<Option<SharedAccountingDocumentAnnotationsPort<DatabaseTransaction>>>()
+            .unwrap_or_else(|| {
+                inputs.shared_get::<SharedAccountingDocumentAnnotationsPort<DatabaseTransaction>>()
+            })
+            .ok_or_else(|| {
+                FieldError::internal_error("Selected Accounting annotation provider is unavailable")
+            })?;
+        let tx = ctx
+            .data::<DatabaseConnection>()?
+            .begin()
+            .await
+            .map_err(|_| {
+                FieldError::internal_error("Accounting document attribution is unavailable")
+            })?;
+        let actor = provider
+            .last_editor_on(&tx, scope)
+            .await
+            .and_then(|proof| proof.verify(scope))
+            .map_err(|error| match error.kind {
+                PortErrorKind::NotFound => {
+                    FieldError::not_found("Accounting document was not found")
+                }
+                _ => FieldError::internal_error("Accounting document attribution is unavailable"),
+            })?;
+        tx.commit().await.map_err(|_| {
+            FieldError::internal_error("Accounting document attribution is unavailable")
+        })?;
+        Ok(actor)
     }
 }
 

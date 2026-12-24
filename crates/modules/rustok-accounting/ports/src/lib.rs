@@ -1,5 +1,7 @@
 //! Published document and raw journal contracts owned by Accounting.
 
+pub mod annotations;
+pub use annotations::*;
 pub mod journal;
 pub mod journal_dto;
 pub mod journal_validation;

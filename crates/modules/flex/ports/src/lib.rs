@@ -4,6 +4,7 @@ mod attached_values;
 mod definitions;
 mod generic_attached;
 mod policy;
+mod schema_transaction;
 
 #[cfg(any(feature = "grpc-client", feature = "grpc-server"))]
 pub mod grpc;
@@ -22,6 +23,7 @@ pub use policy::{
     FlexAttachedFieldPolicy, FlexAttachedFieldPolicyError, FlexAttachedFieldPolicyResolution,
     FlexAttachedFieldPolicyResult, FlexDataClassification,
 };
+pub use schema_transaction::*;
 
 pub const MAX_FLEX_ATTACHED_FIELDS: usize = 50;
 pub const PRODUCT_ENTITY_TYPE: &str = "product";

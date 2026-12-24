@@ -207,6 +207,23 @@ not introduced as a second local standard. Do not declare an independent
 provider, gRPC deployment or cross-process atomicity verified merely because
 the source shape is uniform.
 
+Final behavioral acceptance is a separate gate from layout and static checks.
+For every reviewed owner relationship, retain the actual selected-provider
+positive and negative tests and exercise the affected business operation via
+its mounted host API; include tenant and permission isolation, failure,
+retry/replay and rollback where applicable. Record unsupported/untested
+profiles explicitly. Repeat the [dynamic language lifecycle matrix](../../crates/modules/flex/docs/implementation-plan.md#mandatory-dynamic-language-and-locale-lifecycle-acceptance)
+for all Flex donors and all other owners with localized domain data: install a
+previously unconfigured valid Tenant locale at runtime, author and read the
+translation, switch default/fallback, disable/re-enable and verify existing
+data, tenant scope and parity of supported mounted clients. Explicitly
+resolve the [Channel language policy gap](../../crates/modules/rustok-channel/docs/implementation-plan.md#channel-language-policy-gap)
+and verify the Tenant-wide authoring set versus selected Channel publication
+subsets and their own defaults before marking locale behavior conformant.
+Do not certify
+multilingual behavior solely from existing locale fixtures, a static check
+or a successful build.
+
 The active migration excludes the separately managed Automation/Workflow
 work; their rows remain deferred and visible, not silently certified. Apply
 the same target standard when their separately managed scope is integrated.
@@ -554,9 +571,9 @@ Never regenerate over an existing owner to bring its code up to date.
 
 **Inventory on 2026-12-24, including Commerce, Bundles, Relations and Marketplace Listing → Product cutovers and portable Product schema/Media/Shipping Profile contracts, selected native UI Product readers and Product Taxonomy / Category Image, selected Product command/schema/Media and checkout public contracts.**
 The full inventory counts 70 native owners (including separately maintained
-Automation and Workflow), 39 nested ports packages, 86 import pairs targeting
+Automation and Workflow), 39 nested ports packages, 87 import pairs targeting
 ports and 34 targeting owner roots. The reviewed slice excludes those two
-owners: 68 owners, 38 ports packages, 85 public and 33 owner-root import pairs.
+owners: 68 owners, 38 ports packages, 86 public and 33 owner-root import pairs.
 The four historical Auth/Product/Commerce/Forum → Flex pairs are migration-only
 under the [MP-05 consolidation correction](../modules/module-presets-plan.md#mp-05-flex-owner-consolidation-correction-2026-12-08).
 Thus 29 other owner-root pairs remain for serving/composition/schema classification;
@@ -675,10 +692,10 @@ It does not change delivery order, module selection or FBA readiness.
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 8 | 0 | 3 | 6 |
-| Stock Optional | 47 | 24 | 44 | 69 | 27 |
+| Stock Optional | 47 | 24 | 44 | 70 | 27 |
 | Additional profile owners | 9 | 7 | 17 | 13 | 0 |
 | Outside reviewed profiles | 1 | 0 | 2 | 1 | 1 |
-| **Total** | **70** | **39** | **63** | **86** | **34** |
+| **Total** | **70** | **39** | **63** | **87** | **34** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -765,7 +782,7 @@ counting and paging. Include a missing eligible row in the comparison.
 
 | Module and plan | Example boundary | Requires | Imports | Layout | Review status | Next check |
 | --- | --- | --- | --- | --- | --- | --- |
-| [`accounting`](../../crates/modules/rustok-accounting/docs/implementation-plan.md) [ports](../../crates/modules/rustok-accounting/ports/Cargo.toml) | [`AccountingDocumentPostingPort`](../../crates/modules/rustok-accounting/ports/src/lib.rs) | — | — | Pass | [Pilot](#first-command-through-the-selected-provider) | Pilot covers posting and repeat delivery. Check journal disclosure separately.  Published raw journal/read/storno and exact evidence validation alongside the existing document-posting contract; Balance consumes the selected portable pair. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): document annotation read/write/clear uses concrete AccountingDocument from the host; publish the selected annotation boundary without moving journal-owned storage. |
+| [`accounting`](../../crates/modules/rustok-accounting/docs/implementation-plan.md) [ports](../../crates/modules/rustok-accounting/ports/Cargo.toml) | [`AccountingDocumentPostingPort`](../../crates/modules/rustok-accounting/ports/src/lib.rs), [`AccountingDocumentAnnotationsPort`](../../crates/modules/rustok-accounting/ports/src/annotations.rs) | — | **P** flex | Pass | [Pilot](#first-command-through-the-selected-provider) | Pilot covers posting and repeat delivery. Check journal disclosure separately.  Published raw journal/read/storno and exact evidence validation alongside the existing document-posting contract; Balance consumes the selected portable pair. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): document annotations and editor attribution now use one selected Accounting owner port, which consumes the selected generic Flex schema port in the same transaction; no journal-owned storage moved. Exact tenant/locale/actor evidence and rollback preserve the posted facts. |
 | [`ai`](../../crates/modules/rustok-ai/docs/implementation-plan.md) | [`AiOrderStatusReader`](../../crates/modules/rustok-ai/src/ports/order_status_reader.rs) | — | **R** alloy | No package | Queued | Check effective order_status intent and current grants before enrichment. |
 | [`alloy`](../../crates/modules/alloy/docs/implementation-plan.md) | [`AlloyPublishedRhaiSourceProvider`](../../crates/modules/alloy/src/runner/import.rs) | — | **R** modules | No package | Review | Verify only approved revisions run under current grants. |
 | [`automation`](../../crates/modules/rustok-automation/docs/implementation-plan.md) | [Webhook admission](../../crates/modules/rustok-automation/src/webhook.rs) | workflow | **P** workflow / **R** tenant | No package | Review | Check host selection of Tenant lookup, scenario submission, denial and retry after withdrawal. |
@@ -782,7 +799,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`deal`](../../crates/modules/rustok-deal/docs/implementation-plan.md) | [`DealSearchProjectionSource`](../../crates/modules/rustok-deal/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether deal records may enter public Search. Verify the approved scope or exclusion. |
 | [`docs`](../../crates/modules/rustok-docs/docs/implementation-plan.md) | [`DocsSearchProjectionSource`](../../crates/modules/rustok-docs/src/search_projection.rs) | flex | **P** search | No package | Review | Check document access after revision changes and Flex field updates. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): Flex is a manifest requirement; DOCS-04 has no verified live backend Flex caller yet. |
 | [`finance`](../../crates/modules/rustok-finance/docs/implementation-plan.md) | [`FinanceSearchProjectionSource`](../../crates/modules/rustok-finance/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether financial records may enter public Search. Verify the approved scope or exclusion. |
-| [`flex`](../../crates/modules/flex/docs/implementation-plan.md) [ports](../../crates/modules/flex/ports/Cargo.toml) | [`FlexAttachedSchemaReadPort`](../../crates/modules/flex/ports/src/lib.rs), [`FlexAttachedValuesTransactionPort`](../../crates/modules/flex/ports/src/attached_values.rs) | — | — | Pass | Partial | [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): six registered donors; Order values closed, Product values and schema ports partly selected, Forum and Auth/User ordinary value paths migrated; Taxonomy Category selected generic values, revision and hard-delete cleanup now implemented. Accounting annotations, definition authority, policy/Translation, Tenant and standalone reference semantics remain. The strict graph second pass requires a complete refreshed index. [Uniform Flex donor standard and conformity queue](../../crates/modules/flex/docs/implementation-plan.md#uniform-donor-conformity-queue): single historical definition adapter, canonical DTOs and schema fence; remaining owner-by-owner and scaffold evidence tracked explicitly. |
+| [`flex`](../../crates/modules/flex/docs/implementation-plan.md) [ports](../../crates/modules/flex/ports/Cargo.toml) | [`FlexAttachedSchemaReadPort`](../../crates/modules/flex/ports/src/lib.rs), [`FlexAttachedValuesTransactionPort`](../../crates/modules/flex/ports/src/attached_values.rs) | — | — | Pass | Partial | [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): six registered donors; Order values closed, Product values and schema ports partly selected, Forum and Auth/User ordinary value paths migrated; Taxonomy Category selected generic values, revision and hard-delete cleanup now implemented. Accounting annotations now use selected owner and Flex generic schema ports. Shared definition command authority, remaining schema selection, policy/Translation, Tenant and standalone reference semantics remain. The strict graph second pass requires a complete refreshed index. [Uniform Flex donor standard and conformity queue](../../crates/modules/flex/docs/implementation-plan.md#uniform-donor-conformity-queue): single historical definition adapter, canonical DTOs and schema fence; remaining owner-by-owner and scaffold evidence tracked explicitly. Mandatory [dynamic language acceptance](../../crates/modules/flex/docs/implementation-plan.md#mandatory-dynamic-language-and-locale-lifecycle-acceptance) verifies live Tenant language addition/default/disable/re-enable, exact authoring and fallback across all donor profiles; scoped static/build evidence is insufficient. |
 | [`forms`](../../crates/modules/rustok-forms/docs/implementation-plan.md) | [Submission intake](../../crates/modules/rustok-forms/docs/README.md) | email | **P** email | No package | Review | Check persisted submission and Email retry without duplicate intake. |
 | [`forum`](../../crates/modules/rustok-forum/docs/implementation-plan.md) | [`ForumModerationReportPort`](../../crates/modules/rustok-forum/src/moderation_report.rs) | content, events, media, taxonomy | **P** channel, flex, media, profiles, reactions, search / **R** flex, moderation, notifications | No package | Partial | Profiles mention contract, portable richtext/content and Reactions cutovers verified; Moderation and Notifications remain runtime imports; the Flex owner root is historical migration-only (MP-05). Selected native Flex storage covers admitted administration, ordinary Topic create/edit/import and bounded detail/list projections via one host binding; the serving feature no longer activates Flex attached runtime. Reversible deletion and visibility verified; remote evidence open. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): ordinary Topic paths migrated following the inventory; separate schema/locale/lifecycle review stays open. |
 | [`fulfillment`](../../crates/modules/rustok-fulfillment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-fulfillment/ports/Cargo.toml) | [`ShippingOptionReadPort`](../../crates/modules/rustok-fulfillment/ports/src/lib.rs) | — | — | Pass | Partial | Cart consumes a selected shipping reader through the public contract; 108 scoped tests include missing owner, wrong scope/currency, timeout and rollback. Other Fulfillment consumers remain reviewable. |

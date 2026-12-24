@@ -1,5 +1,45 @@
 # Implementation plan for `rustok-channel`
 
+## Channel language policy gap
+
+Discovered during Flex/FBA dynamic language acceptance (2026-12-25).
+Tenant is authoritative for the installed/enabled locale set and tenant
+authoring/default policy. Current Channel has localized names and URL
+segments, a locale routing predicate and per-channel/target URL-prefix
+override. However, the mounted
+[site language selection](../../../../apps/server/src/graphql/types.rs)
+returns Tenant's entire enabled set and default even with Channel context;
+the [host locale middleware](../../../../apps/server/src/middleware/locale.rs)
+constrains to Tenant. No Channel-owned allowed-locale set or Channel default
+was identified in the published owner contract. This is a functional gap,
+not evidence that existing localized URLs define a language policy.
+Both host consumers currently construct `TenantService` despite the
+composition root already publishing the selected `TenantLocalePolicyPort`;
+make the selected Tenant authority the common input for the two-level
+policy before introducing the Channel projection. No direct owner fallback.
+
+Proposed next step, subject to owning ADR/contract reconciliation: Channel
+owns a delivery subset of Tenant-enabled canonical language identities and a
+default/fallback within that subset, while administrative authoring may use
+the full admitted Tenant set. Define explicit inheritance versus configured
+subset and handle Tenant disable/default changes without silently widening a
+configured Channel or deleting translations. Resolve Channel identity and
+locale predicates without a circular locale/channel selection. If a
+Channel serves multiple targets, agree whether target-specific narrowing is
+supported rather than silently conflating targets with Channels.
+
+Acceptance: five Tenant locales; one-language website, two-language store,
+three-language mobile Channel (including a script/region variant), all
+authorized via selected Channel + Tenant FBA authorities and real mounted
+GraphQL/client requests. Installing a previously unconfigured Tenant locale
+does not widen explicit Channel sets. Test canonical script/region identities,
+per-Channel default and fallback, denied unsupported locale, disable/re-enable
+without data loss, tenant isolation, channel switch, cache invalidation, and
+URL/locale-selector/hreflang behavior on supported clients. Keep old inherited
+policies compatible and fail closed on a mismatched selected Channel.
+See [dynamic language acceptance](../../flex/docs/implementation-plan.md#mandatory-dynamic-language-and-locale-lifecycle-acceptance).
+
+
 ## Channel lifecycle and invariant hardening (2026-11-26)
 
 Landed in code, **not compiled or executed** in the authoring sandbox (no Rust

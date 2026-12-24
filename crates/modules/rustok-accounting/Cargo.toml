@@ -17,6 +17,7 @@ server = [
     "dep:async-graphql",
     "dep:axum",
     "dep:chrono",
+    "dep:flex-ports",
     "dep:rustok-api",
     "dep:rustok-web",
     "dep:serde",
@@ -33,6 +34,7 @@ async-graphql = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
+flex-ports = { workspace = true, optional = true }
 rustok-accounting-ports.workspace = true
 rustok-api = { workspace = true, features = ["runtime", "server"], optional = true }
 rustok-core = { workspace = true, optional = true }
@@ -48,6 +50,7 @@ utoipa = { workspace = true, features = ["uuid", "chrono"], optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+flex = { workspace = true, features = ["attached"] }
 tower = { workspace = true, features = ["util"] }
 
 [package.metadata.docs.rs]
