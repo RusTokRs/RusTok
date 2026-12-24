@@ -863,6 +863,82 @@ duplicating general ecosystem reports or expanding default gates.
 D07.4 itself remains open; the three slices are not a proof of platform
 tenant isolation.
 
+### D06: initial executable security classification and redacted projection — 2026-12-24
+
+Input main: `78af5be894f697490f74f6aea6c1fd2cb6aa6d09`.
+Maintainer continued with a separate security view after three verified
+native D07.4 authority checks. This is a selection of existing diagnostics,
+not another scanner or an external-report merger. It does not activate
+the experimental CodeQL model or change scheduled CI.
+
+- The canonical executable catalog assigns one explicit primary
+  `SecurityFamily` to 33 audited IDs (32 native, one optional compiler
+  `P-RUST-STATIC-MUT-REFERENCE`, 12 of the 33 contract-review only).
+  Authorization, memory safety, FFI, injection, network/filesystem,
+  resource safety, error security, information exposure and deployment
+  security are initial review families. Ordinary performance, redundant
+  syntax, generic error/style patterns and unreviewed owner-only entries
+  are **not selected**, not certified safe. No rule IDs were renumbered;
+  confidence, impact, evidence and existing scope remain independent.
+  The ordinary 834-entry coverage report is unchanged.
+  `coverage --security [--json]` lists the executable selected rules
+  with family, producer and contract-review status, and explicitly counts
+  the 601 unclassified owner-review catalog entries. No claim of complete
+  D07 family coverage, secret discovery, cryptographic proof or dependency
+  scanning is made.
+- `doctor security` (standalone, shared CLI library and xtask's existing
+  dispatch) applies that catalog filter before comparison of Git baseline
+  multiset identities. It automatically includes classified contract-review
+  candidates. Same discovery/worker/source limits and rule/ignore,
+  severity, confidence and optional cargo-diagnostics selectors; nonsecurity
+  explicit `--rule` IDs are rejected. Existing staged/compiler and
+  only-new/compiler constraints remain.
+- Text, JSON (`scope: security_review`), summary, CSV and Markdown use the
+  same report pipeline; redact source snippets, dynamic message/fix and
+  incomplete-source details **after** comparing existing finding
+  identities and before report retention. Preserve rule name, ID,
+  severity/confidence, evidence kind, displayed location and line. Static
+  family-labelled review message points to local source/catalog; displayed
+  paths escape control/bidirectional characters and spreadsheet formula
+  prefixes. Security execution errors do not expose source-derived
+  details. Patches, suggestions and GitHub annotations are explicitly
+  unavailable in this redacted projection. Source path/location metadata
+  is retained; reports still need appropriate handling.
+- Default security view is advisory. Explicit security `--strict` /
+  `--fail-on` uses only high-confidence **code-quality-scope** classified
+  findings and returns 2 for incomplete gated source analysis or failed
+  imported compiler build. Classified contract advisories are visible but
+  never blocking. Ordinary hygiene and its explicit inclusive advisory
+  restrictions are unchanged. No candidate is declared a confirmed
+  vulnerability by severity/confidence alone.
+
+**Verification:** four new focused tests (three CLI, one path rendering)
+and legacy catalog CLI test passed. The CLI tests cover selective mixed
+scope, redaction with synthetic credential-shaped literals in JSON,
+CSV, Markdown and text, strict/advisory separation, focused rules,
+ignored findings, empty and incomplete source reports, one optional
+compiler signal, nonsecurity compiler filter, sanitized capture error,
+staged versus changed inputs, and exact `--only-new` identity comparison
+before redaction. Scoped Clippy/fmt, docs, remediation and strict delta
+passed without a full package/workspace test run. On the real server
+scope, 410 Rust files / 129 inclusive findings / no parse failures,
+legacy hygiene and ordinary catalog JSON are byte-for-byte unchanged.
+The security projection reports 16 findings, exactly the classified
+subset by original rule ID, title, severity, confidence, location and
+evidence; reports at one/four workers are byte-identical. Nine are
+information-exposure reviews, three authorization, two memory-safety,
+one injection and one deployment-security review. These numbers are
+source review observations, not a count of actual vulnerabilities. The
+xtask entrypoint directly calls the shared library; it was not separately
+rebuilt in this checkpoint.
+
+D06.3's initial selectable projection is implemented. D06.1's complete
+owner-review/family inventory, D06.2 richer evidence classification and
+D06.4/5 any safe additional report formats and expanded acceptance
+remain open. Do not reintroduce raw source into security outputs to
+complete a checklist. D07–D08 remain evidence-driven; no blanket rule
+count or new static-analysis engine is approved.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
@@ -8753,10 +8829,10 @@ useful diagnostics preserved, verified defects fixed, no unnecessary new layers.
 
 ### D06 — Code Security classification and reporting
 
-Deferred pending the ecosystem comparison above. Classification of existing
-Doctor-owned evidence may be useful; a separate Doctor security mode and
-report adapters are optional candidates, not a requirement to reproduce
-or consolidate external scanner output.
+The initial redacted security projection is implemented after the
+ecosystem comparison above. Classification is incremental; report adapters
+remain optional and do not need to reproduce or consolidate external
+scanner output.
 
 - [ ] D06.1 — Inventory existing source/compiler/owner-review security rules;
   classify them in the canonical executable catalog without renumbering IDs

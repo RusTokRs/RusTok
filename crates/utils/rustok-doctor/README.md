@@ -8,6 +8,9 @@ same library.
 
 ```text
 cargo xtask doctor coverage
+cargo xtask doctor coverage --security --json
+cargo xtask doctor security --all
+cargo xtask doctor security --changed --only-new --strict
 cargo xtask doctor hygiene --crate product
 cargo xtask doctor hygiene --crate blog --rule P-RUST-CHAR-COUNT-FOR-LIMIT
 cargo xtask doctor hygiene --changed
@@ -38,6 +41,35 @@ checks narrow, verifiable and distinct from owner tests/audits.
 The [ecosystem scope decision](docs/implementation-plan.md#scope-decision-complement-the-ecosystem--2026-12-24)
 governs future work; candidate external tools are not claimed as shipped
 integrations.
+
+## Security review
+
+```text
+cargo xtask doctor security --crate product
+cargo xtask doctor security --changed --only-new --json
+cargo xtask doctor security --staged
+cargo xtask doctor coverage --security --json
+```
+
+The security command projects the same existing diagnostics through an
+explicit initial security-family classification in the executable catalog.
+It includes classified contract-review advisories automatically. It is
+not a new analyzer, vulnerability proof, or aggregator of CodeQL and other
+external reports. The ordinary hygiene command, reports and gate policy
+are unchanged. The security report retains stable IDs, rule names, impact,
+confidence, evidence kind, displayed path and line; source snippets,
+dynamic messages and suggestions are omitted deliberately. A family label
+and catalog reference guide local inspection. Use a local ordinary hygiene
+report if full source evidence is needed and handle it as sensitive data.
+
+The existing selectors and JSON, CSV, Markdown and text reports work in
+security review. A manually requested `--strict` or `--fail-on` gates
+only classified high-confidence code-quality findings and incomplete
+analysis; contract-review findings remain nonblocking. It is not a
+replacement for the full hygiene gate. Security review deliberately
+rejects patches, suggestions and GitHub annotations. No scheduled CI
+trigger or default gate is changed. See the [owner contract](docs/README.md#security-review-projection)
+for report semantics and limitations.
 
 ## Current scope: code quality, not business contracts
 

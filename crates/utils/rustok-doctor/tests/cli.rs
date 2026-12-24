@@ -7200,3 +7200,332 @@ fn channel_auth_fact_tenant_binding_is_opt_in_contract_review() {
         2
     );
 }
+
+#[test]
+fn security_projection_redacts_and_preserves_independent_scope() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = r#"fn insecure() {
+    let token = "SYNTHETIC_SECURITY_TEST_SECRET"; reqwest::Client::builder().danger_accept_invalid_certs(true);
+    let _ = unsafe { 42 };
+}
+fn admission(scope: PermissionScope) -> bool {
+    match scope { PermissionScope::None => true, _ => false }
+}
+"#;
+    fs::write(root.join("test-source.rs"), source).unwrap();
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "test-source.rs",
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let inclusive: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("SYNTHETIC_SECURITY_TEST_SECRET"));
+    let output = doctor(
+        root,
+        &[
+            "security",
+            "--path",
+            "test-source.rs",
+            "--json",
+            "--csv",
+            "security.csv",
+            "--markdown-report",
+            "security.md",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "security_review");
+    let expected = inclusive["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| rustok_doctor::security_family(o["pattern_id"].as_str().unwrap()).is_some())
+        .map(|o| {
+            (
+                o["pattern_id"].clone(),
+                o["line"].clone(),
+                o["severity"].clone(),
+                o["confidence"].clone(),
+                o["evidence"].clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{report}");
+    assert_eq!(
+        findings
+            .iter()
+            .map(|o| (
+                o["pattern_id"].clone(),
+                o["line"].clone(),
+                o["severity"].clone(),
+                o["confidence"].clone(),
+                o["evidence"].clone()
+            ))
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|o| o["pattern_id"] == "P-TLS-DANGER-BYPASS")
+    );
+    assert!(findings.iter().any(|o| o["pattern_id"] == "P-FAIL-CLOSED"));
+    assert!(findings.iter().all(|o| o["suggested_fix"].is_null()
+        && o["content"] == "[source evidence omitted in security review]"));
+    for output in [
+        String::from_utf8(output.stdout).unwrap(),
+        fs::read_to_string(root.join("security.csv")).unwrap(),
+        fs::read_to_string(root.join("security.md")).unwrap(),
+        String::from_utf8(doctor(root, &["security", "--path", "test-source.rs"]).stdout).unwrap(),
+    ] {
+        assert!(
+            !output.contains("SYNTHETIC_SECURITY_TEST_SECRET"),
+            "{output}"
+        );
+        assert!(output.contains("P-TLS-DANGER-BYPASS"), "{output}");
+    }
+    // Source heuristic/advisory findings do not become blocking by
+    // choosing security strict.
+    let strict = doctor(
+        root,
+        &["security", "--path", "test-source.rs", "--strict", "--json"],
+    );
+    assert!(strict.status.success(), "{strict:?}");
+
+    let selected = doctor(
+        root,
+        &[
+            "security",
+            "--path",
+            "test-source.rs",
+            "--rule",
+            "P-FAIL-CLOSED",
+            "--json",
+        ],
+    );
+    assert!(selected.status.success(), "{selected:?}");
+    let selected: Value = serde_json::from_slice(&selected.stdout).unwrap();
+    assert_eq!(selected["total_findings"], 1);
+    assert_eq!(selected["findings"][0]["pattern_id"], "P-FAIL-CLOSED");
+    let ignored = doctor(
+        root,
+        &[
+            "security",
+            "--path",
+            "test-source.rs",
+            "--ignore-rule",
+            "P-FAIL-CLOSED",
+            "--json",
+        ],
+    );
+    assert!(ignored.status.success(), "{ignored:?}");
+    let ignored: Value = serde_json::from_slice(&ignored.stdout).unwrap();
+    assert_eq!(ignored["total_findings"], 1);
+    for args in [
+        vec![
+            "security",
+            "--path",
+            "test-source.rs",
+            "--rule",
+            "P-ZERO-INCLUDE",
+        ],
+        vec!["security", "--path", "test-source.rs", "--suggest-fixes"],
+        vec![
+            "security",
+            "--path",
+            "test-source.rs",
+            "--github-annotations",
+        ],
+        vec![
+            "security",
+            "--path",
+            "test-source.rs",
+            "--patch",
+            "no.patch",
+        ],
+        vec!["security", "hygiene"],
+        vec!["security", "hotspots"],
+    ] {
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+    assert!(!root.join("no.patch").exists());
+    fs::write(root.join("clean.rs"), "fn harmless() {}").unwrap();
+    let clean = doctor(
+        root,
+        &["security", "--path", "clean.rs", "--strict", "--json"],
+    );
+    assert!(clean.status.success(), "{clean:?}");
+    let clean: Value = serde_json::from_slice(&clean.stdout).unwrap();
+    assert_eq!(clean["total_findings"], 0);
+    // An incomplete scan cannot be made green by filtering its findings.
+    fs::write(
+        root.join("incomplete.rs"),
+        "fn broken(SYNTHETIC_SECURITY_TEST_SECRET {",
+    )
+    .unwrap();
+    let incomplete = doctor(
+        root,
+        &["security", "--path", "incomplete.rs", "--strict", "--json"],
+    );
+    assert_eq!(incomplete.status.code(), Some(2), "{incomplete:?}");
+    assert!(
+        !String::from_utf8_lossy(&incomplete.stdout).contains("SYNTHETIC_SECURITY_TEST_SECRET")
+    );
+    let incomplete: Value = serde_json::from_slice(&incomplete.stdout).unwrap();
+    assert_eq!(
+        incomplete["ast_parse_failures"].as_array().unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn security_projection_compiler_and_baseline_identity() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let line = "static mut SYNTHETIC_COMPILER_SECRET: u32 = 0;";
+    fs::write(root.join("compiler.rs"), line).unwrap();
+    let capture = root.join("cargo.jsonl");
+    write_cargo_capture(
+        &capture,
+        &[
+            compiler_message("static_mut_refs", Path::new("compiler.rs"), 1, 1, line),
+            compiler_message("let_underscore_lock", Path::new("compiler.rs"), 1, 1, line),
+        ],
+        Some(true),
+    );
+    let output = doctor(
+        root,
+        &[
+            "security",
+            "--path",
+            "compiler.rs",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--strict",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("SYNTHETIC_COMPILER_SECRET"));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-RUST-STATIC-MUT-REFERENCE"
+    );
+    assert_eq!(report["findings"][0]["evidence"]["code"], "static_mut_refs");
+
+    git(root, &["init", "-q"]);
+    let source = |token: &str| {
+        format!(
+            "fn operation() {{ let token = \"{token}\"; reqwest::Client::builder().danger_accept_invalid_certs(true); }}\n"
+        )
+    };
+    fs::write(root.join("owner.rs"), source("SYNTHETIC_BASELINE_SECRET")).unwrap();
+    git(root, &["add", "owner.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+        ],
+    );
+    fs::write(
+        root.join("owner.rs"),
+        format!("\n{}", source("SYNTHETIC_BASELINE_SECRET")),
+    )
+    .unwrap();
+    let unchanged = doctor(
+        root,
+        &["security", "--diff", "HEAD", "--only-new", "--json"],
+    );
+    assert!(unchanged.status.success(), "{unchanged:?}");
+    let unchanged: Value = serde_json::from_slice(&unchanged.stdout).unwrap();
+    assert_eq!(unchanged["total_findings"], 0);
+    assert_eq!(unchanged["baseline"]["existing_findings"], 1);
+    fs::write(root.join("owner.rs"), source("SYNTHETIC_CHANGED_SECRET")).unwrap();
+    let changed = doctor(
+        root,
+        &["security", "--diff", "HEAD", "--only-new", "--json"],
+    );
+    assert!(changed.status.success(), "{changed:?}");
+    assert!(!String::from_utf8_lossy(&changed.stdout).contains("SYNTHETIC_CHANGED_SECRET"));
+    let changed: Value = serde_json::from_slice(&changed.stdout).unwrap();
+    assert_eq!(changed["total_findings"], 1);
+    assert_eq!(changed["baseline"]["existing_findings"], 0);
+    git(root, &["add", "owner.rs"]);
+    fs::write(root.join("owner.rs"), "fn harmless() {}\n").unwrap();
+    let staged = doctor(root, &["security", "--staged", "--json"]);
+    assert!(staged.status.success(), "{staged:?}");
+    let staged: Value = serde_json::from_slice(&staged.stdout).unwrap();
+    assert_eq!(staged["total_findings"], 1);
+    let working = doctor(root, &["security", "--changed", "--only-new", "--json"]);
+    assert!(working.status.success(), "{working:?}");
+    let working: Value = serde_json::from_slice(&working.stdout).unwrap();
+    assert_eq!(working["total_findings"], 0);
+
+    fs::write(
+        root.join("bad.jsonl"),
+        "{\"reason\":\"compiler-message\",\"message\":\"SYNTHETIC_CAPTURE_SECRET\"}\n",
+    )
+    .unwrap();
+    let invalid = doctor(
+        root,
+        &[
+            "security",
+            "--path",
+            "compiler.rs",
+            "--cargo-diagnostics",
+            "bad.jsonl",
+            "--json",
+        ],
+    );
+    assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");
+    assert!(!String::from_utf8_lossy(&invalid.stderr).contains("SYNTHETIC_CAPTURE_SECRET"));
+}
+
+#[test]
+fn security_coverage_lists_only_explicit_executable_categories() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let output = doctor(&root, &["coverage", "--security", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "security_review");
+    for id in [
+        "P-RBAC-SCOPE-INVALIDITY-FALLBACK",
+        "P-TENANT-CACHE-PAYLOAD-IDENTITY",
+        "P-CHANNEL-AUTH-FACT-TENANT-BINDING",
+    ] {
+        assert_eq!(report["patterns"][id]["family"], "authorization");
+        assert_eq!(report["patterns"][id]["contract_review"], true);
+    }
+    assert_eq!(
+        report["patterns"]["P-RUST-STATIC-MUT-REFERENCE"]["coverage"],
+        "compiler"
+    );
+    assert_eq!(
+        report["patterns"]["P-RUST-STATIC-MUT-REFERENCE"]["family"],
+        "memory_safety"
+    );
+    assert!(report["patterns"]["P-ZERO-INCLUDE"].is_null());
+    assert_eq!(
+        report["patterns"].as_object().unwrap().len() as u64,
+        report["source_rules"].as_u64().unwrap() + report["compiler_rules"].as_u64().unwrap()
+    );
+}

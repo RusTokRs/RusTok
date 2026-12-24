@@ -14,8 +14,9 @@ work sequence, current checkpoint and remaining verification. Its
 [ecosystem scope decision](implementation-plan.md#scope-decision-complement-the-ecosystem--2026-12-24)
 requires demonstrated gaps in relevant existing tools before native
 extensions. This contract describes shipped behavior only; proposed
-broader data-flow and security capabilities or external integrations
-are not yet active.
+broader data-flow and security-engine capabilities or external integrations
+are not yet active. The security review described below is a filtered
+projection of existing diagnostics, not a new analyzer.
 
 ## Checking catalog coverage
 
@@ -32,6 +33,54 @@ records which source shapes Clippy or rustc already check and links to the
 RusToK replays. Check it and relevant independent tools before adding or
 expanding a native rule. Do not duplicate a finding already owned by
 another tool.
+
+## Security review projection
+
+`doctor security` (standalone or `cargo xtask doctor security`) selects
+the explicit primary security families in the executable rule catalog.
+The initial map contains 32 source diagnostics and one optional compiler
+diagnostic. `doctor coverage --security [--json]` lists classified IDs,
+source/compiler ownership, primary family, and whether they are
+contract-review only. All other executable and owner-review entries
+remain outside the initial selection, not certified safe. Library callers
+can use `security_family(pattern_id)` on existing findings; nothing
+changes the core scanner or findings returned by the library.
+
+Security uses the same file/crate/all-modules/all, staged/changed/diff,
+`--only-new`, threading and selection pipeline. It includes classified
+contract-review observations even without `--include-contract-review`.
+The existing `--rule` and `--ignore-rule` behavior intersects the
+classification; a selected rule outside the security map is rejected.
+Optional compiler evidence can be imported with `--cargo-diagnostics`,
+subject to existing source verification and snapshot restrictions.
+`--rule` remains focused advisory reporting only. The security command
+defaults to the ordinary hygiene target when no selector is supplied.
+
+JSON output has `scope: "security_review"`; its finding metadata, ordering,
+severity/confidence, evidence and baseline multiset comparison retain the
+existing contracts. Baseline matching uses the original evidence before
+redaction. Text, JSON, CSV and Markdown are supported; the security
+projection replaces source snippets and dynamic cause/fix text with a
+fixed omission marker and a family-labelled review message. Displayed
+paths keep location metadata while escaping control/bidirectional
+characters and spreadsheet formula prefixes; incomplete analysis
+messages are also redacted. Execution failures do not echo potentially
+sensitive scanner details in security mode. No raw source excerpts,
+compiler message strings or patches are emitted by this projection.
+Paths are still location metadata, so protect reports appropriately.
+`--suggest-fixes`, `--patch` and `--github-annotations` are unavailable
+for security review.
+
+By default the projection is advisory, so findings alone return 0. An
+explicit `--strict` or `--fail-on` gates only high-confidence classified
+code-quality findings at the selected threshold (exit 1); contract-review
+findings remain visible but nonblocking. An incomplete gated scan or
+failed imported build returns 2; ordinary operational error semantics
+are preserved. Existing hygiene without security is byte-compatible,
+including the legacy coverage report and its separate contract-review
+gate restrictions. A clean security review does not demonstrate absence
+of vulnerability. A finding is a review candidate, not confirmed
+exploitability, regardless of severity or confidence.
 
 ## Selecting files
 
