@@ -279,9 +279,26 @@ before integrating; never replace the branch history.
   pending.
 - Rustfmt applied to directly affected Rust sources and the same scoped
   `rustfmt --check` passed; `git diff --check` passed.
-- The targeted crate check and integration tests must be recorded against
-  the exact PR head before acceptance boxes can close. The full workspace
-  and owner PostgreSQL suites remain outside the agent's scoped invocation.
+- On this branch, `cargo check --locked -p rustok-test-utils --all-targets
+  --features axum,jwt` and the corresponding `--no-default-features` check
+  passed with Rust 1.100.1. Both modes were checked again after hardening
+  cancellation during primary connection and bounding the owned database drop.
+- `cargo check --locked -p rustok-digital-key --tests` initially found a
+  missing `to_bytes` import in the nested legacy matrix after migration of
+  the parent bridge response collector. Restored the import at the actual
+  consumer. Re-running the same command passed. No test execution claimed.
+- Cargo tree verified that Blog and Digital Keys include test-utils only in
+  their dev graphs, not normal/build graphs. Direct Axum, AWS-LC and PEM
+  dependencies join test-utils only through the corresponding opt-in
+  features; the isolated Outbox graph excludes test-transport-fallback.
+- With explicit maintainer approval, added the [scoped CI workflow](../../../../.github/workflows/test-utils-contract.yml)
+  on the PR: shared default/feature/doc/serial checks, Blog mounted edit,
+  creation and widgets, one Digital Keys bridge test, independent Outbox
+  rejection and a disposable PostgreSQL service for the three small fixture
+  ownership tests. No full workspace or server-wide test invocation.
+- Runtime test results must be recorded against the exact PR head before
+  acceptance boxes can close. Integrate later main changes as a normal merge
+  and rerun scoped verification on the resulting head.
 
 ## Verification
 

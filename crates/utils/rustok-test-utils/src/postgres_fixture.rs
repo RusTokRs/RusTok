@@ -148,6 +148,14 @@ where
                     } else {
                         match connect_postgres(&target_url).await {
                             Err(error) => Err(FixtureFailure::ConnectDatabase(error)),
+                            Ok(db) if reply.is_closed() => {
+                                // The caller may have gone away while the primary
+                                // connection was being established. Do not invoke work.
+                                if let Err(error) = close_connection(db).await {
+                                    cleanup.push(CleanupFailure::CloseDatabase(error));
+                                }
+                                Err(FixtureFailure::Cancelled)
+                            }
                             Ok(db) => {
                                 let pools = Arc::new(Mutex::new(vec![db.clone()]));
                                 let database = PostgresDatabase {
@@ -185,8 +193,17 @@ where
                         }
                     };
 
-                    if let Err(error) = drop_postgres_database_if_exists(&admin, &name).await {
-                        cleanup.push(CleanupFailure::DropDatabase(error));
+                    match tokio::time::timeout(
+                        Duration::from_secs(10),
+                        drop_postgres_database_if_exists(&admin, &name),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => cleanup.push(CleanupFailure::DropDatabase(error)),
+                        Err(_) => cleanup.push(CleanupFailure::DropDatabase(DbErr::Custom(
+                            "fixture drop timed out; database outcome is uncertain".into(),
+                        ))),
                     }
                     outcome
                 }

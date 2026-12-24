@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use axum::{
+    body::to_bytes,
     extract::Request as AxumRequest,
     http::Method,
     middleware::{self, Next},
