@@ -14,6 +14,7 @@ pub mod homepage_assignments;
 pub mod homepage_web_routing;
 mod index_identity;
 pub mod invalidation_generation;
+pub mod locale_policy;
 pub mod migrations;
 pub mod module;
 pub mod policy;

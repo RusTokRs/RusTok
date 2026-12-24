@@ -18,6 +18,8 @@ grpc-server = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vend
 
 [dependencies]
 async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 rustok-api.workspace = true
 sea-orm = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }

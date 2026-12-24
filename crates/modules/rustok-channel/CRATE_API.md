@@ -3,6 +3,19 @@
 ## Public Modules
 `dto`, `entities`, `error`, `invalidation_generation`, `migrations`, `module`, `policy`, `ports`, `resolution`, `services`, `status`, `target_type`, `translation_target`.
 
+## Publication language policy
+
+`ChannelLocalePolicyPort` exposes selected read and revision-checked replace
+operations, with scope proofs and dedicated read/service and write/operator
+grants. Tenant supplies the enabled canonical identities. Channel stores
+only an optional ordered subset/default and revision in its reserved
+settings member; inheritance is explicit and other settings updates cannot
+overwrite it. Tenant changes are intersected at read time; no delete of
+translation data and no silent widening. Use the authenticated PATCH
+`/api/channels/{channel_id}/locale-policy` (or native admin adapter) for
+configuration. See the [ADR](../../../DECISIONS/2026-12-25-channel-language-policy.md).
+
+
 ## Platform Capability Bindings
 - **Core Module Registration**: Exposes `ChannelModule` implementing `RusToKModule` (slug `"channel"`, kind `ModuleKind::Core`) and `MigrationSource`.
 - **Runtime Selected Marker**: `ChannelRuntimeSelected` proving channel module participation in runtime extension registration.

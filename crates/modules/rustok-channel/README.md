@@ -23,7 +23,9 @@
 `rustok-channel` owns the canonical channel model and resolution pipeline for RusToK delivery surfaces **within an already admitted tenant**.
 
 [Tenant](../rustok-tenant/README.md) owns the isolated multi-user workspace,
-its identity, activation and locale policy. A Channel is not a tenant, user
+its identity, activation and locale policy. Channel owns an optional revisioned publication
+locale subset/default; the selected Tenant policy remains the authoring set.
+See [publication language ADR](../../../DECISIONS/2026-12-25-channel-language-policy.md). A Channel is not a tenant, user
 membership, authorization principal or deployment boundary. The host admits
 the tenant first, resolves tenant-scoped authentication and only then resolves
 a Channel. Channel selectors (including target hosts) cannot establish or

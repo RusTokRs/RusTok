@@ -14,7 +14,7 @@ export interface SiteLanguageSelection {
 const SITE_LANGUAGES_QUERY = `
   query AdminSiteLanguages {
     currentTenant {
-      siteLanguageSelection {
+      siteLanguageSelection: tenantLanguageSelection {
         defaultLocale
         enabledLanguages { locale name nativeName }
       }

@@ -1168,6 +1168,20 @@ async fn build_ws_connection_data(
             .await
             .map_err(|_| async_graphql::Error::new("Channel resolution failed"))?;
     ensure_ws_channel_tenant(channel.as_ref(), tenant_ctx.id)?;
+    let (locale, site_locales) = if let Some(selected) = channel.as_ref()
+        && !(current_user.principal_kind.is_direct_user()
+            && selected.resolution_source == rustok_api::ChannelResolutionSource::Default)
+    {
+        locale_policy
+            .narrow(&runtime_ctx, selected, payload.locale.as_deref())
+            .await
+            .map_err(|_| async_graphql::Error::new("Channel language policy unavailable"))?
+    } else {
+        (locale, site_locales)
+    };
+
+    let mut tenant_ctx = tenant_ctx;
+    tenant_ctx.default_locale = site_locales.default_locale().to_owned();
 
     let lease = WsConnectionLease {
         auth: WebSocketAuthLease::new(access_token, &current_user),

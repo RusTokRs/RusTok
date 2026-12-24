@@ -77,3 +77,12 @@ The old REST mutation routes answer 410; old native mutation routes are
 unregistered. Bootstrap and detail responses have no module availability
 fields. The migration preserves neutral historical rows in a read-only archive
 and refuses unresolved legacy denials or settings.
+
+The landing Channels workspace uses the shared DataGrid with one row per
+Channel (name, slug, delivery targets, languages, default, status, edit). The
+Languages cell exposes a compact revision-checked multi-select disclosure; the
+existing URL-selected detail card handles lifecycle, bindings and targets.
+The publication language editor allows operators to inherit
+Tenant languages or choose enabled canonical locales and the Channel default.
+Native and REST adapters invoke the selected owner command. Tenant-wide
+authoring remains separate.

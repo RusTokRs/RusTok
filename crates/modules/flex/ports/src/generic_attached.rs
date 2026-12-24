@@ -79,6 +79,8 @@ impl FlexGenericReadProof {
         fallback: &str,
     ) -> Result<Option<Value>, PortError> {
         scope.validate()?;
+        crate::validate_exact_attached_locale(preferred)?;
+        crate::validate_exact_attached_locale(fallback)?;
         if &self.scope != scope
             || self.preferred_locale != preferred
             || self.fallback_locale != fallback

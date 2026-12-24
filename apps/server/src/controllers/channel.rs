@@ -93,6 +93,19 @@ async fn bootstrap(
     Ok(json_response(ChannelBootstrapResponse::<
         crate::context::ChannelContext,
     > {
+        tenant_locales: site_locales
+            .as_ref()
+            .map(|policy| {
+                policy
+                    .enabled_locales()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_else(|| vec![tenant.default_locale.clone()]),
+        tenant_default_locale: site_locales
+            .as_ref()
+            .map(|policy| policy.default_locale().to_owned())
+            .unwrap_or_else(|| tenant.default_locale.clone()),
         current_channel,
         channels: catalog.channels,
         channel_page: catalog.channel_page,
@@ -197,6 +210,51 @@ async fn update_channel(
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
 
     Ok(json_response(channel))
+}
+
+/// Revisioned Channel publication language policy; this is not a generic settings write.
+async fn replace_channel_locale_policy(
+    State(ctx): State<ServerRuntimeContext>,
+    CurrentTenant(tenant): CurrentTenant,
+    current: CurrentUser,
+    Path(channel_id): Path<Uuid>,
+    Json(request): Json<rustok_channel_ports::ReplaceChannelLocalePolicy>,
+) -> Result<Response> {
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use rustok_channel_ports::{CHANNEL_LOCALE_POLICY_WRITE_CLAIM, SharedChannelLocalePolicyPort};
+    ensure_channel_manage_access(tenant.id, &current)?;
+    if !current.principal_kind.is_direct_user() {
+        return Err(forbidden_error(
+            "A direct operator must configure Channel languages",
+        ));
+    }
+    let provider = ctx
+        .shared_get::<Option<SharedChannelLocalePolicyPort>>()
+        .unwrap_or_else(|| ctx.shared_get::<SharedChannelLocalePolicyPort>())
+        .ok_or_else(|| Error::Message("Selected Channel language provider unavailable".into()))?;
+    let context = PortContext::new(
+        tenant.id.to_string(),
+        PortActor::user(current.user.id.to_string()),
+        &tenant.default_locale,
+        Uuid::new_v4().to_string(),
+    )
+    .with_claim(CHANNEL_LOCALE_POLICY_WRITE_CLAIM)
+    .with_deadline(std::time::Duration::from_secs(5));
+    let proof = provider
+        .replace_locale_policy(context, channel_id, request.clone())
+        .await
+        .map_err(|error| match error.kind {
+            PortErrorKind::Validation => Error::BadRequest(error.message),
+            PortErrorKind::Conflict => Error::Conflict(error.message),
+            PortErrorKind::NotFound => Error::NotFound,
+            PortErrorKind::Forbidden => forbidden_error(&error.message),
+            _ => Error::Message("Channel language settings unavailable".into()),
+        })?;
+    proof
+        .verify_replacement(tenant.id, channel_id, &request)
+        .map_err(|_| Error::Message("Channel language write proof mismatch".into()))?;
+    invalidate_channel_resolution_cache(&ctx, tenant.id).await;
+    Ok(json_response(proof))
 }
 
 /// Activates or deactivates a channel.
@@ -921,6 +979,10 @@ pub fn router() -> crate::routes::ServerRouter {
         .route(
             "/api/channels/{channel_id}/default",
             post(set_default_channel),
+        )
+        .route(
+            "/api/channels/{channel_id}/locale-policy",
+            patch(replace_channel_locale_policy),
         )
         .route("/api/channels/{channel_id}/targets", post(create_target))
         .route(

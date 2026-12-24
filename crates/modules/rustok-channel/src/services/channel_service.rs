@@ -448,6 +448,7 @@ impl ChannelService {
             normalize_channel_settings(input.settings.unwrap_or_else(|| serde_json::json!({})))?;
         if let Some(settings) = settings.as_object_mut() {
             settings.remove(crate::homepage_assignments::HOMEPAGE_ASSIGNMENTS_KEY);
+            settings.remove(rustok_channel_ports::CHANNEL_LOCALE_POLICY_KEY);
         }
         let model = ChannelActiveModel {
             id: Set(generate_id()),
@@ -542,10 +543,14 @@ impl ChannelService {
         let settings = settings
             .map(|mut settings| {
                 if let Some(object) = settings.as_object_mut() {
-                    let key = crate::homepage_assignments::HOMEPAGE_ASSIGNMENTS_KEY;
-                    object.remove(key);
-                    if let Some(profile) = channel.settings.get(key) {
-                        object.insert(key.to_owned(), profile.clone());
+                    for key in [
+                        crate::homepage_assignments::HOMEPAGE_ASSIGNMENTS_KEY,
+                        rustok_channel_ports::CHANNEL_LOCALE_POLICY_KEY,
+                    ] {
+                        object.remove(key);
+                        if let Some(profile) = channel.settings.get(key) {
+                            object.insert(key.to_owned(), profile.clone());
+                        }
                     }
                 }
                 settings
@@ -3488,7 +3493,9 @@ pub(crate) fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
 /// or a bare scalar would only fail later, at read time, in whichever module
 /// happened to fetch the channel first. The size bound keeps a single JSONB
 /// document from becoming an unbounded write.
-fn normalize_channel_settings(settings: serde_json::Value) -> ChannelResult<serde_json::Value> {
+pub(crate) fn normalize_channel_settings(
+    settings: serde_json::Value,
+) -> ChannelResult<serde_json::Value> {
     if !settings.is_object() {
         return Err(ChannelError::Validation(
             "channel settings must be a JSON object".to_string(),

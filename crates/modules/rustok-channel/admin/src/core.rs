@@ -774,6 +774,8 @@ mod tests {
 
     fn bootstrap_with_channel(id: &str) -> ChannelAdminBootstrap {
         ChannelAdminBootstrap {
+            tenant_locales: vec!["en".into()],
+            tenant_default_locale: "en".into(),
             channels: vec![ChannelDetail {
                 translation_resource: None,
                 display_name_source: Some(crate::model::ChannelNameDisplaySource::Translation {

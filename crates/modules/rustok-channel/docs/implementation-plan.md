@@ -3,30 +3,35 @@
 ## Channel language policy gap
 
 Discovered during Flex/FBA dynamic language acceptance (2026-12-25).
-Tenant is authoritative for the installed/enabled locale set and tenant
-authoring/default policy. Current Channel has localized names and URL
-segments, a locale routing predicate and per-channel/target URL-prefix
-override. However, the mounted
-[site language selection](../../../../apps/server/src/graphql/types.rs)
-returns Tenant's entire enabled set and default even with Channel context;
-the [host locale middleware](../../../../apps/server/src/middleware/locale.rs)
-constrains to Tenant. No Channel-owned allowed-locale set or Channel default
-was identified in the published owner contract. This is a functional gap,
-not evidence that existing localized URLs define a language policy.
-Both host consumers currently construct `TenantService` despite the
-composition root already publishing the selected `TenantLocalePolicyPort`;
-make the selected Tenant authority the common input for the two-level
-policy before introducing the Channel projection. No direct owner fallback.
+The former mounted language selector returned all Tenant languages even with
+a selected Channel context; middleware also read a concrete TenantService.
 
-Proposed next step, subject to owning ADR/contract reconciliation: Channel
-owns a delivery subset of Tenant-enabled canonical language identities and a
-default/fallback within that subset, while administrative authoring may use
-the full admitted Tenant set. Define explicit inheritance versus configured
-subset and handle Tenant disable/default changes without silently widening a
-configured Channel or deleting translations. Resolve Channel identity and
-locale predicates without a circular locale/channel selection. If a
-Channel serves multiple targets, agree whether target-specific narrowing is
-supported rather than silently conflating targets with Channels.
+The [accepted owner decision](../../../../DECISIONS/2026-12-25-channel-language-policy.md)
+is now implemented at the native contract boundary: Channel's revisioned
+reserved policy settings member is either inherited or a selected subset with
+its own default. The typed owner command uses a selected Tenant locale port,
+exact scope and expected revision; generic settings edits cannot overwrite
+the member. The host resolves Tenant locale for Channel predicates, then
+narrows the delivery request without repeating Channel selection. HTTP and
+WebSocket locale contexts and the publication GraphQL query consume selected
+providers; the separate authoring query returns all Tenant languages.
+Channel admin has a native/REST revisioned editor in the shared DataGrid Languages cell; the selected detail card retains existing advanced settings. Next admin has no dedicated Channel management workspace yet; when adding it, use the same table and owner command rather than another policy implementation. Existing URLs and
+language-neutral identities are retained.
+Scope evidence: 108 Channel and 4 portable Rust tests passed including actual
+SQLite owner persistence with multiple Channel subsets and dynamic selected
+Tenant policy. The isolated PostgreSQL test using real Tenant owner commands
+and Channel migrations passed: five initial languages, one/two/three-language
+channels, live `ga-IE` installation, Tenant default change, disable/re-enable,
+explicit subset stability, CAS rejection and actual resolution-generation
+invalidation. The portable Flex RuntimeLocale regression passed for
+`sr-Latn-RS`, `ga-IE`, rejection of `und` and noncanonical authoring input.
+The locked server library (Flex/Accounting/Digital Keys) and native tabular
+Channel admin SSR compiled together (2m09s). Source FBA, admin boundary,
+Channel lifecycle, multilingual, table and documentation guards passed.
+The existing Channel → Events runtime edge remains the strict layout blocker.
+Mounted browser/WS behavior, channel-specific content fallback throughout
+all localized owners and a dedicated Next Channel management workspace have
+not yet been certified.
 
 Acceptance: five Tenant locales; one-language website, two-language store,
 three-language mobile Channel (including a script/region variant), all

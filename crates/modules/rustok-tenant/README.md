@@ -44,6 +44,10 @@ Tenant routing domain is not a list of the tenant's storefront domains.
   Its revision and idempotency receipts prevent conflicting updates.
 - `apps/server` locale middleware consumes `TenantLocalePolicyPort`; it does not
   query `tenant_locales` directly.
+  The selected Tenant projection provides the tenant-wide authoring set.
+  [Channel publication policy](../rustok-channel/docs/implementation-plan.md#channel-language-policy-gap)
+  narrows delivery to its own subset/default without owning or mutating Tenant
+  languages; adding a Tenant locale does not widen explicit channels.
 - `apps/server` tenant resolver consumes that owner port for cache-miss loads while retaining host-owned cache/coalescing/invalidation concerns.
 - Installer/bootstrap calls to `TenantService::ensure_tenant` use the same creation
   transaction and `tenant.created` event contract as ordinary tenant creation;

@@ -44,6 +44,10 @@ pub struct ChannelAdminExactNames {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ChannelAdminBootstrap {
+    #[serde(default)]
+    pub tenant_locales: Vec<String>,
+    #[serde(default)]
+    pub tenant_default_locale: String,
     pub current_channel: Option<ResolvedChannelContext>,
     pub channels: Vec<ChannelDetail>,
     pub channel_page: ChannelAdminPage,

@@ -183,9 +183,9 @@ They do not certify a newly installed site language end-to-end. The shared
 historical exact-locale validator currently checks canonical spelling but
 must also be audited against the platform `RuntimeLocale` distinction from
 stored unknown provenance. Accounting's selected contract already enforces
-the runtime type. The host locale middleware and site-language query also
-construct TenantService instead of consuming the already-composed selected
-Tenant locale authority. Keep historical repair/retention separate from
+the runtime type. The host locale middleware and site-language query now use selected Tenant
+locale authority. The shared exact-locale authoring proof uses RuntimeLocale
+and rejects unknown provenance; historical storage inventory remains separate. Keep historical repair/retention separate from
 display and authoring. Complete this matrix before declaring the six donors
 or generated donor conformant. Follow
 the [canonical Tenant language contract](../../../../docs/architecture/i18n.md);
@@ -215,10 +215,8 @@ adding a row or a module translation bundle is not language registration.
   delivery Channel. The current host `siteLanguageSelection` returns the full
   Tenant enabled projection/default even with Channel context and only
   overlays the Channel URL-prefix setting. A separate Channel allowed-locale
-  set/default was not found in the native Channel contract. Resolve this
-  gap in the [Channel owner plan](../../rustok-channel/docs/implementation-plan.md#channel-language-policy-gap)
-  and its owning architecture/ADR before certifying channel-aware language
-  behavior. Test a Tenant with five locales, three channels exposing one,
+  set/default was not found in the native Channel contract. The new Channel policy implementation and remaining evidence are tracked in the [Channel owner plan](../../rustok-channel/docs/implementation-plan.md#channel-language-policy-gap)
+  and its owning architecture/ADR; complete mounted and all-owner evidence before certifying channel-aware language behavior. The legacy Commerce module-settings URL validator still constructs a Tenant owner from its DB-only API; migrate that separate control-plane caller when the shared definition/locale acceptance round reaches it. Test a Tenant with five locales, three channels exposing one,
   two and three distinct allowed variants with different defaults, and an
   additional language enabled only on Tenant. The narrower publication policy
   must not remove translations or restrict authorized tenant-wide editing.

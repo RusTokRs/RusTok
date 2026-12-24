@@ -122,6 +122,8 @@ impl FlexGenericAttachedValuesTransactionPort<DatabaseTransaction> for NativeGen
         fallback_locale: &str,
     ) -> Result<FlexGenericReadProof, PortError> {
         scope.validate()?;
+        validate_exact_attached_locale(preferred_locale)?;
+        validate_exact_attached_locale(fallback_locale)?;
         let schema =
             crate::load_generic_attached_schema(tx, scope.tenant_id, scope.donor.entity_type())
                 .await

@@ -211,6 +211,7 @@ rustok-cache = { workspace = true, features = ["redis-cache"] }
 rustok-cache-ports.workspace = true
 rustok-channel.workspace = true
 rustok-channel-ports.workspace = true
+rustok-tenant-ports.workspace = true
 rustok-email.workspace = true
 rustok-email-ports.workspace = true
 rustok-events.workspace = true

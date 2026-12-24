@@ -53,6 +53,7 @@ Non-ADR plans and research documents do not belong in this registry.
 
 | ADR | Title | Decision status | Implementation status | Relations |
 | --- | --- | --- | --- | --- |
+| [2026-12-25](./2026-12-25-channel-language-policy.md) | Tenant and Channel language policy | Accepted | In progress | Extends [Channel resolution](./2026-03-27-channel-resolution-pipeline-and-typed-policies.md), [Multilingual content contract](./2026-03-28-multilingual-content-contract.md) |
 | [2026-12-22](./2026-12-22-workflow-and-automation.md) | Platform processes and tenant automation | Accepted | In progress | Extends [Contract-first Fluid Architecture](./2026-12-13-contract-first-fluid-architecture.md) and [Durable side-effect recovery](./2026-11-12-durable-side-effect-recovery.md) |
 | [2026-12-15](./2026-12-15-taxonomy-category-media-retention.md) | Durable Media retention for Taxonomy Category presentation | Proposed | In progress | Extends [Product image Media reference retention](./2026-10-17-product-image-media-reference-retention.md), [Owner-local operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md), [Contract-first Fluid Architecture](./2026-12-13-contract-first-fluid-architecture.md) |
 | [2026-12-14](./2026-12-14-product-peer-write-fencing.md) | Product peer-write fencing across admin clients | Accepted | In progress | Extends [Fly save-attempt correlation and peer-write fencing](./2026-11-24-fly-save-attempt-correlation-and-peer-write-fencing.md); Product expected-revision CAS remains authoritative. |

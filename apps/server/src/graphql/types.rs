@@ -54,8 +54,10 @@ impl Tenant {
     /// command can change the policy; consumers do not receive disabled rows.
     async fn site_language_selection(&self, ctx: &Context<'_>) -> Result<SiteLanguageSelection> {
         use rustok_api::{PortActor, PortContext};
-        use rustok_tenant::{TenantLocalePolicyPort, TenantService};
+        use rustok_tenant::TenantService;
         let db = ctx.data::<DatabaseConnection>()?;
+        let runtime =
+            ctx.data::<crate::services::server_runtime_context::ServerRuntimeContext>()?;
         let context = PortContext::new(
             self.id.to_string(),
             PortActor::service("rustok-server.site-language-selection"),
@@ -63,11 +65,10 @@ impl Tenant {
             format!("site-language-selection:{}", self.id),
         )
         .with_deadline(std::time::Duration::from_secs(2));
-        let policy = TenantService::new(db.clone())
-            .read_locale_policy(context.clone())
+        let policy = crate::middleware::locale::read_tenant_locale_policy(runtime, self.id)
             .await
             .map_err(|error| {
-                tracing::warn!(code = %error.code, "Site language selection read failed");
+                tracing::warn!(%error, "Site language selection read failed");
                 <async_graphql::Error as GraphQLError>::internal_error(
                     "Site language selection is temporarily unavailable",
                 )
@@ -118,21 +119,85 @@ impl Tenant {
         } else {
             global_hide_locale_prefix
         };
-        Ok(SiteLanguageSelection {
-            default_locale: policy.default_locale.into_inner(),
-            hide_locale_prefix,
-            enabled_languages: policy
-                .locales
-                .into_iter()
-                .filter(|locale| locale.is_enabled)
-                .map(|locale| EnabledSiteLanguage {
-                    locale: locale.locale.into_inner(),
-                    name: locale.name,
-                    native_name: locale.native_name,
-                })
-                .collect(),
-        })
+        let configuration = if let Some(channel) = ctx.data_opt::<rustok_api::ChannelContext>() {
+            if channel.tenant_id != self.id {
+                return Err(<async_graphql::Error as GraphQLError>::internal_error(
+                    "Channel language scope mismatch",
+                ));
+            }
+            crate::middleware::locale::read_channel_locale_configuration(runtime, channel)
+                .await
+                .map_err(|_| {
+                    <async_graphql::Error as GraphQLError>::internal_error(
+                        "Channel language selection is unavailable",
+                    )
+                })?
+        } else {
+            rustok_channel_ports::ChannelLocaleConfiguration::default()
+        };
+        language_selection(policy, configuration, hide_locale_prefix)
     }
+
+    /// Tenant-wide language options for authoring; never narrowed by a publication channel.
+    async fn tenant_language_selection(&self, ctx: &Context<'_>) -> Result<SiteLanguageSelection> {
+        let runtime =
+            ctx.data::<crate::services::server_runtime_context::ServerRuntimeContext>()?;
+        let policy = crate::middleware::locale::read_tenant_locale_policy(runtime, self.id)
+            .await
+            .map_err(|_| {
+                <async_graphql::Error as GraphQLError>::internal_error(
+                    "Tenant language selection is unavailable",
+                )
+            })?;
+        language_selection(
+            policy,
+            rustok_channel_ports::ChannelLocaleConfiguration::default(),
+            false,
+        )
+    }
+}
+
+fn language_selection(
+    policy: rustok_tenant_ports::TenantLocalePolicyProjection,
+    configuration: rustok_channel_ports::ChannelLocaleConfiguration,
+    hide_locale_prefix: bool,
+) -> Result<SiteLanguageSelection> {
+    let mut enabled = policy
+        .locales
+        .iter()
+        .filter(|row| row.is_enabled)
+        .map(|row| row.locale.clone())
+        .collect::<Vec<_>>();
+    if policy.locales.is_empty() {
+        enabled.push(policy.default_locale.clone());
+    }
+    let effective = configuration
+        .effective(&enabled, &policy.default_locale)
+        .map_err(|_| {
+            <async_graphql::Error as GraphQLError>::internal_error(
+                "Publication language selection is unavailable",
+            )
+        })?;
+    Ok(SiteLanguageSelection {
+        default_locale: effective.default_locale.into_inner(),
+        hide_locale_prefix,
+        enabled_languages: effective
+            .locales
+            .into_iter()
+            .map(|locale| {
+                let row = policy.locales.iter().find(|entry| entry.locale == locale);
+                EnabledSiteLanguage {
+                    name: row
+                        .map_or_else(|| locale.as_str().to_owned(), |entry| entry.name.clone()),
+                    native_name: row.map_or_else(
+                        || locale.as_str().to_owned(),
+                        |entry| entry.native_name.clone(),
+                    ),
+                    locale: locale.into_inner(),
+                }
+            })
+            .collect(),
+    })
 }
 
 #[derive(SimpleObject, Debug, Clone)]

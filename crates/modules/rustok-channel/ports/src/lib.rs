@@ -20,7 +20,9 @@ mod admin_options;
 mod homepage_read;
 #[cfg(feature = "embedded-read")]
 mod index_identity_transaction;
+mod locale_policy;
 mod locale_prefix;
+pub use locale_policy::*;
 mod public_options;
 #[cfg(feature = "embedded-read")]
 mod reference_read;

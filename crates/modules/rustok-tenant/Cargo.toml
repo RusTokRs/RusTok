@@ -30,6 +30,8 @@ tokio.workspace = true
 
 [dev-dependencies]
 rustok-outbox.workspace = true
+rustok-channel.workspace = true
+rustok-channel-ports.workspace = true
 
 [lints]
 workspace = true

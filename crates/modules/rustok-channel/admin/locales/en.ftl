@@ -175,3 +175,18 @@ channel-nameFallback-translation = No name in { $locale } yet. Showing the name 
 channel-nameFallback-slug = No name in { $locale } yet. Showing the identifier instead.
 channel-nameFallback-missing = No name in { $locale } yet. The displayed name is not a translation for this language.
 channel-name-openTranslation = Open in Translation
+
+channel-languages-title = Publication languages
+channel-languages-inherit = Inherit Tenant languages
+channel-languages-default = Default and fallback language
+channel-languages-save = Save languages
+channel-languages-invalid = Choose enabled languages and an included default
+channel-languages-saved = Channel languages saved
+channel-languages-disabled = disabled in Tenant
+
+channel-languages-inherited = Inherited
+channel-languages-explicit = Selected
+
+channel-table-status = Status
+channel-table-actions = Actions
+channel-languages-unavailable = Unavailable

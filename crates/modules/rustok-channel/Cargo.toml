@@ -38,6 +38,7 @@ rustok-core = { workspace = true }
 rustok-events.workspace = true
 rustok-events-module = { workspace = true, features = ["owner-operation-receipts"] }
 rustok-auth-ports = { workspace = true }
+rustok-tenant-ports.workspace = true
 rustok-translation-targets.workspace = true
 async-trait.workspace = true
 chrono.workspace = true

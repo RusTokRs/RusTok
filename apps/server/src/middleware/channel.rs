@@ -248,7 +248,40 @@ pub async fn resolve(
         return Err(axum::http::StatusCode::MISDIRECTED_REQUEST);
     }
     let selected_channel_id = context.as_ref().map(|context| context.id);
+    let mut delivery_locale = None;
     if let Some(context) = context {
+        // Channel resolution is deliberately final. Narrow only the delivery
+        // locale, without running Channel predicates a second time.
+        if let Some(input) = parts
+            .extensions
+            .get::<crate::middleware::locale::DeliveryLocaleInput>()
+            .cloned()
+            && !authoring_locale_scope(&parts, &context, required_web_host.is_some())
+        {
+            let (locale, admission) = input
+                .narrow(&ctx, &context)
+                .await
+                .map_err(|_| axum::http::StatusCode::SERVICE_UNAVAILABLE)?;
+            let mut resolved = parts
+                .extensions
+                .get::<ResolvedRequestLocale>()
+                .cloned()
+                .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+            resolved.effective_locale = locale.clone();
+            parts.extensions.insert(resolved);
+            // This is the request's presentation fallback only. The selected
+            // Tenant owner remains authoritative for stored/default policy.
+            let mut presentation_tenant = tenant.clone();
+            presentation_tenant.default_locale = admission.default_locale().to_owned();
+            parts
+                .extensions
+                .insert(crate::context::TenantContextExtension(presentation_tenant));
+            parts.extensions.insert(admission);
+            parts
+                .extensions
+                .insert(rustok_core::i18n::Locale::parse(&locale).unwrap_or_default());
+            delivery_locale = axum::http::HeaderValue::from_str(&locale).ok();
+        }
         parts.extensions.insert(ChannelContextExtension(context));
     }
     let req = Request::from_parts(parts, body);
@@ -257,7 +290,7 @@ pub async fn resolve(
         path_group = crate::middleware::http_stack::trace_path_family(req.uri().path()),
         "channel::resolve calling next"
     );
-    Ok(ARTIFACT_CHANNEL_REQUEST
+    let mut response = ARTIFACT_CHANNEL_REQUEST
         .scope(
             ArtifactChannelRequest {
                 facts,
@@ -265,7 +298,49 @@ pub async fn resolve(
             },
             next.run(req),
         )
-        .await)
+        .await;
+    if let Some(locale) = delivery_locale {
+        response
+            .extensions_mut()
+            .insert(crate::middleware::locale::DeliveryContentLanguage(locale));
+    }
+    Ok(response)
+}
+
+fn authoring_locale_scope(
+    parts: &Parts,
+    channel: &ChannelContext,
+    required_web_host: bool,
+) -> bool {
+    // A selected delivery host is never an authoring transport just because
+    // the browser has an operator session.
+    if required_web_host {
+        return false;
+    }
+    let path = parts.uri.path();
+    let admin_path = path == "/admin"
+        || path.starts_with("/admin/")
+        || path == "/api/channels"
+        || path.starts_with("/api/channels/")
+        || path.starts_with("/api/fn/channel/");
+    if admin_path {
+        return true;
+    }
+    if channel.resolution_source == ChannelResolutionSource::Host {
+        return false;
+    }
+    let direct = parts
+        .extensions
+        .get::<rustok_api::context::AuthPrincipalContextExtension>()
+        .is_some_and(|principal| principal.0.kind.is_direct_user());
+    let admin_gateway = parts
+        .headers
+        .get("x-rustok-admin-origin-verified")
+        .is_some_and(|value| value == "1");
+    direct
+        && (admin_gateway
+            || (channel.resolution_source == ChannelResolutionSource::Default
+                && path.starts_with("/api/")))
 }
 
 /// A proxy may require an exact Web host match, never grant authority.

@@ -3,7 +3,7 @@
 //! schema and pure payload validation. No ORM, transaction implementation or
 //! cross-process transaction claim belongs in this package.
 use async_trait::async_trait;
-use rustok_api::{PortError, normalize_locale_tag};
+use rustok_api::{PortError, RuntimeLocale, normalize_locale_tag};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
@@ -55,7 +55,7 @@ impl FlexAttachedValueScope {
 }
 
 pub fn validate_exact_attached_locale(locale: &str) -> Result<(), PortError> {
-    if normalize_locale_tag(locale).as_deref() != Some(locale) {
+    if !RuntimeLocale::new(locale).is_ok_and(|canonical| canonical.as_str() == locale) {
         return Err(PortError::validation(
             "flex.attached_locale_invalid",
             "Attached value locale must be canonical",
@@ -339,5 +339,17 @@ mod tests {
             ..scope
         };
         assert!(nil.validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod runtime_locale_tests {
+    use super::validate_exact_attached_locale;
+    #[test]
+    fn runtime_locales_allow_new_script_region_but_not_unknown_provenance() {
+        assert!(validate_exact_attached_locale("sr-Latn-RS").is_ok());
+        assert!(validate_exact_attached_locale("ga-IE").is_ok());
+        assert!(validate_exact_attached_locale("und").is_err());
+        assert!(validate_exact_attached_locale("sr_latn_rs").is_err());
     }
 }

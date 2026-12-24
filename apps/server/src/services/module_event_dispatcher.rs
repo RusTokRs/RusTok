@@ -1280,7 +1280,31 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
         .or_else(|| runtime_ctx.shared_get::<TenantLocales>())
         .or_else(|| extensions.get::<TenantLocales>().cloned())
         .unwrap_or_else(|| tenant_native.clone());
-    extensions.insert(tenant_locale_policies);
+    runtime_ctx.shared_insert(tenant_locale_policies.clone());
+    extensions.insert(tenant_locale_policies.clone());
+    if registry.contains("channel") {
+        type ChannelLocales = rustok_channel_ports::SharedChannelLocalePolicyPort;
+        let selected = runtime_ctx
+            .shared_get::<Option<ChannelLocales>>()
+            .or_else(|| runtime_ctx.shared_get::<ChannelLocales>().map(Some))
+            .or_else(|| extensions.get::<Option<ChannelLocales>>().cloned())
+            .or_else(|| extensions.get::<ChannelLocales>().cloned().map(Some))
+            .unwrap_or_else(|| {
+                Some(
+                    rustok_channel::locale_policy::in_process_channel_locale_policy_port(
+                        db.clone(),
+                        runtime_ctx.shared_get(),
+                        tenant_locale_policies,
+                    ),
+                )
+            });
+        runtime_ctx.shared_insert(selected.clone());
+        extensions.insert(selected.clone());
+        if let Some(port) = selected {
+            runtime_ctx.shared_insert(port.clone());
+            extensions.insert(port);
+        }
+    }
     extensions.insert(selected_tenant.clone());
     if let Some(binding) = selected_tenant {
         extensions.insert(binding);

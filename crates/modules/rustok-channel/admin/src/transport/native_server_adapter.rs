@@ -482,6 +482,19 @@ pub(super) async fn channel_bootstrap_native(
             .collect();
 
         Ok(ChannelAdminBootstrap {
+            tenant_locales: site_locales
+                .as_ref()
+                .map(|policy| {
+                    policy
+                        .enabled_locales()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_else(|| vec![tenant.default_locale.clone()]),
+            tenant_default_locale: site_locales
+                .as_ref()
+                .map(|policy| policy.default_locale().to_owned())
+                .unwrap_or_else(|| tenant.default_locale.clone()),
             current_channel: current_channel.map(map_current_channel),
             channels: catalog
                 .channels
@@ -674,6 +687,65 @@ pub(super) async fn channel_update_native(
         Err(ServerFnError::new(
             "channel/update-channel requires the `ssr` feature",
         ))
+    }
+}
+
+/// Uses the selected owner operation, never a generic replacement of Channel settings.
+#[server(prefix = "/api/fn", endpoint = "channel/replace-locale-policy")]
+pub(super) async fn channel_replace_locale_policy_native(
+    channel_id: String,
+    request: rustok_channel_ports::ReplaceChannelLocalePolicy,
+) -> Result<rustok_channel_ports::ChannelLocaleProjection, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use leptos::prelude::expect_context;
+        use rustok_api::context::AuthPrincipalContext;
+        use rustok_api::{AuthContext, HostRuntimeContext, PortActor, PortContext, TenantContext};
+        use rustok_channel_ports::{
+            CHANNEL_LOCALE_POLICY_WRITE_CLAIM, SharedChannelLocalePolicyPort,
+        };
+        let runtime = expect_context::<HostRuntimeContext>();
+        let auth = leptos_axum::extract::<AuthContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        let tenant = leptos_axum::extract::<TenantContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        let principal = leptos_axum::extract::<AuthPrincipalContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        ensure_manage_permission(&auth, tenant.id)?;
+        if !principal.kind.is_direct_user() {
+            return Err(ServerFnError::new(
+                "A direct operator must configure Channel languages",
+            ));
+        }
+        let channel_id = parse_uuid(&channel_id, "channel_id")?;
+        let provider = runtime
+            .shared_get::<Option<SharedChannelLocalePolicyPort>>()
+            .unwrap_or_else(|| runtime.shared_get::<SharedChannelLocalePolicyPort>())
+            .ok_or_else(|| ServerFnError::new("Selected Channel language provider unavailable"))?;
+        let context = PortContext::new(
+            tenant.id.to_string(),
+            PortActor::user(auth.user_id.to_string()),
+            &tenant.default_locale,
+            uuid::Uuid::new_v4().to_string(),
+        )
+        .with_claim(CHANNEL_LOCALE_POLICY_WRITE_CLAIM)
+        .with_deadline(std::time::Duration::from_secs(5));
+        let proof = provider
+            .replace_locale_policy(context, channel_id, request.clone())
+            .await
+            .map_err(ServerFnError::new)?;
+        proof
+            .verify_replacement(tenant.id, channel_id, &request)
+            .map_err(ServerFnError::new)?;
+        Ok(proof)
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (channel_id, request);
+        Err(ServerFnError::new("channel locale policy requires ssr"))
     }
 }
 
