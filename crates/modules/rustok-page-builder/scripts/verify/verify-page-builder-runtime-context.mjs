@@ -63,7 +63,7 @@ const required = [
   [flyLib, 'pub use context_schema::{', 'Fly context schema API is not exported'],
   [domainFacade, 'mod runtime_scenario_snapshot;', 'scenario snapshot module is not registered'],
   [domainFacade, 'pub use runtime_scenario_snapshot::{', 'scenario snapshot API is not exported'],
-  [validation, 'validate_runtime_extensions(document)', 'canonical project validation must include runtime extensions'],
+  [validation, 'validate_runtime_extensions(effective_document)', 'canonical project validation must include runtime extensions'],
   [contextSchema, 'pub enum ContextExpression', 'safe computed expression AST is missing'],
   [contextSchema, 'pub fn materialize_context', 'context defaults/computed materialization is missing'],
   [contextContract, 'pub fn preflight_runtime_context', 'runtime context preflight is missing'],
@@ -103,7 +103,7 @@ if (contextSchema.includes('eval(') || contextSchema.includes('Function(')) {
   failures.push('computed expressions must not use JavaScript eval or Function');
 }
 // Scope the stage-order check to the pipeline function body: the crate's `use` block also names
-// all three stages, and rustfmt sorts it alphabetically (`materialize_bindings` before
+// all materialization stages, and rustfmt sorts it alphabetically (`materialize_bindings` before
 // `materialize_context`), which would both mask and misreport the real order.
 const pipelineStart = runtimePipeline.indexOf(
   'fn materialize_project_with_runtime_context_and_providers(',
@@ -112,16 +112,20 @@ const pipelineBody = pipelineStart < 0 ? runtimePipeline : runtimePipeline.slice
 // Match the calls, not the prefixes: the pipeline also calls
 // `materialize_runtime_locale_context`, which is a different stage.
 const contextStage = pipelineBody.indexOf('materialize_context(');
-const bindingStage = pipelineBody.indexOf('materialize_bindings(');
-const dynamicStage = pipelineBody.indexOf('materialize_runtime(');
-if (contextStage < 0 || bindingStage < 0 || dynamicStage < 0) {
+const bindingStage = pipelineBody.indexOf('prepare_scoped_bindings(');
+const dynamicStage = pipelineBody.indexOf('materialize_runtime_with_scoped_bindings(');
+const scopedFinish = pipelineBody.indexOf('scoped.finish(');
+if (pipelineStart < 0 || contextStage < 0 || bindingStage < 0 || dynamicStage < 0 || scopedFinish < 0) {
   failures.push('runtime pipeline stages are incomplete');
 } else {
   if (contextStage > bindingStage) {
     failures.push('context defaults/computed values must run before bindings');
   }
   if (bindingStage > dynamicStage) {
-    failures.push('bindings must run before conditions and repeaters');
+    failures.push('binding preparation must run before conditions and repeaters');
+  }
+  if (dynamicStage > scopedFinish) {
+    failures.push('repeat-scoped bindings must finish after dynamic materialization');
   }
 }
 

@@ -25,11 +25,71 @@ enum RuleScope {
     ContractReview,
 }
 
+/// Primary security family for deliberately classified executable rules.
+/// Absence means not selected by the initial security review, not "safe".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecurityFamily {
+    Authorization,
+    MemorySafety,
+    Ffi,
+    Injection,
+    NetworkFilesystem,
+    ResourceSafety,
+    ErrorSecurity,
+    InformationExposure,
+    DeploymentSecurity,
+}
+
+impl SecurityFamily {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Authorization => "authorization",
+            Self::MemorySafety => "memory_safety",
+            Self::Ffi => "ffi",
+            Self::Injection => "injection",
+            Self::NetworkFilesystem => "network_filesystem",
+            Self::ResourceSafety => "resource_safety",
+            Self::ErrorSecurity => "error_security",
+            Self::InformationExposure => "information_exposure",
+            Self::DeploymentSecurity => "deployment_security",
+        }
+    }
+}
+
+/// Conservative rule-level evidence classification; never a vulnerability verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecurityEvidenceLevel {
+    PotentialVulnerability,
+    ReviewCandidate,
+}
+
+impl SecurityEvidenceLevel {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PotentialVulnerability => "potential_vulnerability",
+            Self::ReviewCandidate => "review_candidate",
+        }
+    }
+}
+
+/// Source-independent security guidance for an explicitly classified rule.
+/// The observation describes the supported pattern, not an individual proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct SecurityProfile {
+    pub family: SecurityFamily,
+    pub evidence_level: SecurityEvidenceLevel,
+    pub observation: &'static str,
+    pub review: &'static str,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Rule {
     id: &'static str,
     coverage: Coverage,
     scope: RuleScope,
+    security: Option<&'static SecurityProfile>,
 }
 
 impl Rule {
@@ -39,15 +99,32 @@ impl Rule {
 }
 
 pub(crate) mod rule {
-    use super::{Coverage, Rule, RuleScope};
+    use super::{
+        Coverage, Rule, RuleScope, SecurityEvidenceLevel, SecurityFamily, SecurityProfile,
+    };
+
+    macro_rules! security {
+        () => {
+            None
+        };
+        ($family:ident, $level:ident, $observation:literal, $review:literal) => {
+            Some(&SecurityProfile {
+                family: SecurityFamily::$family,
+                evidence_level: SecurityEvidenceLevel::$level,
+                observation: $observation,
+                review: $review,
+            })
+        };
+    }
 
     macro_rules! rules {
-        ($( $name:ident = $id:literal => $coverage:ident, $scope:ident, )+) => {
+        ($( $name:ident = $id:literal => $coverage:ident, $scope:ident $(; $family:ident, $level:ident, $observation:literal, $review:literal)?, )+) => {
             $(
                 pub(crate) const $name: Rule = Rule {
                     id: $id,
                     coverage: Coverage::$coverage,
                     scope: RuleScope::$scope,
+                    security: security!($($family, $level, $observation, $review)?),
                 };
             )+
             pub(super) const ACTIVE: &[Rule] = &[$($name),+];
@@ -59,14 +136,21 @@ pub(crate) mod rule {
         ATOMIC_BACKPRESSURE = "P-ATOMIC-BACKPRESSURE" => Source, CodeQuality,
         BATCH_QUERY = "P-BATCH-QUERY" => Source, CodeQuality,
         BLOCKING_IO_IN_ASYNC = "P-BLOCKING-IO-IN-ASYNC" => Source, CodeQuality,
-        BOUNDED_OWNER_FACTS = "P-BOUNDED-OWNER-FACTS" => Source, ContractReview,
+        BOUNDED_OWNER_FACTS = "P-BOUNDED-OWNER-FACTS" => Source, ContractReview; InformationExposure, PotentialVulnerability,
+            "A tracing event emits a raw owner field alongside bounded sibling facts.",
+            "Check whether the field contains sensitive owner data; log bounded facts instead.",
         BYTE_SLICE_PANIC = "P-BYTE-SLICE-PANIC" => Source, CodeQuality,
+        CHANNEL_AUTH_FACT_TENANT_BINDING = "P-CHANNEL-AUTH-FACT-TENANT-BINDING" => Source, ContractReview; Authorization, PotentialVulnerability,
+            "The recognized host Channel OAuth fact projection lacks a visible admitted-tenant or principal-tenant mismatch guard.",
+            "Reject foreign context or principal evidence before projecting routing facts; test mismatched tenant admission.",
         CHECK_THEN_UNWRAP = "P-CHECK-THEN-UNWRAP" => Source, CodeQuality,
         CLIENT_PER_REQUEST = "P-CLIENT-PER-REQUEST" => Source, CodeQuality,
         DEAD_TWIN = "P-DEAD-TWIN" => Source, CodeQuality,
         DEV_DEP_PROD_LEAK = "P-DEV-DEP-PROD-LEAK" => Source, CodeQuality,
         DISTRIBUTED_LEASE_OWNER = "P-DISTRIBUTED-LEASE-OWNER" => Source, ContractReview,
-        FAIL_CLOSED = "P-FAIL-CLOSED" => Source, ContractReview,
+        FAIL_CLOSED = "P-FAIL-CLOSED" => Source, ContractReview; Authorization, PotentialVulnerability,
+            "A recognized absent permission scope branch has a success-shaped result.",
+            "Inspect the caller decision contract and ensure missing authority denies access.",
         FILTER_DROPPED_ERROR = "P-FILTER-DROPPED-ERROR" => Source, CodeQuality,
         GRPC_DEADLINE_STATUS = "P-GRPC-DEADLINE-STATUS" => Source, ContractReview,
         HOTPATH_ALLOC = "P-HOTPATH-ALLOC" => Source, CodeQuality,
@@ -79,14 +163,22 @@ pub(crate) mod rule {
         LOSSY_JSON_NUMBER = "P-LOSSY-JSON-NUMBER" => Source, CodeQuality,
         MAP_ERR_STRING_CONVERSION_MISMATCH = "P-MAP-ERR-STRING-CONVERSION-MISMATCH" => Compiler, CodeQuality,
         MIGRATION_PANIC = "P-MIGRATION-PANIC" => Source, CodeQuality,
-        NIL_IDENTITY_FALLBACK = "P-NIL-IDENTITY-FALLBACK" => Source, ContractReview,
+        NIL_IDENTITY_FALLBACK = "P-NIL-IDENTITY-FALLBACK" => Source, ContractReview; Authorization, PotentialVulnerability,
+            "A conventionally named identity has an absent-value default or nil fallback.",
+            "Verify the identity type and optionality; fail closed for required identities.",
         NIL_UUID_COMPARE = "P-NIL-UUID-COMPARE" => Source, CodeQuality,
         ORPHAN_SPAWN = "P-ORPHAN-SPAWN" => Source, CodeQuality,
         OUTBOX_DETACHED = "P-OUTBOX-DETACHED" => Source, ContractReview,
         PTR_ARG = "P-PTR-ARG" => Source, CodeQuality,
-        RBAC_SCOPE_INVALIDITY_FALLBACK = "P-RBAC-SCOPE-INVALIDITY-FALLBACK" => Source, ContractReview,
-        RAW_SQL_INTERP = "P-RAW-SQL-INTERP" => Source, CodeQuality,
-        RELEASE_SECURITY_MODE_DRIFT = "P-RELEASE-SECURITY-MODE-DRIFT" => Source, ContractReview,
+        RBAC_SCOPE_INVALIDITY_FALLBACK = "P-RBAC-SCOPE-INVALIDITY-FALLBACK" => Source, ContractReview; Authorization, PotentialVulnerability,
+            "The canonical host gate uses a lossy request-scope lookup immediately before persisted authorization fallback.",
+            "Propagate invalidated-snapshot errors; allow fallback only for explicit absence under the unscoped contract.",
+        RAW_SQL_INTERP = "P-RAW-SQL-INTERP" => Source, CodeQuality; Injection, PotentialVulnerability,
+            "Formatted values reach a recognized unprepared SQL call within the supported source pattern.",
+            "Check the origin and allowlist guarantees of interpolated values; bind query data as parameters.",
+        RELEASE_SECURITY_MODE_DRIFT = "P-RELEASE-SECURITY-MODE-DRIFT" => Source, ContractReview; DeploymentSecurity, PotentialVulnerability,
+            "A security or runtime gate uses build-mode branching outside the canonical owner.",
+            "Use the canonical production security-mode resolver; verify release and development policies.",
         RUST_ALLOCATING_SORT_KEY = "P-RUST-ALLOCATING-SORT-KEY" => Source, CodeQuality,
         RUST_ALLOCATING_TELEMETRY_HOTPATH = "P-RUST-ALLOCATING-TELEMETRY-HOTPATH" => Source, CodeQuality,
         RUST_ARC_NONSEND_SYNC = "P-RUST-ARC-NONSEND-SYNC" => Compiler, CodeQuality,
@@ -123,7 +215,9 @@ pub(crate) mod rule {
         RUST_RETRY_UNCLASSIFIED_MUTATION = "P-RUST-RETRY-UNCLASSIFIED-MUTATION" => Source, ContractReview,
         RUST_SUCCESS_BEFORE_MUTATION = "P-RUST-SUCCESS-BEFORE-MUTATION" => Source, ContractReview,
         RUST_MATCH_ERROR_FALLBACK = "P-RUST-MATCH-ERROR-FALLBACK" => Source, ContractReview,
-        RUST_VALIDATION_FAIL_OPEN = "P-RUST-VALIDATION-FAIL-OPEN" => Source, ContractReview,
+        RUST_VALIDATION_FAIL_OPEN = "P-RUST-VALIDATION-FAIL-OPEN" => Source, ContractReview; ErrorSecurity, PotentialVulnerability,
+            "A validation-shaped call defaults to acceptance when its decision is unavailable.",
+            "Confirm its return type and admission policy; propagate errors or deny absent authority.",
         RUST_CONSTANT_QUANTIFIER = "P-RUST-CONSTANT-QUANTIFIER" => Source, CodeQuality,
         RUST_FILTER_MAP_ALWAYS_NONE = "P-RUST-FILTER-MAP-ALWAYS-NONE" => Source, CodeQuality,
         RUST_INDEX_UPPER_BOUND_GAP = "P-RUST-INDEX-UPPER-BOUND-GAP" => Source, CodeQuality,
@@ -133,7 +227,9 @@ pub(crate) mod rule {
         RUST_IMPOSSIBLE_RANGE_REJECTION = "P-RUST-IMPOSSIBLE-RANGE-REJECTION" => Source, CodeQuality,
         RUST_IDENTITY_FIELD_SELF_CHECK = "P-RUST-IDENTITY-FIELD-SELF-CHECK" => Source, ContractReview,
         RUST_IDENTITY_RESET_ON_UPDATE = "P-RUST-IDENTITY-RESET-ON-UPDATE" => Source, ContractReview,
-        RUST_TENANT_FIELD_IDENTITY_MISMATCH = "P-RUST-TENANT-FIELD-IDENTITY-MISMATCH" => Source, ContractReview,
+        RUST_TENANT_FIELD_IDENTITY_MISMATCH = "P-RUST-TENANT-FIELD-IDENTITY-MISMATCH" => Source, ContractReview; Authorization, PotentialVulnerability,
+            "A tenant field receives a differently named identity role in a visible mapping.",
+            "Trace the original tenant authority and verify any intentional equivalence with the owner.",
         RUST_RECIPROCAL_FIELD_MAPPING = "P-RUST-RECIPROCAL-FIELD-MAPPING" => Source, ContractReview,
         RUST_INVERTED_EMPTY_GUARD = "P-RUST-INVERTED-EMPTY-GUARD" => Source, CodeQuality,
         RUST_MIXED_NAMED_UNITS = "P-RUST-MIXED-NAMED-UNITS" => Source, ContractReview,
@@ -161,18 +257,24 @@ pub(crate) mod rule {
         RUST_JSON_STRING_DOUBLE_ENCODING = "P-RUST-JSON-STRING-DOUBLE-ENCODING" => Source, ContractReview,
         RUST_VERSION_CONFLICT_ON_EQUALITY = "P-RUST-VERSION-CONFLICT-ON-EQUALITY" => Source, ContractReview,
         RUST_CONSTANT_DEDUP_KEY = "P-RUST-CONSTANT-DEDUP-KEY" => Source, ContractReview,
-        RUST_FORWARDING_AUTHORITY_OMITTED = "P-RUST-FORWARDING-AUTHORITY-OMITTED" => Source, ContractReview,
+        RUST_FORWARDING_AUTHORITY_OMITTED = "P-RUST-FORWARDING-AUTHORITY-OMITTED" => Source, ContractReview; Authorization, PotentialVulnerability,
+            "Direct delegation does not visibly forward an authority-shaped parameter.",
+            "Check whether the receiver already binds the authority; otherwise forward the admitted scope.",
         RUST_FORWARDING_QUERY_PARAMETER_OMITTED = "P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED" => Source, ContractReview,
         RUST_FORWARDING_CONFIG_LITERAL = "P-RUST-FORWARDING-CONFIG-LITERAL" => Source, ContractReview,
         RUST_FORWARDING_INPUT_OMITTED = "P-RUST-FORWARDING-INPUT-OMITTED" => Source, ContractReview,
         RUST_FORWARDING_ARGUMENT_ORDER = "P-RUST-FORWARDING-ARGUMENT-ORDER" => Source, ContractReview,
         RUST_FORWARDING_DUPLICATE_ARGUMENT = "P-RUST-FORWARDING-DUPLICATE-ARGUMENT" => Source, ContractReview,
-        RUST_AUTH_ERROR_AS_NOT_FOUND = "P-RUST-AUTH-ERROR-AS-NOT-FOUND" => Source, ContractReview,
+        RUST_AUTH_ERROR_AS_NOT_FOUND = "P-RUST-AUTH-ERROR-AS-NOT-FOUND" => Source, ContractReview; ErrorSecurity, ReviewCandidate,
+            "An authentication or access-denial variant is translated into a missing-entity variant.",
+            "Verify intentional public concealment and preserve internal denial observability.",
         RUST_GRPC_ERROR_STATUS_MISMATCH = "P-RUST-GRPC-ERROR-STATUS-MISMATCH" => Source, ContractReview,
         RUST_COUNT_FOR_EXISTENCE = "P-RUST-COUNT-FOR-EXISTENCE" => Source, CodeQuality,
         RUST_REDUNDANT_WHITESPACE_ADAPTER = "P-RUST-REDUNDANT-WHITESPACE-ADAPTER" => Source, CodeQuality,
         RUST_CHAR_COUNT_FOR_LIMIT = "P-RUST-CHAR-COUNT-FOR-LIMIT" => Source, CodeQuality,
-        RUST_DISCARDED_RAW_OWNER = "P-RUST-DISCARDED-RAW-OWNER" => Source, CodeQuality,
+        RUST_DISCARDED_RAW_OWNER = "P-RUST-DISCARDED-RAW-OWNER" => Source, CodeQuality; MemorySafety, PotentialVulnerability,
+            "A recognized raw ownership transfer discards its returned pointer.",
+            "Verify ownership transfer and reclamation; retain the owner or use a matching release contract.",
         RUST_DROP_BLOCKING = "P-RUST-DROP-BLOCKING" => Source, CodeQuality,
         RUST_DROP_PANIC = "P-RUST-DROP-PANIC" => Source, CodeQuality,
         RUST_DURATION_UNIT_MISMATCH = "P-RUST-DURATION-UNIT-MISMATCH" => Source, CodeQuality,
@@ -180,14 +282,22 @@ pub(crate) mod rule {
         RUST_EMPTY_LOOKUP_CONTRACT = "P-RUST-EMPTY-LOOKUP-CONTRACT" => Source, ContractReview,
         RUST_ERROR_CAUSE_DISCARDED = "P-RUST-ERROR-CAUSE-DISCARDED" => Compiler, CodeQuality,
         RUST_ERROR_TYPE_ERASURE = "P-RUST-ERROR-TYPE-ERASURE" => Source, CodeQuality,
-        RUST_FFI_UNWIND_BOUNDARY = "P-RUST-FFI-UNWIND-BOUNDARY" => Source, CodeQuality,
+        RUST_FFI_UNWIND_BOUNDARY = "P-RUST-FFI-UNWIND-BOUNDARY" => Source, CodeQuality; Ffi, PotentialVulnerability,
+            "A recognized non-unwinding foreign ABI body contains a panic-capable operation.",
+            "Verify unwind policy and use explicit status propagation; check panic paths.",
 
         RUST_FILE_SYNC_IN_LOOP = "P-RUST-FILE-SYNC-IN-LOOP" => Source, CodeQuality,
         RUST_FLUSH_IN_LOOP = "P-RUST-FLUSH-IN-LOOP" => Source, CodeQuality,
-        RUST_FORGOTTEN_FRESH_OWNER = "P-RUST-FORGOTTEN-FRESH-OWNER" => Source, CodeQuality,
-        RUST_FULL_STREAM_BUFFER = "P-RUST-FULL-STREAM-BUFFER" => Source, CodeQuality,
+        RUST_FORGOTTEN_FRESH_OWNER = "P-RUST-FORGOTTEN-FRESH-OWNER" => Source, CodeQuality; ResourceSafety, ReviewCandidate,
+            "A fresh owning value is immediately forgotten.",
+            "Verify that leaking ownership is intentional and bounded; otherwise use ordinary destruction.",
+        RUST_FULL_STREAM_BUFFER = "P-RUST-FULL-STREAM-BUFFER" => Source, CodeQuality; ResourceSafety, PotentialVulnerability,
+            "A recognized file, socket or object-store read can materialize the full body without a visible enforced read budget.",
+            "Verify independent bounds or enforce a running byte limit and applicable deadline while reading.",
         RUST_HASHMAP_DOUBLE_LOOKUP = "P-RUST-HASHMAP-DOUBLE-LOOKUP" => Source, CodeQuality,
-        RUST_HTTP_FULL_BODY_BUFFER = "P-RUST-HTTP-FULL-BODY-BUFFER" => Source, CodeQuality,
+        RUST_HTTP_FULL_BODY_BUFFER = "P-RUST-HTTP-FULL-BODY-BUFFER" => Source, CodeQuality; ResourceSafety, PotentialVulnerability,
+            "An HTTP content-length preflight precedes whole-response materialization.",
+            "Enforce a byte budget on the consumed body, including missing or misleading length.",
         RUST_IDENTICAL_CONSTANT_BRANCHES = "P-RUST-IDENTICAL-CONSTANT-BRANCHES" => Source, CodeQuality,
         RUST_IDENTITY_CONVERSION = "P-RUST-IDENTITY-CONVERSION" => Source, CodeQuality,
         RUST_IGNORED_ARGUMENT_SUCCESS = "P-RUST-IGNORED-ARGUMENT-SUCCESS" => Source, ContractReview,
@@ -205,16 +315,24 @@ pub(crate) mod rule {
         RUST_LINKEDLIST_LOCALITY = "P-RUST-LINKEDLIST-LOCALITY" => Source, CodeQuality,
         RUST_LITERAL_OVERFLOW_POLICY = "P-RUST-LITERAL-OVERFLOW-POLICY" => Source, CodeQuality,
         RUST_LOCK_FOR_ATOMIC = "P-RUST-LOCK-FOR-ATOMIC" => Compiler, CodeQuality,
-        RUST_MAYBEUNINIT_PROOF = "P-RUST-MAYBEUNINIT-PROOF" => Source, CodeQuality,
+        RUST_MAYBEUNINIT_PROOF = "P-RUST-MAYBEUNINIT-PROOF" => Source, CodeQuality; MemorySafety, ReviewCandidate,
+            "A recognized assume-initialized operation requires a target validity and initialization proof.",
+            "Verify target validity and initialization on success, error and panic paths before reading or dropping.",
         RUST_NAN_COMPARISON = "P-RUST-NAN-COMPARISON" => Source, CodeQuality,
         RUST_OVERALIGNMENT = "P-RUST-OVERALIGNMENT" => Source, CodeQuality,
         RUST_OVERGENERALIZED_GENERICS = "P-RUST-OVERGENERALIZED-GENERICS" => Source, CodeQuality,
         RUST_OWNED_ARGUMENT_NOT_CONSUMED = "P-RUST-OWNED-ARGUMENT-NOT-CONSUMED" => Source, CodeQuality,
         RUST_PASSTHROUGH_FUNCTION = "P-RUST-PASSTHROUGH-FUNCTION" => Source, CodeQuality,
-        RUST_PIN_UNSAFE_PROJECTION = "P-RUST-PIN-UNSAFE-PROJECTION" => Source, CodeQuality,
-        RUST_PACKED_LAYOUT_MISUSE = "P-RUST-PACKED-LAYOUT-MISUSE" => Source, CodeQuality,
+        RUST_PIN_UNSAFE_PROJECTION = "P-RUST-PIN-UNSAFE-PROJECTION" => Source, CodeQuality; MemorySafety, ReviewCandidate,
+            "An unchecked pin construction or projection is present.",
+            "Verify address stability, structural pinning, lifetimes and destruction; prefer reviewed safe projections.",
+        RUST_PACKED_LAYOUT_MISUSE = "P-RUST-PACKED-LAYOUT-MISUSE" => Source, CodeQuality; MemorySafety, ReviewCandidate,
+            "A packed struct or union layout can have unaligned fields.",
+            "Verify the wire or ABI contract and avoid ordinary references to unaligned fields.",
         RUST_POISON_RECOVERY = "P-RUST-POISON-RECOVERY" => Source, CodeQuality,
-        RUST_RAW_OWNER_ROUND_TRIP = "P-RUST-RAW-OWNER-ROUND-TRIP" => Source, CodeQuality,
+        RUST_RAW_OWNER_ROUND_TRIP = "P-RUST-RAW-OWNER-ROUND-TRIP" => Source, CodeQuality; MemorySafety, ReviewCandidate,
+            "A recognized raw ownership conversion is immediately reversed.",
+            "Prefer retaining ownership where equivalent; preserve deliberate ABI or representation contracts.",
         RUST_REDUNDANT_COW = "P-RUST-REDUNDANT-COW" => Source, CodeQuality,
         RUST_REDUNDANT_MANUALLYDROP = "P-RUST-REDUNDANT-MANUALLYDROP" => Source, CodeQuality,
         RUST_REDUNDANT_PIN = "P-RUST-REDUNDANT-PIN" => Source, CodeQuality,
@@ -241,28 +359,44 @@ pub(crate) mod rule {
         RUST_STRING_REBUILD_IN_LOOP = "P-RUST-STRING-REBUILD-IN-LOOP" => Source, CodeQuality,
         RUST_LITERAL_REPLACE_CHAIN = "P-RUST-LITERAL-REPLACE-CHAIN" => Source, CodeQuality,
         RUST_THREAD_SPAWN_IN_LOOP = "P-RUST-THREAD-SPAWN-IN-LOOP" => Source, CodeQuality,
-        RUST_TRANSMUTE_OVERUSE = "P-RUST-TRANSMUTE-OVERUSE" => Source, CodeQuality,
-        RUST_UNBOUNDED_CHANNEL = "P-RUST-UNBOUNDED-CHANNEL" => Source, CodeQuality,
-        RUST_UNBOUNDED_TASK_FANOUT = "P-RUST-UNBOUNDED-TASK-FANOUT" => Source, CodeQuality,
+        RUST_TRANSMUTE_OVERUSE = "P-RUST-TRANSMUTE-OVERUSE" => Source, CodeQuality; MemorySafety, ReviewCandidate,
+            "A recognized raw bit reinterpretation bypasses ordinary conversion checks.",
+            "Verify layout, alignment, provenance, lifetimes and target validity; prefer checked conversions.",
+        RUST_UNBOUNDED_CHANNEL = "P-RUST-UNBOUNDED-CHANNEL" => Source, CodeQuality; ResourceSafety, ReviewCandidate,
+            "A qualified unbounded channel has no local capacity limit.",
+            "Verify independent producer admission or use bounded capacity and a full-queue policy.",
+        RUST_UNBOUNDED_TASK_FANOUT = "P-RUST-UNBOUNDED-TASK-FANOUT" => Source, CodeQuality; ResourceSafety, ReviewCandidate,
+            "A loop accumulates spawned task handles without establishing a concurrency bound in that syntax.",
+            "Verify bounded input or enforced concurrency admission; measure slow-consumer behavior.",
         RUST_UNBUFFERED_FILE_BYTES = "P-RUST-UNBUFFERED-FILE-BYTES" => Source, CodeQuality,
-        RUST_UNCHECKED_ALLOCATION_SIZE = "P-RUST-UNCHECKED-ALLOCATION-SIZE" => Source, CodeQuality,
+        RUST_UNCHECKED_ALLOCATION_SIZE = "P-RUST-UNCHECKED-ALLOCATION-SIZE" => Source, CodeQuality; ResourceSafety, PotentialVulnerability,
+            "A dynamic count is multiplied by element size before allocation-layout validation.",
+            "Use checked arithmetic or typed layout construction; verify the maximum admissible count.",
         RUST_UNNECESSARY_BOXING = "P-RUST-UNNECESSARY-BOXING" => Source, CodeQuality,
         RUST_UNNECESSARY_CLONE = "P-RUST-UNNECESSARY-CLONE" => Source, CodeQuality,
         RUST_UNNECESSARY_NESTED_INDIRECTION = "P-RUST-UNNECESSARY-NESTED-INDIRECTION" => Source, CodeQuality,
         RUST_UNNECESSARY_OWNED_CONVERSION = "P-RUST-UNNECESSARY-OWNED-CONVERSION" => Source, CodeQuality,
         RUST_UNNECESSARY_TASK_SPAWN = "P-RUST-UNNECESSARY-TASK-SPAWN" => Source, CodeQuality,
         RUST_UNPLANNED_COLLECTION_GROWTH = "P-RUST-UNPLANNED-COLLECTION-GROWTH" => Source, CodeQuality,
-        RUST_UNSAFE_BLOCK_INVARIANT = "P-RUST-UNSAFE-BLOCK-INVARIANT" => Source, CodeQuality,
+        RUST_UNSAFE_BLOCK_INVARIANT = "P-RUST-UNSAFE-BLOCK-INVARIANT" => Source, CodeQuality; MemorySafety, ReviewCandidate,
+            "An unsafe block lacks a nearby recognized safety rationale.",
+            "Verify every unsafe precondition and document the actual invariant; a comment alone is not proof.",
         RUST_VEC_FRONT_REMOVE = "P-RUST-VEC-FRONT-REMOVE" => Source, CodeQuality,
         RUST_ZERO_COPY_OPPORTUNITY = "P-RUST-ZERO-COPY-OPPORTUNITY" => Source, CodeQuality,
-        RUST_ZEROED_INVALID_TYPE = "P-RUST-ZEROED-INVALID-TYPE" => Source, CodeQuality,
+        RUST_ZEROED_INVALID_TYPE = "P-RUST-ZEROED-INVALID-TYPE" => Source, CodeQuality; MemorySafety, ReviewCandidate,
+            "A zero-initialization operation is present without resolved target validity.",
+            "Verify that the exact target type admits all-zero representation or use a valid constructor.",
         RUST_LET_UNDERSCORE_FUTURE = "P-RUST-LET-UNDERSCORE-FUTURE" => Compiler, CodeQuality,
         RUST_LET_UNDERSCORE_LOCK = "P-RUST-LET-UNDERSCORE-LOCK" => Compiler, CodeQuality,
         RUST_LOCK_ORDER_CYCLE = "P-RUST-LOCK-ORDER-CYCLE" => Source, CodeQuality,
         RUST_LOSSY_NUMERIC_CAST = "P-RUST-LOSSY-NUMERIC-CAST" => Compiler, CodeQuality,
         RUST_SELECT_CANCEL_UNSAFE = "P-RUST-SELECT-CANCEL-UNSAFE" => Source, CodeQuality,
-        RUST_STATIC_MUT_REFERENCE = "P-RUST-STATIC-MUT-REFERENCE" => Compiler, CodeQuality,
-        RUST_UNSAFE_SEND_SYNC_CONTRACT = "P-RUST-UNSAFE-SEND-SYNC-CONTRACT" => Source, CodeQuality,
+        RUST_STATIC_MUT_REFERENCE = "P-RUST-STATIC-MUT-REFERENCE" => Compiler, CodeQuality; MemorySafety, ReviewCandidate,
+            "The imported compiler diagnostic identifies a mutable-static reference.",
+            "Verify aliasing over the reference lifetime; prefer immutable static storage with synchronization.",
+        RUST_UNSAFE_SEND_SYNC_CONTRACT = "P-RUST-UNSAFE-SEND-SYNC-CONTRACT" => Source, CodeQuality; MemorySafety, ReviewCandidate,
+            "A manual unsafe Send or Sync implementation overrides compiler-derived guarantees.",
+            "Verify ownership, aliasing, synchronization and destruction for all reachable values.",
         RUST_UNUSED_IO_AMOUNT = "P-RUST-UNUSED-IO-AMOUNT" => Compiler, CodeQuality,
         SHADOW_MACRO_HIJACK = "P-SHADOW-MACRO-HIJACK" => Source, CodeQuality,
         SILENT_EVENT_DISCARD = "P-SILENT-EVENT-DISCARD" => Source, ContractReview,
@@ -274,18 +408,28 @@ pub(crate) mod rule {
         STRUCTURED_TRACE = "P-STRUCTURED-TRACE" => Source, ContractReview,
         SYNC_LOCK_AWAIT = "P-SYNC-LOCK-AWAIT" => Source, CodeQuality,
         SYNC_SLEEP_AWAIT = "P-SYNC-SLEEP-AWAIT" => Source, CodeQuality,
-        TENANT_CACHE_PAYLOAD_IDENTITY = "P-TENANT-CACHE-PAYLOAD-IDENTITY" => Source, ContractReview,
-        TENANT_FALLBACK_LEAK = "P-TENANT-FALLBACK-LEAK" => Source, ContractReview,
+        TENANT_CACHE_PAYLOAD_IDENTITY = "P-TENANT-CACHE-PAYLOAD-IDENTITY" => Source, ContractReview; Authorization, PotentialVulnerability,
+            "The recognized canonical cache fill or return boundary lacks a visible tenant identity and active-state gate.",
+            "Validate admitted identity and activity before caching or returning context; test hit and fill mismatch.",
+        TENANT_FALLBACK_LEAK = "P-TENANT-FALLBACK-LEAK" => Source, ContractReview; Authorization, ReviewCandidate,
+            "A default tenant selector or in-memory tenant identity check requires owner-context review.",
+            "Verify missing tenant fails closed and that owner queries independently enforce admitted tenant scope.",
         TEST_SKIP_AS_PASS = "P-TEST-SKIP-AS-PASS" => Source, CodeQuality,
         THISERROR_SOURCE_FIELD_COLLISION = "P-THISERROR-SOURCE-FIELD-COLLISION" => Source, CodeQuality,
-        TLS_DANGER_BYPASS = "P-TLS-DANGER-BYPASS" => Source, CodeQuality,
+        TLS_DANGER_BYPASS = "P-TLS-DANGER-BYPASS" => Source, CodeQuality; NetworkFilesystem, PotentialVulnerability,
+            "A recognized TLS certificate or signature verification bypass is present.",
+            "Verify actual client configuration and enforce certificate and signature validation with trusted roots.",
         TRIGGER_ROW_CHANGE = "P-TRIGGER-ROW-CHANGE" => Source, ContractReview,
         TRY_FROM_LEN_PANIC = "P-TRY-FROM-LEN-PANIC" => Source, CodeQuality,
         TXN_ROLLBACK_SWALLOW = "P-TXN-ROLLBACK-SWALLOW" => Source, CodeQuality,
         TYPED_DOMAIN_ERROR = "P-TYPED-DOMAIN-ERROR" => Source, ContractReview,
-        UNBOUNDED_ALLOC_OOM = "P-UNBOUNDED-ALLOC-OOM" => Source, CodeQuality,
+        UNBOUNDED_ALLOC_OOM = "P-UNBOUNDED-ALLOC-OOM" => Source, CodeQuality; ResourceSafety, PotentialVulnerability,
+            "A recognized network length reaches allocation without a visible upper-bound guard in the local window.",
+            "Enforce a maximum before allocating; verify malformed and oversized input handling.",
         UNFINISHED_CODE = "P-UNFINISHED-CODE" => Source, CodeQuality,
-        UNSAFE_VEC_SETLEN = "P-UNSAFE-VEC-SETLEN" => Source, CodeQuality,
+        UNSAFE_VEC_SETLEN = "P-UNSAFE-VEC-SETLEN" => Source, CodeQuality; MemorySafety, ReviewCandidate,
+            "A direct vector length mutation requires capacity and initialization invariants.",
+            "Prefer safe resize or extension; verify capacity, initialized elements and panic safety for manual mutation.",
         ZERO_INCLUDE = "P-ZERO-INCLUDE" => Source, CodeQuality,
         ZERO_PANIC_PROD = "P-ZERO-PANIC-PROD" => Source, CodeQuality,
     }
@@ -310,6 +454,23 @@ pub(crate) fn code_quality_rule(id: &str) -> bool {
             .collect()
     });
     CODE_QUALITY_IDS.contains(id)
+}
+
+/// Classify a finding ID using the executable catalog, independently of its
+/// confidence, severity, producer and report scope.
+pub fn security_family(id: &str) -> Option<SecurityFamily> {
+    security_profile(id).map(|profile| profile.family)
+}
+
+/// Return the reviewed, static security profile without accessing source data.
+pub fn security_profile(id: &str) -> Option<SecurityProfile> {
+    static SECURITY_IDS: LazyLock<BTreeMap<&'static str, SecurityProfile>> = LazyLock::new(|| {
+        rule::ACTIVE
+            .iter()
+            .filter_map(|rule| rule.security.map(|profile| (rule.id, *profile)))
+            .collect()
+    });
+    SECURITY_IDS.get(id).copied()
 }
 
 #[derive(Serialize)]
@@ -403,6 +564,106 @@ pub(crate) fn run(root: &Path, json: bool, stdout: &mut impl Write) -> Result<i3
                 ""
             };
             writeln!(stdout, "{id}  {label}{scope}").map_err(crate::report::output_error)?;
+        }
+    }
+    Ok(0)
+}
+
+#[derive(Serialize)]
+struct SecurityRuleEntry {
+    #[serde(flatten)]
+    profile: SecurityProfile,
+    coverage: Coverage,
+    contract_review: bool,
+}
+
+#[derive(Serialize)]
+struct SecurityCatalogReport {
+    catalog: &'static str,
+    scope: &'static str,
+    source_rules: usize,
+    compiler_rules: usize,
+    contract_review_rules: usize,
+    unclassified_owner_review_patterns: usize,
+    patterns: BTreeMap<&'static str, SecurityRuleEntry>,
+}
+
+pub(crate) fn run_security(
+    root: &Path,
+    json: bool,
+    stdout: &mut impl Write,
+) -> Result<i32, String> {
+    let path = root.join(CATALOG);
+    let markdown =
+        fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let all = coverage(&markdown)?;
+    let mut report = SecurityCatalogReport {
+        catalog: CATALOG,
+        scope: "security_review",
+        source_rules: 0,
+        compiler_rules: 0,
+        contract_review_rules: 0,
+        unclassified_owner_review_patterns: all.owner_review,
+        patterns: BTreeMap::new(),
+    };
+    for rule in rule::ACTIVE {
+        let Some(profile) = rule.security else {
+            continue;
+        };
+        match rule.coverage {
+            Coverage::Source => report.source_rules += 1,
+            Coverage::Compiler => report.compiler_rules += 1,
+            Coverage::OwnerReview => {
+                return Err("Non-executable security rule in the active registry".to_owned());
+            }
+        }
+        let contract_review = rule.scope == RuleScope::ContractReview;
+        report.contract_review_rules += usize::from(contract_review);
+        report.patterns.insert(
+            rule.id,
+            SecurityRuleEntry {
+                profile: *profile,
+                coverage: rule.coverage,
+                contract_review,
+            },
+        );
+    }
+    if json {
+        serde_json::to_writer_pretty(&mut *stdout, &report).map_err(crate::report::output_error)?;
+        writeln!(stdout).map_err(crate::report::output_error)?;
+    } else {
+        writeln!(
+            stdout,
+            "Security review: {} source rules, {} compiler rules, {} contract-review advisories",
+            report.source_rules, report.compiler_rules, report.contract_review_rules
+        )
+        .map_err(crate::report::output_error)?;
+        writeln!(
+            stdout,
+            "{} owner-review catalog patterns remain unclassified by this executable projection.",
+            report.unclassified_owner_review_patterns
+        )
+        .map_err(crate::report::output_error)?;
+        for (id, entry) in report.patterns {
+            let label = if entry.coverage == Coverage::Compiler {
+                "compiler"
+            } else {
+                "source"
+            };
+            let scope = if entry.contract_review {
+                " (contract review only)"
+            } else {
+                ""
+            };
+            writeln!(
+                stdout,
+                "{id}  {}  {}  {label}{scope}\n  Observed pattern: {}\n  Review: {}",
+                entry.profile.family.label(),
+                entry.profile.evidence_level.label(),
+                entry.profile.observation,
+                entry.profile.review
+            )
+            .map_err(crate::report::output_error)?;
         }
     }
     Ok(0)

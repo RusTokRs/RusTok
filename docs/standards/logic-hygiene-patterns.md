@@ -5031,6 +5031,14 @@ Reference: [Rust Reference — numeric casts](https://doc.rust-lang.org/referenc
 
 Reference: [Serde field attributes](https://serde.rs/field-attrs.html).
 
+### P-RUST-ASYNC-TERMINATION-PROOF — Cancellation is not quiescence
+
+- **Category:** Runtime and resource lifecycle. **Logic dimensions:** cancellation, completion, state integrity and side-effect ordering.
+- **Failure:** Aborting an acceptor or dropping a JoinSet requests cancellation without joining admitted connections. Dropping a lease-watched process future can lose its owned child handle before termination and reaping are observed. Treating a forced or previously observed exit as clean drain can prematurely release an execution fence.
+- **Canonical remediation:** Signal terminal withdrawal, close admission, join all admitted tasks, and retain join errors across repeated waits. Keep the child outside cancellable observation, request EOF only after the final authority check, explicitly terminate and wait on failure, and never turn forced/uncertain cleanup into a clean exit receipt. Direct-child settlement does not establish descendant or provider quiescence.
+- **Detection:** Inspect `JoinSet::drop`, `JoinHandle::abort`, `kill_on_drop`, lost lease and `Child::wait` branches where callers publish a stop receipt or release launch authority.
+- **Regression:** [Ingress](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/ingress.rs), [owned child termination](../../crates/workers/rustok-artifact-node-agent/src/native_process/termination.rs). Exercise a live socket, terminal cancellation, repeated close failure and forced child reaping; retain the fence for missing proof.
+
 ### P-RUST-DROP-BLOCKING — Keep destructors non-blocking and non-failing
 
 - **Category:** Resource lifecycle. **Logic dimensions:** lifecycle and failure-path completeness.
@@ -6926,6 +6934,13 @@ selected tenant. Reject a mismatch before client-ID lookup or cache access;
 never use Channel to select a tenant or authenticate a user. Detect with
 `rg -n 'build_request_facts|HttpUserAdmission' apps/server/src/middleware/channel.rs`.
 Category: request authority; dimensions: tenant isolation and transport facts.
+Doctor opt-in contract review recognizes the historical direct
+`HttpUserAdmission.current_user().oauth_app_id()` projection and the
+canonical authenticated-arm projection missing one or both binding
+rejections, including a missing preceding AuthContext tenant guard. It
+is restricted to the known host Channel facts builder and same selected
+tenant/app delegation; unfamiliar equivalent guards remain owner
+review. [Historical fix](https://github.com/RusTokRs/RusTok/commit/aa9abe8a7dbf45596049d153790c387439d47175).
 Regression sources authored, unrun.
 
 

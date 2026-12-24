@@ -347,11 +347,12 @@ Active process's anonymous GraphQL ingress it checks the absence/presence of
 the published locale-specific homepage, five Blog articles and four Forum
 topics, plus the presence/absence of the durable demo receipt. This is native
 fixture evidence, not a production signing service or mounted browser check.
-The manual [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml)
+The opt-in [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml)
 runs this comparison on a fresh Linux runner, building the exact Content pair
 and independent tools, creating short-lived test TLS identities and retaining
 only the public pass markers, source commit and unsigned build identity.
-It is not a push-triggered heavyweight suite and never uses deployed credentials.
+It runs on manual dispatch or when the pilot workflow itself changes on main,
+never on ordinary code pushes and never with deployed credentials.
 
 The same run then exercises the matching receipt. It checks that the returned
 deployment receipt matches the signed fixture bundle, the selected binary's

@@ -16,7 +16,7 @@ impl SeaOrmModuleGovernanceService {
     pub async fn report_validation_stage(
         &self,
         command: ModuleValidationStageReportCommand,
-    ) -> Result<(), ModuleGovernanceError> {
+    ) -> Result<ModuleValidationStageReportResult, ModuleGovernanceError> {
         let command = command.normalized()?;
         let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
@@ -46,9 +46,9 @@ impl SeaOrmModuleGovernanceService {
             command.actor_can_manage_modules,
         )
         .await?;
-        if validation_stage_report_replay(&tx, backend, &receipt).await? {
+        if let Some(result) = validation_stage_report_replay(&tx, backend, &receipt).await? {
             tx.commit().await.map_err(store_error)?;
-            return Ok(());
+            return Ok(result);
         }
         let request_lock = if backend == SupportedBackend::Postgres {
             " FOR UPDATE"
@@ -357,7 +357,7 @@ impl SeaOrmModuleGovernanceService {
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         }
-        record_validation_stage_report_receipt(
+        let result = record_validation_stage_report_receipt(
             &self.infrastructure,
             &tx,
             backend,
@@ -370,7 +370,7 @@ impl SeaOrmModuleGovernanceService {
         tx.commit()
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-        Ok(())
+        Ok(result)
     }
 
     /// Completes a remote lease and emits the terminal stage and follow-up gate

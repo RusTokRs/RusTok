@@ -221,7 +221,7 @@ async fn validation_job_enqueue_replays_only_the_exact_command_context() {
                 expected_revision INTEGER NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL,\
                 correlation_id TEXT NOT NULL, actor_principal JSON NOT NULL,\
                 allow_rejected_retry INTEGER NOT NULL, request_status TEXT NOT NULL, queued INTEGER NOT NULL,\
-                validation_job_id TEXT NULL, committed_at TEXT NOT NULL,\
+                validation_job_id TEXT NULL, resulting_request_revision INTEGER NULL, committed_at TEXT NOT NULL,\
                 UNIQUE (request_id, idempotency_key)\
              )",
         "INSERT INTO registry_publish_requests (\
@@ -286,6 +286,7 @@ async fn validation_job_enqueue_replays_only_the_exact_command_context() {
     assert!(queued.queued);
     assert_eq!(queued.request_status, "validating");
     assert!(queued.validation_job_id.is_some());
+    assert_eq!(queued.resulting_request_revision, Some(2));
     assert_eq!(
         service
             .enqueue_validation_job(command.clone())
@@ -400,6 +401,55 @@ async fn validation_job_enqueue_replays_only_the_exact_command_context() {
     assert_eq!(
         old.try_get::<String>("", "last_error").unwrap(),
         "validation_request_superseded"
+    );
+    // A fresh attempt against a validating aggregate must advance revision;
+    // observing the already queued attempt with another key is read-only.
+    let current = database
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT revision FROM registry_publish_requests WHERE id='request-1'",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<i64>("", "revision")
+        .unwrap();
+    database.execute_unprepared("UPDATE registry_validation_jobs SET status='failed' WHERE request_id='request-1'; UPDATE registry_publish_requests SET status='validating' WHERE id='request-1'").await.unwrap();
+    let recovery = ModuleValidationJobEnqueueCommand {
+        request_id: "request-1".into(),
+        expected_revision: current,
+        context: ModuleCommandContext {
+            actor_id,
+            tenant_id: None,
+            trace_id: "test:recovery".into(),
+            correlation_id: Uuid::new_v4(),
+            idempotency_key: Uuid::new_v4(),
+        },
+        actor_principal: serde_json::json!({"kind":"user","id":actor_id}),
+        actor_can_manage_modules: true,
+        allow_rejected_retry: false,
+    };
+    let recovered = service
+        .enqueue_validation_job(recovery.clone())
+        .await
+        .unwrap();
+    assert!(recovered.queued);
+    assert_eq!(recovered.resulting_request_revision, Some(current + 1));
+    let observation = ModuleValidationJobEnqueueCommand {
+        expected_revision: current + 1,
+        context: ModuleCommandContext {
+            idempotency_key: Uuid::new_v4(),
+            ..recovery.context.clone()
+        },
+        ..recovery.clone()
+    };
+    let observed = service.enqueue_validation_job(observation).await.unwrap();
+    assert!(!observed.queued);
+    assert_eq!(observed.resulting_request_revision, Some(current + 1));
+    assert_eq!(observed.validation_job_id, recovered.validation_job_id);
+    assert_eq!(
+        service.enqueue_validation_job(recovery).await.unwrap(),
+        recovered
     );
 }
 

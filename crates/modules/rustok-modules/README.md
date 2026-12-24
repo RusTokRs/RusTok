@@ -498,6 +498,15 @@ also rejects contended late release/request and publication/yank/unyank receipt
 FK parent acquisition (PostgreSQL 55P03). Retry from a new transaction; broader
 FK/receipt ordering and PostgreSQL runtime verification remain open.
 
+Registry command settlement migration 000351 verifies the original effect
+of create, yank/unyank, owner transfer, enqueue and stage-report receipts and
+rejects mutation, deletion and replacement of their history. New validation
+attempts advance the request revision even in recovery; observation of an
+existing job retains the reviewed revision. Legacy enqueue revisions remain
+unknown. Reported stage and receipted job identities are retained. SQLite
+receipt/REPLACE regression is authored; cumulative PostgreSQL and adapter
+runtime verification remain pending.
+
 Registry validation request-first locking and migration 000100 extend the
 nonblocking FK admission boundary to review/validation/evidence receipts,
 request staging, admissions, release artifacts and owner transfer receipts.

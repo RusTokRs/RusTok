@@ -783,6 +783,202 @@ existing catalog entry changed; the broader policy remains owner review.
 No full platform or server runtime tests were executed. D07.4 is still
 open for additional tenant-bound authority witnesses.
 
+### D07.4: Channel facts must preserve the admitted tenant — 2026-12-24
+
+Input main: `3b80281d5df932a230d1adb32f24ec54cd8df82e`. This is the next
+owner-specific authority boundary after RBAC snapshot invalidity and
+positive tenant cache identity. Use the existing catalog contract
+`P-CHANNEL-AUTH-FACT-TENANT-BINDING`; Channel routing is never a tenant
+selector or an authentication provider.
+
+**Historical witness:** [aa9abe8](https://github.com/RusTokRs/RusTok/commit/aa9abe8a7dbf45596049d153790c387439d47175),
+parent `319a61c2673b11635ca378b795215c720db228b1`, replaces the direct
+admitted-user OAuth app projection in
+`apps/server/src/middleware/channel.rs::build_request_facts` with
+rejections for a foreign AuthContext, a mismatched HTTP admission
+tenant binding and a foreign admitted principal tenant. The admitted
+tenant remains the source of routing scope. The current owner code
+preserves those three checks before the Channel facts delegate and
+before custom-router client-ID lookup/cache access. This is a fixed
+historical witness, not a statement about an open exploit.
+
+**Distinct signal.** The existing `verify-runtime-context-invariants.mjs`
+checks the admitted app projection, current-tenant OAuth lookup, locale
+and cache-key facts. It passes on current source and on temporary copies
+where each of the three mismatch checks is removed individually or all
+are removed together. The verifier experiment uses an isolated copy
+overriding only the Channel-source input, not the production verifier or
+owner source. The pinned Rust 1.100.1 Clippy strict pass on an
+independent typed demonstration of the legacy projection and its checked
+replacement also produces no diagnostic. These conditions are valid
+Rust and specific RusToK identity policy, not a compiler error. The
+previous CodeQL Rust query inventory does not define this owner
+authority-binding contract; no standalone CLI scan of the BSL owner
+sources is claimed. Keep the existing source verifier and general
+security tools independent.
+
+Registered the existing owner ID as a High/heuristic **ContractReview**
+native AST observation (not a new default lint or a general analyzer).
+It targets the canonical host `build_request_facts` function with a
+selected tenant and Extensions input, the exact recognized admitted
+OAuth projection and same tenant/app delegation to the fact builder.
+The historical unchecked Option chain and the canonical authenticated
+match-arm projection are supported. Report a missing preceding
+AuthContext mismatch rejection separately from one or both missing
+admission/principal tenant mismatch clauses. The direct recognized
+rejecting checks, including either order of the comparison operands,
+are accepted. Other equivalent guard formulations, preceding helper
+calls, unrelated types, different delegation and ambiguous AST shapes
+are deliberately not inferred. A source observation does not prove
+guard dominance, actual identity compromise or exploitability.
+
+**Verified evidence:** baseline Doctor returned two unrelated existing
+findings on each exact historical service snapshot, with no parse
+failures. Candidate returns two additional contract observations at
+lines 315 and 320 on the parent and zero on the fixed snapshot; all
+other finding objects in each snapshot are unchanged. On temporary
+current-source mutations, deleting only the AuthContext guard returns
+one AuthContext observation, deleting only the HTTP admission binding
+or only the principal tenant check returns one admission observation
+each, and deleting all returns two observations. No production source
+was modified by these test mutations. On the current server source
+corpus, inclusive reports remain byte-identical before/after (410 Rust
+files, 129 findings, zero parse failures).
+
+Focused hygiene/CLI scope tests passed, including the historical and
+current shapes, three single-check deletions, reversed comparisons,
+alternate guard/helper skip controls, different selectors/delegation,
+unrelated files and test-scope exclusion. Scoped Doctor Clippy/fmt,
+docs, remediation gate, catalog and strict delta passed (six changed
+Rust sources, zero new strict findings and zero parse failures).
+Catalog remains 834 = 221 native + 12 compiler + 601 owner review,
+including 73 native contract-review IDs (148 ordinary source IDs).
+No full workspace/server runtime or heavy CI tests were dispatched.
+
+D07.4 now has three verified native owner-contract slices. Further
+expansion should stay evidence-driven. A useful next step is D06's
+security inventory/projection: separate existing native security
+review from ordinary engineering findings without importing or
+duplicating general ecosystem reports or expanding default gates.
+D07.4 itself remains open; the three slices are not a proof of platform
+tenant isolation.
+
+### D06: initial executable security classification and redacted projection — 2026-12-24
+
+Input main: `78af5be894f697490f74f6aea6c1fd2cb6aa6d09`.
+Maintainer continued with a separate security view after three verified
+native D07.4 authority checks. This is a selection of existing diagnostics,
+not another scanner or an external-report merger. It does not activate
+the experimental CodeQL model or change scheduled CI.
+
+- The canonical executable catalog assigns one explicit primary
+  `SecurityFamily` to 33 audited IDs (32 native, one optional compiler
+  `P-RUST-STATIC-MUT-REFERENCE`, 12 of the 33 contract-review only).
+  Authorization, memory safety, FFI, injection, network/filesystem,
+  resource safety, error security, information exposure and deployment
+  security are initial review families. Ordinary performance, redundant
+  syntax, generic error/style patterns and unreviewed owner-only entries
+  are **not selected**, not certified safe. No rule IDs were renumbered;
+  confidence, impact, evidence and existing scope remain independent.
+  The ordinary 834-entry coverage report is unchanged.
+  `coverage --security [--json]` lists the executable selected rules
+  with family, producer and contract-review status, and explicitly counts
+  the 601 unclassified owner-review catalog entries. No claim of complete
+  D07 family coverage, secret discovery, cryptographic proof or dependency
+  scanning is made.
+- `doctor security` (standalone, shared CLI library and xtask's existing
+  dispatch) applies that catalog filter before comparison of Git baseline
+  multiset identities. It automatically includes classified contract-review
+  candidates. Same discovery/worker/source limits and rule/ignore,
+  severity, confidence and optional cargo-diagnostics selectors; nonsecurity
+  explicit `--rule` IDs are rejected. Existing staged/compiler and
+  only-new/compiler constraints remain.
+- Text, JSON (`scope: security_review`), summary, CSV and Markdown use the
+  same report pipeline; redact source snippets, dynamic message/fix and
+  incomplete-source details **after** comparing existing finding
+  identities and before report retention. Preserve rule name, ID,
+  severity/confidence, evidence kind, displayed location and line. Static
+  family-labelled review message points to local source/catalog; displayed
+  paths escape control/bidirectional characters and spreadsheet formula
+  prefixes. Security execution errors do not expose source-derived
+  details. Patches, suggestions and GitHub annotations are explicitly
+  unavailable in this redacted projection. Source path/location metadata
+  is retained; reports still need appropriate handling.
+- Default security view is advisory. Explicit security `--strict` /
+  `--fail-on` uses only high-confidence **code-quality-scope** classified
+  findings and returns 2 for incomplete gated source analysis or failed
+  imported compiler build. Classified contract advisories are visible but
+  never blocking. Ordinary hygiene and its explicit inclusive advisory
+  restrictions are unchanged. No candidate is declared a confirmed
+  vulnerability by severity/confidence alone.
+
+**Verification:** four new focused tests (three CLI, one path rendering)
+and legacy catalog CLI test passed. The CLI tests cover selective mixed
+scope, redaction with synthetic credential-shaped literals in JSON,
+CSV, Markdown and text, strict/advisory separation, focused rules,
+ignored findings, empty and incomplete source reports, one optional
+compiler signal, nonsecurity compiler filter, sanitized capture error,
+staged versus changed inputs, and exact `--only-new` identity comparison
+before redaction. Scoped Clippy/fmt, docs, remediation and strict delta
+passed without a full package/workspace test run. On the real server
+scope, 410 Rust files / 129 inclusive findings / no parse failures,
+legacy hygiene and ordinary catalog JSON are byte-for-byte unchanged.
+The security projection reports 16 findings, exactly the classified
+subset by original rule ID, title, severity, confidence, location and
+evidence; reports at one/four workers are byte-identical. Nine are
+information-exposure reviews, three authorization, two memory-safety,
+one injection and one deployment-security review. These numbers are
+source review observations, not a count of actual vulnerabilities. The
+xtask entrypoint directly calls the shared library; it was not separately
+rebuilt in this checkpoint.
+
+D06.3's initial selectable projection is implemented. D06.1's complete
+owner-review/family inventory, D06.2 richer evidence classification and
+D06.4/5 any safe additional report formats and expanded acceptance
+remain open. Do not reintroduce raw source into security outputs to
+complete a checklist. D07–D08 remain evidence-driven; no blanket rule
+count or new static-analysis engine is approved.
+
+### D06: conservative evidence profiles and redacted review guidance — 2026-12-24
+
+The initial 33 selected IDs now carry one static profile in their existing
+executable registry declarations: primary family, conservative evidence
+level, supported-pattern observation and owner verification/remediation
+guidance. Eighteen are `potential_vulnerability` and fifteen are
+`review_candidate`. None is a confirmed vulnerability verdict. This
+classification is intentionally rule-level: multiple variants can share an
+ID, and the original rule name, evidence producer and location remain the
+finding-specific metadata. Confidence and impact retain their existing
+meaning, independent of evidence level and contract-review scope.
+
+Security text/CSV/Markdown/JSON messages use only these static observations
+and recommendations; raw captured text, dynamic messages and suggested
+fixes remain omitted. Security JSON adds a deterministic `security_rules`
+map keyed only by IDs in the final filtered findings (empty if none).
+Coverage security JSON and the library `security_profile` expose the same
+profiles; ordinary hygiene/coverage serialization and detection are unchanged.
+No new analyzer, new detector, gate, or CI trigger is introduced.
+
+**Verification:** the three security CLI tests and legacy catalog test
+passed with additional assertions for both evidence levels, per-ID profile
+parity, source/credential redaction across existing formats, filtering,
+empty results, compiler evidence and baseline identity. Scoped Clippy and
+formatting passed. Exact previous and candidate binaries on 410 real
+server Rust files produced byte-identical inclusive hygiene and ordinary
+coverage JSON (129 inclusive findings), and identical security report
+metadata and count (16 findings spanning five IDs, no parse failures).
+Only the intentionally revised messages and new profile map differ;
+candidate security JSON is identical at one and four workers. Eleven
+observations have potential-vulnerability profiles, five have review
+profiles; these are investigation leads, not verified vulnerabilities.
+The full suite and separately rebuilt xtask remain maintainer verification.
+
+D06.2 now has conservative classifications and review guidance for the
+initial executable security subset. A confirmed-defect evidence level
+requires individual proof and is deliberately not emitted. D06.1 broader
+inventory, D06.4 further safe adapters, and D06.5 broader acceptance remain
+open; do not infer security coverage or defect status from the labels.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
@@ -8673,10 +8869,10 @@ useful diagnostics preserved, verified defects fixed, no unnecessary new layers.
 
 ### D06 — Code Security classification and reporting
 
-Deferred pending the ecosystem comparison above. Classification of existing
-Doctor-owned evidence may be useful; a separate Doctor security mode and
-report adapters are optional candidates, not a requirement to reproduce
-or consolidate external scanner output.
+The initial redacted security projection is implemented after the
+ecosystem comparison above. Classification is incremental; report adapters
+remain optional and do not need to reproduce or consolidate external
+scanner output.
 
 - [ ] D06.1 — Inventory existing source/compiler/owner-review security rules;
   classify them in the canonical executable catalog without renumbering IDs

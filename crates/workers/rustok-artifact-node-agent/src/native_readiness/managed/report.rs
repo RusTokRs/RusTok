@@ -99,6 +99,10 @@ impl NativePlannedDrain {
         Instant::now() < self.deadline
     }
 
+    pub(super) fn stop_deadline(&self) -> Instant {
+        self.deadline
+    }
+
     /// Retry only this exact write with the same exit and dispatch key.
     /// A receipt must never be interpreted as authority to start a successor.
     pub async fn record_exit(

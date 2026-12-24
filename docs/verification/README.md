@@ -274,7 +274,8 @@ the full Doctor test suite is not repeated on the PR gate.
 run only by manual dispatch or on staggered daily UTC schedules (04:57,
 05:07, 05:17 and 05:37 respectively). Browser E2E also has a `demo_only`
 manual input for the independent Next production home/Blog/Forum fixture smoke;
-it does not run the broad matrix or admit deployed runtime evidence.
+main pushes limited to the workflow or that smoke harness run only the demo job.
+Neither runs the broad matrix or admits deployed runtime evidence.
 [Tenant Isolation Smoke](../../.github/workflows/tenant-isolation-smoke.yml)
 uses the existing Rust-host reusable suite manually or at 06:07 UTC. Required
 repository ruleset and migration-approval evaluators are unchanged.
@@ -282,8 +283,9 @@ Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 
 The opt-in [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml)
-is a separate manual native acceptance run for the signed test plans with demo
-data off/on. It links the exact Content server/CLI, provisions disposable
+is a separate opt-in native acceptance run for the signed test plans with demo
+data off/on. Dispatch it manually, or run the exact main source automatically
+only when the pilot workflow itself changes. It links the exact Content server/CLI, provisions disposable
 controller/agent TLS identities and PostgreSQL targets, and retains only bounded
 fixture evidence. It does not declare production release admission.
 

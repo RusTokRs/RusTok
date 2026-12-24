@@ -213,6 +213,7 @@ export function requireGovernanceReceipt(
           : undefined;
   const decision =
     requestAction && command.action !== 'validate' && !command.dryRun;
+  const enqueue = command.action === 'validate' && !command.dryRun;
   const decisionStatus =
     command.action === 'approve'
       ? 'published'
@@ -245,7 +246,15 @@ export function requireGovernanceReceipt(
         result.resultingRequestRevision !==
           command.expectedRequestRevision! + 1 ||
         !matchesDecision)) ||
-    (!decision && result.resultingRequestRevision != null) ||
+    (enqueue &&
+      result.resultingRequestRevision != null &&
+      (!Number.isSafeInteger(command.expectedRequestRevision) ||
+        command.expectedRequestRevision! <= 0 ||
+        !Number.isSafeInteger(result.resultingRequestRevision) ||
+        (result.resultingRequestRevision !== command.expectedRequestRevision &&
+          result.resultingRequestRevision !==
+            command.expectedRequestRevision! + 1))) ||
+    (!decision && !enqueue && result.resultingRequestRevision != null) ||
     (command.dryRun && result.status !== 'dry_run') ||
     (!requestAction && result.accepted && result.status !== lifecycleStatus) ||
     typeof result.accepted !== 'boolean' ||

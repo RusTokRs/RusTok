@@ -2,6 +2,7 @@ use super::*;
 use crate::services::marketplace_catalog::RegistryValidationStageReportRequest;
 use rustok_modules::{
     ModuleCommandContext, ModuleValidationJobEnqueueCommand, ModuleValidationStageReportCommand,
+    ModuleValidationStageReportResult,
 };
 
 impl RegistryGovernanceService {
@@ -46,6 +47,7 @@ impl RegistryGovernanceService {
             request_status: result.request_status,
             queued: result.queued,
             validation_job_id: result.validation_job_id,
+            resulting_request_revision: result.resulting_request_revision,
         })
     }
 
@@ -56,7 +58,7 @@ impl RegistryGovernanceService {
         report: RegistryValidationStageReportRequest,
         context: ModuleCommandContext,
         expected_revision: i64,
-    ) -> anyhow::Result<RegistryValidationStageReportResult> {
+    ) -> anyhow::Result<ModuleValidationStageReportResult> {
         let request = self
             .authorized_publish_request_status_snapshot(
                 request_id,
@@ -66,7 +68,8 @@ impl RegistryGovernanceService {
             )
             .await?;
 
-        self.publication_service()
+        let result = self
+            .publication_service()
             .report_validation_stage(ModuleValidationStageReportCommand {
                 request_id: request.request.id.clone(),
                 expected_revision,
@@ -80,12 +83,12 @@ impl RegistryGovernanceService {
             })
             .await
             .map_err(anyhow::Error::new)?;
-        let stage_status = report.status.trim().to_ascii_lowercase();
-        // The immutable receipt confirms the submitted stage transition, not
-        // the newest attempt (which may already have changed after commit).
-        Ok(RegistryValidationStageReportResult {
-            status: request,
-            stage_status,
-        })
+        if result.request_id != request.request.id
+            || result.slug != request.request.slug
+            || result.version != request.request.version
+        {
+            return Err(anyhow!("Owner validation stage receipt identity mismatch"));
+        }
+        Ok(result)
     }
 }

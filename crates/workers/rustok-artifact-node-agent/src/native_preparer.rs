@@ -109,10 +109,7 @@ impl NativeRolePreparer {
                 // Revalidate after copying, then supervise the observation
                 // under the remaining live lease.
                 lease.renew(&mut self.client).await?;
-                match lease
-                    .watch(&mut self.client, startup_probe::run(snapshot))
-                    .await?
-                {
+                match startup_probe::run(snapshot, Some((&mut lease, &mut self.client))).await? {
                     Ok(response) => {
                         tracing::info!(
                             composition_hash = %response.composition_hash,

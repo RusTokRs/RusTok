@@ -111,7 +111,9 @@ forbid(sources.composition, ".with_provider_flags(provider_flags)", "workspace m
 for (const marker of [
   "pages_editor_capabilities_for_snapshot",
   "pages_editor_capabilities_for_snapshot(role_capabilities, &rollout)",
-  "dispatch_pages_browser_intent_with_capabilities(snapshot, envelope, editor_capabilities)",
+  "dispatch_pages_browser_intent_with_sections(\n            snapshot,\n            envelope,\n            editor_capabilities,\n            section_blocks,",
+  "fetch_module_navigation_slugs(",
+  "PagesSectionBlockAdmission::from_enabled_modules(modules.iter().map(String::as_str))",
 ]) need(sources.adminMain, marker, "standalone browser intent health binding");
 forbid(sources.adminMain, "pages_editor_capabilities_for_rollout(role_capabilities, &rollout.flags)", "browser intent must not discard health");
 

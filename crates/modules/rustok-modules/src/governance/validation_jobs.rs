@@ -192,6 +192,7 @@ impl SeaOrmModuleGovernanceService {
                 request_status: status,
                 queued: false,
                 validation_job_id: Some(job_id),
+                resulting_request_revision: Some(command.expected_revision),
             };
             record_validation_job_enqueue_receipt(
                 &self.infrastructure,
@@ -217,7 +218,10 @@ impl SeaOrmModuleGovernanceService {
         } else {
             "initial_validation"
         };
-        if status != "validating" {
+        // A new job is a new aggregate decision even if a validating
+        // request is being recovered after lease loss. Observing an existing
+        // job above does not advance the revision.
+        {
             let request_updated = tx.execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!("UPDATE registry_publish_requests SET status = 'validating', validation_errors = {}, rejected_by_principal = NULL, rejection_reason = NULL, validated_at = NULL, revision = revision + 1, updated_at = {now} WHERE id = {} AND revision = {}", mark(1), mark(2), mark(3)),
@@ -275,6 +279,7 @@ impl SeaOrmModuleGovernanceService {
             request_status: "validating".to_string(),
             queued: true,
             validation_job_id: Some(job_id),
+            resulting_request_revision: Some(command.expected_revision + 1),
         };
         record_validation_job_enqueue_receipt(
             &self.infrastructure,

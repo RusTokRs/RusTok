@@ -178,7 +178,7 @@ jobs:
           cargo test --locked -p rustok-pages-admin --lib native_symbol_text::tests
 
   verify:
-    name: Focused tests and source guards
+    name: Fly core and host integration checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -193,9 +193,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: fly-page-builder
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 22
 
       - name: Run Fly core tests
         run: cargo test -p fly --all-targets
@@ -299,6 +296,16 @@ jobs:
           cargo check --target wasm32-unknown-unknown -p fly-leptos --features wasm-client
           cargo check --target wasm32-unknown-unknown -p rustok-page-builder-admin --no-default-features --features hydrate
           cargo check --target wasm32-unknown-unknown -p rustok-page-builder-admin --no-default-features --features dioxus-web
+
+  source-contracts:
+    name: Fly source and ownership contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
 
       # The 1353-line browser asset shipped with no syntax gate at all. Note the spelling:
       # `node --check` on this path is a no-op, because the file is `.js` but uses `export`, so

@@ -43,7 +43,7 @@ async fn release_yank_persists_release_and_audit_fact_together() {
                 event_type TEXT NOT NULL, actor_principal TEXT NOT NULL, publisher_principal TEXT NULL,\
                 details TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
-        "CREATE TABLE registry_release_unyank_operations (release_id TEXT NOT NULL, idempotency_key TEXT NOT NULL)",
+        "CREATE TABLE registry_release_unyank_operations (release_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, expected_revision INTEGER NULL)",
         "CREATE TABLE registry_release_yank_operations (\
                 operation_id TEXT PRIMARY KEY NOT NULL, expected_revision INTEGER NULL, release_id TEXT NOT NULL,\
                 idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL,\
@@ -225,7 +225,7 @@ async fn release_unyank_is_a_separate_idempotent_transition() {
                 event_type TEXT NOT NULL, actor_principal TEXT NOT NULL, publisher_principal TEXT NULL,\
                 details TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
-        "CREATE TABLE registry_release_yank_operations (release_id TEXT NOT NULL, idempotency_key TEXT NOT NULL)",
+        "CREATE TABLE registry_release_yank_operations (release_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, expected_revision INTEGER NULL)",
         "CREATE TABLE registry_release_unyank_operations (\
                 operation_id TEXT PRIMARY KEY NOT NULL, expected_revision INTEGER NULL, release_id TEXT NOT NULL,\
                 idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL,\

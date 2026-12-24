@@ -100,15 +100,31 @@ impl<'a> ManagedNativeDrain<'a> {
         if limit.is_zero() {
             return Err("managed drain requires a positive deadline".into());
         }
-        timeout(limit, self.drain_inner())
+        self.drain_with_authority(limit, || true).await
+    }
+
+    /// Planned dispatch authority is sampled after the last listener IO,
+    /// immediately before EOF. Expiry cannot produce a planned receipt.
+    async fn drain_with_authority(
+        &mut self,
+        limit: Duration,
+        authorize: impl FnOnce() -> bool,
+    ) -> Result<ManagedNativeExit, String> {
+        timeout(limit, self.drain_inner(authorize))
             .await
             .map_err(|_| "managed child did not exit before the drain deadline".to_string())?
     }
 
-    async fn drain_inner(&mut self) -> Result<ManagedNativeExit, String> {
+    async fn drain_inner(
+        &mut self,
+        authorize: impl FnOnce() -> bool,
+    ) -> Result<ManagedNativeExit, String> {
         if !self.requested {
             if exact_listener(self.child, self.snapshot, self.port).await? != self.listener {
                 return Err("managed listener changed before drain".into());
+            }
+            if !authorize() {
+                return Err("managed drain dispatch expired before EOF".into());
             }
             let pipe = self
                 .child

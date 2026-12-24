@@ -526,6 +526,25 @@ synthetic child regression preserve liveness checks and cached exit status
 without transferring ownership. No external broker or full host execution
 is claimed; the existing manual command remains the gate.
 
+On exact PR #4943 head `0c595c917c5a90f869fbb0ce1046bc2b41f8828b`,
+[Test utilities 51595245496](https://github.com/RusTokRs/RusTok/actions/runs/51595245496)
+passed all six jobs, including 52 default tests, 27 JWT tests, six real
+disposable PostgreSQL ownership cases, 12 independent Outbox tests (five new
+ownership regressions) and the exact no-fallback rejection; the standalone
+Outbox service fixture type-check and both feature graph guards passed.
+[Product PostgreSQL 51595245494](https://github.com/RusTokRs/RusTok/actions/runs/51595245494)
+passed 15 actual owner cases and standalone type-check. Full external relay,
+host, RBAC and scale runtime remain maintainer evidence.
+
+The same PR also adopts the shared supervisor for Taxonomy's isolated
+late-commit journal regression and updates its source-verifier assertions
+from the retired UUID cursor and runtime migration adapter to the current
+tenant-position journal and schema-only owner source. The canonical server
+CAS/cursor tests are kept separate; historical runtime evidence fingerprints
+are not rewritten. A focused job-local PostgreSQL invocation is added for
+the isolated late-commit case; execution evidence is pending.
+
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

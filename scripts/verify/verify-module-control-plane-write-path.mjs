@@ -1870,7 +1870,7 @@ try {
       registryGovernanceServiceSource,
     ) ||
     !registryGovernanceServiceSource.includes(
-      "pub status: ModuleGovernancePublishRequestStatusSnapshot",
+      "pub resulting_request_revision: Option<i64>",
     ) ||
     /pub\s+struct\s+RegistryPublish(?:Request(?:Status|Authorization)?|ArtifactDownload)Snapshot\b/.test(
       [registryGovernanceServiceSource, registryGovernanceReleaseAdapterSource].join(
@@ -1918,6 +1918,21 @@ try {
   const enqueueAdapterStart = registryValidationAdapterSource.indexOf("pub async fn validate_publish_request(");
   const enqueueAdapterEnd = registryValidationAdapterSource.indexOf("pub async fn report_validation_stage(", enqueueAdapterStart);
   const enqueueAdapter = registryValidationAdapterSource.slice(enqueueAdapterStart, enqueueAdapterEnd);
+  const stageReportAdapter = registryValidationAdapterSource.slice(enqueueAdapterEnd);
+  const commandReceiptMigration = read("crates/modules/rustok-modules/src/migrations/m20261224_000351_registry_command_receipts.rs");
+  if (
+    !enqueueAdapter.includes("resulting_request_revision: result.resulting_request_revision") ||
+    !stageReportAdapter.includes("anyhow::Result<ModuleValidationStageReportResult>") ||
+    !stageReportAdapter.includes("Ok(result)") ||
+    !registryPublishStatusControllerSource.includes("resulting_request_revision: Some(result.resulting_request_revision)") ||
+    !registryPublishStatusControllerSource.includes("resulting_request_revision: validation.resulting_request_revision") ||
+    !commandReceiptMigration.includes("registry command receipt is immutable") ||
+    !commandReceiptMigration.includes("registry_stage_report_receipt") ||
+    !commandReceiptMigration.includes("registry_enqueue_receipt") ||
+    !commandReceiptMigration.includes("resulting_request_revision IS NOT NULL")
+  ) {
+    fail("registry validation enqueue and stage reports must preserve the exact owner receipt, reject conflicting effects and never invent a historical enqueue revision");
+  }
   const privatePreviewStart = registryPublishStatusControllerSource.indexOf("async fn authorized_registry_preview(");
   const privatePreview = registryPublishStatusControllerSource.slice(privatePreviewStart, registryPublishStatusControllerSource.indexOf("fn validate_registry_stage_preview(", privatePreviewStart));
   if (

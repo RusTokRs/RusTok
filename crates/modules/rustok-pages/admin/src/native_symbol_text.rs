@@ -767,9 +767,8 @@ mod tests {
     #[test]
     fn native_preview_button_overrides_the_form_destination_and_opens_a_new_tab() {
         let owner = leptos::prelude::Owner::new();
-        let html = owner.with(|| {
-            view! { <NativeTextPreviewButton label="Preview".to_string() /> }.to_html()
-        });
+        let html = owner
+            .with(|| view! { <NativeTextPreviewButton label="Preview".to_string() /> }.to_html());
         let (_, button) = html.split_once(concat!("<", "button")).unwrap();
         let opening = button.split_once('>').unwrap().0;
         assert!(opening.contains("type=\"submit\""));

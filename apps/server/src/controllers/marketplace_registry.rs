@@ -1252,7 +1252,7 @@ async fn validate_publish_request_step(
     Ok((
         status_code,
         Json(RegistryMutationResponse {
-            resulting_request_revision: None,
+            resulting_request_revision: validation.resulting_request_revision,
             action: "validate".to_string(),
             dry_run: false,
             accepted: validation.request_status != "rejected",
@@ -1408,14 +1408,14 @@ async fn report_validation_stage(
     Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
-            resulting_request_revision: None,
+            resulting_request_revision: Some(result.resulting_request_revision),
             action: "validation_stage".to_string(),
             dry_run: false,
             accepted: true,
-            request_id: Some(result.status.request.id.clone()),
-            status: Some(result.stage_status),
-            slug: result.status.request.slug,
-            version: result.status.request.version,
+            request_id: Some(result.request_id),
+            status: Some(result.status),
+            slug: result.slug,
+            version: result.version,
             warnings: Vec::new(),
             errors: Vec::new(),
             next_step: Some(format!(

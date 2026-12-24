@@ -153,8 +153,14 @@ below wherever they differ.
   Native serving lease issuance, continuity acknowledgement, renewal and
   Update activation also verify the exact persisted owner evidence and
   original lease deadline at settlement. Activation rechecks authority and
-  both heads after transactional outbox writes; physical supervision and
-  sustained Recovery cutover remain separate proofs. R3-23 closed: UI collision checks read the admission-time
+  both heads after transactional outbox writes. The node agent now joins
+  local ingress and connection tasks before planned stop, samples the
+  original stop deadline immediately before EOF, and performs bounded
+  direct-child termination/reaping on failed startup or drain. Lost offline
+  probe authority does not discard process ownership. Forced or uncertain
+  stops retain the launch fence; previously exited successors cannot prove
+  a clean drain. Descendant quiescence, abrupt host/agent loss, external
+  effects and sustained Recovery cutover remain separate proofs. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in
@@ -3731,7 +3737,14 @@ multi-node reconciliation path consumed by those transports.
   Approval/review now return the original committed status and successor
   revision; native and Next Admin and CLI verify these fields. Migration
   000350 protects request identity, exact original outcome and immutable
-  decision receipts; no historic result is fabricated.
+  decision receipts; no historic result is fabricated. Migration 000351
+  extends settlement to create, yank/unyank, owner transfer, enqueue and
+  stage-report receipts. New validation attempts (including recovery) advance
+  the reviewed request revision; observing existing work does not. Legacy
+  enqueue revisions remain unknown. Stage report returns its original
+  attempt/status and exact successor. SQLite negative receipt/REPLACE tests
+  are authored; stock PostgreSQL migration and cumulative adapter/runtime
+  verification remain pending.
 - [x] Reuse canonical framework-neutral build/release snapshots across
   `SharedBuildControl`, GraphQL, and native admin. `rustok-api` owns the typed
   status/stage/profile contract, `rustok-build` alone maps SeaORM persistence,

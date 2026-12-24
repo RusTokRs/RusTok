@@ -450,6 +450,41 @@ test('only an exact owner receipt settles a governance command', () => {
   );
 });
 
+test('enqueue confirms the reviewed revision, successor, or explicitly unknown legacy receipt', () => {
+  const command = { ...governanceCommand, action: 'validate' };
+  const receipt = {
+    ...governanceReceipt,
+    action: 'validate',
+    status: 'validating'
+  };
+  for (const revision of [
+    undefined,
+    command.expectedRequestRevision,
+    command.expectedRequestRevision + 1
+  ]) {
+    assert.equal(
+      requireGovernanceReceipt(
+        { ...receipt, resultingRequestRevision: revision },
+        command
+      ).status,
+      'validating'
+    );
+  }
+  for (const revision of [
+    command.expectedRequestRevision - 1,
+    command.expectedRequestRevision + 2,
+    NaN,
+    '8'
+  ]) {
+    assert.throws(() =>
+      requireGovernanceReceipt(
+        { ...receipt, resultingRequestRevision: revision },
+        command
+      )
+    );
+  }
+});
+
 test('owner transfer and release review bind exact catalog lifecycle facts', () => {
   const reviewed = {
     registryLifecycle: {

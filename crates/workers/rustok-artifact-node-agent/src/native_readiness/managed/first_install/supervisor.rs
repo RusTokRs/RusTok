@@ -67,6 +67,24 @@ impl ManagedFirstInstall {
         shutdown: impl Future<Output = ()>,
         planned: impl Future<Output = NativePlannedDrain>,
     ) -> Result<ManagedFirstInstallTermination, String> {
+        let result = self
+            .supervise_ingress(observer, listener, shutdown, planned)
+            .await;
+        match result {
+            Err(error) if self.child.id().is_some() => {
+                Err(crate::native_process::terminate_after_failure(&mut self.child, error).await)
+            }
+            result => result,
+        }
+    }
+
+    async fn supervise_ingress(
+        &mut self,
+        observer: &mut NativeReadinessObserver,
+        listener: TcpListener,
+        shutdown: impl Future<Output = ()>,
+        planned: impl Future<Output = NativePlannedDrain>,
+    ) -> Result<ManagedFirstInstallTermination, String> {
         tokio::pin!(shutdown, planned);
         let address = listener
             .local_addr()
@@ -197,9 +215,24 @@ impl ManagedFirstInstall {
             break result;
         };
 
-        ingress.close().await;
+        let closed = ingress.close().await;
         self.child.stdin = Some(pipe);
-        let drained = self.confirm_child_exit().await;
+        closed?;
+        let running = match running {
+            Ok(Some(plan)) if !plan.is_live() => {
+                Err("native drain authorization expired while withdrawing ingress".into())
+            }
+            running => running,
+        };
+        let stop_deadline = match &running {
+            Ok(Some(plan)) => Some(plan.stop_deadline()),
+            _ => None,
+        };
+        let drained = self
+            .confirm_child_exit(move || {
+                stop_deadline.is_none_or(|deadline| Instant::now() < deadline)
+            })
+            .await;
         let supervision_error = match running {
             Ok(Some(mut plan)) if drained.is_ok() => {
                 let exit = drained?;

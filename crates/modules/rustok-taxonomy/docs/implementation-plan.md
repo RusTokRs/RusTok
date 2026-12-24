@@ -557,6 +557,21 @@ The runtime job must continue to:
 - execute Translation-target CAS/change-cursor evidence;
 - archive exact-head metadata and logs.
 
+### Translation target evidence and fixture ownership
+
+The `translation_target_postgres.rs` target uses
+`RUSTOK_TAXONOMY_TEST_DATABASE_URL`. Its canonical CAS and resume/delete tests
+require the server-migrated schema. A distinct late-commit journal regression
+acquires a fresh disposable database with the shared supervised fixture,
+applies the Outbox schema and Taxonomy owner's `TaxonomyMigrationSource`,
+and registers an independent second pool. It checks that the fast commit is
+visible at position 1 before committing the already-inserted slow writer,
+then resumes from the first cursor and sees the slow commit at position 2.
+The source verifier enforces the current tenant-position journal contract
+and schema-only migration source without rewriting historical fingerprints.
+The full scheduled/manual owner evidence still requires the canonical server
+migration workflow; the focused isolated case is not a substitute.
+
 ### Recorded route-registry contention evidence
 
 The route-registry contention test target is

@@ -7231,3 +7231,91 @@ impl TenantCacheInfrastructure {
     assert!(observations("src/middleware/tenant.rs", source).is_empty());
     assert!(observations("tests/apps/server/src/middleware/tenant.rs", source).is_empty());
 }
+
+#[test]
+fn channel_auth_fact_tenant_binding_checks_both_admission_sources() {
+    const OWNER: &str = "apps/server/src/middleware/channel.rs";
+    const RULE: &str = "P-CHANNEL-AUTH-FACT-TENANT-BINDING";
+    let guard = r#"    if extensions.get::<AuthContextExtension>().is_some_and(|auth| auth.0.tenant_id != tenant_id) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+"#;
+    let admitted = r#"    let oauth_app_id = match extensions.get::<crate::extractors::auth::HttpUserAdmission>() {
+        Some(crate::extractors::auth::HttpUserAdmission::Authenticated { user, tenant_context_id, .. }) => {
+            if *tenant_context_id != Some(tenant_id) || user.user.tenant_id != tenant_id {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            user.oauth_app_id()
+        }
+        _ => None,
+    };
+"#;
+    let old = r#"    let oauth_app_id = extensions.get::<crate::extractors::auth::HttpUserAdmission>()
+        .and_then(|admission| admission.current_user())
+        .and_then(|user| user.oauth_app_id());
+"#;
+    let src = |guard: &str, app: &str| {
+        format!(
+            "fn build_request_facts(tenant_id: Uuid, headers: &Headers, query: Query, peer_ip: Ip, settings: &Settings, extensions: &Extensions) -> Result<Facts> {{\n{guard}{app}    build_request_facts_for_context(tenant_id, headers, query, peer_ip, settings, oauth_app_id, locales)\n}}"
+        )
+    };
+    let findings = |path: &str, text: &str| {
+        rustok_doctor::scan_source(Path::new(path), text)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == RULE)
+            .map(|finding| finding.rule_name.to_string())
+            .collect::<Vec<_>>()
+    };
+    let auth = "Channel Auth Context Tenant Binding Missing";
+    let user = "Channel OAuth Admission Tenant Binding Incomplete";
+    assert!(findings(OWNER, &src(guard, admitted)).is_empty());
+    let legacy = findings(OWNER, &src("", old));
+    assert_eq!(legacy.len(), 2);
+    assert!(legacy.iter().any(|name| name == auth));
+    assert!(legacy.iter().any(|name| name == user));
+    assert_eq!(findings(OWNER, &src(guard, old)), [user]);
+    assert_eq!(findings(OWNER, &src("", admitted)), [auth]);
+    for missing in [
+        admitted.replace("*tenant_context_id != Some(tenant_id) || ", ""),
+        admitted.replace(" || user.user.tenant_id != tenant_id", ""),
+        admitted.replace("            if *tenant_context_id != Some(tenant_id) || user.user.tenant_id != tenant_id {\n                return Err(StatusCode::FORBIDDEN);\n            }\n", ""),
+    ] {
+        assert_eq!(findings(OWNER, &src(guard, &missing)), [user]);
+    }
+    let reversed = admitted.replace(
+        "if *tenant_context_id != Some(tenant_id) || user.user.tenant_id != tenant_id",
+        "if tenant_id != user.user.tenant_id || Some(tenant_id) != *tenant_context_id",
+    );
+    assert!(findings(OWNER, &src(guard, &reversed)).is_empty());
+    for alternative in [
+        src("    bind_authority(tenant_id, extensions)?;\n", old),
+        src(
+            guard,
+            &admitted.replace(
+                "*tenant_context_id != Some(tenant_id) || user.user.tenant_id != tenant_id",
+                "foreign_identity(user, tenant_context_id, tenant_id)",
+            ),
+        ),
+        src("", old).replace(
+            "build_request_facts_for_context(tenant_id,",
+            "build_request_facts_for_context(other_tenant,",
+        ),
+        src("", old).replace(
+            "settings, oauth_app_id, locales",
+            "settings, other_app, locales",
+        ),
+        src("", old).replace(
+            "crate::extractors::auth::HttpUserAdmission",
+            "other::HttpUserAdmission",
+        ),
+        src("", old).replace("fn build_request_facts(", "fn unrelated_facts("),
+        src("", old).replace(
+            "fn build_request_facts(",
+            "#[cfg(test)] fn build_request_facts(",
+        ),
+    ] {
+        assert!(findings(OWNER, &alternative).is_empty(), "{alternative}");
+    }
+    assert!(findings("src/middleware/channel.rs", &src("", old)).is_empty());
+    assert!(findings("tests/apps/server/src/middleware/channel.rs", &src("", old)).is_empty());
+}

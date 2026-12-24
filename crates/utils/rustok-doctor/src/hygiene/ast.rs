@@ -13,6 +13,7 @@ pub(super) use rust_patterns::{ordered_state_effect_rule, select_ordered_state_e
 #[cfg(test)]
 pub(super) use rust_patterns::{result_spawn, singly_joined_handle};
 pub(super) use rust_patterns::{stale_validation_pair, validation_result_replacement};
+pub(super) mod channel_auth;
 pub(super) mod rbac_scope;
 mod suppressions;
 pub(super) mod tenant_cache;
