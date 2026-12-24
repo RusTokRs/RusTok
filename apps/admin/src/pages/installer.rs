@@ -649,8 +649,11 @@ pub fn InstallerPage() -> impl IntoView {
                                                 <details class="mt-3">
                                                     <summary class="cursor-pointer font-medium">"Reviewed native build input (TOML)"</summary>
                                                     <p class="mt-2 text-xs text-muted-foreground">
-                                                        "Save as a separate modules manifest and pass it to the existing release composition resolver. Build and admit the signed release, then review again. This is not an admitted artifact or installation receipt."
+                                                        "Save as a separate modules.toml. On the authorized build host, use scripts/build/prepare-installer-build.py with this manifest and SHA-256. The prepared binaries must still pass the signed release admission process."
                                                     </p>
+                                                    {preview.candidate_manifest_sha256.map(|digest| view! {
+                                                        <p class="mt-2 break-all font-mono text-xs">"SHA-256: " {digest}</p>
+                                                    })}
                                                     <textarea readonly rows="10" class="mt-2 w-full rounded border border-border bg-background p-2 font-mono text-xs" prop:value=manifest />
                                                 </details>
                                             })}

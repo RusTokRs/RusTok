@@ -93,6 +93,8 @@ pub struct InstallerCompositionPreview {
     #[serde(default)]
     pub candidate_manifest_toml: Option<String>,
     #[serde(default)]
+    pub candidate_manifest_sha256: Option<String>,
+    #[serde(default)]
     pub candidate_build_error: Option<String>,
 }
 

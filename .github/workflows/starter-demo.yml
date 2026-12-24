@@ -13,6 +13,10 @@ on:
       - "modules.content.toml"
       - "modules.digital-case.toml"
       - "modules.browser-smoke.toml"
+      - "crates/libs/rustok-manifest/**"
+      - "crates/utils/rustok-cli/src/main.rs"
+      - "crates/utils/rustok-cli-registry/**"
+      - "scripts/build/prepare-installer-build.py"
       - "crates/modules/rustok-forum/Cargo.toml"
       - "crates/modules/rustok-forum/storefront/Cargo.toml"
       - "crates/modules/rustok-navigation/Cargo.toml"
@@ -33,6 +37,10 @@ on:
       - "modules.content.toml"
       - "modules.digital-case.toml"
       - "modules.browser-smoke.toml"
+      - "crates/libs/rustok-manifest/**"
+      - "crates/utils/rustok-cli/src/main.rs"
+      - "crates/utils/rustok-cli-registry/**"
+      - "scripts/build/prepare-installer-build.py"
       - "crates/modules/rustok-forum/Cargo.toml"
       - "crates/modules/rustok-forum/storefront/Cargo.toml"
       - "crates/modules/rustok-navigation/Cargo.toml"
@@ -120,3 +128,34 @@ jobs:
           shared-key: installer-demo-client
       - name: Check installer in its browser build
         run: cargo check --locked -p rustok-admin --lib --no-default-features --features csr --target wasm32-unknown-unknown
+
+  installer-build-input:
+    name: Native installer preparation input
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: installer-build-input
+      - name: Resolve exact Core, Content, Digital Case and combined build input
+        run: cargo test --locked -p rustok-manifest --bin rustok-release-composition installer_build_plan_requires_exact_named_cli_profiles
+      - name: Stage and validate exact manifest bytes without linking
+        run: |
+          digest=$(sha256sum modules.content.toml | cut -d' ' -f1)
+          python3 scripts/build/prepare-installer-build.py --manifest modules.content.toml --manifest-sha256 "$digest" --output-dir "$RUNNER_TEMP/installer-plan" --plan-only
+          test -s "$RUNNER_TEMP/installer-plan/preparation-plan.json"
+          if python3 scripts/build/prepare-installer-build.py --manifest modules.content.toml --manifest-sha256 "$(printf '%064d' 0)" --output-dir "$RUNNER_TEMP/rejected" --plan-only; then
+            echo "Mismatched digest was incorrectly accepted" >&2
+            exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/rejected"
+      - name: Compile independent installer CLI identity probe
+        run: cargo check --locked -p rustok-cli --bin rustok-cli --no-default-features --features content,digital-case

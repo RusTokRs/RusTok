@@ -56,6 +56,7 @@ struct InstallCompositionPreviewResponse {
     missing_from_admitted_build: Vec<String>,
     additional_in_admitted_build: Vec<String>,
     candidate_manifest_toml: Option<String>,
+    candidate_manifest_sha256: Option<String>,
     candidate_build_error: Option<String>,
 }
 
@@ -381,6 +382,10 @@ fn composition_preview_response(
             ),
         },
     };
+    let candidate_manifest_sha256 = candidate_manifest_toml.as_ref().map(|manifest| {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(manifest.as_bytes()))
+    });
     InstallCompositionPreviewResponse {
         modules: selected.into_iter().collect(),
         optional_modules,
@@ -391,6 +396,7 @@ fn composition_preview_response(
         missing_from_admitted_build,
         additional_in_admitted_build,
         candidate_manifest_toml,
+        candidate_manifest_sha256,
         candidate_build_error,
     }
 }

@@ -350,3 +350,29 @@ overwrite the serving manifest. The setup wizard neither executes a shell nor
 publishes or admits a build. An independently authorized signed release must be
 built and bound to the host before Apply, and the wizard must review the exact
 admitted composition again. See [native build and release hand-off](../../../../docs/architecture/distribution-profiles.md#4-native-builds-and-the-installer-hand-off).
+
+
+#### Prepare the native artifact pair
+
+On a provisioned build host, save the exact exported TOML and copy the SHA-256
+displayed by the wizard. For the supported monolithic Core/Content/Digital Case
+combinations, run:
+
+```sh
+python3 scripts/build/prepare-installer-build.py \
+  --manifest /absolute/reviewed-modules.toml \
+  --manifest-sha256 "$REVIEWED_SHA256" \
+  --output-dir /absolute/new-prepared-build
+```
+
+Use `--plan-only` to check the input and resolve server and CLI features without
+linking. The real preparation requires the reviewed release target to match the
+build host. It builds the server and CLI separately with locked dependencies,
+checks their offline composition identities and the selected module membership,
+and records the exact staged bytes and artifact digests in
+`unsigned-build-evidence.json`. It never signs, publishes, writes the installer
+database, or declares an artifact admitted. The existing signed first-install
+controller must independently authorize and bind these artifacts before Apply.
+Embedded UI or arbitrary custom provider selections remain on the separately
+reviewed native release builders; this helper refuses to silently substitute a
+broader CLI.
