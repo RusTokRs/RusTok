@@ -104,7 +104,7 @@ fn pricing_fixture(
         Some(channel.clone()),
     );
     let inventory = rustok_inventory::in_process_product_inventory_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         db.clone(),
         events.clone(),
     );
@@ -332,3 +332,6 @@ pub mod listing;
 pub mod price_list;
 pub mod price_set;
 pub mod resolve;
+
+#[path = "../support/product_reference.rs"]
+pub mod product_reference;

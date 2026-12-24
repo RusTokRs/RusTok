@@ -60,7 +60,7 @@ async fn adoption_stock(count: usize) -> AdoptionStock {
         .await
         .unwrap();
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         db.clone(),
         support::outbox_event_bus(&db),
     );
@@ -319,7 +319,7 @@ async fn partially_shipped_reservation_is_not_restored_by_an_adoption_replay() {
         .unwrap();
     let txn = stock.db.begin().await.unwrap();
     let runtime = rustok_inventory::shipment_stock::InventoryShipmentRuntime::in_process(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         stock.db.clone(),
         support::outbox_event_bus(&stock.db),
     );
@@ -527,7 +527,7 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
             &events,
             &stock.context(),
             batch.clone(),
-            &rustok_commerce::services::context::embedded_inventory_transaction_reference()
+            &crate::product_reference::transaction()
         )
         .await
         .is_err(),
@@ -553,7 +553,7 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
             &events,
             &stock.context(),
             wrong_order,
-            &rustok_commerce::services::context::embedded_inventory_transaction_reference()
+            &crate::product_reference::transaction()
         )
         .await
         .is_err()
@@ -568,7 +568,7 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
             &events,
             &foreign_context,
             batch.clone(),
-            &rustok_commerce::services::context::embedded_inventory_transaction_reference()
+            &crate::product_reference::transaction()
         )
         .await
         .is_err()
@@ -586,7 +586,7 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
         &events,
         &stock.context(),
         batch.clone(),
-        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        &crate::product_reference::transaction(),
     )
     .await
     .unwrap();
@@ -601,7 +601,7 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
         &events,
         &stock.context(),
         batch.clone(),
-        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        &crate::product_reference::transaction(),
     )
     .await
     .unwrap();
@@ -644,7 +644,7 @@ async fn checkout_release_requires_exact_adoption_and_joins_caller_transaction()
             &events,
             &stock.context(),
             batch,
-            &rustok_commerce::services::context::embedded_inventory_transaction_reference()
+            &crate::product_reference::transaction()
         )
         .await
         .is_err()
@@ -859,12 +859,48 @@ async fn mounted_checkout_cancellation(completed: bool) {
         events.clone(),
         rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
         rustok_order::in_process_order_read_port(db.clone(), events.clone()),
+        crate::product_reference::transaction(),
     )
     .command_port();
     let payments = rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::in_process(
         db.clone(),
         rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
     );
+    if completed {
+        let unavailable = OrderCancellationOrchestrator::new(
+            db.clone(),
+            events.clone(),
+            rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
+            commands.clone(),
+            rustok_payment::in_process_payment_admin_read_port(db.clone()),
+            payments.collection_command_port(),
+            payments.refund_command_port(),
+            rustok_inventory::InventoryProductAvailabilityRuntime::default(),
+        );
+        let error = unavailable
+            .cancel(
+                context.clone(),
+                CancelOrderRequest {
+                    order_id: order.id,
+                    reason: None,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "checkout.inventory_transaction_unavailable");
+        assert_eq!(stock.rows().await, saved);
+        assert_eq!(stock.levels().await, levels);
+        assert_eq!(journal_rows().await.unwrap(), mappings);
+        assert_eq!(count_events().await.unwrap(), event_count);
+        assert_eq!(
+            orders
+                .get_order(stock.tenant_id, order.id)
+                .await
+                .unwrap()
+                .status,
+            order.status
+        );
+    }
     let orchestrator = OrderCancellationOrchestrator::new(
         db.clone(),
         events.clone(),
@@ -873,6 +909,7 @@ async fn mounted_checkout_cancellation(completed: bool) {
         rustok_payment::in_process_payment_admin_read_port(db.clone()),
         payments.collection_command_port(),
         payments.refund_command_port(),
+        crate::product_reference::transaction(),
     );
     let cancel = || {
         orchestrator.cancel(

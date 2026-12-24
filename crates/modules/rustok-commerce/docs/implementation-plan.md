@@ -2670,3 +2670,52 @@ default server/native SSR check passed (8m52s) after restoring the three
 previously declared Tokio feature entries lost during the concurrent merge:
 Forum server, Forum Storefront SSR and Navigation server. No domain behavior
 or Automation/Workflow code changed.
+
+### Commerce → Product native Inventory transaction cutover (phase 2)
+
+CodeGraph traced 31 symbols across seven files, including 69 call sites of the
+old native transaction-reference helper (production and fixtures). The selected
+`InventoryProductAvailabilityRuntime` now carries the Product-owned transaction
+capability into Commerce's local Order cancellation/compensation effect, return
+completion and shipment preparation/movement. The native owner still receives
+the caller's borrowed transaction; no new transaction, local Product fallback,
+or fabricated identity proof is introduced. Incomplete legacy cancellation
+retains the existing schema path. Missing native proof for tracked completed
+checkout cancellation and fresh tracked return restock is refused before
+fulfillment/payment or refund/order-change effects; SKU-less and financial-only
+paths do not acquire a new dependency. Shipment preparation still runs before
+Fulfillment's write transaction, and movement uses the same selected Inventory
+binding inside that transaction.
+
+Host selection is authoritative: explicit optional withdrawal supersedes legacy
+bare input; independently selected Product readers cannot inherit a local
+transaction capability from an unrelated Product catalog runtime. Explicitly
+selected native references remain possible; no synthesized Order compensation
+owner is cached across host compositions. The selected reference is kept in
+mounted GraphQL/HTTP data and raw GraphQL takes only explicitly bound input.
+Product runtime remains a development fixture; the Commerce normal/build Cargo
+graph excludes it even transitively. Commerce still imports Inventory runtime
+for native owner orchestration; no independent remote transaction transport is
+claimed. The reviewed dependency inventory decreases from 51 to 50 runtime
+pairs, with 67 portable links unchanged.
+
+Verification: locked Commerce library and all integration test targets checked
+(7m27s). The grouped run passed 934 scoped Rust cases: 390 library, 123 catalog,
+35 checkout, 48 mounted owner failure, 90 GraphQL parity, 80 Inventory service,
+8 Order cancellation, 43 Order/Inventory reservation, 8 returns bridge,
+105 Pricing, two remote Product consumers, and two Storefront returns.
+The two Storefront returns fixtures were stale: they now supply the authenticated
+request actor, selected Customer and effective module-policy authority. The
+foreign-customer rejection test remains intact. The three previously reproduced
+unrelated Commerce cases fail unchanged.
+Four actual isolated PostgreSQL 16.13 cases passed: checkout compensation
+rollback/retry, checkout cancellation schema fence, shipment/return overlap
+in both orders, and deferred restock commit refusal/exact replay. Total 938
+successful Rust cases; one unrelated buyer migration case remains ignored.
+144 scoped source regressions, table/dependency/docs checks and 24/31 reviewed
+strict FBA layouts passed. Both standard and marketplace-financial normal/build
+Commerce graphs exclude Product runtime even transitively. Final full CodeGraph
+refresh was stopped to avoid memory contention during the grouped build; the
+initial graph and current source/Cargo inventory provide the boundary evidence. Locked default server/native
+SSR check passed (3m15s); the authored host selection regression itself was not
+executed.

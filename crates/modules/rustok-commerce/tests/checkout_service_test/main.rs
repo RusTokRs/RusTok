@@ -45,9 +45,7 @@ pub(crate) async fn setup() -> (
                 crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),
             ),
             std::sync::Arc::new(rustok_inventory::InventoryService::new(
-                rustok_commerce::services::context::embedded_inventory_product_reference(
-                    &db.clone(),
-                ),
+                crate::product_reference::availability(&db.clone()),
                 db.clone(),
                 event_bus.clone(),
             )),
@@ -71,7 +69,7 @@ fn checkout_catalog_fixture(db: &DatabaseConnection) -> CatalogService {
             )),
         ))
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             db.clone(),
             events,
         ))
@@ -243,3 +241,6 @@ pub mod delivery;
 pub mod recovery;
 pub mod tax;
 pub mod validation;
+
+#[path = "../support/product_reference.rs"]
+pub mod product_reference;

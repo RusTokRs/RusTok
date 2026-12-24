@@ -191,15 +191,14 @@ Slice 10.6 fixes the structural shape `core_transport_ui`: admin and storefront 
 
 ## Product Shipping Profile admission
 
-Commerce directly depends on the ORM-free `rustok-product-ports` package for Product schema read/write DTOs, Media maintenance and Shipping Profile contracts. Mounted GraphQL/REST use selected schema and Media capabilities, not local database queries. Remaining Product runtime integration is tracked separately.
+Commerce directly depends on the ORM-free `rustok-product-ports` package for Product schema read/write DTOs, Media maintenance and Shipping Profile contracts. Mounted GraphQL/REST use selected schema and Media capabilities, not local database queries. The normal/build Commerce graph excludes Product runtime: catalog capabilities and the native Inventory transaction reference are selected by host composition. Product remains a development fixture. See the [native cutover plan](implementation-plan.md#commerce--product-native-inventory-transaction-cutover-phase-2).
 
 Commerce implements Product's neutral ProductShippingProfilePort using the typed active
 Shipping Profile registry. Product invokes it inside first receipt execution, before its
 write transaction, not as a REST/GraphQL preflight. Completed receipts replay without a
 profile lookup. Initial Variant overrides are included. Provider failures are sanitized;
 unknown/inactive is authoritative NotFound, while storage/configuration is unavailable.
-The selected embedded owner and embedded HTTP/GraphQL fallback runtimes receive this
-capability; external Product owners must implement their own admission. This is not a
+The host-selected embedded Product owner receives this capability; external Product owners must implement their own admission. This is not a
 distributed transaction or ongoing reference hold. See the [Product write boundary](../../rustok-product/docs/write-boundary.md#receipt-aware-shipping-profile-admission).
 Runtime/build/mounted transport verification remains open.
 

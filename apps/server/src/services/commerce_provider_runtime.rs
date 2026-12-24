@@ -455,28 +455,6 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
-    #[cfg(all(feature = "mod-commerce", feature = "mod-order"))]
-    let host = {
-        use rustok_order::CheckoutOrderCompensationPort;
-        use std::sync::Arc;
-
-        let port = host
-            .shared_get::<Arc<dyn CheckoutOrderCompensationPort>>()
-            .or_else(|| server.shared_get::<Arc<dyn CheckoutOrderCompensationPort>>())
-            .or_else(|| {
-                host.shared_get::<rustok_core::events::TransactionalEventBus>()
-                    .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())
-                    .map(|events| rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(server.db_clone(), events))
-            });
-        match port {
-            Some(port) => {
-                server.shared_insert(port.clone());
-                host.with_shared_value(port)
-            }
-            None => host,
-        }
-    };
-
     #[cfg(feature = "commerce-marketplace-financial")]
     let host = {
         let runtime = server
@@ -755,19 +733,67 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(feature = "mod-inventory")]
     let host = {
-        let product_runtime = host
-            .shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
-            .flatten()
-            .and_then(|_| host.shared_get::<rustok_product::ProductCatalogReadRuntime>());
-        let provider = product_runtime
-            .as_ref()
-            .and_then(|runtime| runtime.variant_inventory_reference_read_port());
-        let transaction_provider = product_runtime
-            .as_ref()
-            .and_then(|runtime| runtime.variant_inventory_transaction_port());
-        let selected = rustok_inventory::InventoryProductAvailabilityRuntime::new(provider)
-            .with_native_reference(transaction_provider);
-        host.with_shared_value(selected)
+        type Reference = rustok_inventory::InventoryProductAvailabilityRuntime;
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("inventory") && registry.contains("product"));
+        let selected: Option<Reference> = if !enabled {
+            None
+        } else {
+            host.shared_get::<Option<Reference>>()
+                .or_else(|| host.shared_get::<Reference>().map(Some))
+                .or_else(|| server.shared_get::<Option<Reference>>())
+                .or_else(|| server.shared_get::<Reference>().map(Some))
+                .unwrap_or_else(|| {
+                    // A separately selected public reader may be a remote owner. Do not grant it
+                    // a native transaction proof merely because a local catalog runtime exists.
+                    // A deployment can explicitly bind its Inventory reference above.
+                    let product_runtime = host
+                        .shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
+                        .flatten()
+                        .and_then(|reader| {
+                            host.shared_get::<rustok_product::ProductCatalogReadRuntime>()
+                                .filter(|runtime| Arc::ptr_eq(&reader, &runtime.read_port()))
+                        });
+                    let provider = product_runtime
+                        .as_ref()
+                        .and_then(|runtime| runtime.variant_inventory_reference_read_port());
+                    let transaction_provider = product_runtime
+                        .as_ref()
+                        .and_then(|runtime| runtime.variant_inventory_transaction_port());
+                    Some(Reference::new(provider).with_native_reference(transaction_provider))
+                })
+        };
+        let legacy = selected.clone().unwrap_or_default();
+        host.with_shared_value(selected).with_shared_value(legacy)
+    };
+
+    #[cfg(all(feature = "mod-commerce", feature = "mod-order"))]
+    let host = {
+        type Compensation = std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>;
+        // Do not retain a synthesized compensation owner across distinct host selections.
+        // The selected native reference is passed into the Order transaction, not reconstructed.
+        let port = host.shared_get::<Option<Compensation>>()
+            .or_else(|| host.shared_get::<Compensation>().map(Some))
+            .or_else(|| server.shared_get::<Option<Compensation>>())
+            .or_else(|| server.shared_get::<Compensation>().map(Some))
+            .unwrap_or_else(|| {
+                let inventory_reference = host
+                    .shared_get::<Option<rustok_inventory::InventoryProductAvailabilityRuntime>>()
+                    .flatten()
+                    .unwrap_or_default();
+                host.shared_get::<rustok_core::events::TransactionalEventBus>()
+                    .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())
+                    .map(|events| rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
+                        server.db_clone(), events, inventory_reference,
+                    ))
+            });
+        let host = host.with_shared_value(port.clone());
+        match port {
+            Some(port) => host.with_shared_value(port),
+            None => host,
+        }
     };
 
     #[cfg(all(feature = "mod-commerce", feature = "mod-inventory"))]
@@ -1805,6 +1831,13 @@ mod product_catalog_read_port_tests {
         let attached = attach_commerce_provider_registries(host, &server).unwrap();
         let selected = attached.shared_get::<Option<Read>>().flatten().unwrap();
         assert!(Arc::ptr_eq(&reader, &selected));
+        #[cfg(feature = "mod-inventory")]
+        assert!(
+            !attached
+                .shared_get::<rustok_inventory::InventoryProductAvailabilityRuntime>()
+                .unwrap()
+                .has_native_reference()
+        );
         server.shared_insert(reader.clone());
         let host = rustok_api::HostRuntimeContext::new(db.clone());
         let attached = attach_commerce_provider_registries(host, &server).unwrap();
@@ -1817,6 +1850,13 @@ mod product_catalog_read_port_tests {
             .with_shared_value(None::<Read>);
         let attached = attach_commerce_provider_registries(host, &server).unwrap();
         assert!(attached.shared_get::<Option<Read>>().unwrap().is_none());
+        #[cfg(feature = "mod-inventory")]
+        assert!(
+            !attached
+                .shared_get::<rustok_inventory::InventoryProductAvailabilityRuntime>()
+                .unwrap()
+                .has_native_reference()
+        );
         assert!(
             super::select_product_capability(&attached, &server, false, Some(reader)).is_none()
         );

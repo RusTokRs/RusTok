@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
+use rustok_inventory::InventoryProductAvailabilityRuntime;
 use rustok_inventory::reservation_cancellation::{
     release_adopted_checkout_in_tx, release_compensating_checkout_in_tx,
     require_no_active_order_line_reservations, verify_checkout_adoptions_in_tx,
@@ -113,6 +114,7 @@ async fn checkout_cancellation_route(
 pub(super) async fn plan_checkout_cancellation(
     db: &impl ConnectionTrait,
     order: &OrderResponse,
+    inventory_reference: &InventoryProductAvailabilityRuntime,
 ) -> Result<CheckoutCancellationRoute, PortError> {
     let route = checkout_cancellation_route(db, order.tenant_id, order.id, &order.metadata).await?;
     if let CheckoutCancellationRoute::Completed(operation_id) = route {
@@ -135,7 +137,13 @@ pub(super) async fn plan_checkout_cancellation(
             &order.metadata["checkout"],
         )
         .await?;
-        read_release_batch(db, order.tenant_id, operation_id, &bindings).await?;
+        let (_, items) = read_release_batch(db, order.tenant_id, operation_id, &bindings).await?;
+        if !items.is_empty() && !inventory_reference.has_native_reference() {
+            return Err(PortError::unavailable(
+                "checkout.inventory_transaction_unavailable",
+                "Checkout Inventory transaction capability is unavailable",
+            ));
+        }
     }
     Ok(route)
 }
@@ -188,6 +196,7 @@ pub(super) struct MountedCheckoutCancellationEffect<'a> {
     pub context: &'a PortContext,
     pub events: &'a TransactionalEventBus,
     pub expected_route: CheckoutCancellationRoute,
+    pub inventory_reference: &'a InventoryProductAvailabilityRuntime,
 }
 
 #[async_trait]
@@ -215,6 +224,7 @@ impl LocalOrderCancellationEffect for MountedCheckoutCancellationEffect<'_> {
             self.context,
             order,
             operation_id,
+            self.inventory_reference,
         )
         .await?;
 
@@ -263,13 +273,17 @@ pub(super) fn compensation_attempt_claim(attempt: i32) -> String {
 pub fn in_process_order_compensation_with_inventory(
     db: DatabaseConnection,
     events: TransactionalEventBus,
+    inventory_reference: InventoryProductAvailabilityRuntime,
 ) -> Arc<dyn CheckoutOrderCompensationPort> {
     match db.get_database_backend() {
         DbBackend::Postgres | DbBackend::Sqlite => {
             Arc::new(InProcessCheckoutOrderCompensationPort::with_local_effect(
                 db,
                 events.clone(),
-                Arc::new(CompensatingCheckoutInventoryEffect { events }),
+                Arc::new(CompensatingCheckoutInventoryEffect {
+                    events,
+                    inventory_reference,
+                }),
             ))
         }
         _ => rustok_order::in_process_checkout_order_compensation_port(db, events),
@@ -278,6 +292,7 @@ pub fn in_process_order_compensation_with_inventory(
 
 struct CompensatingCheckoutInventoryEffect {
     events: TransactionalEventBus,
+    inventory_reference: InventoryProductAvailabilityRuntime,
 }
 
 #[async_trait]
@@ -401,7 +416,14 @@ impl CompensatingCheckoutInventoryEffect {
         )
         .map_err(|_| unverified())?;
         let (batch, cart_bound) = recover_adoption_checkpoints_in_tx(
-            txn, context, &operation, order, rows, &bindings, started,
+            txn,
+            context,
+            &operation,
+            order,
+            rows,
+            &bindings,
+            started,
+            &self.inventory_reference,
         )
         .await?;
         release_and_checkpoint_in_tx(
@@ -413,6 +435,7 @@ impl CompensatingCheckoutInventoryEffect {
             batch,
             Some(&cart_bound),
             started,
+            &self.inventory_reference,
         )
         .await?;
 
@@ -466,6 +489,7 @@ async fn recover_adoption_checkpoints_in_tx(
     candidates: Vec<journal::Model>,
     bindings: &[super::checkout_inventory_order_adoption::OrderLineBinding],
     started: Instant,
+    inventory_reference: &InventoryProductAvailabilityRuntime,
 ) -> Result<(CancellationBatch, BTreeSet<Uuid>), PortError> {
     let mut expected = bindings
         .iter()
@@ -513,7 +537,7 @@ async fn recover_adoption_checkpoints_in_tx(
         txn,
         &context.clone().with_deadline(budget),
         request,
-        &crate::services::context::embedded_inventory_transaction_reference(),
+        inventory_reference,
     )
     .await?;
 
@@ -628,6 +652,7 @@ async fn release_completed_checkout_inventory_in_tx(
     context: &PortContext,
     order: &OrderCancellationScope,
     operation_id: Uuid,
+    inventory_reference: &InventoryProductAvailabilityRuntime,
 ) -> Result<(), PortError> {
     let started = Instant::now();
     context.require_policy(PortCallPolicy::write())?;
@@ -664,6 +689,7 @@ async fn release_completed_checkout_inventory_in_tx(
         CancellationBatch { rows, items },
         None,
         started,
+        inventory_reference,
     )
     .await
 }
@@ -682,6 +708,7 @@ async fn release_and_checkpoint_in_tx(
     CancellationBatch { rows, items }: CancellationBatch,
     cart_bound: Option<&BTreeSet<Uuid>>,
     started: Instant,
+    inventory_reference: &InventoryProductAvailabilityRuntime,
 ) -> Result<(), PortError> {
     context.require_policy(PortCallPolicy::write())?;
     let remaining = || remaining_release_budget(context, started);
@@ -703,18 +730,12 @@ async fn release_and_checkpoint_in_tx(
                 &context,
                 request,
                 cart_bound,
-                &crate::services::context::embedded_inventory_transaction_reference(),
+                inventory_reference,
             )
             .await?;
         } else {
-            release_adopted_checkout_in_tx(
-                txn,
-                events,
-                &context,
-                request,
-                &crate::services::context::embedded_inventory_transaction_reference(),
-            )
-            .await?;
+            release_adopted_checkout_in_tx(txn, events, &context, request, inventory_reference)
+                .await?;
         }
     }
     let all_line_ids = order.lines.iter().map(|line| line.id).collect::<Vec<_>>();

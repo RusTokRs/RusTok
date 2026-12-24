@@ -35,8 +35,14 @@ impl CommerceFulfillmentCommandRuntime {
         events: TransactionalEventBus,
         provider_registry: FulfillmentProviderRegistry,
         order_reads: Arc<dyn rustok_order::OrderReadPort>,
+        inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
     ) -> Self {
-        let stock = crate::inventory_shipment_stock_port(db.clone(), events, order_reads);
+        let stock = crate::inventory_shipment_stock_port(
+            db.clone(),
+            events,
+            order_reads,
+            inventory_reference,
+        );
         Self::in_process_with_shipment_stock(db, provider_registry, stock)
     }
 
@@ -76,6 +82,7 @@ impl CommerceFulfillmentCommandRuntime {
                     events,
                     provider_registry.clone(),
                     order_reads,
+                    super::selected_inventory_reference_from_host(inputs.host()),
                 )
             }
         };

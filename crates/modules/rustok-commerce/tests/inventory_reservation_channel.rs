@@ -112,7 +112,7 @@ async fn reserved(stock: &ChannelStock, location_id: Uuid) -> i32 {
 async fn new_identity_reservation_uses_visible_stock_not_the_larger_hidden_location() {
     let stock = channel_stock().await;
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         stock.db.clone(),
         support::outbox_event_bus(&stock.db),
     );
@@ -142,7 +142,7 @@ async fn new_identity_reservation_uses_visible_stock_not_the_larger_hidden_locat
 async fn global_scope_cannot_allocate_from_channel_only_locations() {
     let stock = channel_stock().await;
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         stock.db.clone(),
         support::outbox_event_bus(&stock.db),
     );
@@ -169,7 +169,7 @@ async fn global_scope_cannot_allocate_from_channel_only_locations() {
 async fn matching_replay_and_release_keep_original_location_after_visibility_retirement() {
     let stock = channel_stock().await;
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         stock.db.clone(),
         support::outbox_event_bus(&stock.db),
     );
@@ -283,7 +283,7 @@ async fn changed_policy_refuses_new_backorders_without_invalidating_existing_ide
     // is not an assertion about the Product admin transition command.
     set_policy(&stock, "continue").await;
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         stock.db.clone(),
         support::outbox_event_bus(&stock.db),
     );
@@ -371,7 +371,7 @@ async fn backorder_does_not_authorize_a_hidden_location() {
     empty.stocked_quantity = Set(0);
     empty.update(&stock.db).await.unwrap();
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         stock.db.clone(),
         support::outbox_event_bus(&stock.db),
     );
@@ -405,7 +405,7 @@ async fn public_availability_uses_current_owned_policy_not_caller_snapshot() {
             claimed,
             6,
             Some("web"),
-            &rustok_commerce::services::context::embedded_inventory_product_reference(&stock.db),
+            &crate::product_reference::availability(&stock.db),
         )
         .await
         .unwrap()
@@ -417,7 +417,7 @@ async fn public_availability_uses_current_owned_policy_not_caller_snapshot() {
             claimed,
             5,
             Some("web"),
-            &rustok_commerce::services::context::embedded_inventory_product_reference(&stock.db),
+            &crate::product_reference::availability(&stock.db),
         )
         .await
         .unwrap()
@@ -435,7 +435,7 @@ async fn public_availability_uses_current_owned_policy_not_caller_snapshot() {
             },
             1,
             Some("web"),
-            &rustok_commerce::services::context::embedded_inventory_product_reference(&stock.db),
+            &crate::product_reference::availability(&stock.db),
         )
         .await
         .unwrap_err();
@@ -462,7 +462,7 @@ async fn public_availability_uses_current_owned_policy_not_caller_snapshot() {
             stale_deny,
             6,
             Some("web"),
-            &rustok_commerce::services::context::embedded_inventory_product_reference(&stock.db),
+            &crate::product_reference::availability(&stock.db),
         )
         .await
         .unwrap()
@@ -487,7 +487,7 @@ async fn public_availability_uses_current_owned_policy_not_caller_snapshot() {
             claimed,
             -1,
             Some("web"),
-            &rustok_commerce::services::context::embedded_inventory_product_reference(&stock.db),
+            &crate::product_reference::availability(&stock.db),
         )
         .await
         .is_err()

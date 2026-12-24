@@ -1372,7 +1372,7 @@ async fn detached_product_pricing_lifecycle_requires_selected_transaction_partic
         None,
     );
     let inventory = rustok_inventory::in_process_product_inventory_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         db.clone(),
         events.clone(),
     );

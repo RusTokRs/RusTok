@@ -79,6 +79,7 @@ pub struct CompleteReturnClaimInput {
 pub struct ReturnCompletionOrchestrationService {
     db: DatabaseConnection,
     return_restock_port: std::sync::Arc<dyn InventoryReturnRestockPort>,
+    native_restock_available: bool,
     order_read_port: std::sync::Arc<dyn OrderReadPort>,
     order_post_order_command_port: std::sync::Arc<dyn OrderPostOrderCommandPort>,
     payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
@@ -93,10 +94,12 @@ impl ReturnCompletionOrchestrationService {
         order_post_order_command_port: std::sync::Arc<dyn OrderPostOrderCommandPort>,
         payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
         payment_admin_refund_command_port: std::sync::Arc<dyn PaymentAdminRefundCommandPort>,
+        native_restock_available: bool,
     ) -> Self {
         Self {
             db,
             return_restock_port,
+            native_restock_available,
             order_read_port,
             order_post_order_command_port,
             payment_admin_read_port,
@@ -263,6 +266,16 @@ impl ReturnCompletionOrchestrationService {
             )
             .await?;
             return Ok(current_return);
+        }
+
+        if restock_plan.requires_variant_reference() && !self.native_restock_available {
+            return Err(PostOrderOrchestrationError::OwnerPort {
+                owner: "rustok_inventory",
+                error: rustok_api::PortError::unavailable(
+                    "return_completion.inventory_transaction_unavailable",
+                    "Return Inventory transaction capability is unavailable",
+                ),
+            });
         }
 
         let CompleteReturnResolutionInput {

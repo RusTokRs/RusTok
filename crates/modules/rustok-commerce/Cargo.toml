@@ -36,7 +36,6 @@ server = [
     "dep:rustok-cart",
     "dep:rustok-cart-ports",
     "dep:rustok-customer-ports",
-    "dep:rustok-product",
     "dep:rustok-product-ports",
     "rustok-product-ports/presentation",
     "dep:rustok-product-relations-ports",
@@ -95,7 +94,6 @@ rustok-translation-targets = { workspace = true, optional = true }
 rustok-commerce-foundation = { workspace = true, optional = true }
 rustok-cart = { workspace = true, optional = true }
 rustok-cart-ports = { workspace = true, optional = true }
-rustok-product = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
 rustok-product-relations-ports = { workspace = true, optional = true }
 rustok-brand-ports = { workspace = true, optional = true }
@@ -138,6 +136,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-product.workspace = true
 rustok-tenant.workspace = true
 rustok-modules.workspace = true
 rustok-pricing.workspace = true
