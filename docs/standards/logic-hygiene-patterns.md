@@ -7501,6 +7501,15 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   exact_stream_bounds_include_every_terminator_byte,
   dependency_source_and_final_build_source_are_independently_materialized.
 
+The same retained-handle rule applies to local terminal receipts: a synced
+named staging file followed by a path-based hard link can publish a different
+inode; stat followed by path-open can read a different inode. Reserve the
+unnamed worker-owned inode before execution, link the exact synced descriptor
+create-only, and require a stable single-link private file in the retained
+root during recovery. Sync the existing directory name before accepting it.
+Verify with terminal_receipt_rejects_aliases_permissions_and_attempt_root_replacement.
+
+
 
 ### P-BUILD-COLD-CARGO-CACHE — resolved identities do not verify cached source
 

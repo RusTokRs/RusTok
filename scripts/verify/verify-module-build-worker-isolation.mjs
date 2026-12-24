@@ -358,8 +358,23 @@ try {
     if (!sparseIndex.includes(marker)) fail('derived sparse index proof missing ' + marker);
   }
   if (offlineCache.includes('provider.child("registry")?.child("index")')
-      || !jobLauncher.includes('rustok.module.build.local-receipt-scope.v7')) {
+      || !jobLauncher.includes('rustok.module.build.local-receipt-scope.v8')) {
     fail('provider index cannot authorize dependency resolution or old unverified receipt recovery');
+  }
+  for (const marker of [
+    'workspace.verify_root()',
+    'publish_private_receipt(',
+    'read_private_receipt(',
+    'terminal_receipt_rejects_aliases_permissions_and_attempt_root_replacement',
+  ]) {
+    if (!jobLauncher.includes(marker)) fail('terminal receipt boundary missing ' + marker);
+  }
+  const terminalOutput = fs.readFileSync(path.join(workerRoot, 'src/output.rs'), 'utf8');
+  for (const marker of ['libc::O_TMPFILE', 'libc::linkat(', 'libc::AT_SYMLINK_FOLLOW', 'owned_mode(']) {
+    if (!terminalOutput.includes(marker)) fail('private receipt inode boundary missing ' + marker);
+  }
+  if (jobLauncher.includes('std::fs::hard_link(&temporary, &final_path)')) {
+    fail('terminal receipt must not publish a mutable staging pathname');
   }
   const processOwner = fs.readFileSync(processOwnerPath, 'utf8');
   if (

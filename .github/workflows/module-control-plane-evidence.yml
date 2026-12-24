@@ -96,6 +96,7 @@ jobs:
           grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/module-build-worker.log"
           grep -Eq 'test .*::exact_source_tree_rejects_content_identity_and_path_drift \.\.\. ok$' "$RUNNER_TEMP/module-build-worker.log"
           grep -Eq 'test .*::dependency_source_and_final_build_source_are_independently_materialized \.\.\. ok$' "$RUNNER_TEMP/module-build-worker.log"
+          grep -Eq 'test .*::terminal_receipt_rejects_aliases_permissions_and_attempt_root_replacement \.\.\. ok$' "$RUNNER_TEMP/module-build-worker.log"
 
       - name: Real pinned Cargo and local launcher boundary
         shell: bash

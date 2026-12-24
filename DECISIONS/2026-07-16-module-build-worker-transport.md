@@ -278,3 +278,26 @@ reconcile older attempts before replacement. These checks do not prove
 atomic snapshots or remote read-only mounts; deployment still owns protected
 ancestors, read-only source mounts and physical settlement. Time and entry
 limits apply to every check.
+
+
+## Private terminal receipt persistence (2026-12-25)
+
+The attempt root is retained as a worker-owned 0700 directory handle before
+external execution. Reserve an unnamed 0600 inode on that filesystem before
+starting a job, sync the serialized result in that inode, link that exact
+inode under the fixed final name without replacement, and sync the directory.
+Do not publish a mutable staging pathname. Recovery opens only the exact
+single-link regular inode through the retained private root, validates
+ownership, mode, byte bounds, deadline, stable inode/version and current
+root/name, and syncs the existing file and directory before accepting a
+matching result. Recovery does not create an attempt or run tools. A linked
+receipt survived without a confirmed directory sync may be made durable by
+that read-only recovery; a missing or unverifiable receipt remains unresolved.
+
+The local scope v8 rejects earlier pathname-based receipts; OCI v8,
+attestation v2 and materializer v3 are unchanged. Drain older workers and
+reconcile preexisting unresolved receipts; do not rewrite them as v8.
+Linux procfs plus an attempt filesystem supporting O_TMPFILE, linkat and
+durable file/directory sync are deployment prerequisites. Protected ancestors,
+host identity and provider-side settlement are still required; this local
+record cannot establish distributed job absence.

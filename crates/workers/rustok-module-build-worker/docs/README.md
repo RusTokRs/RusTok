@@ -234,9 +234,12 @@ tool can release its own attempt directory for retry. Cancellation does not
 take this cleanup path. A validated terminal result writes a bounded local
 versioned receipt with the exact canonical request and execution fence, launcher/runtime/
 image, Cargo/wasm-tools/optional materializer pins and publication-target
-scope, and result; the worker syncs
-a create-new temporary file, publishes it under a create-only final name,
-and requires the same request and valid result when replaying. Successful
+scope, and result. Before execution the worker retains the private attempt root
+and reserves an unnamed receipt inode. It syncs that exact inode, publishes it
+under the create-only final name using descriptor-relative linkat, and syncs
+the directory. Recovery uses retained handles, checks current root/name,
+effective UID, private mode, single link, exact bytes and bounded time,
+and syncs the existing file/directory before accepting the match. Successful
 results also require their publication receipt. An existing attempt without
 a complete matching terminal receipt rejects replay rather than launching
 again. Terminal preflight results may remove just their unused job directory
@@ -246,7 +249,7 @@ delete them merely because a gRPC call returned or a lease expired.
 
 The owner never replaces a running claim, even after expiry. The read-only
 recovery RPC requires a matching local receipt and does not start tools or
-create a workspace. The local scope v7 rejects receipts from older cache/tool/index contracts.
+create a workspace. The local scope v8 rejects earlier pathname-based receipts as well as older cache/tool/index contracts. Linux procfs, O_TMPFILE, linkat and file/directory sync support are required on the attempt volume.
 OCI receipt v8 and materializer receipt v3 require the fence digest through
 `RUSTOK_MODULE_BUILD_EXECUTION_FENCE_DIGEST` and
 `RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_EXECUTION_FENCE_DIGEST` respectively.

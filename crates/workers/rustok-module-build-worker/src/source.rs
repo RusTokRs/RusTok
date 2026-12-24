@@ -175,6 +175,8 @@ impl SourceMaterializer {
 #[derive(Debug)]
 pub(crate) struct AttemptWorkspace {
     pub(crate) root: PathBuf,
+    pub(crate) directory: OutputDirectory,
+    pub(crate) pending_receipt: Option<fs::File>,
     pub(crate) job_dir: PathBuf,
     pub(crate) is_new: bool,
     pub(crate) external_started: bool,
@@ -185,6 +187,7 @@ impl AttemptWorkspace {
         if !self.is_new || self.external_started {
             return Err("cannot clean an existing or externally started build attempt".into());
         }
+        self.verify_root().map_err(|error| error.to_string())?;
         if !retain_fence {
             return fs::remove_dir_all(&self.root)
                 .map_err(|_| "could not clean unstarted module build attempt".into());
@@ -201,6 +204,11 @@ impl AttemptWorkspace {
         Ok(())
     }
 
+    pub(crate) fn verify_root(&self) -> Result<(), OutputError> {
+        self.directory.verify_private()?;
+        self.directory.ensure_current_path(&self.root)
+    }
+
     fn existing(
         workspace_root: &Path,
         request_id: uuid::Uuid,
@@ -209,10 +217,13 @@ impl AttemptWorkspace {
         let root = attempt_root(workspace_root, request_id, attempt)?;
         match fs::symlink_metadata(&root) {
             Ok(_) => {
-                validate_attempt_directory(&root)?;
+                let directory =
+                    OutputDirectory::open_private(&root).map_err(|error| error.to_string())?;
                 Ok(Some(Self {
                     job_dir: root.join("job"),
                     root,
+                    directory,
+                    pending_receipt: None,
                     is_new: false,
                     external_started: true,
                 }))
@@ -229,24 +240,41 @@ impl AttemptWorkspace {
     ) -> Result<Self, String> {
         let root = attempt_root(workspace_root, request_id, attempt)?;
         let job_dir = root.join("job");
-        let is_new = match create_private_directory(&root) {
+        let (is_new, directory, pending_receipt) = match create_private_directory(&root) {
             Ok(()) => {
+                let directory =
+                    OutputDirectory::open_private(&root).map_err(|error| error.to_string())?;
                 fs::File::open(workspace_root)
                     .and_then(|directory| directory.sync_all())
                     .map_err(|_| "could not persist module build attempt fence".to_string())?;
                 create_private_directory(&job_dir)
                     .map_err(|_| "could not create module build job directory".to_string())?;
-                fs::File::open(&root)
-                    .and_then(|directory| directory.sync_all())
-                    .map_err(|_| "could not persist module build job directory".to_string())?;
-                true
+                directory
+                    .ensure_current_path(&root)
+                    .map_err(|error| error.to_string())?;
+                directory.sync().map_err(|error| error.to_string())?;
+                directory
+                    .ensure_current_path(&root)
+                    .map_err(|error| error.to_string())?;
+                let pending_receipt = directory.prepare_private_receipt().map_err(|error| {
+                    format!("private terminal receipt storage unavailable: {error}")
+                })?;
+                directory
+                    .ensure_current_path(&root)
+                    .map_err(|error| error.to_string())?;
+                (true, directory, Some(pending_receipt))
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let directory =
+                    OutputDirectory::open_private(&root).map_err(|error| error.to_string())?;
+                (false, directory, None)
+            }
             Err(_) => return Err("could not reserve module build attempt directory".into()),
         };
-        validate_attempt_directory(&root)?;
         Ok(Self {
             root,
+            directory,
+            pending_receipt,
             job_dir,
             is_new,
             external_started: false,
@@ -266,22 +294,6 @@ fn attempt_root(
         Err(_) => return Err("could not inspect legacy module build workspace".into()),
     }
     Ok(workspace_root.join(format!("{request_id}-attempt-{attempt}")))
-}
-
-fn validate_attempt_directory(root: &Path) -> Result<(), String> {
-    let metadata = fs::symlink_metadata(root)
-        .map_err(|_| "module build attempt fence cannot be inspected".to_string())?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err("module build attempt fence is not a directory".into());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o777 != 0o700 {
-            return Err("module build attempt fence must be private (0700)".into());
-        }
-    }
-    Ok(())
 }
 
 fn create_private_directory(path: &Path) -> std::io::Result<()> {

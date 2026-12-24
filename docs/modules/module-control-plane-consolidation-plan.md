@@ -4877,3 +4877,12 @@ Source drift or missing evidence remains transport uncertainty; local receipt
 scope v7 refuses earlier results. The external OCI receipt v8 and isolation
 attestation v2 are unchanged. Physical read-only source mounts, protected
 ancestors and remote settlement still require deployment evidence.
+
+
+Terminal receipt persistence continuation (2026-12-25): reserve an unnamed
+private inode before launching, retain the attempt root, synchronize the
+exact inode and link it create-only. Read-only recovery rejects aliased,
+changed, unbounded or non-private receipts and syncs the existing name.
+Local scope v8 fences pathname-based receipts; external wire schemas are
+unchanged. Require Linux O_TMPFILE/linkat and durable sync support; actual
+remote settlement and audited operator reconciliation remain open.

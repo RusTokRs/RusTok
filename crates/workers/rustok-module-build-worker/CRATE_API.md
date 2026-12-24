@@ -131,7 +131,7 @@ or unsupported declaration semantics. The v2 index records expose only already
 locked versions, marked yanked for new resolution; they do not attest registry
 publication status. Provider index bytes are never accepted as execution
 inputs. The cold seed digest is retained in the v8 OCI receipt; local receipt
-scope v7 refuses legacy receipts, including those created with provider index bytes.
+scope v8 refuses prior pathname-based or provider-index receipts. A retained 0700 attempt root and unnamed 0600 inode reserved before execution bind create-only terminal publication; recovery checks the exact private file and syncs its existing name before accepting it.
 
 ### Launcher input and result contract (v8)
 

@@ -103,7 +103,7 @@ The local sparse cache is derived for already locked versions, not a substitute
 for the live crates.io registry. Generated records conservatively mark every
 version yanked (Cargo permits locked yanked versions) and do not assert actual
 registry publication status. Unsupported dependency declaration semantics
-fail closed. Local receipt scope v7 rejects prior index and launcher-input contracts.
+fail closed. Local receipt scope v8 additionally rejects prior pathname-based terminal receipts. A protected Linux attempt volume with O_TMPFILE, descriptor-relative linkat and file/directory sync support is required.
 
 
 The exact archive-derived source tree is checked at local validation and

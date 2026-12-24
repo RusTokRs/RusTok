@@ -465,7 +465,7 @@ impl ModuleBuildWorker for OciJobBuildWorker {
             let digest = oci_job_request_digest(&request_json);
             let local_scope = self.local_receipt_scope(&fence)?;
             tokio::task::spawn_blocking(move || {
-                load_terminal_receipt(&workspace, &request, &digest, &local_scope)
+                load_terminal_receipt(&workspace, &request, &digest, &local_scope, deadline)
             })
             .await
             .map_err(|_| ModuleBuildProtocolError::ReconciliationRequired)?
@@ -503,7 +503,13 @@ impl OciJobBuildWorker {
             .map_err(ModuleBuildProtocolError::Transport)?;
         if !workspace.is_new {
             return tokio::task::spawn_blocking(move || {
-                load_terminal_receipt(&workspace, &request, &request_digest, &local_scope)
+                load_terminal_receipt(
+                    &workspace,
+                    &request,
+                    &request_digest,
+                    &local_scope,
+                    execution_deadline,
+                )
             })
             .await
             .map_err(|_| {
@@ -559,6 +565,9 @@ impl OciJobBuildWorker {
             {
                 tracing::warn!(%error, "terminal preflight workspace cleanup failed");
             }
+            workspace.verify_root().map_err(|_| {
+                ModuleBuildProtocolError::Transport("local terminal receipt root changed".into())
+            })?;
             Ok(result)
         })
         .await
@@ -588,7 +597,7 @@ impl OciJobBuildWorker {
             ModuleBuildProtocolError::Transport("local receipt scope encoding failed".into())
         })?;
         let mut hasher = Sha256::new();
-        hasher.update(b"rustok.module.build.local-receipt-scope.v7\0");
+        hasher.update(b"rustok.module.build.local-receipt-scope.v8\0");
         hasher.update(bytes);
         Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
     }
@@ -1377,7 +1386,6 @@ fn persist_terminal_receipt(
     scope_digest: &str,
     deadline: Instant,
 ) -> Result<(), ModuleBuildProtocolError> {
-    use std::io::Write;
     let bytes = serde_json::to_vec(&LocalTerminalReceipt {
         protocol_version: LOCAL_TERMINAL_RECEIPT_VERSION,
         request_digest: request_digest.into(),
@@ -1392,40 +1400,18 @@ fn persist_terminal_receipt(
             "local terminal receipt exceeds limit".into(),
         ));
     }
-    let temporary = workspace.root.join("terminal-result.pending");
-    let final_path = workspace.root.join(TERMINAL_RECEIPT_FILE);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    // The final name is never visible until the complete file has synced.
-    // A create-only hard link cannot replace a prior result.
-    options
-        .open(&temporary)
-        .and_then(|mut file| {
-            file.write_all(&bytes)?;
-            file.sync_all()
-        })
-        .map_err(|_| {
-            ModuleBuildProtocolError::Transport(
-                "local terminal receipt preparation unconfirmed".into(),
-            )
-        })?;
-    if Instant::now() >= deadline {
-        return Err(ModuleBuildProtocolError::Transport(
-            "local terminal receipt deadline elapsed".into(),
-        ));
-    }
-    std::fs::hard_link(&temporary, &final_path)
-        .and_then(|()| std::fs::File::open(&workspace.root)?.sync_all())
-        .map_err(|_| {
-            ModuleBuildProtocolError::Transport(
-                "local terminal receipt persistence unconfirmed".into(),
-            )
-        })
+    let unavailable = |_| {
+        ModuleBuildProtocolError::Transport("local terminal receipt persistence unconfirmed".into())
+    };
+    workspace.verify_root().map_err(unavailable)?;
+    let pending = workspace.pending_receipt.as_ref().ok_or_else(|| {
+        ModuleBuildProtocolError::Transport("local terminal receipt reservation missing".into())
+    })?;
+    workspace
+        .directory
+        .publish_private_receipt(pending, TERMINAL_RECEIPT_FILE, &bytes, deadline)
+        .map_err(unavailable)?;
+    workspace.verify_root().map_err(unavailable)
 }
 
 fn load_terminal_receipt(
@@ -1433,49 +1419,28 @@ fn load_terminal_receipt(
     request: &ModuleBuildRequest,
     request_digest: &str,
     scope_digest: &str,
+    deadline: Instant,
 ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
-    use std::io::Read;
-    let path = workspace.root.join(TERMINAL_RECEIPT_FILE);
-    let unavailable = || ModuleBuildProtocolError::ReconciliationRequired;
-    let metadata = std::fs::symlink_metadata(&path).map_err(|_| unavailable())?;
-    if !metadata.is_file()
-        || metadata.file_type().is_symlink()
-        || metadata.len() == 0
-        || metadata.len() > MAX_TERMINAL_RECEIPT_BYTES
-    {
-        return Err(unavailable());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let root_metadata =
-            std::fs::symlink_metadata(&workspace.root).map_err(|_| unavailable())?;
-        if !root_metadata.is_dir()
-            || root_metadata.permissions().mode() & 0o777 != 0o700
-            || metadata.uid() != root_metadata.uid()
-            || metadata.permissions().mode() & 0o777 != 0o600
-        {
-            return Err(unavailable());
-        }
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(&path)
-        .map_err(|_| unavailable())?
-        .take(MAX_TERMINAL_RECEIPT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| unavailable())?;
-    if bytes.len() as u64 > MAX_TERMINAL_RECEIPT_BYTES {
-        return Err(unavailable());
-    }
-    let receipt: LocalTerminalReceipt =
-        serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    let unavailable = |_| ModuleBuildProtocolError::ReconciliationRequired;
+    workspace.verify_root().map_err(unavailable)?;
+    let bytes = workspace
+        .directory
+        .read_private_receipt(TERMINAL_RECEIPT_FILE, MAX_TERMINAL_RECEIPT_BYTES, deadline)
+        .map_err(unavailable)?;
+    workspace.verify_root().map_err(unavailable)?;
+    let receipt: LocalTerminalReceipt = serde_json::from_slice(&bytes)
+        .map_err(|_| ModuleBuildProtocolError::ReconciliationRequired)?;
     if receipt.protocol_version != LOCAL_TERMINAL_RECEIPT_VERSION
         || receipt.request_digest != request_digest
         || receipt.scope_digest != scope_digest
+        || Instant::now() >= deadline
     {
-        return Err(unavailable());
+        return Err(ModuleBuildProtocolError::ReconciliationRequired);
     }
     validate_terminal_result(&receipt.result, request)?;
+    if Instant::now() >= deadline {
+        return Err(ModuleBuildProtocolError::ReconciliationRequired);
+    }
     Ok(receipt.result)
 }
 
@@ -2354,6 +2319,7 @@ pub(crate) mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn local_attempt_replay_requires_exact_completed_receipt_and_never_recreates_workspace() {
         use super::{
@@ -2370,7 +2336,16 @@ pub(crate) mod tests {
         fs::write(first.job_dir.join("in-progress"), b"retain").unwrap();
         let second = AttemptWorkspace::reserve(&root, request.request_id, request.attempt).unwrap();
         assert!(!second.is_new);
-        assert!(load_terminal_receipt(&second, &request, &digest, "scope").is_err());
+        assert!(
+            load_terminal_receipt(
+                &second,
+                &request,
+                &digest,
+                "scope",
+                tokio::time::Instant::now() + std::time::Duration::from_secs(5)
+            )
+            .is_err()
+        );
         assert_eq!(
             fs::read(first.job_dir.join("in-progress")).unwrap(),
             b"retain"
@@ -2389,11 +2364,36 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(
-            load_terminal_receipt(&second, &request, &digest, "scope").unwrap(),
+            load_terminal_receipt(
+                &second,
+                &request,
+                &digest,
+                "scope",
+                tokio::time::Instant::now() + std::time::Duration::from_secs(5)
+            )
+            .unwrap(),
             result
         );
-        assert!(load_terminal_receipt(&second, &request, "wrong", "scope").is_err());
-        assert!(load_terminal_receipt(&second, &request, &digest, "foreign-scope").is_err());
+        assert!(
+            load_terminal_receipt(
+                &second,
+                &request,
+                "wrong",
+                "scope",
+                tokio::time::Instant::now() + std::time::Duration::from_secs(5)
+            )
+            .is_err()
+        );
+        assert!(
+            load_terminal_receipt(
+                &second,
+                &request,
+                &digest,
+                "foreign-scope",
+                tokio::time::Instant::now() + std::time::Duration::from_secs(5)
+            )
+            .is_err()
+        );
         assert!(
             persist_terminal_receipt(
                 &first,
@@ -2419,6 +2419,86 @@ pub(crate) mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn terminal_receipt_rejects_aliases_permissions_and_attempt_root_replacement() {
+        use super::{
+            AttemptWorkspace, TERMINAL_RECEIPT_FILE, failed_result, load_terminal_receipt,
+            oci_job_request_digest, persist_terminal_receipt,
+        };
+        use std::{
+            os::unix::fs::{PermissionsExt, symlink},
+            time::Duration,
+        };
+
+        let request = fixture_request();
+        let digest = oci_job_request_digest(&serde_json::to_vec(&request).unwrap());
+        let root = env::temp_dir().join(format!("rustok-terminal-root-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let workspace =
+            AttemptWorkspace::reserve(&root, request.request_id, request.attempt).unwrap();
+        let deadline = || tokio::time::Instant::now() + Duration::from_secs(5);
+        let result = failed_result(
+            &request,
+            rustok_modules::ModuleBuildFailureCode::UnsafeArchive,
+        );
+        let recover = |workspace: &AttemptWorkspace| {
+            load_terminal_receipt(workspace, &request, &digest, "scope", deadline())
+        };
+        persist_terminal_receipt(&workspace, &result, &digest, "scope", deadline()).unwrap();
+        let path = workspace.root.join(TERMINAL_RECEIPT_FILE);
+        let bytes = fs::read(&path).unwrap();
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(fs::metadata(&path).unwrap().nlink(), 1);
+        assert!(!workspace.root.join("terminal-result.pending").exists());
+        assert_eq!(recover(&workspace).unwrap(), result);
+
+        // Reject a link even when it contains the exact otherwise valid result.
+        let alias = root.join("alias");
+        fs::hard_link(&path, &alias).unwrap();
+        assert!(recover(&workspace).is_err());
+        fs::remove_file(&alias).unwrap();
+        fs::rename(&path, &alias).unwrap();
+        symlink(&alias, &path).unwrap();
+        assert!(recover(&workspace).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::rename(&alias, &path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(recover(&workspace).is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(
+            load_terminal_receipt(
+                &workspace,
+                &request,
+                &digest,
+                "scope",
+                tokio::time::Instant::now()
+            )
+            .is_err()
+        );
+        assert_eq!(recover(&workspace).unwrap(), result);
+
+        let moved = root.join("moved");
+        fs::rename(&workspace.root, &moved).unwrap();
+        fs::create_dir(&workspace.root).unwrap();
+        fs::set_permissions(&workspace.root, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(
+            recover(&workspace).is_err(),
+            "an equal-byte replacement root is not the reserved root"
+        );
+        assert!(
+            persist_terminal_receipt(&workspace, &result, &digest, "scope", deadline()).is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read(moved.join(TERMINAL_RECEIPT_FILE)).unwrap(), bytes);
+        assert!(workspace.cleanup_unstarted(false).is_err());
+        assert!(path.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn simultaneous_attempt_reservations_have_exactly_one_creator() {
         use super::AttemptWorkspace;

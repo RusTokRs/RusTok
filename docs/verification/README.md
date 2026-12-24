@@ -325,7 +325,7 @@ Each job checks out the exact run SHA and uses Rust 1.100.1.
   corpus and local launcher fixture, source/publication/dispatcher/transport
   library tests, strict worker Clippy and eight architecture guards. Exact
   authenticated-source tree and local drift regressions must execute. The separate
-  preparation/final source partition regression must also execute. Shared
+  preparation/final source partition and private terminal receipt recovery regressions must also execute. Shared
   library evidence and strict worker Clippy still run after a worker
   regression failure when architecture setup passed, without hiding the failure.
 - Owner library tests including normally ignored PostgreSQL tests, serially
