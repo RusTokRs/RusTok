@@ -546,10 +546,10 @@ impl NativeReadinessObserver {
         let (listener, status, control) = match ready {
             Ok(ready) => ready,
             Err(error) => {
-                return Err(
-                    crate::native_process::terminate_after_managed_core_failure(&mut child, error)
-                        .await,
-                );
+                return Err(crate::native_process::terminate_after_managed_core_failure(
+                    &mut child, error,
+                )
+                .await);
             }
         };
         let observation = NativeServingObservation {
