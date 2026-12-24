@@ -485,16 +485,19 @@ mod tests {
     #[tokio::test]
     async fn writer_expiry_or_explicit_eof_escalates_a_child_ignoring_stdin() {
         use crate::native_process::OwnedNativeChild;
-        use std::process::Stdio;
+        use std::{
+            os::unix::process::CommandExt,
+            process::{Command, Stdio},
+        };
         for explicit in [false, true] {
-            let raw = tokio::process::Command::new("/bin/sleep")
-                .process_group(0)
-                .arg("60")
-                .stdin(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            let mut child = OwnedNativeChild::from_spawned(raw).unwrap();
+            let mut child = OwnedNativeChild::spawn(
+                Command::new("/bin/sleep")
+                    .process_group(0)
+                    .arg("60")
+                    .stdin(Stdio::piped()),
+            )
+            .await
+            .unwrap();
             let pid = child.id().unwrap();
             let writer = child.take_stdin().unwrap();
             let signal = child.stop_handle().watchdog(Duration::from_millis(100));

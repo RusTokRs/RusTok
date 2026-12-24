@@ -341,20 +341,20 @@ impl FirstInstallFence {
         Ok(fence)
     }
 
-    /// Quarantine before invoking the OS/async spawn boundary. Tokio can
-    /// start a standard child and then fail registering its async pipes or
-    /// reaper, returning an error without an owned Child handle.
-    pub(super) fn spawn(
+    /// Quarantine before invoking the OS/async spawn boundary. Even if the
+    /// owned process is forcibly settled after pipe setup fails, failure
+    /// must never authorize a repeat launch or remove the fence.
+    pub(super) async fn spawn(
         &mut self,
-        command: &mut tokio::process::Command,
-    ) -> std::io::Result<tokio::process::Child> {
+        command: &mut std::process::Command,
+    ) -> Result<OwnedNativeChild, crate::native_process::NativeSpawnError> {
         if self.spawn_attempted {
-            return Err(std::io::Error::other(
-                "native launch fence already attempted spawn",
+            return Err(crate::native_process::NativeSpawnError::Start(
+                std::io::Error::other("native launch fence already attempted spawn"),
             ));
         }
         self.spawn_attempted = true;
-        command.spawn()
+        OwnedNativeChild::spawn(command).await
     }
 
     pub(super) fn release(&mut self) -> Result<(), String> {
@@ -466,11 +466,9 @@ impl NativeReadinessObserver {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let child = fence
-            .spawn(&mut command)
-            .map_err(|_| "managed Core spawn unconfirmed; local fence retained".to_owned())?;
-        let mut child = OwnedNativeChild::from_spawned(child)
-            .map_err(|_| "could not own the managed first-install process group".to_string())?;
+        let mut child = fence.spawn(&mut command).await.map_err(|error| {
+            format!("managed Core launch failed; local fence retained: {error}")
+        })?;
         let ready = async {
             let pipe = child
                 .take_stdin()
@@ -703,13 +701,37 @@ mod tests {
         assert!(!path.exists());
 
         let mut uncertain = FirstInstallFence::acquire(run).unwrap();
-        let mut command = tokio::process::Command::new(directory.join("missing-role"));
-        assert!(uncertain.spawn(&mut command).is_err());
-        let retry = uncertain.spawn(&mut command).unwrap_err();
-        assert_eq!(retry.kind(), std::io::ErrorKind::Other);
+        let mut command = std::process::Command::new(directory.join("missing-role"));
+        assert!(uncertain.spawn(&mut command).await.is_err());
+        let retry = uncertain.spawn(&mut command).await.err().unwrap();
+        assert!(
+            matches!(retry, crate::native_process::NativeSpawnError::Start(error)
+            if error.kind() == std::io::ErrorKind::Other)
+        );
         drop(uncertain);
         assert!(path.is_file());
         assert!(FirstInstallFence::acquire(run).is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn confirmed_forced_setup_failure_keeps_the_durable_fence() {
+        use std::os::unix::process::CommandExt;
+        let directory =
+            std::env::temp_dir().join(format!("rustok-first-install-{}", Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let mut fence = FirstInstallFence::acquire(&directory).unwrap();
+        let mut command = std::process::Command::new("/bin/sleep");
+        // A real process starts, but the stock owner rejects unexpected
+        // stderr piping and must force settlement without releasing the lock.
+        command.process_group(0).arg("60").stderr(Stdio::piped());
+        assert!(matches!(
+            fence.spawn(&mut command).await,
+            Err(crate::native_process::NativeSpawnError::SetupStopped(_))
+        ));
+        drop(fence);
+        assert!(directory.join(FENCE_FILE).is_file());
+        assert!(FirstInstallFence::acquire(&directory).is_err());
         fs::remove_dir_all(directory).unwrap();
     }
 }

@@ -283,9 +283,16 @@ kernel-generated stop is failure, never a clean-drain receipt or authority
 to clear a quarantined launch fence. Managed launch fences must be
 quarantined before invoking spawn, not after a child handle is returned:
 async registration may fail after creating the OS process. Conservatively
-treat every attempted spawn error as uncertain, with no automatic retry
-or release. Exact settlement of children lost during async registration
-remains separate.
+treat every attempted spawn error as failure, with no automatic retry or
+release. Stock native execution owns the original standard OS child before
+any async pipe conversion, and installs the exact stop guard first. A
+partial registration error forces bounded settlement of that handle;
+cancellation or unconfirmed settlement transfers exclusive unreaped
+ownership after signal detachment to an independent reaper started before
+OS creation. Reaper startup failure aborts launch. The reaper polls without
+blocking the agent runtime, never signals or authors a receipt, and
+unavailable or unresolved reaping is not clean evidence. An externally
+borrowed Tokio child remains the caller's spawn responsibility.
 
 Terminal local ingress withdrawal must join all
 forwarding tasks before a planned control-pipe EOF. Recheck the original

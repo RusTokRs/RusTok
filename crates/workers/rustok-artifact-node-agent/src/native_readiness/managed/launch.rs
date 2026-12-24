@@ -1797,11 +1797,9 @@ impl NativeReadinessObserver {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let child = fence
-            .spawn(&mut command)
-            .map_err(|_| "managed successor spawn unconfirmed; local fence retained")?;
-        let mut child = OwnedNativeChild::from_spawned(child)
-            .map_err(|_| "could not own the managed successor process group".to_string())?;
+        let mut child = fence.spawn(&mut command).await.map_err(|error| {
+            format!("managed successor launch failed; local fence retained: {error}")
+        })?;
         let control = match child
             .take_stdin()
             .ok_or_else(|| "managed successor has no private control pipe".to_string())

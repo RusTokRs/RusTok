@@ -14,6 +14,9 @@ pub(super) enum StartupProbeError {
     #[error("could not start the verified native verifier")]
     Spawn,
     #[cfg(any(target_os = "linux", windows))]
+    #[error("native startup verifier setup failed; forced exit confirmed")]
+    SetupStopped,
+    #[cfg(any(target_os = "linux", windows))]
     #[error("native startup verifier did not exit successfully")]
     Exit,
     #[cfg(any(target_os = "linux", windows))]
@@ -34,6 +37,7 @@ pub(super) async fn run(
     snapshot: NativeRoleProbeSnapshot,
     lease: Option<(&mut NativeAssignmentLease, &mut NativeClient)>,
 ) -> Result<Result<NativeStartupProbeResponse, StartupProbeError>, String> {
+    use crate::native_process::{NativeSpawnError, OwnedNativeChild};
     use std::{process::Stdio, time::Duration};
     use tokio::{io::AsyncReadExt, time::timeout};
     use uuid::Uuid;
@@ -45,20 +49,26 @@ pub(super) async fn run(
         return Err("native startup probe requires a live assignment lease".into());
     }
     let nonce = Uuid::new_v4();
-    let spawn = crate::native_process::command(&snapshot).and_then(|mut command| {
-        command
-            .arg(rustok_runtime::NATIVE_STARTUP_PROBE_COMMAND)
-            .arg(nonce.to_string())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-    });
-    let mut child = match spawn {
-        Ok(child) => match crate::native_process::OwnedNativeChild::from_spawned(child) {
-            Ok(owned) => owned,
-            Err(_) => return Ok(Err(StartupProbeError::Cleanup)),
-        },
+    let mut command = match crate::native_process::command(&snapshot) {
+        Ok(command) => command,
         Err(_) => return Ok(Err(StartupProbeError::Spawn)),
+    };
+    command
+        .arg(rustok_runtime::NATIVE_STARTUP_PROBE_COMMAND)
+        .arg(nonce.to_string())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = match OwnedNativeChild::spawn(&mut command).await {
+        Ok(child) => child,
+        Err(NativeSpawnError::Start(_)) => return Ok(Err(StartupProbeError::Spawn)),
+        Err(error @ NativeSpawnError::SetupStopped(_)) => {
+            tracing::warn!(%error, "native startup probe setup failed");
+            return Ok(Err(StartupProbeError::SetupStopped));
+        }
+        Err(error @ NativeSpawnError::SetupUnconfirmed(_)) => {
+            tracing::warn!(%error, "native startup probe setup cleanup unconfirmed");
+            return Ok(Err(StartupProbeError::Cleanup));
+        }
     };
     let observe = async {
         let stdout = child.take_stdout().ok_or(StartupProbeError::Reply)?;

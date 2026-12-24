@@ -72,18 +72,18 @@ impl NativeReadinessObserver {
 
         let mut lease = NativeAssignmentLease::new(work);
         lease.renew(&mut self.controller).await?;
-        let child = crate::native_process::command(snapshot)
-            .map_err(|_| "could not initialize the native candidate process".to_string())?
+        let mut command = crate::native_process::command(snapshot)
+            .map_err(|_| "could not initialize the native candidate process".to_string())?;
+        command
             .arg("native-candidate")
             .arg(port.to_string())
             .envs(environment)
             .env("DATABASE_AUTO_MIGRATE", "false")
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "could not start the verified native candidate".to_string())?;
-        let mut child = OwnedNativeChild::from_spawned(child)
-            .map_err(|_| "could not own the native candidate process group".to_string())?;
+            .stderr(Stdio::null());
+        let mut child = OwnedNativeChild::spawn(&mut command)
+            .await
+            .map_err(|error| format!("could not start the verified native candidate: {error}"))?;
         let checked = timeout(
             PREFLIGHT_LIMIT,
             lease.watch(

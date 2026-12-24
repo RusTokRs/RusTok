@@ -1952,9 +1952,12 @@ backend preflight.
   live frozen agent or credential changes that clear the setting. Whole
   process-tree/host-loss containment, Windows Job Objects and external
   effects remain unproved; no crash can author a clean receipt. Managed
-  launch quarantines the durable fence before calling Tokio spawn, since
-  async registration can fail after OS creation. No spawn error or repeat
-  attempt releases this fence; exact lost-handle settlement remains open. Successor
+  launch quarantines the durable fence before OS creation, since async
+  registration can fail after creation. Stock roles now own the original
+  standard child before adapting pipes, and force bounded settlement if
+  adaptation fails. A prestarted independent reaper retains abandoned
+  handles after signal detachment; unresolved reaping is not receipt
+  evidence. No spawn error or repeat attempt releases this fence. Successor
   launch now has a separate operator-side Modules decision and a signed `rustok.core_update_launch`
   document binding the exact stop, target executable, PostgreSQL identity,
   instance, schema/recovery evidence and operations tools. The execution-only

@@ -2,8 +2,7 @@
 //! This is not process-tree containment: children do not inherit the
 //! setting across fork, and privileged exec/credential changes may clear it.
 
-use std::io;
-use tokio::process::Command;
+use std::{io, os::unix::process::CommandExt, process::Command};
 
 pub(super) fn configure(command: &mut Command) {
     // Capture before fork, in the agent's PID namespace. Checking only the
@@ -63,7 +62,7 @@ mod tests {
 
     #[tokio::test]
     async fn live_parent_allows_normal_exit() {
-        assert!(native_role("/bin/true").status().await.unwrap().success());
+        assert!(native_role("/bin/true").status().unwrap().success());
     }
 
     #[tokio::test]
@@ -71,22 +70,31 @@ mod tests {
         // Linux defines parent death in terms of the thread that called
         // fork, not the overall thread group. Treat worker-thread loss as
         // fail-stop too instead of letting a role run without its owner.
-        let runtime = tokio::runtime::Handle::current();
-        let mut role = std::thread::spawn(move || {
-            let _entered = runtime.enter();
-            native_role("/bin/sleep").arg("30").spawn().unwrap()
-        })
-        .join()
-        .unwrap();
-        let exit = timeout(Duration::from_secs(3), role.wait())
-            .await
-            .unwrap()
+        let mut role = std::thread::spawn(|| native_role("/bin/sleep").arg("30").spawn().unwrap())
+            .join()
             .unwrap();
+        let exit = match timeout(Duration::from_secs(3), async {
+            loop {
+                if let Some(exit) = role.try_wait().unwrap() {
+                    break exit;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        {
+            Ok(exit) => exit,
+            Err(_) => {
+                role.kill().unwrap();
+                role.wait().unwrap();
+                panic!("role survived its spawning thread");
+            }
+        };
         assert_eq!(exit.signal(), Some(libc::SIGKILL));
     }
 
-    fn fixture(name: &str) -> Command {
-        let mut command = Command::new(std::env::current_exe().unwrap());
+    fn fixture(name: &str) -> tokio::process::Command {
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
         command
             .args([
                 "--exact",
@@ -187,7 +195,7 @@ mod tests {
         // stdout is the fixture's private IPC channel, not a runtime log.
         {
             let mut output = io::stdout().lock();
-            writeln!(output, "ROLE_PID={}", child.id().unwrap()).unwrap();
+            writeln!(output, "ROLE_PID={}", child.id()).unwrap();
             output.flush().unwrap();
         }
         // No polling, stdin protocol, or watchdog is involved.

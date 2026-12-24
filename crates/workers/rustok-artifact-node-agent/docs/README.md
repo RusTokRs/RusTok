@@ -184,13 +184,21 @@ The setting is not inherited by forked descendants and can be cleared by
 privileged exec or credential changes; trusted stock roles must not do so
 or explicitly clear it. This direct-role fail-stop is neither kernel
 process-tree containment nor a clean exit receipt.
-The shared managed launch fence latches the attempt before calling Tokio
-spawn. Tokio can start a standard child but return an error while adapting
-pipes or registering its reaper. A returned error is therefore not proof
-of absence; preserve the durable file even for an apparently early spawn
-failure and prohibit another spawn with the same fence. A deliberate
-reconciliation must establish quiescence before releasing it. Exact
-settlement of a child lost during Tokio registration remains open.
+The shared managed launch fence latches the attempt before OS spawn.
+Tokio's high-level process spawn could start a standard child but return
+an error while adapting pipes or registering its reaper. Stock native
+launches instead retain the original standard child and establish the
+exact signal guard before converting stdin/stdout individually. Partial
+pipe registration failure triggers bounded forced settlement; confirmed
+forced exit and unconfirmed cleanup remain distinct failures. Cancellation
+and guard-initialization failure request an exact stop and transfer any
+unreaped handle to a dedicated reaper started before OS creation. It polls
+without blocking the runtime, never signals after guard detachment, and
+does not certify clean drain. A child whose exit cannot be established
+remains uncertain. Preserve the durable file even for an apparently early
+spawn failure and prohibit another spawn with the same fence. Deliberate
+reconciliation must establish quiescence before releasing it. The public
+borrowed-child path retains its caller-owned Tokio spawn contract.
 On intentional shutdown it closes ingress, obtains a live explicit EOF
 acknowledgement, drains the exact child, and records the stopped assignment
 under the retained lease. Ingress withdrawal is terminal: the listener is
