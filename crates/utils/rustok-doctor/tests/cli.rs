@@ -2413,6 +2413,120 @@ fn git_snapshot_reports_keep_rule_batches_and_baselines_in_sync() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn baseline_tree_selection_avoids_version_only_expansion_and_bounds_unshielded_sources() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(root, &["config", "core.preloadindex", "false"]);
+    git(root, &["config", "index.threads", "1"]);
+    let commit = |message| {
+        git(root, &["add", "--all"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Doctor",
+                "-c",
+                "user.email=doctor@example.invalid",
+                "commit",
+                "-qm",
+                message,
+            ],
+        );
+    };
+    let nested = root.join(vec!["d".repeat(245); 9].join("/"));
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='root'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    fs::write(
+        nested.join("Cargo.toml"),
+        "[package]\nname='nested'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    for i in 0..15_000 {
+        fs::write(nested.join(format!("file_{i:05}.rs")), "fn clean() {}\n").unwrap();
+    }
+    commit("wide manifest tree");
+    // A full ls-tree response would exceed the per-command capture limit.
+    // A version-only manifest edit does not require that listing.
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='root'\nversion='0.2.0'\n",
+    )
+    .unwrap();
+    for args in [
+        &["--changed", "--json"][..],
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"][..],
+    ] {
+        let result = doctor(root, args);
+        assert!(result.status.success(), "{result:?}");
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 0);
+    }
+
+    // Shrink the committed tree so the full Git response fits. Actual
+    // dependency-context changes must enumerate it, but the unchanged
+    // nested manifest shields every source from the enclosing edit.
+    for i in 8000..15_000 {
+        fs::remove_file(nested.join(format!("file_{i:05}.rs"))).unwrap();
+    }
+    commit("bounded manifest tree");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='root'\nversion='0.2.0'\n[dev-dependencies]\ntempfile='3'\n",
+    )
+    .unwrap();
+    for args in [
+        &["--changed", "--json"][..],
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"][..],
+    ] {
+        let shielded = doctor(root, args);
+        assert!(shielded.status.success(), "{shielded:?}");
+        let report: Value = serde_json::from_slice(&shielded.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 0);
+    }
+
+    fs::remove_file(nested.join("Cargo.toml")).unwrap();
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    // Once unshielded, retaining both current and previous records would
+    // exceed the aggregate selection budget despite bounded raw Git output.
+    let result = doctor(
+        root,
+        &[
+            "--diff",
+            "HEAD",
+            "--only-new",
+            "--strict",
+            "--summary-only",
+            "--csv",
+            "report.csv",
+            "--markdown-report",
+            "report.md",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(result.stdout.is_empty(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("Git selection exceeds 33554432 byte budget"),
+        "{result:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "previous report\n"
+    );
+    assert!(!root.join("report.md").exists());
+    let ranked = doctor(root, &["hotspots", "--changed", "--json"]);
+    assert!(ranked.status.success(), "{ranked:?}");
+    let report: Value = serde_json::from_slice(&ranked.stdout).unwrap();
+    assert_eq!(report["selected_files"], 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn working_git_selection_budget_is_shared_by_tracked_untracked_and_baseline_paths() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

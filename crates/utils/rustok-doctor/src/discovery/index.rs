@@ -111,7 +111,7 @@ fn insert_target(
 ) -> Result<(), String> {
     // The map key becomes the final Target path. Do not retain a second
     // copy of long shared prefixes merely to sort/deduplicate the selection.
-    budget.reserve_staged_target(&path, blob.len())?;
+    budget.reserve_target(&path, blob.len())?;
     targets.insert(path, blob.to_owned());
     Ok(())
 }

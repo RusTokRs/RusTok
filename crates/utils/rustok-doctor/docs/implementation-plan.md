@@ -2475,6 +2475,64 @@ or full package/workspace test execution. This slice does not yet bound
 expanded comparison-tree maps or high-worker aggregate active memory.
 Continue D09 with that specific residual, not general-purpose analysis.
 
+### D09: bound expanded Git baseline selection — 2026-12-24
+
+Input main `cad05867e34919479c178862bd0d5a8c983bf918`. Any changed
+Cargo.toml previously forced a full baseline tree listing before the
+dependency-context comparison. Even a root version-only edit failed
+with exit 2 and no report on 15,000 Rust files below a long shared path:
+34,217,342-byte tree output exceeded the 32 MiB capture limit, although
+the exact changed manifest response was 64 bytes.
+
+Use the existing bounded exact pathspec for changed manifests as well as
+old source paths/ancestors. Compare the old/current dev-only context
+before deciding whether a broad listing is required. If expansion is
+needed, release the narrow capture and its accounted manifest entries
+before the full query. Retain actual manifests, explicitly requested old
+source blobs and unshielded affected targets only; no full map duplicates
+every Rust path as both key and target. Borrow the requested old paths and
+nested boundaries; charge their slots, map/target/blob bytes and affected
+directories against the shared 32 MiB working selection budget. Move old
+blobs to previous targets in original pair order, preserving the
+rename/reintroduced-path case. Keep the existing raw capture and exact
+pathspec limits, git mode/symlink checks and malformed manifest policy.
+A necessary wider response can still exceed the existing raw capture
+limit; this is bounded admission, not a guarantee for unlimited trees.
+
+The 15,000-file version-only fixture now returns exit 0, a 164-byte JSON
+report with zero scanned files (old: exit 2/no stdout). An 8,000-file
+real working tree with an unchanged nested manifest and a changed root
+dev dependency produces 18,250,342 raw tree bytes. Both binaries on
+successful runs emit byte-identical 341-byte strict baseline JSON:
+
+| Virtual cap | Baseline exit / observed peak KiB | Candidate exit / observed peak KiB |
+| --- | ---: | ---: |
+| 64 MiB | abort / 39,220 | 0 / 38,168 |
+| 72 MiB | abort / 47,132 | 0 / 38,168 |
+| 80 MiB | abort / 55,456 | 0 / 38,168 |
+| 96 MiB | 0 / 62,384 | 0 / 38,168 |
+| 128 MiB | 0 / 62,388 | 0 / 38,168 |
+| 384 MiB | 0 / 62,632 | 0 / 38,168 |
+
+The measured peak is about 39% smaller at the 384 MiB cap for this
+shielded workload, not a general hard process-memory bound. A real Git
+CLI regression proves version-only admission, nested shielding, explicit
+aggregate budget rejection on removing that boundary without writing
+partial reports, and unchanged manifest-only hotspots behavior. An
+exact-slot unit test covers retained manifests, release and narrow
+path filtering. Both new tests and 13 targeted regression controls passed
+(rename, removed/reintroduced sources, nested/replaced directories,
+changed/diff selection, baseline/report parity, staged and prior budgets,
+bounded pathspecs). Locked Doctor Clippy with warnings denied,
+formatting, remediation/architecture checks, documentation and strict
+delta passed: three Rust files, two matching old findings, zero new
+findings or AST failures, identical requested 1/4-worker JSON.
+
+No new rule/dependency, owner/Product scan/change, package-wide or
+workspace-wide test run. D09 still requires measuring and bounding the
+aggregate active source/worker cost and final acceptance; do not
+generalize this selection budget into an RSS guarantee.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

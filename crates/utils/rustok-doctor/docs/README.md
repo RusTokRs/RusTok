@@ -97,8 +97,20 @@ during manifest expansion. Unique target paths are charged once, and
 the initial pair charges remain through baseline mapping. Both working
 selectors release the first raw response before requesting untracked
 paths; no concatenated Git output is retained. Exhaustion returns exit 2
-before source scanning or report writes. This budget does not yet account
-for every expanded baseline tree/map. Staged selection uses the same 32 MiB
+before source scanning or report writes. Small baseline selections first query the exact old source paths, their
+manifest ancestors and changed manifests (up to the existing 128-path/8 KiB
+pathspec bound). A version-only manifest edit does not trigger a full-tree
+lookup. A broader listing is needed when dependency context changes or
+the pathspec bound is exceeded; the narrow capture and retained manifest
+records are released before the wider query. Within a listing, retain
+actual baseline manifest records, explicitly requested old source blobs and
+unshielded expanded sources only, rather than building a full duplicate Rust
+path/target map. The same working selection budget charges those records,
+affected directories, borrowed requested/boundary slots and additional
+baseline pair/map allocations before retention. The per-command raw Git
+capture limit still applies to a necessary broad listing; it is not a
+promise that arbitrarily large Git trees are admissible.
+Staged selection uses the same 32 MiB
 accounting limit for unique final target slots, paths, blob identities,
 affected directories and actual manifest boundaries. It retains each source
 path only once while sorting and deduplicating; the path key becomes the
