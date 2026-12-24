@@ -9505,3 +9505,43 @@ fn read_retained_packet(path: &Path) -> Result<Vec<u8>, Error> {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "resource_safety");
 }
+
+#[test]
+fn ai_assignment_join_security_projection_preserves_existing_error_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-ai/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::{Context, Error, Object, Result};
+#[Object]
+impl AiQuery {
+    async fn ai_agent_model_assignments(&self, ctx: &Context<'_>, agent_principal_id: Option<Uuid>) -> Result<Vec<Assignment>> {
+        let assignments = match agent_principal_id {
+            Some(id) => crate::AiManagementService::list_agent_model_assignments(db, tenant, id).await,
+            None => crate::AiManagementService::list_tenant_agent_model_assignments(db, tenant).await,
+        };
+        Ok(assignments.map_err(|SYNTHETIC_AI_ASSIGNMENT_ERROR| Error::new(SYNTHETIC_AI_ASSIGNMENT_ERROR.to_string()))?.into_iter().map(Into::into).collect())
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_AI_ASSIGNMENT_ERROR"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_AI_ASSIGNMENT_ERROR"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

@@ -1,5 +1,6 @@
 //! Source evidence for the RusToK GraphQL error-message boundary. The
 //! internal-error code does not sanitize its public message.
+mod ai_assignments;
 mod alloy;
 mod messenger;
 use super::public_error_common::error_arm;
@@ -631,6 +632,8 @@ enum ScanContext {
 pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> {
     let symbols = Symbols::from_file(file);
     let owner = graphql_owner(path, file);
+    let ai_query_context = owner.is_some_and(|(name, _)| name == "AiQuery")
+        && file.items.iter().any(|item| matches!(item, Item::Use(item) if !conditional_attributes(&item.attrs) && imports(&item.tree, &["async_graphql", "Context"])));
     let alloy_imports = owner
         .filter(|(name, _)| name.starts_with("Alloy"))
         .map(|_| alloy::Imports::from_file(file));
@@ -666,6 +669,13 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
             scope.visit_block(block);
         }
         if !scope.ambiguous {
+            if context == ScanContext::AiMethod
+                && owner.is_some_and(|(name, _)| name == "AiQuery")
+                && let Some(line) = ai_assignments::scan(sig, block, ai_query_context, &symbols)
+                && !scope.lines.contains(&line)
+            {
+                scope.lines.push(line);
+            }
             if context == ScanContext::MessengerMethod
                 && let Some(origins) = &messenger_origins
             {

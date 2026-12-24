@@ -3395,6 +3395,57 @@ IDs). Documentation and strict new-hygiene delta passed. Full
 package/runtime tests remain with maintainer. D07.7 remains open
 for demonstrated gaps; D08 is conditional on managed Rust CodeQL.
 
+### D07.8: adjacent AI assignment Result join — 2026-12-25
+
+Input main `913d4140a2e34dae5ab6d681da71dd975ba21911`.
+The authorized AI assignment query (graphql/query.rs:66–95) selects
+one of two database-backed AiManagementService calls based on the
+optional principal: list_agent_model_assignments for a specified
+principal or list_tenant_agent_model_assignments for the tenant catalog.
+Both return AiResult<Vec<AiAgentModelAssignmentRecord>> and map
+database failures via db_err to AiError::Runtime(raw Display).
+The joined immutable assignments Result is immediately consumed
+by the returned GraphQL collection; at line 90 the mapper forwards
+error.to_string() to async_graphql::Error::new. Authorization does
+not itself redact an internal diagnostic. The previous selector
+recognized the direct service calls, but not this result join.
+Other agent catalog calls construct static owner descriptors and
+return validation errors; no database-backed error flow was shown
+there, so they remain outside this extension.
+
+Reuse P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE, restricted to the
+canonical AiQuery resolver and existing recognized GraphQL context.
+Admit the two direct value-producing Some/None assignment-list
+branches, with the principal binding and reviewed service arities;
+the immutable joined value must be used in the immediately next
+returned Ok success-collection chain and its raw error mapper.
+Do not follow arbitrary local aliases, other match arms or deferred
+bodies, unknown services, interposed work, rebinding, transformed
+errors, static public messages or typed policy error codes.
+Reuse the existing service and sink evidence; no general
+interprocedural or control-flow engine or authorization assertion.
+
+**Independent evidence:** thiserror 2.0.21 (workspace version),
+Rust 1.100.1 fixture reproduces the raw Runtime display with separate
+synthetic database markers in the specific/tenant branches and
+shows a bounded static message omits both. The fixture and strict
+Clippy pass, without a lint for this error-message contract.
+The prior documented async-graphql 7.2.1 sink replay establishes
+that its error constructor preserves the supplied message. No real
+database, GraphQL endpoint, account or secret was accessed.
+
+**Verification:** eight GraphQL-focused hygiene tests, 41 security
+CLI tests and the independent fixture (50 distinct tests) passed.
+Scoped strict Clippy and formatter pass. Across 42 selected
+owner scopes, 4,772 Rust files, all 1,802 previous complete
+findings preserved, exactly one new AI assignment candidate and
+zero AST parse failures. Security coverage JSON unchanged (56
+executable IDs). Documentation and strict new-hygiene delta pass.
+No runtime owner changes, dependency changes or new gate.
+Full package/runtime testing remains with the maintainer.
+D07.8 remains open for evidenced remaining gaps; D08 is conditional
+on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

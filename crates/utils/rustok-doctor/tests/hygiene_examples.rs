@@ -10875,3 +10875,65 @@ fn read_retained_packet(path: &Path) -> Result<Vec<u8>, Error> {
         assert!(selected(&clean).is_empty(), "{clean}");
     }
 }
+
+#[test]
+fn graphql_ai_assignment_join_only_reviews_adjacent_raw_result() {
+    let path = "crates/modules/rustok-ai/src/graphql/query.rs";
+    let source = r#"use async_graphql::{Context, Error, Object, Result};
+#[Object]
+impl AiQuery {
+    async fn ai_agent_model_assignments(&self, ctx: &Context<'_>, agent_principal_id: Option<Uuid>) -> Result<Vec<Assignment>> {
+        let assignments = match agent_principal_id {
+            Some(agent_principal_id) => { crate::AiManagementService::list_agent_model_assignments(db, tenant, agent_principal_id).await }
+            None => { crate::AiManagementService::list_tenant_agent_model_assignments(db, tenant).await }
+        };
+        Ok(assignments
+            .map_err(|error| async_graphql::Error::new(error.to_string()))?
+            .into_iter().map(Into::into).collect())
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [10]);
+    assert_eq!(
+        selected(
+            path,
+            &source.replace("async_graphql::Error::new", "Error::new")
+        ),
+        [10]
+    );
+    assert!(selected("src/graphql/query.rs", source).is_empty());
+    for clean in [
+        source.replace("impl AiQuery", "impl OtherQuery"),
+        source.replace("#[Object]", "#[Other]"),
+        source.replace("async fn ai_agent_model_assignments", "async fn unrelated"),
+        source.replace("async fn ai_agent_model_assignments", "#[cfg(test)] async fn ai_agent_model_assignments"),
+        source.replace("ctx: &Context<'_>", "ctx: &OtherContext<'_>"),
+        source.replace("match agent_principal_id", "match other_id"),
+        source.replace("Some(agent_principal_id)", "Some(other)"),
+        source.replace("tenant, agent_principal_id", "tenant, other"),
+        source.replace("Some(agent_principal_id) =>", "Some(agent_principal_id) if checked() =>"),
+        source.replace("list_tenant_agent_model_assignments(db, tenant)", "list_tenant_agent_model_assignments(db)"),
+        source.replace("list_tenant_agent_model_assignments", "list_provider_profiles"),
+        source.replace("crate::AiManagementService::list_tenant_agent_model_assignments", "crate::OtherService::list_tenant_agent_model_assignments"),
+        source.replace("None => { crate::AiManagementService::list_tenant_agent_model_assignments(db, tenant).await }", "None => unknown()"),
+        source.replace("None => { crate::AiManagementService::list_tenant_agent_model_assignments(db, tenant).await }", "None => { audit(); crate::AiManagementService::list_tenant_agent_model_assignments(db, tenant).await }"),
+        source.replace("let assignments =", "let mut assignments ="),
+        source.replace("Ok(assignments", "let assignments = other_result; Ok(assignments"),
+        source.replace("Ok(assignments", "audit(); Ok(assignments"),
+        source.replace("Ok(assignments", "Ok(other_result"),
+        source.replace("Ok(assignments", "Ok(async { assignments").replace(".collect())", ".collect() }.await)"),
+        source.replace("error.to_string()", "\"assignments unavailable\""),
+        source.replace("error.to_string()", "error.code"),
+        source.replace("error.to_string()", "redact(error)"),
+        format!("mod async_graphql {{}}\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
