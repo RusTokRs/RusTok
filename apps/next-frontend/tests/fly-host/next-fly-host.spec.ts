@@ -17,6 +17,27 @@ type MockRequest = {
 };
 type MockState = { requests: MockRequest[] };
 
+test('assigned site root renders the exact locale published landing and scoped CSS', async ({ page }) => {
+  for (const [locale, title, blog, forum] of [
+    ['en', 'Published RusToK site demo', 'Read the blog', 'Visit the forum'],
+    ['ru', 'Опубликованная витрина RusToK', 'Читать блог', 'Перейти на форум'],
+  ]) {
+    const response = await page.goto(`/${locale}`, { waitUntil: 'domcontentloaded' });
+    expect(response?.status()).toBe(200);
+    const landing = page.getByTestId('published-site-home');
+    await expect(landing).toBeVisible();
+    await expect(landing.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    await expect(landing).toHaveCSS('color', 'rgb(10, 20, 30)');
+    await expect(page.locator('[data-fly-page-body="true"]')).toHaveAttribute('lang', locale);
+    await expect(landing.getByRole('link', { name: blog })).toHaveAttribute('href', '/modules/blog');
+    await expect(landing.getByRole('link', { name: forum })).toHaveAttribute('href', '/modules/forum');
+    const stylesheet = page.locator('style[data-fly-landing-styles="true"]');
+    const nonce = await stylesheet.evaluate((element) => (element as HTMLStyleElement).nonce);
+    expect(nonce).not.toBe('');
+    expect(response?.headers()['content-security-policy']).toContain(`'nonce-${nonce}'`);
+  }
+});
+
 test('Blog composes the published Page Builder homepage and the owner archive', async ({ page }) => {
   const homepage = await page.goto('/en/blog', { waitUntil: 'domcontentloaded' });
   expect(homepage?.status()).toBe(200);

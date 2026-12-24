@@ -66,6 +66,9 @@ jobs:
         run: npx --no-install playwright test --config=playwright.page-builder-accessibility.config.ts --list
       - name: Run Playwright smoke tests
         run: npm run test:e2e
+      - name: Verify assigned Page Builder site root (Next production host)
+        if: ${{ matrix.app == 'apps/next-frontend' && !cancelled() }}
+        run: npm run test:e2e:fly-host -- --grep "assigned site root"
       - name: Verify Fly GrapesJS browser captures
         if: matrix.app == 'apps/next-admin'
         run: node ../../scripts/verify/verify-fly-grapesjs-roundtrip.mjs
