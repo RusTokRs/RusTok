@@ -91,8 +91,10 @@ case, while lexical findings remain available. Before recursive Rust parsing,
 the syntax view (with literals and comments masked) bounds physical delimiter
 nesting, active recursive punctuation, and active recursive expression tokens
 to 128 each. These cover long operator/method chains, nested angle-bracket
-candidates, plain assignments and recursive `if`, `return`, `break`, `yield`
-and `as` forms. Expression budgets reset at independent statement/operand
+candidates, function-pointer return arrows, nested `@` binding patterns,
+plain assignments and recursive `if`, `return`, `break`, `yield`, `as`,
+`become` and `box` forms. The latter two include parser-supported syntax
+that need not type-check on stable Rust. Expression budgets reset at independent statement/operand
 boundaries; unmatched angle candidates are retained across commas because
 generic arguments may nest. Whole keywords are distinguished from raw
 identifiers, and compound assignment punctuation is already budgeted.
