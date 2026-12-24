@@ -230,7 +230,15 @@ below wherever they differ.
   clean launcher exit. Interrupted attempts retain their workspace and cannot
   rerun; new owner claims receive new paths. Nested separate groups, escaped
   processes, remote publication and post-settlement cleanup remain explicit
-  gaps. The R3-24 PostgreSQL caveat is resolved by inspection:
+  gaps. The shared build-publication broker and Cosign now use the exact Linux
+  child owner. Broker response admission retains the leader through bounded
+  pipe EOF and final reap. Credential expiry is fractional and anchored to
+  the original monotonic ceiling; observed expiry/clock failure is sticky.
+  Cosign rechecks the pinned program and the remaining lease after the cache
+  lock; cancellation or uncertain settlement discards that cache generation.
+  Static publication carries its original deadline through every artifact,
+  referrer and signature operation. Remote OCI/KMS effects remain external
+  evidence. The R3-24 PostgreSQL caveat is resolved by inspection:
   `module_transition_checkpoints` has no RLS by design (documented in the
   crate operations docs), so the fence is sound on both backends. Deliberately
   deferred with rationale: executor-readiness evaluation stays unwired

@@ -162,10 +162,44 @@ for (const subprocessFile of [
   "crates/workers/rustok-module-build-worker/src/materializer.rs",
   "crates/workers/rustok-module-build-worker/src/policy.rs",
   "crates/workers/rustok-module-build-worker/src/runner.rs",
-  "crates/utils/rustok-build-publication/src/credentials.rs",
-  "crates/utils/rustok-build-publication/src/signing.rs",
 ]) {
   requireMatchedCount(subprocessFile, "Command::new(", "kill_on_drop(true)");
+}
+
+// Publication helpers have migrated from the direct Tokio kill-on-drop
+// pattern to the runtime's exact OS child owner. Keep the check specific
+// to production code so subprocess fixtures do not count as launches.
+for (const [file, markers] of [
+  ["crates/utils/rustok-build-publication/src/credentials.rs", [
+    ".observe_exit()",
+    "timeout_at(deadline, child.wait())",
+    "collect_broker_response(",
+    "ensure_exchange_time(deadline)?",
+  ]],
+  ["crates/utils/rustok-build-publication/src/signing.rs", [
+    "timeout_at(deadline, child.wait())",
+    "cache.take()",
+    "run_cosign(&mut command, deadline).await?",
+    "*cache = Some(trust_home)",
+    "ensure_signing_authority(credentials, deadline)?",
+  ]],
+]) {
+  const production = read(file).split("#[cfg(test)]")[0];
+  const constructors = countMarker(production, "Command::new(");
+  const ownedLaunches = countMarker(production, "OwnedNativeChild::spawn(command)");
+  if (constructors !== 1 || ownedLaunches !== constructors) {
+    failures.push(`${file}: each production command must use the shared exact child owner`);
+  }
+  for (const marker of [
+    "timeout_at(deadline, OwnedNativeChild::spawn(command))",
+    "child.terminate().await",
+    ...markers,
+  ]) {
+    if (!production.includes(marker)) failures.push(`${file}: missing owner settlement marker ${marker}`);
+  }
+  for (const marker of [".kill_on_drop(", ".spawn()", "command.status()", "command.output()"]) {
+    if (production.includes(marker)) failures.push(`${file}: raw subprocess path ${marker}`);
+  }
 }
 
 if (!runtimeOnly) {
@@ -194,5 +228,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  "✔ worker admission is bounded, readiness remains available, hosts stop gracefully, and every module-build subprocess is killed on cancellation",
+  "✔ worker admission, readiness, graceful shutdown, and subprocess cancellation paths verified",
 );

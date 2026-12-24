@@ -7,6 +7,7 @@ use std::{
 
 use rustok_build_publication::{
     CommandRegistryCredentialBroker, CosignArtifactSigner, RegistryCredentialBroker,
+    RegistryCredentialLease,
 };
 use rustok_distribution::GeneratedStaticDistributionManifest;
 use rustok_modules::{
@@ -17,7 +18,7 @@ use rustok_modules::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
 
 use crate::{
     NativeCandidateServerArtifact, StaticDistributionPublicationReceipt,
@@ -186,23 +187,26 @@ pub async fn run_static_distribution_publisher(
 ) -> Result<(), StaticDistributionPublisherError> {
     validate_paths(&paths)?;
     let config = StaticDistributionPublisherConfig::load(&paths.config, &paths.config_digest)?;
-    let publication = publish(paths, config.clone());
-    timeout(config.publication_timeout(), publication)
-        .await
-        .map_err(|_| {
-            StaticDistributionPublisherError::Publication(
-                "publisher exceeded its configured deadline".to_string(),
-            )
-        })?
+    let deadline = publication_deadline(config.publication_timeout())?;
+    let publication = publish(paths, config, deadline);
+    timeout_at(deadline, publication).await.map_err(|_| {
+        StaticDistributionPublisherError::Publication(
+            "publisher exceeded its configured deadline".to_string(),
+        )
+    })??;
+    remaining_publication_time(deadline)?;
+    Ok(())
 }
 
 async fn publish(
     paths: StaticDistributionPublisherPaths,
     config: StaticDistributionPublisherConfig,
+    deadline: Instant,
 ) -> Result<(), StaticDistributionPublisherError> {
     let inputs = load_and_validate_publisher_inputs(&paths)?;
     let prepared = prepare_publication_artifact(&paths.workspace, &inputs.request, &config)?;
-    let evidence = publish_and_sign_artifacts(&inputs, &prepared, &config).await?;
+    let evidence = publish_and_sign_artifacts(&inputs, &prepared, &config, deadline).await?;
+    remaining_publication_time(deadline)?;
     write_publication_receipt(&paths, &inputs, &prepared, &evidence)
 }
 
@@ -440,11 +444,18 @@ pub async fn publish_signed_native_server(
         publisher_config_path,
         candidate.publisher_config_digest(),
     )?;
+    let deadline = publication_deadline(config.publication_timeout())?;
     let publish = async {
         let (artifact_config, layers) =
             prepare_native_server(candidate, config.max_artifact_bytes)?;
         let target = config.publication_target();
-        let (publisher, signer, credentials) = setup_publisher_and_signer(&config, &target).await?;
+        let (publisher, signer, credentials) =
+            setup_publisher_and_signer(&config, &target, deadline).await?;
+        let authority = PublicationAuthority {
+            credentials: &credentials,
+            deadline,
+        };
+        authority.ensure()?;
         let artifact = publisher
             .publish_build_artifact_layers(
                 &target,
@@ -454,27 +465,55 @@ pub async fn publish_signed_native_server(
             )
             .await
             .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
-        let signature = sign_and_resolve_signature(
-            &publisher,
-            &signer,
-            &target,
-            &artifact,
-            &credentials,
-            config.publication_timeout(),
-        )
-        .await?;
+        let signature =
+            sign_and_resolve_signature(&publisher, &signer, &target, &artifact, &authority).await?;
+        authority.ensure()?;
         Ok(SignedNativeServerArtifact {
             artifact,
             signature,
         })
     };
-    timeout(config.publication_timeout(), publish)
-        .await
-        .map_err(|_| {
-            StaticDistributionPublisherError::Publication(
-                "native server publication exceeded its configured deadline".into(),
-            )
-        })?
+    let result = timeout_at(deadline, publish).await.map_err(|_| {
+        StaticDistributionPublisherError::Publication(
+            "native server publication exceeded its configured deadline".into(),
+        )
+    })??;
+    remaining_publication_time(deadline)?;
+    Ok(result)
+}
+
+fn publication_deadline(budget: Duration) -> Result<Instant, StaticDistributionPublisherError> {
+    Instant::now().checked_add(budget).ok_or_else(|| {
+        StaticDistributionPublisherError::Publication(
+            "publisher deadline exceeds clock range".into(),
+        )
+    })
+}
+
+fn remaining_publication_time(
+    deadline: Instant,
+) -> Result<Duration, StaticDistributionPublisherError> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|duration| !duration.is_zero())
+        .ok_or_else(|| {
+            StaticDistributionPublisherError::Publication("publisher deadline elapsed".into())
+        })
+}
+
+struct PublicationAuthority<'a> {
+    credentials: &'a RegistryCredentialLease,
+    deadline: Instant,
+}
+
+impl PublicationAuthority<'_> {
+    fn ensure(&self) -> Result<(), StaticDistributionPublisherError> {
+        self.credentials
+            .ensure_valid_for(remaining_publication_time(self.deadline)?)
+            .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        remaining_publication_time(self.deadline)?;
+        Ok(())
+    }
 }
 
 struct PublishedArtifactEvidence {
@@ -489,22 +528,28 @@ async fn publish_and_sign_artifacts(
     inputs: &ValidatedPublisherInputs,
     prepared: &PreparedArtifact,
     config: &StaticDistributionPublisherConfig,
+    deadline: Instant,
 ) -> Result<PublishedArtifactEvidence, StaticDistributionPublisherError> {
     let target = config.publication_target();
-    let (publisher, signer, credentials) = setup_publisher_and_signer(config, &target).await?;
-    let artifact =
-        publish_primary_artifact(&publisher, &target, prepared, config.max_artifact_bytes).await?;
-    let (sbom, provenance, test_evidence_reference) =
-        publish_referrers(&publisher, &target, &artifact, inputs, config).await?;
-    let signature = sign_and_resolve_signature(
+    let (publisher, signer, credentials) =
+        setup_publisher_and_signer(config, &target, deadline).await?;
+    let authority = PublicationAuthority {
+        credentials: &credentials,
+        deadline,
+    };
+    let artifact = publish_primary_artifact(
         &publisher,
-        &signer,
         &target,
-        &artifact,
-        &credentials,
-        config.publication_timeout(),
+        prepared,
+        config.max_artifact_bytes,
+        &authority,
     )
     .await?;
+    let (sbom, provenance, test_evidence_reference) =
+        publish_referrers(&publisher, &target, &artifact, inputs, config, &authority).await?;
+    let signature =
+        sign_and_resolve_signature(&publisher, &signer, &target, &artifact, &authority).await?;
+    authority.ensure()?;
 
     Ok(PublishedArtifactEvidence {
         artifact,
@@ -520,23 +565,22 @@ async fn publish_primary_artifact(
     target: &OciArtifactPublicationTarget,
     prepared: &PreparedArtifact,
     max_artifact_bytes: u64,
+    authority: &PublicationAuthority<'_>,
 ) -> Result<rustok_modules::OciArtifactReference, StaticDistributionPublisherError> {
+    let input = OciBuildPublicationArtifact {
+        config: publication_blob(
+            ARTIFACT_CONFIG_MEDIA_TYPE,
+            prepared.artifact_config_bytes.clone(),
+        ),
+        layer: OciBuildPublicationBlob {
+            media_type: ARTIFACT_LAYER_MEDIA_TYPE.to_string(),
+            digest: prepared.artifact_digest.clone(),
+            bytes: prepared.artifact_bytes.clone(),
+        },
+    };
+    authority.ensure()?;
     publisher
-        .publish_build_artifact(
-            target,
-            OciBuildPublicationArtifact {
-                config: publication_blob(
-                    ARTIFACT_CONFIG_MEDIA_TYPE,
-                    prepared.artifact_config_bytes.clone(),
-                ),
-                layer: OciBuildPublicationBlob {
-                    media_type: ARTIFACT_LAYER_MEDIA_TYPE.to_string(),
-                    digest: prepared.artifact_digest.clone(),
-                    bytes: prepared.artifact_bytes.clone(),
-                },
-            },
-            max_artifact_bytes,
-        )
+        .publish_build_artifact(target, input, max_artifact_bytes)
         .await
         .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))
 }
@@ -546,30 +590,31 @@ async fn sign_and_resolve_signature(
     signer: &CosignArtifactSigner,
     target: &OciArtifactPublicationTarget,
     artifact: &rustok_modules::OciArtifactReference,
-    credentials: &rustok_build_publication::RegistryCredentialLease,
-    timeout: Duration,
+    authority: &PublicationAuthority<'_>,
 ) -> Result<rustok_modules::OciArtifactReference, StaticDistributionPublisherError> {
-    credentials
-        .ensure_valid()
-        .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+    authority.ensure()?;
     signer
-        .sign(artifact, credentials, timeout)
+        .sign_until(artifact, authority.credentials, authority.deadline)
         .await
         .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
-    publisher
+    authority.ensure()?;
+    let signature = publisher
         .resolve_cosign_signature(target, artifact)
         .await
-        .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))
+        .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+    authority.ensure()?;
+    Ok(signature)
 }
 
 async fn setup_publisher_and_signer(
     config: &StaticDistributionPublisherConfig,
     target: &OciArtifactPublicationTarget,
+    deadline: Instant,
 ) -> Result<
     (
         OciDistributionArtifactPublisher,
         CosignArtifactSigner,
-        rustok_build_publication::RegistryCredentialLease,
+        RegistryCredentialLease,
     ),
     StaticDistributionPublisherError,
 > {
@@ -584,15 +629,22 @@ async fn setup_publisher_and_signer(
         config.cosign_key_reference.clone(),
     )
     .map_err(|err| StaticDistributionPublisherError::InvalidConfig(err.to_string()))?;
+    let minimum_ttl = remaining_publication_time(deadline)?
+        .checked_add(CREDENTIAL_SAFETY_MARGIN)
+        .ok_or_else(|| {
+            StaticDistributionPublisherError::Publication(
+                "credential lifetime exceeds clock range".into(),
+            )
+        })?;
     let credentials = credential_broker
-        .acquire(
-            target,
-            config
-                .publication_timeout()
-                .saturating_add(CREDENTIAL_SAFETY_MARGIN),
-        )
+        .acquire(target, minimum_ttl)
         .await
         .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+    PublicationAuthority {
+        credentials: &credentials,
+        deadline,
+    }
+    .ensure()?;
     let auth = credentials
         .registry_auth_for(target)
         .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
@@ -613,6 +665,7 @@ async fn publish_referrers(
     artifact: &rustok_modules::OciArtifactReference,
     inputs: &ValidatedPublisherInputs,
     config: &StaticDistributionPublisherConfig,
+    authority: &PublicationAuthority<'_>,
 ) -> Result<PublishedReferrers, StaticDistributionPublisherError> {
     let sbom = publish_sbom_referrer(
         publisher,
@@ -621,6 +674,7 @@ async fn publish_referrers(
         &inputs.request,
         &inputs.lock_bytes,
         config.max_evidence_bytes,
+        authority,
     )
     .await?;
     let provenance = publish_provenance_referrer(
@@ -630,6 +684,7 @@ async fn publish_referrers(
         &inputs.request,
         &inputs.publisher_request_digest,
         config.max_evidence_bytes,
+        authority,
     )
     .await?;
     let test_evidence = publish_test_evidence_referrer(
@@ -639,6 +694,7 @@ async fn publish_referrers(
         inputs.test_evidence_digest.clone(),
         inputs.test_evidence_bytes.clone(),
         config.max_evidence_bytes,
+        authority,
     )
     .await?;
     Ok((sbom, provenance, test_evidence))
@@ -651,15 +707,13 @@ async fn publish_sbom_referrer(
     request: &StaticDistributionPublisherRequest,
     lock_bytes: &[u8],
     max_evidence_bytes: u64,
+    authority: &PublicationAuthority<'_>,
 ) -> Result<rustok_modules::OciArtifactReference, StaticDistributionPublisherError> {
     let sbom_bytes = build_cyclonedx_sbom(request, lock_bytes, max_evidence_bytes)?;
+    let blob = publication_blob(SBOM_MEDIA_TYPE, sbom_bytes);
+    authority.ensure()?;
     publisher
-        .publish_build_referrer(
-            target,
-            artifact,
-            publication_blob(SBOM_MEDIA_TYPE, sbom_bytes),
-            max_evidence_bytes,
-        )
+        .publish_build_referrer(target, artifact, blob, max_evidence_bytes)
         .await
         .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))
 }
@@ -671,7 +725,9 @@ async fn publish_test_evidence_referrer(
     test_evidence_digest: String,
     test_evidence_bytes: Vec<u8>,
     max_evidence_bytes: u64,
+    authority: &PublicationAuthority<'_>,
 ) -> Result<rustok_modules::OciArtifactReference, StaticDistributionPublisherError> {
+    authority.ensure()?;
     publisher
         .publish_build_referrer(
             target,
@@ -694,6 +750,7 @@ async fn publish_provenance_referrer(
     request: &StaticDistributionPublisherRequest,
     publisher_request_digest: &str,
     max_evidence_bytes: u64,
+    authority: &PublicationAuthority<'_>,
 ) -> Result<rustok_modules::OciArtifactReference, StaticDistributionPublisherError> {
     let provenance_bytes = build_slsa_provenance(request, artifact, publisher_request_digest)?;
     if provenance_bytes.len() as u64 > max_evidence_bytes {
@@ -701,13 +758,10 @@ async fn publish_provenance_referrer(
             "provenance exceeds the evidence bound".to_string(),
         ));
     }
+    let blob = publication_blob(PROVENANCE_MEDIA_TYPE, provenance_bytes);
+    authority.ensure()?;
     publisher
-        .publish_build_referrer(
-            target,
-            artifact,
-            publication_blob(PROVENANCE_MEDIA_TYPE, provenance_bytes),
-            max_evidence_bytes,
-        )
+        .publish_build_referrer(target, artifact, blob, max_evidence_bytes)
         .await
         .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))
 }
@@ -1051,6 +1105,68 @@ fn io_error(error: impl std::fmt::Display) -> StaticDistributionPublisherError {
 #[cfg(test)]
 mod manifest_binding_tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn publisher_broker_requests_only_remaining_budget_plus_margin() {
+        use std::{
+            os::unix::fs::PermissionsExt,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let mut config = crate::contract_tests::sample_publisher_config();
+        let response = serde_json::json!({
+            "contract": "rustok.registry_credential.response",
+            "registry": config.registry,
+            "repository": config.repository,
+            "username": "fixture",
+            "password": "not-a-real-secret",
+            "expires_at_unix_seconds": SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + 120
+        });
+        let output_path = root.join("request.json");
+        let script = format!(
+            r#"#!/bin/sh
+cat > '{}'
+printf '%s' '{}'
+"#,
+            output_path.display(),
+            response
+        );
+        let broker = root.join("broker");
+        fs::write(&broker, script.as_bytes()).unwrap();
+        fs::set_permissions(&broker, fs::Permissions::from_mode(0o700)).unwrap();
+        config.credential_broker_path = broker.clone();
+        config.credential_broker_digest = digest_bytes(script.as_bytes());
+        config.cosign_path = broker;
+        config.cosign_digest = config.credential_broker_digest.clone();
+
+        // The configured 600s has mostly elapsed before credential
+        // acquisition. No registry connection or KMS call is performed.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let target = config.publication_target();
+        let (_publisher, _signer, lease) = setup_publisher_and_signer(&config, &target, deadline)
+            .await
+            .unwrap();
+        let request: serde_json::Value =
+            serde_json::from_slice(&fs::read(output_path).unwrap()).unwrap();
+        let minimum = request["minimum_ttl_seconds"].as_u64().unwrap();
+        assert!((31..=32).contains(&minimum), "{minimum}");
+        PublicationAuthority {
+            credentials: &lease,
+            deadline,
+        }
+        .ensure()
+        .unwrap();
+        assert!(
+            PublicationAuthority {
+                credentials: &lease,
+                deadline: Instant::now()
+            }
+            .ensure()
+            .is_err()
+        );
+    }
 
     #[test]
     fn native_role_covers_only_verified_server_and_explicit_broker_bytes() {

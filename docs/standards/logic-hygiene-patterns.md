@@ -5126,6 +5126,15 @@ Reference: [Serde field attributes](https://serde.rs/field-attrs.html).
   to the raw validated receipt digest. An interrupted attempt cannot rerun or
   delete its earlier workspace; a new owner claim receives a different path.
   [Launcher settlement regressions](../../crates/workers/rustok-static-distribution-worker/src/executor.rs).
+- **Signing cache and credential ceiling:** Releasing an async cache lock
+  after dropping a child future does not establish that the old updater
+  stopped. Take the cache generation out of the reusable slot before
+  launch; only timely clean settlement may return it. Recheck the fixed
+  executable and exact remaining credential lifetime after lock acquisition
+  and staging; an original monotonic lease ceiling and sticky observed
+  expiry prevent wall-clock rollback from restoring authority. Pipe EOF,
+  non-reaping leader observation and final reap share one broker deadline.
+  [Publication regressions](../../crates/utils/rustok-build-publication/src/signing.rs).
 - **Detection:** Inspect `JoinSet::drop`, `JoinHandle::abort`, `kill_on_drop`, lost lease and `Child::wait` branches where callers publish a stop receipt or release launch authority.
 - **Linux native group settlement:** A zero exit of the group leader is insufficient when adopted descendants still execute. Keep the original positive leader PID waitable using non-reaping status reads, validate its own group before signaling and inspect members before leader reap. Reject clean settlement on observed executing members; force cleanup only the verified group, never reuse a numeric PGID after reaping. A cancellation Drop can signal but cannot confirm completion. Cooperative process-group inspection is not proof of escaped descendants or Windows job containment.
 - **Regression:** [Ingress](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/ingress.rs), [owned child termination](../../crates/workers/rustok-artifact-node-agent/src/native_process/termination.rs), [Linux group](../../crates/libs/rustok-runtime/src/native_process/group.rs). Exercise a live socket, terminal cancellation, repeated close failure, zero leader exit with a live residual member, unrelated group preservation and forced reaping; retain the fence for missing proof.

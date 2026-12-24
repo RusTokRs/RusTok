@@ -171,7 +171,7 @@ sameArray(evidence.cases.find(c => c.name === 'release_oci_publication_and_admis
 const dto = read('crates/modules/alloy/src/api/dto.rs');
 hasAll(dto, [
   'ScriptStatus::parse(status)',
-  'Unsupported script status filter: {0}',
+  'Unsupported script status filter: {status}',
   'self.page.max(1)',
   'self.per_page.clamp(1, 100) as u64',
   'fn list_scripts_query_rejects_unknown_status_filter()',
@@ -543,7 +543,7 @@ const sharedPublication = read('crates/utils/rustok-build-publication/src/public
 hasAll(sharedPublication, [
   'pub async fn publish_signed_oci_artifact(',
   'publisher.publish(target.clone(), bundle, limits)',
-  'sign(&artifact, &credential_lease, signing_timeout)',
+  'sign_until(&artifact, &credential_lease, deadline)',
   'CosignAttestationPredicate::SlsaProvenance',
   'CosignAttestationPredicate::CycloneDx',
   'publisher.resolve_cosign_signature(target, &artifact)'

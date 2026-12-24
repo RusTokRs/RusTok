@@ -130,7 +130,17 @@ the exact serialized manifest it wrote, not by resolving a mutable tag before
 signing.
 Credential broker and Cosign process handling are shared with the untrusted
 module publisher through `rustok-build-publication`; both programs are
-deployment-pinned and re-hashed before every invocation. There is no
+deployment-pinned and re-hashed before every invocation. The broker and signer
+use the shared Linux native child owner; one monotonic deadline covers launch,
+bounded I/O and observed group settlement. A validated credential response
+must cover the actual fractional lifetime and retains an original monotonic
+ceiling; observed expiry or clock failure cannot restore authority. Cosign
+checks the executable and the full remaining lease after waiting for its
+cache lock and staging inputs. Only timely successful settlement returns a
+TUF cache generation to the signer; interruption discards it. Static
+publication propagates its original deadline through credential acquisition,
+all artifacts/referrers and signature resolution. These local proofs do not
+establish registry/KMS quiescence or escaped-descendant containment. There is no
 worker-local alternate credential, signing, per-role publisher, or independently
 activated per-role release head.
 
