@@ -1912,6 +1912,61 @@ open; this is a completed retention slice, not overall resource acceptance.
 Main refreshed to `67bb17cfda8e240fd0c94bd3b507f95050bcf8e5`; Doctor,
 pinned build/verification inputs and selected owner inputs are unchanged.
 
+### D09: bound expanded compiler finding evidence — 2026-12-24
+
+Input main `a05051a2f4d30b9619d34bc3fdc6da0c8a3848f6`. The Cargo
+capture's retained observation budget pays for code, source span text and
+record slots, not the repeated selected report path or the rendered lint
+message/fix in each final finding. The prior 128 MiB completed-report
+budget is too late to prevent this per-version amplification. Reproduce
+with a selected 225,000-byte Rust comment-only source, 45,000 unique
+synthetic Clippy observations and a 2,961-byte relative path. The
+144,697,831-byte line-delimited capture fits the individual record and
+retained observation limits. This is a bounded-import stress fixture,
+not a claim that Clippy emits these observations for comments.
+
+Introduce an independent 32 MiB per-source budget on expanded compiler
+findings, before cloning the full path, source content, lint message,
+fix and code. Use the same accounted payload function used by native and
+completed-report admission. Only unique report identities (line, column,
+compiler code) are charged, and only after exact source-span validation.
+After exhaustion, continue validating additional span identities without
+materializing another finding; a stale conflicting span still takes
+precedence over the budget failure. Otherwise return operational exit 2
+before stdout or any report write, independent of report filtering or
+summary mode. Neither the source-verification observation budget nor the
+native materialization budget is changed.
+
+One-run locked Debug stress replay (virtual address-space cap, wait4
+peak RSS in KiB, single worker):
+
+| Address-space cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 192 MiB | abort / 188,860 | 2 / 67,136 |
+| 384 MiB | 2 aggregate budget / 212,944 | 2 import expansion / 67,268 |
+
+The exact-limit unit covers repeated path/code cost, duplicate span
+identities and stale evidence after budget exhaustion; the Linux CLI
+fixture covers an expanded budget violation with all destinations still
+untouched. Two compiler units and seven targeted Cargo-diagnostics CLI
+tests passed. The strict three-file delta has zero new findings, zero
+baseline matches or parse failures and byte-identical worker 1/4 JSON.
+The seven previous non-Product selections still produce identical
+reports (1,172 files, 319 findings, 257,960 JSON bytes). Locked Doctor
+Clippy all-targets with warnings denied passed.
+
+High worker-count active allocation remains open. Under the previous
+384 MiB cap, constraining the test process's glibc arenas externally
+(`MALLOC_ARENA_MAX=2`, not a production requirement) allowed clean
+input at 32 requested workers and the 21-file stress replay at eight,
+but the stress replay still aborted at 16/32. A trial quadratic
+line-length admission weight controlled the stress case at 16/32 with
+the external arena setting, but regressed the existing four-worker
+default-allocator replay. Reject that change rather than trading one
+failure for another. No new diagnostic ID, dependency, owner or Product
+scan/change, manual full CI, or full package/workspace test. D09 remains
+open; this slice bounds a distinct compiler evidence expansion path.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

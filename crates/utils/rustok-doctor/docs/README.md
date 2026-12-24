@@ -105,8 +105,8 @@ with the target, current/baseline phase and offending line, before writing
 stdout or any requested report. There is no truncated content or silently
 successful partial report. The finding-only library API returns no findings
 for a rejected version, just as with source admission; it does not establish
-complete coverage. Compiler import has its separate record and retained-
-evidence limits.
+complete coverage. Compiler import has separate record, retained observation
+and expanded finding limits.
 
 The CLI also admits completed hygiene results against a shared 128 MiB
 accounted report retention budget, after scope selection, baseline matching
@@ -510,9 +510,16 @@ messages do not multiply memory. Conflicting text/ranges are still retained
 and checked. The retained evidence budget is 100,000 observations and 32 MiB
 of accounted observation/text storage; alias caching is bounded to 4,096
 paths and 1 MiB of path bytes, with uncached resolution still available.
+Each selected source also admits at most 32 MiB of expanded compiler finding
+records using the same accounted payload model as native findings, plus the
+compiler code bytes. Repeating a long selected path or adding rendered lint
+text cannot bypass the observation budget. Charge only unique verified report
+locations before cloning; validate even duplicate or over-budget span identities
+so stale capture evidence is still rejected. Exhaustion returns exit 2 with the
+selected path before writing any report, regardless of report filtering.
 The optional highlighted-statement import uses the shared syntax admission
 guard on selected fragments before its AST parse. A budget violation returns
-exit 2 with a capture line and does not write a partial report. These are
+exit 2 with a capture line for capture admission failures and does not write a partial report. These are
 admission/accounting limits, not an exact process-memory guarantee.
 Normal profile selection determines whether tests, examples, build scripts, or
 feature-gated code were compiled. Keep Cargo's stderr for its full error messages.

@@ -92,8 +92,8 @@ materialization budget per source version, covering record slots and retained
 path, content, message and fix bytes before copying full source lines. The
 CLI rejects an exhausted version with exit 2 before writing any report,
 including non-gated and summary-only runs, rather than truncating findings
-or baseline identity. The optional Cargo import retains its own evidence
-budget. After scope, baseline cancellation and report filters, completed
+or baseline identity. The optional Cargo import has separate observation
+and expanded finding budgets. After scope, baseline cancellation and report filters, completed
 hygiene results also share a 128 MiB accounted retention budget across
 workers, including native/imported findings, coverage failures and selected
 patch source snapshots. Exhaustion yields an operational exit 2 without
@@ -261,7 +261,12 @@ catalog with its source, compiler, or owner review status.
 Cargo capture admission bounds individual JSON records (4 MiB), retained
 unique source-verification observations (100,000 and a 32 MiB evidence
 budget), and cached alias paths. Exact duplicate witnesses are coalesced
-before retention; conflicting source spans still fail verification.
+before retention; conflicting source spans still fail verification. Expanded
+compiler findings have a separate 32 MiB accounted budget per selected source,
+including repeated report paths, full source content, messages, fixes and
+compiler codes. Duplicate report locations are charged only once, after span
+verification. Exhaustion rejects the entire report before output, including
+summary-only and filtered runs.
 Selected highlighted Rust fragments use the same bounded syntax admission
 before parsing. Over-limit or malformed capture input returns exit 2,
 without writing a partial report.

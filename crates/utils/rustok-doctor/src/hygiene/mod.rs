@@ -91,7 +91,7 @@ pub struct Finding {
 // Use the same retained-payload accounting before native materialization
 // and after CLI selection. Record slots include the inline String/Option
 // handles; only the dynamically owned text is charged separately.
-fn finding_bytes(file: &str, content: &str, message: &str, fix: Option<&str>) -> usize {
+pub(crate) fn finding_bytes(file: &str, content: &str, message: &str, fix: Option<&str>) -> usize {
     std::mem::size_of::<Finding>()
         .saturating_add(file.len())
         .saturating_add(content.len())

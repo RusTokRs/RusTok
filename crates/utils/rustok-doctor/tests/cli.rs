@@ -1015,6 +1015,63 @@ fn cargo_diagnostics_reject_oversized_records_before_writing_reports() {
     assert!(!root.join("report.md").exists());
 }
 
+// The fixture deliberately uses paths beyond Windows/macOS default limits.
+#[cfg(target_os = "linux")]
+#[test]
+fn cargo_diagnostics_reject_expanded_finding_evidence_before_reports() {
+    use std::io::{BufWriter, Write};
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let parent = (0..12)
+        .map(|_| "a".repeat(245))
+        .collect::<std::path::PathBuf>();
+    let path = parent.join("source.rs");
+    fs::create_dir_all(root.join(parent)).unwrap();
+    fs::write(root.join(&path), "// x\n".repeat(12_000)).unwrap();
+    let capture = root.join("capture.jsonl");
+    let mut writer = BufWriter::new(fs::File::create(&capture).unwrap());
+    // Unique short span texts fit the capture's retained observation budget,
+    // but repeating the selected path in every expanded finding does not.
+    for line in 1..=12_000 {
+        writeln!(
+            writer,
+            "{}",
+            compiler_message("clippy::cast_possible_truncation", &path, line, 1, "// x")
+        )
+        .unwrap();
+    }
+    writeln!(writer, r#"{{"reason":"build-finished","success":true}}"#).unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            ".",
+            "--cargo-diagnostics",
+            "capture.jsonl",
+            "--summary-only",
+            "--csv",
+            "report.csv",
+            "--markdown-report",
+            "report.md",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("imported finding evidence exceeds 33554432 byte budget")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "previous report\n"
+    );
+    assert!(!root.join("report.md").exists());
+}
+
 #[test]
 fn cargo_diagnostics_bound_highlight_parser_and_skip_unselected_fragments() {
     let dir = TempDir::new().unwrap();
