@@ -76,9 +76,22 @@ test('Blog composes the published Page Builder homepage and the owner archive', 
   await expect(page.locator('#article-body [data-richtext]')).toHaveAttribute('lang', 'en');
   await expect(page.locator('#article-body')).toContainText('RusToK is a universal modular platform built on Rust and Tokio.');
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(archiveTimeOrigin);
-  const articleJsonLd = page.locator('script[type="application/ld+json"]').filter({ hasText: englishArticle });
-  await expect.poll(() => articleJsonLd.evaluate((element, expected) =>
-    (element as HTMLScriptElement).nonce === expected, archiveNonce)).toBe(true);
+  // Playwright text locators intentionally exclude script text. Inspect the
+  // inert JSON-LD nodes directly and compare only the boolean nonce result.
+  await expect.poll(() => page.locator('script[type="application/ld+json"]').evaluateAll((elements, expected) => {
+    const articles = elements.filter(element => {
+      try {
+        const payload = JSON.parse(element.textContent ?? '');
+        return payload['@type'] === 'BlogPosting' && payload.headline === expected.headline;
+      } catch {
+        return false;
+      }
+    });
+    return {
+      count: articles.length,
+      documentNonce: articles.length === 1 && (articles[0] as HTMLScriptElement).nonce === expected.nonce,
+    };
+  }, { headline: englishArticle, nonce: archiveNonce })).toEqual({ count: 1, documentNonce: true });
 });
 
 test('shared demo links lead to the live Forum owner feed', async ({ page }) => {
@@ -149,10 +162,16 @@ test('shared demo links open the canonical Forum FAQ and its accepted reply', as
   await expect(reply.getByText('Принятый ответ', { exact: true })).toBeVisible();
   await expect(reply.locator('[data-richtext]')).toHaveAttribute('lang', 'ru');
   await expect(reply).toContainText('Стандартный профиль scripts/dev-start.sh');
+  // An authored fragment still cannot address a host-owned reply.
+  await page.getByTestId('authored-reply-fragment').click();
+  await expect(page).toHaveURL(new RegExp(faqPath + '$'));
   const solutionLink = page.getByRole('link', { name: 'К принятому ответу', exact: true });
   await expect(solutionLink).toHaveAttribute('href', `#forum-reply-${acceptedReplyId}`);
   await solutionLink.click();
   await expect(page).toHaveURL(new RegExp('#forum-reply-' + acceptedReplyId + '$'));
+  // A Fly action on the authored parent must not toggle the layout when
+  // the live Forum solution link handles its own native navigation.
+  await expect(page.getByTestId('topic-layout-marker')).toBeVisible();
 });
 
 test('Forum heading fallback is visible until its matching owner heading renders', async ({ page }) => {

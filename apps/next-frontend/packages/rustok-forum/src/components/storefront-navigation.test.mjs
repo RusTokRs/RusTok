@@ -673,12 +673,16 @@ test('native placement extracts nested tag chips before moving the opening block
     body.querySelectorAll = (selector) => matching(body, selector);
     source.querySelectorAll = (selector) => matching(source, selector);
     openingSlot.closest = tagSlot.closest = () => host;
-    const mount = new Function('enabledModules', 'landingRoot',
+    const admittedOwners = new Set();
+    const mount = new Function('enabledModules', 'landingRoot', 'markOwnerSurface',
       bridge.slice(start, end) + '\nreturn placeForumWorkspace;')(
       () => new Set(['pages', 'forum']),
       () => body,
+      node => admittedOwners.add(node),
     );
     mount({ nonce: 'verified', matches: () => true, parentElement: host });
+    assert.equal(admittedOwners.has(opening), true);
+    assert.equal(admittedOwners.has(tags), tagsEnabled);
     assert.deepEqual(openingSlot.children, [opening]);
     assert.equal(aside.hidden, true);
     assert.deepEqual(tagSlot.children, tagsEnabled ? [tags] : []);

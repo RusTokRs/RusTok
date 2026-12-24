@@ -79,6 +79,26 @@ for (const [label, preference, behavior] of [
   });
 }
 
+test('live owner DOM is neither an authored action source nor target', () => {
+  const { actions, calls, events, target, trigger } = fixture(false);
+  const owners = new WeakMap();
+  trigger.ownerDocument[Symbol.for('rustok.fly.owner-surfaces')] = owners;
+  owners.set(target, 1);
+  actions.handleAction({ kind: 'scroll_to', target_id: 'destination' }, trigger);
+  assert.deepEqual(calls, []);
+  owners.delete(target);
+  const authoredParent = trigger.parentElement;
+  const owner = { parentElement: authoredParent };
+  trigger.parentElement = owner;
+  owners.set(owner, 1);
+  assert.equal(actions.handleAction({ kind: 'emit_event', event: 'test.owner' }, trigger), false);
+  assert.deepEqual(events, []);
+  owners.delete(owner);
+  trigger.parentElement = authoredParent;
+  actions.handleAction({ kind: 'scroll_to', target_id: 'destination' }, trigger);
+  assert.equal(calls[0][0], 'scroll');
+});
+
 test('visibility toggle refuses to hide its own trigger', () => {
   const { actions, target } = fixture();
   actions.handleAction(

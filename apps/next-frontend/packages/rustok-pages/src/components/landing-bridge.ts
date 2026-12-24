@@ -155,9 +155,39 @@ export function buyerHandoffHref(data: Record<string, unknown>, origin: string):
 }
 
 const LANDING_ROOT = "[data-fly-page-body], .fly-page-body";
+// Shared with the canonical Fly runtime and native storefront placement.
+// Authored HTML cannot register ownership by inventing a data attribute.
+const OWNER_SURFACES = Symbol.for("rustok.fly.owner-surfaces");
+type OwnerDocument = Document & { [OWNER_SURFACES]?: WeakMap<Element, number> };
 
-function belongsToLanding(element: Element, root: HTMLElement): boolean {
-  return element.closest(LANDING_ROOT) === root;
+/** Protect exact host-admitted portal targets for the lifetime of their owner. */
+export function registerLandingOwnerSurfaces(
+  targets: readonly (HTMLElement | undefined)[],
+): () => void {
+  const registrations: Array<{ owner: WeakMap<Element, number>; target: HTMLElement }> = [];
+  for (const target of new Set(targets)) {
+    if (!target) continue;
+    const doc = target.ownerDocument as OwnerDocument;
+    const owner = doc[OWNER_SURFACES] ??= new WeakMap<Element, number>();
+    owner.set(target, (owner.get(target) ?? 0) + 1);
+    registrations.push({ owner, target });
+  }
+  return () => {
+    for (const { owner, target } of registrations.splice(0)) {
+      const remaining = (owner.get(target) ?? 1) - 1;
+      if (remaining > 0) owner.set(target, remaining);
+      else owner.delete(target);
+    }
+  };
+}
+
+export function belongsToLanding(element: Element, root: HTMLElement): boolean {
+  if (element.closest(LANDING_ROOT) !== root) return false;
+  const owners = (root.ownerDocument as OwnerDocument)[OWNER_SURFACES];
+  for (let node: Element | null = element; node && node !== root; node = node.parentElement) {
+    if (owners?.has(node)) return false;
+  }
+  return true;
 }
 
 const PURCHASE_ACTIONS = new Set(["add_to_cart", "cart:add", "buy_now"]);

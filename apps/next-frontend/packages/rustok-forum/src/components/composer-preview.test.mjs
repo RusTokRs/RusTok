@@ -339,10 +339,16 @@ test('native builder moves only an admitted single forum part source', async () 
         : selector.includes(`'${marker}'`) ? (duplicate ? [sourceRoot, {}] : [sourceRoot]) : [],
     };
     const script = { nonce: 'test', matches: () => true, parentElement: host };
+    const admittedOwners = new Set();
     runInNewContext(bridge.slice(start, end) + '\nplaceForumWorkspace(script);', {
       script, enabledModules: () => new Set(modules), landingRoot: () => body,
+      markOwnerSurface: node => admittedOwners.add(node),
     });
-    if (kind === 'workspace') return slot.children.includes(source);
+    if (kind === 'workspace') {
+      assert.equal(admittedOwners.has(source), slot.children.includes(source));
+      return slot.children.includes(source);
+    }
+    assert.equal(admittedOwners.has(sourceRoot), slot.children.includes(sourceRoot));
     return slot.children.includes(sourceRoot) && (kind !== 'topics' || slot.children.includes(controls));
   }
   for (const kind of ['categories', 'topics', 'opening', 'replies', 'outline', 'tags', 'composer', 'breadcrumbs', 'actions', 'new-topic', 'listing-header', 'feed-filters', 'related-topics']) {
@@ -428,9 +434,11 @@ test('native placement refreshes only the authoritative resources and retains st
     }
   }
 
+  const admittedOwners = new WeakSet();
   const mount = runInNewContext(bridge.slice(start, end) + '\nplaceForumWorkspace;', {
     enabledModules: () => new Set(['pages', 'forum']),
     landingRoot: element => element.closest('[data-fly-page-body]'),
+    markOwnerSurface: node => admittedOwners.add(node),
   });
   const el = (attrs = {}, children = []) => new Element(attrs, children);
   const part = kind => el({ 'data-rustok-forum-part-source': kind + '-v1' });
@@ -474,6 +482,8 @@ test('native placement refreshes only the authoritative resources and retains st
   const topic = fixture(['opening', 'tags', 'replies', 'outline', 'composer', 'breadcrumbs', 'actions', 'related-topics'], initial.scope);
   const state = mount(topic.script);
   assert.equal(topic.slots['v1'].children[0], topic.source);
+  assert.equal(admittedOwners.has(topic.source), true);
+  assert.equal(admittedOwners.has(initial.thread.replies), true);
   assert.equal(topic.slots['replies-v1'].children[0], initial.thread.replies);
   assert.equal(topic.slots['composer-v1'].children[0], initial.composer);
   assert.equal(topic.slots['related-topics-v1'].children[0], initial.thread.related);
@@ -486,6 +496,7 @@ test('native placement refreshes only the authoritative resources and retains st
     assert.equal(initial.thread[key].parentElement, null, key);
   }
   assert.deepEqual(topic.slots['related-topics-v1'].children, [updated.related]);
+  assert.equal(admittedOwners.has(updated.replies), true);
   assert.equal(initial.thread.related.parentElement, null);
   assert.equal(topic.slots['composer-v1'].children[0], initial.composer);
   assert.equal(topic.slots['breadcrumbs-v1'].children[0], initial.breadcrumbs);

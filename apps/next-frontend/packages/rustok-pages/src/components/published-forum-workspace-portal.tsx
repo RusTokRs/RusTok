@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ForumLayoutRevision, ForumLayoutSlots } from "@/shared/ui/forum-layout-slots";
+import { registerLandingOwnerSurfaces } from "./landing-bridge";
 import {
   resolveForumWorkspaceTargets, selectForumWorkspaceTargets, type ForumWorkspaceTargets,
 } from "./forum-workspace-targets";
@@ -59,7 +60,11 @@ export function PublishedForumWorkspacePortal({
     const destination = targets.workspace ?? fallback;
     if (root.parentElement !== destination) destination.appendChild(root);
     const revision = JSON.stringify([artifactKey, allowPlacement, allowParts, allowThreadParts]);
+    // Register both the complete workspace and independently placed live parts
+    // before React mounts their controls inside the authored landing.
+    const releaseOwnerSurfaces = registerLandingOwnerSurfaces(Object.values(targets));
     setPlacement({ root, targets, revision });
+    return releaseOwnerSurfaces;
   }, [artifactKey, allowPlacement, allowParts, allowThreadParts]);
 
   useLayoutEffect(() => () => { rootRef.current?.remove(); }, []);

@@ -219,7 +219,11 @@ createServer(async (req, res) => {
             locale, artifactHash: 'fake-forum-topic-hash-' + locale,
             css: '.topic-layout-marker { color: rgb(20, 30, 40); }',
             html: '<h1 data-rustok-forum-heading-fallback="topic-v1">Smoke Forum topic layout</h1>' +
-              '<p class="topic-layout-marker" data-testid="topic-layout-marker">Published topic layout</p>' +
+              '<p class="topic-layout-marker" data-testid="topic-layout-marker" data-fly-target-id="topic-layout-marker">Published topic layout</p>' +
+              '<a data-testid="authored-reply-fragment" href="#forum-reply-' + forumSolutionId + '">Authored fragment</a>' +
+              '<div data-fly-action="{&quot;kind&quot;:&quot;toggle_visibility&quot;,&quot;target_id&quot;:&quot;topic-layout-marker&quot;}">' +
+              '<div data-rustok-forum-workspace="opening-v1"></div></div>' +
+              '<div data-rustok-forum-workspace="replies-v1"></div>' +
               '<div data-rustok-forum-workspace="v1"></div>',
           }
           : null;

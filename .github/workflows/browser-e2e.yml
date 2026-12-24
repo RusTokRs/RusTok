@@ -101,10 +101,14 @@ jobs:
         run: npx --no-install playwright install --with-deps chromium
       - name: Verify the strict document CSP style boundary
         run: node ../../scripts/verify/verify-csp-next-style-boundary.mjs
-      - name: Verify canonical Forum feed route contract
+      - name: Verify landing and live owner interaction boundaries
         run: >-
-          node --experimental-strip-types --test --test-name-pattern "topic feed uses the canonical owner locale"
+          node --experimental-strip-types --test
+          packages/rustok-pages/src/landing-bridge.test.mjs
           packages/rustok-forum/src/components/storefront-navigation.test.mjs
+          packages/rustok-forum/src/components/composer-preview.test.mjs
+      - name: Verify canonical Fly action asset parity
+        run: npm run verify:fly-actions-parity
       - name: Verify published home and owner section navigation
         run: npm run test:e2e:fly-host -- --grep "assigned site root|Blog composes|shared demo links|Forum heading fallback"
       - name: Upload demo smoke diagnostics

@@ -12,6 +12,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { registerLandingOwnerSurfaces } from "./landing-bridge";
 import {
   SHOP_CATALOG_ATTRIBUTE, SHOP_CATALOG_CATEGORY_ATTRIBUTE, SHOP_CATALOG_MARKERS, readShopArrival,
   type PublishedShopCatalogSlots, type ShopArrival,
@@ -51,13 +52,21 @@ export function PublishedShopCatalogPortal({ locale, allowCombined, categories, 
     // matches in another landing cannot redirect the portals.
     const body = anchor.current?.previousElementSibling;
     if (!(body instanceof HTMLDivElement) || !body.matches(LANDING_BODY)) return;
+    let releaseOwnerSurfaces: (() => void) | undefined;
     const frame = window.requestAnimationFrame(() => {
       if (anchor.current?.previousElementSibling === body && body.isConnected) {
-        setTargets(firstEmptyTargets(body));
+        const admitted = firstEmptyTargets(body);
+        releaseOwnerSurfaces = registerLandingOwnerSurfaces([
+          admitted.categories, admitted.combined, admitted.newProducts?.node,
+        ]);
+        setTargets(admitted);
       }
     });
     // The artifact-hash key unmounts React's portal nodes on replacement.
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      releaseOwnerSurfaces?.();
+    };
   }, []);
 
   const arrivals = targets.newProducts;

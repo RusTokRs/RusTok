@@ -12,7 +12,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
-import { installLandingBridge, syncLandingCommerceActions } from './components/landing-bridge.ts';
+import { installLandingBridge, registerLandingOwnerSurfaces, syncLandingCommerceActions } from './components/landing-bridge.ts';
 
 const rustBridge = await readFile(new URL('../../../../../crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', import.meta.url), 'utf8');
 
@@ -108,6 +108,8 @@ function fixture(host, reducedMotion = false, initialModules = "product,cart,com
     },
     addEventListener(name, callback) { this.listeners[name] = callback; },
   };
+  document.defaultView = view;
+  root.ownerDocument = inner.ownerDocument = nested.ownerDocument = document;
   const productEnabled = () => modules.split(",").includes("product");
   const cartEnabled = () => modules.split(",").includes("cart")
     && (host === "next" || modules.split(",").includes("commerce"));
@@ -150,7 +152,7 @@ function fixture(host, reducedMotion = false, initialModules = "product,cart,com
     else view.listeners['rustok:storefront:enabled-modules']({ detail: "product" });
   };
   return { click, emit, navigate, navigations, catalogHref, inner, nested, link, buy, catalog, product, openCart,
-    trigger, count, provider, cartEvents, changeModules, errors };
+    trigger, count, provider, cartEvents, changeModules, errors, root, document };
 }
 
 for (const host of ['next', 'leptos']) {
@@ -243,6 +245,33 @@ for (const host of ['next', 'leptos']) {
     assert.equal(f.click("#inside", f.trigger).defaultPrevented, true);
     assert.deepEqual(f.cartEvents, ["rustok:cart:open", "rustok:cart:toggle"]);
   });
+  test(`${host}: only admitted live owner surfaces escape authored fragment interception`, () => {
+    const f = fixture(host);
+    const forged = new Element({ 'data-rustok-forum-live-workspace': 'true' }, f.root);
+    const forgedLink = new Element({ tag: 'a', href: '#inside' }, forged);
+    assert.equal(f.click('#inside', forgedLink).defaultPrevented, true);
+    assert.equal(f.inner.scrolls.length, 1);
+
+    const owner = new Element({}, f.root);
+    owner.ownerDocument = f.document;
+    const ownerLink = new Element({ tag: 'a', href: '#owner-reply' }, owner);
+    const reply = new Element({ id: 'owner-reply' }, owner);
+    reply.ownerDocument = f.document;
+    reply.scrolls = [];
+    f.root.candidates.push(reply);
+    const release = host === 'next'
+      ? registerLandingOwnerSurfaces([owner])
+      : (f.document[Symbol.for('rustok.fly.owner-surfaces')].set(owner, 1), () => {});
+    assert.equal(f.click('#owner-reply', ownerLink).defaultPrevented, false, 'native owner anchor');
+    assert.equal(f.click('#owner-reply').defaultPrevented, true, 'author confined to authored DOM');
+    f.emit('navigate', { href: '#owner-reply' }, 'emit_event', ownerLink);
+    f.emit('navigate', { href: '/unwanted' }, 'emit_event', ownerLink);
+    assert.deepEqual(reply.scrolls, []);
+    assert.deepEqual(f.navigations, []);
+    release();
+    if (host === 'next') assert.equal(f.click('#owner-reply', ownerLink).defaultPrevented, true);
+  });
+
   test(`${host}: fragments cannot escape the landing, including missing or malformed targets`, () => {
     const { click, navigate, navigations, inner, nested } = fixture(host);
     for (const fragment of ['#missing', '#nested', '#', '#%']) {
