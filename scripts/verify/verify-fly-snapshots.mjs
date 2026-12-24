@@ -98,7 +98,7 @@ requireMarkers('snapshotCatalog', [
 ], 'bounded snapshot catalog');
 requireMarkers('snapshotDiff', [
   'pub fn compare_projects(',
-  'visit_project_components(&document.project',
+  'visit_project_components(document.project(), |component, visit|',
   'visit.path()',
   'AssetDescriptor::from_value',
   'StyleRuleIdentity::from_value',

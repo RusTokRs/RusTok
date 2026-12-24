@@ -137,7 +137,7 @@ requireMarkers('actionValidation', [
   'validate_shared_safe_url(value, label)',
   'component_form_interaction_contract_conflict',
   'non-default form encoding requires post method',
-  'visit_project_components(&document.project()',
+  'visit_project_components(document.project(), |component, visit|',
   'routes.page_index(page_id)',
   'routes.has_route(page_index)',
 ], 'action and form validation');

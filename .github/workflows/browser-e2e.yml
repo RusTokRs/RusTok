@@ -1,6 +1,12 @@
 name: Browser E2E
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/browser-e2e.yml"
+      - "apps/next-frontend/tests/fly-host/**"
+      - "apps/next-frontend/playwright.fly-host.config.ts"
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
@@ -25,7 +31,7 @@ env:
 
 jobs:
   playwright-smoke:
-    if: github.event_name != 'workflow_dispatch' || !inputs.demo_only
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.demo_only)
     name: Playwright Smoke (${{ matrix.app }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20

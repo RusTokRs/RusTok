@@ -60,7 +60,10 @@ fn effective_permission_contract_enforces_least_privilege() {
     assert!(author.properties);
     assert!(author.assets);
     assert!(author.publish);
-    assert!(!effective_permissions_grant(&author_grants, "pages:publish"));
+    assert!(!effective_permissions_grant(
+        &author_grants,
+        "pages:publish"
+    ));
     assert_eq!(
         pages_editor_permissions_from_effective(&["pages:publish".to_string()]),
         CapabilityState::read_only()

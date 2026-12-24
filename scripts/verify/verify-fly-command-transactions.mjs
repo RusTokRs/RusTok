@@ -76,7 +76,11 @@ requireMarkers('commandEditor', [
   // Verified restore: the editor must not accept a snapshot whose integrity digest is absent.
   '*document = snapshot.restore_verified()?;',
   'self.history.push(HistoryEntry',
-  'self.revision.mark_changed(&self.document)',
+  'let mut revision = self.revision.clone();',
+  'revision.mark_changed(&after)?;',
+  'revision.mark_changed(&entry.before)?;',
+  'revision.mark_changed(&entry.after)?;',
+  'self.revision = revision;',
 ], 'transactional editor engine');
 requireMarkers('snapshotModel', [
   'pub fn restore(&self)',

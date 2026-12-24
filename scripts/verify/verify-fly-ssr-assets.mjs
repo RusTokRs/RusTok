@@ -81,7 +81,7 @@ requireMarkers('assets', [
   'source_allowed(&descriptor.source, descriptor.kind, &AssetPolicy::default())',
   'const ALLOWED_ASSET_SOURCE_ATTRIBUTES: [&str; 3] = ["src", "srcset", "poster"]',
   'normalize_asset_source_attribute(&request.source_attribute)',
-  'visit_project_components(&controller.editor().document().project',
+  'visit_project_components(\n        controller.editor().document().project(),',
   'asset_reference_component_ids(self, asset_id)',
   'is still referenced by component(s)',
   'providerFuture',

@@ -2,6 +2,10 @@ name: Content Demo Native Pilot
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/content-demo-native.yml"
 
 permissions:
   contents: read
@@ -23,7 +27,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - name: Require main fixture dispatch
+      - name: Require exact main fixture run
         run: test "$GITHUB_REF" = refs/heads/main
 
       - name: Checkout exact source
