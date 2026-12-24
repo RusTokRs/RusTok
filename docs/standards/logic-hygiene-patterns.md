@@ -7481,3 +7481,23 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   generated yanked flag prevents new resolution, not proof of registry status.
 - **Verification:** generated_records_match_real_registry_manifest_semantics,
   real_cargo_resolves_authenticated_renamed_and_weak_features.
+
+
+### P-BUILD-SEED-AND-SUPERVISOR-RECEIPT — separate mutable execution from evidence
+
+- **Observed defect:** The launcher received the verified cold seed as writable
+  CARGO_HOME and the worker dropped the checked tree before launch; metadata
+  HOME/target were reused. A receipt in guest output could be substituted and
+  a request-matching receipt did not bind the emitted result.
+- **Remediation:** Stage distinct seed and writable scratch, account for the
+  extra compressed copy, retain the seed identity, verify exact files and
+  versions before/after execution, and use a supervisor-only receipt directory
+  with an exact result digest. Fail closed on changed inputs or missing evidence;
+  local checks do not prove physical external mount isolation or termination.
+- **Verification:** cache_seed_rejects_replacements_and_restored_bytes,
+  seed_budget_accounts_for_the_distinct_writable_copy,
+  guest_output_cannot_substitute_supervisor_receipt_or_result_bytes,
+  worker_launcher_boundary_rejects_mutated_seed_and_guest_receipt,
+  real_cargo_metadata_uses_only_checked_cold_cache.
+- **Detection:** `rg -n 'RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED|RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR|verify_cache_seed|oci_job_result_digest' crates/workers/rustok-module-build-worker/src`.
+  Category: runtime isolation; dimensions: identity, resource bounds, result settlement.

@@ -18,6 +18,42 @@ pub enum OutputError {
     Unavailable(io::ErrorKind),
 }
 
+/// Local inode/version evidence only; atime is deliberately excluded because
+/// verification itself reads the file. This is not a cross-host mount proof.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FileVersion {
+    device: u64,
+    inode: u64,
+    size: u64,
+    mode: u32,
+    links: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl FileVersion {
+    fn from_metadata(metadata: &std::fs::Metadata) -> Result<Self, OutputError> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Ok(Self {
+                device: metadata.dev(),
+                inode: metadata.ino(),
+                size: metadata.len(),
+                mode: metadata.mode(),
+                links: metadata.nlink(),
+                modified: (metadata.mtime(), metadata.mtime_nsec()),
+                changed: (metadata.ctime(), metadata.ctime_nsec()),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = metadata;
+            Err(OutputError::Unavailable(io::ErrorKind::Unsupported))
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct OutputDirectory {
     directory: Arc<File>,
@@ -159,6 +195,10 @@ impl OutputDirectory {
         Err(OutputError::Unavailable(io::ErrorKind::Unsupported))
     }
 
+    pub(crate) fn version(&self) -> Result<FileVersion, OutputError> {
+        FileVersion::from_metadata(&self.directory.metadata().map_err(classify)?)
+    }
+
     /// Stream from the exact checked inode to a create-only private file,
     /// hashing the bytes actually copied and bounding both bytes and time.
     pub(crate) fn stream_to(
@@ -168,6 +208,17 @@ impl OutputDirectory {
         maximum_bytes: u64,
         deadline: tokio::time::Instant,
     ) -> Result<(u64, String), OutputError> {
+        self.stream_with_version(name, destination, maximum_bytes, deadline)
+            .map(|(bytes, digest, _)| (bytes, digest))
+    }
+
+    pub(crate) fn stream_with_version(
+        &self,
+        name: &str,
+        destination: &mut impl Write,
+        maximum_bytes: u64,
+        deadline: tokio::time::Instant,
+    ) -> Result<(u64, String, FileVersion), OutputError> {
         let mut file = self.open_leaf(name, false)?;
         let before = file.metadata().map_err(classify)?;
         if !is_private_regular(&before) || before.len() == 0 {
@@ -206,7 +257,11 @@ impl OutputDirectory {
         {
             return Err(OutputError::Invalid);
         }
-        Ok((bytes, format!("sha256:{}", hex::encode(digest.finalize()))))
+        Ok((
+            bytes,
+            format!("sha256:{}", hex::encode(digest.finalize())),
+            FileVersion::from_metadata(&after)?,
+        ))
     }
 
     pub(crate) fn open_checked(&self, name: &str) -> Result<File, OutputError> {

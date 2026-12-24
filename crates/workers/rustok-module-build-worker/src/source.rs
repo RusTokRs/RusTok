@@ -181,11 +181,14 @@ impl AttemptWorkspace {
         }
         fs::remove_dir_all(&self.job_dir)
             .map_err(|_| "could not clean unstarted module build job".to_string())?;
-        match fs::remove_dir_all(self.root.join("dependency")) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err("could not clean unstarted dependency source".into()),
+        for name in ["dependency", "metadata"] {
+            match fs::remove_dir_all(self.root.join(name)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(format!("could not clean unstarted {name} directory")),
+            }
         }
+        Ok(())
     }
 
     fn existing(

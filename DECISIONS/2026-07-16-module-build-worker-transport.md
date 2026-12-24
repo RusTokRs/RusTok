@@ -228,3 +228,33 @@ yanked for new resolution; this does not attest the live registry state or
 publication time. The existing v7 launcher digest binds the derived initial
 cache tree. Local receipt scope v5 separates older provider-index results;
 coordinate worker replacement and reconcile older unresolved attempts.
+
+
+## Separate immutable launcher inputs and supervisor result evidence (2026-12-24)
+
+The cold cache is an immutable seed, not a writable Cargo home. Metadata has
+its own Cargo home, HOME and target; the final launcher receives a distinct
+seed plus empty build HOME, CARGO_HOME and target paths. Metadata, seed and
+supervisor receipts are siblings outside the final job root. It must verify the
+seed and initialize a separate writable Cargo home inside the job, with no
+shared writable alias. It must verify the initial writable copy against the
+same digest before Cargo executes. Reserve three compressed copies and two
+expanded homes; charge retained metadata scratch before staging. The worker
+retains the seed directory identity and checks the complete exact tree,
+including local inode/version facts, immediately before launch and after
+successful launcher exit, before accepting any terminal result. A persistent
+change, replacement, added file or unconfirmed check is infrastructure
+uncertainty, not a source failure; the attempt remains fenced.
+
+The supervisor receipt is distinct from guest-controlled output. The worker
+creates and retains a private receipt directory; the deployment launcher may
+write there, but must never expose it to the job. OCI receipt v8 also binds
+the SHA-256 of the exact stdout result bytes (ASCII domain
+`rustok.module.build.oci-result.v1` followed by one NUL and the raw bytes) so request-matching evidence cannot
+authorize a different result. Isolation attestation v2 requires explicit
+read-only seed, private writable Cargo home and private supervisor receipt
+controls. These are deployment configuration facts, not remotely verified
+mount or process termination. Local receipt scope v6 rejects older results;
+drain previous workers and reconcile old attempts before coordinated cutover.
+Materializer receipt v3 is unchanged. Actual OCI mount isolation, launcher
+provider-side settlement and whole-job quotas remain deployment evidence.

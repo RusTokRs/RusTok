@@ -2476,7 +2476,8 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   bounded immutable-request-matching OCI receipt, including its opaque job ID,
   fixed image digest, build attempt, source scenario digest, dependency-lock
   digest, toolchain digest, WIT digest, exact component target and Cargo
-  executable Cargo/rustc SHA-256, cold cache digest and exact owner execution fence (receipt v7), and a
+  executable Cargo/rustc SHA-256, cold cache digest and exact owner execution fence (receipt v8), plus the
+  exact stdout result digest and a
   domain-separated digest of the exact request JSON delivered to the launcher,
   before the worker accepts its terminal result. The receipt schema rejects
   unknown fields, so a launcher cannot smuggle unreviewed controls into
@@ -2489,16 +2490,19 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   not a mutable pathname. Publication consumes the sealed worker-finalized
   descriptor value, never the mutable diagnostic file. Local result scope
   includes the pinned Cargo, wasm-tools and optional materializer identities.
-  Deployment must update the launcher v7 and materializer v3 together,
+  Deployment must update the launcher v8, isolation attestation v2 and
+  materializer v3 together,
   protect image tools/ancestors, and provide Linux procfs; descriptor-relative
   output access does not prove whole-tree or provider quiescence.
   Startup and
   readiness also require the deployment-owned
   `RUSTOK_MODULE_BUILD_ISOLATION_ATTESTATION` file: a bounded, regular JSON
-  attestation must match the fixed runtime/image and prove unprivileged,
+  attestation must match the fixed runtime/image and declare unprivileged,
   host-mount-free, socket-free, host-network/PID-isolated, resource-limited,
   ephemeral-job settings. It also binds the exact launcher digest and requires
-  false tenant-database and general-platform-secret access facts. The
+  false tenant-database and general-platform-secret access facts and true
+  read-only seed, private writable Cargo home and private supervisor receipt
+  controls. The
   attestation schema rejects unknown fields, there is no attestation-free
   constructor, and every build rechecks readiness and reloads the
   deployment-owned file before accepting work. This is
@@ -4849,3 +4853,17 @@ on new resolution, not evidence of live registry status. OCI receipt v7 still
 binds the initial cold cache digest; local receipt scope v5 rejects prior
 provider-index receipts. Real OCI mounting and provider settlement remain
 deployment proofs.
+
+
+#### Immutable seed and supervisor receipt follow-up (2026-12-24)
+
+The worker stages a separate cold seed, not the launcher's writable Cargo
+home. Metadata HOME/target and build HOME/target are independent. The worker
+reserves three compressed copies and two expanded homes and charges actual
+retained scratch. The seed's exact tree and local inode/version observations
+are rechecked before and after launcher execution. OCI receipt v8 moves the
+receipt to a separately retained supervisor directory and binds the exact
+stdout result digest. Attestation v2 declares the required isolation controls;
+local scope v6 fences older receipts. Changes/uncertain checks fail closed
+without terminal settlement. Real gVisor/Kata copy/mount controls, complete
+resource limits, physical quiescence and operator recovery remain open.

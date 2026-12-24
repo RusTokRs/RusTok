@@ -45,7 +45,7 @@ const LOCAL_TERMINAL_RECEIPT_VERSION: u32 = 1;
 /// External receipt contract emitted by the independently deployed OCI-job
 /// launcher. A new version is required whenever a launcher claim becomes part
 /// of the worker's acceptance decision.
-const OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 7;
+const OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 8;
 
 /// Deployment-owned OCI job runtime required for untrusted build execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,10 +132,14 @@ struct OciJobIsolationAttestation {
     pid_limit: u32,
     file_limit: u32,
     ephemeral_job: bool,
+    read_only_cargo_seed: bool,
+    private_writable_cargo_home: bool,
+    private_supervisor_receipt: bool,
 }
 
 /// Terminal evidence written by the deployment-owned OCI launcher into the
-/// request-scoped output directory. This is intentionally a closed schema:
+/// request-scoped supervisor-only directory, never guest output. This is a
+/// closed schema:
 /// the worker must not accept launcher-controlled extensions that could be
 /// mistaken for an attested isolation fact by a future caller.
 #[derive(Debug, Clone, Deserialize)]
@@ -155,6 +159,7 @@ struct OciJobReceipt {
     request_digest: String,
     execution_fence_digest: String,
     cargo_cache_digest: String,
+    result_digest: String,
     runtime: String,
     image_digest: String,
     job_id: String,
@@ -166,6 +171,7 @@ struct OciBuildInputDigests<'a> {
     rustc: &'a str,
     execution_fence: &'a str,
     cargo_cache: &'a str,
+    result: &'a str,
 }
 
 impl OciJobReceipt {
@@ -190,6 +196,7 @@ impl OciJobReceipt {
             && self.request_digest == inputs.request
             && self.execution_fence_digest == inputs.execution_fence
             && self.cargo_cache_digest == inputs.cargo_cache
+            && self.result_digest == inputs.result
             && self.runtime == runtime.as_str()
             && self.image_digest == image_digest
             && is_valid_oci_job_id(&self.job_id)
@@ -581,7 +588,7 @@ impl OciJobBuildWorker {
             ModuleBuildProtocolError::Transport("local receipt scope encoding failed".into())
         })?;
         let mut hasher = Sha256::new();
-        hasher.update(b"rustok.module.build.local-receipt-scope.v5\0");
+        hasher.update(b"rustok.module.build.local-receipt-scope.v6\0");
         hasher.update(bytes);
         Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
     }
@@ -784,8 +791,17 @@ impl OciJobBuildWorker {
                     "verified Cargo.lock unavailable for cache import".into(),
                 )
             })?;
-        let metadata_home = source.job_dir().join("metadata-cargo-home");
+        // Keep trusted metadata scratch, the seed and supervisor evidence
+        // outside even the final job root, not merely distinct within it.
+        let metadata_dir = workspace.root.join("metadata");
+        tokio::fs::create_dir(&metadata_dir)
+            .await
+            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        let metadata_home = metadata_dir.join("cargo-home");
+        let seed_dir = workspace.root.join("cargo-cache-seed");
         let build_home = source.job_dir().join("build-cargo-home");
+        let metadata_user_home = metadata_dir.join("home");
+        let metadata_target_dir = metadata_dir.join("target");
         let lock_digest = request.dependency_policy.lock_digest.clone();
         let dependency_policy = request.dependency_policy.clone();
         let staged = {
@@ -861,12 +877,11 @@ impl OciJobBuildWorker {
             .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
         let target_dir = source.job_dir().join("target");
         let home_dir = source.job_dir().join("home");
-        tokio::fs::create_dir(&target_dir)
-            .await
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
-        tokio::fs::create_dir(&home_dir)
-            .await
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        for path in [&metadata_user_home, &metadata_target_dir] {
+            tokio::fs::create_dir(path)
+                .await
+                .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        }
         workspace.external_started = true;
         match self
             .cargo_metadata
@@ -874,8 +889,8 @@ impl OciJobBuildWorker {
                 source.source_dir(),
                 request,
                 &metadata_home,
-                &home_dir,
-                &target_dir,
+                &metadata_user_home,
+                &metadata_target_dir,
                 execution_deadline,
             )
             .await
@@ -922,35 +937,38 @@ impl OciJobBuildWorker {
         })?;
         let cargo_cache_digest = cache_snapshot.digest();
         let prepared = {
-            let build_home = build_home.clone();
+            let seed_dir = seed_dir.clone();
             tokio::task::spawn_blocking(move || {
-                let metadata_bytes = crate::materializer::validate_materialized_cache(
+                let mut remaining = remaining_cache_budget;
+                for path in [&metadata_home, &metadata_user_home, &metadata_target_dir] {
+                    let retained = crate::materializer::validate_materialized_cache(
+                        path, remaining,
+                    )
+                    .map_err(|error| match error {
+                        DependencyMaterializationError::ResourceLimit => {
+                            crate::offline_cache::CacheError::ResourceLimit
+                        }
+                        _ => crate::offline_cache::CacheError::Unverified,
+                    })?;
+                    remaining = remaining
+                        .checked_sub(retained)
+                        .ok_or(crate::offline_cache::CacheError::ResourceLimit)?;
+                }
+                let seed = cache_snapshot.stage_cache_seed(
                     &metadata_home,
-                    remaining_cache_budget,
-                )
-                .map_err(|error| match error {
-                    DependencyMaterializationError::ResourceLimit => {
-                        crate::offline_cache::CacheError::ResourceLimit
-                    }
-                    _ => crate::offline_cache::CacheError::Unverified,
-                })?;
-                let remaining = remaining_cache_budget
-                    .checked_sub(metadata_bytes)
-                    .ok_or(crate::offline_cache::CacheError::ResourceLimit)?;
-                cache_snapshot.stage_build_home(
-                    &metadata_home,
-                    &build_home,
+                    &seed_dir,
                     remaining,
                     execution_deadline,
-                )
+                )?;
+                Ok::<_, crate::offline_cache::CacheError>((cache_snapshot, seed))
             })
             .await
             .map_err(|_| {
                 ModuleBuildProtocolError::Transport("final offline cache copy unconfirmed".into())
             })?
         };
-        match prepared {
-            Ok(()) => {}
+        let (cache_snapshot, seed) = match prepared {
+            Ok(prepared) => prepared,
             Err(crate::offline_cache::CacheError::ResourceLimit) => {
                 return Ok(failed_result(
                     request,
@@ -962,7 +980,29 @@ impl OciJobBuildWorker {
                     "offline cache changed during metadata".into(),
                 ));
             }
+        };
+        let (cache_snapshot, seed) =
+            verify_cache_seed(cache_snapshot, seed, execution_deadline).await?;
+        let receipt_dir = workspace.root.join("supervisor-receipt");
+        tokio::fs::create_dir(&receipt_dir).await.map_err(|_| {
+            ModuleBuildProtocolError::Transport(
+                "could not create supervisor receipt directory".into(),
+            )
+        })?;
+        let receipt_files = crate::OutputDirectory::open(&receipt_dir)
+            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        // Do not inherit host metadata scratch. The launcher receives an
+        // immutable seed and a separately empty writable Cargo home.
+        for path in [&build_home, &home_dir, &target_dir] {
+            tokio::fs::create_dir(path)
+                .await
+                .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
         }
+        crate::policy::reject_cargo_config(source.source_dir()).map_err(|_| {
+            ModuleBuildProtocolError::Transport(
+                "Cargo project configuration changed before OCI launch".into(),
+            )
+        })?;
         load_isolation_attestation(
             &self.isolation_attestation_path,
             self.job_runtime,
@@ -981,6 +1021,9 @@ impl OciJobBuildWorker {
             .map_err(ModuleBuildProtocolError::Transport)?;
         output_files
             .ensure_current_path(&output_dir)
+            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        receipt_files
+            .ensure_current_path(&receipt_dir)
             .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
         let mut command = Command::new(&self.job_launcher_path);
         command
@@ -1010,6 +1053,7 @@ impl OciJobBuildWorker {
             )
             .env("RUSTOK_MODULE_BUILD_SOURCE_DIR", source.source_dir())
             .env("RUSTOK_MODULE_BUILD_OUTPUT_DIR", &output_dir)
+            .env("RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR", &receipt_dir)
             .env(
                 "RUSTOK_MODULE_BUILD_CARGO",
                 self.cargo_metadata.cargo_path(),
@@ -1027,6 +1071,7 @@ impl OciJobBuildWorker {
                 "RUSTOK_MODULE_BUILD_CARGO_CACHE_DIGEST",
                 &cargo_cache_digest,
             )
+            .env("RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED", &seed_dir)
             .env("CARGO_HOME", &build_home)
             .env("CARGO_NET_OFFLINE", "true")
             .env("CARGO_TARGET_DIR", &target_dir)
@@ -1046,6 +1091,34 @@ impl OciJobBuildWorker {
                 "module build OCI job launcher exited unsuccessfully".into(),
             ));
         }
+        // Even a matching launcher receipt may not settle a modified seed.
+        // Verify the retained directory and exact input versions before any
+        // result parsing, terminal receipt or publication.
+        verify_cache_seed(cache_snapshot, seed, execution_deadline).await?;
+        output_files
+            .ensure_current_path(&output_dir)
+            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        receipt_files
+            .ensure_current_path(&receipt_dir)
+            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        verify_oci_job_receipt(
+            &receipt_files,
+            request,
+            self.job_runtime,
+            &self.job_image_digest,
+            &OciBuildInputDigests {
+                request: request_digest,
+                cargo: self.cargo_metadata.cargo_digest(),
+                rustc: self.cargo_metadata.rustc_digest(),
+                execution_fence: execution_fence_digest,
+                cargo_cache: &cargo_cache_digest,
+                result: &oci_job_result_digest(&output.stdout),
+            },
+        )
+        .await?;
+        receipt_files
+            .ensure_current_path(&receipt_dir)
+            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
         let mut result: ModuleBuildResult =
             serde_json::from_slice(&output.stdout).map_err(|_| {
                 ModuleBuildProtocolError::Transport(
@@ -1057,23 +1130,6 @@ impl OciJobBuildWorker {
                 "module build OCI job launcher must not supply publication identity".to_string(),
             ));
         }
-        output_files
-            .ensure_current_path(&output_dir)
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
-        verify_oci_job_receipt(
-            &output_files,
-            request,
-            self.job_runtime,
-            &self.job_image_digest,
-            &OciBuildInputDigests {
-                request: request_digest,
-                cargo: self.cargo_metadata.cargo_digest(),
-                rustc: self.cargo_metadata.rustc_digest(),
-                execution_fence: execution_fence_digest,
-                cargo_cache: &cargo_cache_digest,
-            },
-        )
-        .await?;
         result.validate_against(request)?;
         if matches!(&result.outcome, ModuleBuildOutcome::Succeeded) {
             match ComponentArtifactInspector::inspect(&output_files, request, &result).await {
@@ -1411,7 +1467,7 @@ impl ModuleBuildWorkerReadiness for OciJobBuildWorker {
 
 impl OciJobIsolationAttestation {
     fn matches(&self, runtime: OciJobRuntime, image_digest: &str, launcher_digest: &str) -> bool {
-        self.protocol_version == 1
+        self.protocol_version == 2
             && self.runtime == runtime.as_str()
             && self.image_digest == image_digest
             && self.launcher_digest == launcher_digest
@@ -1427,6 +1483,9 @@ impl OciJobIsolationAttestation {
             && (1..=MAX_OCI_JOB_PID_LIMIT).contains(&self.pid_limit)
             && (1..=MAX_OCI_JOB_FILE_LIMIT).contains(&self.file_limit)
             && self.ephemeral_job
+            && self.read_only_cargo_seed
+            && self.private_writable_cargo_home
+            && self.private_supervisor_receipt
     }
 }
 
@@ -1439,26 +1498,16 @@ fn load_isolation_attestation(
     if !path.is_absolute() {
         return Err("RUSTOK_MODULE_BUILD_ISOLATION_ATTESTATION must be absolute".to_string());
     }
-    let metadata = std::fs::symlink_metadata(path).map_err(|error| {
-        format!("module build isolation attestation cannot be inspected: {error}")
-    })?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err("module build isolation attestation must be a regular file".to_string());
-    }
-    if metadata.len() > MAX_ISOLATION_ATTESTATION_BYTES {
-        return Err("module build isolation attestation exceeds its size limit".to_string());
-    }
-    let mut file = std::fs::File::open(path)
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "module build isolation attestation path is invalid".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "module build isolation attestation path is invalid".to_string())?;
+    let bytes = crate::OutputDirectory::open(parent)
+        .and_then(|directory| directory.read(name, MAX_ISOLATION_ATTESTATION_BYTES))
         .map_err(|error| format!("module build isolation attestation cannot be read: {error}"))?;
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(
-        &mut std::io::Read::take(&mut file, MAX_ISOLATION_ATTESTATION_BYTES + 1),
-        &mut bytes,
-    )
-    .map_err(|error| format!("module build isolation attestation cannot be read: {error}"))?;
-    if bytes.len() as u64 > MAX_ISOLATION_ATTESTATION_BYTES {
-        return Err("module build isolation attestation exceeds its size limit".into());
-    }
     let attestation: OciJobIsolationAttestation = serde_json::from_slice(&bytes)
         .map_err(|error| format!("module build isolation attestation is invalid JSON: {error}"))?;
     if !is_sha256_digest(&attestation.image_digest)
@@ -1473,20 +1522,46 @@ fn load_isolation_attestation(
     Ok(attestation)
 }
 
+async fn verify_cache_seed(
+    snapshot: crate::offline_cache::CacheSnapshot,
+    seed: crate::offline_cache::CacheSeed,
+    deadline: Instant,
+) -> Result<
+    (
+        crate::offline_cache::CacheSnapshot,
+        crate::offline_cache::CacheSeed,
+    ),
+    ModuleBuildProtocolError,
+> {
+    tokio::task::spawn_blocking(move || {
+        snapshot.verify_seed(&seed, deadline)?;
+        Ok::<_, crate::offline_cache::CacheError>((snapshot, seed))
+    })
+    .await
+    .map_err(|_| {
+        ModuleBuildProtocolError::Transport("OCI cache seed verification unconfirmed".into())
+    })?
+    .map_err(|_| {
+        ModuleBuildProtocolError::Transport("OCI cache seed changed or cannot be verified".into())
+    })
+}
+
 async fn verify_oci_job_receipt(
-    output_dir: &crate::OutputDirectory,
+    receipt_dir: &crate::OutputDirectory,
     request: &ModuleBuildRequest,
     runtime: OciJobRuntime,
     image_digest: &str,
     inputs: &OciBuildInputDigests<'_>,
 ) -> Result<(), ModuleBuildProtocolError> {
-    let output_dir = output_dir.clone();
+    let receipt_dir = receipt_dir.clone();
     let bytes = tokio::task::spawn_blocking(move || {
-        output_dir.read("oci-job-receipt.json", MAX_OCI_JOB_RECEIPT_BYTES)
+        receipt_dir.read("oci-job-receipt.json", MAX_OCI_JOB_RECEIPT_BYTES)
     })
     .await
     .map_err(|_| ModuleBuildProtocolError::Transport("OCI job receipt read unconfirmed".into()))?
-    .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+    .map_err(|error| {
+        ModuleBuildProtocolError::Transport(format!("OCI job receipt unavailable: {error}"))
+    })?;
     let receipt: OciJobReceipt = serde_json::from_slice(&bytes).map_err(|_| {
         ModuleBuildProtocolError::Transport("OCI job receipt has invalid JSON".into())
     })?;
@@ -1506,6 +1581,14 @@ fn oci_job_request_digest(request_json: &[u8]) -> String {
     hasher.update([0]);
     hasher.update((request_json.len() as u64).to_be_bytes());
     hasher.update(request_json);
+    format!("sha256:{}", hex::encode(hasher.finalize()))
+}
+
+/// Bind the supervisor receipt to the exact result bytes emitted on stdout.
+fn oci_job_result_digest(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"rustok.module.build.oci-result.v1\0");
+    hasher.update(bytes);
     format!("sha256:{}", hex::encode(hasher.finalize()))
 }
 
@@ -1698,7 +1781,7 @@ pub(crate) mod tests {
     fn isolation_attestation_is_strict_and_bound_to_the_current_contract() {
         let digest = format!("sha256:{}", "a".repeat(64));
         let value = serde_json::json!({
-            "protocol_version": 1,
+            "protocol_version": 2,
             "runtime": "gvisor",
             "image_digest": digest,
             "launcher_digest": format!("sha256:{}", "b".repeat(64)),
@@ -1713,7 +1796,10 @@ pub(crate) mod tests {
             "resource_limits": true,
             "pid_limit": 64,
             "file_limit": 4096,
-            "ephemeral_job": true
+            "ephemeral_job": true,
+            "read_only_cargo_seed": true,
+            "private_writable_cargo_home": true,
+            "private_supervisor_receipt": true
         });
         let attestation: OciJobIsolationAttestation =
             serde_json::from_value(value.clone()).expect("valid attestation");
@@ -1792,6 +1878,64 @@ pub(crate) mod tests {
             &launcher_digest,
         ));
 
+        for field in [
+            "read_only_cargo_seed",
+            "private_writable_cargo_home",
+            "private_supervisor_receipt",
+        ] {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<OciJobIsolationAttestation>(missing).is_err());
+            let mut denied = value.clone();
+            denied[field] = serde_json::Value::Bool(false);
+            let denied: OciJobIsolationAttestation = serde_json::from_value(denied).unwrap();
+            assert!(!denied.matches(OciJobRuntime::Gvisor, &digest, &launcher_digest));
+        }
+        let mut old = value.clone();
+        old["protocol_version"] = 1.into();
+        let old: OciJobIsolationAttestation = serde_json::from_value(old).unwrap();
+        assert!(!old.matches(OciJobRuntime::Gvisor, &digest, &launcher_digest));
+
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::symlink;
+            let root = env::temp_dir().join(format!("rustok-attestation-{}", Uuid::new_v4()));
+            fs::create_dir(&root).unwrap();
+            let path = root.join("attestation");
+            fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+            assert!(
+                super::load_isolation_attestation(
+                    &path,
+                    OciJobRuntime::Gvisor,
+                    &digest,
+                    &launcher_digest
+                )
+                .is_ok()
+            );
+            let linked = root.join("linked");
+            fs::hard_link(&path, &linked).unwrap();
+            assert!(
+                super::load_isolation_attestation(
+                    &path,
+                    OciJobRuntime::Gvisor,
+                    &digest,
+                    &launcher_digest
+                )
+                .is_err()
+            );
+            fs::remove_file(&linked).unwrap();
+            symlink(&path, &linked).unwrap();
+            assert!(
+                super::load_isolation_attestation(
+                    &linked,
+                    OciJobRuntime::Gvisor,
+                    &digest,
+                    &launcher_digest
+                )
+                .is_err()
+            );
+            fs::remove_dir_all(root).unwrap();
+        }
         let mut with_unknown_field = value;
         with_unknown_field["unreviewed_control"] = serde_json::Value::Bool(true);
         assert!(serde_json::from_value::<OciJobIsolationAttestation>(with_unknown_field).is_err());
@@ -1814,6 +1958,7 @@ pub(crate) mod tests {
             "request_digest": format!("sha256:{}", "e".repeat(64)),
             "execution_fence_digest": format!("sha256:{}", "2".repeat(64)),
             "cargo_cache_digest": format!("sha256:{}", "4".repeat(64)),
+            "result_digest": format!("sha256:{}", "7".repeat(64)),
             "runtime": "gvisor",
             "image_digest": format!("sha256:{}", "f".repeat(64)),
             "job_id": "module-build/8ba1a4e8-229e-4a94-93d7-2a16c4b69f26"
@@ -1846,6 +1991,13 @@ pub(crate) mod tests {
             .unwrap()
             .remove("cargo_cache_digest");
         assert!(serde_json::from_value::<OciJobReceipt>(missing_cache).is_err());
+
+        let mut without_result_digest = receipt.clone();
+        without_result_digest
+            .as_object_mut()
+            .unwrap()
+            .remove("result_digest");
+        assert!(serde_json::from_value::<OciJobReceipt>(without_result_digest).is_err());
 
         let mut without_scenario_digest = receipt.clone();
         without_scenario_digest
@@ -1942,6 +2094,7 @@ pub(crate) mod tests {
             request_digest: request_digest.clone(),
             execution_fence_digest: format!("sha256:{}", "2".repeat(64)),
             cargo_cache_digest: format!("sha256:{}", "4".repeat(64)),
+            result_digest: format!("sha256:{}", "7".repeat(64)),
             runtime: "gvisor".to_string(),
             image_digest: image_digest.clone(),
             job_id: "module-build/8ba1a4e8-229e-4a94-93d7-2a16c4b69f26".to_string(),
@@ -1956,6 +2109,7 @@ pub(crate) mod tests {
                 rustc: &format!("sha256:{}", "6".repeat(64)),
                 execution_fence: &format!("sha256:{}", "2".repeat(64)),
                 cargo_cache: &format!("sha256:{}", "4".repeat(64)),
+                result: &format!("sha256:{}", "7".repeat(64)),
             },
         ));
 
@@ -1969,6 +2123,7 @@ pub(crate) mod tests {
                 rustc: &format!("sha256:{}", "6".repeat(64)),
                 execution_fence: &format!("sha256:{}", "2".repeat(64)),
                 cargo_cache: &format!("sha256:{}", "4".repeat(64)),
+                result: &format!("sha256:{}", "7".repeat(64)),
             },
         ));
         assert!(!receipt.matches_request(
@@ -1981,6 +2136,7 @@ pub(crate) mod tests {
                 rustc: &format!("sha256:{}", "6".repeat(64)),
                 execution_fence: &format!("sha256:{}", "3".repeat(64)),
                 cargo_cache: &format!("sha256:{}", "4".repeat(64)),
+                result: &format!("sha256:{}", "7".repeat(64)),
             },
         ));
         assert!(!receipt.matches_request(
@@ -1993,10 +2149,24 @@ pub(crate) mod tests {
                 rustc: &format!("sha256:{}", "6".repeat(64)),
                 execution_fence: &format!("sha256:{}", "2".repeat(64)),
                 cargo_cache: &format!("sha256:{}", "5".repeat(64)),
+                result: &format!("sha256:{}", "7".repeat(64)),
+            },
+        ));
+        assert!(!receipt.matches_request(
+            &request,
+            OciJobRuntime::Gvisor,
+            &image_digest,
+            &super::OciBuildInputDigests {
+                request: &request_digest,
+                cargo: &format!("sha256:{}", "1".repeat(64)),
+                rustc: &format!("sha256:{}", "6".repeat(64)),
+                execution_fence: &format!("sha256:{}", "2".repeat(64)),
+                cargo_cache: &format!("sha256:{}", "4".repeat(64)),
+                result: &format!("sha256:{}", "8".repeat(64)),
             },
         ));
         let old_receipt = OciJobReceipt {
-            protocol_version: 6,
+            protocol_version: 7,
             ..receipt.clone()
         };
         assert!(!old_receipt.matches_request(
@@ -2009,6 +2179,7 @@ pub(crate) mod tests {
                 rustc: &format!("sha256:{}", "6".repeat(64)),
                 execution_fence: &format!("sha256:{}", "2".repeat(64)),
                 cargo_cache: &format!("sha256:{}", "4".repeat(64)),
+                result: &format!("sha256:{}", "7".repeat(64)),
             },
         ));
 
@@ -2026,6 +2197,7 @@ pub(crate) mod tests {
                 rustc: &format!("sha256:{}", "6".repeat(64)),
                 execution_fence: &format!("sha256:{}", "2".repeat(64)),
                 cargo_cache: &format!("sha256:{}", "4".repeat(64)),
+                result: &format!("sha256:{}", "7".repeat(64)),
             },
         ));
 
@@ -2043,8 +2215,97 @@ pub(crate) mod tests {
                 rustc: &format!("sha256:{}", "6".repeat(64)),
                 execution_fence: &format!("sha256:{}", "2".repeat(64)),
                 cargo_cache: &format!("sha256:{}", "4".repeat(64)),
+                result: &format!("sha256:{}", "7".repeat(64)),
             },
         ));
+    }
+
+    #[tokio::test]
+    async fn guest_output_cannot_substitute_supervisor_receipt_or_result_bytes() {
+        let request = fixture_request();
+        let root = env::temp_dir().join(format!("rustok-oci-receipt-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let output = root.join("guest-output");
+        let supervisor = root.join("supervisor");
+        fs::create_dir(&output).unwrap();
+        fs::create_dir(&supervisor).unwrap();
+        let supervisor_handle = crate::OutputDirectory::open(&supervisor).unwrap();
+        let image = format!("sha256:{}", "c".repeat(64));
+        let digest = format!("sha256:{}", "d".repeat(64));
+        let cargo = format!("sha256:{}", "1".repeat(64));
+        let rustc = format!("sha256:{}", "6".repeat(64));
+        let fence = format!("sha256:{}", "2".repeat(64));
+        let cache = format!("sha256:{}", "4".repeat(64));
+        let stdout = br#"{"outcome":"failed"}"#;
+        let result_digest = super::oci_job_result_digest(stdout);
+        let receipt = serde_json::json!({
+            "protocol_version": OCI_JOB_RECEIPT_PROTOCOL_VERSION,
+            "request_id": request.request_id.to_string(),
+            "source_digest": request.source.digest,
+            "scenario_digest": request.scenario.digest,
+            "attempt": request.attempt,
+            "dependency_lock_digest": request.dependency_policy.lock_digest,
+            "toolchain_digest": request.toolchain.protocol_digest(),
+            "wit_digest": request.wit.protocol_digest(),
+            "component_target": request.toolchain.component_target,
+            "cargo_digest": cargo,
+            "rustc_digest": rustc,
+            "request_digest": digest,
+            "execution_fence_digest": fence,
+            "cargo_cache_digest": cache,
+            "result_digest": result_digest,
+            "runtime": "gvisor",
+            "image_digest": image,
+            "job_id": "job-1"
+        });
+        let expected = super::OciBuildInputDigests {
+            request: &digest,
+            cargo: &cargo,
+            rustc: &rustc,
+            execution_fence: &fence,
+            cargo_cache: &cache,
+            result: &result_digest,
+        };
+        let bytes = serde_json::to_vec(&receipt).unwrap();
+        fs::write(output.join("oci-job-receipt.json"), &bytes).unwrap();
+        assert!(
+            super::verify_oci_job_receipt(
+                &supervisor_handle,
+                &request,
+                OciJobRuntime::Gvisor,
+                &image,
+                &expected,
+            )
+            .await
+            .is_err()
+        );
+        fs::write(supervisor.join("oci-job-receipt.json"), &bytes).unwrap();
+        super::verify_oci_job_receipt(
+            &supervisor_handle,
+            &request,
+            OciJobRuntime::Gvisor,
+            &image,
+            &expected,
+        )
+        .await
+        .unwrap();
+        let changed = super::oci_job_result_digest(br#"{"outcome":"succeeded"}"#);
+        let substituted = super::OciBuildInputDigests {
+            result: &changed,
+            ..expected
+        };
+        assert!(
+            super::verify_oci_job_receipt(
+                &supervisor_handle,
+                &request,
+                OciJobRuntime::Gvisor,
+                &image,
+                &substituted,
+            )
+            .await
+            .is_err()
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -2101,6 +2362,13 @@ pub(crate) mod tests {
             AttemptWorkspace::reserve(&root, request.request_id, request.attempt + 1).unwrap();
         assert!(successor.is_new);
         assert_ne!(successor.job_dir, first.job_dir);
+        assert!(first.job_dir.join("in-progress").exists());
+        fs::create_dir(successor.root.join("metadata")).unwrap();
+        fs::write(successor.root.join("metadata/cache"), b"unstarted").unwrap();
+        successor.cleanup_unstarted(true).unwrap();
+        assert!(successor.root.is_dir());
+        assert!(!successor.root.join("metadata").exists());
+        assert!(!successor.job_dir.exists());
         assert!(first.job_dir.join("in-progress").exists());
         fs::remove_dir_all(root).unwrap();
     }
@@ -2160,11 +2428,12 @@ pub(crate) mod tests {
         let image_digest = format!("sha256:{}", "f".repeat(64));
         let isolation = root.join("isolation.json");
         fs::write(&isolation, serde_json::to_vec(&serde_json::json!({
-            "protocol_version": 1, "runtime":"gvisor", "image_digest":image_digest,
+            "protocol_version": 2, "runtime":"gvisor", "image_digest":image_digest,
             "launcher_digest":tool_digest, "privileged":false, "host_mounts":false,
             "container_socket":false, "host_pid":false, "host_network":false,
             "tenant_database_access":false, "general_platform_secret_access":false,
-            "network_mode":"none", "resource_limits":true, "pid_limit":64, "file_limit":4096, "ephemeral_job":true
+            "network_mode":"none", "resource_limits":true, "pid_limit":64, "file_limit":4096, "ephemeral_job":true,
+            "read_only_cargo_seed":true, "private_writable_cargo_home":true, "private_supervisor_receipt":true
         })).unwrap()).unwrap();
         let metadata = crate::CargoMetadataInspector::new(
             executable.clone(),
@@ -2281,6 +2550,247 @@ pub(crate) mod tests {
         let mut changed = request;
         changed.context.trace_id = "changed".into();
         assert!(worker.execute_build(changed, fence.clone()).await.is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "requires real pinned Cargo and rustc; launcher is a local fixture, not OCI"]
+    async fn worker_launcher_boundary_rejects_mutated_seed_and_guest_receipt() {
+        use rustok_build_publication::{CommandRegistryCredentialBroker, CosignArtifactSigner};
+        use rustok_build_source::{ArchiveLimits, CasArchivePublisher, SourceArchiveBuilder};
+        use rustok_modules::{
+            ModuleBuildExecutionFence, ModuleBuildFailureCode, ModuleBuildProtocolError,
+            ModuleBuildWorker, OciArtifactPublicationTarget,
+        };
+        use sha2::{Digest, Sha256};
+        use std::{os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
+        let root = env::temp_dir().join(format!("rustok-launcher-boundary-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        for directory in ["source", "work", "cargo", "author/src", "author/tests"] {
+            fs::create_dir_all(root.join(directory)).unwrap();
+        }
+        let cargo = fs::canonicalize(env::var("RUSTOK_TEST_CARGO").unwrap()).unwrap();
+        let rustc = fs::canonicalize(env::var("RUSTOK_TEST_RUSTC").unwrap()).unwrap();
+        let digest = |bytes: &[u8]| format!("sha256:{}", hex::encode(Sha256::digest(bytes)));
+        let cargo_digest = digest(&fs::read(&cargo).unwrap());
+        let rustc_digest = digest(&fs::read(&rustc).unwrap());
+        let mut version = std::process::Command::new(&rustc);
+        version.env_clear().arg("--version");
+        let version = crate::process::run_process(
+            &mut version,
+            None,
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            4096,
+        )
+        .await
+        .unwrap();
+        assert!(version.status.success());
+        let mut request = fixture_request();
+        request.toolchain.rust_toolchain = std::str::from_utf8(&version.stdout)
+            .unwrap()
+            .split_ascii_whitespace()
+            .nth(1)
+            .unwrap()
+            .to_owned();
+        let author = root.join("author");
+        fs::write(
+            author.join("Cargo.toml"),
+            br#"[package]
+name = "module"
+version = "1.0.0"
+edition = "2024"
+"#,
+        )
+        .unwrap();
+        fs::write(author.join("src/lib.rs"), b"pub fn fixture() {}").unwrap();
+        let lock = br#"version = 4
+[[package]]
+name = "module"
+version = "1.0.0"
+"#;
+        fs::write(author.join("Cargo.lock"), lock).unwrap();
+        request.dependency_policy.lock_digest = digest(lock);
+        let scenario = include_str!(
+            "../../../utils/rustok-module-template/assets/tests/sandbox-scenario.json.template"
+        )
+        .replace("{{slug}}", &request.expected_module_slug);
+        fs::write(author.join(&request.scenario.source_path), &scenario).unwrap();
+        request.scenario.digest = LocalSandboxScenario::parse(scenario.as_bytes())
+            .unwrap()
+            .canonical_digest()
+            .unwrap();
+        let manifest = serde_json::json!({
+            "schema_version":rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
+            "slug":request.expected_module_slug,"version":request.expected_version,
+            "payload_kind":"wasm_component","module_kind":"optional",
+            "runtime_abi":request.runtime_abi,"platform_compatibility":"^0.1","entrypoint":"run",
+            "capabilities":["platform.events"]
+        });
+        fs::write(
+            author.join(rustok_modules::MODULE_ARTIFACT_SOURCE_MANIFEST_FILE),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        let limits = ArchiveLimits::new(128 * 1024, 64 * 1024, 32).unwrap();
+        let archive = root.join("source.tar");
+        let archived = SourceArchiveBuilder::new(limits)
+            .write(&author, &archive)
+            .unwrap();
+        CasArchivePublisher::new(root.join("source"))
+            .unwrap()
+            .publish(&archive, &archived.source_digest, limits)
+            .unwrap();
+        request.source.digest = archived.source_digest;
+        request.source.reference = format!("cas://{}", request.source.digest);
+        let image = format!("sha256:{}", "f".repeat(64));
+        let tool = root.join("unused-tool");
+        let unused = b"#!/bin/sh
+exit 99
+";
+        fs::write(&tool, unused).unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+        let tool_digest = digest(unused);
+        for (mode, mutation, receipt_destination) in [
+            ("valid", "", "RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR"),
+            (
+                "mutated",
+                r#"printf 'changed' > "$RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED/extra"
+"#,
+                "RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR",
+            ),
+            ("guest", "", "RUSTOK_MODULE_BUILD_OUTPUT_DIR"),
+        ] {
+            request.request_id = Uuid::new_v4();
+            let fence = ModuleBuildExecutionFence {
+                claim_id: Uuid::new_v4(),
+                revision: 2,
+                tenant_id: request.context.tenant_id.unwrap(),
+                request_id: request.request_id,
+                attempt: request.attempt,
+            };
+            let result =
+                super::failed_result(&request, ModuleBuildFailureCode::ResourceLimitExceeded);
+            let stdout = serde_json::to_string(&result).unwrap();
+            let result_digest = super::oci_job_result_digest(stdout.as_bytes());
+            let mut cache_hash = Sha256::new();
+            cache_hash.update(b"rustok.module.build.offline-cache.v1\0");
+            cache_hash.update(request.dependency_policy.lock_digest.as_bytes());
+            cache_hash.update([0]);
+            let cache_digest = format!("sha256:{}", hex::encode(cache_hash.finalize()));
+            let receipt = serde_json::json!({
+                "protocol_version": OCI_JOB_RECEIPT_PROTOCOL_VERSION,
+                "request_id": request.request_id.to_string(), "source_digest": request.source.digest,
+                "scenario_digest": request.scenario.digest, "attempt": request.attempt,
+                "dependency_lock_digest": request.dependency_policy.lock_digest,
+                "toolchain_digest": request.toolchain.protocol_digest(), "wit_digest": request.wit.protocol_digest(),
+                "component_target": request.toolchain.component_target,
+                "cargo_digest": cargo_digest, "rustc_digest": rustc_digest,
+                "request_digest": super::oci_job_request_digest(&serde_json::to_vec(&request).unwrap()),
+                "execution_fence_digest": fence.protocol_digest(), "cargo_cache_digest": cache_digest,
+                "result_digest": result_digest, "runtime": "gvisor", "image_digest": image,
+                "job_id": format!("fixture-{mode}")
+            });
+            let launcher = root.join(format!("launcher-{mode}"));
+            let script = format!(
+                r#"#!/bin/sh
+set -eu
+/bin/cat >/dev/null
+test "$CARGO_HOME" != "$RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED"
+test "$RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR" != "$RUSTOK_MODULE_BUILD_OUTPUT_DIR"
+test "$(/usr/bin/dirname "$RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED")" != "$PWD"
+test "$(/usr/bin/dirname "$RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR")" != "$PWD"
+test -z "$(/bin/ls -A "$HOME")"
+test -z "$(/bin/ls -A "$CARGO_TARGET_DIR")"
+test -z "$(/bin/ls -A "$CARGO_HOME")"
+{mutation}printf '%s' '{receipt}' > "${receipt_destination}/oci-job-receipt.json"
+printf '%s' '{stdout}'
+"#,
+            );
+            fs::write(&launcher, &script).unwrap();
+            fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+            let launcher_digest = digest(script.as_bytes());
+            let isolation = root.join(format!("isolation-{mode}.json"));
+            fs::write(&isolation, serde_json::to_vec(&serde_json::json!({
+                "protocol_version":2, "runtime":"gvisor", "image_digest":image,
+                "launcher_digest":launcher_digest, "privileged":false, "host_mounts":false,
+                "container_socket":false, "host_pid":false, "host_network":false,
+                "tenant_database_access":false, "general_platform_secret_access":false,
+                "network_mode":"none", "resource_limits":true, "pid_limit":64, "file_limit":4096,
+                "ephemeral_job":true, "read_only_cargo_seed":true,
+                "private_writable_cargo_home":true, "private_supervisor_receipt":true
+            })).unwrap()).unwrap();
+            let worker = super::OciJobBuildWorker::new(
+                launcher,
+                launcher_digest,
+                OciJobRuntime::Gvisor,
+                image.clone(),
+                root.join("work"),
+                root.join("source"),
+                crate::CargoMetadataInspector::new(
+                    cargo.clone(),
+                    cargo_digest.clone(),
+                    rustc.clone(),
+                    rustc_digest.clone(),
+                    root.join("cargo"),
+                )
+                .unwrap(),
+                None,
+                tool.clone(),
+                tool_digest.clone(),
+                OciArtifactPublicationTarget {
+                    registry: "registry.example".into(),
+                    repository: "modules/sample".into(),
+                },
+                Arc::new(
+                    CommandRegistryCredentialBroker::new(tool.clone(), tool_digest.clone())
+                        .unwrap(),
+                ),
+                CosignArtifactSigner::new(
+                    tool.clone(),
+                    tool_digest.clone(),
+                    "awskms://fixture".into(),
+                )
+                .unwrap(),
+                Duration::from_secs(30),
+                isolation,
+            )
+            .unwrap();
+            let observed = worker.execute_build(request.clone(), fence.clone()).await;
+            if mode == "valid" {
+                assert_eq!(observed.unwrap(), result);
+                assert!(
+                    root.join("work")
+                        .join(format!(
+                            "{}-attempt-{}",
+                            request.request_id, request.attempt
+                        ))
+                        .join("supervisor-receipt/oci-job-receipt.json")
+                        .is_file()
+                );
+                assert_eq!(
+                    worker
+                        .recover_completed(request.clone(), fence.clone())
+                        .await
+                        .unwrap(),
+                    result
+                );
+            } else {
+                let expected_error = if mode == "mutated" {
+                    "OCI cache seed"
+                } else {
+                    "OCI job receipt"
+                };
+                assert!(
+                    matches!(&observed, Err(ModuleBuildProtocolError::Transport(message)) if message.contains(expected_error)),
+                    "{mode}: expected {expected_error}, got {observed:?}"
+                );
+                assert!(matches!(
+                    worker.recover_completed(request.clone(), fence).await,
+                    Err(ModuleBuildProtocolError::ReconciliationRequired)
+                ));
+            }
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

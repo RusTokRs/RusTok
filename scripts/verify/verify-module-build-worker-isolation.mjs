@@ -246,17 +246,26 @@ try {
     !jobLauncher.includes('materialize_dependency_source(request, workspace)') ||
     !jobLauncher.includes('validate_cache_root(cargo_metadata.default_cargo_home())') ||
     !jobLauncher.includes('stage_metadata_home(') ||
-    !jobLauncher.includes('stage_build_home(') ||
+    !jobLauncher.includes('stage_cache_seed(') ||
     !jobLauncher.includes('validate_materialized_cache(') ||
     !jobLauncher.includes('reject_cargo_config(source.source_dir())') ||
     !jobLauncher.includes('RUSTOK_MODULE_BUILD_REQUEST_DIGEST') ||
     !jobLauncher.includes('OciJobRuntime') ||
     !jobLauncher.includes('verify_oci_job_receipt') ||
     !jobLauncher.includes('oci-job-receipt.json') ||
-    !jobLauncher.includes('OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 7;') ||
+    !jobLauncher.includes('OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 8;') ||
     !jobLauncher.includes('RUSTOK_MODULE_BUILD_CARGO_DIGEST') ||
     !jobLauncher.includes('RUSTOK_MODULE_BUILD_RUSTC_DIGEST') ||
     !jobLauncher.includes('RUSTOK_MODULE_BUILD_CARGO_CACHE_DIGEST') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR') ||
+    !jobLauncher.includes('verify_cache_seed(cache_snapshot, seed, execution_deadline)') ||
+    !jobLauncher.includes('oci_job_result_digest(&output.stdout)') ||
+    !jobLauncher.includes('private_supervisor_receipt') ||
+    !jobLauncher.includes('private_writable_cargo_home') ||
+    !jobLauncher.includes('read_only_cargo_seed') ||
+    !jobLauncher.includes('guest_output_cannot_substitute_supervisor_receipt_or_result_bytes') ||
+    !jobLauncher.includes('worker_launcher_boundary_rejects_mutated_seed_and_guest_receipt') ||
     !jobLauncher.includes('"cargo_cache_digest"') ||
     !jobLauncher.includes('"rustc_digest"') ||
     !jobLauncher.includes('RUSTOK_MODULE_BUILD_EXECUTION_FENCE_DIGEST') ||
@@ -279,6 +288,17 @@ try {
     fail('worker must require fixed hardened OCI job launcher, image, runtime, and immutable receipt evidence');
   }
   if (
+    !jobLauncher.includes('workspace.root.join("metadata")') ||
+    !jobLauncher.includes('workspace.root.join("cargo-cache-seed")') ||
+    !jobLauncher.includes('workspace.root.join("supervisor-receipt")') ||
+    !jobLauncher.includes('.env("RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED", &seed_dir)') ||
+    !jobLauncher.includes('.env("CARGO_HOME", &build_home)') ||
+    !jobLauncher.includes('.env("RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR", &receipt_dir)') ||
+    !/verify_cache_seed\(cache_snapshot, seed, execution_deadline\)[\s\S]*?let output = run_process\([\s\S]*?verify_cache_seed\(cache_snapshot, seed, execution_deadline\)[\s\S]*?verify_oci_job_receipt\(\s*&receipt_files,[\s\S]*?serde_json::from_slice\(&output.stdout\)/.test(jobLauncher)
+  ) {
+    fail('OCI launcher must use separate seed/scratch and supervisor receipt paths, with exact seed/result verification before acceptance');
+  }
+  if (
     jobLauncher.includes('Option<OciJobIsolationAttestation>') ||
     /pub\s+fn\s+new\s*\(/.test(jobLauncher) ||
     !jobLauncher.includes('if !self.is_ready()') ||
@@ -293,13 +313,16 @@ try {
     'file.digest != format!("sha256:{checksum}")',
     'inspect_crate(',
     'inspect_cached_manifest',
-    'stage_build_home(',
-    'self.verify_home(build_home, deadline)',
+    'stage_cache_seed(',
+    'self.verify_home(&seed.directory, deadline)',
     'real_cargo_metadata_uses_only_checked_cold_cache',
     'IndexRecord::from_manifest(&manifest, package, checksum)',
     'SparseCacheBuilder::new()',
     'real_cargo_resolves_authenticated_renamed_and_weak_features',
     'rustok.module.build.offline-cache.v1',
+    'cache_seed_rejects_replacements_and_restored_bytes',
+    'seed_budget_accounts_for_the_distinct_writable_copy',
+    'stream_with_version(',
   ]) {
     if (!offlineCache.includes(marker)) fail('offline cache proof missing ' + marker);
   }
@@ -323,7 +346,7 @@ try {
     if (!sparseIndex.includes(marker)) fail('derived sparse index proof missing ' + marker);
   }
   if (offlineCache.includes('provider.child("registry")?.child("index")')
-      || !jobLauncher.includes('rustok.module.build.local-receipt-scope.v5')) {
+      || !jobLauncher.includes('rustok.module.build.local-receipt-scope.v6')) {
     fail('provider index cannot authorize dependency resolution or old unverified receipt recovery');
   }
   const processOwner = fs.readFileSync(processOwnerPath, 'utf8');

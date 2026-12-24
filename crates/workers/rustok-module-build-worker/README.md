@@ -7,7 +7,7 @@ required gVisor or Kata runtime. Startup and readiness also require a bounded,
 deployment-owned isolation attestation matching that runtime and the pinned
 image. The launcher, Cargo, rustc, wasm-tools and configured dependency materializer
 are pinned by SHA-256 and rehashed at construction, readiness, and immediately
-before invocation. The OCI terminal receipt binds Cargo, rustc and the exact cold Cargo-home digest; deployment evidence must
+before invocation. The OCI terminal receipt binds Cargo, rustc, the exact cold seed digest, and exact launcher result bytes; deployment evidence must
 still demonstrate that it enforces the attested job controls. The server and
 module runtime never invoke Cargo through this package.
 
@@ -18,8 +18,9 @@ settlement. Cancellation requests forced cleanup; it does not certify that
 a remote OCI job has stopped.
 
 The isolation attestation is a strict, unknown-field-rejecting contract. It
-includes positive PID and open-file ceilings in addition to its resource and
-isolation facts. The
+includes positive PID and open-file ceilings, read-only seed, independent
+writable Cargo home and private supervisor receipt controls in addition to its
+resource and isolation facts. The
 worker has no attestation-free constructor and reloads the deployment-owned file
 through its readiness gate before every build, so a caller cannot bypass or
 outlive revoked configuration evidence. It binds the exact launcher digest and
@@ -38,9 +39,12 @@ with project configuration and cache structure rechecked before launch. Only
 lock-checksummed crates.io archives enter a fresh metadata home. Sparse-index
 records are derived only from the verified published manifests for locked
 versions; provider index data is not used. Unpacked provider sources and git data
-are never copied. A second fresh build home is reconstructed from the exact
-verified inputs after metadata; its digest and the pinned rustc are bound to
-OCI receipt v7. CAS,
+are never copied. A cold immutable seed is reconstructed from the exact verified inputs after
+metadata. The launcher initializes a separate writable Cargo home from that
+seed; the worker retains its directory and checks the exact input tree and
+local file versions before and after launch. OCI receipt v8 binds the initial
+cache and pinned compiler plus exact stdout digest, and is read only from
+a separate supervisor directory that must not be mounted into the guest. CAS,
 writable workspace and default Cargo home must be disjoint.
 The private attempt root stores a bounded, create-only terminal
 result receipt; exact completed retries replay it rather than relaunching.
@@ -66,13 +70,13 @@ reconcile and reclaim bounded ephemeral storage without discarding an
 unsettled attempt or permitting duplicate work. Linux is required; stop old
 workers and reconcile their bare request-ID directories before adopting the
 new attempt layout. Configure the new Cargo/rustc/wasm-tools/materializer digests,
-update the launcher to OCI receipt v7 and optional materializer to receipt v3
-coordinately; old local result scopes must be reconciled, not replayed with
+update the launcher to OCI receipt v8, isolation attestation v2 and optional
+materializer to receipt v3 coordinately; old local result scopes must be reconciled, not replayed with
 new tool pins. The deployment must protect tool paths and ancestors; digest
 checks are not an atomic exec-by-descriptor guarantee. Linux procfs is
 required for exact file-handle reopening. The dependency materializer must mount only its own source/cache subtree,
 never the final build job or attempt root. Read-only source/cache mounting,
-immutable OCI copy/mount of the verified cold cache, independent registry publication/yank status evidence, whole-job filesystem quotas, actual remote cache freeze, process containment, gVisor/Kata/provider
+actual immutable OCI copy/mount of the verified cold seed, independent registry publication/yank status evidence, whole-job filesystem quotas, actual remote cache freeze, process containment, gVisor/Kata/provider
 execution and physical settlement remain separate deployment evidence.
 
 See [local documentation](./docs/README.md) and the
@@ -99,4 +103,4 @@ The local sparse cache is derived for already locked versions, not a substitute
 for the live crates.io registry. Generated records conservatively mark every
 version yanked (Cargo permits locked yanked versions) and do not assert actual
 registry publication status. Unsupported dependency declaration semantics
-fail closed. Local receipt scope v5 rejects prior index-input contracts.
+fail closed. Local receipt scope v6 rejects prior index and launcher-input contracts.

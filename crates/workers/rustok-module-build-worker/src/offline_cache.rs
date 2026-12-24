@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use rustok_modules::ModuleBuildDependencyPolicy;
@@ -14,6 +14,7 @@ use tokio::time::Instant;
 
 use crate::{
     OutputDirectory, OutputError,
+    output::FileVersion,
     policy::LockedGraph,
     sparse_index::{IndexRecord, SparseCacheBuilder},
 };
@@ -65,6 +66,16 @@ pub(crate) struct CacheSnapshot {
     expanded_bytes: u64,
 }
 
+/// Retain the exact checked seed directory across launcher execution. The
+/// launcher must create its writable Cargo home separately. Hashes and local
+/// inode/version observations are checked again before accepting any result.
+#[derive(Debug)]
+pub(crate) struct CacheSeed {
+    path: PathBuf,
+    directory: OutputDirectory,
+    versions: BTreeMap<String, FileVersion>,
+}
+
 impl CacheSnapshot {
     fn new(lock_digest: &str) -> Self {
         Self {
@@ -114,34 +125,30 @@ impl CacheSnapshot {
         format!("sha256:{}", hex::encode(hash.finalize()))
     }
 
-    /// Create a second, clean build home from the already imported metadata
-    /// cache. Metadata's unpacked sources, global-cache database and lock files
-    /// are intentionally not copied.
-    pub(crate) fn stage_build_home(
+    /// Create a cold, immutable input seed from the imported metadata cache.
+    /// Reserve both the seed and the launcher's separate writable home.
+    /// Metadata's unpacked sources and mutable state are never copied.
+    pub(crate) fn stage_cache_seed(
         &self,
         metadata_home: &Path,
-        build_home: &Path,
+        seed_dir: &Path,
         budget: u64,
         deadline: Instant,
-    ) -> Result<(), CacheError> {
+    ) -> Result<CacheSeed, CacheError> {
         if self
             .bytes
-            .checked_add(self.expanded_bytes)
+            .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(self.expanded_bytes))
             .is_none_or(|total| total > budget)
         {
             return Err(CacheError::ResourceLimit);
         }
         let source = OutputDirectory::open(metadata_home)?;
-        create_home(build_home)?;
+        create_home(seed_dir)?;
         let mut copied = 0_u64;
         for (path, expected) in &self.files {
-            let actual = copy_file(
-                &source,
-                build_home,
-                path,
-                budget.saturating_sub(copied),
-                deadline,
-            )?;
+            let actual = copy_file(&source, seed_dir, path, expected.bytes, deadline)
+                .map_err(|_| CacheError::Unverified)?;
             if &actual != expected {
                 return Err(CacheError::Unverified);
             }
@@ -154,10 +161,37 @@ impl CacheSnapshot {
         }
         // Verify that the exact initial tree still has no extra files/dirs
         // and that every byte matches the imported manifest.
-        self.verify_home(build_home, deadline)
+        let directory = OutputDirectory::open(seed_dir)?;
+        let versions = self
+            .verify_home(&directory, deadline)
+            .map_err(|_| CacheError::Unverified)?;
+        directory.ensure_current_path(seed_dir)?;
+        Ok(CacheSeed {
+            path: seed_dir.to_path_buf(),
+            directory,
+            versions,
+        })
     }
 
-    fn verify_home(&self, home: &Path, deadline: Instant) -> Result<(), CacheError> {
+    pub(crate) fn verify_seed(
+        &self,
+        seed: &CacheSeed,
+        deadline: Instant,
+    ) -> Result<(), CacheError> {
+        seed.directory.ensure_current_path(&seed.path)?;
+        let observed = self.verify_home(&seed.directory, deadline)?;
+        seed.directory.ensure_current_path(&seed.path)?;
+        if observed != seed.versions {
+            return Err(CacheError::Unverified);
+        }
+        Ok(())
+    }
+
+    fn verify_home(
+        &self,
+        home: &OutputDirectory,
+        deadline: Instant,
+    ) -> Result<BTreeMap<String, FileVersion>, CacheError> {
         let mut directories = BTreeSet::new();
         for path in self.files.keys() {
             for parent in Path::new(path)
@@ -168,11 +202,16 @@ impl CacheSnapshot {
                 directories.insert(parent.to_str().ok_or(CacheError::Unverified)?.to_owned());
             }
         }
-        let mut pending = vec![(String::new(), OutputDirectory::open(home)?)];
+        let mut pending = vec![(String::new(), home.clone())];
+        let mut versions = BTreeMap::new();
         let mut observed = BTreeSet::new();
         let mut observed_dirs = BTreeSet::new();
         let mut bytes = 0_u64;
         while let Some((prefix, directory)) = pending.pop() {
+            if Instant::now() >= deadline {
+                return Err(CacheError::ResourceLimit);
+            }
+            let before = directory.version()?;
             for name in directory.names(MAX_DIRECTORY_ENTRIES)? {
                 if Instant::now() >= deadline {
                     return Err(CacheError::ResourceLimit);
@@ -183,11 +222,16 @@ impl CacheSnapshot {
                     format!("{prefix}/{name}")
                 };
                 if let Some(expected) = self.files.get(&path) {
-                    let (length, digest) =
-                        directory.stream_to(&name, &mut io::sink(), expected.bytes, deadline)?;
+                    let (length, digest, version) = directory.stream_with_version(
+                        &name,
+                        &mut io::sink(),
+                        expected.bytes,
+                        deadline,
+                    )?;
                     if length != expected.bytes
                         || digest != expected.digest
-                        || !observed.insert(path)
+                        || !observed.insert(path.clone())
+                        || versions.insert(path, version).is_some()
                     {
                         return Err(CacheError::Unverified);
                     }
@@ -198,12 +242,15 @@ impl CacheSnapshot {
                     return Err(CacheError::Unverified);
                 }
             }
+            if directory.version()? != before || versions.insert(prefix, before).is_some() {
+                return Err(CacheError::Unverified);
+            }
         }
         if observed.len() != self.files.len() || observed_dirs != directories || bytes != self.bytes
         {
             return Err(CacheError::Unverified);
         }
-        Ok(())
+        Ok(versions)
     }
 }
 
@@ -220,8 +267,9 @@ pub(crate) fn stage_metadata_home(
     budget: u64,
     deadline: Instant,
 ) -> Result<CacheSnapshot, CacheError> {
-    // Keep both private Cargo homes within the retained-input budget, including
-    // possible unpacking of every checked dependency in each home.
+    // Bound metadata and the eventual writable build home, including unpacking.
+    // Below we also reserve a third compressed copy for the immutable seed.
+    let total_budget = budget;
     let budget = budget / 2;
     let mut snapshot = CacheSnapshot::new(lock_digest);
     let mut packages = BTreeMap::<String, Vec<_>>::new();
@@ -333,6 +381,20 @@ pub(crate) fn stage_metadata_home(
         },
         budget,
     )?;
+    // Three cold copies, two potentially expanded homes.
+    if snapshot
+        .bytes
+        .checked_mul(3)
+        .and_then(|bytes| {
+            snapshot
+                .expanded_bytes
+                .checked_mul(2)
+                .and_then(|expanded| bytes.checked_add(expanded))
+        })
+        .is_none_or(|required| required > total_budget)
+    {
+        return Err(CacheError::ResourceLimit);
+    }
     Ok(snapshot)
 }
 
@@ -720,26 +782,126 @@ checksum = "{checksum}"
         )
         .unwrap();
         let build = root.path("build");
-        snapshot
-            .stage_build_home(&metadata, &build, 1024 * 1024, deadline())
+        let seed = snapshot
+            .stage_cache_seed(&metadata, &build, 1024 * 1024, deadline())
             .unwrap();
         assert!(!build.join("registry/src").exists());
-        snapshot.verify_home(&build, deadline()).unwrap();
+        snapshot.verify_seed(&seed, deadline()).unwrap();
         fs::write(build.join("extra"), b"not part of proof").unwrap();
-        assert!(snapshot.verify_home(&build, deadline()).is_err());
+        assert!(snapshot.verify_seed(&seed, deadline()).is_err());
         let record =
             metadata.join("registry/index/index.crates.io-1949cf8c6b5b557f/.cache/3/h/hex");
-        fs::write(record, b"substituted index").unwrap();
-        assert!(
-            snapshot
-                .stage_build_home(
-                    &metadata,
-                    &root.path("second-build"),
-                    1024 * 1024,
-                    deadline()
-                )
-                .is_err()
-        );
+        let size = snapshot
+            .files
+            .get("registry/index/index.crates.io-1949cf8c6b5b557f/.cache/3/h/hex")
+            .unwrap()
+            .bytes;
+        fs::write(record, vec![b'x'; usize::try_from(size).unwrap() + 1]).unwrap();
+        assert!(matches!(
+            snapshot.stage_cache_seed(
+                &metadata,
+                &root.path("second-build"),
+                1024 * 1024,
+                deadline()
+            ),
+            Err(CacheError::Unverified)
+        ));
+    }
+
+    #[test]
+    fn cache_seed_rejects_replacements_and_restored_bytes() {
+        let root = Fixture::new();
+        let (locked, digest) = fixture_archive(&root, &crate_archive(MANIFEST, false));
+        let metadata = root.path("metadata");
+        let snapshot = stage_metadata_home(
+            &root.path("provider"),
+            &metadata,
+            &digest,
+            &locked,
+            &cache_policy(),
+            1024 * 1024,
+            deadline(),
+        )
+        .unwrap();
+        let seed_path = root.path("seed");
+        let seed = snapshot
+            .stage_cache_seed(&metadata, &seed_path, 1024 * 1024, deadline())
+            .unwrap();
+        let file = seed_path.join(snapshot.files.keys().next().unwrap());
+        let original = fs::read(&file).unwrap();
+        // Same bytes, different inode/version: comparing only digests missed
+        // this replacement even though the job had write access to the seed.
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, &original).unwrap();
+        assert!(matches!(
+            snapshot.verify_seed(&seed, deadline()),
+            Err(CacheError::Unverified)
+        ));
+
+        let second = root.path("seed-second");
+        let seed = snapshot
+            .stage_cache_seed(&metadata, &second, 1024 * 1024, deadline())
+            .unwrap();
+        let file = second.join(snapshot.files.keys().next().unwrap());
+        fs::write(&file, b"changed").unwrap();
+        fs::write(&file, &original).unwrap();
+        File::open(&file)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+            .unwrap();
+        assert!(matches!(
+            snapshot.verify_seed(&seed, deadline()),
+            Err(CacheError::Unverified)
+        ));
+
+        let third = root.path("seed-third");
+        let seed = snapshot
+            .stage_cache_seed(&metadata, &third, 1024 * 1024, deadline())
+            .unwrap();
+        fs::rename(&third, root.path("old-seed")).unwrap();
+        snapshot
+            .stage_cache_seed(&metadata, &third, 1024 * 1024, deadline())
+            .unwrap();
+        assert!(snapshot.verify_seed(&seed, deadline()).is_err());
+    }
+
+    #[test]
+    fn seed_budget_accounts_for_the_distinct_writable_copy() {
+        let root = Fixture::new();
+        let (locked, digest) = fixture_archive(&root, &crate_archive(MANIFEST, false));
+        let metadata = root.path("metadata");
+        let snapshot = stage_metadata_home(
+            &root.path("provider"),
+            &metadata,
+            &digest,
+            &locked,
+            &cache_policy(),
+            1024 * 1024,
+            deadline(),
+        )
+        .unwrap();
+        let required = 2 * snapshot.bytes + snapshot.expanded_bytes;
+        assert!(matches!(
+            snapshot.stage_cache_seed(&metadata, &root.path("too-small"), required - 1, deadline()),
+            Err(CacheError::ResourceLimit)
+        ));
+        assert!(!root.path("too-small").exists());
+        snapshot
+            .stage_cache_seed(&metadata, &root.path("exact"), required, deadline())
+            .unwrap();
+        let all_required = 3 * snapshot.bytes + 2 * snapshot.expanded_bytes;
+        assert!(matches!(
+            stage_metadata_home(
+                &root.path("provider"),
+                &root.path("too-small-metadata"),
+                &digest,
+                &locked,
+                &cache_policy(),
+                all_required - 1,
+                deadline()
+            ),
+            Err(CacheError::ResourceLimit)
+        ));
     }
 
     #[test]
@@ -978,9 +1140,16 @@ checksum = "{}"
             .await
             .unwrap();
         let build = root.path("build");
-        snapshot
-            .stage_build_home(&metadata, &build, 64 * 1024 * 1024, deadline())
+        let seed = snapshot
+            .stage_cache_seed(&metadata, &root.path("seed"), 64 * 1024 * 1024, deadline())
             .unwrap();
+        create_home(&build).unwrap();
+        for (path, expected) in &snapshot.files {
+            assert_eq!(
+                copy_file(&seed.directory, &build, path, expected.bytes, deadline()).unwrap(),
+                *expected
+            );
+        }
         let output = std::process::Command::new(cargo)
             .current_dir(&source)
             .env_clear()
@@ -1012,6 +1181,7 @@ checksum = "{}"
             .find(|value| value["id"] == id)
             .unwrap();
         assert_eq!(leaf["features"], serde_json::json!(["extra"]));
+        snapshot.verify_seed(&seed, deadline()).unwrap();
     }
 
     #[tokio::test]
@@ -1101,20 +1271,38 @@ checksum = "{checksum}"
             .unwrap();
         assert!(metadata.join("registry/src").exists());
         let retained = crate::materializer::validate_materialized_cache(&metadata, budget).unwrap();
-        snapshot
-            .stage_build_home(&metadata, &build, budget - retained, deadline())
+        let seed_path = root.path("seed");
+        let seed = snapshot
+            .stage_cache_seed(&metadata, &seed_path, budget - retained, deadline())
             .unwrap();
+        snapshot.verify_seed(&seed, deadline()).unwrap();
+        // Model the v8 launcher copying the read-only seed into its private
+        // writable Cargo home (a local fixture, not a real OCI mount).
+        create_home(&build).unwrap();
+        for (path, expected) in &snapshot.files {
+            assert_eq!(
+                copy_file(&seed.directory, &build, path, expected.bytes, deadline()).unwrap(),
+                *expected
+            );
+        }
         assert!(!build.join("registry/src").exists());
+        let build_user_home = root.path("build-home");
+        let build_target = root.path("build-target");
+        create_home(&build_user_home).unwrap();
+        create_home(&build_target).unwrap();
         inspector
             .inspect(
                 &source,
                 &request,
                 &build,
-                &root.path("home"),
-                &root.path("target"),
+                &build_user_home,
+                &build_target,
                 deadline(),
             )
             .await
             .unwrap();
+        assert!(build.join("registry/src").exists());
+        assert!(!seed_path.join("registry/src").exists());
+        snapshot.verify_seed(&seed, deadline()).unwrap();
     }
 }
